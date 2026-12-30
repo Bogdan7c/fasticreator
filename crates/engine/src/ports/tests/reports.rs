@@ -9,7 +9,11 @@ const SAVE: &str = "diagnostics.save_report";
 const TO_SAVE: [Right; 3] = [Right::ReadProject, Right::ReadDeep, Right::WriteFiles];
 
 fn ready() -> (Bench, BlackBox, Value) {
-    let bench = Bench::without_card(drawn_film());
+    let folder = TempDir::new("report-ports");
+    let film = folder.path().join("film.mov");
+    std::fs::write(&film, vec![7_u8; 1000]).unwrap();
+    let video = MediaStreams::only(MediaKind::Video);
+    let bench = Bench::with(film_of(&film, video, 3.0), None, folder, settings());
     let mut settings = RecorderSettings::default();
     settings.triggers.after = Duration::ZERO;
     // Даже если человек разрешил отдавать имена и тексты, программе их не дают: разрешал он себе.
@@ -37,6 +41,11 @@ fn a_program_saves_a_report_without_anything_personal() {
         (state("outline"), state("document")),
         (true.into(), false.into())
     );
+    // Отпечаток исходника программа видит в списке закрытым, а в самом отчёте его нет, хотя человек себе его разрешил.
+    let prints = pieces
+        .iter()
+        .find(|own| own["sensitivity"] == json!(["fingerprints"]));
+    assert_eq!(prints.unwrap()["is_included"], false);
     let limits = contents["limits"].as_array().unwrap();
     assert!(limits.iter().all(|own| own["words"].is_string()));
 
@@ -47,6 +56,11 @@ fn a_program_saves_a_report_without_anything_personal() {
     let checked = check_report(&path).unwrap();
     assert!(checked.is_good());
     assert_eq!(saved["files"], checked.files.len());
+    let files = std::fs::read_dir(&path).unwrap().flatten();
+    let read = files.map(|file| std::fs::read(file.path()).unwrap());
+    let whole: Vec<u8> = read.flatten().collect();
+    let whole = String::from_utf8_lossy(&whole);
+    assert!(whole.contains("\"extension\"") && !whole.contains("sha256_of_ends"));
     // Повтор той же просьбы отвечает прежним, а новая просьба прежнего отчёта не затирает.
     assert_eq!(program.act("save", SAVE, input.clone()).unwrap(), saved);
     let refused = program.act("again", SAVE, input).unwrap_err();

@@ -6,7 +6,7 @@ use super::{
     workshop::Kit,
 };
 use crate::{
-    black_box::Witness,
+    black_box::{FrameClient, Witness},
     frame_look::FrameLook,
     model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
@@ -204,8 +204,10 @@ pub(super) struct FrameOrder {
     quality: Quality,
     if_lacking: IfLacking,
     handing: Handing,
-    /// Кадры, которые рисуют для клиентов, чёрный ящик снимает наравне с кадрами окна.
+    /// Чёрный ящик снимает такой кадр, только если об этом просил тот же клиент или у программы нет окна.
     witness: Witness,
+    /// Кто просит: по этому снимок потом отличат от того, что видел человек.
+    asked: FrameClient,
 }
 
 /// Каким путём отдать кадр.
@@ -256,6 +258,10 @@ pub(super) fn order(
         if_lacking: input.if_lacking,
         handing,
         witness,
+        asked: FrameClient {
+            client: wanted.client,
+            variant: wanted.frozen.variant,
+        },
     };
     Ok((bytes, order))
 }
@@ -343,12 +349,11 @@ impl Craft for FrameCraft {
         let drawing = journal::drawing(trace, shown.start, revision);
         let captures = order.witness.captures();
         tools.renderer.work_for(trace);
-        let snaps = captures.order().filter(|snaps| snaps.takes(trace));
-        tools.renderer.snap_next(snaps);
+        tools.renderer.snap_next(captures.order_for(order.asked));
         let frame = tools.renderer.render(timeline, shown.start, size);
         let mut frame = frame.map_err(|error| input::engine_failed(&error))?;
         drawing.end();
-        captures.shown(frame.snaps.take());
+        captures.client_got(frame.snaps.take(), order.asked);
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);

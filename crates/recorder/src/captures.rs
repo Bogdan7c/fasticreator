@@ -60,6 +60,28 @@ pub struct CaptureColor {
     pub transfer: String,
 }
 
+named_kinds! {
+    /// Чем записана одна точка картинки. Имя и размер точки сказаны только здесь: этой таблицей и описывают снимок, и проверяют
+    /// сохранённый отчёт.
+    pub enum CapturePixel {
+        /// Четыре байта: красный, зелёный, синий, непрозрачность.
+        Rgba8 = "rgba8",
+        /// Четыре половинных числа в том же порядке.
+        Rgba16Float = "rgba16f",
+        /// Одно половинное число и два пустых байта.
+        R16Float = "r16f+0",
+    }
+}
+
+impl CapturePixel {
+    pub const fn bytes(self) -> u64 {
+        match self {
+            Self::Rgba8 | Self::R16Float => 4,
+            Self::Rgba16Float => 8,
+        }
+    }
+}
+
 /// Что лежит в байтах.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
@@ -68,7 +90,7 @@ pub enum CaptureLayout {
     Picture {
         width: u32,
         height: u32,
-        /// «rgba8», «rgba16f» или «r16f+0»: одно половинное число и два пустых байта.
+        /// Имя из [`CapturePixel`]. Строкой, чтобы отчёт более новой программы открылся и там, где такого вида ещё не знают.
         pixel: String,
         color: CaptureColor,
     },
@@ -82,6 +104,32 @@ pub enum CaptureLayout {
     },
 }
 
+impl CaptureLayout {
+    /// Сколько байт обещает раскладка. `None` — такого вида точек эта версия не знает или число не бывает настоящим.
+    pub fn bytes(&self) -> Option<u64> {
+        /// Число `f32` и слово расчёта занимают по столько.
+        const WORD: u64 = 4;
+        match self {
+            Self::Picture {
+                width,
+                height,
+                pixel,
+                ..
+            } => {
+                let points = u64::from(*width) * u64::from(*height);
+                points.checked_mul(CapturePixel::named(pixel)?.bytes())
+            }
+            Self::Numbers { words, .. } => words.checked_mul(WORD),
+            Self::Sound {
+                channels, frames, ..
+            } => {
+                let samples = frames.checked_mul(u64::from(*channels))?;
+                samples.checked_mul(WORD)
+            }
+        }
+    }
+}
+
 /// Чего в захваченном меньше, чем было.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "how", rename_all = "snake_case")]
@@ -92,6 +140,15 @@ pub enum Reduction {
     Cut { of_words: u64 },
     /// Кусков звука, которые лента пропустила, чтобы не держать поток звука.
     MissedBlocks { blocks: u64 },
+}
+
+/// Чей это кадр, если рисовали его не для человека за экраном.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawnFor {
+    /// Номер подключения программы, которая его попросила.
+    pub client: u64,
+    /// Номер ветки, о которой она спрашивала.
+    pub branch: u64,
 }
 
 /// Описание куска: по нему байты читают без программы.
@@ -107,7 +164,10 @@ pub struct CaptureNote {
     /// Момент монтажа.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_seconds: Option<f64>,
-    /// Когда кусок сняли, наносекундами от запуска журнала.
+    /// Пусто — кадр видел человек.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_for: Option<DrawnFor>,
+    /// Когда кадр показали, а у звука — когда свели последний его отсчёт. Наносекунды от запуска журнала.
     #[serde(rename = "taken_ns", with = "crate::forms::moment")]
     pub taken: Moment,
     pub layout: CaptureLayout,

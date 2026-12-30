@@ -21,11 +21,11 @@ mod journal;
 #[cfg(test)]
 mod tests;
 
-pub use desk::CaptureWish;
+pub use desk::{CaptureWish, FrameClient, Screen, Shows, Whose};
 pub use journal::{REFUSED, TAKEN};
 
 use desk::{Desk, Errand, Shown, Wanted};
-use media_engine::snaps::{FrameSnaps, HeardSound, SnapOrder, SnapRefusal};
+use media_engine::snaps::{FrameSnaps, HeardSound, SnapOrder, SnapRefusal, Stretch};
 use recorder::{
     CapturePoint, CaptureRefused, Captured, Captures as Settings, FlightRecorder, FragmentId,
     PinRefused, Pinned,
@@ -33,9 +33,10 @@ use recorder::{
 use serde::Serialize;
 use std::{
     collections::BTreeSet,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use trace::{FrameTrace, Moment, Recorder, Window};
 
@@ -53,6 +54,8 @@ pub enum Refusal {
     NotAllowed = 4,
     /// Происшествия, ради которого снимали, уже нет.
     IncidentGone = 5,
+    /// Сама съёмка упала, и начатое пропало. Следующая начнётся заново.
+    Crashed = 6,
 }
 
 impl From<SnapRefusal> for Refusal {
@@ -81,7 +84,7 @@ pub struct CaptureStatus {
     pub is_ready: bool,
     /// Сколько происшествий снимают прямо сейчас.
     pub taking: usize,
-    /// Сколько кадров ждёт наготове и сколько видеопамяти занимают снимки, которые ещё не прочитаны.
+    /// Сколько кадров ждёт наготове и сколько видеопамяти занимают снимки, которые ещё не прочитаны, у кого бы они ни лежали.
     pub ready_frames: usize,
     pub card_bytes: u64,
     /// Сколько снимков не получилось и почему последний.
@@ -153,26 +156,41 @@ impl Captures {
         }
     }
 
-    /// Кого разбудить, когда появился новый заказ.
-    pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+    /// У программы есть окно: снимают то, что в нём, а `wake` зовут, когда появился новый заказ.
+    pub fn attach_window(&self, wake: impl Fn() + Send + Sync + 'static) {
         if let Some(shared) = &self.0 {
             locked(&shared.state).wake = Some(Arc::new(wake));
+            locked(&shared.desk).attach_window();
         }
     }
 
-    /// Что снимать в следующих кадрах и в звуке. `None` — ничего.
+    pub fn has_window(&self) -> bool {
+        let shared = self.0.as_ref();
+        shared.is_some_and(|shared| locked(&shared.desk).has_window())
+    }
+
+    /// Что снимать в следующих кадрах окна и в звуке. `None` — ничего.
     pub fn order(&self) -> Option<Arc<SnapOrder>> {
         locked(&self.0.as_ref()?.desk).order()
     }
 
-    /// Кадр показан, и его снимки больше никого не держат. Ничего не ждёт.
-    pub fn shown(&self, snaps: Option<Arc<FrameSnaps>>) {
-        let (Some(shared), Some(snaps)) = (&self.0, snaps) else {
-            return;
-        };
-        let at = shared.journal.now();
-        locked(&shared.desk).shown(Shown { snaps, at });
-        shared.work();
+    /// Что снимать в кадре, который попросил клиент. `None` — ничего: съёмка окна чужих кадров не берёт.
+    pub fn order_for(&self, asked: FrameClient) -> Option<Arc<SnapOrder>> {
+        locked(&self.0.as_ref()?.desk).order_for(asked)
+    }
+
+    /// Окно показало кадр или стоит на прежнем. Зовут на каждый кадр окна; ничего не ждёт.
+    pub fn window_shows(&self, shows: Shows, screen: Screen) {
+        if let Some(shared) = &self.0 {
+            shared.change(|desk, now| desk.window_shows(shows, screen, now));
+        }
+    }
+
+    /// Клиенту отдали кадр, который он просил. Ничего не ждёт.
+    pub fn client_got(&self, snaps: Option<Arc<FrameSnaps>>, asked: FrameClient) {
+        if let (Some(shared), Some(snaps)) = (&self.0, snaps) {
+            shared.change(|desk, now| desk.client_got(snaps, asked, now));
+        }
     }
 
     /// Начинает съёмку прямо сейчас и закрепляет для неё происшествие. Кадры до неё будут, только если их держали
@@ -236,12 +254,36 @@ impl WeakCaptures {
     }
 }
 
+/// Что потоку съёмки делать дальше.
+enum ServeNext {
+    GoOn,
+    Leave,
+}
+
 impl Shared {
     fn begin(self: &Arc<Self>, fragment: FragmentId, fired: Moment, wish: &CaptureWish) {
+        self.change(|desk, now| desk.begin(fragment, fired, now, wish));
+    }
+
+    /// Меняет стол, а потом зовёт тех, кому после этого есть что делать: поток съёмки и окно, которое на паузе спит и нового заказа
+    /// само не увидит.
+    fn change(self: &Arc<Self>, change: impl FnOnce(&mut Desk, Moment)) {
         let now = self.journal.now();
-        locked(&self.desk).begin(fragment, fired, now, wish);
+        let is_order_new = {
+            let mut desk = locked(&self.desk);
+            let before = desk.order();
+            change(&mut desk, now);
+            let after = desk.order();
+            let is_same = match (&before, &after) {
+                (Some(before), Some(after)) => Arc::ptr_eq(before, after),
+                (_, after) => after.is_none(),
+            };
+            !is_same
+        };
         self.work();
-        self.wake();
+        if is_order_new {
+            self.wake();
+        }
     }
 
     fn wake(&self) {
@@ -277,45 +319,62 @@ impl Shared {
         self.moved.notify_all();
     }
 
-    /// Читает снимки и отдаёт их рекордеру. Поток уходит, когда снимать больше нечего.
+    /// Читает снимки и отдаёт их рекордеру. Поток уходит, когда снимать больше нечего. Упав, он бросает начатое, но не себя: иначе
+    /// съёмок не было бы до перезапуска программы, а окно писало бы, что они идут.
     fn serve(&self) {
         loop {
-            let mut desk = locked(&self.desk);
-            desk.settle(self.journal.now());
-            if let Some(errand) = desk.errands.pop_front() {
-                let window = desk.sound_window();
-                drop(desk);
-                self.fulfil(errand, window);
-                continue;
+            match catch_unwind(AssertUnwindSafe(|| self.do_next())) {
+                Ok(ServeNext::GoOn) => {}
+                Ok(ServeNext::Leave) => return,
+                Err(_) => {
+                    eprintln!("black box: съёмка упала, начатое брошено");
+                    locked(&self.desk).abandon();
+                }
             }
-            let Some(deadline) = desk.next_deadline() else {
-                // Знак «потока нет» подаётся под тем же замком, под которым кладут работу: потерять её нельзя.
-                locked(&self.state).is_working = false;
-                return;
-            };
-            let left = deadline.since(self.journal.now()).unwrap_or_default();
-            // Самую малость позже срока: ровно в срок он ещё не прошёл бы.
-            let left = left + Duration::from_millis(1);
-            drop(
-                self.moved
-                    .wait_timeout(desk, left)
-                    .unwrap_or_else(PoisonError::into_inner),
-            );
         }
+    }
+
+    fn do_next(&self) -> ServeNext {
+        let mut desk = locked(&self.desk);
+        desk.settle(self.journal.now());
+        if let Some(errand) = desk.errands.pop_front() {
+            let window = desk.sound_window();
+            desk.is_reading = true;
+            drop(desk);
+            self.fulfil(errand, window);
+            locked(&self.desk).is_reading = false;
+            return ServeNext::GoOn;
+        }
+        let Some(deadline) = desk.next_deadline() else {
+            // Знак «потока нет» подаётся под тем же замком, под которым кладут работу: потерять её нельзя.
+            locked(&self.state).is_working = false;
+            return ServeNext::Leave;
+        };
+        let left = deadline.since(self.journal.now()).unwrap_or_default();
+        // Самую малость позже срока: ровно в срок он ещё не прошёл бы.
+        let left = left + Duration::from_millis(1);
+        drop(
+            self.moved
+                .wait_timeout(desk, left)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        ServeNext::GoOn
     }
 
     fn fulfil(&self, errand: Errand, window: (Duration, Duration)) {
         match errand {
             Errand::Frame { shown, of } => self.keep_frame(&shown, &of),
-            Errand::Sound { heard, of, taken } => {
-                let until = heard.until.map(|until| self.journal.moment(until));
-                let Some(heard) = until.and_then(|until| around(heard, until, taken, window))
-                else {
-                    return;
-                };
-                let piece = describe::sound(&heard, taken);
-                self.keep(piece, &BTreeSet::from([of]), FrameTrace::UNKNOWN);
+            Errand::Sound { tape, of, fired } => {
+                let heard = tape.heard();
+                let missed = heard.missed;
+                let moment = |at| self.journal.moment(at);
+                for (stretch, until) in around(heard, moment, fired, window) {
+                    let piece = describe::sound(&stretch, missed, until);
+                    self.keep(piece, &BTreeSet::from([of]), FrameTrace::UNKNOWN);
+                }
             }
+            #[cfg(test)]
+            Errand::Crash => panic!("проверка роняет поток съёмки"),
         }
     }
 
@@ -334,7 +393,7 @@ impl Shared {
             let of = of.iter().filter(|wanted| wanted.takes(point, &snap.clip));
             let of: BTreeSet<FragmentId> = of.map(|wanted| wanted.fragment).collect();
             if !of.is_empty() {
-                let piece = describe::picture(snaps, snap, shown.at, content);
+                let piece = describe::picture(shown, snap, content);
                 self.keep(piece, &of, snaps.frame);
             }
         }
@@ -352,27 +411,34 @@ impl Shared {
     }
 }
 
-/// Вырезает из ленты звук вокруг события. `None` — тогда ничего не звучало.
+/// Вырезает из снятого звук вокруг события, и к каждому отрезку — когда свели его последний отсчёт. Отрезки по разные стороны тишины не
+/// склеивает: звук, который кончился паузой за минуту до беды, — это не звук перед ней. Пусто — тогда ничего не звучало.
 fn around(
-    mut heard: HeardSound,
-    until: Moment,
+    heard: HeardSound,
+    moment: impl Fn(Instant) -> Moment,
     fired: Moment,
     (before, after): (Duration, Duration),
-) -> Option<HeardSound> {
-    let channels = heard.channels.max(1) as usize;
-    let of = |length: Duration| {
-        let frames = length.as_secs_f64() * f64::from(heard.sample_rate);
-        frames as usize * channels
+) -> Vec<(Stretch, Moment)> {
+    let cut = |mut stretch: Stretch| {
+        let until = moment(stretch.until);
+        let channels = stretch.format.channels.max(1) as usize;
+        let frames = stretch.samples.len() / channels;
+        let of = |length: Duration| {
+            let frames = length.as_secs_f64() * f64::from(stretch.format.sample_rate);
+            frames.round() as usize
+        };
+        // Отрезок кончился раньше, чем началось нужное время.
+        let wanted = of(until.since(fired - before)?);
+        // Что свели уже после нужного времени.
+        let extra = until.since(fired + after).map_or(0, of);
+        let kept = frames.saturating_sub(wanted)..frames.checked_sub(extra)?;
+        if kept.is_empty() {
+            return None;
+        }
+        stretch.samples = stretch.samples[kept.start * channels..kept.end * channels].to_vec();
+        Some((stretch, until.min(fired + after)))
     };
-    // Что в ленту легло уже после нужного времени.
-    let extra = until.since(fired + after).map_or(0, of);
-    let wanted = of(before + after);
-    // Лента кончилась раньше: звук замолчал ещё до события.
-    let missing = (fired + after).since(until).map_or(0, of);
-    let end = heard.samples.len().checked_sub(extra)?;
-    let start = end.saturating_sub(wanted.saturating_sub(missing));
-    heard.samples = heard.samples.get(start..end)?.to_vec();
-    (!heard.samples.is_empty()).then_some(heard)
+    heard.stretches.into_iter().filter_map(cut).collect()
 }
 
 /// Сколько ждать начатого: для проверок, которым нужен готовый снимок.

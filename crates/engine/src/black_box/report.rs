@@ -1,16 +1,25 @@
 //! Отчёт до записи: состав, цена и выбор человека. На диск он ложится, только когда его попросили сохранить.
-use super::{desk::ReportRefusal, evidence, evidence::Report, papers::Papers, words};
+use super::{
+    desk::ReportRefusal,
+    evidence,
+    evidence::Report,
+    papers::Papers,
+    taken_from::{TakenFrom, taken_from},
+    words,
+};
 use recorder::{
     Cancel, Choice, Draft, DraftError, ExportError, Exported, FlightRecorder, Folders, FragmentId,
     Item, ItemId, Limit, Missing, Sensitivity, Total,
 };
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 /// Черновик отчёта об одном происшествии. Состав неизменен: запись в журнал и правки проекта идут дальше без него.
 pub struct ReportDraft {
     incident: FragmentId,
     draft: Draft,
     report: Arc<Report>,
+    /// Откуда снят каждый захваченный кусок. Ищут это один раз, пока отчёт готовят в фоне: проект бывает большим.
+    taken: BTreeMap<ItemId, TakenFrom>,
 }
 
 impl ReportDraft {
@@ -30,8 +39,13 @@ impl ReportDraft {
             DraftError::Fragment(why) => ReportRefusal::Unavailable(why),
             error => ReportRefusal::Failed(error.to_string()),
         })?;
+        let taken = draft.items().filter_map(|item| {
+            let note = draft.captured(item.id)?;
+            Some((item.id, taken_from(note, &case)?))
+        });
         Ok(Self {
             incident,
+            taken: taken.collect(),
             draft,
             report,
         })
@@ -44,6 +58,11 @@ impl ReportDraft {
     /// Весь состав: и то, что войдёт, и то, что выключено.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.draft.items()
+    }
+
+    /// Откуда снят этот кусок, словами проекта. `None` — он не снят или проекта не было. В отчёт это не идёт.
+    pub fn taken_from(&self, item: ItemId) -> Option<&TakenFrom> {
+        self.taken.get(&item)
     }
 
     /// Решает судьбу одного куска. `false` — такого нет.

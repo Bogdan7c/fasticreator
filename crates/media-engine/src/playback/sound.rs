@@ -8,7 +8,7 @@ use crate::{
     audio::{CardReport, PlayedRun, SoftEdge, Tidiness},
     error::Result,
     journal::{self, BlockStory, CurrentWork, SoundWatch, WhyLost},
-    snaps::SoundTape,
+    snaps::{SoundTape, TapeFormat},
     time::MediaTime,
     timeline::Timeline,
 };
@@ -374,8 +374,11 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             let done = story.map(BlockStory::end);
             read?;
             if let Some(tape) = &order.tape {
-                let format = (device.format.sample_rate, CHANNELS as u32);
-                tape.hear(&self.block, format, Instant::now());
+                let format = TapeFormat {
+                    sample_rate: device.format.sample_rate,
+                    channels: CHANNELS as u32,
+                };
+                tape.hear(&self.block, order.start, format, Instant::now());
             }
             // Место проверено условием цикла, а писатель у буфера один.
             for sample in &self.block {

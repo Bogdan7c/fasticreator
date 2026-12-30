@@ -7,6 +7,7 @@ use recorder::OpenError;
 use std::{path::Path, process::ExitCode};
 
 pub const FLAG: &str = "--check-report";
+const GOOD: u8 = 0;
 const DAMAGED: u8 = 1;
 const NOT_A_REPORT: u8 = 2;
 
@@ -15,20 +16,21 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{FLAG} needs one folder: the saved report.");
         return ExitCode::from(NOT_A_REPORT);
     };
-    match check_report(Path::new(folder)) {
+    ExitCode::from(verdict(Path::new(folder)))
+}
+
+/// Проверяет отчёт, рассказывает об этом и отвечает кодом возврата.
+pub(crate) fn verdict(folder: &Path) -> u8 {
+    match check_report(folder) {
         Ok(checked) => {
             print!("{}", told(&checked));
-            if checked.is_good() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(DAMAGED)
-            }
+            if checked.is_good() { GOOD } else { DAMAGED }
         }
         Err(error) => {
             eprintln!("{}", words_of(&error));
             // Порченая опись — беда отчёта, а не ошибка в имени папки.
             let is_damaged = matches!(error, OpenError::ManifestIsDamaged);
-            ExitCode::from(if is_damaged { DAMAGED } else { NOT_A_REPORT })
+            if is_damaged { DAMAGED } else { NOT_A_REPORT }
         }
     }
 }

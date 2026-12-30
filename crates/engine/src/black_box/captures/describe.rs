@@ -1,12 +1,14 @@
-//! Снимок словами и числами, по которым его прочтут без программы. Имён из проекта здесь нет: клип назван номером.
+//! Снимок словами и числами, по которым его прочтут без программы. Имён из проекта здесь нет: клип назван номером, а именем и
+//! местом на таймлайне его зовёт окно, у которого проект перед глазами.
+use super::desk::{Shown, Viewer};
 use media_engine::{
-    snaps::{
-        FrameSnaps, HeardSound, Snap, SnapColour, SnapContent, SnapNumbers, SnapPixel, SnapPoint,
-        SnapSide,
-    },
+    snaps::{Snap, SnapColour, SnapContent, SnapNumbers, SnapPixel, SnapPoint, SnapSide, Stretch},
     timeline::PixelSize,
 };
-use recorder::{CaptureColor, CaptureLayout, CaptureNote, CapturePoint, Captured, Reduction};
+use recorder::{
+    CaptureColor, CaptureLayout, CaptureNote, CapturePixel, CapturePoint, Captured, DrawnFor,
+    Reduction,
+};
 use std::sync::Arc;
 use trace::{Id, Moment};
 
@@ -32,12 +34,15 @@ pub(super) const fn snap_of(point: CapturePoint) -> Option<SnapPoint> {
     }
 }
 
-pub(super) fn picture(
-    snaps: &FrameSnaps,
-    snap: &Snap,
-    taken: Moment,
-    content: Arc<[u8]>,
-) -> Captured {
+pub(super) fn picture(shown: &Shown, snap: &Snap, content: Arc<[u8]>) -> Captured {
+    let snaps = &shown.snaps;
+    let drawn_for = match shown.viewer {
+        Viewer::Window => None,
+        Viewer::Client(asked) => Some(DrawnFor {
+            client: asked.client.0,
+            branch: asked.variant.0,
+        }),
+    };
     let (layout, reduced) = match snap.content {
         SnapContent::Picture {
             size,
@@ -57,13 +62,14 @@ pub(super) fn picture(
         }
     };
     Captured {
-        title: title_of(snap),
+        title: title_of(snap, drawn_for),
         note: CaptureNote {
             point: point_of(snap.point),
             clip: snap.clip.clone(),
             frame: snaps.frame.frame.map(|frame| Id::from(frame).to_string()),
             at_seconds: Some(snaps.at.as_secs_f64()),
-            taken,
+            drawn_for,
+            taken: shown.at,
             layout,
             reduced: reduced.into_iter().collect(),
         },
@@ -71,28 +77,27 @@ pub(super) fn picture(
     }
 }
 
-pub(super) fn sound(heard: &HeardSound, taken: Moment) -> Captured {
-    let channels = heard.channels.max(1);
-    let bytes: Vec<u8> = heard
-        .samples
-        .iter()
-        .flat_map(|sample| sample.to_le_bytes())
-        .collect();
-    let missed = (heard.missed > 0).then_some(Reduction::MissedBlocks {
-        blocks: heard.missed,
-    });
+/// Отрезок звука без разрывов. `missed` — сколько кусков лента пропустила за всё время.
+pub(super) fn sound(heard: &Stretch, missed: u64, until: Moment) -> Captured {
+    let channels = heard.format.channels.max(1);
+    let samples = heard.samples.iter();
+    let bytes: Vec<u8> = samples.flat_map(|sample| sample.to_le_bytes()).collect();
+    let missed = (missed > 0).then_some(Reduction::MissedBlocks { blocks: missed });
+    let frames = heard.samples.len() as u64 / u64::from(channels);
+    let seconds = frames as f64 / f64::from(heard.format.sample_rate.max(1));
     Captured {
-        title: "Sound sent to the sound card".to_owned(),
+        title: format!("Sound sent to the sound card, {seconds:.1} s"),
         note: CaptureNote {
             point: CapturePoint::Sound,
             clip: Vec::new(),
             frame: None,
             at_seconds: None,
-            taken,
+            drawn_for: None,
+            taken: until,
             layout: CaptureLayout::Sound {
-                sample_rate: heard.sample_rate,
+                sample_rate: heard.format.sample_rate,
                 channels,
-                frames: heard.samples.len() as u64 / u64::from(channels),
+                frames,
             },
             reduced: missed.into_iter().collect(),
         },
@@ -100,22 +105,29 @@ pub(super) fn sound(heard: &HeardSound, taken: Moment) -> Captured {
     }
 }
 
-fn title_of(snap: &Snap) -> String {
+fn title_of(snap: &Snap, drawn_for: Option<DrawnFor>) -> String {
     let clip = snap.clip.last().copied().unwrap_or_default();
-    match snap.point {
+    let title = match snap.point {
         SnapPoint::Source => format!("Clip {clip}, just decoded"),
         SnapPoint::Clip => format!("Clip {clip}, after its effects and color"),
         SnapPoint::Mask => format!("Mask of clip {clip}"),
         SnapPoint::Matter => format!("Physics of clip {clip}"),
         SnapPoint::Frame => "Finished frame".to_owned(),
+    };
+    match drawn_for {
+        // Человек такого кадра не видел: он ушёл другой программе.
+        Some(DrawnFor { client, branch }) => {
+            format!("{title}, drawn for connection {client}, branch {branch}")
+        }
+        None => title,
     }
 }
 
 fn picture_of(size: PixelSize, pixel: SnapPixel, colour: SnapColour) -> CaptureLayout {
     let pixel = match pixel {
-        SnapPixel::Rgba8 => "rgba8",
-        SnapPixel::Rgba16Float => "rgba16f",
-        SnapPixel::R16Float => "r16f+0",
+        SnapPixel::Rgba8 => CapturePixel::Rgba8,
+        SnapPixel::Rgba16Float => CapturePixel::Rgba16Float,
+        SnapPixel::R16Float => CapturePixel::R16Float,
     };
     let [stage, primaries, transfer] = match colour {
         // Основные цвета — `color::WORKING`.
@@ -126,7 +138,7 @@ fn picture_of(size: PixelSize, pixel: SnapPixel, colour: SnapColour) -> CaptureL
     CaptureLayout::Picture {
         width: size.width,
         height: size.height,
-        pixel: pixel.to_owned(),
+        pixel: pixel.name().to_owned(),
         color: CaptureColor {
             stage: stage.to_owned(),
             primaries: primaries.to_owned(),

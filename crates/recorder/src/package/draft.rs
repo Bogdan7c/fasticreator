@@ -166,6 +166,14 @@ impl Draft {
         self.pieces.iter().map(|piece| &piece.item)
     }
 
+    /// Описание захваченного куска: по нему окно назовёт его человеку подробнее, чем в описи. `None` — кусок не захвачен.
+    pub fn captured(&self, id: ItemId) -> Option<&CaptureNote> {
+        match &self.pieces.get(id.0)?.content {
+            Content::Captured(_, note) => Some(note),
+            _ => None,
+        }
+    }
+
     /// Решает судьбу одного куска. `false` — такого нет.
     pub fn set_included(&mut self, id: ItemId, choice: Choice) -> bool {
         let piece = self.pieces.get_mut(id.0);

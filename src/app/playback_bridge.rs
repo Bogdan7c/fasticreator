@@ -14,6 +14,7 @@ use crate::session::window::Walk;
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
+    black_box::{Screen, Shows},
     editor::DocumentRevision,
     effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
     engine::{
@@ -59,7 +60,7 @@ use media_engine::{
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
     error::EngineError,
-    playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
+    playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView, SourcesChange},
     render::LayerIssue,
     smooth::SmoothShelf,
     snaps::FrameSnaps,
@@ -230,8 +231,8 @@ pub(super) struct PlaybackBridge {
     arrived: Option<DeviceFrame>,
     /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
     to_carry: Option<FrameTrace>,
-    /// Снимки того же кадра для чёрного ящика.
-    to_capture: Option<Arc<FrameSnaps>>,
+    /// Снимки нового кадра на экране, если он с прошлого вопроса сменился. Внутри пусто — его не снимали.
+    to_capture: Option<Option<Arc<FrameSnaps>>>,
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
@@ -713,9 +714,24 @@ impl PlaybackBridge {
         self.to_carry.take()
     }
 
-    /// Снимки кадра, который окно только что забрало.
-    pub(super) fn take_frame_to_capture(&mut self) -> Option<Arc<FrameSnaps>> {
-        self.to_capture.take()
+    /// Что на экране с прошлого вопроса сменилось и сменится ли само: по этому чёрный ящик решает, каких кадров ему ждать.
+    pub(super) fn take_picture_to_capture(&mut self) -> (Shows, Screen) {
+        let shows = self.to_capture.take().map_or(Shows::TheSame, Shows::New);
+        let screen = if self.is_empty() {
+            Screen::Blank
+        } else if self.is_running() {
+            Screen::Moves
+        } else {
+            Screen::Stands
+        };
+        (shows, screen)
+    }
+
+    /// Показывать нечего: проекта нет или в нём ни одного клипа.
+    fn is_empty(&self) -> bool {
+        self.loaded
+            .as_ref()
+            .is_none_or(|loaded| loaded.plan.duration() <= Time::ZERO)
     }
 
     /// Какое место монтажа слышно и когда это измерено. `None` — сейчас не звучит ничего.
@@ -739,6 +755,8 @@ impl PlaybackBridge {
         self.device = Some(device);
         self.loaded = None;
         self.built = None;
+        // Новому проигрывателю ещё не сказали, откуда брать картинку.
+        self.sources = PictureSources::default();
     }
 
     #[cfg(test)]
@@ -778,10 +796,11 @@ impl PlaybackBridge {
         if self.sources != sources
             && let Some(device) = &mut self.device
         {
-            device.draw_from(sources.clone());
+            if device.draw_from(sources.clone()) == SourcesChange::Redraws {
+                // Кадр на экране нарисован по прежнему правилу.
+                self.shown_at = None;
+            }
             self.sources = sources;
-            // Кадр на экране нарисован по прежнему правилу.
-            self.shown_at = None;
         }
     }
 
@@ -1003,17 +1022,13 @@ impl PlaybackBridge {
         player: &mut PlayerState,
     ) {
         self.observe(player);
-        let is_empty = self
-            .loaded
-            .as_ref()
-            .is_none_or(|loaded| loaded.plan.duration() <= Time::ZERO);
         let arrived = self.arrived.take();
-        if is_empty {
+        if self.is_empty() {
             // Пустой монтаж — это отсутствие картинки, а не чёрный кадр.
             frames.clear();
         } else if let Some(frame) = arrived {
             self.to_carry = Some(frame.trace);
-            self.to_capture = frame.snaps.clone();
+            self.to_capture = Some(frame.snaps.clone());
             frames.present(context, frame);
         }
         player.observe_preview_status(self.preview_status(frames, player));

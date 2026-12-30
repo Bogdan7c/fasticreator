@@ -189,7 +189,8 @@ pub struct Captures {
     /// Сколько ждать кадров после события: на паузе их может и не быть.
     #[serde(rename = "wait_ms", with = "milliseconds")]
     pub wait: Duration,
-    /// Всё захваченное вместе. Столько же, не больше, занимают на видеокарте кадры, которые держат наготове.
+    /// Всё захваченное вместе. Столько же, не больше, занимает снятое, но ещё не прочитанное: снимки на видеокарте, у кого бы они
+    /// ни ждали, и лента звука.
     pub memory_bytes: u64,
     /// Содержимое каких видов вообще разрешено захватывать.
     pub contents: BTreeSet<Sensitivity>,
@@ -314,6 +315,7 @@ impl Default for Package {
                 Sensitivity::Technical,
                 Sensitivity::SystemDetails,
                 Sensitivity::Settings,
+                Sensitivity::Fingerprints,
             ]),
             limit_bytes: 2048 * MIB,
             compression: 6,

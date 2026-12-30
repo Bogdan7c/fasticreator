@@ -4,7 +4,7 @@ use super::{
     meter_tape::MeterTape,
     pace::PaceLog,
     programme::{PlannedProgramme, SideView, ViewPace},
-    ready_frames::{FramePurpose, PictureSources, Stills},
+    ready_frames::{FramePurpose, Motion, PictureSources, SourcesChange, Stills},
     skips::{LastFrame, Mark, Room, Stride},
     stumble::{Shown, StumbleWatch},
 };
@@ -236,9 +236,18 @@ impl Session {
         self.sources.snaps.as_ref()?.sound.clone()
     }
 
-    pub(super) fn draw_from(&mut self, sources: PictureSources) {
+    /// Дальше картинку берут отсюда. Отвечает, соберут ли заново уже нарисованное.
+    pub(super) fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
+        let motion = match self.phase {
+            PlaybackPhase::Playing | PlaybackPhase::Buffering => Motion::Plays,
+            PlaybackPhase::Paused | PlaybackPhase::Ended => Motion::Stands,
+        };
+        let change = self.sources.change_to(&sources, motion);
         self.sources = sources;
-        self.redraw();
+        if change == SourcesChange::Redraws {
+            self.redraw();
+        }
+        change
     }
 
     /// Тот же монтаж, но рисуется теперь иначе: готовые кадры надо собрать заново.
@@ -444,11 +453,7 @@ impl Session {
                 trace,
                 purpose,
                 ready_frames: self.ready.len(),
-                snaps: self
-                    .sources
-                    .snaps
-                    .clone()
-                    .filter(|order| order.takes(trace)),
+                snaps: self.sources.snaps_for(purpose, trace),
                 ordered: self.mark(now),
                 document: self.document,
                 content: self.content,

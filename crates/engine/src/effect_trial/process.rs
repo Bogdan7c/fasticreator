@@ -57,14 +57,15 @@ impl HelperJudge {
             Some(Record::Started) | None => {}
         }
         let story = journal::helper(Helper::EffectTrial);
-        self.run_helper(effect)?;
-        let record = self.records.read(fingerprint)?;
-        // Отказать незнакомому эффекту — тоже сделанная работа. Плохо, когда помощник не сказал ничего.
+        let ran = self.run_helper(effect);
+        let record = ran.and_then(|()| self.records.read(fingerprint));
+        // Отказать незнакомому эффекту — тоже сделанная работа. Плохо, когда помощник не сказал ничего, не запустился или итог его
+        // не прочесть: о каждом таком случае сказано раньше, чем ошибка уйдёт дальше.
         story.is_over(match &record {
-            Some(Record::Finished(_)) => HelperIs::Done,
-            Some(Record::Started) | None => HelperIs::Failed,
+            Ok(Some(Record::Finished(_))) => HelperIs::Done,
+            Ok(Some(Record::Started) | None) | Err(_) => HelperIs::Failed,
         });
-        match record {
+        match record? {
             Some(Record::Finished(outcome)) => Ok(outcome),
             Some(Record::Started) => self.interrupted(effect),
             None => Err(std::io::Error::other("the checker did not start")),

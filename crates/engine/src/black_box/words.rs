@@ -13,7 +13,7 @@ pub const fn piece(kind: PieceKind) -> &'static str {
         PieceKind::Outline => "Structure of the project, without names, texts and paths",
         PieceKind::Settings => "Settings",
         PieceKind::Seeds => "Seeds of random motion",
-        PieceKind::Inputs => "Source files: links and fingerprints",
+        PieceKind::Inputs => "Source files: kind, size and whether they were in place",
         PieceKind::Records => "What the editor recorded",
         PieceKind::Causes => "What led to what",
         PieceKind::Frame => "Captured picture",
@@ -71,10 +71,14 @@ pub const fn sensitivity(what: Sensitivity) -> &'static str {
         Sensitivity::Sound => "sound from the project",
         Sensitivity::ResourceContents => "contents of video memory",
         Sensitivity::FreeText => "text of any kind",
+        Sensitivity::Fingerprints => {
+            "fingerprints of your source files: whoever has the same file can recognize it"
+        }
     }
 }
 
-/// Видно ли в таком куске что-то о человеке или его работе. Об этом страница предупреждает рядом с галочкой.
+/// Видно ли в таком куске что-то о человеке или его работе. Об этом страница предупреждает рядом с галочкой, а программе такого не дают
+/// вовсе.
 pub const fn is_personal(what: Sensitivity) -> bool {
     !matches!(
         what,

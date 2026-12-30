@@ -477,7 +477,7 @@ impl EditorApp {
         app.black_box.watch_project(&host);
         let facts = crate::workspace::facts_for_report(app.workspace.settings());
         app.black_box.describe_settings(facts);
-        app.black_box.captures().wake_with({
+        app.black_box.captures().attach_window({
             let wake = wake.clone();
             move || wake()
         });
@@ -872,8 +872,8 @@ impl EditorApp {
     /// находится правка, из-за которой он нарисован.
     pub(crate) fn take_frame_to_carry(&mut self) -> Option<trace::FrameTrace> {
         // Снимки читают, только когда сам кадр уже уходит на экран.
-        let snaps = self.playback.take_frame_to_capture();
-        self.black_box.captures().shown(snaps);
+        let (shows, screen) = self.playback.take_picture_to_capture();
+        self.black_box.captures().window_shows(shows, screen);
         self.playback.take_frame_to_carry()
     }
 

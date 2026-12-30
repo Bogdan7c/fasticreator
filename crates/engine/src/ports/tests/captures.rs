@@ -1,6 +1,6 @@
 //! Глубокий захват чужой программой: просьба, список, байты и права на каждый вид содержимого.
 use super::*;
-use crate::black_box::BlackBox;
+use crate::black_box::{BlackBox, Screen, Shows};
 use recorder::{CapturePoint, Settings as RecorderSettings};
 use trace::Recorder;
 
@@ -69,6 +69,44 @@ fn a_program_takes_a_frame_from_inside_and_reads_it() {
     // Та же просьба второй раз снимает не второй раз, а отвечает прежним номером.
     let again = program.act("capture", CAPTURE, json!({})).unwrap();
     assert_eq!(again["incident"], incident);
+}
+
+/// У программы есть окно. Просьба снимает то, что на экране, а не кадр, который та же программа просит себе; свои кадры снимают, если
+/// так и сказано, и по каждому видно, кому и по какой ветке его рисовали.
+#[test]
+fn a_program_tells_the_screen_from_its_own_frames() {
+    let (bench, black_box) = ready();
+    let captures = black_box.captures();
+    captures.attach_window(|| {});
+    captures.window_shows(Shows::TheSame, Screen::Moves);
+    let program = bench.program("doctor", &ALL);
+    let lease = || {
+        let frame = program.lease("project.frame", json!({ "at": "0s" }));
+        drop(program.bytes(&frame.unwrap()));
+    };
+    let pieces = |incident: &Value| {
+        let input = json!({ "incident": incident });
+        let listed = program.read(CAPTURES, input, None).unwrap().items;
+        listed["pieces"].as_array().unwrap().clone()
+    };
+    let of_screen = program.act("screen", CAPTURE, json!({})).unwrap();
+    lease();
+    assert_eq!(captures.status().taking, 1, "чужой кадр пошёл в счёт");
+    // Человек поставил паузу, а показывать нечего: съёмка экрана кончилась ни с чем.
+    captures.window_shows(Shows::TheSame, Screen::Blank);
+    assert!(captures.wait_until_done(PATIENCE));
+    assert_eq!(pieces(&of_screen["incident"]), Vec::<Value>::new());
+
+    let own = json!({ "own_frames": true });
+    let own = program.act("own", CAPTURE, own).unwrap();
+    lease();
+    assert!(captures.wait_until_done(PATIENCE));
+    let taken = pieces(&own["incident"]);
+    assert_eq!(taken.len(), 2);
+    for piece in &taken {
+        assert!(piece["drawn_for"]["client"].is_u64(), "{piece}");
+        assert_eq!(piece["drawn_for"]["branch"], 1);
+    }
 }
 
 #[test]

@@ -22,6 +22,7 @@ fn piece(stand: &Stand, point: CapturePoint, bytes: usize) -> Captured {
             clip: Vec::new(),
             frame: None,
             at_seconds: None,
+            drawn_for: None,
             taken: stand.journal.now(),
             layout: CaptureLayout::Numbers {
                 words: bytes as u64 / 4,

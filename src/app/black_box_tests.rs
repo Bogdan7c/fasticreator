@@ -36,7 +36,7 @@ use recorder::{FlightRecorder, Folders, Package, Ports};
 use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -77,7 +77,9 @@ impl Bench {
             let change = WorkspaceAction::SetBlackBox(Box::new(touched));
             window.app().apply_workspace_action(change, &context);
         }
-        window.app().black_box = BlackBox::on(journal.clone(), recorder);
+        let black_box = BlackBox::on(journal.clone(), recorder);
+        black_box.captures().attach_window(|| {});
+        window.app().black_box = black_box;
         let writer = journal.writer(&WRITER).unwrap();
         Self {
             window,
@@ -547,20 +549,33 @@ fn the_editor_starts_with_a_broken_or_absurd_settings_file() {
     );
 }
 
-/// Журнал всей программы: проигрыватель и экспорт пишут только в него. Ставится один раз на процесс.
-fn shared_journal(settings: &BlackBoxSettings) -> Recorder {
+/// Журнал всей программы и очередь к нему.
+struct SharedJournal {
+    journal: Recorder,
+    _turn: MutexGuard<'static, ()>,
+}
+
+/// Проигрыватель и экспорт пишут только в этот журнал, и он один на процесс. Уровень подробности у него тоже один, а роли потоков у
+/// проверок одинаковые, поэтому пользуются им по очереди: иначе соседка убавила бы записи на ходу или выдала свои за чужие.
+fn shared_journal(settings: &BlackBoxSettings) -> SharedJournal {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     if trace::installed().is_none() {
         let journal = Recorder::new(recorder_settings(settings).rings()).unwrap();
-        // Соседняя проверка могла успеть раньше: тогда берётся её журнал.
+        // Свой журнал мог поставить кто-то ещё: тогда берётся он.
         let _already = trace::install(journal);
     }
-    trace::installed().expect("общий журнал").clone()
+    SharedJournal {
+        journal: trace::installed().expect("общий журнал").clone(),
+        _turn: turn,
+    }
 }
 
 #[test]
 fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
     let settings = BlackBoxSettings::default();
-    let journal = shared_journal(&settings);
+    let shared = shared_journal(&settings);
+    let journal = shared.journal.clone();
     let ports = Ports {
         storages: Arc::new(Folders),
         signals: Vec::new(),
@@ -625,7 +640,8 @@ fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
 
 #[test]
 fn a_failed_export_appears_in_the_list() {
-    let journal = shared_journal(&BlackBoxSettings::default());
+    let shared = shared_journal(&BlackBoxSettings::default());
+    let journal = shared.journal.clone();
     let mut window = Window::new();
     let settings = quick(|_| {}).recorder(None);
     window.app().black_box = BlackBox::on(journal, settings);

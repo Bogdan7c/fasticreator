@@ -196,6 +196,13 @@ impl Report {
             offer("inputs", PieceKind::Inputs, "json", &technical),
             &told,
         );
+        let prints = inputs::prints(&links);
+        if !prints.is_empty() {
+            let about = [Sensitivity::Fingerprints];
+            let offer = offer("input-prints", PieceKind::Inputs, "json", &about);
+            let title = "Fingerprints of the source files".to_owned();
+            self.add_json(Offer { title, ..offer }, &prints);
+        }
         if !links.is_empty() {
             let about = [Sensitivity::FilePaths, Sensitivity::ProjectText];
             let offer = offer("input-names", PieceKind::Inputs, "json", &about);

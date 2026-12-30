@@ -1,4 +1,4 @@
-//! Входные файлы проекта в отчёте: ссылки с отпечатками вместо содержимого.
+//! Входные файлы проекта в отчёте: вместо содержимого — ссылки и, отдельно от них, отпечатки.
 use document::{model::project::Project, project_file::FilePrint};
 use recorder::Cancel;
 use serde::Serialize;
@@ -36,12 +36,31 @@ pub(super) struct InputLink {
     pub extension: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
-    /// SHA-256 длины и трёх кусков: начала, середины и конца.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sha256_of_ends: Option<String>,
+    /// Отпечаток лежит в отчёте отдельно ([`InputPrint`]).
+    #[serde(skip)]
+    pub print: Option<String>,
     /// Файл записали уже после беды: тогда он был другим.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub changed_since: bool,
+}
+
+/// Отпечаток того же файла. Отдельно, потому что по нему файл узнает всякий, у кого есть такой же: программе его не отдают.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct InputPrint<'a> {
+    pub id: u64,
+    /// SHA-256 длины и трёх кусков: начала, середины и конца.
+    pub sha256_of_ends: &'a str,
+}
+
+/// Отпечатки тех файлов, которые удалось прочесть.
+pub(super) fn prints(links: &[InputLink]) -> Vec<InputPrint<'_>> {
+    let read = links.iter().filter_map(|link| {
+        Some(InputPrint {
+            id: link.id,
+            sha256_of_ends: link.print.as_deref()?,
+        })
+    });
+    read.collect()
 }
 
 /// Имя и место того же файла: отдельно, потому что без согласия человека их не отдают.
@@ -76,7 +95,7 @@ pub(super) fn links(project: &Project, happened: SystemTime, cancel: &Cancel) ->
                 let written = file.modified().unwrap_or(UNIX_EPOCH);
                 written > happened
             }),
-            sha256_of_ends: seen.map(|(_, print)| print),
+            print: seen.map(|(_, print)| print),
         }
     })
     .collect()

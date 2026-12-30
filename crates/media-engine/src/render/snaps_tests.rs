@@ -1,6 +1,7 @@
 //! Снимки изнутри кадра: числа в них те самые, а без заказа не занято ничего.
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::snaps::SnapRoom;
 use crate::{
     render::{FrameRenderer, RenderPace, RenderedFrame},
     test_support::*,
@@ -18,8 +19,9 @@ fn order(points: &[SnapPoint]) -> SnapOrder {
         clip: None,
         longest_side: 64.try_into().unwrap(),
         most_numbers: 1 << 20,
-        most_bytes: 16 << 20,
+        room: SnapRoom::of(16 << 20),
         every: 1.try_into().unwrap(),
+        turn: 0,
         sound: None,
     }
 }
@@ -243,7 +245,7 @@ fn without_an_order_nothing_is_taken_and_nothing_is_added() {
 #[test]
 fn a_small_room_and_a_named_clip_are_obeyed() {
     let tight = SnapOrder {
-        most_bytes: 64 * 36 * 4,
+        room: SnapRoom::of(64 * 36 * 4),
         ..order(&[SnapPoint::Clip, SnapPoint::Frame])
     };
     let frame = draw(&gpu(), &montage(), Some(tight));
@@ -261,6 +263,46 @@ fn a_small_room_and_a_named_clip_are_obeyed() {
         frame.snaps.as_ref().unwrap().pieces.len()
     };
     assert_eq!((count(CLIP), count(CLIP + 1)), (1, 0));
+}
+
+/// Предел один на все кадры, пока их снимки живы, у кого бы они ни лежали, а отпущенное место снова годится.
+#[test]
+fn the_room_is_shared_by_every_frame_that_is_still_held() {
+    let bytes = 64 * 36 * 4;
+    let shared = SnapOrder {
+        room: SnapRoom::of(2 * bytes),
+        ..order(&[SnapPoint::Frame])
+    };
+    let taken = || draw(&gpu(), &montage(), Some(shared.clone()));
+    let refused = |frame: &RenderedFrame| frame.snaps.as_ref().unwrap().refused.len();
+    let (first, second, third) = (taken(), taken(), taken());
+    assert_eq!([&first, &second, &third].map(refused), [0, 0, 1]);
+    assert_eq!(shared.room.used(), 2 * bytes);
+    drop(first);
+    assert_eq!(shared.room.used(), bytes);
+    assert_eq!(refused(&taken()), 0);
+}
+
+/// Шейдер снимка не собрался: снимка нет, причина названа, кадр прежний, а место под несостоявшийся снимок не занято.
+#[test]
+fn a_shader_that_does_not_build_takes_no_room() {
+    let folder = std::env::temp_dir().join(format!("fasticreator-snap-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("snap.wgsl"), "это не шейдер").unwrap();
+    let origin = gpu::ShaderOrigin::Folder(folder.clone());
+    let mut renderer = FrameRenderer::with_shaders(gpu(), RenderPace::Offline, origin);
+    let wanted = order(&[SnapPoint::Clip, SnapPoint::Frame]);
+    renderer.snap_next(Some(Arc::new(wanted.clone())));
+    let frame = renderer.render(&montage(), seconds(0.5), CANVAS);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let frame = frame.unwrap();
+    let snaps = frame.snaps.as_ref().unwrap();
+    assert_eq!(snaps.pieces.len(), 0);
+    assert_eq!(
+        snaps.refused,
+        [SnapPoint::Clip, SnapPoint::Frame].map(|own| (own, SnapRefusal::Failed))
+    );
+    assert_eq!(wanted.room.used(), 0, "место занято снимком, которого нет");
 }
 
 #[derive(Debug)]

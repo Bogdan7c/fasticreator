@@ -4,6 +4,7 @@ use crate::{
     black_box::{
         ReportDraft, ReportRefusal, SettingFact,
         checking::{check_report, told},
+        words,
     },
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
@@ -148,7 +149,10 @@ fn a_report_holds_the_project_of_that_moment_and_not_a_later_one() {
         (&file["bytes"], &file["extension"]),
         (&700_000.into(), &"mov".into())
     );
-    assert_eq!(file["sha256_of_ends"].as_str().unwrap().len(), 64);
+    let prints = file_of(&package, PieceKind::Inputs, "Fingerprints");
+    let prints: serde_json::Value = serde_json::from_slice(&prints).unwrap();
+    assert_eq!(prints[0]["id"], file["id"]);
+    assert_eq!(prints[0]["sha256_of_ends"].as_str().unwrap().len(), 64);
     assert!(file["changed_since"].is_null(), "файл записали до беды");
 }
 
@@ -240,5 +244,26 @@ fn a_damaged_or_unreadable_report_is_told_from_a_good_one() {
     let package = desk.save(&desk.draft(desk.trouble()), "without files");
     let checked = check_report(&package).unwrap();
     assert!(checked.is_good());
-    assert!(told(&checked).contains("Source files: links and fingerprints: it could not be read"));
+    let words = "Source files: kind, size and whether they were in place: it could not be read";
+    assert!(told(&checked).contains(words));
+}
+
+/// По отпечатку узнают файл, который есть и у другого. Человек отдаёт его, если не снял галочку, и предупреждён словами, а программе
+/// отпечатков не дают, хотя вид и размер файлов она видит.
+#[test]
+fn fingerprints_go_out_with_a_warning_and_never_to_a_program() {
+    let desk = desk();
+    let mut draft = desk.draft(desk.trouble());
+    let is_of_prints =
+        |item: &&recorder::Item| item.sensitivity.contains(&Sensitivity::Fingerprints);
+    let is_ticked = draft.items().find(is_of_prints).unwrap().is_included;
+    assert!(is_ticked, "строку не отмечают сами");
+    assert!(words::is_personal(Sensitivity::Fingerprints));
+    assert!(words::sensitivity(Sensitivity::Fingerprints).contains("can recognize it"));
+    let by_person = everything(&desk.save(&draft, "by a person"));
+    assert!(by_person.contains("sha256_of_ends"));
+    draft.leave_out_the_personal();
+    let by_program = everything(&desk.save(&draft, "by a program"));
+    assert!(!by_program.contains("sha256_of_ends"));
+    assert!(by_program.contains("700000"), "размер файла пропал");
 }

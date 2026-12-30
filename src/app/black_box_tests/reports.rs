@@ -18,7 +18,7 @@ fn bench(target: &Path) -> Bench {
     bench
 }
 
-fn everything(package: &Path) -> String {
+pub(super) fn everything(package: &Path) -> String {
     let files = std::fs::read_dir(package).unwrap().flatten();
     let read = files.map(|file| std::fs::read(file.path()).unwrap());
     read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -33,7 +33,7 @@ fn tick(window: &mut Window, label: &str) {
     flip(window, label);
 }
 
-fn save(bench: &mut Bench) {
+pub(super) fn save(bench: &mut Bench) {
     bench.window.app().state.last_notice = None;
     press(&mut bench.window, "Choose where to save…");
     bench.wait("отчёт записан", |window| {

@@ -3,7 +3,9 @@ use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline}
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
-    playback::{PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, SideView},
+    playback::{
+        Motion, PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, SideView, SourcesChange,
+    },
     render::LayerIssue,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -150,10 +152,16 @@ impl PlaybackDevice for FakePlayback {
         self.state().muted = muted;
     }
 
-    fn draw_from(&mut self, sources: PictureSources) {
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
         let mut state = self.state();
+        let motion = match state.phase {
+            PlaybackPhase::Playing | PlaybackPhase::Buffering => Motion::Plays,
+            PlaybackPhase::Paused | PlaybackPhase::Ended => Motion::Stands,
+        };
+        let change = state.sources.change_to(&sources, motion);
         state.sources = sources;
-        state.dirty = true;
+        state.dirty |= change == SourcesChange::Redraws;
+        change
     }
 
     fn poll_position(&mut self) -> MediaTime {

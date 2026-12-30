@@ -250,7 +250,7 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
-| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side` | `read_deep` |
+| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep` |
 | `diagnostics.save_report` | `incident`, `path` | `read_deep`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
@@ -461,7 +461,7 @@ macOS отвечает «connection refused» и живому редактору
 | `diagnostics.journal` | Записи по порядку. Отбирают по времени (`seconds`, `from_ns` и `to_ns`), происшествию, предмету (`about`), своей операции (`operation` — имя, под которым вы её прислали), ветке (`branch`), подсистемам и именам |
 | `diagnostics.explain` | На что ушло время у кадра, плана или работы |
 | `diagnostics.chain` | Путь от просьбы до показа со всеми разветвлениями. Концы пути — в `arrivals`, погрешность часов — в `error_ns` |
-| `diagnostics.captures` | Что снято: точка, размеры, цвет, чем ужато. Сами байты — ресурсы `diagnostics.captured_picture`, `diagnostics.captured_sound`, `diagnostics.captured_numbers` |
+| `diagnostics.captures` | Что снято: точка, размеры, цвет, чем ужато, кому рисовали кадр (`drawn_for`). Сами байты — ресурсы `diagnostics.captured_picture`, `diagnostics.captured_sound`, `diagnostics.captured_numbers` |
 | `diagnostics.report` | Что известно о происшествии |
 | `diagnostics.contents` | Из чего составился бы отчёт, чего в нём нет и чего по нему не сказать |
 
@@ -470,7 +470,11 @@ macOS отвечает «connection refused» и живому редактору
 - Байты снятого открывает право на их содержимое: картинку — `read_frames`, звук — `read_sound`, числа физики — `read_deep`.
 - Просьба снимет не больше, чем человек разрешил в настройках: точки, кадры, размер. Кадры до просьбы есть, только если захват держали
   наготове.
-- Имён, текстов, картинок и звука отчёт программы не содержит никогда. Добавляет их только человек в окне.
+- Снимается то, что на экране: идёт игра — ближайшие кадры, стоит пауза — один стоящий кадр. Нужны кадры, которые вы сами просите через
+  `project.frame`, — скажите `own_frames: true`. У программы без окна других кадров нет, и снимаются они. Чужих кадров съёмка не берёт, а у
+  вашего в `drawn_for` стоят номер подключения и ветка.
+- Звук приходит отрезками без разрывов: пауза и прыжок начинают новый. `taken_ns` у отрезка — когда свели его последний отсчёт.
+- Имён, текстов, картинок, звука и отпечатков исходников отчёт программы не содержит никогда. Добавляет их только человек в окне.
 - Поле `is_complete` со значением `false` значит, что часть записей потеряна, обрезана или не велась. Молчание такого ответа ничего не
   доказывает: кто молчал, сказано в `blind`, что потеряно — в `losses`.
 - Готовый отчёт проверяет сама программа, ни окна, ни проекта ей не нужно: `fasticreator --check-report <папка>`. Код выхода 0 — отчёт цел и

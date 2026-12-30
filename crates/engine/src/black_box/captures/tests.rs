@@ -1,10 +1,13 @@
 //! Съёмка вокруг беды: настоящий рисовальщик, настоящий рекордер, показ изображает проверка.
 #![allow(clippy::unwrap_used)]
+mod memory;
+mod screen;
+mod sound;
+
 use super::*;
 use crate::black_box::BlackBox;
 use media_engine::{
     render::{FrameRenderer, RenderPace},
-    snaps::SoundTape,
     test_support::{clip, gpu, own_gpu, range, segment, solid, timeline},
     time::MediaTime,
     timeline::{PixelSize, Timeline, VisualContent, VisualStyle},
@@ -43,6 +46,7 @@ fn settings(change: impl FnOnce(&mut RecorderSettings)) -> RecorderSettings {
 }
 
 impl Bench {
+    /// Программа с окном, в котором идёт игра.
     fn new(settings: RecorderSettings) -> Self {
         Self::on(gpu(), settings)
     }
@@ -52,8 +56,13 @@ impl Bench {
         let content = VisualContent::Media(segment(solid("808080"), 0.0));
         let mut shown = clip(CLIP, content, VisualStyle::default());
         shown.range = range(0.0, 100.0);
+        let black_box = BlackBox::on(journal.clone(), settings);
+        black_box.captures().attach_window(|| {});
+        black_box
+            .captures()
+            .window_shows(Shows::TheSame, Screen::Moves);
         Self {
-            black_box: BlackBox::on(journal.clone(), settings),
+            black_box,
             writer: journal.writer(&WRITER).unwrap(),
             renderer: FrameRenderer::new(gpu, RenderPace::Offline),
             timeline: timeline(vec![vec![shown]]),
@@ -67,12 +76,17 @@ impl Bench {
 
     /// Рисует и «показывает» следующий кадр: кадр номер `n` стоит на секунде `n`.
     fn show(&mut self) {
+        let snaps = self.draw(self.captures().order());
+        self.captures()
+            .window_shows(Shows::New(snaps), Screen::Moves);
+    }
+
+    fn draw(&mut self, order: Option<Arc<SnapOrder>>) -> Option<Arc<FrameSnaps>> {
         let at = MediaTime::from_ticks(i64::from(self.next) * media_engine::time::TICKS_PER_SECOND);
         self.next += 1;
-        let captures = self.captures();
-        self.renderer.snap_next(captures.order());
+        self.renderer.snap_next(order);
         let frame = self.renderer.render(&self.timeline, at, SIZE).unwrap();
-        captures.shown(frame.snaps);
+        frame.snaps
     }
 
     /// Записывает беду и ждёт, пока рекордер её закрепит. Номер — её происшествия.
@@ -216,9 +230,16 @@ fn a_full_shelf_refuses_and_counts() {
         let captures = bench.captures();
         bench.renderer.snap_next(captures.order());
         let frame = bench.renderer.render(&bench.timeline, MediaTime::ZERO, own);
-        captures.shown(frame.unwrap().snaps);
+        captures.window_shows(Shows::New(frame.unwrap().snaps), Screen::Moves);
         // Поток съёмки успевает: здесь проверяют место, а не скорость.
-        thread::sleep(Duration::from_millis(20));
+        let shared = captures.0.unwrap();
+        let is_read = || {
+            let desk = locked(&shared.desk);
+            desk.errands.is_empty() && !desk.is_reading
+        };
+        while !is_read() {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
     // В мегабайт помещается один кадр в девятьсот килобайт.
     assert_eq!(bench.captured(asked).len(), 1);
@@ -227,72 +248,6 @@ fn a_full_shelf_refuses_and_counts() {
         (status.refused, status.last_refusal),
         (4, Some(Refusal::NoRoom))
     );
-}
-
-/// На паузе кадров нет. Съёмка ждёт их не вечно, а потом говорит, что кончилась.
-#[test]
-fn a_capture_does_not_wait_for_frames_forever() {
-    let bench = Bench::new(settings(|own| {
-        own.captures.wait = Duration::from_millis(200);
-    }));
-    let asked = bench.captures().ask(&CaptureWish::default()).unwrap();
-    assert_eq!(bench.captures().status().taking, 1);
-    assert_eq!(bench.frames(asked), Vec::<f64>::new());
-    assert_eq!(bench.captures().status().taking, 0);
-}
-
-/// Звук вырезан вокруг события: столько до него и столько после, а не вся лента.
-#[test]
-fn the_sound_around_the_trouble_is_cut_from_the_tape() {
-    let journal = Recorder::new(RecorderSettings::default().rings()).unwrap();
-    let tape = SoundTape::of(1000);
-    // Сто отсчётов в секунду, один канал; число отсчёта — его номер.
-    let block: Vec<f32> = (0..1000).map(|own| own as f32).collect();
-    let end = Instant::now();
-    tape.hear(&block, (100, 1), end);
-    let until = journal.moment(end);
-    let window = (Duration::from_secs(2), Duration::from_secs(1));
-    let cut = |fired| around(tape.heard(), until, fired, window);
-    // Беда за три секунды до конца ленты: ей принадлежат отсчёты с пятисотого по восьмисотый.
-    let heard = cut(until - Duration::from_secs(3)).unwrap();
-    assert_eq!((heard.samples[0], heard.samples.len()), (500.0, 300));
-    // Лента кончилась за секунду до беды: осталась одна секунда из двух.
-    let heard = cut(until + Duration::from_secs(1)).unwrap();
-    assert_eq!((heard.samples[0], heard.samples.len()), (900.0, 100));
-    assert!(cut(until + Duration::from_secs(60)).is_none(), "давно тихо");
-}
-
-/// Снятый звук доходит до рекордера той же дорогой, что и кадры.
-#[test]
-fn sound_that_went_to_the_card_is_captured_with_the_trouble() {
-    let bench = Bench::new(settings(|own| {
-        own.captures.enabled = true;
-        own.captures.points = BTreeSet::from([CapturePoint::Sound]);
-        own.captures.sound_before = Duration::from_millis(500);
-        own.captures.sound_after = Duration::from_millis(100);
-    }));
-    let order = bench.captures().order().unwrap();
-    assert!(order.points.is_empty(), "ради звука кадров не снимают");
-    let tape = order.sound.clone().unwrap();
-    let block = vec![0.25_f32; 9600];
-    tape.hear(&block, (48_000, 2), Instant::now());
-    let asked = bench.captures().ask(&CaptureWish::default()).unwrap();
-    thread::sleep(Duration::from_millis(20));
-    tape.hear(&block, (48_000, 2), Instant::now());
-    let captured = bench.captured(asked);
-    assert_eq!(captured.len(), 1);
-    let CaptureLayout::Sound {
-        sample_rate,
-        channels,
-        frames,
-    } = captured[0].note.layout
-    else {
-        panic!("снят не звук");
-    };
-    assert_eq!((sample_rate, channels), (48_000, 2));
-    assert!((4800..=9600).contains(&frames), "{frames}");
-    assert_eq!(captured[0].content.len() as u64, frames * 8);
-    assert_eq!(captured[0].content[..4], 0.25_f32.to_le_bytes());
 }
 
 /// По описанию видно, чей это снимок и как понимать его цвет.

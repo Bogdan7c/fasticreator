@@ -145,6 +145,7 @@ fn incident(settings: Settings, witness: Witness) -> (Stand, Draft, Arc<Witness>
             clip: vec![7],
             frame: Some("frame:6".to_owned()),
             at_seconds: Some(0.2),
+            drawn_for: None,
             taken: stand.journal.now(),
             layout: CaptureLayout::Picture {
                 width: 2,

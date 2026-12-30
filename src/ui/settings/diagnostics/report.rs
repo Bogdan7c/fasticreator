@@ -46,7 +46,8 @@ impl ReportView {
 #[derive(Debug, Clone)]
 pub struct Composition {
     pub incident: FragmentId,
-    pub items: Vec<Item>,
+    /// Каждый кусок и то, как его зовут здесь: снятое названо именем клипа, хотя в самом отчёте имени нет.
+    pub items: Vec<(String, Item)>,
     pub total: Total,
     pub limit_bytes: u64,
     pub missing: Vec<Missing>,
@@ -57,7 +58,13 @@ impl From<&ReportDraft> for Composition {
     fn from(draft: &ReportDraft) -> Self {
         Self {
             incident: draft.incident(),
-            items: draft.items().cloned().collect(),
+            items: draft
+                .items()
+                .map(|item| {
+                    let title = words::item_title(item, draft.taken_from(item.id));
+                    (title, item.clone())
+                })
+                .collect(),
             total: draft.total(),
             limit_bytes: draft.limit_bytes(),
             missing: draft.missing().to_vec(),
@@ -119,7 +126,8 @@ fn choosing(
     ));
     ui.colored_label(theme.text_secondary, words::REPORT_PROMISE);
     ui.add_space(4.0);
-    let is_guarded = |item: &&Item| item.sensitivity.iter().any(|own| is_personal(*own));
+    let is_guarded =
+        |(_, item): &&(String, Item)| item.sensitivity.iter().any(|own| is_personal(*own));
     let (guarded, plain): (Vec<_>, Vec<_>) = composition.items.iter().partition(is_guarded);
     plain.iter().for_each(|item| piece(ui, config, item, asked));
     if !guarded.is_empty() {
@@ -173,10 +181,14 @@ fn choosing(
     });
 }
 
-fn piece(ui: &mut Ui, config: &AppConfig, item: &Item, asked: &mut Vec<DiagnosticsAction>) {
-    let title = words::item_title(item);
+fn piece(
+    ui: &mut Ui,
+    config: &AppConfig,
+    (title, item): &(String, Item),
+    asked: &mut Vec<DiagnosticsAction>,
+) {
     ui.horizontal(|line| {
-        if ticked(line, config, &title, item.is_included) {
+        if ticked(line, config, title, item.is_included) {
             let choice = if item.is_included {
                 Choice::Exclude
             } else {

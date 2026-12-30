@@ -73,7 +73,12 @@ fn told(ui: &mut Ui, config: &AppConfig, journey: &Journey) {
     let theme = &config.theme;
     let quiet = theme.text_secondary;
     if journey.links.is_empty() {
-        ui.colored_label(quiet, words::NOTHING_TO_FOLLOW);
+        let why = if journey.is_complete {
+            words::NOTHING_TO_FOLLOW
+        } else {
+            words::BEGINNING_IS_GONE
+        };
+        ui.colored_label(quiet, why);
         return;
     }
     if !journey.delays.is_empty() {

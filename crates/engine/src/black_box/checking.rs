@@ -1,7 +1,7 @@
 //! Проверка сохранённого отчёта без окна и без исходного проекта: цел ли он, хватает ли его и читается ли то, что внутри.
 use super::words;
 use document::project_file::decode;
-use recorder::{CaptureLayout, Folders, OpenError, Package, PackageCheck, PackedFile, PieceKind};
+use recorder::{Folders, OpenError, Package, PackageCheck, PackedFile, PieceKind};
 use serde::de::IgnoredAny;
 use std::path::Path;
 
@@ -62,7 +62,9 @@ fn look_into(file: &PackedFile, content: &[u8]) -> Result<(), String> {
         PieceKind::Frame | PieceKind::Buffer | PieceKind::Sound => {
             let note = file.capture.as_ref();
             let note = note.ok_or("nothing says how to read it")?;
-            let expected = bytes_of(&note.layout)
+            let expected = note
+                .layout
+                .bytes()
                 .ok_or_else(|| format!("this version does not know its layout: {note}"))?;
             if expected == content.len() as u64 {
                 Ok(())
@@ -76,30 +78,6 @@ fn look_into(file: &PackedFile, content: &[u8]) -> Result<(), String> {
             json.map(drop).map_err(|error| error.to_string())
         }
         _ => Ok(()),
-    }
-}
-
-/// Сколько байт обещает описание снимка. `None` — такого вида точек эта версия не знает.
-fn bytes_of(layout: &CaptureLayout) -> Option<u64> {
-    match layout {
-        CaptureLayout::Picture {
-            width,
-            height,
-            pixel,
-            ..
-        } => {
-            let pixel = match pixel.as_str() {
-                "r16float" => 2,
-                "rgba8" => 4,
-                "rgba16float" => 8,
-                _ => return None,
-            };
-            Some(u64::from(*width) * u64::from(*height) * pixel)
-        }
-        CaptureLayout::Numbers { words, .. } => Some(words * 4),
-        CaptureLayout::Sound {
-            channels, frames, ..
-        } => Some(frames * u64::from(*channels) * 4),
     }
 }
 

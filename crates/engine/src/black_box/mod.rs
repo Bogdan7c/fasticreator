@@ -15,12 +15,16 @@ mod journey;
 mod papers;
 mod report;
 mod signals;
+mod taken_from;
 #[cfg(test)]
 mod tests;
 mod witness;
 pub mod words;
 
-pub use captures::{CaptureStatus, CaptureWish, Captures, Refusal as CaptureRefusal};
+pub use captures::{
+    CaptureStatus, CaptureWish, Captures, FrameClient, Refusal as CaptureRefusal, Screen, Shows,
+    Whose,
+};
 pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
@@ -28,6 +32,7 @@ pub use journey::{ARRIVALS, Journey, JourneyEnd, JourneyLink, Opened};
 pub use papers::{CardFacts, SettingFact};
 pub use recorder::{DiskState, FragmentId, Kin, Settings, Status};
 pub use report::ReportDraft;
+pub use taken_from::{NamedClip, TakenFrom};
 pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subject_of};
 
 use desk::{Answer, Desk, Job};

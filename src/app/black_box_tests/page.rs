@@ -401,6 +401,14 @@ fn diagnostics_gallery() {
     turn_on_ready_frames(&mut bench);
     bench.window.press(Modifiers::NONE, Key::Escape);
     shoot(&mut bench, "6-sign-in-the-window");
+    let (mut bench, ..) = captures::with_everything_taken(&home.path().join("captured"));
+    bench.window.harness.set_size(Vec2::new(1360.0, 780.0));
+    bench.open_page();
+    bench.window.click("Save report\u{2026}");
+    bench.wait_for_words("What goes into the report");
+    let words = "Shows something of your work or files";
+    bench.window.harness.get_by_label(words).scroll_to_me();
+    shoot(&mut bench, "7-captured-report");
 }
 
 /// Заголовок раздела: у таблицы уровней есть столбцы с такими же именами.

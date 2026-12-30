@@ -7,7 +7,7 @@ use super::{
 use crate::{
     snaps::{
         FrameSnaps, Snap, SnapColour, SnapContent, SnapNumbers, SnapOrder, SnapPixel, SnapPoint,
-        SnapRefusal, SnapSide, room,
+        SnapRefusal, SnapSide, TakenRoom, storage,
     },
     time::MediaTime,
     timeline::{Matter, PixelSize},
@@ -32,8 +32,8 @@ const NUMBERS_GROUP: u32 = 64;
 const MOST_GROUPS: u32 = 65_535;
 const WORD: u64 = 4;
 
-/// Буфер, в который лёг снимок.
-type Taken = Result<Buffer, SnapRefusal>;
+/// Буфер, в который лёг снимок, и занятое им место. Не вышло снять — место возвращается само.
+type Taken = Result<(Buffer, TakenRoom), SnapRefusal>;
 
 /// Заказ на ближайший кадр и то, что в нём уже снято. Пустой не занимает ничего.
 #[derive(Default)]
@@ -41,7 +41,6 @@ pub(super) struct Snapper {
     order: Option<Arc<SnapOrder>>,
     pieces: Vec<Snap>,
     refused: Vec<(SnapPoint, SnapRefusal)>,
-    bytes: u64,
 }
 
 impl Snapper {
@@ -49,7 +48,6 @@ impl Snapper {
     pub(super) fn begin(&mut self) {
         self.pieces.clear();
         self.refused.clear();
-        self.bytes = 0;
     }
 
     fn wants(&self, point: SnapPoint, clip: &[u64]) -> bool {
@@ -61,14 +59,12 @@ impl Snapper {
     }
 
     /// Место под снимок, если оно ещё есть.
-    fn reserve(&mut self, passes: &Passes, bytes: u64) -> Taken {
-        let most = self.order.as_ref().map_or(0, |order| order.most_bytes);
-        if bytes == 0 || self.bytes + bytes > most {
-            return Err(SnapRefusal::NoRoom);
-        }
-        let buffer = room(passes.gpu(), bytes).map_err(|_| SnapRefusal::Failed)?;
-        self.bytes += bytes;
-        Ok(buffer)
+    fn reserve(order: &SnapOrder, passes: &Passes, bytes: u64) -> Taken {
+        let taken = Some(bytes).filter(|bytes| *bytes > 0);
+        let taken = taken.and_then(|bytes| order.room.take(bytes));
+        let taken = taken.ok_or(SnapRefusal::NoRoom)?;
+        let buffer = storage(passes.gpu(), bytes).map_err(|_| SnapRefusal::Failed)?;
+        Ok((buffer, taken))
     }
 
     fn picture(
@@ -88,7 +84,8 @@ impl Snapper {
         let size = shrunk(from, order.longest_side.get());
         let pixel = pixel_of(graph.format(image));
         let bytes = u64::from(size.width) * u64::from(size.height) * pixel.words() * WORD;
-        let taken = self.reserve(passes, bytes).and_then(|buffer| -> Taken {
+        let reserved = Self::reserve(&order, passes, bytes);
+        let taken = reserved.and_then(|(buffer, place)| -> Taken {
             let pipeline = passes.tool(SNAP, "main");
             let pipeline = pipeline.map_err(|_| SnapRefusal::Failed)?;
             let groups = [size.width, size.height].map(|side| side.div_ceil(GROUP));
@@ -101,7 +98,7 @@ impl Snapper {
                 groups: [groups[0], groups[1], 1],
             });
             graph.hold(&buffer);
-            Ok(buffer)
+            Ok((buffer, place))
         });
         let content = SnapContent::Picture {
             size,
@@ -109,7 +106,7 @@ impl Snapper {
             pixel,
             colour,
         };
-        self.note((point, clip), content, taken, bytes);
+        self.note((point, clip), content, taken);
     }
 
     fn numbers(
@@ -128,7 +125,8 @@ impl Snapper {
         let most = u64::from(MOST_GROUPS * NUMBERS_GROUP).min(order.most_numbers / WORD);
         let words = of.min(most) as u32;
         let bytes = u64::from(words) * WORD;
-        let taken = self.reserve(passes, bytes).and_then(|buffer| -> Taken {
+        let reserved = Self::reserve(&order, passes, bytes);
+        let taken = reserved.and_then(|(buffer, place)| -> Taken {
             let pipeline = passes.tool(SNAP_NUMBERS, "main");
             let pipeline = pipeline.map_err(|_| SnapRefusal::Failed)?;
             graph.compute(Compute {
@@ -140,7 +138,7 @@ impl Snapper {
                 groups: [words.div_ceil(NUMBERS_GROUP), 1, 1],
             });
             graph.hold(&buffer);
-            Ok(buffer)
+            Ok((buffer, place))
         });
         let words = u64::from(words);
         let content = SnapContent::Numbers {
@@ -149,23 +147,17 @@ impl Snapper {
             words,
             of,
         };
-        self.note((SnapPoint::Matter, clip), content, taken, bytes);
+        self.note((SnapPoint::Matter, clip), content, taken);
     }
 
-    fn note(
-        &mut self,
-        (point, clip): (SnapPoint, ClipPath),
-        content: SnapContent,
-        taken: Taken,
-        bytes: u64,
-    ) {
+    fn note(&mut self, (point, clip): (SnapPoint, ClipPath), content: SnapContent, taken: Taken) {
         match taken {
-            Ok(buffer) => self.pieces.push(Snap {
+            Ok((buffer, taken)) => self.pieces.push(Snap {
                 point,
                 clip,
                 content,
                 buffer,
-                bytes,
+                taken,
             }),
             Err(why) => self.refused.push((point, why)),
         }
@@ -179,7 +171,6 @@ impl Snapper {
         (frame, at): (FrameTrace, MediaTime),
     ) -> Option<Arc<FrameSnaps>> {
         self.order.take()?;
-        self.bytes = 0;
         Some(Arc::new(FrameSnaps {
             frame,
             at,

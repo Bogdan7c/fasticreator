@@ -4,9 +4,11 @@
 //! Снимает кадр тот же рисовальщик, который его собирает: уменьшенная копия ложится в буфер видеокарты одним вычислением, в
 //! той же записи. Пока никто не просил ([`SnapOrder`]), рисовальщик не выделяет ни байта и не добавляет ни одного прохода.
 //! В память процессора снимок уходит потом, отдельно и фоновой полосой ([`FrameSnaps::read`]): показ кадра его не ждёт.
+mod room;
 mod sound_tape;
 
-pub use sound_tape::{HeardSound, SoundTape};
+pub use room::{SnapRoom, TakenRoom};
+pub use sound_tape::{HeardSound, SoundTape, Stretch, TapeFormat};
 
 use crate::{error::Result, time::MediaTime, timeline::PixelSize};
 use gpu::{Buffer, Gpu, Purpose, Slice, Submission};
@@ -41,19 +43,26 @@ pub struct SnapOrder {
     pub longest_side: NonZeroU32,
     /// Столько байт одного расчёта берут самое большее, с начала.
     pub most_numbers: u64,
-    /// Все снимки одного кадра вместе.
-    pub most_bytes: u64,
-    /// Снимать каждый такой по счёту кадр.
+    /// Откуда берут место под снимки. Оно одно на все кадры, где бы они ни ждали.
+    pub room: Arc<SnapRoom>,
+    /// Снимать каждый такой по счёту кадр проигрывания.
     pub every: NonZeroU32,
+    /// Новый номер велит снять кадр на паузе заново, даже если остальное в заказе прежнее: сам собой он не сменится.
+    pub turn: u64,
     /// Куда складывать звук, который ушёл к звуковой карте. `None` — звук не нужен.
     pub sound: Option<Arc<SoundTape>>,
 }
 
 impl SnapOrder {
-    /// Снимают ли этот кадр.
+    /// Снимают ли этот кадр проигрывания.
     pub fn takes(&self, frame: FrameTrace) -> bool {
         let number = frame.frame.map_or(0, |frame| frame.number());
-        !self.points.is_empty() && number.is_multiple_of(self.every.get().into())
+        self.takes_still() && number.is_multiple_of(self.every.get().into())
+    }
+
+    /// Снимают ли кадр, за которым другого не будет: на паузе он один, а программа просит каждый отдельно.
+    pub fn takes_still(&self) -> bool {
+        !self.points.is_empty()
     }
 }
 
@@ -142,12 +151,12 @@ pub struct Snap {
     pub clip: Vec<u64>,
     pub content: SnapContent,
     pub(crate) buffer: Buffer,
-    pub(crate) bytes: u64,
+    pub(crate) taken: TakenRoom,
 }
 
 impl Snap {
     pub const fn bytes(&self) -> u64 {
-        self.bytes
+        self.taken.bytes()
     }
 }
 
@@ -192,7 +201,7 @@ impl FrameSnaps {
                 buffer: &piece.buffer,
                 offset: 0,
             };
-            work.download(whole, piece.bytes)
+            work.download(whole, piece.bytes())
         });
         let ordered = ordered.collect::<gpu::Result<Vec<_>>>()?;
         let submission = work.submit()?;
@@ -205,6 +214,6 @@ impl FrameSnaps {
 }
 
 /// Буфер под снимок. Пишет в него только шейдер снимка.
-pub(crate) fn room(gpu: &Gpu, bytes: u64) -> Result<Buffer> {
+pub(crate) fn storage(gpu: &Gpu, bytes: u64) -> Result<Buffer> {
     Ok(gpu.create_storage(Purpose::Capture, bytes)?)
 }

@@ -15,7 +15,7 @@ use media_engine::{
         PictureSources, Player,
         stand::{StandCard, player_of},
     },
-    snaps::{SnapOrder, SnapPoint},
+    snaps::{SnapOrder, SnapPoint, SnapRoom},
     test_support::*,
     timeline::*,
 };
@@ -195,8 +195,9 @@ fn everything_the_page_offers() -> Arc<SnapOrder> {
         clip: None,
         longest_side: NonZeroU32::new(640).unwrap(),
         most_numbers: 1 << 20,
-        most_bytes: 64 << 20,
+        room: SnapRoom::of(64 << 20),
         every: one,
+        turn: 0,
         sound: None,
     })
 }

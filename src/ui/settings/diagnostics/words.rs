@@ -4,9 +4,10 @@ use super::recording::Unit;
 use crate::{
     black_box::{
         Broken, CaptureRefusal, CaptureStatus, Cause, DiskState, Happening, Incident,
-        IncidentState, ReportRefusal, Status, Step,
+        IncidentState, ReportRefusal, Status, Step, TakenFrom,
         words::{is_personal, piece, sensitivity, why_missing},
     },
+    state::format_timecode,
     ui::settings::storage::size_text,
 };
 use recorder::{
@@ -289,6 +290,7 @@ pub(super) fn capturing(status: &CaptureStatus) -> String {
             CaptureRefusal::IncidentGone => "the moment was forgotten",
             CaptureRefusal::CardFailed => "the video card could not do it",
             CaptureRefusal::Behind => "the computer could not keep up",
+            CaptureRefusal::Crashed => "taking them failed inside the editor",
         };
         text.push_str(&format!(
             " {} pictures were not taken: {why}.",
@@ -367,6 +369,8 @@ pub(super) const NO_TIMINGS: &str = "Timings were off, so what took the time is 
 pub(super) const TIMINGS_ARE_ON: &str = "They are on now: the next problem will tell more.";
 pub(super) const NOTHING_TO_FOLLOW: &str =
     "Nothing single stands behind this moment. Save a report to look through all the records.";
+pub(super) const BEGINNING_IS_GONE: &str = "The record this moment started from has already given way to newer ones, so what led to it \
+     cannot be followed.";
 pub(super) const NEVER_ARRIVED: &str = "The records do not show it reaching the screen or a file.";
 pub(super) const MAY_BE_MORE: &str = "Part of the records is missing, so there may be more to it.";
 
@@ -478,12 +482,60 @@ pub(super) const REPORT_PROMISE: &str = "Nothing is sent anywhere: the report is
      Whatever shows your work stays out until you tick it.";
 
 /// Подпись куска. У сведений и записей своей нет: её даёт вид.
-pub(super) fn item_title(item: &Item) -> String {
-    if item.title == item.kind.name() {
+pub(super) fn item_title(item: &Item, taken: Option<&TakenFrom>) -> String {
+    if let Some(taken) = taken {
+        taken_title(item, taken)
+    } else if item.title == item.kind.name() {
         piece(item.kind).to_owned()
     } else {
         item.title.clone()
     }
+}
+
+/// Снятый кусок так, как его узнает человек: имя клипа, его место на таймлайне и который это кадр. Номер клипа, под которым он лежит в
+/// отчёте, ничего бы не сказал.
+fn taken_title(item: &Item, taken: &TakenFrom) -> String {
+    let at = |time| format_timecode(time, taken.frame_rate);
+    // Кадр, который видела программа, а не человек, уже назван её номером.
+    let clip = taken.clip.as_ref().filter(|_| taken.drawn_for.is_none());
+    let what = match clip {
+        None => item.title.clone(),
+        Some(clip) => {
+            let inside = clip.inside.as_deref().map(short_name);
+            let inside = inside.map(|own| format!(" inside \u{201c}{own}\u{201d}"));
+            let clip = format!(
+                "\u{201c}{}\u{201d}{} at {}",
+                short_name(&clip.name),
+                inside.unwrap_or_default(),
+                at(clip.starts)
+            );
+            match taken.point {
+                CapturePoint::Source => format!("{clip}, just decoded"),
+                CapturePoint::Clip => format!("{clip}, after its effects and color"),
+                CapturePoint::Mask => format!("Mask of {clip}"),
+                CapturePoint::Matter => format!("Physics of {clip}"),
+                CapturePoint::Frame | CapturePoint::Sound => item.title.clone(),
+            }
+        }
+    };
+    let frame = taken
+        .frame_at
+        .map(|time| format!(" \u{b7} frame {}", at(time)));
+    what + &frame.unwrap_or_default()
+}
+
+/// Имя, которое помещается в строку состава. Середина уступает место: и начало имени, и его конец с номером дубля важнее.
+fn short_name(name: &str) -> String {
+    /// Букв в самой длинной строке, которая ещё не шире страницы. Ширина страницы постоянна, поэтому и это не настройка.
+    const LONGEST: usize = 24;
+    let letters: Vec<char> = name.chars().collect();
+    if letters.len() <= LONGEST {
+        return name.to_owned();
+    }
+    let kept = LONGEST - 1;
+    let (start, end) = letters.split_at(kept.div_ceil(2));
+    let end = &end[end.len() - kept / 2..];
+    start.iter().chain(&['\u{2026}']).chain(end).collect()
 }
 
 /// Сколько кусок займёт.
@@ -531,6 +583,60 @@ pub(crate) fn folder_not_opened(error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        black_box::NamedClip,
+        model::{project::Project, time::Time},
+    };
+    use recorder::PieceKind;
+
+    #[test]
+    fn a_long_name_gives_up_its_middle() {
+        assert_eq!(short_name("beach.mov"), "beach.mov");
+        let whole = "\u{44f}".repeat(24);
+        assert_eq!(short_name(&whole), whole, "ровно столько ещё помещается");
+        let short = short_name("DJI_20261214153322_0042_D_very_long.MP4");
+        assert_eq!(short, "DJI_20261214\u{2026}ry_long.MP4");
+        assert_eq!(short.chars().count(), 24);
+        assert_eq!(short_name(""), "");
+    }
+
+    /// Клип внутри составного назван обоими именами, а время — то, где на таймлайне стоит составной.
+    #[test]
+    fn a_clip_inside_another_is_named_with_both() {
+        let taken = TakenFrom {
+            point: CapturePoint::Clip,
+            clip: Some(NamedClip {
+                name: "beach.mov".to_owned(),
+                inside: Some("Summer".to_owned()),
+                starts: Time::try_from_secs_f64(10.0).unwrap(),
+            }),
+            frame_at: Some(Time::try_from_secs_f64(12.5).unwrap()),
+            frame_rate: Project::new(Default::default()).settings().frame_rate(),
+            drawn_for: None,
+        };
+        let item = Item {
+            id: recorder::ItemId(0),
+            kind: PieceKind::Frame,
+            title: "Clip 7, after its effects and color".to_owned(),
+            format: String::new(),
+            sensitivity: Default::default(),
+            size: Size::Unknown,
+            is_included: false,
+        };
+        let title = |taken: &TakenFrom| item_title(&item, Some(taken));
+        assert_eq!(
+            title(&taken),
+            "\u{201c}beach.mov\u{201d} inside \u{201c}Summer\u{201d} at 00:00:10:00, after its effects and color \
+             \u{b7} frame 00:00:12:15"
+        );
+        // Кадр программы человек не видел: его подпись остаётся такой, какой её составил чёрный ящик.
+        let drawn_for = Some(recorder::DrawnFor {
+            client: 3,
+            branch: 1,
+        });
+        let for_program = TakenFrom { drawn_for, ..taken };
+        assert!(title(&for_program).starts_with("Clip 7, after its effects"));
+    }
 
     #[test]
     fn the_report_names_the_moment_by_the_calendar() {

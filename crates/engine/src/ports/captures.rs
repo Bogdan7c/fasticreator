@@ -6,8 +6,8 @@ use super::{
     diagnostics::{told, valued},
     input,
 };
-use crate::black_box::{CaptureWish, FragmentId, NoAnswer, Witness};
-use kernel::{Acted, LentBytes, Offer, Prepared, Reading, Supply, Wanted, reasons};
+use crate::black_box::{CaptureWish, FragmentId, NoAnswer, Whose, Witness};
+use kernel::{Acted, Asked, LentBytes, Offer, Prepared, Reading, Supply, Wanted, reasons};
 use protocol::{
     ActsOn, Capability, CapabilityKind, ColorMeaning, CopyCost, Delivery, HistoryEffect, Refusal,
     RefusalCode, ResourceShape, Right, Value,
@@ -38,6 +38,9 @@ struct CaptureInput {
     after_frames: Option<u32>,
     /// Длинная сторона снимка, но не больше, чем в настройках.
     longest_side: Option<u32>,
+    /// Снимать не то, что на экране, а кадры, которые эта же программа попросит через `project.frame`. Без окна других кадров нет, и
+    /// снимают их.
+    own_frames: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -83,7 +86,7 @@ pub(super) fn action() -> Capability {
 }
 
 /// Начинает съёмку. Просьба, пришедшая дважды, снимет один раз: повтор узнаёт само ядро.
-pub(super) fn perform(witness: &Witness, input: &Value) -> Result<Acted, Refusal> {
+pub(super) fn perform(witness: &Witness, asked: &Asked, input: &Value) -> Result<Acted, Refusal> {
     let input: CaptureInput = input::read(input)?;
     let points = input.points.map(|names| {
         let points = names.iter().map(|name| {
@@ -97,7 +100,13 @@ pub(super) fn perform(witness: &Witness, input: &Value) -> Result<Acted, Refusal
         });
         points.collect::<Result<BTreeSet<_>, _>>()
     });
+    let is_for_screen = witness.captures().has_window() && !input.own_frames;
     let wish = CaptureWish {
+        whose: if is_for_screen {
+            Whose::OnScreen
+        } else {
+            Whose::Client(asked.client)
+        },
         points: points.transpose()?,
         clip: input.clip,
         before_frames: input.before_frames,

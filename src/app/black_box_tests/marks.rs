@@ -8,13 +8,13 @@ static LISTENED: Label = Label::thread(Subsystem::Tools, "test.window");
 /// Окно с настоящим проигрывателем. Соседние проверки пишут в тот же журнал, поэтому свои записи узнают по роли потока.
 struct Listened {
     window: Window,
-    journal: Recorder,
+    shared: SharedJournal,
 }
 
 impl Listened {
     fn new() -> Self {
-        let journal = shared_journal(&BlackBoxSettings::default());
-        journal.set_every_level(Level::Telemetry);
+        let shared = shared_journal(&BlackBoxSettings::default());
+        shared.journal.set_every_level(Level::Telemetry);
         trace::name_thread(&LISTENED);
         let mut window = Window::new();
         let gpu = media_engine::test_support::own_gpu();
@@ -23,11 +23,11 @@ impl Listened {
         app.playback.use_device(Box::new(playback));
         app.replace_document(Project::new(Default::default()), DocumentOrigin::New);
         window.settle();
-        Self { window, journal }
+        Self { window, shared }
     }
 
     fn told(&self, label: &str, since: Moment) -> Vec<Record> {
-        let kept = self.journal.last(Duration::from_secs(600));
+        let kept = self.shared.journal.last(Duration::from_secs(600));
         let own = kept.records().filter(|record| {
             record.written >= since
                 && record.role == Some(&LISTENED)
@@ -57,7 +57,7 @@ fn whole(record: &Record, name: &str) -> i64 {
 #[test]
 fn an_edit_rebuilds_the_timeline_once_and_says_why() {
     let mut listened = Listened::new();
-    let since = listened.journal.now();
+    let since = listened.shared.journal.now();
     let revision = listened.add_a_shape();
     listened.window.settle();
     let rebuilt = listened.told(REBUILT.name(), since);
@@ -74,7 +74,7 @@ fn an_edit_rebuilds_the_timeline_once_and_says_why() {
     let handed = ended.filter(|record| whole(record, "result") == 2);
     assert_eq!(handed.count(), 1);
 
-    let since = listened.journal.now();
+    let since = listened.shared.journal.now();
     listened.window.settle();
     let idle = listened.told(REBUILT.name(), since);
     assert!(idle.is_empty(), "без перемен собирают заново: {idle:?}");
@@ -84,7 +84,7 @@ fn an_edit_rebuilds_the_timeline_once_and_says_why() {
 #[test]
 fn the_window_tells_its_frames_and_that_it_said_something() {
     let mut listened = Listened::new();
-    let since = listened.journal.now();
+    let since = listened.shared.journal.now();
     for _ in 0..4 {
         listened.window.harness.step();
     }

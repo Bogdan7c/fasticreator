@@ -504,7 +504,7 @@ impl Actions for Diagnostics {
         let witness = self.witness()?;
         match action {
             reports::SAVE => reports::save(&witness, asked, input),
-            _ => captures::perform(&witness, input),
+            _ => captures::perform(&witness, asked, input),
         }
     }
 }

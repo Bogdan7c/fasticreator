@@ -85,7 +85,8 @@ mod wire;
 
 pub use block::{FORMAT_VERSION, Fault};
 pub use captures::{
-    CaptureColor, CaptureLayout, CaptureNote, CapturePoint, CaptureRefused, Captured, Reduction,
+    CaptureColor, CaptureLayout, CaptureNote, CapturePixel, CapturePoint, CaptureRefused, Captured,
+    DrawnFor, Reduction,
 };
 pub use chain::{Arrival, Chain, ChainLink, Kin, Lived};
 pub use disk::{DiskState, DiskStatus};
