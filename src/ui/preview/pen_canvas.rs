@@ -66,15 +66,6 @@ pub(super) fn show(
     }
     for (index, point) in points.iter().enumerate() {
         let center = screen(point.position);
-        let clicked = point_clicks(ui, stage, center, index);
-        if let Some(click) = clicked {
-            let changed = match click {
-                PointClick::Remove => path.without_point(index),
-                PointClick::Toggle => path.with_changed_point(index, toggled(path, index, stage)),
-            };
-            let command = changed.and_then(|path| command(stage, stage.clip, &path));
-            actions.extend(command.map(EditorAction::Command));
-        }
         let hold = ShapeHold::Knot(index);
         let is_pressed = ui.input(|input| input.pointer.primary_pressed());
         let pointer = ui.input(|input| input.pointer.latest_pos());
@@ -84,6 +75,17 @@ pub(super) fn show(
         }
         if show_handle(ui, stage, Spot::exact(center), hold, state, &mut actions) {
             drag(ui, stage, state, &mut actions);
+        }
+        // Щелчки ловит то, что лежит сверху: под ручкой, которую только тянут, их не слышно. К тому же ручка сперва кончает жест,
+        // открытый нажатием, и правка щелчка ложится уже сама по себе.
+        let clicked = point_clicks(ui, stage, center, index);
+        if let Some(click) = clicked {
+            let changed = match click {
+                PointClick::Remove => path.without_point(index),
+                PointClick::Toggle => path.with_changed_point(index, toggled(path, index, stage)),
+            };
+            let command = changed.and_then(|path| command(stage, stage.clip, &path));
+            actions.extend(command.map(EditorAction::Command));
         }
     }
     actions

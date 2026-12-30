@@ -534,6 +534,30 @@ fn delete_takes_the_clicked_point_and_not_the_shape() {
     assert!(window.app().state.last_notice.is_some(), "промолчали");
 }
 
+/// Двойной щелчок по самой точке делает из угла изгиб, а из изгиба угол.
+#[test]
+fn a_double_click_on_a_point_bends_and_unbends_it() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let corners = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        let points = path.points().iter();
+        points.map(ContourPoint::is_corner).collect::<Vec<_>>()
+    };
+    assert_eq!(corners(&window), [true; 3]);
+    double_click(&mut window, places[1]);
+    assert_eq!(corners(&window), [true, false, true]);
+    double_click(&mut window, places[1]);
+    assert_eq!(corners(&window), [true; 3]);
+}
+
 /// Двойной щелчок по линии ставит на неё точку, а сам путь остаётся на месте.
 #[test]
 fn a_new_point_leaves_the_path_where_it_was() {
