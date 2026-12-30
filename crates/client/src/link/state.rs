@@ -112,12 +112,16 @@ impl State {
         let former = self.welcome.replace(welcome.clone());
         let is_another_kernel = self.listening.meet(&welcome);
         // Первое приветствие: рассказывать программе нечего.
-        let Some(former) = former else { return };
+        let Some(former) = former else {
+            self.news.count_from(welcome.event);
+            return;
+        };
         // Что стало с работами, пока связи не было, скажет положение дел.
         self.gaps += 1;
         if is_another_kernel {
             // Номера вопросов тоже свои у каждого запуска.
             self.news.forget_all();
+            self.news.count_from(welcome.event);
             self.decisions.clear();
         }
         let is_same_place = !is_another_kernel && former.client == welcome.client;
@@ -134,6 +138,7 @@ impl State {
                 resume_after: welcome.event,
                 project: Some(welcome.project),
                 renamed: None,
+                renamings: Vec::new(),
             }));
         }
     }
@@ -168,7 +173,7 @@ impl State {
                 self.listening.jump_to(gap.resume_after);
                 let knowledge = &mut self.listening.knowledge;
                 if let Some(project) = &gap.project {
-                    knowledge.switched(gap.resume_after, project.clone());
+                    knowledge.switched(gap.resume_after, project.clone(), &gap.renamings);
                 }
                 if let Some(project) = &gap.renamed {
                     knowledge.named(gap.resume_after, project.clone());
@@ -187,6 +192,7 @@ impl State {
             }
             ServerMessage::Told(told) => {
                 self.listening.is_told(told.up_to);
+                self.news.is_told(told.up_to);
                 self.news.thinned(told.thinned);
             }
             answer => {
@@ -219,6 +225,7 @@ impl State {
             resume_after: event,
             project: None,
             renamed: None,
+            renamings: Vec::new(),
         }));
     }
 

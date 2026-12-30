@@ -231,6 +231,11 @@ fn every_answer_survives_the_wire() {
             resume_after: EventNumber(40),
             project: Some(ProjectId::new("film").unwrap()),
             renamed: Some(ProjectId::new("copy").unwrap()),
+            renamings: vec![Renaming {
+                at: EventNumber(38),
+                from: ProjectId::new("draft").unwrap(),
+                to: ProjectId::new("copy").unwrap(),
+            }],
         }),
         ServerMessage::Preview {
             id,

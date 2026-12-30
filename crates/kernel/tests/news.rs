@@ -499,3 +499,34 @@ fn a_gap_names_the_identity_the_news_it_dropped_told_of() {
     let gap = hear(&mut hub, link, at(0)).gap.unwrap();
     assert_eq!(gap.renamed, Some(renamed));
 }
+
+/// Проект записали копией и тут же открыли другой. Весть о копии смена выбрасывает вместе со всем прежним, и чем прежний
+/// проект стал, называет сам разрыв: и тому, кто не дочитал, и тому, кто вернулся за пропущенным.
+#[test]
+fn a_gap_about_a_switch_names_what_the_former_project_had_become() {
+    let mut hub = hub();
+    let link = reader(&mut hub, &[Topic::Document]);
+    let seen = hub.publish(from_kernel(edited(1, 1)), at(0));
+    hear(&mut hub, link, at(0));
+    let [film, copy, again, other] =
+        ["film", "copy", "again", "other"].map(|name| ProjectId::new(name).unwrap());
+    hub.rename_project(film.clone(), copy.clone(), Cause::kernel(), at(0));
+    hub.rename_project(copy.clone(), again.clone(), Cause::kernel(), at(0));
+    hub.replace_project(&other, at(0));
+    let renamings = |gap: &Gap| -> Vec<(ProjectId, ProjectId)> {
+        let pairs = gap.renamings.iter();
+        pairs
+            .map(|own| (own.from.clone(), own.to.clone()))
+            .collect()
+    };
+    let whole = [(film, copy.clone()), (copy, again)];
+    // Не дочитавшему.
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.project.as_ref(), Some(&other));
+    assert_eq!(renamings(&gap), whole);
+    assert!(gap.renamings.iter().all(|own| own.at > seen));
+    // Вернувшемуся за пропущенным.
+    listen_after(&mut hub, link, &[Topic::Document], seen, at(0));
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(renamings(&gap), whole);
+}

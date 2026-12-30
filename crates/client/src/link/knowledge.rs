@@ -1,6 +1,6 @@
 //! Что программа знает об открытом проекте: какому запуску ядра это принадлежит, до какого события и как проект называется.
 //! И основание дела — то из этого знания, с чем дело готовили и с чем оно уходит.
-use protocol::{EventNumber, ProjectId, SessionId};
+use protocol::{EventNumber, ProjectId, Renaming, SessionId};
 
 /// Знание программы. Все номера здесь — одного запуска ядра: номера разных запусков не сравнивают.
 #[derive(Debug, Default)]
@@ -105,13 +105,33 @@ impl Knowledge {
         }
     }
 
-    /// Рассказано о смене проекта: открыт `project`, и стало это не позже события `not_later_than`.
-    pub fn switched(&mut self, not_later_than: EventNumber, project: ProjectId) {
+    /// Рассказано о смене проекта: открыт `project`, и стало это не позже события `not_later_than`. `renamings` — как
+    /// переименовывали прежние проекты: весть об этом смена выбросила.
+    pub fn switched(
+        &mut self,
+        not_later_than: EventNumber,
+        project: ProjectId,
+        renamings: &[Renaming],
+    ) {
         if self.is_current() {
             self.former = self.project_of_the_program().cloned();
         }
+        self.follow(renamings);
         self.switched = self.switched.max(Some(not_later_than));
         self.named(not_later_than, project);
+    }
+
+    /// Проект, о котором программа знала, могли записать копией уже после того, как она на него смотрела: она знает копию.
+    /// Записи продолжают друг друга, поэтому берут только те, что начинаются с известного ей имени.
+    fn follow(&mut self, renamings: &[Renaming]) {
+        let Some(former) = &mut self.former else {
+            return;
+        };
+        for renaming in renamings {
+            if Some(renaming.at) > self.known && renaming.from == *former {
+                former.clone_from(&renaming.to);
+            }
+        }
     }
 
     /// Открытый проект к этому событию называется так. Более старое имя новое не заменяет.
@@ -198,7 +218,7 @@ mod tests {
     fn a_switch_the_program_has_not_seen_is_not_counted_as_seen() {
         let mut knowledge = greeted();
         let told = Some(EventNumber(10));
-        knowledge.switched(EventNumber(10), project("other"));
+        knowledge.switched(EventNumber(10), project("other"), &[]);
         assert_eq!(knowledge.seen(told), EventNumber(1));
         // Прочитала о смене — знает и всё, что рассказано после.
         knowledge.program_read(EventNumber(10), project("other"));
@@ -218,6 +238,28 @@ mod tests {
         };
         assert!(!restarted_with("copy").is_stranger());
         assert!(restarted_with("film").is_stranger());
+    }
+
+    /// Проект записали копией и сменили раньше, чем о копии дошла весть: знакомой программе остаётся копия, а не исходный.
+    /// Записанное до того, что программа уже прочла, второй раз не переименовывает.
+    #[test]
+    fn a_copy_told_only_by_the_gap_is_the_project_the_program_knows() {
+        let renaming = |at, from, to| protocol::Renaming {
+            at: EventNumber(at),
+            from: project(from),
+            to: project(to),
+        };
+        let restarted_with = |name: &str, renamed_at| {
+            let mut knowledge = greeted();
+            let renamings = [renaming(renamed_at, "film", "copy")];
+            knowledge.switched(EventNumber(9), project("other"), &renamings);
+            knowledge.meet(kernel("second"), project(name), EventNumber(0));
+            knowledge
+        };
+        assert!(!restarted_with("copy", 5).is_stranger());
+        assert!(restarted_with("film", 5).is_stranger());
+        // Событие 1 программа видела: исходный под своим именем она знает уже после этой записи.
+        assert!(!restarted_with("film", 1).is_stranger());
     }
 
     #[test]

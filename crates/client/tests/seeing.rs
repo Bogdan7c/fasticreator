@@ -3,16 +3,19 @@
 mod common;
 
 use client::{
-    Client, Dial, Line, News, Return, Web,
+    Client, Dial, Error, Line, News, Return, Web,
     line::{Incoming, NotSent, Outgoing},
     protocol::*,
 };
 use common::*;
-use document::model::{
-    fixtures::{Fixture, FixtureId},
-    project::Project,
+use document::{
+    editor::SaveTarget,
+    model::{
+        fixtures::{Fixture, FixtureId},
+        project::Project,
+    },
 };
-use kernel::{Acted, Actions, Asked, Host, Opened};
+use kernel::{Acted, Actions, Asked, Cause, Host, Opened};
 use serde_json::json;
 use std::{
     io,
@@ -21,6 +24,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::SystemTime,
 };
 
 const SAVE: &str = "project.save";
@@ -59,6 +63,15 @@ fn table() -> (Bench, Arc<AtomicUsize>) {
     });
     bench.connector("helper", allow(&[Right::ReadProject, Right::SaveProject]));
     (bench, saved)
+}
+
+/// Записывает проект в свой файл, потом копией в другой: у открытого проекта с этого мига другая личность.
+fn save_as_a_copy(host: &Host) {
+    // Копией он становится только у проекта, у которого уже есть файл.
+    for target in [SaveTarget::OwnFile, SaveTarget::OtherFile] {
+        let begin = host.begin_save(target, Cause::kernel()).unwrap();
+        assert!(host.complete_save(begin.ticket, SystemTime::UNIX_EPOCH));
+    }
 }
 
 fn open_another(host: &Host) {
@@ -187,6 +200,80 @@ fn unread_news_of_a_former_kernel_never_reach_the_new_one() {
     assert_eq!(gap.lost, None);
     helper.act(SAVE, json!({})).unwrap();
     assert_eq!(saved.load(Ordering::SeqCst), 1);
+}
+
+/// Пока связи не было, проект записали копией и открыли другой: о копии программа узнаёт только из разрыва и его не читает.
+/// Редактор потом запустили с исходным файлом: программе он чужой — последним она знала копию.
+#[test]
+fn a_copy_saved_just_before_a_switch_is_the_project_the_program_knows() {
+    let former = editing_table(Arc::new(Saves(Arc::default())));
+    let saved = Arc::new(AtomicUsize::new(0));
+    let next = editing_table(Arc::new(Saves(Arc::clone(&saved))));
+    let (former_web, next_web) = (former.open_web(), next.open_web());
+    let address = Arc::new(Mutex::new(former_web.address()));
+    let (is_cut, has_passed) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (dialled, cut) = (Arc::clone(&address), Arc::clone(&is_cut));
+    let passed = Arc::clone(&has_passed);
+    let dial = move || {
+        if cut.load(Ordering::SeqCst) {
+            return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+        }
+        let line = Web::at(*dialled.lock().unwrap()).dial()?;
+        Ok(Line {
+            incoming: Box::new(NoticesAGap {
+                incoming: line.incoming,
+                has_passed: Arc::clone(&passed),
+            }),
+            ..line
+        })
+    };
+    let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
+    let greeted = helper.welcome();
+    helper.subscribe(&[Topic::Document]).unwrap();
+
+    is_cut.store(true, Ordering::SeqCst);
+    former.door.end_all();
+    save_as_a_copy(&former.host);
+    open_another(&former.host);
+    is_cut.store(false, Ordering::SeqCst);
+    wait("разрыв дошёл", || {
+        has_passed.load(Ordering::SeqCst)
+    });
+    // Ответ идёт позже разрыва: к нему библиотека уже знает о смене, а программа разрыва не читала.
+    helper.capabilities().unwrap();
+
+    *address.lock().unwrap() = next_web.address();
+    former.door.end_all();
+    wait("связь с новым ядром", || {
+        helper.welcome().session != greeted.session
+    });
+    assert_eq!(helper.welcome().project, greeted.project, "исходный файл");
+
+    let refused = helper.act(SAVE, json!({})).unwrap_err();
+    assert_eq!(refused.reason(), Some("project.replaced"));
+    assert_eq!(saved.load(Ordering::SeqCst), 0);
+}
+
+/// Личность проекта поменялась: об этом слышит и тот, кто слушает только документ.
+#[test]
+fn a_listener_of_the_document_hears_that_the_project_was_saved_as_a_copy() {
+    let bench = editing_table(Arc::new(Saves(Arc::default())));
+    let web = bench.open_web();
+    let helper = come_by_web(&web, "helper").unwrap();
+    helper.subscribe(&[Topic::Document]).unwrap();
+
+    save_as_a_copy(&bench.host);
+
+    // Кроме неё придут вести о записи самого документа.
+    let project = loop {
+        if let EventBody::ProjectRenamed { project } = next_event(&helper).body {
+            break project;
+        }
+    };
+    assert_eq!(project, helper.situation().unwrap().project);
 }
 
 /// Действие не о проекте: личная заметка программы. Что она видела, ядро тут не спрашивает.
@@ -339,6 +426,11 @@ fn work_prepared_before_a_restart_stays_about_the_project_it_was_prepared_for() 
     assert_eq!(saved.load(Ordering::SeqCst), 0, "чужой проект не записан");
     let refused = edit.send().unwrap_err();
     assert_eq!(refused.reason(), Some("project.replaced"));
+    // Отказала сама библиотека: что прочитать, чтобы решать заново, она говорит.
+    let Error::Refused(local) = refused else {
+        panic!("ждали отказ: {refused}");
+    };
+    assert_eq!(local.details.get("read"), Some(&json!("situation")));
     let refused = gesture.commit().unwrap_err();
     assert_eq!(refused.reason(), Some("project.replaced"));
     assert_eq!(next.markers(), marks, "документ нового проекта цел");

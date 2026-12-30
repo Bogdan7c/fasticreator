@@ -206,10 +206,8 @@ impl Inside {
         if let Some(Ok(project)) = identity.map(name_of)
             && project != self.world.project
         {
-            self.hub.rename_project(&project);
-            self.world.project = project.clone();
-            let body = EventBody::ProjectRenamed { project };
-            self.hub.publish(News::new(cause.clone(), body), now);
+            let former = std::mem::replace(&mut self.world.project, project.clone());
+            self.hub.rename_project(former, project, cause.clone(), now);
         }
         record::saved(main.revision, &cause);
         self.branches.changes_in_file = changes;

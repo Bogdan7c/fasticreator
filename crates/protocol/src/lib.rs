@@ -37,8 +37,8 @@ pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priori
 pub use knock::{BadSecret, Knock, Secret};
 pub use message::{
     Action, Ask, ClientMessage, DocumentState, FileState, Gap, GestureStep, Greeting, Limits,
-    OpenGesture, Page, PageOf, PlaybackOf, ProjectOpened, ProjectSaved, Read, Request, Resume,
-    ServerMessage, Situation, Subscribe, Told, VERSION, Version, Welcome,
+    OpenGesture, Page, PageOf, PlaybackOf, ProjectOpened, ProjectSaved, Read, Renaming, Request,
+    Resume, ServerMessage, Situation, Subscribe, Told, VERSION, Version, Welcome,
 };
 pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};

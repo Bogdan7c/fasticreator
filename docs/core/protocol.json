@@ -1650,6 +1650,11 @@
               "anyOf": [{"$ref":"#/$defs/ProjectId"},{"type":"null"}],
               "description": "Открытый проект записали отдельной копией, и об этом могло быть не рассказано: личность у него теперь такая. `None` —\nпрежняя."
             },
+            "renamings": {
+              "description": "Только вместе с `project`: как за этот запуск переименовывали прежние проекты, по порядку. Смена проекта выбрасывает\nвести о записи копией, а клиенту важно, чем стал тот проект, о котором он знал.",
+              "items": {"$ref":"#/$defs/Renaming"},
+              "type": "array"
+            },
             "resume_after": {"$ref":"#/$defs/EventNumber"},
             "topics": {"items":{"$ref":"#/$defs/Topic"},"type":"array"}
           },
@@ -2123,6 +2128,16 @@
             "times": {"format":"uint64","minimum":0,"type":"integer"}
           },
           "required": ["refusal","times","last"],
+          "type": "object"
+        },
+        "Renaming": {
+          "description": "Проект записали отдельной копией, и его личность сменилась с `from` на `to`.",
+          "properties": {
+            "at": {"$ref":"#/$defs/EventNumber","description":"Номер события `project_renamed` об этой записи."},
+            "from": {"$ref":"#/$defs/ProjectId"},
+            "to": {"$ref":"#/$defs/ProjectId"}
+          },
+          "required": ["at","from","to"],
           "type": "object"
         },
         "RequestId": {

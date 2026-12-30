@@ -81,8 +81,9 @@ impl Link {
             // Связь и запуск ядра за ней взяты одним взглядом: в другой запуск это дело уже не уйдёт, что бы ни увидели тем
             // временем соседние потоки.
             if !basis.is_good_for(&asker.session) && !claim_nothing_seen(message) {
-                let refusal = Refusal::new(RefusalCode::Conflict);
-                return Err(refusal.because(PROJECT_REPLACED).into());
+                // Чисел нового проекта отказ не называет: взять их, не посмотрев, значило бы обойти саму проверку.
+                let refusal = Refusal::new(RefusalCode::Conflict).because(PROJECT_REPLACED);
+                return Err(refusal.with("read", READ_TO_CONTINUE).into());
             }
             let kernel = asker.session.clone();
             let sent = sent.get_or_insert_with(|| Sent::by(asker));
@@ -381,6 +382,8 @@ pub(crate) fn request(request: Request) -> ClientMessage {
 
 /// Так отказ называет ядро, когда просьба была о прежнем проекте.
 const PROJECT_REPLACED: &str = "project.replaced";
+/// Чтение, после которого программа знает открытый проект и может решать заново.
+const READ_TO_CONTINUE: &str = "situation";
 
 /// Основание этому ядру не годится. Действие всё же посылают, назвав увиденным ноль: о проекте ли оно, знает только ядро, и
 /// проектное с нулём оно не исполнит. Остальное с основанием — о проекте всегда. `false` — посылать нельзя.

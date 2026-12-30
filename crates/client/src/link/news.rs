@@ -152,7 +152,11 @@ impl Listening {
 
     /// Нужно ли событие программе и впервые ли она его слышит.
     pub fn is_new(&mut self, event: &Event) -> bool {
-        let start = self.wanted.get(&event.body.topic()).copied().flatten();
+        let start = match &event.body {
+            // Новая личность проекта касается любой подписки: ядро шлёт её мимо тем.
+            EventBody::ProjectRenamed { .. } => self.wanted.values().copied().flatten().min(),
+            body => self.wanted.get(&body.topic()).copied().flatten(),
+        };
         let is_wanted = start.is_some_and(|start| event.number > start);
         is_wanted && self.heard.insert(event.number)
     }
@@ -163,6 +167,8 @@ impl Listening {
 pub(super) struct Queue {
     waiting: VecDeque<News>,
     most: usize,
+    /// До какого события рассказано: ниже этого номера разрыв не называет, даже если выброшены одни вести без номеров.
+    told_up_to: EventNumber,
 }
 
 impl Queue {
@@ -170,11 +176,21 @@ impl Queue {
         Self {
             waiting: VecDeque::new(),
             most: most.max(1),
+            told_up_to: EventNumber(0),
         }
     }
 
     pub fn pop(&mut self) -> Option<News> {
         self.waiting.pop_front()
+    }
+
+    /// Счёт событий этого запуска ядра начинается для очереди с `event`.
+    pub fn count_from(&mut self, event: EventNumber) {
+        self.told_up_to = event;
+    }
+
+    pub fn is_told(&mut self, up_to: EventNumber) {
+        self.told_up_to = self.told_up_to.max(up_to);
     }
 
     /// Всё недочитанное относилось к другому запуску ядра.
@@ -204,9 +220,10 @@ impl Queue {
     fn give_up(&mut self) {
         let mut lost = Some(0_u64);
         let mut topics = BTreeSet::new();
-        let mut resume_after = EventNumber(0);
+        let mut resume_after = self.told_up_to;
         let mut project: Option<ProjectId> = None;
         let mut renamed: Option<ProjectId> = None;
+        let mut renamings = Vec::new();
         let mut back = None;
         for news in self.waiting.drain(..) {
             match news {
@@ -226,6 +243,10 @@ impl Queue {
                     if gap.project.is_some() {
                         renamed = None;
                     }
+                    // Следующая смена называет все записи заново, прежними с конца не дополняет.
+                    if !gap.renamings.is_empty() {
+                        renamings = gap.renamings;
+                    }
                     project = gap.project.or(project);
                     renamed = gap.renamed.or(renamed);
                 }
@@ -241,6 +262,7 @@ impl Queue {
             resume_after,
             project,
             renamed,
+            renamings,
         }));
     }
 }
@@ -279,6 +301,41 @@ mod tests {
         }
         assert_eq!((lost, gap.topics), (9, vec![Topic::Document]));
         assert!(gap.resume_after <= EventNumber(9));
+    }
+
+    /// О новой личности проекта программа слышит, на что бы ни подписалась, — но не о том, что было до подписки.
+    #[test]
+    fn a_new_identity_of_the_project_is_news_to_every_listener() {
+        let renamed = |number| Event {
+            body: EventBody::ProjectRenamed {
+                project: protocol::ProjectId::new("copy").unwrap(),
+            },
+            ..event(number)
+        };
+        let mut silent = Listening::default();
+        silent.has_begun(EventNumber(5));
+        assert!(!silent.is_new(&renamed(6)), "не подписывалась ни на что");
+        let mut listening = Listening::default();
+        listening.set_wanted(&[Topic::Document], None);
+        listening.has_begun(EventNumber(5));
+        assert!(!listening.is_new(&renamed(4)));
+        assert!(listening.is_new(&renamed(6)));
+        assert!(!listening.is_new(&renamed(6)), "один раз");
+    }
+
+    /// Очередь переполнили вести без номера: разрыв всё равно называет, докуда рассказано, а не ноль — тот у ядра чужой и
+    /// стоил бы лишнего разрыва.
+    #[test]
+    fn a_gap_without_events_still_names_how_far_the_story_went() {
+        let mut queue = Queue::new(1);
+        queue.is_told(EventNumber(40));
+        queue.push(News::Back(Return::SamePlace));
+        queue.push(News::Thinned(3));
+        let back = queue.pop();
+        let Some(News::Gap(gap)) = queue.pop() else {
+            panic!("ждали разрыва после {back:?}");
+        };
+        assert_eq!(gap.resume_after, EventNumber(40));
     }
 
     /// Переподписка повторяет то, что уже слышали: программе это рассказывают один раз.

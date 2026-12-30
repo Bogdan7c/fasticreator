@@ -354,6 +354,19 @@ pub struct Gap {
     /// прежняя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed: Option<ProjectId>,
+    /// Только вместе с `project`: как за этот запуск переименовывали прежние проекты, по порядку. Смена проекта выбрасывает
+    /// вести о записи копией, а клиенту важно, чем стал тот проект, о котором он знал.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamings: Vec<Renaming>,
+}
+
+/// Проект записали отдельной копией, и его личность сменилась с `from` на `to`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Renaming {
+    /// Номер события `project_renamed` об этой записи.
+    pub at: EventNumber,
+    pub from: ProjectId,
+    pub to: ProjectId,
 }
 
 /// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером

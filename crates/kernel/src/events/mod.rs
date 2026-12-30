@@ -12,8 +12,8 @@ use crate::{
     rights::Permit,
 };
 use protocol::{
-    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Right, Topic,
-    Value, VariantId,
+    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Renaming, Right,
+    Topic, Value, VariantId,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -151,7 +151,13 @@ pub(crate) struct Stream {
     replaced: Option<(EventNumber, ProjectId)>,
     /// Как переименовали открытый проект последний раз. Само событие могут и забыть, а личность разрыв назовёт всегда.
     renamed: Option<(EventNumber, ProjectId)>,
+    /// Последние переименования запуска, из всех проектов: их называет разрыв о смене проекта.
+    renamings: VecDeque<Renaming>,
 }
+
+/// Сколько переименований помнить. Не настройка: это предел памяти, а клиенту нужны лишь те, что случились, пока он не
+/// читал вестей. Записей копией столько подряд не бывает.
+const RENAMINGS_KEPT: usize = 64;
 
 impl Stream {
     pub fn new() -> Self {
@@ -164,6 +170,7 @@ impl Stream {
             forgotten: BTreeMap::new(),
             replaced: None,
             renamed: None,
+            renamings: VecDeque::new(),
         }
     }
 
@@ -192,6 +199,20 @@ impl Stream {
 
     pub fn last(&self) -> EventNumber {
         self.last
+    }
+
+    /// Запоминает, чем был переименованный проект: в самой новости прежней личности нет.
+    pub fn remember_renaming(&mut self, renaming: Renaming) {
+        self.renamings.push_back(renaming);
+        if self.renamings.len() > RENAMINGS_KEPT {
+            self.renamings.pop_front();
+        }
+    }
+
+    /// Переименования после `after`, по порядку.
+    pub fn renamings_after(&self, after: EventNumber) -> Vec<Renaming> {
+        let later = self.renamings.iter().filter(|own| own.at > after);
+        later.cloned().collect()
     }
 
     /// Записывает новость. Вместе с ней отдаёт те, которым не осталось места.
@@ -274,9 +295,13 @@ impl Stream {
         let renamed = self.renamed.as_ref();
         let renamed = renamed.filter(|(number, _)| is_foreign || *number > after);
         if is_foreign || replaced.is_some() || needed.iter().any(is_forgotten) {
+            // Чужой номер ни с чем здесь не сравнить: называют всё, что помнят.
+            let since = if is_foreign { EventNumber(0) } else { after };
+            let renamings = replaced.map(|_| self.renamings_after(since));
             return Err(Gap {
                 project: replaced.map(|(_, project)| project.clone()),
                 renamed: renamed.map(|(_, project)| project.clone()),
+                renamings: renamings.unwrap_or_default(),
                 lost: None,
                 topics: needed,
                 resume_after: self.last,

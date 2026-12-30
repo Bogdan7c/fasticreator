@@ -139,6 +139,8 @@ pub(crate) struct Jobs {
     active: BTreeMap<JobId, Entry>,
     finished: VecDeque<JobView>,
     last: u64,
+    /// С какого номера начат счёт этого запуска: всё до него и он сам здесь не выдавались.
+    counted_from: u64,
     /// Когда коннектор обслужили в последний раз: сотня работ одного не держит остальных.
     served: BTreeMap<Standing, u64>,
     kernel_served: u64,
@@ -159,6 +161,7 @@ impl Jobs {
             active: BTreeMap::new(),
             finished: VecDeque::new(),
             last: 0,
+            counted_from: 0,
             served: BTreeMap::new(),
             kernel_served: 0,
             turns: 0,
@@ -198,7 +201,7 @@ impl Jobs {
 
     /// «Не было такой» и «уже не помню, чем кончилась» — разные ответы.
     fn why_missing(&self, id: JobId) -> Refusal {
-        if (1..=self.last).contains(&id.0) {
+        if id.0 > self.counted_from && id.0 <= self.last {
             Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::JOB_FORGOTTEN)
         } else {
             Refusal::new(RefusalCode::NotFound)
@@ -255,6 +258,7 @@ impl Jobs {
     /// Считает дальше с `number`. Зовут до первой работы.
     pub fn count_from(&mut self, number: u64) {
         self.last = number;
+        self.counted_from = number;
     }
 
     pub fn add(
