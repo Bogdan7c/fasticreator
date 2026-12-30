@@ -52,6 +52,24 @@ use super::file_dialogs::{FileAnswer, FileDialogs, FilePurpose};
 use super::picker::{FilePicker, suggested_file_name};
 
 // Поток работы с файлом проекта: путь, запись, чтение и вопросы пользователю.
+/// Вопрос о несохранённых правках.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Question {
+    /// Что сделают после ответа.
+    intent: PendingIntent,
+    /// Версия всей работы, при которой вопрос показали впервые. `None` — ещё не рисовали.
+    asked_at: Option<u64>,
+}
+
+impl Question {
+    const fn about(intent: PendingIntent) -> Self {
+        Self {
+            intent,
+            asked_at: None,
+        }
+    }
+}
+
 pub struct SaveFlow {
     // Путь файла проекта, если он уже известен: каким окно видело его в последний раз. Хозяин места — `ProjectHome`, там его
     // меняют и чужие программы.
@@ -70,7 +88,7 @@ pub struct SaveFlow {
     /// Файлы, выбранные не для проекта: их ждёт приложение.
     picked: Option<FileAnswer>,
     // Вопрос о несохранённых правках, ожидающий ответа пользователя.
-    question: Option<PendingIntent>,
+    question: Option<Question>,
     /// Вопрос о файле, в который не записать.
     stuck: Option<Stuck>,
     /// Файл с чужой версией, который откроют, когда своя ляжет копией в сторону.
@@ -176,7 +194,14 @@ impl SaveFlow {
     // Вопрос о несохранённых правках, ожидающий ответа: его показывает окно.
     pub fn question(&self) -> Option<PendingIntent> {
         // Пока вопрос не снят, окно показывает подтверждение.
-        self.question
+        self.question.map(|question| question.intent)
+    }
+
+    /// Вопрос, который сейчас нарисуют при версии работы `work`, и ушла ли она вперёд с тех пор, как его показали впервые.
+    pub(super) fn ask_at(&mut self, work: u64) -> Option<(PendingIntent, bool)> {
+        let question = self.question.as_mut()?;
+        let asked_at = *question.asked_at.get_or_insert(work);
+        Some((question.intent, asked_at != work))
     }
 
     // Включено ли автоматическое сохранение.
@@ -336,7 +361,7 @@ impl SaveFlow {
         events: &mut Vec<SaveEvent>,
     ) {
         // Ответ относится только к заданному вопросу.
-        let Some(intent) = self.question.take() else {
+        let Some(Question { intent, .. }) = self.question.take() else {
             return;
         };
         self.has_refused_to_save = choice == UnsavedChoice::Discard;
@@ -364,7 +389,7 @@ impl SaveFlow {
                 if !self.start_write(controller, events, Purpose::User) {
                     // Запись не началась: спрашиваем снова.
                     self.after_write = None;
-                    self.question = Some(intent);
+                    self.question = Some(Question::about(intent));
                 }
             }
         }
@@ -586,7 +611,7 @@ impl SaveFlow {
     /// Действие ждало записи, а она не состоялась: вопрос о правках возвращается.
     fn return_to_question(&mut self) {
         if let Some(waiting) = self.after_write.take() {
-            self.question = Some(waiting.intent);
+            self.question = Some(Question::about(waiting.intent));
         }
     }
 

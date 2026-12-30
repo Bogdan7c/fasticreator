@@ -14,7 +14,7 @@ use crate::{
     state::{
         client_view::Seat,
         player::TransportAction,
-        variants::{Comparison, Reading, Rehearsed, Spot, Taking},
+        variants::{Ahead, Comparison, Reading, Rehearsed, Spot, Taking},
     },
     ui::{
         editor_request::{EditorActionRequest, main_chord_of},
@@ -229,8 +229,13 @@ impl EditorApp {
         known.retain(|pair, _| versions_of(variants, *pair).is_some());
         let view = &mut self.state.variants;
         let ahead = variants.iter().filter_map(|own| {
-            let compared = known.get(&grown(own)?)?;
-            Some((own.id, compared.reading.as_ref().ok()?.count()))
+            let pair = grown(own)?;
+            let compared = known.get(&pair)?;
+            let ahead = Ahead {
+                count: compared.reading.as_ref().ok()?.count(),
+                is_current: versions_of(variants, pair) == Some(compared.versions),
+            };
+            Some((own.id, ahead))
         });
         view.ahead = ahead.collect();
         if let Some(taking) = &mut view.taking {

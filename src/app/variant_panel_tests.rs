@@ -1,6 +1,7 @@
 //! Работа ветки глазами человека: меню в шапке, панель на месте инспектора, галочки, споры, принятие одной отменой. А рядом
 //! ту же ветку правят и убирают.
 use super::{
+    EditorApp,
     editing_tests::{PRIMARY, Window, seconds},
     variant_comparer::Comparer,
 };
@@ -53,18 +54,18 @@ pub(super) fn wait(window: &mut Window) {
     }
 }
 
-fn style(clip: ClipId, parameter: StyleParameter, value: f64) -> EditorCommand {
+pub(super) fn style(clip: ClipId, parameter: StyleParameter, value: f64) -> EditorCommand {
     EditorCommand::EditClipStyle {
         clip,
         edits: vec![StyleEdit::Number(parameter, value)],
     }
 }
 
-fn fading(clip: ClipId, opacity: f64) -> EditorCommand {
+pub(super) fn fading(clip: ClipId, opacity: f64) -> EditorCommand {
     style(clip, StyleParameter::Opacity, opacity)
 }
 
-fn edit(window: &mut Window, command: EditorCommand) {
+pub(super) fn edit(window: &mut Window, command: EditorCommand) {
     window.app().apply_command(command);
     window.settle();
 }
@@ -116,7 +117,7 @@ fn notice(window: &mut Window) -> String {
 }
 
 /// Заводит ветку так, как это сделает человек, и остаётся в ней.
-fn make(window: &mut Window, name: &str) -> VariantId {
+pub(super) fn make(window: &mut Window, name: &str) -> VariantId {
     window.click("File");
     window.click("New Variant…");
     window.harness.get_by_label("Variant name").type_text(name);
@@ -154,7 +155,12 @@ pub(super) fn compared() -> (Window, ClipId, VariantId) {
 
 /// Чужая программа, которой доверили править.
 fn neighbour(window: &mut Window) -> (Session, Link) {
-    let host = window.app().controller.host().clone();
+    neighbour_of(window.app())
+}
+
+/// То же у программы без стенда окна.
+pub(super) fn neighbour_of(app: &mut EditorApp) -> (Session, Link) {
+    let host = app.controller.host().clone();
     let connector = ConnectorId::new("helper").unwrap();
     let grants = Right::ALL.iter().map(|right| Grant {
         right: *right,
@@ -199,7 +205,7 @@ fn grown_by(session: &Session, link: Link) -> VariantId {
 }
 
 /// Чужая программа правит главный монтаж своей ветки.
-fn work((session, link): (&Session, Link), command: EditorCommand) {
+pub(super) fn work((session, link): (&Session, Link), command: EditorCommand) {
     session.apply(link, Default::default(), command).unwrap();
 }
 

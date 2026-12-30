@@ -275,6 +275,7 @@ impl EditorApp {
             self.engine_ports.resume();
             self.last_work.accept_again();
             self.homeless = Some(why);
+            self.homeless_asked_at = None;
             return Farewell::PersonDecides;
         }
         self.shut_down();

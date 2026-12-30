@@ -466,6 +466,45 @@ impl Naming {
     }
 }
 
+/// Сколько в ветке перемен, которых нет в той, откуда она выросла.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ahead {
+    pub count: usize,
+    /// Посчитано по нынешним версиям обеих веток. Прежнее число годится пометке в списке, но не вопросу о потере.
+    pub is_current: bool,
+}
+
+/// Открытый вопрос «убрать ветку?».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removing {
+    pub variant: VariantId,
+    /// Версия ветки и число пропадающих перемен, какими их показали впервые. `None` — вопрос ещё не рисовали.
+    asked: Option<(Revision, Option<usize>)>,
+}
+
+impl Removing {
+    pub const fn of(variant: VariantId) -> Self {
+        Self {
+            variant,
+            asked: None,
+        }
+    }
+
+    /// Вопрос показывают с версией `now` и числом `count` (`None` — ещё не посчитано). Отвечает, разошлось ли это с тем,
+    /// что человек читал вначале.
+    pub fn has_changed(&mut self, now: Revision, count: Option<usize>) -> bool {
+        let (version, known) = self.asked.get_or_insert((now, count));
+        // Число могли не успеть посчитать к первому кадру: пока ветка та же, его просто запоминают.
+        if known.is_none() && *version == now {
+            *known = count;
+        }
+        *version != now
+            || known
+                .zip(count)
+                .is_some_and(|(known, count)| known != count)
+    }
+}
+
 /// Всё, что окно помнит о ветках между кадрами.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VariantsView {
@@ -473,9 +512,9 @@ pub struct VariantsView {
     pub unfolded: Option<VariantId>,
     pub naming: Option<Naming>,
     /// Ветка, о которой спрашивают, точно ли её убрать.
-    pub removing: Option<VariantId>,
+    pub removing: Option<Removing>,
     /// Сколько в каждой ветке того, чего не приняли в ту, из которой она выросла. Нет строки — ещё считают.
-    pub ahead: BTreeMap<VariantId, usize>,
+    pub ahead: BTreeMap<VariantId, Ahead>,
     pub taking: Option<Taking>,
 }
 
@@ -505,6 +544,17 @@ mod tests {
 
     const MAIN: VariantId = VariantId::MAIN;
     const HELPER: VariantId = VariantId(2);
+
+    /// Ветку не трогали, а пропадающих перемен стало больше: в главной отменили то, что уже было взято.
+    #[test]
+    fn a_removal_question_notices_a_new_count_of_the_same_branch() {
+        let mut removing = Removing::of(HELPER);
+        assert!(!removing.has_changed(Revision(7), None), "ещё считают");
+        assert!(!removing.has_changed(Revision(7), Some(0)));
+        assert!(!removing.has_changed(Revision(7), None), "пересчитывают");
+        assert!(removing.has_changed(Revision(7), Some(1)));
+        assert!(removing.has_changed(Revision(8), Some(0)));
+    }
 
     fn part(clip: u64, part: &str) -> Unit {
         Unit {
