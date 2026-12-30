@@ -250,8 +250,12 @@ fn delete_under_the_hand_removes_nothing() {
         .harness
         .event(egui::Event::PointerMoved(center + Vec2::new(20.0, 0.0)));
     window.harness.step();
-    window.press(Modifiers::NONE, Key::Delete);
-    window.press(Modifiers::NONE, Key::Backspace);
+    for key in [Key::Delete, Key::Backspace] {
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, key);
+        let notice = window.app().state.last_notice.clone();
+        assert!(notice.is_some(), "{key:?}: промолчали");
+    }
     button(&mut window, center + Vec2::new(20.0, 0.0), false);
     let left = masks(&window, clip);
     assert!(value(&left[0], MaskParameter::PositionX) > 0.0);

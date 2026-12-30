@@ -41,6 +41,31 @@ impl Clip {
         Time::from_ticks((self.start().ticks() + local.ticks()).clamp(0, last))
     }
 
+    /// Тот же ли ключ стоит в миг `at`, что стоял у клипа `was`. Ключ зовут по времени от начала клипа, и после обрезки начала или смены
+    /// скорости на том же времени может оказаться его сосед.
+    pub fn keeps_key(&self, was: &Self, parameter: KeyframeParameter, at: Time) -> bool {
+        let tracks = (
+            self.keyframe_track(parameter),
+            was.keyframe_track(parameter),
+        );
+        let (Some(now), Some(then)) = tracks else {
+            return false;
+        };
+        let is_there = now.key_at(at).is_some();
+        // Время ни у кого не поменялось: меняли значение или плавность. Иначе ключи добавили, убрали или сдвинули.
+        let is_untouched = now.stands_as(then);
+        let is_as_long = self.duration() == was.duration();
+        is_there && (is_untouched || is_as_long && now.shares_key(then, at))
+    }
+
+    /// Стоит ли в миг `at` такой же ключ, что у клипа `other`: с тем же значением и плавностью.
+    pub fn shares_key(&self, other: &Self, parameter: KeyframeParameter, at: Time) -> bool {
+        let others = other.keyframe_track(parameter);
+        let own = self.keyframe_track(parameter);
+        own.zip(others)
+            .is_some_and(|(own, others)| own.shares_key(others, at))
+    }
+
     /// Ключи ручки. `None` — она не анимирована.
     pub fn keyframe_track(&self, parameter: KeyframeParameter) -> Option<TrackRef<'_>> {
         match parameter {

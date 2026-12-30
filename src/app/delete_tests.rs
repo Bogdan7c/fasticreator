@@ -40,6 +40,8 @@ use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
 use sound::{Anchor, Beat};
 
+mod elsewhere;
+
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 
 /// Чем кончается Delete для выбранного.
@@ -470,6 +472,10 @@ impl Bench {
             center: None,
         }));
         self.window.press(Modifiers::NONE, Key::Delete);
+        self.begin_an_import();
+    }
+
+    fn begin_an_import(&mut self) {
         let silent = MockScenario::default()
             .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever);
         self.app().media = MediaService::new(Box::new(MockMediaProvider::new(silent)));
@@ -481,6 +487,9 @@ impl Bench {
 
     /// Возвращает всё, как было: инструменты закрыты, ничего не выбрано.
     fn put_away(&mut self) {
+        if self.app().imports.jobs().is_empty() {
+            self.begin_an_import();
+        }
         let state = &mut self.app().state;
         state.mask_tool.close();
         state.pin_tool.close();

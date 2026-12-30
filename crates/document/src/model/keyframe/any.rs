@@ -57,6 +57,29 @@ impl TrackRef<'_> {
         with_track!(self, track => track.key_at(at).map(show), show)
     }
 
+    /// Стоят ли ключи в те же мгновения.
+    pub fn stands_as(self, other: TrackRef<'_>) -> bool {
+        let times = |track: TrackRef<'_>| track.keys().into_iter().map(|key| key.at).collect();
+        let [own, others]: [Vec<Time>; 2] = [times(self), times(other)];
+        own == others
+    }
+
+    /// Один и тот же ли ключ стоит в миг `at` на обеих дорожках: значение и плавность совпадают.
+    pub fn shares_key(self, other: TrackRef<'_>, at: Time) -> bool {
+        match (self, other) {
+            (Self::Numbers(own), TrackRef::Numbers(other)) => own
+                .key_at(at)
+                .is_some_and(|key| other.key_at(at) == Some(key)),
+            (Self::Knob(own), TrackRef::Knob(other)) => own
+                .key_at(at)
+                .is_some_and(|key| other.key_at(at) == Some(key)),
+            (Self::Path(own), TrackRef::Path(other)) => own
+                .key_at(at)
+                .is_some_and(|key| other.key_at(at) == Some(key)),
+            _ => false,
+        }
+    }
+
     pub fn previous(self, at: Time) -> Option<ShownKey> {
         with_track!(self, track => track.previous(at).map(show), show)
     }

@@ -22,6 +22,7 @@ use crate::{
 use property::KnobValue;
 
 const NOTHING_CHOSEN: &str = "Click what you want to delete first.";
+const UNDER_THE_HAND: &str = "Finish the current change first.";
 const BEHIND_THE_TABLE: &str = "The table covers the timeline. Close it to delete clips.";
 const NOTES_OUT_OF_SIGHT: &str = "The selected notes are out of sight. Show them to delete them.";
 const TABLE_ROWS: &str = "Delete a row or a column from the menu on its number or name.";
@@ -86,14 +87,14 @@ const fn is_on_tracks(last: LastChoice) -> bool {
 impl EditorApp {
     /// Убирает то, что выбрали последним. Дыру после клипов и отрезка закрывают по `gap`.
     pub(super) fn delete_chosen(&mut self, gap: GapPolicy) {
+        self.settle_choice();
         let last = self.state.last_choice();
         if !self.is_there(last) {
-            self.state.drop_choice();
             return self.state.notify(NOTHING_CHOSEN);
         }
-        // Пока вещь на кадре в руке, Delete молчит: убрать её из-под пальцев — не то, о чём просят.
+        // Убрать вещь из-под пальцев — не то, о чём просят.
         if self.controller.gesture_active() && is_on_picture(last) {
-            return;
+            return self.state.notify(UNDER_THE_HAND);
         }
         if self.state.tables.open_table().is_some() && is_on_tracks(last) {
             return self.state.notify(BEHIND_THE_TABLE);
@@ -107,11 +108,7 @@ impl EditorApp {
         let document = self.controller.document();
         let command = match last {
             LastChoice::Nothing => return Err(NOTHING_CHOSEN),
-            LastChoice::Clips => EditorCommand::DeleteClips {
-                clips: self.state.selection().clips().to_vec(),
-                gap,
-                links: self.link_policy(),
-            },
+            LastChoice::Clips => self.clip_removal(self.taken_clips(), gap),
             LastChoice::Transition(transition) => {
                 remove_transition(document, transition, self.link_policy())
             }
@@ -163,12 +160,7 @@ impl EditorApp {
                 clip,
                 edit: ParticlesEdit::RemoveForce(force),
             },
-            LastChoice::Knot { clip, index } => {
-                let command = self.without_knot(clip, index).ok_or(LAST_KNOTS)?;
-                // Место убранной точки занимает следующая: без этого второй Delete стёр бы уже её.
-                self.state.drop_choice();
-                command
-            }
+            LastChoice::Knot { clip, index } => self.without_knot(clip, index).ok_or(LAST_KNOTS)?,
             LastChoice::Tracked(object) => {
                 EditorCommand::EditTracking(TrackingEdit::Remove { object })
             }
@@ -193,7 +185,7 @@ impl EditorApp {
     }
 
     /// Есть ли ещё в проекте то, что выбрали последним. Его могли отменить или убрать чужими руками.
-    fn is_there(&self, last: LastChoice) -> bool {
+    pub(super) fn is_there(&self, last: LastChoice) -> bool {
         let document = self.controller.document();
         let clip = |clip: ClipId| document.clip(clip);
         match last {
@@ -251,12 +243,26 @@ impl EditorApp {
         }
     }
 
-    /// Документ сменился: исчезнувшее перестаёт быть целью сразу и не станет ею снова, даже если вернётся повтором.
-    pub(super) fn resync_choice(&mut self) {
-        // Ключи под рукой показаны не там, где стоят в проекте: о них судят, когда рука их отпустит.
-        let is_held = self.controller.gesture_active() || self.state.timeline.keys.drag().is_some();
-        if !is_held && !self.is_there(self.state.last_choice()) {
-            self.state.drop_choice();
+    /// Клипы, которых касается то, что делают с выделенным: при включённой связи — вместе с парами. Выделить могли и без пары, а связь
+    /// включить потом. Удаляют, копируют и вырезают всегда ровно их.
+    pub(super) fn taken_clips(&self) -> Vec<ClipId> {
+        let (document, links) = (self.controller.document(), self.link_policy());
+        let mut taken = self.state.selection().clips().to_vec();
+        // Парой бывает и группа, а у клипов в ней есть свои пары: список растёт, пока есть кого добавить.
+        loop {
+            let wider = document.with_partners(&taken, links);
+            if wider.len() == taken.len() {
+                return taken;
+            }
+            taken = wider;
+        }
+    }
+
+    pub(super) fn clip_removal(&self, clips: Vec<ClipId>, gap: GapPolicy) -> EditorCommand {
+        EditorCommand::DeleteClips {
+            clips,
+            gap,
+            links: self.link_policy(),
         }
     }
 
@@ -313,7 +319,7 @@ impl EditorApp {
     }
 
     /// Путь, нарисованный пером, каким он виден сейчас. `None` — это не путь.
-    fn seen_path(&self, clip: &Clip) -> Option<PenPath> {
+    pub(super) fn seen_path(&self, clip: &Clip) -> Option<PenPath> {
         clip.shape()?.path_at(clip.local_time(self.seen_moment()))
     }
 
@@ -328,7 +334,7 @@ impl EditorApp {
     }
 
     /// Правка, которая лежит на клипе. Предложенная коррекция ложится от первого движения ручки и тогда уже на нём.
-    fn placed_effect(&self, clip: ClipId, chosen: ChosenEffect) -> Option<EffectId> {
+    pub(super) fn placed_effect(&self, clip: ClipId, chosen: ChosenEffect) -> Option<EffectId> {
         let open = match chosen {
             ChosenEffect::Placed(_) => chosen,
             ChosenEffect::Offered => {

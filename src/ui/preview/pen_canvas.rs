@@ -19,6 +19,7 @@ use crate::{
     state::{
         UiState,
         canvas::{ProjectPoint, ShapeGrip, ShapeHold},
+        last_choice::LastChoice,
     },
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -43,7 +44,11 @@ pub(super) fn show(
     for (index, point) in points.iter().enumerate() {
         let center = screen(point.position);
         // Усы видны только у выбранной точки: иначе кадр утонул бы в ручках.
-        let is_chosen = state.canvas.chosen_knot(stage.clip.id()) == Some(index);
+        let own = LastChoice::Knot {
+            clip: stage.clip.id(),
+            index,
+        };
+        let is_chosen = state.last_choice() == own;
         for whisker in Whisker::BOTH.into_iter().filter(|_| is_chosen) {
             let reach = *whisker_of(point, whisker);
             if reach == MaskVector::ZERO {

@@ -51,6 +51,8 @@ impl EditorApp {
 
     /// Просит прочитать рисунки. Каждый станет графикой в библиотеке.
     pub(super) fn import_drawings(&mut self, files: Vec<PathBuf>) {
+        // Ввоз начал человек, а строки в библиотеке у рисунка не будет, пока его не прочтут: до тех пор не выбрано ничего.
+        self.state.forget_choice();
         for file in files {
             self.read_drawing(file, None);
         }

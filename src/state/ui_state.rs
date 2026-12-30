@@ -166,6 +166,8 @@ pub struct UiState {
     pub(super) added_effect: Option<EffectId>,
     /// Что выбрали последним. Меняют и читают его методы из `last_choice`.
     pub(super) last_choice: LastChoice,
+    /// Который это выбор по счёту.
+    pub(super) choice_turn: u64,
     /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
     pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -254,6 +256,8 @@ impl UiState {
             voice,
             added_effect,
             last_choice,
+            // Счёт идёт дальше: номер выбора не повторяется.
+            choice_turn: _,
             pointing,
             // Полки человека и его настройки: проекту они не принадлежат.
             title_styles: _,
@@ -335,12 +339,12 @@ impl UiState {
         self.leave_parts();
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
-        self.last_choice = LastChoice::Clips;
+        self.record(LastChoice::Clips);
     }
     /// Выделить переход: клавиши и инспектор относятся к нему, а не к его клипам.
     pub fn select_transition(&mut self, transition: crate::model::ids::TransitionId) {
         self.selection.select_transition(transition);
-        self.last_choice = LastChoice::Transition(transition);
+        self.record(LastChoice::Transition(transition));
     }
     /// Выделить маркер: клипы при этом выделенными быть перестают, иначе Delete удалял бы их.
     pub fn select_marker(&mut self, marker: MarkerId) {
@@ -365,7 +369,7 @@ impl UiState {
     pub(super) fn focus_range(&mut self) {
         self.selection.clear();
         self.marker.clear();
-        self.last_choice = LastChoice::Range;
+        self.record(LastChoice::Range);
     }
 
     /// Не выделено ничего.
@@ -411,20 +415,20 @@ impl UiState {
         self.leave_parts();
         // Переключение сохраняет порядок остальных клипов.
         self.selection.toggle(clip_id);
-        self.last_choice = LastChoice::Clips;
+        self.record(LastChoice::Clips);
     }
     /// Убирает из выделения эти клипы: щелчок с Shift по выделенной паре.
     pub fn deselect_clips(&mut self, clips: &[ClipId]) {
         self.leave_parts();
         self.selection.retain(|selected| !clips.contains(&selected));
-        self.last_choice = LastChoice::Clips;
+        self.record(LastChoice::Clips);
     }
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
         self.leave_parts();
         // Режим добавления приходит от модификатора клавиатуры.
         self.selection.set_all(clips, additive);
-        self.last_choice = LastChoice::Clips;
+        self.record(LastChoice::Clips);
     }
     // Оставить в выделении только клипы, которые ещё есть в документе.
     pub fn retain_selection(&mut self, keep: impl Fn(ClipId) -> bool) {

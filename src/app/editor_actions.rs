@@ -6,7 +6,8 @@
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::solids::KeepPlace;
-use crate::model::project::GapPolicy;
+use crate::model::ids::ClipId;
+use crate::model::project::{Clip, ClipClipboard, GapPolicy};
 use crate::model::time::TimeSpan;
 use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
@@ -202,14 +203,11 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::GoToStart)
             }
             EditorActionRequest::GoToEnd => self.apply_transport_action(TransportAction::GoToEnd),
-            EditorActionRequest::CutSelection => {
-                // Что не скопировалось, то и не вырезано: вернуть его было бы нечем.
-                if self.copy_clips(context) {
-                    self.delete_chosen(self.gap_policy());
-                }
-            }
+            EditorActionRequest::CutSelection => self.cut_clips(context),
             EditorActionRequest::CopySelection => {
-                self.copy_clips(context);
+                if let Some(copied) = self.copied(&self.taken_clips()) {
+                    self.put_in_clipboard(copied, context);
+                }
             }
             EditorActionRequest::PasteAtPlayhead => {
                 if let Some(fragment) = self.clipboard.clone() {
@@ -220,35 +218,7 @@ impl EditorApp {
                     }
                 }
             }
-            EditorActionRequest::DuplicateSelection => {
-                let selected = self.state.selection().clips();
-                match self.controller.document().copy_clip_fragment(selected) {
-                    Ok(fragment) => {
-                        let latest_end = selected
-                            .iter()
-                            .filter_map(|clip| {
-                                self.controller
-                                    .document()
-                                    .clip(*clip)
-                                    .map(|clip| clip.end())
-                            })
-                            .max();
-                        // Fragment собран, значит выделение непусто; но состояние не доверяем
-                        // слепо: исчезнувший клип — видимый отказ, а не panic в UI-пути.
-                        let Some(at) = latest_end else {
-                            self.state.notify(notices::clip_error_text(
-                                crate::model::project::ClipOpError::ClipNotFound,
-                            ));
-                            return;
-                        };
-                        // Буфер обмена не трогаем: там может лежать другой клип.
-                        if self.paste_fragment(fragment, at).is_some() {
-                            self.state.notify("Duplicated.");
-                        }
-                    }
-                    Err(error) => self.state.notify(notices::clip_error_text(error)),
-                }
-            }
+            EditorActionRequest::DuplicateSelection => self.duplicate_clips(),
             EditorActionRequest::SelectAllClips => {
                 let clips = self
                     .controller
@@ -272,23 +242,49 @@ impl EditorApp {
         }
     }
 
-    /// Кладёт выделенные клипы в буфер. Отвечает, вышло ли.
-    fn copy_clips(&mut self, context: &Context) -> bool {
-        let selected = self.state.selection().clips();
-        match self.controller.document().copy_clip_fragment(selected) {
-            Ok(fragment) => {
-                self.clipboard = Some(fragment);
-                // Fragment остаётся у editor, а текстовая подпись обеспечивает native
-                // Paste event даже при ранее пустом системном clipboard. Это не формат
-                // межпроцессного обмена монтажом; TextEdit получает обычный текст.
-                context.copy_text("Fasticreator clip selection".to_owned());
-                self.state.notify("Copied selected clips.");
-                true
-            }
-            Err(error) => {
-                self.state.notify(notices::clip_error_text(error));
-                false
-            }
+    /// Копия клипов. `None` — не вышло, и причина уже на экране.
+    fn copied(&mut self, clips: &[ClipId]) -> Option<ClipClipboard> {
+        let copied = self.controller.document().copy_clip_fragment(clips);
+        copied
+            .map_err(|error| self.state.notify(notices::clip_error_text(error)))
+            .ok()
+    }
+
+    fn put_in_clipboard(&mut self, copied: ClipClipboard, context: &Context) {
+        self.clipboard = Some(copied);
+        // Fragment остаётся у editor, а текстовая подпись обеспечивает native
+        // Paste event даже при ранее пустом системном clipboard. Это не формат
+        // межпроцессного обмена монтажом; TextEdit получает обычный текст.
+        context.copy_text("Fasticreator clip selection".to_owned());
+        self.state.notify("Copied selected clips.");
+    }
+
+    /// Вырезает ровно то, что легло в буфер: список клипов один на копию и на удаление. Удалить не вышло — в буфере прежнее.
+    fn cut_clips(&mut self, context: &Context) {
+        let clips = self.taken_clips();
+        let Some(copied) = self.copied(&clips) else {
+            return;
+        };
+        let removal = self.clip_removal(clips, self.gap_policy());
+        if self.changed_by(removal).is_some() {
+            self.put_in_clipboard(copied, context);
+        }
+    }
+
+    /// Ставит копию следом за выделенными. Буфер не трогает: там может лежать другой клип.
+    fn duplicate_clips(&mut self) {
+        let clips = self.taken_clips();
+        let Some(copied) = self.copied(&clips) else {
+            return;
+        };
+        let document = self.controller.document();
+        let ends = clips.iter().filter_map(|clip| document.clip(*clip));
+        // Копия снята, значит клипы на месте.
+        let Some(at) = ends.map(Clip::end).max() else {
+            return;
+        };
+        if self.paste_fragment(copied, at).is_some() {
+            self.state.notify("Duplicated.");
         }
     }
 

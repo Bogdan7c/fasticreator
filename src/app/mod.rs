@@ -139,6 +139,7 @@ mod speech_gaps;
 mod start;
 // Маршрут creative provider actions к controller без разрастания центрального app-модуля.
 mod chart_desk;
+mod choice_trace;
 mod creative_actions;
 mod delete_desk;
 #[cfg(test)]
@@ -387,6 +388,8 @@ pub struct EditorApp {
     save_events: Vec<SaveEvent>,
     // Копия клипов между Copy/Paste: это model fragment, а не системные media bytes.
     clipboard: Option<ClipClipboard>,
+    /// По чему видно, что выбрано по-прежнему то же самое.
+    choice_trace: Option<choice_trace::ChoiceTrace>,
     /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
     has_foreign_drafts: bool,
     // Настройки и память окна: размеры и видимость панелей, масштаб интерфейса.
@@ -746,6 +749,7 @@ impl EditorApp {
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
             clipboard: None,
+            choice_trace: None,
             has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
@@ -1091,6 +1095,7 @@ impl EditorApp {
         self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
+        self.settle_choice();
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         if let Some(left) = self.state.fade_notice(frame_time) {
@@ -1673,6 +1678,8 @@ impl EditorApp {
         seat: Seat,
         command: EditorCommand,
     ) -> Option<CommandOutcome> {
+        // Выбрать могли в этом же кадре: запоминают, что именно, пока правка ничего не сдвинула.
+        self.settle_choice();
         let done = self.controller.apply_at(seat, command);
         self.follow_outcome(done)
     }
@@ -1913,9 +1920,10 @@ impl EditorApp {
                         self.imports.remove(import);
                         // Выделение библиотеки переводится на новый источник.
                         if let DocumentChange::MediaSourceAdded { media } = outcome.change() {
-                            // Карточка нового источника сразу выбрана: удалить или перетащить
-                            // её можно без лишнего клика.
-                            self.state.offer_card(CardKey::Source(*media));
+                            // Выбрана была строка импорта — теперь выбран её материал: удалить или перетащить
+                            // его можно без лишнего клика.
+                            let row = CardKey::Import(import);
+                            self.state.card_became(row, CardKey::Source(*media));
                         }
                         // Обновляем признак сохранности и служебную полосу.
                         self.follow_change(outcome.change());
@@ -2331,7 +2339,7 @@ impl EditorApp {
             let mut alive = document.transitions().iter();
             alive.any(|existing| existing.id() == transition)
         });
-        self.resync_choice();
+        self.settle_choice();
     }
 
     // Снимаем выбор с маркера, которого больше нет в документе.

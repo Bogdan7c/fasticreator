@@ -83,6 +83,16 @@ impl PenPath {
         Self::new(points)
     }
 
+    /// Та же ли точка стоит под номером `index`, что была в пути `was`. Соседей убрали или вставили — под этим номером уже другая. Сама
+    /// точка при этом могла сдвинуться.
+    pub fn keeps_point(&self, was: &Self, index: usize) -> bool {
+        let (Some(now), Some(then)) = (self.points.get(index), was.points.get(index)) else {
+            return false;
+        };
+        let is_a_neighbour = now != then && was.points.contains(now);
+        self.points.len() == was.points.len() && !is_a_neighbour
+    }
+
     /// Убирает точку. `None` — такой нет или без неё пути не останется.
     #[must_use]
     pub fn without_point(&self, index: usize) -> Option<Self> {

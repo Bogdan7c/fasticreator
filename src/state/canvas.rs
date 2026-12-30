@@ -90,8 +90,6 @@ pub struct CanvasState {
     pub picks_clips: bool,
     /// Какую ручку фигуры держат.
     shape_grip: Option<ShapeGrip>,
-    /// Точка пути, за которую брались последней: у неё видны усы.
-    chosen_knot: Option<(ClipId, usize)>,
     /// Что сейчас тянут на пути или точка вращения.
     path_grip: Option<PathGrip>,
     /// Клип, у которого точку вращения попросили показать на кадре.
@@ -167,19 +165,6 @@ pub struct ShapeGrip {
 }
 
 impl CanvasState {
-    pub fn chosen_knot(&self, clip: ClipId) -> Option<usize> {
-        let chosen = self.chosen_knot.filter(|(owner, _)| *owner == clip);
-        chosen.map(|(_, index)| index)
-    }
-
-    pub(super) const fn choose_knot(&mut self, clip: ClipId, index: usize) {
-        self.chosen_knot = Some((clip, index));
-    }
-
-    pub(super) const fn forget_knot(&mut self) {
-        self.chosen_knot = None;
-    }
-
     pub const fn shape_grip(&self) -> Option<&ShapeGrip> {
         self.shape_grip.as_ref()
     }
@@ -265,7 +250,6 @@ impl CanvasState {
         self.finish_crop_mode();
         self.release_path();
         self.release_shape();
-        self.chosen_knot = None;
         self.pivot_subject = None;
     }
 }

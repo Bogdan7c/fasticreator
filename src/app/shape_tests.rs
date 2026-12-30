@@ -13,6 +13,7 @@ use crate::model::{
     shape::{LineEnd, ShapeKind, ShapeKnob},
     time::Time,
 };
+use crate::state::last_choice::LastChoice;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use property::KnobValue;
@@ -532,6 +533,54 @@ fn delete_takes_the_clicked_point_and_not_the_shape() {
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!((count(&window), shapes(&window).len()), (2, 1));
     assert!(window.app().state.last_notice.is_some(), "промолчали");
+}
+
+/// Точку убрали Alt+щелчком. На её номере теперь соседняя, но её не выбирали: Delete её не стирает.
+#[test]
+fn delete_does_not_take_the_neighbour_of_a_removed_point() {
+    let places = [
+        (-200.0, -100.0),
+        (0.0, 100.0),
+        (200.0, -100.0),
+        (300.0, 50.0),
+    ];
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let count = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        path.points().len()
+    };
+    let slow: fn(&mut Window, Pos2) = |window, at| window.click_at(at, PRIMARY, Modifiers::ALT);
+    // Нажал и отпустил за один кадр: выбрали и убрали одновременно.
+    let quick: fn(&mut Window, Pos2) = |window, at| {
+        window.harness.event(Event::PointerMoved(at));
+        window.harness.run_steps(12);
+        let events = [true, false].map(|pressed| Event::PointerButton {
+            pos: at,
+            button: PRIMARY,
+            pressed,
+            modifiers: Modifiers::ALT,
+        });
+        // Через `event` каждое событие получило бы свой кадр.
+        window.harness.input_mut().events.extend(events);
+        window.settle();
+    };
+    for (left, chosen, removed, click) in [(3, 1, 1, slow), (2, 2, 0, quick)] {
+        window.click_at(places[chosen], PRIMARY, Modifiers::NONE);
+        click(&mut window, places[removed]);
+        assert_eq!(count(&window), left, "Alt+щелчок не убрал точку");
+        assert_eq!(window.app().state.last_choice(), LastChoice::Nothing);
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, Key::Delete);
+        assert_eq!((count(&window), shapes(&window).len()), (left, 1));
+        assert!(window.app().state.last_notice.is_some(), "промолчали");
+    }
 }
 
 /// Двойной щелчок по самой точке делает из угла изгиб, а из изгиба угол.

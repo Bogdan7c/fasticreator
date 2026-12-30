@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    library::ImportId,
     model::{
         ids::{IdAllocator, MediaId},
         keyframe::StyleParameter,
@@ -81,21 +82,41 @@ fn closing_a_tool_keeps_a_later_choice() {
     assert_eq!(state.last_choice(), card);
 }
 
-/// Карточка, которая появилась сама, цель не отнимает: файл мог дочитаться, пока человек выбирал клип.
+/// Файл дочитался: у выбранной строки сменился только номер. Выбрали с тех пор другую карточку или клип — их это не касается.
 #[test]
-fn a_card_that_came_by_itself_waits_for_its_turn() {
+fn a_finished_row_changes_only_its_own_choice() {
     let clip = IdAllocator::default().clip();
-    let [first, second] = [7, 8].map(MediaId::from_value);
+    let [first, second] = [7, 8].map(MediaId::from_value).map(CardKey::Source);
+    let row = CardKey::Import(ImportId::from_value(1));
     let mut state = UiState::default();
-    state.offer_card(CardKey::Source(first));
-    let card = |media| LastChoice::Card(CardKey::Source(media));
-    assert_eq!(state.last_choice(), card(first));
-    state.offer_card(CardKey::Source(second));
-    assert_eq!(state.last_choice(), card(second));
+    state.choose_card(row);
+    state.card_became(row, first);
+    assert_eq!(state.last_choice(), LastChoice::Card(first));
+
+    state.choose_card(row);
+    state.choose_card(first);
+    state.card_became(row, second);
+    assert_eq!(state.last_choice(), LastChoice::Card(first));
+    assert!(state.library.is_card_selected(first));
+
+    // Строка подсвечена, а последним выбрали клип: подсветка переходит на готовый материал, цель остаётся.
+    state.choose_card(row);
     state.select_clip(clip);
-    state.offer_card(CardKey::Source(first));
+    state.card_became(row, second);
     assert_eq!(state.last_choice(), LastChoice::Clips);
-    assert!(state.library.is_card_selected(CardKey::Source(first)));
+    assert!(state.library.is_card_selected(second));
+}
+
+/// Рисунок появился в библиотеке сам. Он выбран, только если с тех пор, как его взяли, ничего не выбрали.
+#[test]
+fn a_card_that_came_by_itself_takes_nothing_away() {
+    let [first, second] = [7, 8].map(MediaId::from_value).map(CardKey::Source);
+    let mut state = UiState::default();
+    state.offer_card(first);
+    assert_eq!(state.last_choice(), LastChoice::Card(first));
+    state.offer_card(second);
+    assert_eq!(state.last_choice(), LastChoice::Card(first));
+    assert!(state.library.is_card_selected(first), "подсвечена другая");
 }
 
 /// Стол, который выбирает мимо хозяина, вернул бы прежнюю болезнь: Delete стирал бы выбранное раньше. Поэтому открытых методов

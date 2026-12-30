@@ -224,6 +224,8 @@ impl EditorApp {
         self.state.marker.cancel_interaction();
         self.state.marker.retain(|_| false);
         self.state.clear_selection();
+        // Отрезок у каждого монтажа свой, и он сейчас вернётся на линейку. Выбирали последним не его.
+        self.state.forget_choice();
         self.preview = None;
 
         let trail = self.controller.view().trail();

@@ -5,6 +5,9 @@
 //! `state`: окно зовёт методы [`UiState`], и каждый записывает, что выбрали. Нажатие, которое ничего не выбирает (линейка, пустое
 //! место панели, кнопки плеера), цели не меняет.
 //!
+//! Правило держится на том, что видно: Delete о том, что подсвечено последним. Поэтому клипы, которые вернула отмена, — тоже выбор: окно их
+//! выделяет, а прежнее гасит.
+//!
 //! Новый вид выбора начинается с имени в [`LastChoice`]: без него не соберутся ни удаление, ни копирование, ни таблица тестов.
 use super::{
     UiState,
@@ -122,9 +125,12 @@ impl UiState {
             LastChoice::Pin { clip, pin } => {
                 self.pin_tool.clip() == Some(clip) && self.pin_tool.chosen() == Some(pin)
             }
-            // Среди правок, зон и сил одна открыта всегда, и снять их выбор нельзя: можно только выбрать другое.
-            LastChoice::Effect { .. } | LastChoice::Zone { .. } | LastChoice::Force { .. } => true,
-            LastChoice::Knot { clip, index } => self.canvas.chosen_knot(clip) == Some(index),
+            // Среди правок, зон и сил одна открыта всегда, и снять их выбор нельзя: можно только выбрать другое. Точка пути
+            // выбрана, пока она последняя: усы видны только у неё.
+            LastChoice::Effect { .. }
+            | LastChoice::Zone { .. }
+            | LastChoice::Force { .. }
+            | LastChoice::Knot { .. } => true,
             LastChoice::Tracked(object) => self.track_tool.open_object() == Some(object),
             LastChoice::Words => {
                 self.speech_selection.span().is_some() && self.library.tab == LibraryTab::Subtitles
@@ -139,6 +145,16 @@ impl UiState {
         }
     }
 
+    pub(super) fn record(&mut self, choice: LastChoice) {
+        self.last_choice = choice;
+        self.choice_turn += 1;
+    }
+
+    /// Который это выбор по счёту: тот же ключ, выбранный ещё раз, — уже другой выбор.
+    pub const fn choice_turn(&self) -> u64 {
+        self.choice_turn
+    }
+
     /// Цели у Delete больше нет, пока не выберут снова: сменилось место на экране.
     pub fn forget_choice(&mut self) {
         self.last_choice = LastChoice::Nothing;
@@ -150,7 +166,6 @@ impl UiState {
         match self.last_choice {
             LastChoice::Keys => self.timeline.keys.clear_selection(),
             LastChoice::Pin { .. } => self.pin_tool.choose(None),
-            LastChoice::Knot { .. } => self.canvas.forget_knot(),
             // Клипы, маркер, переход, ноты и карточку снимают их столы, когда меняется проект. У остальных подсветки нет: открыта
             // всегда какая-то.
             LastChoice::Nothing
@@ -165,6 +180,7 @@ impl UiState {
             | LastChoice::Effect { .. }
             | LastChoice::Zone { .. }
             | LastChoice::Force { .. }
+            | LastChoice::Knot { .. }
             | LastChoice::Tracked(_)
             | LastChoice::Words
             | LastChoice::Card(_)
@@ -177,7 +193,7 @@ impl UiState {
     pub fn return_to_clips(&mut self) {
         self.timeline.keys.clear_selection();
         self.leave_parts();
-        self.last_choice = LastChoice::Clips;
+        self.record(LastChoice::Clips);
     }
 
     /// Человек сам закончил с частью клипа: закрыл маску, булавки, слежение. Перед ним снова клип. Выбранное после этой части
@@ -185,31 +201,31 @@ impl UiState {
     fn step_out(&mut self, is_here: impl Fn(LastChoice) -> bool) {
         let last = self.last_choice();
         if last == LastChoice::Nothing || is_here(last) {
-            self.last_choice = LastChoice::Clips;
+            self.record(LastChoice::Clips);
         }
     }
 
     pub fn choose_keys(&mut self, keys: Vec<KeyframeSelection>) {
         self.timeline.keys.select_all(keys);
-        self.last_choice = LastChoice::Keys;
+        self.record(LastChoice::Keys);
     }
 
     /// Снова взялись за ключи, которые уже выбраны.
     pub fn return_to_keys(&mut self) {
-        self.last_choice = LastChoice::Keys;
+        self.record(LastChoice::Keys);
     }
 
     /// Щелчок с Shift: ключ добавляется к выбранным или уходит из них.
     pub fn toggle_key(&mut self, key: KeyframeSelection) {
         self.timeline.keys.toggle_selected(key);
-        self.last_choice = LastChoice::Keys;
+        self.record(LastChoice::Keys);
     }
 
     /// Берёт ключ в руку. `false` — рука уже занята.
     pub fn take_key(&mut self, grabbed: KeyframeSelection, pressed_at: Time) -> bool {
         let is_taken = self.timeline.keys.begin_drag(grabbed, pressed_at);
         if is_taken {
-            self.last_choice = LastChoice::Keys;
+            self.record(LastChoice::Keys);
         }
         is_taken
     }
@@ -224,23 +240,23 @@ impl UiState {
 
     pub fn choose_notes(&mut self, notes: Vec<NoteId>) {
         self.timeline.notes.select(notes);
-        self.last_choice = LastChoice::Notes;
+        self.record(LastChoice::Notes);
     }
 
     /// Снова взялись за ноты, которые уже выбраны.
     pub fn return_to_notes(&mut self) {
-        self.last_choice = LastChoice::Notes;
+        self.record(LastChoice::Notes);
     }
 
     pub fn toggle_note(&mut self, note: NoteId) {
         self.timeline.notes.toggle_selected(note);
-        self.last_choice = LastChoice::Notes;
+        self.record(LastChoice::Notes);
     }
 
     /// Только что поставленный маркер. Выделенные клипы остаются: маркер ставят и посреди работы с ними.
     pub fn choose_new_marker(&mut self, marker: MarkerId) {
         self.marker.select(marker);
-        self.last_choice = LastChoice::Marker(marker);
+        self.record(LastChoice::Marker(marker));
     }
 
     /// Открывает поле имени маркера: сам он при этом выбран.
@@ -268,13 +284,13 @@ impl UiState {
     /// Открывает маску: в просмотре появляются её ручки, в инспекторе — её настройки.
     pub fn edit_mask(&mut self, mask: MaskId) {
         self.mask_tool.edit(mask);
-        self.last_choice = LastChoice::Mask(mask);
+        self.record(LastChoice::Mask(mask));
     }
 
     /// Взялись за ручки открытой маски, на кадре или в инспекторе.
     pub fn return_to_mask(&mut self) {
         if let Some(mask) = self.mask_tool.edited() {
-            self.last_choice = LastChoice::Mask(mask);
+            self.record(LastChoice::Mask(mask));
         }
     }
 
@@ -292,13 +308,13 @@ impl UiState {
     /// Начинает контур новой маски.
     pub fn draw_mask(&mut self, clip: ClipId, owner: MaskOwner) {
         self.mask_tool.draw(clip, owner);
-        self.last_choice = LastChoice::Contour;
+        self.record(LastChoice::Contour);
     }
 
     pub fn place_contour_point(&mut self, place: MaskVector) {
         if let Some(draft) = self.mask_tool.draft_mut() {
             draft.place(place);
-            self.last_choice = LastChoice::Contour;
+            self.record(LastChoice::Contour);
         }
     }
 
@@ -311,21 +327,21 @@ impl UiState {
     /// Точка пути, который ведут пером. `at` — мгновение, с которого он начат.
     pub fn place_pen_point(&mut self, at: Time, place: MaskVector) {
         self.draw_tool.pen_from(at).place(place);
-        self.last_choice = LastChoice::PenPath;
+        self.record(LastChoice::PenPath);
     }
 
     /// `None` — выбор сняли.
     pub fn choose_pin(&mut self, clip: ClipId, pin: Option<PinNumber>) {
         self.pin_tool.choose(pin);
         if let Some(pin) = pin {
-            self.last_choice = LastChoice::Pin { clip, pin };
+            self.record(LastChoice::Pin { clip, pin });
         }
     }
 
     pub fn hold_pin(&mut self, grip: PinGrip) {
         let (clip, pin) = (grip.clip.id(), grip.pin);
         self.pin_tool.hold(grip);
-        self.last_choice = LastChoice::Pin { clip, pin };
+        self.record(LastChoice::Pin { clip, pin });
     }
 
     /// Человек закончил с булавками.
@@ -336,7 +352,7 @@ impl UiState {
 
     pub fn choose_effect(&mut self, clip: ClipId, effect: ChosenEffect) {
         self.effect_choice.choose(clip, effect);
-        self.last_choice = LastChoice::Effect { clip, effect };
+        self.record(LastChoice::Effect { clip, effect });
     }
 
     /// Открывает в инспекторе только что добавленный эффект.
@@ -347,18 +363,18 @@ impl UiState {
 
     pub fn choose_zone(&mut self, clip: ClipId, zone: ZoneNumber) {
         self.zones.choose(clip, zone);
-        self.last_choice = LastChoice::Zone { clip, zone };
+        self.record(LastChoice::Zone { clip, zone });
     }
 
     pub fn hold_zone(&mut self, grip: ZoneGrip) {
         let (clip, zone) = (grip.clip.id(), grip.zone);
         self.zones.hold(grip);
-        self.last_choice = LastChoice::Zone { clip, zone };
+        self.record(LastChoice::Zone { clip, zone });
     }
 
     pub fn choose_force(&mut self, clip: ClipId, force: ForceNumber) {
         self.particles.choose(clip, force);
-        self.last_choice = LastChoice::Force { clip, force };
+        self.record(LastChoice::Force { clip, force });
     }
 
     /// Источник и ветер у частиц одни: за них берутся, но не выбирают, и убрать их нельзя.
@@ -370,38 +386,37 @@ impl UiState {
         };
         self.particles.hold(grip);
         if let Some(force) = held {
-            self.last_choice = LastChoice::Force { clip, force };
+            self.record(LastChoice::Force { clip, force });
         }
     }
 
     pub fn choose_knot(&mut self, clip: ClipId, index: usize) {
-        self.canvas.choose_knot(clip, index);
-        self.last_choice = LastChoice::Knot { clip, index };
+        self.record(LastChoice::Knot { clip, index });
     }
 
     /// Показывает на кадре рамку и путь предмета, по которому щёлкнули.
     pub fn choose_tracked(&mut self, object: ObjectId) {
         self.track_tool.open(object);
-        self.last_choice = LastChoice::Tracked(object);
+        self.record(LastChoice::Tracked(object));
     }
 
     /// Взялись за рамку или углы предмета, который уже показан.
     pub fn return_to_tracked(&mut self) {
         if let Some(object) = self.track_tool.open_object() {
-            self.last_choice = LastChoice::Tracked(object);
+            self.record(LastChoice::Tracked(object));
         }
     }
 
     /// Показывает предмет и даёт поправить его рамку.
     pub fn fix_tracked(&mut self, object: ObjectId) {
         self.track_tool.fix(object);
-        self.last_choice = LastChoice::Tracked(object);
+        self.record(LastChoice::Tracked(object));
     }
 
     /// Показывает предмет и даёт поставить углы его поверхности.
     pub fn fit_tracked(&mut self, object: ObjectId) {
         self.track_tool.fit(object);
-        self.last_choice = LastChoice::Tracked(object);
+        self.record(LastChoice::Tracked(object));
     }
 
     /// Поиск нашёл предмет, и его видно на кадре. Искал он сам по себе, пока человек занимался другим: выбором это не считается.
@@ -417,37 +432,71 @@ impl UiState {
 
     pub fn choose_words(&mut self, words: WordSpan) {
         self.speech_selection.select(words);
-        self.last_choice = LastChoice::Words;
+        self.record(LastChoice::Words);
     }
 
     pub fn choose_card(&mut self, key: CardKey) {
         self.library.select_card(key);
-        self.last_choice = LastChoice::Card(key);
+        self.record(LastChoice::Card(key));
     }
 
-    /// Карточка появилась сама: файл дочитался, пока человек мог заняться другим. Подсвечена она в любом случае, а цель меняет,
-    /// только если до неё была другая карточка или ничего.
-    pub fn offer_card(&mut self, key: CardKey) {
-        let is_next = matches!(
-            self.last_choice(),
-            LastChoice::Nothing | LastChoice::Card(_)
-        );
-        self.library.select_card(key);
-        if is_next {
-            self.last_choice = LastChoice::Card(key);
+    /// Файл дочитался, и вместо строки импорта в библиотеке стоит материал. Меняется только номер у выбранного: выбрали с тех пор
+    /// другую карточку или клип — готовый файл их не трогает.
+    pub fn card_became(&mut self, row: CardKey, ready: CardKey) {
+        let is_last = self.last_choice() == LastChoice::Card(row);
+        if self.library.is_card_selected(row) {
+            self.library.select_card(ready);
         }
+        if is_last {
+            self.record(LastChoice::Card(ready));
+        }
+    }
+
+    /// Карточка появилась сама, и строки в библиотеке у неё до этого не было. Выбрана она, только если с тех пор ничего не выбрали.
+    pub fn offer_card(&mut self, key: CardKey) {
+        if self.last_choice() == LastChoice::Nothing {
+            self.choose_card(key);
+        }
+    }
+
+    /// Отмена вернула клипы. Они выделены, и Delete теперь о них, а выбранное перед отменой гаснет: иначе на экране светилось бы одно, а
+    /// стиралось другое.
+    pub fn select_returned(&mut self, clips: &[ClipId]) {
+        match self.last_choice() {
+            LastChoice::Marker(_) => self.marker.clear(),
+            LastChoice::Keys => self.timeline.keys.clear_selection(),
+            LastChoice::Words => self.speech_selection.clear(),
+            LastChoice::Card(_) => self.library.clear_card(),
+            // Отрезок нужен не только Delete: им играют и выводят. Отмена его не снимает.
+            LastChoice::Range => {}
+            // Часть клипа видна, пока он выделен, а выделен теперь не он.
+            LastChoice::Notes
+            | LastChoice::Pin { .. }
+            | LastChoice::Mask(_)
+            | LastChoice::Contour
+            | LastChoice::Knot { .. }
+            | LastChoice::Effect { .. }
+            | LastChoice::Zone { .. }
+            | LastChoice::Force { .. }
+            | LastChoice::Tracked(_) => {}
+            // Клипы и переход уступают выделению вернувшихся.
+            LastChoice::Clips | LastChoice::Transition(_) => {}
+            // Путь под пером и открытая таблица сами говорят, что ими заняты.
+            LastChoice::PenPath | LastChoice::TableCells | LastChoice::Nothing => {}
+        }
+        self.set_selection(clips, false);
     }
 
     /// Открывает таблицу на месте таймлайна.
     pub fn open_table(&mut self, table: TableId) {
         self.tables.open(table);
         self.leave_parts();
-        self.last_choice = LastChoice::TableCells;
+        self.record(LastChoice::TableCells);
     }
 
     /// Щёлкнули по открытой таблице.
     pub fn choose_table_cells(&mut self) {
-        self.last_choice = LastChoice::TableCells;
+        self.record(LastChoice::TableCells);
     }
 
     /// Человек закрыл таблицу: на её месте снова дорожки с выделенными клипами.
