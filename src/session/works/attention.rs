@@ -7,15 +7,29 @@
 //! - готовое впрок считают, когда рука давно спокойна;
 //! - экспорт досчитывает недостающее сам, и второй кодер рядом с ним ни к чему.
 //!
-//! У программы без окна никто не смотрит, и фону можно всё, кроме одного: мешать экспорту.
+//! У программы без окна никто не смотрит, и фону можно всё, кроме одного: мешать экспорту. Почти так же и со свёрнутым окном: кадров оно не
+//! рисует, рассказывать перестаёт, и сказанное раньше стареет. Показ, который в нём слышно, всё ещё показ, и о нём спрашивают не окно, а сам
+//! проигрыватель.
+//!
+//! Служба, которой нужна видеокарта, правил не читает, а спит, пока не станет можно: [`Underway::wait_until_free`]. Будит её
+//! [`Attention::watch`].
+//!
+//! [`Underway::wait_until_free`]: super::underway::Underway::wait_until_free
 use crate::{
     export::ExportDesk,
     model::{ids::MaskId, time::Time},
 };
+use kernel::Waker;
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
+
+/// Сколько верить тому, что рассказало окно. Не настройка: пока оно на экране и играет, ждёт кадра или его трогают, оно рассказывает о себе
+/// по многу раз в секунду. Замолчало дольше — его свернули.
+const TRUSTED_FOR: Duration = Duration::from_secs(2);
+/// Как часто смотреть на то, о чём никто не звонит: дописался ли файл и не доиграл ли свёрнутый показ.
+const LOOKS_EVERY: Duration = Duration::from_millis(500);
 
 /// Что из тяжёлого можно начинать.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +64,19 @@ pub struct LookedAt {
     pub moment: Time,
 }
 
+/// Слышен ли показ прямо сейчас. Спрашивают из любого потока.
+pub type Sounding = Arc<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Attention(Arc<Watched>);
 
 struct Watched {
     exports: ExportDesk,
+    /// Сколько верить тому, что рассказало окно.
+    trusted_for: Duration,
     seen: Mutex<Option<Seen>>,
+    sounding: OnceLock<Sounding>,
+    bell: OnceLock<Waker>,
 }
 
 struct Seen {
@@ -67,26 +88,54 @@ struct Seen {
 }
 
 impl Seen {
-    /// Сколько уже спокойно. Пока правка под рукой, покоя нет, сколько бы её ни держали.
-    fn calm_for(&self) -> Duration {
-        if self.sight.is_in_hand {
-            return Duration::ZERO;
-        }
-        let now = self.sight.at + self.told_at.elapsed();
-        now.saturating_sub(self.calm_since)
+    /// Сколько ещё верить сказанному. `None` — окно давно молчит: на него никто не смотрит и рукой в нём не ведёт.
+    fn trusted_for(&self, trust: Duration) -> Option<Duration> {
+        let left = trust.saturating_sub(self.told_at.elapsed());
+        (!left.is_zero()).then_some(left)
     }
 
-    const fn eyes_wait(&self) -> bool {
+    /// Сколько уже спокойно. Пока правка под рукой, покоя нет.
+    fn calm_for(&self, trust: Duration) -> Duration {
+        let silent = self.told_at.elapsed();
+        if self.sight.is_in_hand {
+            // Рука была там, когда окно замолчало, и дальше отсчёт идёт от этого мига.
+            return self.trusted_for(trust).map_or(silent, |_| Duration::ZERO);
+        }
+        (self.sight.at + silent).saturating_sub(self.calm_since)
+    }
+
+    /// Ждали ли глаза чего-нибудь, когда окно рассказывало о себе.
+    const fn waited(&self) -> bool {
         self.sight.is_playing || self.sight.awaits_frame
     }
 }
 
 impl Attention {
     pub fn new(exports: ExportDesk) -> Self {
+        Self::trusting(exports, TRUSTED_FOR)
+    }
+
+    /// То же, но окну верят столько.
+    pub(super) fn trusting(exports: ExportDesk, trusted_for: Duration) -> Self {
         Self(Arc::new(Watched {
             exports,
+            trusted_for,
             seen: Mutex::default(),
+            sounding: OnceLock::new(),
+            bell: OnceLock::new(),
         }))
+    }
+
+    /// Чей показ слушать, пока окно молчит. Проигрыватель у программы один.
+    pub fn listens_to(&self, sounding: Sounding) {
+        let is_first = self.0.sounding.set(sounding).is_ok();
+        debug_assert!(is_first, "показ у программы один");
+    }
+
+    /// Кого будить, когда видеокарта освободилась. Ряд у программы один.
+    pub(super) fn wakes(&self, bell: Waker) {
+        let is_first = self.0.bell.set(bell).is_ok();
+        debug_assert!(is_first, "ряд у программы один");
     }
 
     fn seen(&self) -> MutexGuard<'_, Option<Seen>> {
@@ -95,18 +144,28 @@ impl Attention {
 
     /// Окно рассказывает, что в нём происходит. Правил у него нет.
     pub fn watch(&self, sight: Sight) {
-        let mut seen = self.seen();
-        let calm_since = match &*seen {
-            Some(seen) if seen.sight.version == sight.version && !sight.is_in_hand => {
-                seen.calm_since
-            }
-            _ => sight.at,
+        let has_let_go = {
+            let mut seen = self.seen();
+            let calm_since = match &*seen {
+                Some(seen) if seen.sight.version == sight.version && !sight.is_in_hand => {
+                    seen.calm_since
+                }
+                _ => sight.at,
+            };
+            let own = Seen {
+                sight,
+                told_at: Instant::now(),
+                calm_since,
+            };
+            let is_held = |own: &Seen| own.waited() || own.sight.is_in_hand;
+            let is_free = !is_held(&own);
+            let before = seen.replace(own);
+            is_free && before.as_ref().is_some_and(is_held)
         };
-        *seen = Some(Seen {
-            sight,
-            told_at: Instant::now(),
-            calm_since,
-        });
+        // Каждый кадр будить незачем: покой уснувший отсчитает сам.
+        if let Some(bell) = self.0.bell.get().filter(|_| has_let_go) {
+            bell.wake();
+        }
     }
 
     /// Пишется ли видео. Писать в плёнку может кто-то один.
@@ -114,9 +173,35 @@ impl Attention {
         self.0.exports.queue().has_work()
     }
 
-    /// Рисуют ли той же видеокартой то, чего ждут глаза: начатое тяжёлое замирает.
+    /// Рисуют ли той же видеокартой то, чего ждут глаза: начатое тяжёлое замирает. Замолчавшее окно не ждёт ничего, но пока показ в нём
+    /// слышно, он идёт.
     pub fn eyes_wait(&self) -> bool {
-        self.seen().as_ref().is_some_and(Seen::eyes_wait)
+        self.eyes_wait_for().is_some()
+    }
+
+    /// Сколько это самое большее продлится, если окно больше ничего не скажет. `None` — уже не ждут.
+    fn eyes_wait_for(&self) -> Option<Duration> {
+        let (trusted, waited) = {
+            let seen = self.seen();
+            let seen = seen.as_ref()?;
+            (seen.trusted_for(self.0.trusted_for), seen.waited())
+        };
+        match trusted {
+            Some(left) => waited.then_some(left),
+            None => {
+                let sounding = self.0.sounding.get();
+                let is_heard = sounding.is_some_and(|sounding| sounding());
+                is_heard.then_some(LOOKS_EVERY)
+            }
+        }
+    }
+
+    /// Через сколько спросить ещё раз, можно ли занять видеокарту надолго. `None` — уже можно.
+    pub(super) fn ask_again_in(&self, pause: Duration) -> Option<Duration> {
+        if self.is_exporting() {
+            return Some(LOOKS_EVERY);
+        }
+        self.eyes_wait_for().or_else(|| self.calm_in(pause))
     }
 
     /// Что можно начинать, если рукой считать спокойную дольше `pause`.
@@ -133,7 +218,7 @@ impl Attention {
     /// Через сколько станет спокойно, если больше ничего не тронут. `None` — уже спокойно.
     pub fn calm_in(&self, pause: Duration) -> Option<Duration> {
         let seen = self.seen();
-        let left = pause.saturating_sub(seen.as_ref()?.calm_for());
+        let left = pause.saturating_sub(seen.as_ref()?.calm_for(self.0.trusted_for));
         (!left.is_zero()).then_some(left)
     }
 
@@ -155,6 +240,8 @@ mod tests {
         session::works::fake::spoken_film,
         test_support::TempDir,
     };
+
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const PAUSE: Duration = Duration::from_secs(2);
 
@@ -226,6 +313,51 @@ mod tests {
         assert_eq!(attention.heavy(short), Heavy::Asked);
         std::thread::sleep(short);
         assert_eq!(attention.heavy(short), Heavy::Everything);
+    }
+
+    /// Свёрнутое окно кадров не рисует и о том, что ждать перестало, не скажет. Помнят ему это недолго, и руку тоже: дальше покой считают с
+    /// мига, когда оно замолчало.
+    #[test]
+    fn a_silent_window_is_not_waited_for_long() {
+        let trust = Duration::from_millis(60);
+        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let attention = Attention::trusting(desk, trust);
+        for (is_playing, awaits_frame, is_in_hand) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            attention.watch(Sight {
+                is_playing,
+                awaits_frame,
+                is_in_hand,
+                ..still(10)
+            });
+            let calm = Duration::from_millis(1);
+            std::thread::sleep(calm * 5);
+            assert_ne!(attention.heavy(calm), Heavy::Everything, "окно ещё на виду");
+            std::thread::sleep(trust);
+            assert!(!attention.eyes_wait());
+            assert_eq!(attention.heavy(calm), Heavy::Everything);
+        }
+    }
+
+    /// Показ в свёрнутом окне слышно: он идёт, и видеокарта занята им.
+    #[test]
+    fn a_show_that_is_heard_goes_on_without_frames() {
+        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let attention = Attention::trusting(desk, Duration::from_millis(1));
+        let is_heard = Arc::new(AtomicBool::new(true));
+        let sounding = Arc::clone(&is_heard);
+        attention.listens_to(Arc::new(move || sounding.load(Ordering::SeqCst)));
+        attention.watch(Sight {
+            is_playing: true,
+            ..still(10)
+        });
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(attention.heavy(Duration::ZERO), Heavy::Nothing);
+        is_heard.store(false, Ordering::SeqCst);
+        assert_eq!(attention.heavy(Duration::ZERO), Heavy::Everything);
     }
 
     #[test]

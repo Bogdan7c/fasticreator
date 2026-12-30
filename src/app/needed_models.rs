@@ -3,12 +3,14 @@
 use super::window_controller::WindowController;
 use crate::{
     engine::models::ModelLibrary,
-    session::works::models::{FETCH, FetchInput},
+    session::works::{
+        Ticket,
+        models::{FETCH, FetchInput},
+    },
     state::track_tool::NetworkView,
-    ui::notices::work_refusal_text,
 };
 use model_store::{Catalogue, Model, Presence};
-use protocol::{JobId, JobState};
+use protocol::JobState;
 use std::{path::PathBuf, sync::Arc};
 
 /// Модель из настроек. Нет такой или не выбирали — берётся первая в каталоге.
@@ -20,7 +22,7 @@ pub(super) fn chosen<'a>(models: &'a [Model], name: Option<&str>) -> &'a Model {
 /// Скачивание, которое заказали из окна. Моделей в нём бывает несколько, а для человека оно одно.
 #[derive(Debug)]
 pub(super) struct Fetching {
-    job: JobId,
+    work: Ticket,
     /// Сколько всё это весит.
     bytes: u64,
 }
@@ -37,20 +39,18 @@ pub(super) enum Fetched {
 }
 
 impl Fetching {
-    /// Отказ отдаёт готовыми словами.
-    pub(super) fn begin(models: &[&Model], window: &WindowController) -> Result<Self, String> {
+    pub(super) fn begin(models: &[&Model], window: &WindowController) -> Self {
         let input = FetchInput::of(models.iter().copied());
-        let job = window.order(FETCH, &input);
-        Ok(Self {
-            job: job.map_err(|refusal| work_refusal_text(&refusal))?,
+        Self {
+            work: window.order(FETCH, &input),
             bytes: models.iter().map(|model| model.bytes()).sum(),
-        })
+        }
     }
 
     pub(super) fn look(&self, window: &WindowController) -> Fetched {
-        let share = match window.work_state(self.job) {
+        let share = match window.work_state(&self.work) {
             JobState::Done { .. } => return Fetched::Here,
-            JobState::Failed { refusal } => return Fetched::Failed(work_refusal_text(&refusal)),
+            JobState::Failed { refusal } => return Fetched::Failed(window.refusal_text(&refusal)),
             JobState::Cancelled | JobState::Outdated => return Fetched::Stopped,
             JobState::Running { progress } => progress.unwrap_or_default(),
             _ => 0.0,
@@ -63,7 +63,7 @@ impl Fetching {
 
     /// Скачанное остаётся на диске, и в другой раз продолжат с того же места.
     pub(super) fn stop(&self, window: &WindowController) {
-        window.stop_work(self.job);
+        window.stop_work(&self.work);
     }
 }
 
@@ -74,6 +74,8 @@ pub(super) struct NeededModels {
     fetching: Option<Fetching>,
     /// Что лежит на диске. Каждый кадр туда не заглядываем.
     presence: [Presence; 2],
+    /// Сколько байт обеих ещё не скачано.
+    missing: u64,
     /// Чем кончилось неудачное скачивание.
     failure: Option<String>,
 }
@@ -85,6 +87,7 @@ impl NeededModels {
             wanted,
             fetching: None,
             presence: [Presence::Absent; 2],
+            missing: 0,
             failure: None,
         };
         needed.look_at_disk();
@@ -106,6 +109,8 @@ impl NeededModels {
 
     pub(super) fn look_at_disk(&mut self) {
         self.presence = [0, 1].map(|index| self.models.presence(&self.wanted[index]));
+        let missing = self.wanted.iter().map(|model| self.models.missing(model));
+        self.missing = missing.sum();
     }
 
     pub(super) fn is_whole(&self) -> bool {
@@ -128,10 +133,7 @@ impl NeededModels {
         if self.fetching.is_some() || self.is_whole() {
             return;
         }
-        match Fetching::begin(&self.wanted.each_ref(), window) {
-            Ok(fetching) => self.fetching = Some(fetching),
-            Err(why) => self.failure = Some(why),
-        }
+        self.fetching = Some(Fetching::begin(&self.wanted.each_ref(), window));
     }
 
     pub(super) fn stop_fetching(&mut self, window: &WindowController) {
@@ -158,9 +160,8 @@ impl NeededModels {
             return NetworkView::Settled;
         }
         let is_begun = |presence: &Presence| matches!(presence, Presence::Partial { .. });
-        let bytes = self.wanted.iter().map(|model| self.models.missing(model));
         NetworkView::Missing {
-            bytes: bytes.sum(),
+            bytes: self.missing,
             is_partial: self.presence.iter().any(is_begun),
             failure: self.failure.clone(),
         }

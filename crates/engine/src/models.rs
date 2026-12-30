@@ -124,8 +124,14 @@ pub mod fake {
         presence: HashMap<String, Presence>,
         /// Идущие скачивания.
         underway: HashMap<String, Underway>,
+        /// Их бросили, а поток ещё не ушёл: папка занята.
+        leaving: HashMap<String, Underway>,
+        /// Брошенное уходит только с разрешения проверки.
+        is_slow_to_leave: bool,
         /// За какими моделями уже ходили, по порядку.
         started: Vec<String>,
+        /// Сколько раз заглядывали на диск.
+        looks: u64,
     }
 
     struct Underway {
@@ -172,6 +178,11 @@ pub mod fake {
             self.world().started.clone()
         }
 
+        /// Сколько раз заглядывали на диск.
+        pub fn looks(&self) -> u64 {
+            self.world().looks
+        }
+
         /// Ждёт, пока за этой моделью пойдут.
         pub fn wait_for(&self, model: &str) {
             let is_underway = |world: &World| world.underway.contains_key(model);
@@ -183,6 +194,21 @@ pub mod fake {
             drop(self.wait("скачивание осталось жить", |world| {
                 world.underway.is_empty()
             }));
+        }
+
+        /// Брошенное скачивание уходит не сразу, как настоящее: оно ждёт ответа сети.
+        pub fn leave_slowly(&self) {
+            self.world().is_slow_to_leave = true;
+        }
+
+        /// Брошенное скачивание этой модели наконец ушло.
+        pub fn let_go(&self, model: &str) {
+            let is_leaving = |world: &World| world.leaving.contains_key(model);
+            let mut world = self.wait("скачивание так и не бросили", is_leaving);
+            let gone = world.leaving.remove(model);
+            drop(world);
+            // Звонаря отпускают вне замка: дальше чужой код.
+            drop(gone);
         }
 
         /// Этой модели скачано столько байт.
@@ -226,7 +252,18 @@ pub mod fake {
 
     impl Drop for FakeDownload {
         fn drop(&mut self) {
-            self.models.world().underway.remove(&self.model);
+            let gone = {
+                let mut world = self.models.world();
+                let mut gone = world.underway.remove(&self.model);
+                if world.is_slow_to_leave
+                    && let Some(own) = gone.take()
+                {
+                    world.leaving.insert(self.model.clone(), own);
+                }
+                gone
+            };
+            // Звонаря отпускают вне замка: дальше чужой код.
+            drop(gone);
             self.models.world.1.notify_all();
         }
     }
@@ -237,7 +274,8 @@ pub mod fake {
         }
 
         fn presence(&self, model: &Model) -> Presence {
-            let world = self.world();
+            let mut world = self.world();
+            world.looks += 1;
             let known = world.presence.get(&model.id).copied();
             known.unwrap_or(Presence::Absent)
         }
@@ -253,7 +291,7 @@ pub mod fake {
         ) -> Result<Box<dyn ModelDownload>, StoreError> {
             let mut world = self.world();
             // Настоящая полка ответила бы так же: одну папку пишет кто-то один.
-            if world.underway.contains_key(&model.id) {
+            if world.underway.contains_key(&model.id) || world.leaving.contains_key(&model.id) {
                 return Err(StoreError::Busy);
             }
             let underway = Underway {

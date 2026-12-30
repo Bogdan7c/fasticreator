@@ -384,6 +384,19 @@ impl Session {
         self.phase = PlaybackPhase::Playing;
     }
 
+    /// Слышно ли показ: он идёт, до края не дошёл, а в монтаже есть чему звучать и карта это играет.
+    pub(super) fn is_heard(&self, now: Instant) -> bool {
+        let is_going = match self.phase {
+            PlaybackPhase::Buffering => true,
+            PlaybackPhase::Playing if self.rate > 0.0 => {
+                self.position(now) < self.timeline.duration
+            }
+            PlaybackPhase::Playing => self.position(now) > MediaTime::ZERO,
+            PlaybackPhase::Paused | PlaybackPhase::Ended => false,
+        };
+        is_going && self.timeline.has_sound() && !matches!(self.sound, SoundReadiness::Silent)
+    }
+
     /// Останавливает часы на краю монтажа.
     pub(super) fn settle(&mut self, now: Instant) {
         if self.phase != PlaybackPhase::Playing {

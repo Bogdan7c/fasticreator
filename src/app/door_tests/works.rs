@@ -7,7 +7,7 @@ use crate::{
     state::track_tool::NetworkView,
     ui::file_menu::FileMenuChoice,
 };
-use client::protocol::{Job, JobState};
+use client::protocol::{Job, JobState, Refusal};
 
 const HOLDER: &str = "edgetam";
 const SURFACES: &str = "da3-base";
@@ -167,7 +167,9 @@ fn the_person_stops_the_work_of_a_program() {
     let ordered = helper.order("models.fetch", json!({ "models": [HOLDER] }));
     let job = ordered.unwrap().job;
     models.wait_for(HOLDER);
-    bench.window.app().controller.stop_work(job);
+    let app = bench.window.app();
+    let (session, person) = app.controller.line_for_reading();
+    session.cancel_job(person, job).unwrap();
     let ended: Job = helper.wait_for_job(job, |_| ()).unwrap();
     assert_eq!(ended.state, JobState::Cancelled);
     models.wait_for_quiet();
@@ -230,6 +232,96 @@ fn a_person_finds_a_lost_file() {
     bench.window.app().apply_actions(vec![EditorAction::Undo]);
     let shown = bench.window.app().document().media_source(media).unwrap();
     assert_eq!(shown.asset_path(), voice().to_str());
+}
+
+/// Файл нашли в соседней ветке. На экране ветка, где его путь прежний, и там он по-прежнему потерян, а в соседней — на месте.
+#[test]
+fn a_file_found_in_another_variant_is_still_lost_here() {
+    let mut bench = Bench::new();
+    let (film, media, _) = spoken_film_from(&bench.folder.file("gone.wav"));
+    let path = bench.folder.file("lost.fcreator");
+    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+    let helper = bench.helper();
+    let input = json!({ "path": path, "unsaved": "discard" });
+    bench.act(&helper, "project.open", input).unwrap();
+    bench.window.settle();
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    let made = helper
+        .act("variant.make", json!({ "name": "Aside" }))
+        .unwrap();
+    let aside = made["id"].as_u64().unwrap();
+    let input =
+        json!({ "media": format!("media:{}", media.value()), "path": found, "variant": aside });
+    let ordered = helper.order("media.source.relink", input).unwrap();
+    let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+    bench.window.settle();
+    let lost = |bench: &mut Bench| bench.window.app().save.unresolved_sources().to_vec();
+    assert_eq!(lost(&mut bench), [media]);
+    assert!(bench.window.app().show_variant(VariantId(aside)));
+    bench.window.settle();
+    assert!(lost(&mut bench).is_empty());
+}
+
+/// Окно не успевало за новостями, и конец скачивания среди них пропал. Модель у окна всё равно есть.
+#[test]
+fn a_lost_piece_of_news_does_not_hide_a_model() {
+    let mut bench = Bench::new();
+    let helper = bench.helper_with([Right::Network]).0;
+    let models = bench.window.app().fake_models.clone();
+    let network = |window: &mut Window| window.app().state.track_tool.network.clone();
+    let input = json!({ "models": [HOLDER, SURFACES] });
+    let ordered = helper.order("models.fetch", input).unwrap();
+    models.finish(HOLDER, Ok(()));
+    models.finish(SURFACES, Ok(()));
+    helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    // Очередь новостей окна меньше, чем оно пропустит.
+    let kept = crate::session::ClientSettings::default().events_waiting;
+    let host = bench.window.app().controller.host().clone();
+    for _ in 0..=kept {
+        let news = EventBody::FileTrouble {
+            variant: VariantId(1),
+            reason: None,
+        };
+        host.publish(kernel::News::new(kernel::Cause::default(), news));
+    }
+    bench.window.settle();
+    assert_eq!(network(&mut bench.window), NetworkView::Settled);
+}
+
+/// Моделей нет, и окно предлагает их скачать. На диск ради этого предложения каждый кадр не ходят.
+#[test]
+fn an_offer_to_download_does_not_read_the_disk_every_frame() {
+    let mut bench = Bench::new();
+    bench.window.settle();
+    let models = bench.window.app().fake_models.clone();
+    let looked = models.looks();
+    for _ in 0..20 {
+        bench.window.settle();
+    }
+    assert_eq!(models.looks(), looked);
+}
+
+/// В отказе только номер, а человеку файл и клип называют по имени.
+#[test]
+fn the_window_names_what_a_refusal_is_about() {
+    let mut bench = with_a_voice();
+    let app = bench.window.app();
+    let media = app.document().media_sources()[0].id().value();
+    let clip = app.document().tracks()[0].clips()[0].id().value();
+    let told = |detail: &str, name: String| {
+        let refusal = Refusal::new(RefusalCode::Failed).because(kernel::reasons::ENGINE_FAILED);
+        let refusal = refusal.with("why", "no_sound").with(detail, name);
+        app.controller.refusal_text(&refusal)
+    };
+    assert_eq!(
+        told("media", format!("media:{media}")),
+        "No sound in voice.wav"
+    );
+    assert_eq!(told("clip", format!("clip:{clip}")), "No sound in voice");
+    let gone = told("clip", "clip:987".to_owned());
+    assert_eq!(gone, "The engine could not do this: no sound.");
 }
 
 /// Окно закрывают посреди скачивания и расчёта: ждать их незачем, а потоков после окна не остаётся.

@@ -3,7 +3,7 @@
 //! Файл сначала читают и только потом меняют путь: неподходящую замену называют, а проект остаётся прежним. Команда языка `media.relink`
 //! меняет путь не глядя.
 use super::{
-    craft::{Asking, Craft, Described, Edit, Made, Occupation, Ordered},
+    craft::{Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered},
     underway::Underway,
 };
 use crate::{
@@ -27,9 +27,7 @@ use operations::{
         ids::{Numbered as _, Ref},
     },
 };
-use protocol::{
-    ActsOn, HistoryEffect, InputVersions, Refusal, RefusalCode, Right, Value, VariantId,
-};
+use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -129,17 +127,18 @@ impl Craft for Relink {
     }
 
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
-    fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> InputVersions {
+    fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = document.media_source(errand.media);
         let source = source.map(|own| (own.id().value(), own.content_key().revision().value()));
         let source = source.map(|(id, revision)| (format!("media:{id}"), revision));
-        source.into_iter().collect()
+        Inputs::of(source)
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let RelinkErrand { media, path } = errand;
         let (media, path) = (*media, path.clone());
-        let report = (underway.tools().examine)(&path).map_err(|error| unreadable(&error))?;
+        let report = (underway.tools().examine)(&path, underway.stop_flag());
+        let report = report.map_err(|error| unreadable(&error))?;
         let file = media.name();
         Ok(Made::Edit(Edit {
             place: Place::MAIN,

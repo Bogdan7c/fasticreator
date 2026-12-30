@@ -516,9 +516,7 @@ pub fn save_event_text(
             Some("The project file cannot be written right now.".to_string())
         }
         // Открытый проект называет файл и, если нужно, число недоступных источников.
-        SaveEvent::ProjectOpened {
-            path, unresolved, ..
-        } => Some(open_notice(path, unresolved.len())),
+        SaveEvent::ProjectOpened { path, lost, .. } => Some(open_notice(path, lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {why}. Nothing was changed."

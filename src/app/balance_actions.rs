@@ -2,16 +2,19 @@
 use super::EditorApp;
 use crate::{
     model::{project::SequenceId, sound_care::LoudnessTarget},
-    session::works::balance::{BALANCE, BalanceInput, LOUDNESS},
+    session::works::{
+        Ticket,
+        balance::{BALANCE, BalanceInput, LOUDNESS},
+    },
     ui::notices,
 };
 use kernel::ProjectTurn;
-use protocol::{JobId, JobState, Value, VariantId};
+use protocol::{JobState, Value, VariantId};
 
 /// Баланс, которого ждёт человек.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct AwaitedBalance {
-    job: JobId,
+    work: Ticket,
     target: LoudnessTarget,
     project: ProjectTurn,
     variant: VariantId,
@@ -29,25 +32,20 @@ impl EditorApp {
         self.stop_balance();
         let project = self.controller.project_turn();
         // Что окно уже слышало, службе слушать незачем.
-        let heard = &self.engine_ports.tools().heard;
+        let heard = self.engine_ports.heard();
         heard.learn(project, self.sound.hearing());
         let input = BalanceInput::of(target.lufs(), variant);
-        match self.controller.order(BALANCE, &input) {
-            Ok(job) => {
-                self.balance = Some(AwaitedBalance {
-                    job,
-                    target,
-                    project,
-                    variant,
-                });
-            }
-            Err(refusal) => self.state.notify(notices::work_refusal_text(&refusal)),
-        }
+        self.balance = Some(AwaitedBalance {
+            work: self.controller.order(BALANCE, &input),
+            target,
+            project,
+            variant,
+        });
     }
 
     pub(super) fn stop_balance(&mut self) {
         if let Some(awaited) = self.balance.take() {
-            self.controller.stop_work(awaited.job);
+            self.controller.stop_work(&awaited.work);
         }
     }
 
@@ -63,13 +61,15 @@ impl EditorApp {
     /// Раз в кадр: ход работы и её конец. Кадр нужен только рисунку, сама работа его не ждёт.
     pub(super) fn follow_sound_balance(&mut self) {
         self.state.balance_progress = None;
-        let Some(awaited) = self.balance else { return };
+        let Some(awaited) = self.balance.clone() else {
+            return;
+        };
         if awaited.project != self.controller.project_turn() {
             // Ядро уже остановило её вместе с прежним проектом.
             self.balance = None;
             return;
         }
-        let state = self.controller.work_state(awaited.job);
+        let state = self.controller.work_state(&awaited.work);
         if !state.is_over() {
             let share = match state {
                 JobState::Running { progress } => progress.unwrap_or_default(),
@@ -90,10 +90,10 @@ impl EditorApp {
             JobState::Outdated => {
                 self.order_balance(awaited.target, awaited.variant);
                 // Место отсчёта не пропадает с экрана и на кадр.
-                self.state.balance_progress = self.balance.map(|_| 0.0);
+                self.state.balance_progress = Some(0.0);
             }
             JobState::Failed { refusal } => {
-                self.state.notify(notices::work_refusal_text(&refusal));
+                self.state.notify(self.controller.refusal_text(&refusal));
             }
             _ => {}
         }

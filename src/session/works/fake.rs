@@ -4,7 +4,7 @@ use crate::{
     engine::{
         models::fake::FakeModels,
         ports::{Kit, Workshop},
-        provider::examine,
+        provider::examine_until,
         shelves::Shelves,
     },
     export::ExportDesk,
@@ -31,9 +31,10 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Настоящий файл читает по-настоящему, а о выдуманном рассказывает по его имени.
 pub fn examine_by_name() -> Examine {
-    Arc::new(|path| {
+    Arc::new(|path, stop| {
         if Path::new(path.as_str()).exists() {
-            return examine(path, Time::from_ticks(TICKS_PER_SECOND));
+            let still_duration = Time::from_ticks(TICKS_PER_SECOND);
+            return examine_until(path, still_duration, move || stop.is_raised());
         }
         Ok(simulated_report(path))
     })

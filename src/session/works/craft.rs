@@ -2,13 +2,14 @@
 //!
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
-use super::{tools::Tools, underway::Underway};
+use super::underway::Underway;
 use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
 };
 use document::editor::Batch;
 use kernel::{Asked, Frozen, Host, NotMade, WhileInHand};
+use model_store::Catalogue;
 use operations::Access;
 use protocol::{ActsOn, HistoryEffect, InputVersions, Refusal, Right, Value, VariantId};
 use schemars::JsonSchema;
@@ -70,14 +71,24 @@ pub struct Described {
     pub refusals: &'static [&'static str],
 }
 
-/// Кто просит и что для этого под рукой.
+/// Кто просит и что для этого под рукой. Ни диска, ни видеокарты, ни готового с полок здесь нет, и это нарочно: заказчик ждёт номера
+/// работы, а всё небыстрое делает [`Craft::make`], у которого есть [`Tools`](super::Tools).
 pub struct Asking<'a> {
     pub asked: &'a Asked,
-    pub host: &'a Host,
-    pub tools: &'a Tools,
+    /// Какие бывают модели. Скачаны ли они, знает только диск.
+    pub models: &'a Catalogue,
+    host: &'a Host,
 }
 
-impl Asking<'_> {
+impl<'a> Asking<'a> {
+    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue, host: &'a Host) -> Self {
+        Self {
+            asked,
+            models,
+            host,
+        }
+    }
+
     /// Подтверждённый документ той ветки и того проекта, о которых просили. По нему и считают: вышедшее позже результата не касается.
     pub fn frozen(&self) -> Result<Frozen, Refusal> {
         self.host.frozen(self.asked.project, self.asked.variant)
@@ -123,6 +134,26 @@ pub enum Made {
     Edit(Edit),
 }
 
+/// От чего зависит результат: имена и версии, «media:7» и 4.
+pub struct Inputs(InputVersions);
+
+impl Inputs {
+    pub fn of(versions: impl IntoIterator<Item = (String, u64)>) -> Self {
+        Self(versions.into_iter().collect())
+    }
+
+    /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
+    /// кладёт на монтаж посчитанное по прежнему.
+    pub fn none(why: &'static str) -> Self {
+        let _ = why;
+        Self(InputVersions::new())
+    }
+
+    pub(super) fn versions(self) -> InputVersions {
+        self.0
+    }
+}
+
 pub trait Craft: Send + Sync + 'static {
     /// Вход действия. Из этого же типа выводится схема, которую видят клиенты.
     type Input: DeserializeOwned + JsonSchema;
@@ -143,25 +174,21 @@ pub trait Craft: Send + Sync + 'static {
         Ok(Vec::new())
     }
 
-    /// Разбирает просьбу и снимает всё, что понадобится. Зовут в потоке клиента, и клиентом бывает окно: ни диска, ни видеокарты.
+    /// Разбирает просьбу, находит в документе то, о чём она, и снимает всё, что понадобится расчёту. Отказывают здесь только в том, что видно
+    /// сразу. Заказчик ждёт ответа, поэтому считать нельзя, а инструментов для этого [`Asking`] и не даёт. Окно не ждёт и этого: его просьбы
+    /// составляют в стороне ([`super::Clerk`]).
     fn order(
         &self,
         input: Self::Input,
         asking: &Asking<'_>,
     ) -> Result<Ordered<Self::Errand>, Refusal>;
 
-    /// Версии того, от чего зависит результат, по именам: «media:7». Зовут при заказе и ещё раз перед приёмом: разошлись — работа
-    /// кончается `outdated`, и не применяется ничего. Чего здесь нет, то менять можно, пока идёт расчёт.
-    fn inputs(
-        &self,
-        errand: &Self::Errand,
-        document: &Project,
-        knowledge: &Knowledge,
-    ) -> InputVersions {
-        let (_, _, _) = (errand, document, knowledge);
-        InputVersions::new()
-    }
+    /// Всё, от чего зависит результат: и в документе, и среди ответов других служб (`knowledge`). Зовут при заказе, по ходу дела и ещё раз
+    /// перед приёмом. Хоть один вход стал другим, пропал или прибавился — работа кончается `outdated`, и не применяется ничего. Чего здесь
+    /// нет, то менять можно, пока идёт расчёт. Умолчания у этого метода нет нарочно: [`Inputs::none`].
+    fn inputs(&self, errand: &Self::Errand, document: &Project, knowledge: &Knowledge) -> Inputs;
 
-    /// Сам расчёт. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что вернуть после этого, неважно.
+    /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
+    /// вернуть после этого, неважно.
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
 }

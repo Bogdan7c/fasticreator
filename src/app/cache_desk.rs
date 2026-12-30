@@ -559,7 +559,7 @@ impl EditorApp {
         let hopeless = self.cache_desk.not_smooth(style.format);
         self.follow_smooth([&hopeless, &noisy, &plain]);
         let lacking = self.playback.lacking_edges();
-        let attention = self.engine_ports.tools().attention.clone();
+        let attention = self.engine_ports.attention().clone();
         if attention.is_exporting() {
             // Экспорт достраивает нужное сам, и второй кодер рядом с ним ни к чему.
             self.cache_desk.stop();

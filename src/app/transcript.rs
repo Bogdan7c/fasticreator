@@ -148,15 +148,10 @@ impl TranscriptDesk {
         let catalogue = self.models.catalogue();
         let set = [&catalogue.speech[self.chosen], &catalogue.words].into_iter();
         let missing: Vec<_> = set.filter(|model| self.models.missing(model) > 0).collect();
-        match Fetching::begin(&missing, window) {
-            Ok(fetching) => {
-                self.fetch = Some(Fetch {
-                    fetching,
-                    then_listen: true,
-                });
-            }
-            Err(why) => self.failure = Some(why),
-        }
+        self.fetch = Some(Fetch {
+            fetching: Fetching::begin(&missing, window),
+            then_listen: true,
+        });
     }
 
     fn stop(&mut self, window: &WindowController) {

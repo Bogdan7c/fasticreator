@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -221,6 +221,24 @@ fn a_cancelled_download_is_continued_later() {
     assert_eq!(fs::read(path.join("weights")).unwrap(), content());
     let asked = server.asked();
     assert!(asked[1] >= 200_000, "{asked:?}");
+}
+
+/// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.
+#[test]
+fn a_crashed_download_answers_too() {
+    let server = Server::new(content(), vec![Manner::Slow, Manner::Honest]);
+    let model = model(&server);
+    let folder = Folder::new("crashed");
+    let store = Store::new(folder.0.clone());
+    let has_crashed = AtomicBool::new(false);
+    let download = store.download(&model, move || {
+        assert!(has_crashed.swap(true, Ordering::SeqCst), "так падает поток");
+    });
+    let outcome = wait(&download.unwrap());
+    assert!(matches!(outcome, Err(StoreError::Crashed)), "{outcome:?}");
+    assert!(matches!(store.presence(&model), Presence::Partial { .. }));
+    let again = store.download(&model, || ()).unwrap();
+    assert!(wait(&again).is_ok(), "место свободно");
 }
 
 #[test]

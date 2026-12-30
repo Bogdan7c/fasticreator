@@ -134,6 +134,17 @@ impl EngineError {
         }
     }
 
+    /// Файл, с которым беда. `None` — она не в файле или файл не исходный.
+    pub fn source_file(&self) -> Option<&Path> {
+        match self {
+            Self::SourceMissing(path)
+            | Self::Open { path, .. }
+            | Self::NoStream { path, .. }
+            | Self::Decode { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     /// Отсутствие файла отделяем от повреждённого содержимого: пользователь чинит их по-разному.
     pub(crate) fn open(path: &Path, reason: impl std::fmt::Display) -> Self {
         if path.exists() {

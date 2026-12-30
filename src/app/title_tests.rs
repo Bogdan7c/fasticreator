@@ -285,7 +285,10 @@ fn an_absent_font_does_not_hide_absent_files() {
         identity: None,
         view: Default::default(),
         written_at: None,
-        unresolved: vec![MediaId::from_value(7)],
+        lost: vec![crate::project_file::LostFile {
+            media: MediaId::from_value(7),
+            path: None,
+        }],
         parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();

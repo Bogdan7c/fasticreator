@@ -198,6 +198,18 @@ impl Player {
         self.shared.lock().position(Instant::now())
     }
 
+    /// Слышно ли показ прямо сейчас: он идёт, в монтаже есть звук, и колонки не выключены. Спрашивают из любого потока и тогда, когда самого
+    /// показа никто не ведёт.
+    pub fn sounding(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let (shared, speakers) = (Arc::clone(&self.shared), Arc::clone(&self.speakers));
+        Arc::new(move || {
+            if speakers.is_muted() {
+                return false;
+            }
+            shared.lock().is_heard(Instant::now())
+        })
+    }
+
     pub fn poll(&self) -> PlayerStatus {
         let now = Instant::now();
         let mut session = self.shared.lock();

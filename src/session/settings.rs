@@ -1,6 +1,6 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
-use super::works::AtOnce;
+use super::works::{AtOnce, Patience, Staff};
 use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
@@ -90,6 +90,10 @@ limits! {
     networks_at_once: (1..=64), 1;
     /// Сколько помощников в отдельных процессах работают разом.
     helpers_at_once: (1..=64), 1;
+    /// Сколько секунд ждать работу, которой велели остановиться. Дольше не останавливается зависший диск: её кончают без него.
+    stuck_seconds: (1..=3_600), 10;
+    /// Скольких зависших разом заменять новыми потоками. Каждый держит память, пока диск не отзовётся.
+    stuck_replaced: (0..=64), 4;
     /// Кадров, звуков и буферов у одного клиента сразу.
     leases: (1..=10_000), 16;
     /// Сколько памяти они занимают вместе.
@@ -206,15 +210,21 @@ impl ClientSettings {
         }
     }
 
-    /// Сколько работ каждого рода службы делают разом.
-    pub fn at_once(&self) -> AtOnce {
+    /// Кто работает у служб: сколько потоков каждого рода и сколько ждать зависших.
+    pub fn staff(&self) -> Staff {
         let own = self.within_reason();
-        AtOnce {
-            files: some(own.files_at_once),
-            downloads: some(own.downloads_at_once),
-            sounds: some(own.sounds_at_once),
-            networks: some(own.networks_at_once),
-            helpers: some(own.helpers_at_once),
+        Staff {
+            at_once: AtOnce {
+                files: some(own.files_at_once),
+                downloads: some(own.downloads_at_once),
+                sounds: some(own.sounds_at_once),
+                networks: some(own.networks_at_once),
+                helpers: some(own.helpers_at_once),
+            },
+            patience: Patience {
+                wait: seconds(own.stuck_seconds),
+                replaced: count(own.stuck_replaced),
+            },
         }
     }
 

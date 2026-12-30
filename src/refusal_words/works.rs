@@ -1,5 +1,6 @@
 //! Отказы служб словами: почему заказанная работа кончилась ничем.
-use super::core_refusal_text;
+use super::{core_refusal_text, engine::engine_refusal_text};
+use crate::engine::refusal::EngineRefusal;
 use kernel::reasons;
 use operations::reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_TOO_SHORT};
 use protocol::{Refusal, Value};
@@ -15,15 +16,25 @@ pub(crate) fn size_text(bytes: u64) -> String {
     }
 }
 
-pub(crate) fn work_refusal_text(refusal: &Refusal) -> String {
+/// `subject` — имя файла или клипа, о котором отказ. В самом отказе только номер, а имя по нему находит тот, у кого открыт проект.
+pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> String {
     let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
     // Подробность системы или движка: она без путей и имён файлов.
-    let why = refusal.details.get("why").and_then(Value::as_str);
-    let why = why.map(|why| format!(": {}", why.replace('_', " ")));
+    let told = refusal.details.get("why").and_then(Value::as_str);
+    let why = told.map(|why| format!(": {}", why.replace('_', " ")));
     let why = why.unwrap_or_default();
     let words = match refusal.reason.as_deref() {
         Some(reasons::SOUND_SILENT) => "There is nothing to hear yet.",
-        Some(reasons::ENGINE_FAILED) => return format!("The engine could not do this{why}."),
+        Some(reasons::ENGINE_FAILED) => {
+            let known = told.and_then(|name| EngineRefusal::named(name, subject));
+            return known.map_or_else(
+                || format!("The engine could not do this{why}."),
+                |known| engine_refusal_text(&known),
+            );
+        }
+        Some(reasons::EXECUTORS_STUCK) => {
+            "The editor is still waiting for a disk that does not answer. Check it and try again."
+        }
         Some(reasons::CRASHED) => "This work has failed inside the editor. The project is intact.",
         Some(reasons::MODEL_NETWORK) => {
             "The download stopped: check the internet connection. It continues from the same place."
@@ -58,7 +69,7 @@ pub(crate) fn not_relinked_text(file: &str, refusal: &Refusal) -> String {
         Some(reasons::MEDIA_FILE_UNREADABLE) => {
             return format!("{file}: The media data could not be read.");
         }
-        _ => return format!("{file}: {}", work_refusal_text(refusal)),
+        _ => return format!("{file}: {}", work_refusal_text(refusal, Some(file))),
     };
     format!("{file} cannot replace this media: {why}")
 }
@@ -94,6 +105,7 @@ mod tests {
         for reason in [
             reasons::SOUND_SILENT,
             reasons::ENGINE_FAILED,
+            reasons::EXECUTORS_STUCK,
             reasons::CRASHED,
             reasons::MODEL_NETWORK,
             reasons::MODEL_DAMAGED,
@@ -101,7 +113,7 @@ mod tests {
             reasons::MODEL_BUSY,
             reasons::MODEL_NOT_STORED,
         ] {
-            texts.push(work_refusal_text(&told(reason)));
+            texts.push(work_refusal_text(&told(reason), None));
         }
         for reason in [
             MEDIA_HAS_NO_PICTURE,
@@ -119,5 +131,25 @@ mod tests {
         }
         assert!(texts.contains(&"Not enough disk space: 2.0 GB needed, 5 MB free.".to_owned()));
         assert!(texts.contains(&"The model could not be saved: permission denied.".to_owned()));
+    }
+
+    /// Отказ движка звучит теми же словами, что и у показа: файл назван, если его узнали.
+    #[test]
+    fn a_failure_of_the_engine_names_its_file() {
+        let told = |why: &str, subject| {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
+            work_refusal_text(&refusal.with("why", why), subject)
+        };
+        let file = Some("interview.mp4");
+        assert_eq!(told("no_sound", file), "No sound in interview.mp4");
+        assert_eq!(told("file_missing", file), "File not found: interview.mp4");
+        assert_eq!(
+            told("cannot_open", None),
+            "The engine could not do this: cannot open."
+        );
+        assert_eq!(
+            told("graphics_card", None),
+            "The graphics card could not draw this frame."
+        );
     }
 }

@@ -17,14 +17,14 @@ use crate::{
         ClientSettings, EnginePorts, ProgramPorts, connect_window,
         project::{Errands, ProjectActions},
     },
+    test_support::TempDir,
 };
 use document::editor::EditorCommand;
 use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Standing};
 use model_store::{Presence, StoreError};
 use protocol::{
     Action, ActsOn, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, HistoryEffect,
-    InputVersions, Job, JobId, JobState, OperationId, Request, RequestId, Right, Scope,
-    ServerMessage,
+    Job, JobId, JobState, OperationId, Request, RequestId, Right, Scope, ServerMessage,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -65,10 +65,10 @@ impl craft::Craft for Listening {
         Ok(craft::Ordered::about(frozen, track))
     }
 
-    fn inputs(&self, track: &TrackId, document: &Project, _: &Knowledge) -> InputVersions {
+    fn inputs(&self, track: &TrackId, document: &Project, _: &Knowledge) -> craft::Inputs {
         let track = document.track(*track);
         let volume = track.map(|track| track.mix().volume.db().to_bits());
-        InputVersions::from([("volume".to_owned(), volume.unwrap_or_default())])
+        craft::Inputs::of(volume.map(|volume| ("volume".to_owned(), volume)))
     }
 
     fn make(&self, _: &TrackId, underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
@@ -102,15 +102,86 @@ impl craft::Craft for Stumbling {
         Ok(craft::Ordered::about(asking.frozen()?, ()))
     }
 
-    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> InputVersions {
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
         let is_counted = self.is_counted.load(std::sync::atomic::Ordering::SeqCst);
         assert!(!is_counted, "так падает сверка");
-        InputVersions::new()
+        craft::Inputs::none("ей нечего читать")
     }
 
     fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         self.is_counted
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(craft::Made::Told(Default::default()))
+    }
+}
+
+/// Служба, которой нужна видеокарта: берётся за дело, когда та свободна.
+struct Drawing;
+
+/// Столько рука должна быть спокойна, прежде чем [`Drawing`] начнёт.
+const CALM: Duration = Duration::from_millis(1);
+
+impl craft::Craft for Drawing {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "frame.prepare",
+            summary: "Ждёт видеокарту.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("рисует одно и то же")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        if !underway.wait_until_free(CALM) {
+            // Остановленной работе ответ не важен: кончится она отменой.
+            return Ok(craft::Made::Told(Default::default()));
+        }
+        Ok(craft::Made::Told(Default::default()))
+    }
+}
+
+/// Служба, заказ которой составляют долго: стоит у ворот раньше, чем получит номер работы.
+#[derive(Default)]
+struct Pondering {
+    gate: Gate,
+}
+
+impl craft::Craft for Pondering {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "sound.ponder",
+            summary: "Долго думает над заказом.",
+            occupation: craft::Occupation::Files,
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        self.gate.pass();
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        while !underway.should_stop() {
+            underway.wait_for_news();
+        }
         Ok(craft::Made::Told(Default::default()))
     }
 }
@@ -122,6 +193,8 @@ struct Bench {
     models: FakeModels,
     media: MediaId,
     track: TrackId,
+    /// Ворота, у которых стоит заказ [`Pondering`].
+    thinks: Gate,
     asked: std::cell::Cell<u32>,
 }
 
@@ -145,6 +218,11 @@ impl Bench {
         let mut services = all();
         services.push(Arc::new(Of(Listening)));
         services.push(Arc::new(Of(Stumbling::default())));
+        services.push(Arc::new(Of(Drawing)));
+        let thinks = Gate::default();
+        services.push(Arc::new(Of(Pondering {
+            gate: thinks.clone(),
+        })));
         engine.works = Works::of(services, tools);
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
@@ -165,6 +243,7 @@ impl Bench {
             models,
             media,
             track,
+            thinks,
             asked: Default::default(),
         }
     }
@@ -281,14 +360,264 @@ fn podcast() -> Value {
     json!({ "loudness": -16.0 })
 }
 
+fn is_running(state: &JobState) -> bool {
+    matches!(state, JobState::Running { .. })
+}
+
+/// Файл, чтение которого виснет: труба, в которую никто не пишет. Прервать такое не может ни FFmpeg, ни программа.
+#[cfg(unix)]
+struct DeadDisk {
+    folder: TempDir,
+}
+
+#[cfg(unix)]
+impl DeadDisk {
+    fn new(name: &str, files: &[&str]) -> Self {
+        let folder = TempDir::new(name);
+        for file in files {
+            let made = std::process::Command::new("mkfifo")
+                .arg(folder.file(file))
+                .status();
+            assert!(made.unwrap().success());
+        }
+        Self { folder }
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.folder.file(name).to_str().unwrap().to_owned()
+    }
+
+    /// Диск ожил: чтение кончается, пусть и ничем.
+    fn wakes(&self, name: &str) {
+        let pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(self.file(name));
+        drop(pipe.unwrap());
+    }
+}
+
+/// Чтение зависло намертво. Отменённая работа кончается без него, следующую замену проверяет новый поток, а очнувшийся прежний в монтаже
+/// ничего не трогает.
+#[cfg(unix)]
+#[test]
+fn a_dead_disk_does_not_hold_the_row() {
+    let disk = DeadDisk::new("dead-disk", &["dead.wav"]);
+    let limits = ClientSettings {
+        stuck_seconds: 1,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |_| ());
+    let dead = bench.relink(&disk.file("dead.wav"));
+    let stuck = bench.orders(bench.owner, relink::RELINK, dead);
+    bench.wait(stuck, "начала", is_running);
+    let next = bench.relink(fake::voice().to_str().unwrap());
+    let next = bench.orders(bench.owner, relink::RELINK, next);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, stuck).unwrap();
+    assert!(matches!(bench.ended(next), JobState::Done { .. }));
+    assert_eq!(bench.job(stuck).state, JobState::Cancelled);
+    let after = bench.host.revision();
+    disk.wakes("dead.wav");
+    let last = bench.relink(fake::voice().to_str().unwrap());
+    let last = bench.orders(bench.owner, relink::RELINK, last);
+    assert!(matches!(bench.ended(last), JobState::Done { .. }));
+    assert_eq!(
+        bench.host.revision(),
+        after,
+        "та же замена ничего не меняет"
+    );
+}
+
+/// Новых потоков заводят не без конца. Все зависли — заказ получает отказ, а не место в очереди, которой никто не занимается; очнулся хоть
+/// один — берут снова.
+#[cfg(unix)]
+#[test]
+fn a_row_without_hands_says_so() {
+    let files = ["one.wav", "two.wav"];
+    let disk = DeadDisk::new("no-hands", &files);
+    let limits = ClientSettings {
+        stuck_seconds: 1,
+        stuck_replaced: 1,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |_| ());
+    for file in files {
+        let stuck = bench.relink(&disk.file(file));
+        let stuck = bench.orders(bench.owner, relink::RELINK, stuck);
+        bench.wait(stuck, "начала", is_running);
+        let session = bench.host.session();
+        session.cancel_job(bench.owner, stuck).unwrap();
+        assert_eq!(bench.ended(stuck), JobState::Cancelled);
+    }
+    let usual = bench.relink(fake::voice().to_str().unwrap());
+    let deadline = Instant::now() + PATIENCE;
+    let refused = loop {
+        // Место освобождают чуть позже, чем кончается работа.
+        match bench.acts(bench.owner, relink::RELINK, usual.clone()) {
+            Err(refusal) => break refusal,
+            Ok(_) => assert!(Instant::now() < deadline, "отказа так и нет"),
+        }
+    };
+    assert_eq!(reason(&refused), reasons::EXECUTORS_STUCK);
+    let fetching = bench.acts(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
+    assert!(fetching.is_ok(), "остальные роды занятости ни при чём");
+    disk.wakes("two.wav");
+    let taken = loop {
+        match bench.acts(bench.owner, relink::RELINK, usual.clone()) {
+            Ok(told) => break JobId(told["job"].as_u64().unwrap()),
+            Err(_) => assert!(Instant::now() < deadline, "руки так и не вернулись"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(bench.ended(taken), JobState::Done { .. }));
+    disk.wakes("one.wav");
+}
+
+/// Просьбу окна составляют в стороне: пока её служба думает, окно свободно, а просьба уже видна. Передумали раньше, чем работа получила
+/// номер, — она отменяется, как только его получит.
+#[test]
+fn the_window_does_not_wait_for_its_order() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let mut ear = session.ear(bench.owner).unwrap();
+    let clerk = Clerk::new(session.clone(), bench.owner, ear.waker());
+    let ask = |action: &str| {
+        clerk.ask(Action {
+            operation: OperationId::new(format!("window-{action}")).unwrap(),
+            seen: Some(session.view(bench.owner).unwrap().event),
+            action: action.to_owned(),
+            input: json!({}),
+        })
+    };
+    let ticket = ask("sound.ponder");
+    bench.thinks.wait_for_work();
+    let state = |ticket: &Ticket| ticket.state(&session, bench.owner);
+    assert_eq!(state(&ticket), JobState::Queued { ahead: None });
+    assert_eq!(ticket.job(), None);
+    ticket.give_up(&session, bench.owner);
+    assert_eq!(state(&ticket), JobState::Cancelled);
+    bench.thinks.open();
+    let first = JobId(1);
+    let deadline = Instant::now() + PATIENCE;
+    while session.job(bench.owner, first).is_err() {
+        assert!(Instant::now() < deadline, "заказ так и не дошёл");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(bench.ended(first), JobState::Cancelled);
+
+    // Отказ приходит той же дорогой, и окно о нём будят.
+    while ear.has_news() {}
+    let refused = ask("sound.no_such_service");
+    while !state(&refused).is_over() {
+        assert!(ear.wait_for_news(PATIENCE), "об отказе не сказали");
+    }
+    assert_eq!(why(&state(&refused)), reasons::ACTION_UNKNOWN);
+}
+
+/// Просьбы, которые зависли, копятся не без конца.
+#[test]
+fn stuck_orders_do_not_pile_up() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let waker = session.ear(bench.owner).unwrap().waker();
+    let clerk = Clerk::new(session.clone(), bench.owner, waker);
+    let ask = |number: usize| {
+        clerk.ask(Action {
+            operation: OperationId::new(format!("window-{number}")).unwrap(),
+            seen: Some(session.view(bench.owner).unwrap().event),
+            action: "sound.ponder".to_owned(),
+            input: json!({}),
+        })
+    };
+    let tickets: Vec<_> = (0..64).map(ask).collect();
+    let state = |ticket: &Ticket| ticket.state(&session, bench.owner);
+    let is_refused = |ticket: &&Ticket| state(ticket).is_over();
+    let refused = tickets.iter().filter(is_refused).count();
+    assert!((1..64).contains(&refused), "{refused}");
+    assert_eq!(why(&state(&tickets[63])), reasons::EXECUTORS_STUCK);
+    bench.thinks.open();
+    let deadline = Instant::now() + PATIENCE;
+    while tickets[0].job().is_none() {
+        assert!(Instant::now() < deadline, "заказ так и не дошёл");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Окно, в котором ничего не происходит уже минуту.
+fn still() -> attention::Sight {
+    attention::Sight {
+        at: Duration::from_secs(60),
+        version: 1,
+        is_in_hand: false,
+        is_playing: false,
+        awaits_frame: false,
+        looked_at: Default::default(),
+    }
+}
+
+/// Тяжёлая работа стоит на паузе, пока идёт показ, и встаёт со своей рукой: будят её сразу, как только показ кончился, а не когда выйдет
+/// срок. Отменить её можно и во сне.
+#[test]
+fn a_heavy_work_sleeps_until_the_card_is_free() {
+    let mut watched = None;
+    let bench = Bench::with(|tools| {
+        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        // Словам окна верят дольше, чем длится проверка: проснуться по сроку здесь нельзя.
+        tools.attention = attention::Attention::trusting(desk, PATIENCE * 10);
+        watched = Some(tools.attention.clone());
+    });
+    let attention = watched.unwrap();
+    let playing = || attention::Sight {
+        is_playing: true,
+        ..still()
+    };
+    attention.watch(playing());
+    let drawing = bench.orders(bench.owner, "frame.prepare", json!({}));
+    let is_paused = |state: &JobState| *state == JobState::Paused;
+    bench.wait(drawing, "паузы", is_paused);
+    attention.watch(still());
+    assert!(matches!(bench.ended(drawing), JobState::Done { .. }));
+
+    attention.watch(attention::Sight {
+        is_in_hand: true,
+        ..still()
+    });
+    let drawing = bench.orders(bench.owner, "frame.prepare", json!({}));
+    bench.wait(drawing, "паузы", is_paused);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, drawing).unwrap();
+    assert_eq!(bench.ended(drawing), JobState::Cancelled);
+}
+
+/// Отменённое скачивание уходит не сразу: оно ждёт ответа сети. Второй заказ той же модели ждёт его, а не получает отказ, что папка занята.
+#[test]
+fn an_order_waits_until_a_cancelled_download_is_gone() {
+    let bench = Bench::new();
+    bench.models.leave_slowly();
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.wait_for(HOLDER);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, first).unwrap();
+    assert_eq!(bench.ended(first), JobState::Cancelled);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    bench.wait(second, "второй взялся", is_running);
+    std::thread::sleep(Duration::from_millis(50));
+    let state = bench.job(second).state;
+    assert!(is_running(&state), "{state:?}");
+    bench.models.let_go(HOLDER);
+    bench.models.finish(HOLDER, Ok(()));
+    assert!(matches!(bench.ended(second), JobState::Done { .. }));
+}
+
 /// Служба упала — её работа кончилась отказом, а следующую сделает тот же поток.
 #[test]
 fn a_crashed_service_ends_only_its_own_work() {
     let bench = Bench::with(|tools| {
         let usual = examine_by_name();
-        tools.examine = Arc::new(move |path| {
+        tools.examine = Arc::new(move |path, stop| {
             assert!(!path.as_str().contains("cursed"), "так падает служба");
-            usual(path)
+            usual(path, stop)
         });
     });
     let cursed = bench.orders(
@@ -311,7 +640,6 @@ fn a_service_that_stumbles_later_does_not_take_the_thread_with_it() {
     let bench = Bench::new();
     let stumbling = bench.orders(bench.owner, "sound.stumble", json!({}));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
-    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
     bench.wait(listening, "следующей", is_running);
     let state = bench.ended(stumbling);
     assert!(matches!(state, JobState::Failed { .. }), "{state:?}");
@@ -344,7 +672,6 @@ fn a_program_balances_its_own_variant() {
 fn a_work_whose_input_has_changed_is_dropped_at_once() {
     let bench = Bench::new();
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
-    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
     bench.wait(listening, "начала", is_running);
     bench.person(EditorCommand::AddMarker { at: Time::ZERO });
     std::thread::sleep(Duration::from_millis(200));
@@ -358,7 +685,6 @@ fn a_work_whose_input_has_changed_is_dropped_at_once() {
 fn a_cancelled_work_ends_as_cancelled() {
     let bench = Bench::new();
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
-    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
     bench.wait(listening, "начала", is_running);
     let session = bench.host.session();
     session.cancel_job(bench.owner, listening).unwrap();
@@ -435,7 +761,6 @@ fn two_orders_of_one_model_download_it_once() {
     let first = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));
     bench.models.wait_for(HOLDER);
     let second = bench.orders(guest, models::FETCH, json!({ "models": [HOLDER, EDGE] }));
-    let is_running = |state: &JobState| matches!(state, JobState::Running { .. });
     bench.wait(second, "второй заказ взят", is_running);
     bench.models.bring(HOLDER, 20_000_000);
     let has_share = |state: &JobState| matches!(state, JobState::Running { progress: Some(share) } if *share > 0.1);
@@ -622,11 +947,11 @@ fn a_late_relink_does_not_replace_a_newer_one() {
     let gate = Gate::default();
     let bench = Bench::with(|tools| {
         let (usual, gate) = (examine_by_name(), gate.clone());
-        tools.examine = Arc::new(move |path| {
+        tools.examine = Arc::new(move |path, stop| {
             if path.as_str().contains("slow") {
                 gate.pass();
             }
-            usual(path)
+            usual(path, stop)
         });
     });
     let job = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/slow.wav"));
@@ -689,9 +1014,9 @@ fn a_stuck_service_does_not_hold_the_exit() {
     let gate = Gate::default();
     let mut bench = Bench::with(|tools| {
         let (usual, gate) = (examine_by_name(), gate.clone());
-        tools.examine = Arc::new(move |path| {
+        tools.examine = Arc::new(move |path, stop| {
             gate.pass();
-            usual(path)
+            usual(path, stop)
         });
     });
     let stuck = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/slow.wav"));

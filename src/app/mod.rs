@@ -572,7 +572,11 @@ impl EditorApp {
             models: Arc::clone(&services.models),
             examine: services.examine,
             heard: Default::default(),
-            attention: Attention::new(exports.clone()),
+            attention: {
+                let attention = Attention::new(exports.clone());
+                attention.listens_to(services.playback.sounding());
+                attention
+            },
         };
         let mut engine_ports = EnginePorts::new(tools, exports.clone(), &clients);
         let opened = Opened::new(document);
@@ -769,7 +773,7 @@ impl EditorApp {
                 identity,
                 view: WindowView::USUAL,
                 written_at,
-                unresolved: Vec::new(),
+                lost: Vec::new(),
             })),
         };
         let parting = self.controller.host().parting_with_all();
@@ -779,12 +783,12 @@ impl EditorApp {
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
     fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
-        let unresolved = match &next {
-            Next::File(file) => file.unresolved.clone(),
+        let lost = match &next {
+            Next::File(file) => file.lost.clone(),
             Next::New(_) => Vec::new(),
         };
         self.controller.replace_project(next, parting)?;
-        self.save.is_settled(&self.controller, unresolved);
+        self.save.is_settled(&self.controller, lost);
         self.playback.replace_document();
         self.cache_desk.forget();
         self.clean.forget();
@@ -1524,7 +1528,7 @@ impl EditorApp {
                 identity,
                 view,
                 written_at,
-                unresolved,
+                lost,
                 parting,
             } => {
                 let opened_from = path.clone();
@@ -1535,7 +1539,7 @@ impl EditorApp {
                     identity,
                     view,
                     written_at,
-                    unresolved,
+                    lost,
                 };
                 self.replace_project(Next::File(Box::new(file)), parting)?;
                 let rescued = self.controller.home().rescued_from();
@@ -1710,6 +1714,7 @@ impl EditorApp {
             self.resync_marker();
             self.sync_playback_plan();
         }
+        self.save.look_for_lost(self.controller.stored_document());
     }
 
     /// Жест кончился отказом ядра: на экране подтверждённый документ, а не то, что вела рука.

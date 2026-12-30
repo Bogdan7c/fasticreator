@@ -1,5 +1,5 @@
 //! Проигрыватель для проверок интерфейса: время двигает тест, картинка — один цвет.
-use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline};
+use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, Sounding, empty_timeline};
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
@@ -97,6 +97,18 @@ impl FakePlayback {
 }
 
 impl PlaybackDevice for FakePlayback {
+    fn sounding(&self) -> Sounding {
+        let own = self.clone();
+        Arc::new(move || {
+            let state = own.state();
+            let is_going = matches!(
+                state.phase,
+                PlaybackPhase::Playing | PlaybackPhase::Buffering
+            );
+            is_going && !state.muted && state.timeline.has_sound()
+        })
+    }
+
     fn open(&mut self, programme: PlannedProgramme, output: PixelSize) {
         let programme = programme.programme;
         let mut state = self.state();

@@ -53,8 +53,24 @@ pub struct AudioInfo {
 
 /// Читает заголовок файла, не декодируя содержимое целиком.
 pub fn probe(path: &Path) -> Result<MediaInfo> {
+    probe_until(path, || false)
+}
+
+/// То же, пока `should_stop` не скажет «хватит»: тогда ответ — [`EngineError::Cancelled`]. FFmpeg спрашивает его перед каждым обращением к
+/// файлу, поэтому медленный диск разбор не держит. Чтение, которое зависло внутри системы, прервать нельзя никому: такой поток
+/// остаётся ждать.
+pub fn probe_until(
+    path: &Path,
+    should_stop: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<MediaInfo> {
     crate::ff::ensure_initialized()?;
-    let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
+    let input = format::input_with_interrupt(path, should_stop.clone()).map_err(|error| {
+        if should_stop() {
+            EngineError::Cancelled
+        } else {
+            EngineError::open(path, error)
+        }
+    })?;
     let video = crate::decode::video_stream(&input)
         .map(|stream| read_video(path, &input, &stream))
         .transpose()?;
@@ -335,6 +351,48 @@ mod tests {
             ))),
             Err(EngineError::Open { .. })
         ));
+    }
+
+    /// Диск отдаёт файл по капле. Ответа больше не ждут — разбор бросают посередине, а не дочитывают положенные мегабайты.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_of_a_slow_file_can_be_dropped() {
+        use std::{
+            io::Write as _,
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let folder = std::env::temp_dir().join(format!("fcut-slow-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let pipe = folder.join("slow.ts");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let film = std::fs::read(quadrants()).unwrap();
+        // Пишут не дольше этого: без отмены проверка упадёт, а не зависнет.
+        let patience = Duration::from_secs(20);
+        let began = Instant::now();
+        let is_dropped = Arc::new(AtomicBool::new(false));
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                let mut slow = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+                while began.elapsed() < patience {
+                    // Ролик по кругу: конца у такого файла нет, и искать его начало FFmpeg будет долго.
+                    let at = usize::try_from(began.elapsed().as_millis()).unwrap() % film.len();
+                    if slow.write_all(&film[at..=at]).is_err() {
+                        return;
+                    }
+                    if began.elapsed() > Duration::from_millis(100) {
+                        is_dropped.store(true, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            let heard = Arc::clone(&is_dropped);
+            let probed = probe_until(&pipe, move || heard.load(Ordering::Relaxed));
+            assert_eq!(probed, Err(EngineError::Cancelled));
+        });
+        assert!(began.elapsed() < patience / 2);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

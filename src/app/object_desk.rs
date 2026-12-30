@@ -158,7 +158,7 @@ impl EditorApp {
         self.playback
             .set_cutout_recipe(self.objects.recipe(&settings));
         let may_work = settings.start_at_once || self.objects.is_asked_to_work;
-        let attention = self.engine_ports.tools().attention.clone();
+        let attention = self.engine_ports.attention().clone();
         let is_possible = self.objects.networks.is_whole() && !attention.is_exporting();
         let order = (may_work && is_possible).then(|| settings.order.making());
         let work = self.playback.cutouts_mut();
@@ -183,7 +183,7 @@ impl EditorApp {
         });
         let masks: Vec<_> = masks.collect();
         let mut is_working = false;
-        let attention = self.engine_ports.tools().attention.clone();
+        let attention = self.engine_ports.attention().clone();
         let LookedAt {
             mask: looked_at,
             moment: at,

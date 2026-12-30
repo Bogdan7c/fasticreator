@@ -10,6 +10,8 @@
 //!   приложение получает новый документ;
 //! - New, Open и закрытие окна при несохранённых правках сначала спрашивают пользователя.
 
+/// Исходники, файлов которых нет на месте.
+mod lost;
 /// Счёт номеров, который дописывают молча.
 mod numbers;
 /// Место файла, общее с чужими программами.
@@ -19,6 +21,7 @@ mod parting;
 /// Что делать, когда в свой файл не записать.
 mod stuck;
 
+use lost::LostFiles;
 use numbers::Purpose;
 pub(super) use parting::Replacement;
 use parting::Waiting;
@@ -86,7 +89,7 @@ pub struct SaveFlow {
     /// Человек отказался сохранять правки, но с проектом ещё не расстались. Появилась новая — вопрос о ней уже второй.
     has_refused_to_save: bool,
     // Источники открытого проекта, файлы которых недоступны.
-    unresolved: Vec<MediaId>,
+    lost: LostFiles,
 }
 
 // Реализация потока работы с файлом проекта.
@@ -118,7 +121,7 @@ impl SaveFlow {
             close_approved: false,
             parted_at: None,
             has_refused_to_save: false,
-            unresolved: Vec::new(),
+            lost: LostFiles::default(),
         })
     }
 
@@ -135,13 +138,17 @@ impl SaveFlow {
     // Проверка файловой системы живёт здесь, а не в панели, поэтому правило недоступности одно.
     pub fn unresolved_sources(&self) -> &[MediaId] {
         // Готовый список уходит панели через `LibraryInputs`.
-        &self.unresolved
+        self.lost.shown()
     }
 
-    // Снимаем offline mark после выбора replacement системным диалогом.
-    // Проверка доступности окружения принадлежит потоку файла, а библиотека получает единый список.
-    pub fn mark_source_relinked(&mut self, media: MediaId) {
-        self.unresolved.retain(|candidate| *candidate != media);
+    /// На экране мог стать другой документ: ветка, правка, отмена. Файлов при этом не ищут.
+    pub fn look_for_lost(&mut self, document: &Project) {
+        self.lost.look(document);
+    }
+
+    /// По этому пути файл только что прочитали: он на месте.
+    pub fn is_found(&mut self, path: &str) {
+        self.lost.is_found(path);
     }
 
     /// Спрашивает файл. Ответ о материале, таблице цвета и видео отдаёт `take_picked`,

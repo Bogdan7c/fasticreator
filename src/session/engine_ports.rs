@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    works::{Tools, Works, attention::Attention, examine_files},
+    works::{Heard, Tools, Works, attention::Attention, examine_files},
 };
 use crate::{
     black_box::BlackBox,
@@ -66,9 +66,15 @@ impl EnginePorts {
         Ok(Self::new(tools, desk, &limits))
     }
 
-    /// Службы программы: чем они работают и можно ли им сейчас занимать видеокарту.
-    pub fn tools(&self) -> &Tools {
-        self.works.tools()
+    /// Можно ли сейчас занимать видеокарту. Окно рассказывает ему о себе.
+    pub fn attention(&self) -> &Attention {
+        &self.works.tools().attention
+    }
+
+    /// Что программа уже услышала в файлах открытого проекта. Остальных инструментов служб окну не дают: диск и видеокарта заняли бы его
+    /// поток.
+    pub fn heard(&self) -> &Heard {
+        &self.works.tools().heard
     }
 
     /// Сессия появляется позже своих портов.
@@ -79,7 +85,7 @@ impl EnginePorts {
 
     /// Начинает делать то, что просят у служб.
     pub fn start_works(&mut self, host: &Host, limits: &ClientSettings) -> std::io::Result<()> {
-        self.works.start(host, &limits.at_once())
+        self.works.start(host, &limits.staff())
     }
 
     /// Начинает нести экспорты клиентов в общую очередь.

@@ -3,7 +3,7 @@
 //! Итог — обычные настройки монтажа одной правкой: их видно и можно подвинуть. Считает звуковой поток ряда, а годится посчитанное, только пока
 //! монтаж звучит так же.
 use super::{
-    craft::{Asking, Craft, Described, Edit, Made, Occupation, Ordered},
+    craft::{Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered},
     underway::Underway,
 };
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
     sound_balance::{Balanced, Montage, Unbalanced, Watch, balance},
 };
 use kernel::{ProjectTurn, WhileInHand, reasons};
-use protocol::{ActsOn, HistoryEffect, InputVersions, Refusal, RefusalCode, Right, VariantId};
+use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -108,19 +108,14 @@ impl Craft for Balance {
     }
 
     /// Титр, метка и картинка звуку не мешают, а всё, что слышно, — вход.
-    fn inputs(
-        &self,
-        _: &BalanceErrand,
-        document: &Project,
-        knowledge: &Knowledge,
-    ) -> InputVersions {
+    fn inputs(&self, _: &BalanceErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let print = root_of(document).ok().and_then(|root| {
             // Громкость бывает и ведомой: её ведёт звук соседней дорожки.
             let plan = PlaybackPlan::snapshot(&knowledge.hear(&root));
             Some(plan.ok()?.sound_print())
         });
         // Монтаж, который не собирается, не назовёт и сам расчёт.
-        InputVersions::from([("sound".to_owned(), print.unwrap_or_default())])
+        Inputs::of([("sound".to_owned(), print.unwrap_or_default())])
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -142,7 +137,7 @@ impl Craft for Balance {
             Unbalanced::Silent => {
                 Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SOUND_SILENT)
             }
-            Unbalanced::Failed(error) => input::engine_failed(&error),
+            Unbalanced::Failed(error) => input::engine_failed_in(&errand.document, &error),
         })?;
         Ok(Made::Edit(Edit {
             // Общий выход принадлежит всему монтажу, а не составному клипу.

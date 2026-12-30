@@ -28,6 +28,7 @@ use crate::model::{
     window_view::{PreviewQuality, WindowView},
 };
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
+use crate::session::works::Clerk;
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
 use protocol::{EventBody, Job, Refusal, Variant, VariantId};
@@ -90,6 +91,8 @@ pub struct WindowController {
     variants: Vec<Variant>,
     /// Работы, о конце которых ядро уже сказало, а окно ещё не смотрело.
     ended_works: Vec<Job>,
+    /// Составляет просьбы к службам: ждать ответа окну нельзя.
+    clerk: Clerk,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -108,6 +111,7 @@ impl WindowController {
         let sight = session.view(joined.link);
         let sight = sight.map_err(|refusal| anyhow::anyhow!("{:?}", refusal.reason))?;
         let nothing = Arc::new(sight.shown.clone());
+        let clerk = Clerk::new(session.clone(), joined.link, joined.ear.waker());
         let mut controller = Self {
             host,
             session,
@@ -124,6 +128,7 @@ impl WindowController {
             home,
             variants: Vec::new(),
             ended_works: Vec::new(),
+            clerk,
         };
         controller.look_at_variants();
         controller.tell_the_look();
@@ -166,9 +171,11 @@ impl WindowController {
         if !self.ear.has_news() {
             return false;
         }
+        let mut has_missed = false;
         loop {
             match self.session.read_events(self.link, NEWS_AT_ONCE) {
                 Ok(batch) => {
+                    has_missed |= batch.gap.is_some();
                     let is_last = batch.events.len() < NEWS_AT_ONCE;
                     let ended = batch
                         .events
@@ -187,6 +194,10 @@ impl WindowController {
                     break;
                 }
             }
+        }
+        if has_missed {
+            // Документ и так перечитают целиком, а о концах работ больше никто не скажет.
+            self.recall_ended_works();
         }
         let before = self.version;
         self.look_at_variants();

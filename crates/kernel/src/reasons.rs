@@ -135,6 +135,7 @@ operations::reasons! {
     EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
 
     // Службы.
+    EXECUTORS_STUCK = "works.stuck", "Диск или другая часть системы не отвечает, и браться за такую работу пока некому. Повторить позже.";
     SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
     MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
     MEDIA_OTHER_KIND = "media.other_kind", "Картинка и видео друг друга не заменяют.";

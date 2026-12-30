@@ -31,7 +31,7 @@ impl EditorApp {
 
     /// Говорит фону, что сейчас на экране: можно ли занимать видеокарту, решает он сам. `now` — время окна в секундах.
     pub(super) fn tell_attention(&self, now: f64) {
-        self.engine_ports.tools().attention.watch(Sight {
+        self.engine_ports.attention().watch(Sight {
             at: Duration::try_from_secs_f64(now).unwrap_or_default(),
             version: self.controller.seen_version().number(),
             is_in_hand: self.preview.is_some(),

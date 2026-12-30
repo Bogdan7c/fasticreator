@@ -3,11 +3,14 @@
 //! Сама программа ничего не качает: просит человек или чужая программа с правом выходить в сеть. Проекта это не касается, и скачанное
 //! остаётся, какой бы ни открыли. Второй заказ того же не качает дважды: дождётся первого и увидит, что всё на месте.
 use super::{
-    craft::{Asking, Craft, Described, Made, Occupation, Ordered},
+    craft::{Asking, Craft, Described, Inputs, Made, Occupation, Ordered},
     underway::Underway,
 };
-use crate::engine::models::ModelLibrary;
-use kernel::reasons;
+use crate::{
+    engine::models::ModelLibrary,
+    model::{knowledge::Knowledge, project::Project},
+};
+use kernel::{Waker, reasons};
 use model_store::{Model, Presence, Purpose, StoreError, Terms};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
@@ -54,26 +57,40 @@ pub(super) struct Fetch {
     taken: Arc<Mutex<HashSet<String>>>,
 }
 
-/// Эту модель качают здесь. Ждущих будить незачем: скачанная уже лежит на диске, и об этом прозвенело, а конец работы ядро говорит само.
+/// Эту модель качают здесь. Живёт она у самого скачивания, а не у работы, которая его начала: отменённое уходит с диска и из сети не сразу,
+/// и пока оно там, вторая работа получила бы отказ, хотя ей хватило бы подождать.
 struct Taken {
     model: String,
     all: Arc<Mutex<HashSet<String>>>,
+    /// Кто ждал эту модель, тому пора взглянуть.
+    waker: Waker,
+}
+
+impl Taken {
+    /// У скачивания есть новости.
+    fn tell(&self) {
+        self.waker.wake();
+    }
 }
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
-        all.remove(&self.model);
+        {
+            let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+            all.remove(&self.model);
+        }
+        self.waker.wake();
     }
 }
 
 impl Fetch {
     /// `None` — модель уже качают.
-    fn take(&self, model: &Model) -> Option<Taken> {
+    fn take(&self, model: &Model, waker: Waker) -> Option<Taken> {
         let mut all = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(model.id.clone()).then(|| Taken {
             model: model.id.clone(),
             all: Arc::clone(&self.taken),
+            waker,
         })
     }
 }
@@ -118,10 +135,9 @@ impl Craft for Fetch {
         input: FetchInput,
         asking: &Asking<'_>,
     ) -> Result<Ordered<FetchErrand>, Refusal> {
-        let library = &asking.tools.models;
         let mut models: Vec<Model> = Vec::new();
         for id in &input.models {
-            let known = library.catalogue().all();
+            let known = asking.models.all();
             let known = known.map(|(_, model)| model).find(|model| model.id == *id);
             let known = known.ok_or_else(|| {
                 let unknown = Refusal::new(RefusalCode::NotFound).because(reasons::MODEL_UNKNOWN);
@@ -148,6 +164,10 @@ impl Craft for Fetch {
         })
     }
 
+    fn inputs(&self, _: &FetchErrand, _: &Project, _: &Knowledge) -> Inputs {
+        Inputs::none("модели одни на все проекты")
+    }
+
     fn make(&self, errand: &FetchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         for model in &errand.models {
             self.fetch(model, &errand.models, underway)?;
@@ -169,22 +189,22 @@ impl Fetch {
     fn fetch(&self, model: &Model, all: &[Model], underway: &Underway<'_>) -> Result<(), Refusal> {
         let library = &*underway.tools().models;
         let is_here = || library.presence(model) == Presence::Ready;
-        let _taken = loop {
+        let taken = loop {
             if is_here() {
                 return Ok(());
             }
             if underway.should_stop() {
                 return Err(left());
             }
-            if let Some(taken) = self.take(model) {
+            if let Some(taken) = self.take(model, underway.waker()) {
                 break taken;
             }
             // Чужое скачивание тоже видно по диску.
             tell(underway, all, None);
             underway.wait_for_news();
         };
-        let waker = underway.waker();
-        let download = library.download(model, Box::new(move || waker.wake()));
+        // Место освободится, когда скачивание бросит своего звонаря: раньше его поток с диска не ушёл.
+        let download = library.download(model, Box::new(move || taken.tell()));
         let download = download.map_err(|error| not_fetched(model, &error))?;
         while !underway.should_stop() {
             if let Some(outcome) = download.poll() {
@@ -232,6 +252,7 @@ fn not_fetched(model: &Model, error: &StoreError) -> Refusal {
             .with("needed", *needed)
             .with("free", *free),
         StoreError::Busy => failed(reasons::MODEL_BUSY),
+        StoreError::Crashed => failed(reasons::CRASHED),
         StoreError::Disk { source, .. } => {
             failed(reasons::MODEL_NOT_STORED).with("why", source.kind().to_string())
         }

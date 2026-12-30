@@ -6,8 +6,10 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | [`craft`] | Что такое служба |
+//! | [`service`] | Служба глазами ряда: заказ и приём, одинаковые у всех |
 //! | [`underway`] | Работа, которую делают прямо сейчас, глазами службы |
-//! | [`row`] | Потоки, падения, приём готового, конец программы |
+//! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
+//! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
@@ -15,25 +17,32 @@
 //! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
 pub mod attention;
 pub mod balance;
+mod clerk;
 mod craft;
+mod crew;
 #[cfg(test)]
 pub mod fake;
 pub mod models;
 pub mod relink;
 mod row;
+mod service;
 #[cfg(test)]
 mod tests;
 mod tools;
 mod underway;
 
-pub use row::AtOnce;
-pub use tools::{Examine, Tools, examine_files};
+pub use clerk::{Clerk, Ticket};
+pub use crew::Patience;
+pub use row::{AtOnce, Staff};
+pub use tools::{Examine, Heard, Tools, examine_files};
 
 use craft::Asking;
+use crew::Crew;
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
-use row::{Of, Row, Service};
+use row::Row;
+use service::{Of, Service};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Все службы. Новая — модуль рядом и строка здесь.
@@ -46,11 +55,11 @@ fn all() -> Vec<Arc<dyn Service>> {
 }
 
 /// Есть ли кому работать.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 enum Shift {
     /// Ряда нет: программа только правит список коннекторов.
     NotStarted,
-    Working,
+    Working(Arc<Crew>),
     Over,
 }
 
@@ -83,13 +92,19 @@ impl Actions for WorksPort {
         services.map(|(capability, _)| capability.clone()).collect()
     }
 
-    fn ready(&self, _: &str) -> Result<(), Refusal> {
-        let reason = match *self.shift.lock().unwrap_or_else(PoisonError::into_inner) {
-            Shift::Working => return Ok(()),
-            Shift::NotStarted => reasons::ENGINE_NOT_HERE,
-            Shift::Over => reasons::SESSION_CLOSING,
+    fn ready(&self, action: &str) -> Result<(), Refusal> {
+        let shift = self.shift.lock();
+        let shift = shift.unwrap_or_else(PoisonError::into_inner).clone();
+        let (code, reason) = match shift {
+            Shift::Working(crew) if crew.serves(self.service(action)?.occupation()) => {
+                return Ok(());
+            }
+            // Все, кто делает такое, зависли, а новых больше не заводят.
+            Shift::Working(_) => (RefusalCode::Busy, reasons::EXECUTORS_STUCK),
+            Shift::NotStarted => (RefusalCode::Unavailable, reasons::ENGINE_NOT_HERE),
+            Shift::Over => (RefusalCode::Unavailable, reasons::SESSION_CLOSING),
         };
-        Err(Refusal::new(RefusalCode::Unavailable).because(reason))
+        Err(Refusal::new(code).because(reason))
     }
 
     fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
@@ -103,11 +118,7 @@ impl Actions for WorksPort {
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         let host = self.host.get().and_then(WeakHost::upgrade);
         let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        let asking = Asking {
-            asked,
-            host: &host,
-            tools: &self.tools,
-        };
+        let asking = Asking::new(asked, self.tools.models.catalogue(), &host);
         let order = self.service(action)?.order(input, &asking)?;
         Ok(Acted::Ordered(Box::new(order)))
     }
@@ -150,7 +161,7 @@ impl Works {
         }
     }
 
-    pub fn tools(&self) -> &Tools {
+    pub(super) fn tools(&self) -> &Tools {
         &self.port.tools
     }
 
@@ -161,11 +172,12 @@ impl Works {
     }
 
     /// Начинает работать.
-    pub fn start(&mut self, host: &Host, at_once: &AtOnce) -> std::io::Result<()> {
+    pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
         let services = self.port.services.iter();
         let services = services.map(|(_, own)| Arc::clone(own)).collect();
-        self.row = Some(Row::start(host, services, self.tools().clone(), at_once)?);
-        self.port.turn(Shift::Working);
+        let row = Row::start(host, services, self.tools().clone(), staff)?;
+        self.port.turn(Shift::Working(Arc::clone(row.crew())));
+        self.row = Some(row);
         Ok(())
     }
 

@@ -120,6 +120,28 @@ impl<'a> Underway<'a> {
         }
     }
 
+    /// Спит, пока видеокарту не станет можно занять надолго: показ и экспорт кончились, а рука спокойна дольше `pause`. Работа тем временем
+    /// стоит на паузе, и заказчик это видит. `false` — велели остановиться.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая считает впрок")
+    )]
+    pub fn wait_until_free(&self, pause: Duration) -> bool {
+        let mut is_paused = false;
+        loop {
+            if self.should_stop() {
+                return false;
+            }
+            let Some(asleep) = self.tools.attention.ask_again_in(pause) else {
+                // Остановить могли и в этот миг: тогда об этом скажет следующий взгляд на флаг.
+                let is_ours = !is_paused || self.host.resume_job(self.run).is_ok();
+                return is_ours && !self.should_stop();
+            };
+            is_paused = is_paused || self.host.pause_job(self.run).is_ok();
+            lock(&self.ear).wait_for_news(asleep);
+        }
+    }
+
     pub(super) fn is_outdated(&self) -> bool {
         self.is_outdated.load(Ordering::Acquire)
     }

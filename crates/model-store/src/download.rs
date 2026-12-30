@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -140,11 +141,14 @@ struct Part {
 
 impl<F: Fn()> Worker<F> {
     fn run(mut self, model: &Model) {
-        let outcome = match self.fetch_all(model) {
-            Ok(()) => Ok(self.folder.clone()),
-            Err(Trouble::Fatal(error)) => Err(error),
+        // Ответа ждут, и упавший поток обязан ответить тоже: иначе ждали бы вечно. Слова паники уже в потоке ошибок.
+        let fetched = catch_unwind(AssertUnwindSafe(|| self.fetch_all(model)));
+        let outcome = match fetched {
+            Ok(Ok(())) => Ok(self.folder.clone()),
+            Ok(Err(Trouble::Fatal(error))) => Err(error),
             // Отменивший ответа не ждёт. Временная беда сюда не доходит.
-            Err(Trouble::Cancelled | Trouble::Passing(_)) => return,
+            Ok(Err(Trouble::Cancelled | Trouble::Passing(_))) => return,
+            Err(_) => Err(StoreError::Crashed),
         };
         let slot = self.shared.outcome.lock();
         *slot.unwrap_or_else(PoisonError::into_inner) = Some(outcome);

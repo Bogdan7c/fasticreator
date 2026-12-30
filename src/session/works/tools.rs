@@ -1,21 +1,21 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
 use super::attention::Attention;
 use crate::{
-    engine::{automation::Hearing, models::ModelLibrary, ports::Workshop, provider::examine},
+    engine::{automation::Hearing, models::ModelLibrary, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},
     model::time::Time,
 };
-use kernel::ProjectTurn;
+use kernel::{ProjectTurn, StopFlag};
 use media_engine::error::EngineError;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Читает, что лежит в файле. Зовут в потоке работ: файл бывает и на медленном диске.
+/// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске.
 pub type Examine =
-    Arc<dyn Fn(&MediaPath) -> Result<SourceReport, EngineError> + Send + Sync + 'static>;
+    Arc<dyn Fn(&MediaPath, StopFlag) -> Result<SourceReport, EngineError> + Send + Sync + 'static>;
 
 /// Чтение настоящих файлов. `still_duration` — сколько в монтаже длится неподвижная картинка.
 pub fn examine_files(still_duration: Time) -> Examine {
-    Arc::new(move |path| examine(path, still_duration))
+    Arc::new(move |path, stop| examine_until(path, still_duration, move || stop.is_raised()))
 }
 
 #[derive(Clone)]
