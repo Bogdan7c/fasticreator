@@ -19,7 +19,7 @@ use crate::{
     state::{
         UiState,
         canvas::{ProjectPoint, ShapeGrip, ShapeHold},
-        last_choice::LastChoice,
+        last_choice::{LastChoice, Placed},
     },
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -120,7 +120,7 @@ fn add_point(
     stage: &Stage<'_>,
     path: &PenPath,
     screen: &impl Fn(MaskVector) -> Pos2,
-    state: &UiState,
+    state: &mut UiState,
     actions: &mut Vec<EditorAction>,
 ) {
     let pointer = ui.input(|input| input.pointer.latest_pos());
@@ -141,9 +141,13 @@ fn add_point(
     }
     if response.on_hover_text(LINE_HINT).double_clicked()
         && let Some(path) = path.with_point_on_side(side, share)
+        && let Some(command) = command(stage, stage.clip, &path)
     {
-        let command = command(stage, stage.clip, &path);
-        actions.extend(command.map(EditorAction::Command));
+        actions.push(EditorAction::Command(command));
+        state.place(Placed::Knot {
+            clip: stage.clip.id(),
+            index: side + 1,
+        });
     }
 }
 

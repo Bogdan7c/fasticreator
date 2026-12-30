@@ -42,6 +42,8 @@ pub struct NoteDesk {
     /// Нарисована ли сама сетка: свёрнутая и та, которой не хватило высоты, — нет. Решает тот, кто рисует.
     pub is_drawn: bool,
     selected: Vec<NoteId>,
+    /// Выбранное только что поставили щелчком, а сам человек ничего не выбирал.
+    is_placed: bool,
     pub hand: Option<NoteHand>,
     /// Угол рамки, которой выбирают ноты. Документ она не трогает.
     pub framed_from: Option<egui::Pos2>,
@@ -86,9 +88,21 @@ impl NoteDesk {
 
     pub(super) fn select(&mut self, notes: Vec<NoteId>) {
         self.selected = notes;
+        self.is_placed = false;
+    }
+
+    pub(super) fn select_placed(&mut self, notes: Vec<NoteId>) {
+        self.selected = notes;
+        self.is_placed = true;
+    }
+
+    /// Ставит ли щелчок по пустому месту ноту. Выбор, который сделал человек, щелчок мимо сперва снимает.
+    pub fn places_by_click(&self) -> bool {
+        self.selected.is_empty() || self.is_placed
     }
 
     pub(super) fn toggle_selected(&mut self, note: NoteId) {
+        self.is_placed = false;
         match self.selected.iter().position(|one| *one == note) {
             Some(index) => {
                 self.selected.remove(index);

@@ -6,14 +6,14 @@
 //! место панели, кнопки плеера), цели не меняет.
 //!
 //! Правило держится на том, что видно: Delete о том, что подсвечено последним. Поэтому клипы, которые вернула отмена, — тоже выбор: окно их
-//! выделяет, а прежнее гасит.
+//! выделяет, а прежнее гасит. Поставленное щелчком внутри клипа — тоже ([`Placed`]): следующий Delete убирает точку, а не всю фигуру.
 //!
 //! Новый вид выбора начинается с имени в [`LastChoice`]: без него не соберутся ни удаление, ни копирование, ни таблица тестов.
 use super::{
     UiState,
     effect_choice::ChosenEffect,
     key_desk::KeyframeSelection,
-    mask_tool::{ColorPick, MaskGesture},
+    mask_tool::{ColorPick, MaskGesture, MaskGrip},
     particle_desk::{ParticleGrip, ParticleHold},
     pin_tool::PinGrip,
     speech_selection::WordSpan,
@@ -45,6 +45,11 @@ pub enum LastChoice {
     Keys,
     Notes,
     Mask(MaskId),
+    /// Точка готового контура маски.
+    MaskPoint {
+        mask: MaskId,
+        index: usize,
+    },
     /// Точки контура, который ещё рисуют.
     Contour,
     /// Точки пути, который ведут пером.
@@ -88,6 +93,7 @@ impl LastChoice {
             Self::Keys
             | Self::Notes
             | Self::Mask(_)
+            | Self::MaskPoint { .. }
             | Self::Contour
             | Self::Pin { .. }
             | Self::Effect { .. }
@@ -108,7 +114,36 @@ impl LastChoice {
     }
 }
 
+/// То, что человек ставит щелчком прямо сейчас. Просьба поставить уже ушла, а самой вещи ещё нет: выбрана она станет, когда ляжет правка.
+/// Отказали — не выбрано ничего нового.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Placed {
+    Key(KeyframeSelection),
+    Knot { clip: ClipId, index: usize },
+    MaskPoint { mask: MaskId, index: usize },
+}
+
 impl UiState {
+    /// Щёлкнули, чтобы поставить `placed`. Зовут вместе с правкой, которая это сделает.
+    pub fn place(&mut self, placed: Placed) {
+        self.placed = Some(placed);
+    }
+
+    pub fn take_placed(&mut self) -> Option<Placed> {
+        self.placed.take()
+    }
+
+    /// Поставленное стоит, и дальше Delete о нём.
+    pub fn choose_placed(&mut self, placed: Placed) {
+        match placed {
+            Placed::Key(key) => self.choose_keys(vec![key]),
+            Placed::Knot { clip, index } => self.choose_knot(clip, index),
+            Placed::MaskPoint { mask, index } => {
+                self.record(LastChoice::MaskPoint { mask, index });
+            }
+        }
+    }
+
     /// Выбранное последним, если оно ещё выбрано. Снятый выбор прежнему места не уступает.
     pub fn last_choice(&self) -> LastChoice {
         let is_still_chosen = match self.last_choice {
@@ -119,7 +154,9 @@ impl UiState {
             LastChoice::Range => self.timeline.range.is_marked(),
             LastChoice::Keys => !self.timeline.keys.selected().is_empty(),
             LastChoice::Notes => !self.timeline.notes.selected().is_empty(),
-            LastChoice::Mask(mask) => self.mask_tool.edited() == Some(mask),
+            LastChoice::Mask(mask) | LastChoice::MaskPoint { mask, .. } => {
+                self.mask_tool.edited() == Some(mask)
+            }
             LastChoice::Contour => self.mask_tool.draft().is_some(),
             LastChoice::PenPath => self.draw_tool.pen().is_some(),
             LastChoice::Pin { clip, pin } => {
@@ -175,6 +212,7 @@ impl UiState {
             | LastChoice::Range
             | LastChoice::Notes
             | LastChoice::Mask(_)
+            | LastChoice::MaskPoint { .. }
             | LastChoice::Contour
             | LastChoice::PenPath
             | LastChoice::Effect { .. }
@@ -243,6 +281,12 @@ impl UiState {
         self.record(LastChoice::Notes);
     }
 
+    /// Ноты, которые только что поставили.
+    pub fn choose_placed_notes(&mut self, notes: Vec<NoteId>) {
+        self.timeline.notes.select_placed(notes);
+        self.record(LastChoice::Notes);
+    }
+
     /// Снова взялись за ноты, которые уже выбраны.
     pub fn return_to_notes(&mut self) {
         self.record(LastChoice::Notes);
@@ -294,9 +338,28 @@ impl UiState {
         }
     }
 
+    /// Взялись за ручку на кадре. Ручка точки — это сама точка.
     pub fn hold_mask(&mut self, gesture: MaskGesture) {
+        let (mask, grip) = (gesture.mask, gesture.grip);
+        self.mask_tool.begin(gesture);
+        match grip {
+            MaskGrip::Point(index) | MaskGrip::Bend { point: index, .. } => {
+                self.record(LastChoice::MaskPoint { mask, index });
+            }
+            MaskGrip::Body
+            | MaskGrip::Side { .. }
+            | MaskGrip::Rotate
+            | MaskGrip::Scale
+            | MaskGrip::Feather => self.return_to_mask(),
+        }
+    }
+
+    /// Новая точка контура сразу в руке, но на контуре её ещё нет: под её номером пока стоит соседняя.
+    pub fn hold_placed_point(&mut self, gesture: MaskGesture, index: usize) {
+        let mask = gesture.mask;
         self.mask_tool.begin(gesture);
         self.return_to_mask();
+        self.place(Placed::MaskPoint { mask, index });
     }
 
     /// Нажали на цвет для открытой маски.
@@ -320,7 +383,12 @@ impl UiState {
 
     /// Человек закончил с маской или передумал её рисовать.
     pub fn leave_mask(&mut self) {
-        self.step_out(|last| matches!(last, LastChoice::Mask(_) | LastChoice::Contour));
+        self.step_out(|last| {
+            matches!(
+                last,
+                LastChoice::Mask(_) | LastChoice::MaskPoint { .. } | LastChoice::Contour
+            )
+        });
         self.mask_tool.close();
     }
 
@@ -473,6 +541,7 @@ impl UiState {
             LastChoice::Notes
             | LastChoice::Pin { .. }
             | LastChoice::Mask(_)
+            | LastChoice::MaskPoint { .. }
             | LastChoice::Contour
             | LastChoice::Knot { .. }
             | LastChoice::Effect { .. }

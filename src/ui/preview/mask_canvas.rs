@@ -32,13 +32,14 @@ use crate::{
     },
     state::{
         UiState,
+        last_choice::LastChoice,
         mask_tool::{ContourDraft, MaskGesture, MaskGrip},
     },
     widgets::menu::{MENU_WIDTH, menu_row, menu_separator},
 };
 use egui::{
-    CursorIcon, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Color32, CursorIcon, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 
 const HANDLE_RADIUS: f32 = 5.0;
@@ -231,9 +232,14 @@ impl Stage<'_> {
             stage: self.area,
         };
         let hovered = self.response.hover_pos().and_then(|at| figure.hit(at));
+        let chosen = match state.last_choice() {
+            LastChoice::MaskPoint { mask, index } if mask == id => Some(index),
+            _ => None,
+        };
         self.paint_figure(
             &figure,
             hovered.filter(|_| state.mask_tool.gesture().is_none()),
+            chosen,
         );
         if let Some(hit) = hovered {
             ui.set_cursor_icon(cursor(hit));
@@ -264,11 +270,17 @@ impl Stage<'_> {
             return;
         };
         let mut start = figure.look.clone();
-        let grip = match figure.hit(pointer) {
-            None => return,
+        let start_pointer = figure.pointer_on_plane(pointer);
+        match figure.hit(pointer) {
+            None => {}
             Some(MaskHit::Grip(grip)) => {
                 self.actions.push(EditorAction::BeginGesture);
-                grip
+                state.hold_mask(MaskGesture {
+                    mask: id,
+                    grip,
+                    start_pointer,
+                    start,
+                });
             }
             Some(MaskHit::NewPoint(SidePlace { side, share, .. })) => {
                 // Новая точка сразу в руке: щелчок ставит её, протяжка тут же двигает.
@@ -279,15 +291,16 @@ impl Stage<'_> {
                 let edit = ContourEdit::Insert { side, share };
                 self.actions.push(EditorAction::BeginGesture);
                 self.edit_mask(clip, MaskEdit::Points { mask: id, edit });
-                MaskGrip::Point(side + 1)
+                let index = side + 1;
+                let gesture = MaskGesture {
+                    mask: id,
+                    grip: MaskGrip::Point(index),
+                    start_pointer,
+                    start,
+                };
+                state.hold_placed_point(gesture, index);
             }
-        };
-        state.hold_mask(MaskGesture {
-            mask: id,
-            grip,
-            start_pointer: figure.pointer_on_plane(pointer),
-            start,
-        });
+        }
     }
 
     fn drag(&mut self, ui: &Ui, state: &mut UiState, clip: &Clip, id: MaskId, moment: EditMoment) {
@@ -453,7 +466,13 @@ impl Stage<'_> {
         self.painter.circle(place, radius, theme.accent, shade);
     }
 
-    fn paint_figure(&self, figure: &MaskFigure<'_>, hovered: Option<MaskHit>) {
+    /// `chosen` — номер выбранной точки контура.
+    fn paint_figure(
+        &self,
+        figure: &MaskFigure<'_>,
+        hovered: Option<MaskHit>,
+        chosen: Option<usize>,
+    ) {
         let theme = &self.config.theme;
         let line = Stroke::new(1.5, theme.accent);
         let thin = Stroke::new(1.0, theme.accent);
@@ -508,7 +527,12 @@ impl Stage<'_> {
                 }
                 MaskGrip::Point(index) => {
                     let is_corner = points.get(index).is_some_and(ContourPoint::is_corner);
-                    self.paint_point(place, is_corner);
+                    let ink = if chosen == Some(index) {
+                        theme.accent
+                    } else {
+                        theme.overlay_text
+                    };
+                    self.paint_point(place, is_corner, ink);
                 }
                 MaskGrip::Side { .. } | MaskGrip::Scale => {
                     self.painter
@@ -524,17 +548,16 @@ impl Stage<'_> {
     }
 
     /// Угол — квадрат, плавная точка — кружок.
-    fn paint_point(&self, place: Pos2, is_corner: bool) {
+    fn paint_point(&self, place: Pos2, is_corner: bool, ink: Color32) {
         let theme = &self.config.theme;
         let edge = Stroke::new(1.0, theme.accent);
         if is_corner {
             let square = Rect::from_center_size(place, Vec2::splat(HANDLE_RADIUS * 1.8));
-            self.painter.rect_filled(square, 1.0, theme.overlay_text);
+            self.painter.rect_filled(square, 1.0, ink);
             let kind = egui::StrokeKind::Outside;
             self.painter.rect_stroke(square, 1.0, edge, kind);
         } else {
-            self.painter
-                .circle(place, HANDLE_RADIUS, theme.overlay_text, edge);
+            self.painter.circle(place, HANDLE_RADIUS, ink, edge);
         }
     }
 
@@ -565,7 +588,11 @@ impl Stage<'_> {
             }
         }
         for point in points {
-            self.paint_point(screen(point.position), point.is_corner());
+            self.paint_point(
+                screen(point.position),
+                point.is_corner(),
+                theme.overlay_text,
+            );
         }
         if closing && let Some(first) = points.first() {
             self.painter

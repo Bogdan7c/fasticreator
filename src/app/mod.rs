@@ -1095,6 +1095,8 @@ impl EditorApp {
         self.follow_recording(ui.ctx());
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
+        // Просьба поставить живёт один кадр: чужой правке она не достанется.
+        drop(self.state.take_placed());
         self.settle_choice();
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
@@ -1680,8 +1682,13 @@ impl EditorApp {
     ) -> Option<CommandOutcome> {
         // Выбрать могли в этом же кадре: запоминают, что именно, пока правка ничего не сдвинула.
         self.settle_choice();
+        let placed = self.state.take_placed();
         let done = self.controller.apply_at(seat, command);
-        self.follow_outcome(done)
+        let done = self.follow_outcome(done);
+        if let Some(placed) = placed.filter(|_| done.is_some()) {
+            self.state.choose_placed(placed);
+        }
+        done
     }
 
     /// То же, когда важно, поменялось ли что-нибудь. `None` — отказ или всё и так было как просили.
@@ -2386,6 +2393,9 @@ impl EditorApp {
             DocumentChange::MaskAdded { mask, .. } => self.state.edit_mask(*mask),
             DocumentChange::PinAdded { clip, pin } => self.state.choose_pin(*clip, Some(*pin)),
             DocumentChange::ZoneAdded { clip, zone } => self.state.choose_zone(*clip, *zone),
+            DocumentChange::PatternChanged { added } if !added.is_empty() => {
+                self.state.choose_placed_notes(added.clone());
+            }
             DocumentChange::ForceAdded { clip, force } => {
                 self.state.choose_force(*clip, *force);
             }

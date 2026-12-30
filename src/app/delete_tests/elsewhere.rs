@@ -11,6 +11,7 @@ use crate::{
     model::{
         ids::ClipId,
         keyframe::{KeyframeParameter, TimeShift},
+        mask::ContourEdit,
         media::MediaRemovalPolicy,
         project::{
             Clip, ClipEdge, GapPolicy, LinkPolicy, MaskEdit, NoteEdit, PatternEdit, Project,
@@ -101,6 +102,27 @@ fn roads(kind: Kind) -> &'static [Road] {
             let edit = MaskEdit::Remove { mask };
             bench.run(EditorCommand::EditClipMask { clip, edit });
         })],
+        // Выбрана вторая точка из четырёх.
+        Kind::MaskPoint => &[
+            ("убрали точку", |bench| {
+                bench.reshape_mask(ContourEdit::Remove { index: 1 });
+            }),
+            ("убрали соседнюю", |bench| {
+                bench.reshape_mask(ContourEdit::Remove { index: 0 });
+            }),
+            ("вставили перед ней", |bench| {
+                bench.reshape_mask(ContourEdit::Insert {
+                    side: 0,
+                    share: 0.5,
+                });
+            }),
+            ("убрали маску", |bench| {
+                let clip = bench.hosts.path;
+                let mask = bench.document().clip(clip).unwrap().masks().masks()[1].id();
+                let edit = MaskEdit::Remove { mask };
+                bench.run(EditorCommand::EditClipMask { clip, edit });
+            }),
+        ],
         // Обе линии ещё не в проекте: человек бросает их сам.
         Kind::Contour => &[("бросили контур", |bench| {
             bench.app().state.leave_mask();
@@ -232,7 +254,7 @@ impl Bench {
 
     /// Меняет путь мимо ручек на кадре.
     #[track_caller]
-    fn redraw(&mut self, change: fn(&PenPath) -> Option<PenPath>) {
+    pub(super) fn redraw(&mut self, change: fn(&PenPath) -> Option<PenPath>) {
         let clip: ClipId = self.hosts.path;
         let document = self.document();
         let known: &Clip = document.clip(clip).unwrap();
@@ -244,6 +266,14 @@ impl Bench {
         let moment = EditMoment::new(document, seconds(8.0));
         let command = commands_for_shape_knobs(known, &form, moment).pop();
         self.run(command.unwrap());
+    }
+
+    #[track_caller]
+    fn reshape_mask(&mut self, edit: ContourEdit) {
+        let clip = self.hosts.path;
+        let mask = self.document().clip(clip).unwrap().masks().masks()[1].id();
+        let edit = MaskEdit::Points { mask, edit };
+        self.run(EditorCommand::EditClipMask { clip, edit });
     }
 
     #[track_caller]
@@ -277,7 +307,7 @@ impl Bench {
         harm
     }
 
-    fn undo_all(&mut self, before: &Project) {
+    pub(super) fn undo_all(&mut self, before: &Project) {
         for _ in 0..8 {
             if self.document() == before {
                 return;

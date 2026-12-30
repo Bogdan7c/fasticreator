@@ -697,3 +697,25 @@ fn a_circle_becomes_a_star_by_two_clicks() {
     let form = own.form_at(middle, MaskVector::ZERO, still);
     assert!(matches!(form.figure, figures::Figure::Between(_)));
 }
+
+/// Точку только что поставили на линию: она и выбрана, и Delete убирает её, а не всю фигуру.
+#[test]
+fn a_point_just_placed_is_the_one_delete_takes() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let drawn = |window: &Window| shape(window, clip).shape().unwrap().path().unwrap();
+    double_click(&mut window, places[1].lerp(places[2], 0.5));
+    let placed = drawn(&window);
+    assert_eq!(placed.points().len(), 4);
+    let last = window.app().state.last_choice();
+    assert_eq!(last, LastChoice::Knot { clip, index: 2 });
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(Some(drawn(&window)), placed.without_point(2));
+}

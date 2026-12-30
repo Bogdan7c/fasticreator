@@ -7,6 +7,7 @@ use super::{EditorApp, window_controller::ShownVersion};
 use crate::{
     model::{
         ids::EffectId,
+        mask::Contour,
         project::{Clip, Place},
         shape::PenPath,
     },
@@ -31,6 +32,8 @@ enum Nameless {
     Keys(Box<Clip>),
     /// Путь, точка которого выбрана, каким его видно на кадре. У ключей формы он бывает разным, и число точек тоже.
     Knot(PenPath),
+    /// Контур маски, точка которого выбрана.
+    MaskPoint(Contour),
     /// Правка, которая легла на место предложенной. `None` — ещё ни одна.
     Offer(Option<EffectId>),
 }
@@ -88,6 +91,10 @@ impl EditorApp {
             LastChoice::Knot { clip, .. } => {
                 self.seen_path(document.clip(clip)?).map(Nameless::Knot)
             }
+            LastChoice::MaskPoint { mask, .. } => {
+                let contour = self.seen_contour(self.edited_clip()?, mask);
+                contour.map(Nameless::MaskPoint)
+            }
             LastChoice::Effect {
                 clip,
                 effect: effect @ ChosenEffect::Offered,
@@ -128,6 +135,12 @@ impl EditorApp {
             }
             (Nameless::Knot(was), Some(Nameless::Knot(now))) => {
                 let LastChoice::Knot { index, .. } = last else {
+                    return false;
+                };
+                now.keeps_point(was, index)
+            }
+            (Nameless::MaskPoint(was), Some(Nameless::MaskPoint(now))) => {
+                let LastChoice::MaskPoint { index, .. } = last else {
                     return false;
                 };
                 now.keeps_point(was, index)

@@ -489,3 +489,15 @@ fn the_setting_chooses_how_new_points_are_passed() {
     let parameter = KeyframeParameter::Position;
     assert!(clip_of(&window, clip).keyframe_track(parameter).is_some());
 }
+
+/// Точка, которую поставили двойным щелчком по линии, выбрана: Delete убирает её, а не клип.
+#[test]
+fn delete_takes_the_point_just_placed_on_the_line() {
+    let (mut window, clip) = travelled();
+    let before = places(&window, clip);
+    let at = on_line(&window, clip, 1.2);
+    double_click(&mut window, at);
+    assert_eq!(places(&window, clip).len(), 4);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(places(&window, clip), before);
+}

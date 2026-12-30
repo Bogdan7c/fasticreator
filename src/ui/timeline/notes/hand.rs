@@ -245,8 +245,8 @@ fn draw(
     if empty.clicked()
         && let Some(at) = empty.interact_pointer_pos()
     {
-        // Первый щелчок мимо выбранных нот только снимает выбор: иначе он оставлял бы лишнюю.
-        if desk.selected().is_empty() {
+        // Первый щелчок мимо выбранных нот только снимает выбор: иначе он оставлял бы лишнюю. А за поставленной ставят следующую.
+        if desk.places_by_click() {
             actions.extend(note_at(at).map(|(_, note)| command(score.edit(add(note)))));
         }
         desk.clear_selection();

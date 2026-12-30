@@ -28,7 +28,7 @@ use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::key_desk::KeyframeSelection;
-use crate::state::last_choice::LastChoice;
+use crate::state::last_choice::{LastChoice, Placed};
 use crate::state::motion_sound::MotionSound;
 use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
@@ -168,6 +168,8 @@ pub struct UiState {
     pub(super) last_choice: LastChoice,
     /// Который это выбор по счёту.
     pub(super) choice_turn: u64,
+    /// Что щелчок ставит в этом кадре.
+    pub(super) placed: Option<Placed>,
     /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
     pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -258,6 +260,7 @@ impl UiState {
             last_choice,
             // Счёт идёт дальше: номер выбора не повторяется.
             choice_turn: _,
+            placed,
             pointing,
             // Полки человека и его настройки: проекту они не принадлежат.
             title_styles: _,
@@ -322,6 +325,7 @@ impl UiState {
         *voice = None;
         *added_effect = None;
         *last_choice = LastChoice::Nothing;
+        *placed = None;
         *pointing = Default::default();
     }
 

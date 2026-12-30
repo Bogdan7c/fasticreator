@@ -454,3 +454,42 @@ fn hovering_a_blend_mode_shows_it_without_touching_the_document() {
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(blend(&mut window), BlendMode::Normal);
 }
+
+/// Точка контура, которую поставили или взяли, и есть выбранное: Delete убирает её, а не всю маску. Без трёх точек контура нет.
+#[test]
+fn delete_takes_the_contour_point_and_not_the_mask() {
+    let (mut window, clip) = opened();
+    add(&mut window, "Contour");
+    let center = middle(&window);
+    let places =
+        [(-80.0, -60.0), (80.0, -60.0), (90.0, 50.0)].map(|(x, y)| center + Vec2::new(x, y));
+    for place in places {
+        click(&mut window, place);
+    }
+    click(&mut window, places[0]);
+    let drawn = |window: &Window| masks(window, clip)[0].contour().clone();
+    let before = drawn(&window);
+    let side = places[0].lerp(places[1], 0.5);
+    click(&mut window, side);
+    assert_eq!(drawn(&window).points().len(), 4);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), before);
+    // Дальше не о маске: её точку убрали, а другой не выбирали.
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), before);
+
+    click(&mut window, side);
+    click(&mut window, places[2]);
+    window.press(Modifiers::NONE, Key::Delete);
+    let left = drawn(&window);
+    assert_eq!(left.points().len(), 3);
+    assert!(
+        !left.points().contains(&before.points()[2]),
+        "убрана другая"
+    );
+    click(&mut window, places[0]);
+    window.app().state.last_notice = None;
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), left);
+    assert!(window.app().state.last_notice.is_some(), "промолчали");
+}

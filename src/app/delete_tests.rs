@@ -17,7 +17,7 @@ use crate::{
         effects::BuiltInEffect,
         ids::{ClipId, NoteId},
         keyframe::{KeyframeParameter, StyleParameter},
-        mask::{MaskOwner, MaskTemplate, MaskVector},
+        mask::{Contour, ContourPoint, MaskOwner, MaskTemplate, MaskVector},
         media::{MediaSourceSpec, MediaStreams},
         pattern::Note,
         project::{Clip, LinkPolicy, MaskEdit, NoteEdit, PatternEdit, TrackingEdit},
@@ -31,7 +31,10 @@ use crate::{
     },
     spoken::WordKey,
     state::{
-        UiState, effect_choice::ChosenEffect, key_desk::KeyframeSelection, last_choice::LastChoice,
+        UiState,
+        effect_choice::ChosenEffect,
+        key_desk::KeyframeSelection,
+        last_choice::{LastChoice, Placed},
         speech_selection::WordSpan,
     },
 };
@@ -41,6 +44,7 @@ use model_store::Presence;
 use sound::{Anchor, Beat};
 
 mod elsewhere;
+mod placed;
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 
@@ -123,6 +127,16 @@ table! {
             bench.app().state.edit_mask(mask);
         },
         |app, hosts| on(app, hosts.path, |clip| clip.masks().masks().len());
+    MaskPoint: LastChoice::MaskPoint { .. } => Removed,
+        |bench| {
+            let clip = bench.on_path();
+            let mask = bench.app().document().clip(clip).unwrap().masks().masks()[1].id();
+            bench.app().state.edit_mask(mask);
+            bench.app().state.choose_placed(Placed::MaskPoint { mask, index: 1 });
+        },
+        |app, hosts| on(app, hosts.path, |clip| {
+            clip.masks().masks().get(1).map_or(0, |mask| mask.contour().points().len())
+        });
     Contour: LastChoice::Contour => Removed,
         |bench| {
             let clip = bench.on_path();
@@ -397,11 +411,18 @@ impl Bench {
         let at = seconds(0.0);
         let edit = PinEdit::Add { place, at };
         self.run(EditorCommand::EditPins { clip, edit });
-        let edit = MaskEdit::Add {
-            owner: MaskOwner::Clip,
-            template: MaskTemplate::whole_picture(0.5),
-        };
-        self.run(EditorCommand::EditClipMask { clip, edit });
+        // У второй маски контур из четырёх точек: их выбирают по одной.
+        let corners = [(-60.0, -60.0), (60.0, -60.0), (60.0, 60.0), (-60.0, 60.0)];
+        let corners = corners.map(|(x, y)| ContourPoint::corner(MaskVector::new(x, y)));
+        let contour = Contour::new(corners.to_vec()).unwrap();
+        for template in [
+            MaskTemplate::whole_picture(0.5),
+            MaskTemplate::drawn(&contour),
+        ] {
+            let owner = MaskOwner::Clip;
+            let edit = MaskEdit::Add { owner, template };
+            self.run(EditorCommand::EditClipMask { clip, edit });
+        }
         for (at, value) in [(1.0, 40.0), (2.0, 80.0)] {
             self.run(EditorCommand::SetClipKeyframe {
                 clip,
@@ -522,6 +543,7 @@ const fn parts_of(chosen: Kind) -> &'static [Kind] {
         Kind::Clips => &[
             Kind::Keys,
             Kind::Mask,
+            Kind::MaskPoint,
             Kind::Contour,
             Kind::Pin,
             Kind::Effect,

@@ -1,5 +1,8 @@
 //! График анимации в живом окне: ключи и усы под мышью доходят до документа.
-use super::editing_tests::{Window, seconds};
+use super::{
+    compound_tests::double_click,
+    editing_tests::{Window, seconds},
+};
 use crate::test_support::DirectEdits;
 use crate::{
     editor::{DocumentOrigin, EditorAction, EditorCommand},
@@ -439,4 +442,16 @@ fn keys_repeat_to_the_end_and_survive_a_split() {
         let after = shown(&mut window, at);
         assert!((after - before).abs() < 0.1, "{at}: {before} {after}");
     }
+}
+
+/// Ключ, который поставили двойным щелчком по кривой, выбран: Delete убирает его, а не клип.
+#[test]
+fn delete_takes_the_key_just_placed_on_the_curve() {
+    let (mut window, clip) = window();
+    let before = keys(&mut window, clip, SCALE);
+    let ends = [2.0, 6.0].map(|at| key_at(&window, "Scale", at));
+    double_click(&mut window, ends[0].lerp(ends[1], 0.5));
+    assert_eq!(keys(&mut window, clip, SCALE).len(), before.len() + 1);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(keys(&mut window, clip, SCALE), before);
 }

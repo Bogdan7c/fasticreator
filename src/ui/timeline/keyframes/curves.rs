@@ -18,6 +18,7 @@ use crate::{
     state::{
         UiState,
         key_desk::{CurveKind, KeyframeSelection},
+        last_choice::Placed,
     },
     theme::shape::SMALL_RADIUS,
     ui::{
@@ -211,7 +212,7 @@ fn ground(
     let is_on_line = pointer.is_some_and(|pointer| nearest(plot, graph, pointer));
     if response.double_clicked() && !context.locked && is_on_line {
         if let Some(pointer) = pointer {
-            add_key(plot, active, pointer, actions);
+            add_key(plot, active, pointer, state, actions);
         }
     } else if response.clicked()
         && let Some(pointer) = pointer
@@ -268,6 +269,7 @@ fn add_key(
     plot: &Plot<'_>,
     parameter: KeyframeParameter,
     pointer: Pos2,
+    state: &mut UiState,
     actions: &mut Vec<TimelineAction>,
 ) {
     let context = plot.context;
@@ -283,6 +285,11 @@ fn add_key(
             value,
         };
         actions.push(EditorAction::Command(command).into());
+        state.place(Placed::Key(KeyframeSelection {
+            clip: clip.id(),
+            parameter,
+            at: local,
+        }));
     }
 }
 

@@ -11,7 +11,8 @@ use crate::{
     },
     library::CardKey,
     model::{
-        ids::{ClipId, EffectId},
+        ids::{ClipId, EffectId, MaskId},
+        mask::{Contour, ContourEdit},
         project::{Clip, GapPolicy, MaskEdit, TrackingEdit},
         shape::{PenPath, ShapeKnob},
         time::Time,
@@ -29,6 +30,8 @@ const TABLE_ROWS: &str = "Delete a row or a column from the menu on its number o
 const STILL_IMPORTING: &str = "This file is not in the project yet: there is nothing to delete.";
 const NOT_ON_THE_CLIP: &str = "This correction is not on the clip yet: there is nothing to delete.";
 const LAST_KNOTS: &str = "A path needs at least two points.";
+const LAST_MASK_POINTS: &str =
+    "A mask needs at least three points. Right click it to delete the mask.";
 const ONLY_CLIPS_ARE_COPIED: &str = "Only clips can be copied. Click a clip first.";
 const ONLY_CLIPS_ARE_CUT: &str = "Only whole clips can be cut. Click the clip first.";
 
@@ -39,6 +42,7 @@ type Refused = &'static str;
 const fn is_on_picture(last: LastChoice) -> bool {
     match last {
         LastChoice::Mask(_)
+        | LastChoice::MaskPoint { .. }
         | LastChoice::Contour
         | LastChoice::PenPath
         | LastChoice::Pin { .. }
@@ -73,6 +77,7 @@ const fn is_on_tracks(last: LastChoice) -> bool {
             false
         }
         LastChoice::Mask(_)
+        | LastChoice::MaskPoint { .. }
         | LastChoice::Contour
         | LastChoice::PenPath
         | LastChoice::Pin { .. }
@@ -134,6 +139,16 @@ impl EditorApp {
                 let clip = self.edited_clip().ok_or(NOTHING_CHOSEN)?.id();
                 let edit = MaskEdit::Remove { mask };
                 EditorCommand::EditClipMask { clip, edit }
+            }
+            LastChoice::MaskPoint { mask, index } => {
+                let clip = self.edited_clip().ok_or(NOTHING_CHOSEN)?;
+                let contour = self.seen_contour(clip, mask).ok_or(NOTHING_CHOSEN)?;
+                contour.without_point(index).ok_or(LAST_MASK_POINTS)?;
+                let edit = ContourEdit::Remove { index };
+                EditorCommand::EditClipMask {
+                    clip: clip.id(),
+                    edit: MaskEdit::Points { mask, edit },
+                }
             }
             LastChoice::Contour => {
                 self.undo_draft_point();
@@ -208,6 +223,11 @@ impl EditorApp {
             LastChoice::Mask(mask) => self
                 .edited_clip()
                 .is_some_and(|clip| clip.mask(mask).is_some()),
+            LastChoice::MaskPoint { mask, index } => {
+                let contour = self.edited_clip();
+                let contour = contour.and_then(|clip| self.seen_contour(clip, mask));
+                contour.is_some_and(|contour| index < contour.points().len())
+            }
             // Контур и путь пера ещё не в проекте: они есть, пока их рисуют.
             LastChoice::Contour | LastChoice::PenPath => true,
             LastChoice::Pin { clip: owner, pin } => {
@@ -280,7 +300,7 @@ impl EditorApp {
     }
 
     /// Клип, которому принадлежат открытые инструменты.
-    fn edited_clip(&self) -> Option<&Clip> {
+    pub(super) fn edited_clip(&self) -> Option<&Clip> {
         let selected = self.state.selection().clips();
         self.controller.document().sole_subject(selected)
     }
@@ -321,6 +341,12 @@ impl EditorApp {
     /// Путь, нарисованный пером, каким он виден сейчас. `None` — это не путь.
     pub(super) fn seen_path(&self, clip: &Clip) -> Option<PenPath> {
         clip.shape()?.path_at(clip.local_time(self.seen_moment()))
+    }
+
+    /// Контур маски, каким он виден сейчас. `None` — такой маски у клипа нет.
+    pub(super) fn seen_contour(&self, clip: &Clip, mask: MaskId) -> Option<Contour> {
+        let at = clip.local_time(self.seen_moment());
+        Some(clip.mask(mask)?.contour_at(at))
     }
 
     /// Правка, которая убирает точку пути. `None` — без неё пути не останется.
