@@ -226,7 +226,7 @@ fn ground(
         });
         match other {
             Some((parameter, _)) => state.timeline.keys.active = Some(*parameter),
-            None => state.timeline.keys.clear_selection(),
+            None => state.leave_keys(),
         }
     }
     let origin = ui.input(|input| input.pointer.press_origin());

@@ -202,7 +202,6 @@ fn take_note(
         };
         if menu_row(menu, label, config).clicked() {
             actions.push(command(score.edit(removing(state))));
-            state.timeline.notes.clear_selection();
         }
     });
 }
@@ -241,22 +240,21 @@ fn draw(
             note,
         }])
     };
-    let desk = &mut state.timeline.notes;
     if empty.clicked()
         && let Some(at) = empty.interact_pointer_pos()
     {
         // Первый щелчок мимо выбранных нот только снимает выбор: иначе он оставлял бы лишнюю. А за поставленной ставят следующую.
-        if desk.places_by_click() {
+        if state.timeline.notes.places_by_click() {
             actions.extend(note_at(at).map(|(_, note)| command(score.edit(add(note)))));
         }
-        desk.clear_selection();
+        state.leave_notes();
     }
     if empty.drag_started()
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
         && let Some((round, note)) = note_at(pressed)
     {
-        desk.clear_selection();
-        desk.hand = Some(NoteHand::Drawing { note, round });
+        state.leave_notes();
+        state.timeline.notes.hand = Some(NoteHand::Drawing { note, round });
         actions.push(EditorAction::BeginGesture.into());
     }
 }

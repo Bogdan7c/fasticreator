@@ -9,10 +9,12 @@ use super::{
 };
 use crate::{
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
+    library::CardKey,
     model::{
         mask::{ClueSide, MaskOperation, MaskParameter},
         time::TimeRange,
     },
+    state::last_choice::LastChoice,
     test_support::TempDir,
     workspace::CutoutOrder,
 };
@@ -499,4 +501,33 @@ fn the_mask_in_hand_goes_first() {
     window.app().state.edit_mask(mask);
     window.settle();
     assert_eq!(Some(first(&mut window)), hint_of(&known[0]));
+}
+
+/// Щёлкнули по предмету и, пока его разглядывали, выбрали карточку. Предмет вырезан, а Delete по-прежнему о карточке.
+#[test]
+fn an_object_found_late_does_not_take_the_choice_away() {
+    for chooses in [false, true] {
+        let (mut window, clip) = ready();
+        start_picking(&mut window);
+        let at = middle(&window);
+        // Ответа ждут, пока плеер не постоит на кадре.
+        window.harness.event(Event::PointerMoved(at));
+        window.harness.step();
+        press(&mut window, at, true, Modifiers::NONE);
+        press(&mut window, at, false, Modifiers::NONE);
+        assert_eq!(objects(&window, clip), vec![], "ответ пришёл сразу");
+        let source = window.app().document().media_sources()[0].id();
+        let card = CardKey::Source(source);
+        if chooses {
+            window.app().state.choose_card(card);
+        }
+        wait(&mut window);
+        assert_eq!(objects(&window, clip).len(), 1, "предмет не вырезан");
+        let last = window.app().state.last_choice();
+        if chooses {
+            assert_eq!(last, LastChoice::Card(card));
+        } else {
+            assert!(matches!(last, LastChoice::Mask(_)), "{last:?}");
+        }
+    }
 }

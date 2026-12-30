@@ -13,7 +13,7 @@ use crate::{
         time::Time,
         tracking::{Corners, MotionPath, ObjectSpec, SurfaceFit, Trust, WhenHidden},
     },
-    state::{client_view::Seat, track_tool::Search},
+    state::{client_view::Seat, last_choice::ChoiceTurn, track_tool::Search},
     ui::{
         inspector::{LivePreview, TrackRequest},
         notices,
@@ -65,6 +65,8 @@ pub(super) struct NewObject {
     pub(super) completes: Option<DocumentRevision>,
     /// Что делать привязанному, пока предмета не видно.
     pub(super) when_hidden: WhenHidden,
+    /// На каком ходу выбора обвели.
+    pub(super) asked: ChoiceTurn,
 }
 
 impl Job {
@@ -373,6 +375,7 @@ impl EditorApp {
             surface: None,
             completes: None,
             when_hidden: WhenHidden::default(),
+            asked: self.turn_of_request(),
         };
         self.tracking.start(order, Purpose::New(object));
     }
@@ -459,10 +462,10 @@ impl EditorApp {
             when_hidden: job.when_hidden,
         };
         let command = EditorCommand::EditTracking(edit);
-        match job.completes {
-            Some(since) => self.complete_command(since, seen_from, command),
-            None => self.carry_out_at(seen_from, command),
-        };
+        self.answering(job.asked, |app| match job.completes {
+            Some(since) => app.complete_command(since, seen_from, command),
+            None => app.carry_out_at(seen_from, command),
+        });
         if is_lost {
             self.state.notify(FOLLOWER_LEFT);
         }

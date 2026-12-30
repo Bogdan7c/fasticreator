@@ -719,3 +719,65 @@ fn a_point_just_placed_is_the_one_delete_takes() {
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(Some(drawn(&window)), placed.without_point(2));
 }
+
+/// Поверх кадра открыта справка. Нажатие в ней приходится на точку пути под ней, но достаётся справке: выбран по-прежнему клип.
+#[test]
+fn a_press_in_a_window_above_does_not_choose_the_point_below() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    // Справка стоит посередине окна: одна из точек под ней.
+    let middle = Pos2::new(850.0, 550.0);
+    let first = on_screen(&window, -300.0, -200.0);
+    for place in [first, middle] {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    assert_eq!(window.app().state.last_choice(), LastChoice::Clips);
+    window.app().state.set_shortcuts_open(true);
+    window.settle();
+    let above = window.harness.ctx.layer_id_at(middle).unwrap();
+    assert_ne!(
+        above.order,
+        egui::Order::Background,
+        "справки над точкой нет"
+    );
+    window.click_at(middle, PRIMARY, Modifiers::NONE);
+    assert_eq!(window.app().state.last_choice(), LastChoice::Clips);
+    window.app().state.set_shortcuts_open(false);
+    window.settle();
+    window.click_at(middle, PRIMARY, Modifiers::NONE);
+    let last = window.app().state.last_choice();
+    assert_eq!(last, LastChoice::Knot { clip, index: 1 }, "без справки");
+}
+
+/// Усов у угловой точки нет, но выбранную всё равно видно: она нарисована не так, как соседние.
+#[test]
+fn a_chosen_corner_is_painted_apart() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    window.click_at(places[1], PRIMARY, Modifiers::NONE);
+    // Рука ушла: под ней точка светилась бы и невыбранной.
+    window
+        .harness
+        .event(Event::PointerMoved(Pos2::new(5.0, 5.0)));
+    window.settle();
+    let inks = |window: &Window, at: Pos2| {
+        let shapes = window.harness.output().shapes.iter();
+        let inks = shapes.filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Circle(circle) if circle.center.distance(at) < 1.0 => Some(circle.fill),
+            _ => None,
+        });
+        inks.collect::<Vec<_>>()
+    };
+    let [first, chosen, last] = places.map(|at| inks(&window, at));
+    assert_eq!(first, last);
+    assert_eq!(first.len(), chosen.len());
+    assert_ne!(first, chosen, "выбранную не отличить");
+}

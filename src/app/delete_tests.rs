@@ -44,6 +44,7 @@ use model_store::Presence;
 use sound::{Anchor, Beat};
 
 mod elsewhere;
+mod let_go;
 mod placed;
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
@@ -135,7 +136,8 @@ table! {
             bench.app().state.choose_placed(Placed::MaskPoint { mask, index: 1 });
         },
         |app, hosts| on(app, hosts.path, |clip| {
-            clip.masks().masks().get(1).map_or(0, |mask| mask.contour().points().len())
+            let masks = clip.masks().masks().iter();
+            masks.map(|mask| mask.contour().points().len()).sum()
         });
     Contour: LastChoice::Contour => Removed,
         |bench| {

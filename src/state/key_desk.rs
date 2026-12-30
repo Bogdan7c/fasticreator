@@ -124,7 +124,7 @@ impl KeyDesk {
         }
     }
 
-    pub fn clear_selection(&mut self) {
+    pub(super) fn clear_selection(&mut self) {
         self.selected.clear();
     }
 

@@ -32,7 +32,6 @@ const NOT_ON_THE_CLIP: &str = "This correction is not on the clip yet: there is 
 const LAST_KNOTS: &str = "A path needs at least two points.";
 const LAST_MASK_POINTS: &str =
     "A mask needs at least three points. Right click it to delete the mask.";
-const ONLY_CLIPS_ARE_COPIED: &str = "Only clips can be copied. Click a clip first.";
 const ONLY_CLIPS_ARE_CUT: &str = "Only whole clips can be cut. Click the clip first.";
 
 /// Почему выбранное не убрали.
@@ -205,9 +204,12 @@ impl EditorApp {
         let clip = |clip: ClipId| document.clip(clip);
         match last {
             LastChoice::Nothing => false,
+            // Один обход монтажа: выделяют и тысячи клипов.
             LastChoice::Clips => {
-                let mut selected = self.state.selection().clips().iter();
-                selected.all(|own| clip(*own).is_some())
+                let selection = self.state.selection();
+                let every = document.tracks().iter().flat_map(|track| track.clips());
+                let alive = every.filter(|clip| selection.contains(clip.id())).count();
+                alive == selection.clips().len()
             }
             LastChoice::Transition(transition) => {
                 let mut alive = document.transitions().iter();
@@ -286,15 +288,8 @@ impl EditorApp {
         }
     }
 
-    /// Почему копию клипов сейчас не взять. Выбранная часть клипа копированию не мешает: вместе с ней выделен и сам клип.
-    pub(super) fn why_not_copied(&self) -> Option<Refused> {
-        let last = self.state.last_choice();
-        let is_about_clips =
-            matches!(last, LastChoice::Nothing | LastChoice::Clips) || last.is_inside_clip();
-        (!is_about_clips).then_some(ONLY_CLIPS_ARE_COPIED)
-    }
-
-    /// Почему выбранное не вырезать. Вырезанное должно возвращаться вставкой, а вставить умеют только клипы.
+    /// Почему выбранное не вырезать. Вырезать — это и стереть, поэтому речь о выбранном последним. Вырезанное должно возвращаться вставкой,
+    /// а вставить умеют только клипы. «Копировать» и «Повторить» ничего не стирают и берут клипы, которые подсвечены.
     pub(super) fn why_not_cut(&self) -> Option<Refused> {
         (self.state.last_choice() != LastChoice::Clips).then_some(ONLY_CLIPS_ARE_CUT)
     }

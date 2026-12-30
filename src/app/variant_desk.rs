@@ -369,8 +369,7 @@ impl EditorApp {
         self.state.track_tool.close();
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
-        self.state.timeline.keys.clear_selection();
-        self.state.timeline.notes.clear_selection();
+        self.state.forget_keys_and_notes();
         self.state.marker.cancel_interaction();
         // Номера вещей в ветках общие, а сами вещи разные: выбранное там здесь может оказаться другим.
         self.state.forget_choice();

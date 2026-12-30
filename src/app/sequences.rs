@@ -218,7 +218,7 @@ impl EditorApp {
         self.state.track_tool.close();
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
-        self.state.timeline.keys.clear_selection();
+        self.state.forget_keys_and_notes();
         self.state.timeline.notes.close();
         self.state.timeline.clear_snap_guide();
         self.state.marker.cancel_interaction();

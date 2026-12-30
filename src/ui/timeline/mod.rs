@@ -250,8 +250,8 @@ pub fn show(
     );
     // Щелчок по дорожкам или линейке снимает выбор ключей и нот.
     if ui.rect_contains_pointer(sections.body) && ui.input(|input| input.pointer.any_pressed()) {
-        state.timeline.keys.clear_selection();
-        state.timeline.notes.clear_selection();
+        state.leave_keys();
+        state.leave_notes();
     }
     // Рабочий диапазон проекта нужен линейке, прокрутке, вписыванию и плейхеду.
     // Перетаскивание укорачивает проект, и вид, прижатый к его концу, уезжал бы под рукой.

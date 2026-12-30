@@ -300,11 +300,6 @@ impl EditorApp {
             {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
-            EditorActionRequest::CopySelection | EditorActionRequest::DuplicateSelection
-                if let Some(reason) = self.why_not_copied() =>
-            {
-                Availability::disabled(reason)
-            }
             EditorActionRequest::CutSelection if let Some(reason) = self.why_not_cut() => {
                 Availability::disabled(reason)
             }

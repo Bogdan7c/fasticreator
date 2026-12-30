@@ -402,7 +402,7 @@ fn handle_markers(
                 state.select_marker(marker.id());
             }
             // Клик по пустому месту линейки снимает выбор маркера.
-            None => state.marker.clear(),
+            None => state.leave_marker(),
         }
         // Клик заканчивает правку имени: поле имени живёт до следующего действия.
         state.marker.close_editor();

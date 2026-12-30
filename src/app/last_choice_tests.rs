@@ -3,18 +3,18 @@ use super::{
     EditorApp,
     editing_tests::{PRIMARY, Window, seconds},
     pin_tests::{places, with_a_chosen_pin},
+    tests::ruler_band,
 };
 use crate::{
     editor::{CompoundEdit, EditorAction, EditorCommand},
     library::{CardKey, LibraryTab},
     media::{
-        MediaPath, MediaService, MockMediaProvider, MockScenario, capability::MediaFeature,
-        mock::MockOutcome,
+        MediaService, MockMediaProvider, MockScenario, capability::MediaFeature, mock::MockOutcome,
     },
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
-        ids::ClipId,
+        ids::{ClipId, MediaId},
         keyframe::{KeyframeParameter, StyleParameter},
         media::{MediaSourceSpec, MediaStreams},
         project::{LinkPolicy, TrackKind, TrackState},
@@ -25,6 +25,7 @@ use crate::{
 };
 use egui::{Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
+use std::path::Path;
 
 const NONE: Modifiers = Modifiers::NONE;
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
@@ -200,8 +201,7 @@ fn an_unfinished_import_is_not_replaced_by_the_clip() {
     let mut window = Window::new();
     hold_the_analysis(&mut window);
     window.app().state.library.select_tab(LibraryTab::Media);
-    let path = MediaPath::new("/tmp/slow.mp4").unwrap();
-    window.app().enqueue_imports(&[path]);
+    window.app().import_files(&["/tmp/slow.mp4".into()]);
     let clip = window.video(0);
     window.app().state.select_clip(clip);
     window.settle();
@@ -238,8 +238,7 @@ fn a_finished_import_takes_delete_only_if_nothing_was_chosen_since() {
         };
         let spec = MediaSourceSpec::new("spare.mp4", streams, seconds(3.0));
         run(&mut window, EditorCommand::AddMediaSource { spec });
-        let path = MediaPath::new("/tmp/quick.mp4").unwrap();
-        window.app().enqueue_imports(&[path]);
+        window.app().import_files(&["/tmp/quick.mp4".into()]);
         match meanwhile {
             Meanwhile::Nothing => {}
             Meanwhile::Clip => window.app().state.select_clip(clip),
@@ -270,6 +269,47 @@ fn a_finished_import_takes_delete_only_if_nothing_was_chosen_since() {
         };
         assert_eq!(left, expected, "{meanwhile:?}");
     }
+}
+
+/// Файл уже в проекте, или он нужен не библиотеке, а частицам. Выбранное остаётся выбранным.
+#[test]
+fn an_import_of_nothing_new_takes_nothing_away() {
+    let roads: [fn(&mut EditorApp, ClipId); 3] = [
+        |app, _| app.import_files(&["/tmp/talk.mp4".into()]),
+        |app, _| app.import_files(&[]),
+        |app, clip| app.import_particle_picture(clip, Path::new("/tmp/spark.png")),
+    ];
+    for (road, import) in roads.into_iter().enumerate() {
+        let mut window = Window::new();
+        let clip = window.video(0);
+        window.app().state.select_clip(clip);
+        window.settle();
+        import(window.app(), clip);
+        for _ in 0..20 {
+            window.settle();
+        }
+        let last = window.app().state.last_choice();
+        assert_eq!(last, LastChoice::Clips, "дорога {road}");
+        window.press(NONE, Key::Delete);
+        assert!(!is_there(&mut window, clip), "дорога {road}");
+    }
+}
+
+/// Ключ выбран, а потом щёлкнули по линейке. Подсвечен остался только клип, и Delete о нём.
+#[test]
+fn a_click_on_the_ruler_returns_delete_to_the_clip() {
+    let (mut window, clip) = with_a_pin_and_a_key();
+    let key = lowest(&window, KEY);
+    window.click_at(key, PRIMARY, NONE);
+    assert_eq!(window.app().state.last_choice(), LastChoice::Keys);
+    let shapes = window.harness.output().shapes.clone();
+    let config = window.app().config.clone();
+    let (left, right, middle) = ruler_band(&shapes, &config).expect("линейки нет");
+    let quiet = Pos2::new(left.midpoint(right), middle);
+    window.click_at(quiet, PRIMARY, NONE);
+    assert_eq!(window.app().state.last_choice(), LastChoice::Clips);
+    window.press(NONE, Key::Delete);
+    assert!(!is_there(&mut window, clip), "ключ погас, а клип не цель");
 }
 
 /// Таблица открыта, а на кадре снова выбрали булавку: Delete о ней. Щёлкнули по таблице мимо ячеек — уже не о ней.
@@ -529,7 +569,7 @@ fn a_refused_cut_keeps_what_was_copied() {
 
 /// Вырезают только клипы. Выбран ключ — раньше в буфер уходил клип, а стирался ключ.
 #[test]
-fn cutting_and_copying_are_about_the_last_choice_too() {
+fn cut_is_about_the_last_choice_and_copy_about_what_is_lit() {
     let (mut window, clip) = with_a_pin_and_a_key();
     let key = lowest(&window, KEY);
     window.click_at(key, PRIMARY, NONE);
@@ -544,16 +584,30 @@ fn cutting_and_copying_are_about_the_last_choice_too() {
     window.press(Modifiers::CTRL, Key::C);
     assert!(window.app().clipboard.is_some());
 
+    // Копия и повтор ничего не стирают: они о клипе, который подсвечен, даже если последними были карточка или маркер.
+    let clip = window.app().state.selection().clips()[0];
     let source = window.app().document().media_sources()[0].id();
-    window.app().state.choose_card(CardKey::Source(source));
-    window.app().clipboard = None;
-    let clips = window.app().document().clip_count();
-    for key in [Key::C, Key::X, Key::D] {
+    let elsewhere: [fn(&mut Window, MediaId); 2] = [
+        |window, source| window.app().state.choose_card(CardKey::Source(source)),
+        |window, _| window.press(NONE, Key::M),
+    ];
+    for (road, choose) in elsewhere.into_iter().enumerate() {
+        window.app().state.select_clip(clip);
+        window.app().clipboard = None;
+        choose(&mut window, source);
+        let last = window.app().state.last_choice();
+        assert_ne!(last, LastChoice::Clips, "дорога {road}");
+        let clips = window.app().document().clip_count();
         window.app().state.last_notice = None;
-        window.press(Modifiers::CTRL, key);
-        assert!(window.app().clipboard.is_none(), "{key:?}: взят клип");
-        assert_eq!(window.app().document().clip_count(), clips, "{key:?}");
-        assert!(!notice(&mut window).is_empty(), "{key:?}: промолчали");
+        window.press(Modifiers::CTRL, Key::X);
+        assert!(window.app().clipboard.is_none(), "вырезан клип");
+        assert!(notice(&mut window).contains("whole clips"));
+        window.press(Modifiers::CTRL, Key::C);
+        assert!(window.app().clipboard.is_some(), "дорога {road}");
+        assert_eq!(window.app().document().clip_count(), clips);
+        choose(&mut window, source);
+        window.press(Modifiers::CTRL, Key::D);
+        assert!(window.app().document().clip_count() > clips, "{road}");
     }
 }
 

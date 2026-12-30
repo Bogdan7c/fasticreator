@@ -116,7 +116,7 @@ impl NoteDesk {
         self.selected.retain(|note| is_known(*note));
     }
 
-    pub fn clear_selection(&mut self) {
+    pub(super) fn clear_selection(&mut self) {
         self.selected.clear();
     }
 }

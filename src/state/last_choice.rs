@@ -2,11 +2,17 @@
 //!
 //! Выбранного на экране бывает сразу много: клип на дорожке, ключ под ним, булавка на кадре, карточка в библиотеке. Каждый стол
 //! подсвечивает своё, и друг другу они не мешают, а цель у Delete одна. Поэтому методы выбора у столов видны только внутри
-//! `state`: окно зовёт методы [`UiState`], и каждый записывает, что выбрали. Нажатие, которое ничего не выбирает (линейка, пустое
-//! место панели, кнопки плеера), цели не меняет.
+//! `state`: окно зовёт методы [`UiState`], и каждый записывает, что выбрали. Нажатие, которое ничего не выбирает и не снимает (пустое
+//! место панели, кнопки плеера, линейка, когда на дорожках выбран только клип), цели не меняет.
 //!
 //! Правило держится на том, что видно: Delete о том, что подсвечено последним. Поэтому клипы, которые вернула отмена, — тоже выбор: окно их
 //! выделяет, а прежнее гасит. Поставленное щелчком внутри клипа — тоже ([`Placed`]): следующий Delete убирает точку, а не всю фигуру.
+//!
+//! Человек сам снял выбор части — Escape, Done, щелчок по линейке или по пустому месту, — а клип остался подсвечен: на экране выбран
+//! только он, и Delete снова о нём ([`UiState::let_go`]). Часть стёрли или она исчезла — цели нет: второй Delete подряд клипа не трогает.
+//!
+//! Ответа службы человек мог и не дождаться. Просьба помнит [`ChoiceTurn`] той минуты: выбрали с тех пор другое — готовое ложится в проект
+//! молча, не выбирали ничего — оно и выбрано.
 //!
 //! Новый вид выбора начинается с имени в [`LastChoice`]: без него не соберутся ни удаление, ни копирование, ни таблица тестов.
 use super::{
@@ -114,6 +120,10 @@ impl LastChoice {
     }
 }
 
+/// Который это выбор по счёту.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChoiceTurn(u64);
+
 /// То, что человек ставит щелчком прямо сейчас. Просьба поставить уже ушла, а самой вещи ещё нет: выбрана она станет, когда ляжет правка.
 /// Отказали — не выбрано ничего нового.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,6 +137,10 @@ impl UiState {
     /// Щёлкнули, чтобы поставить `placed`. Зовут вместе с правкой, которая это сделает.
     pub fn place(&mut self, placed: Placed) {
         self.placed = Some(placed);
+    }
+
+    pub fn forget_placed(&mut self) {
+        self.placed = None;
     }
 
     pub fn take_placed(&mut self) -> Option<Placed> {
@@ -184,11 +198,11 @@ impl UiState {
 
     pub(super) fn record(&mut self, choice: LastChoice) {
         self.last_choice = choice;
-        self.choice_turn += 1;
+        self.choice_turn.0 += 1;
     }
 
-    /// Который это выбор по счёту: тот же ключ, выбранный ещё раз, — уже другой выбор.
-    pub const fn choice_turn(&self) -> u64 {
+    /// Тот же ключ, выбранный ещё раз, — уже другой выбор.
+    pub const fn choice_turn(&self) -> ChoiceTurn {
         self.choice_turn
     }
 
@@ -239,8 +253,60 @@ impl UiState {
     fn step_out(&mut self, is_here: impl Fn(LastChoice) -> bool) {
         let last = self.last_choice();
         if last == LastChoice::Nothing || is_here(last) {
-            self.record(LastChoice::Clips);
+            self.return_to_lit();
         }
+    }
+
+    /// На дорожках осталось подсвеченным одно: клипы или переход.
+    fn return_to_lit(&mut self) {
+        let transition = self.selection.transition();
+        self.record(transition.map_or(LastChoice::Clips, LastChoice::Transition));
+    }
+
+    /// Человек сам снял выбор: `unlight` гасит его. Целью был он — цель теперь то, что осталось подсвеченным. Снимать было нечего или
+    /// последним выбрали другое — цель прежняя.
+    fn let_go(&mut self, is_it: impl Fn(LastChoice) -> bool, unlight: impl FnOnce(&mut Self)) {
+        let was_last = is_it(self.last_choice());
+        unlight(self);
+        if was_last {
+            self.return_to_lit();
+        }
+    }
+
+    pub fn leave_keys(&mut self) {
+        self.let_go(
+            |last| last == LastChoice::Keys,
+            |own| own.timeline.keys.clear_selection(),
+        );
+    }
+
+    pub fn leave_notes(&mut self) {
+        self.let_go(
+            |last| last == LastChoice::Notes,
+            |own| own.timeline.notes.clear_selection(),
+        );
+    }
+
+    /// Щёлкнули по пустому месту линейки.
+    pub fn leave_marker(&mut self) {
+        self.let_go(
+            |last| matches!(last, LastChoice::Marker(_)),
+            |own| own.marker.clear(),
+        );
+    }
+
+    /// Инструмент рисования положили. Недоведённого пути больше нет.
+    pub fn leave_drawing(&mut self) {
+        self.let_go(
+            |last| last == LastChoice::PenPath,
+            |own| own.draw_tool.put_away(),
+        );
+    }
+
+    /// На экране другое место: ключей и нот, выбранных в прежнем, здесь нет.
+    pub fn forget_keys_and_notes(&mut self) {
+        self.timeline.keys.clear_selection();
+        self.timeline.notes.clear_selection();
     }
 
     pub fn choose_keys(&mut self, keys: Vec<KeyframeSelection>) {
@@ -257,6 +323,9 @@ impl UiState {
     pub fn toggle_key(&mut self, key: KeyframeSelection) {
         self.timeline.keys.toggle_selected(key);
         self.record(LastChoice::Keys);
+        if self.timeline.keys.selected().is_empty() {
+            self.return_to_lit();
+        }
     }
 
     /// Берёт ключ в руку. `false` — рука уже занята.
@@ -272,7 +341,7 @@ impl UiState {
     pub fn toggle_key_panel(&mut self) {
         self.timeline.keys.toggle();
         if !self.timeline.keys.is_open() {
-            self.timeline.keys.clear_selection();
+            self.leave_keys();
         }
     }
 
@@ -295,6 +364,9 @@ impl UiState {
     pub fn toggle_note(&mut self, note: NoteId) {
         self.timeline.notes.toggle_selected(note);
         self.record(LastChoice::Notes);
+        if self.timeline.notes.selected().is_empty() {
+            self.return_to_lit();
+        }
     }
 
     /// Только что поставленный маркер. Выделенные клипы остаются: маркер ставят и посреди работы с ними.
@@ -400,9 +472,14 @@ impl UiState {
 
     /// `None` — выбор сняли.
     pub fn choose_pin(&mut self, clip: ClipId, pin: Option<PinNumber>) {
-        self.pin_tool.choose(pin);
         if let Some(pin) = pin {
+            self.pin_tool.choose(Some(pin));
             self.record(LastChoice::Pin { clip, pin });
+        } else {
+            self.let_go(
+                |last| matches!(last, LastChoice::Pin { .. }),
+                |own| own.pin_tool.choose(None),
+            );
         }
     }
 
@@ -517,13 +594,6 @@ impl UiState {
         }
         if is_last {
             self.record(LastChoice::Card(ready));
-        }
-    }
-
-    /// Карточка появилась сама, и строки в библиотеке у неё до этого не было. Выбрана она, только если с тех пор ничего не выбрали.
-    pub fn offer_card(&mut self, key: CardKey) {
-        if self.last_choice() == LastChoice::Nothing {
-            self.choose_card(key);
         }
     }
 

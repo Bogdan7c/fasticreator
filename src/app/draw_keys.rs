@@ -19,7 +19,7 @@ impl EditorApp {
         let is_done = has_points && pressed(Key::Enter);
         if is_done || pressed(Key::Escape) {
             self.finish_pen();
-            self.state.draw_tool.put_away();
+            self.state.leave_drawing();
         }
     }
 

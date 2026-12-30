@@ -56,7 +56,12 @@ use crate::ui::source_color::ColorChoice;
 // Импортируем наборы данных и модель проекта: документ замещается целиком.
 use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::project::{ClipClipboard, Project};
-use crate::state::{UiState, client_view::Seat, variants::Naming};
+use crate::state::{
+    UiState,
+    client_view::Seat,
+    last_choice::{ChoiceTurn, LastChoice},
+    variants::Naming,
+};
 #[cfg(test)]
 use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
@@ -229,7 +234,7 @@ use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
 use media_engine::export::IfTaken;
 use protocol::Refusal;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -390,6 +395,8 @@ pub struct EditorApp {
     clipboard: Option<ClipClipboard>,
     /// По чему видно, что выбрано по-прежнему то же самое.
     choice_trace: Option<choice_trace::ChoiceTrace>,
+    /// Идёт правка-ответ на просьбу этого хода, а человек с тех пор выбрал другое.
+    late_answer_to: Option<ChoiceTurn>,
     /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
     has_foreign_drafts: bool,
     // Настройки и память окна: размеры и видимость панелей, масштаб интерфейса.
@@ -750,6 +757,7 @@ impl EditorApp {
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
             clipboard: None,
             choice_trace: None,
+            late_answer_to: None,
             has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
@@ -1096,7 +1104,7 @@ impl EditorApp {
         // После панелей закрываем жест, который никто не подтвердил: объект мог исчезнуть из кадра.
         self.close_orphan_gesture(ui);
         // Просьба поставить живёт один кадр: чужой правке она не достанется.
-        drop(self.state.take_placed());
+        self.state.forget_placed();
         self.settle_choice();
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
@@ -2129,8 +2137,8 @@ impl EditorApp {
         }
     }
 
-    // Ставим файлы в очередь импорта и сообщаем об этом словами.
-    fn enqueue_imports(&mut self, paths: &[MediaPath]) {
+    // Ставим файлы в очередь импорта и сообщаем об этом словами. Отдаём строку последнего.
+    fn enqueue_imports(&mut self, paths: &[MediaPath]) -> Option<ImportId> {
         // Идентификаторы принятых строк: повторный выбор файла их не создаёт.
         let mut added = Vec::new();
         // Источники документа берутся на чтение: по ним видно, что файл уже ввезён.
@@ -2147,10 +2155,6 @@ impl EditorApp {
         // Очередь принимает файлы: повторный выбор того же файла вторую строку не создаёт.
         self.imports
             .enqueue(paths.iter(), |path| known.contains(path), &mut added);
-        // Ввоз начал человек: дальше Delete — о новом файле, а не о том, что выбрали до него.
-        if let Some(newest) = added.last() {
-            self.state.choose_card(CardKey::Import(*newest));
-        }
         // О принятых файлах сообщаем словами: иначе выбор выглядел бы потерянным.
         if !added.is_empty() {
             // Подпись называет число принятых файлов.
@@ -2164,6 +2168,7 @@ impl EditorApp {
             // Ничего не приняли: объясняем, почему очередь не изменилась.
             self.state.notify(notices::IMPORT_ALREADY_KNOWN);
         }
+        added.last().copied()
     }
 
     // Снимаем выделение библиотеки с карточек, которых больше нет.
@@ -2339,9 +2344,15 @@ impl EditorApp {
         self.resync_object();
         // Читаем документ: он решает, какие идентификаторы ещё существуют.
         let document = self.controller.document();
-        // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав.
-        self.state
-            .retain_selection(|clip_id| document.clip(clip_id).is_some());
+        // Оставляем в выделении только живые клипы: отменённое удаление и разрез меняют состав. Монтаж обходят один раз: выделяют и
+        // тысячи клипов.
+        let selection = self.state.selection();
+        let every = document.tracks().iter().flat_map(|track| track.clips());
+        let alive: HashSet<_> = every
+            .map(|clip| clip.id())
+            .filter(|clip| selection.contains(*clip))
+            .collect();
+        self.state.retain_selection(|clip| alive.contains(&clip));
         self.state.retain_transition(|transition| {
             let mut alive = document.transitions().iter();
             alive.any(|existing| existing.id() == transition)
@@ -2361,17 +2372,47 @@ impl EditorApp {
             .retain(|marker| markers.iter().any(|existing| existing.id() == marker));
     }
 
+    /// Выполняет то, о чём просили на ходу `asked`: служба ответила только сейчас. Человек с тех пор выбрал другое — созданное ложится в
+    /// проект, а выбор и открытые инструменты остаются при нём.
+    pub(super) fn answering<Done>(
+        &mut self,
+        asked: ChoiceTurn,
+        make: impl FnOnce(&mut Self) -> Done,
+    ) -> Done {
+        let late = Some(asked).filter(|asked| *asked != self.state.choice_turn());
+        let outer = std::mem::replace(&mut self.late_answer_to, late);
+        let done = make(self);
+        self.late_answer_to = outer;
+        done
+    }
+
+    pub(super) const fn answers_late(&self) -> bool {
+        self.late_answer_to.is_some()
+    }
+
+    /// Ход выбора, на котором просят сейчас. Просьба, которая выросла из запоздалого ответа, опоздала вместе с ним.
+    pub(super) fn turn_of_request(&self) -> ChoiceTurn {
+        self.late_answer_to
+            .unwrap_or_else(|| self.state.choice_turn())
+    }
+
     // Реагируем на изменение документа: выделение — состояние интерфейса, а не документа.
     fn follow_change(&mut self, change: &DocumentChange) {
+        if let DocumentChange::Group(parts) = change {
+            // Группа применяется целиком: реагируем на каждую часть по порядку, каждая обновляет интерфейс по своим правилам.
+            for part in parts {
+                self.follow_change(part);
+            }
+        } else if !self.answers_late() {
+            self.show_created(change);
+        }
+        self.keep_up_with(change);
+    }
+
+    /// Созданное сразу выбрано или открыто.
+    fn show_created(&mut self, change: &DocumentChange) {
         // Разбираем описание изменения по видам.
         match change {
-            // Группа применяется целиком: реагируем на каждую часть по порядку.
-            DocumentChange::Group(parts) => {
-                for part in parts {
-                    // Каждая часть группы обновляет интерфейс по своим правилам.
-                    self.follow_change(part);
-                }
-            }
             // Разрез выделяет правые части: следующая команда остаётся предсказуемой.
             DocumentChange::ClipsSplit { rights } => self.state.set_selection(rights, false),
             // Новый клип сразу выделяется: он доступен инспектору без лишнего клика.
@@ -2399,24 +2440,33 @@ impl EditorApp {
             DocumentChange::ForceAdded { clip, force } => {
                 self.state.choose_force(*clip, *force);
             }
-            // Найденный предмет сразу виден на кадре вместе с путём.
-            DocumentChange::ObjectTracked { object } => self.state.show_tracked(*object),
             // Удалённый клип не должен остаться в выделении: снимаем его сразу.
             DocumentChange::FormatAdded { format } => self.wear_format(Some(*format)),
             DocumentChange::LookAdded { look } => self.wear_look(Some(*look)),
             DocumentChange::FrameFrozen { clip } => self.state.select_clip(*clip),
             DocumentChange::ClipsGrouped { group } => self.state.select_clip(*group),
-            DocumentChange::ClipsDeleted { clips } => {
-                self.state.retain_selection(|clip| !clips.contains(&clip));
-            }
             // Новый маркер сразу выбирается: кнопки удаления и переименования готовы к работе.
             DocumentChange::MarkerAdded { marker } => self.state.choose_new_marker(*marker),
+            // Новая дорожка и переезд клипа не меняют выделение: клип остаётся тем же.
+            _ => {}
+        }
+    }
+
+    /// Доводит окно до нового документа: исчезнувшее не выбрано, а о заметном сказано.
+    fn keep_up_with(&mut self, change: &DocumentChange) {
+        match change {
+            // Найденный предмет сразу виден на кадре вместе с путём. Другой предмет, который человек выбрал, пока искали этот, остаётся.
+            DocumentChange::ObjectTracked { object } => {
+                let last = self.state.last_choice();
+                if !(self.answers_late() && matches!(last, LastChoice::Tracked(_))) {
+                    self.state.show_tracked(*object);
+                }
+            }
             // Удалённый маркер не должен остаться выбранным: поле имени тоже закрывается.
             DocumentChange::MarkerDeleted { marker } if self.state.marker.is_selected(*marker) => {
                 self.state.marker.retain(|_| false);
                 self.state.marker.close_editor();
             }
-            // Новая дорожка и переезд клипа не меняют выделение: клип остаётся тем же.
             _ => {}
         }
         self.resync_selection();

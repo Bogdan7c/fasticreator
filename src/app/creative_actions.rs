@@ -438,7 +438,9 @@ impl EditorApp {
         let known = self.controller.document().clip(clip)?;
         let mut effects = known.effects().instances().iter().map(EffectInstance::id);
         let added = effects.find(|id| created.contains(&DocumentObject::Effect(*id)))?;
-        self.state.reveal_effect(clip, added);
+        if !self.answers_late() {
+            self.state.reveal_effect(clip, added);
+        }
         Some(added)
     }
 
@@ -461,6 +463,7 @@ impl EditorApp {
         let awaited = Awaited::Table {
             destination,
             dropped,
+            asked: self.turn_of_request(),
         };
         self.ask_shelf(Deed::ReadTable { file }, awaited);
     }

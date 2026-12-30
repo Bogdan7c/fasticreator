@@ -28,7 +28,7 @@ use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
 use crate::state::key_desk::KeyframeSelection;
-use crate::state::last_choice::{LastChoice, Placed};
+use crate::state::last_choice::{ChoiceTurn, LastChoice, Placed};
 use crate::state::motion_sound::MotionSound;
 use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
@@ -167,7 +167,7 @@ pub struct UiState {
     /// Что выбрали последним. Меняют и читают его методы из `last_choice`.
     pub(super) last_choice: LastChoice,
     /// Который это выбор по счёту.
-    pub(super) choice_turn: u64,
+    pub(super) choice_turn: ChoiceTurn,
     /// Что щелчок ставит в этом кадре.
     pub(super) placed: Option<Placed>,
     /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
@@ -431,8 +431,11 @@ impl UiState {
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
         self.leave_parts();
         // Режим добавления приходит от модификатора клавиатуры.
-        self.selection.set_all(clips, additive);
-        self.record(LastChoice::Clips);
+        let is_new = self.selection.set_all(clips, additive);
+        // Рамка ставит набор каждый кадр. Прежний набор — это прежний выбор.
+        if is_new || self.last_choice != LastChoice::Clips {
+            self.record(LastChoice::Clips);
+        }
     }
     // Оставить в выделении только клипы, которые ещё есть в документе.
     pub fn retain_selection(&mut self, keep: impl Fn(ClipId) -> bool) {

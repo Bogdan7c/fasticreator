@@ -2,14 +2,18 @@
 //!
 //! Читает файлы и следит за ними отдельный поток ([`DrawingWatch`]); документ меняется здесь обычными
 //! командами, поэтому и ввоз, и обновление отменяются.
-use super::{EditorApp, file_dialogs::FilePurpose, file_requests::AskedIn};
+use super::{
+    EditorApp,
+    file_dialogs::FilePurpose,
+    file_requests::{AskedIn, UseOf},
+};
 use crate::{
     drawings::{DrawingWatch, ReadDrawing, fonts_with, start_watch},
     editor::{CompoundEdit, DocumentChange, EditorCommand},
     file_watch::{FileNews, FileWatch, Wanted},
     library::{CardKey, DEFAULT_TEXT_DURATION, LibraryTab, ShelvedDrawing},
     model::{ids::CompoundId, project::Project},
-    state::client_view::Seat,
+    state::{client_view::Seat, last_choice::ChoiceTurn},
     ui::notices,
 };
 use anyhow::Context as _;
@@ -50,17 +54,16 @@ impl EditorApp {
     }
 
     /// Просит прочитать рисунки. Каждый станет графикой в библиотеке.
-    pub(super) fn import_drawings(&mut self, files: Vec<PathBuf>) {
-        // Ввоз начал человек, а строки в библиотеке у рисунка не будет, пока его не прочтут: до тех пор не выбрано ничего.
-        self.state.forget_choice();
+    pub(super) fn import_drawings(&mut self, files: Vec<PathBuf>, use_of: UseOf) {
         for file in files {
-            self.read_drawing(file, None);
+            self.read_drawing(file, self.asked_here(None, use_of));
         }
     }
 
     /// Графика `compound` берётся теперь из файла `file`.
     pub(super) fn relink_drawing(&mut self, compound: CompoundId, file: &Path) {
-        self.read_drawing(file.to_owned(), Some(compound));
+        let asked = self.asked_here(Some(compound), UseOf::Library);
+        self.read_drawing(file.to_owned(), asked);
     }
 
     /// Спрашивает, из какого файла теперь брать выделенную графику.
@@ -73,8 +76,7 @@ impl EditorApp {
         }
     }
 
-    fn read_drawing(&mut self, file: PathBuf, compound: Option<CompoundId>) {
-        let asked = self.asked_here(compound);
+    fn read_drawing(&mut self, file: PathBuf, asked: AskedIn<CompoundId>) {
         let watch = self.drawings.watch.as_ref();
         if !watch.is_some_and(|watch| watch.import(file, asked)) {
             self.state.notify(notices::NO_DRAWINGS);
@@ -129,20 +131,30 @@ impl EditorApp {
             }
         };
         self.drawings.problems.remove(&path);
-        let Wanted::Import(AskedIn { variant, thing }) = wanted else {
+        let Wanted::Import(AskedIn {
+            variant,
+            turn,
+            thing,
+        }) = wanted
+        else {
             return self.update_drawings(&path, &drawing);
         };
         // Прочитанное ложится в ту ветку, где о нём просили, даже если открыта уже другая.
         let is_done = match thing {
             Some(compound) => self.update_drawing(variant, compound, &drawing),
-            None => self.add_drawing(variant, &drawing),
+            None => self.add_drawing(variant, turn, &drawing),
         };
         if is_done && variant != self.controller.variant() {
             self.tell_landed_elsewhere(&path, variant);
         }
     }
 
-    fn add_drawing(&mut self, variant: VariantId, read: &ReadDrawing) -> bool {
+    fn add_drawing(
+        &mut self,
+        variant: VariantId,
+        turn: Option<ChoiceTurn>,
+        read: &ReadDrawing,
+    ) -> bool {
         let seat = self.seat_in(variant);
         let Some(document) = self.document_asked(seat) else {
             return false;
@@ -162,10 +174,13 @@ impl EditorApp {
         if variant != self.controller.variant() {
             return true;
         }
-        if let DocumentChange::DrawingAdded { compound } = *done.change() {
-            self.state.offer_card(CardKey::Compound(compound));
+        // Выбрали с тех пор другое — готовый рисунок выбора не отнимает и вкладки под ним не меняет.
+        if turn == Some(self.state.choice_turn())
+            && let DocumentChange::DrawingAdded { compound } = *done.change()
+        {
+            self.state.choose_card(CardKey::Compound(compound));
+            self.state.library.tab = LibraryTab::Graphics;
         }
-        self.state.library.tab = LibraryTab::Graphics;
         self.state.notify(notices::drawing_added(
             &name,
             &read.skipped(),

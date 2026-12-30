@@ -27,20 +27,90 @@ fn a_dropped_choice_does_not_give_way_to_the_former_one() {
     state.toggle_key_panel();
     state.choose_keys(vec![key(clip)]);
     assert_eq!(state.last_choice(), LastChoice::Keys);
-    state.toggle_key(key(clip));
+    state.timeline.keys.clear_selection();
     assert_eq!(state.last_choice(), LastChoice::Nothing);
     assert!(state.is_clip_selected(clip));
-
-    // Свёрнутые ряды выбранных ключей не прячут: в них ничего не выбрано.
-    state.choose_keys(vec![key(clip)]);
-    state.toggle_key_panel();
-    assert_eq!(state.last_choice(), LastChoice::Nothing);
 
     state.choose_new_marker(OPENED);
     assert_eq!(state.last_choice(), LastChoice::Marker(OPENED));
     assert!(state.is_clip_selected(clip), "маркер снял выделение");
     state.marker.clear();
     assert_eq!(state.last_choice(), LastChoice::Nothing);
+}
+
+/// Снял выбор сам, и подсвечен остался только клип — Delete снова о нём. Снимать было нечего — цель прежняя.
+#[test]
+fn what_the_person_lets_go_gives_way_to_what_is_still_lit() {
+    let mut state = UiState::default();
+    let clip = IdAllocator::default().clip();
+    state.select_clip(clip);
+    state.toggle_key_panel();
+    let chosen = |state: &mut UiState| {
+        state.choose_keys(vec![key(clip)]);
+        assert_eq!(state.last_choice(), LastChoice::Keys);
+    };
+    let roads: [fn(&mut UiState, ClipId); 3] = [
+        |state, clip| state.toggle_key(key(clip)),
+        |state, _| state.leave_keys(),
+        // Свёрнутые ряды выбранных ключей не прячут: в них ничего не выбрано.
+        |state, _| state.toggle_key_panel(),
+    ];
+    for (road, let_go) in roads.into_iter().enumerate() {
+        chosen(&mut state);
+        let_go(&mut state, clip);
+        assert_eq!(state.last_choice(), LastChoice::Clips, "дорога {road}");
+    }
+
+    let note = NoteId::from_value(3);
+    let roads: [fn(&mut UiState, NoteId); 2] = [
+        |state, note| state.toggle_note(note),
+        |state, _| state.leave_notes(),
+    ];
+    for (road, let_go) in roads.into_iter().enumerate() {
+        state.choose_notes(vec![note]);
+        assert_eq!(state.last_choice(), LastChoice::Notes);
+        let_go(&mut state, note);
+        assert_eq!(state.last_choice(), LastChoice::Clips, "нота, {road}");
+    }
+
+    // Последним выбрали маркер: ключи гаснут, а цель остаётся его.
+    state.choose_keys(vec![key(clip)]);
+    state.choose_new_marker(OPENED);
+    state.leave_keys();
+    assert_eq!(state.last_choice(), LastChoice::Marker(OPENED));
+    state.leave_marker();
+    assert_eq!(state.last_choice(), LastChoice::Clips);
+
+    // Ключ стёрли. Щелчок по линейке снимать уже нечего, и клип целью не становится.
+    state.choose_keys(vec![key(clip)]);
+    state.drop_choice();
+    state.leave_keys();
+    assert_eq!(state.last_choice(), LastChoice::Nothing);
+
+    // Ничего больше не подсвечено.
+    state.choose_new_marker(OPENED);
+    state.clear_selection();
+    state.leave_marker();
+    assert_eq!(state.last_choice(), LastChoice::Nothing);
+}
+
+/// Рамка ставит набор каждый кадр. Пока в нём ничего не поменялось, это всё тот же выбор.
+#[test]
+fn the_same_set_is_the_same_choice() {
+    let mut ids = IdAllocator::default();
+    let clips = [ids.clip(), ids.clip()];
+    let mut state = UiState::default();
+    state.set_selection(&clips, false);
+    let turn = state.choice_turn();
+    state.set_selection(&clips, false);
+    state.set_selection(&clips[..1], true);
+    assert_eq!(state.choice_turn(), turn);
+    state.choose_new_marker(OPENED);
+    state.set_selection(&clips, false);
+    assert_eq!(state.last_choice(), LastChoice::Clips);
+    let turn = state.choice_turn();
+    state.set_selection(&clips[..1], false);
+    assert_ne!(state.choice_turn(), turn);
 }
 
 /// Закрыл маску, булавки или таблицу сам — перед человеком снова клип. Инструмент закрылся попутно — цели нет.
@@ -105,18 +175,6 @@ fn a_finished_row_changes_only_its_own_choice() {
     state.card_became(row, second);
     assert_eq!(state.last_choice(), LastChoice::Clips);
     assert!(state.library.is_card_selected(second));
-}
-
-/// Рисунок появился в библиотеке сам. Он выбран, только если с тех пор, как его взяли, ничего не выбрали.
-#[test]
-fn a_card_that_came_by_itself_takes_nothing_away() {
-    let [first, second] = [7, 8].map(MediaId::from_value).map(CardKey::Source);
-    let mut state = UiState::default();
-    state.offer_card(first);
-    assert_eq!(state.last_choice(), LastChoice::Card(first));
-    state.offer_card(second);
-    assert_eq!(state.last_choice(), LastChoice::Card(first));
-    assert!(state.library.is_card_selected(first), "подсвечена другая");
 }
 
 /// Стол, который выбирает мимо хозяина, вернул бы прежнюю болезнь: Delete стирал бы выбранное раньше. Поэтому открытых методов

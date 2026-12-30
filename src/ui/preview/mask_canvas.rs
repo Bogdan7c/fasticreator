@@ -132,6 +132,7 @@ pub(super) fn show(
                         state.return_to_mask();
                     }
                     let (response, area) = (&stage.response, stage.area);
+                    let turn = state.choice_turn();
                     let tool = &mut state.mask_tool;
                     let brush = stage.brush();
                     match tool.fixing.tool() {
@@ -147,12 +148,16 @@ pub(super) fn show(
                                 tool_in_hand,
                             );
                         }
-                        None => object_canvas::refine(ui, response, &brush, area, &mut tool.search),
+                        None => {
+                            let search = (&mut tool.search, turn);
+                            object_canvas::refine(ui, response, &brush, area, search);
+                        }
                     }
                 }
                 Some(_) | None => stage.edit(ui, state, clip, id, moment),
             },
             None if state.mask_tool.showing().is_some() => {
+                let turn = state.choice_turn();
                 let network = &state.cutouts.network;
                 let search = &mut state.mask_tool.search;
                 object_canvas::point_out(
@@ -160,7 +165,7 @@ pub(super) fn show(
                     &stage.response,
                     &stage.brush(),
                     stage.area,
-                    search,
+                    (search, turn),
                     network,
                 );
             }

@@ -11,13 +11,16 @@ use crate::{
         project::{Clip, Place},
         shape::PenPath,
     },
-    state::{effect_choice::ChosenEffect, last_choice::LastChoice},
+    state::{
+        effect_choice::ChosenEffect,
+        last_choice::{ChoiceTurn, LastChoice},
+    },
 };
 
 #[derive(Debug, Clone)]
 pub(super) struct ChoiceTrace {
     /// Который это выбор по счёту.
-    turn: u64,
+    turn: ChoiceTurn,
     /// С какой версией проекта его сверяли последней.
     version: ShownVersion,
     /// Где на него смотрели: у формата кадра и вида графики ключи бывают свои.
