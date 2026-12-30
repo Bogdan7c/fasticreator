@@ -121,6 +121,9 @@ pub struct Settings {
     pub hub: HubLimits,
     pub session: SessionLimits,
     pub history: HistoryLimits,
+    /// С какого номера этот запуск считает события. Программа берёт его случайным, чтобы номер прошлого запуска сюда не
+    /// попал: по нему отказывают тому, кто действует, не посмотрев на открытое после перезапуска. Не настройка.
+    pub events_from: EventNumber,
 }
 
 /// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
@@ -221,7 +224,8 @@ impl Host {
         }
         drop(editor.take_leftovers());
         let project = name_of(identity)?;
-        let hub = Hub::new(session, project.clone(), settings.hub);
+        let mut hub = Hub::new(session, project.clone(), settings.hub);
+        hub.count_events_from(settings.events_from);
         let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
         // Заменять здесь ещё нечего.

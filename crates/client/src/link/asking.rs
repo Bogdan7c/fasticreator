@@ -30,6 +30,8 @@ pub(crate) struct Sent {
     at: Instant,
     /// Была посылка, на которую так и не ответили: исполнена она или нет, неизвестно.
     is_in_doubt: bool,
+    /// Запуск ядра, по чьей связи пришёл ответ: номера в ответе — его.
+    answered_by: Option<SessionId>,
 }
 
 impl Sent {
@@ -38,6 +40,7 @@ impl Sent {
             by: asker,
             at: Instant::now(),
             is_in_doubt: false,
+            answered_by: None,
         }
     }
 
@@ -47,6 +50,11 @@ impl Sent {
 
     pub const fn is_in_doubt(&self) -> bool {
         self.is_in_doubt
+    }
+
+    /// `None` — ответа так и не было.
+    pub fn answered_by(self) -> Option<SessionId> {
+        self.answered_by
     }
 }
 
@@ -61,7 +69,7 @@ impl Link {
         let shared = &self.shared;
         let until = Instant::now() + shared.settings.answer_within;
         loop {
-            let (turn, asker) = shared.wait_for_line(until)?;
+            let (turn, asker, is_stranger) = shared.wait_for_line(until)?;
             // На каждую прежнюю посылку ответили отказом — значит, эта первая: повторять ещё нечего.
             match sent {
                 Some(former) if former.is_in_doubt => {
@@ -69,10 +77,17 @@ impl Link {
                 }
                 _ => *sent = None,
             }
+            // Смотрят на это под тем же замком, что и на связь: в другое ядро такая правка уже не уйдёт.
+            if is_stranger && changes_the_document(message) {
+                let refusal = Refusal::new(RefusalCode::Conflict);
+                return Err(refusal.because(PROJECT_REPLACED).into());
+            }
+            let kernel = asker.session.clone();
             let sent = sent.get_or_insert_with(|| Sent::by(asker));
             let was_in_doubt = std::mem::replace(&mut sent.is_in_doubt, true);
             if let Some(answer) = shared.ask_on(turn, message, until)? {
                 sent.is_in_doubt = was_in_doubt;
+                sent.answered_by = Some(kernel);
                 return Ok(answer);
             }
         }
@@ -117,7 +132,7 @@ impl Link {
         change(shared);
         let until = Instant::now() + shared.settings.answer_within;
         loop {
-            let (turn, _) = shared.wait_for_line(until)?;
+            let (turn, ..) = shared.wait_for_line(until)?;
             // Связь оборвалась — подпишет уже тот, кто её возвращает, но ответ нужен и здесь.
             if let Some(begun) = shared.subscribe_on(turn)? {
                 return Ok(begun);
@@ -136,9 +151,10 @@ impl Link {
         });
         // Прочитавшая разрыв о смене проекта знает о ней.
         if let Some(News::Gap(gap)) = &news
-            && gap.project.is_some()
+            && let Some(project) = &gap.project
         {
-            state.listening.program_knows(gap.resume_after);
+            let listening = &mut state.listening;
+            listening.program_read_of_a_switch(gap.resume_after, project.clone());
         }
         match (news, &state.phase) {
             (Some(news), _) => Ok(Some(news)),
@@ -240,7 +256,8 @@ impl Link {
 }
 
 impl Shared {
-    fn wait_for_line(&self, until: Instant) -> Result<(u64, Asker), Error> {
+    /// Номер связи, чьими глазами по ней смотрит ядро, и не чужой ли программе проект за ней.
+    fn wait_for_line(&self, until: Instant) -> Result<(u64, Asker, bool), Error> {
         let state = self.wait_while(self.state(), until, |state| {
             matches!(state.phase, Phase::Arriving | Phase::Away)
         });
@@ -253,7 +270,7 @@ impl Shared {
                     client: welcome.client,
                     remembers_for: Duration::from_secs(welcome.limits.operations_kept_s),
                 };
-                Ok((state.turn, asker))
+                Ok((state.turn, asker, state.listening.is_stranger()))
             }
             Phase::Over(over) => Err(over.error()),
             Phase::Arriving | Phase::Away => Err(Error::Disconnected),
@@ -356,6 +373,23 @@ pub(crate) fn request(request: Request) -> ClientMessage {
         id: RequestId(0),
         request: Box::new(request),
     }
+}
+
+/// Так отказ называет ядро, когда просьба была о прежнем проекте.
+const PROJECT_REPLACED: &str = "project.replaced";
+
+/// Меняет ли просьба документ, называя версию, которую видела программа. Действия сюда не входят: их по `seen` судит ядро.
+fn changes_the_document(message: &ClientMessage) -> bool {
+    let ClientMessage::Request { request, .. } = message else {
+        return false;
+    };
+    matches!(
+        &**request,
+        Request::Edit(_)
+            | Request::Undo { .. }
+            | Request::Redo { .. }
+            | Request::Gesture(GestureStep::Begin { .. })
+    )
 }
 
 /// Можно ли прислать ещё раз то, что уже посылали. `is_remembered` — ядро помнит и нас, и ответ.

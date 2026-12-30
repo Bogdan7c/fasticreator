@@ -1,5 +1,5 @@
 //! Новости: подписка, их очередь и защита от повторов при переподписке.
-use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
+use protocol::{Event, EventNumber, Gap, ProjectId, SessionId, Topic, Welcome};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Что нового.
@@ -39,11 +39,16 @@ pub(super) struct Listening {
     wanted: BTreeMap<Topic, Option<EventNumber>>,
     /// Темы, нужные самой библиотеке: ответы владельца, ход работ.
     own: BTreeSet<Topic>,
-    /// `None` — подписки ещё не было, или ядро теперь другое.
+    /// Какому запуску ядра принадлежат все номера здесь. Номера разных запусков не сравнивают.
+    kernel: Option<SessionId>,
+    /// `None` — ещё не представились.
     told_up_to: Option<EventNumber>,
-    /// До какого события программа сама знает, какой проект открыт: с начала подписки, по положению дел, по ответу на своё
-    /// открытие, по прочитанному разрыву о смене. Рассказанное библиотеке сюда не идёт: программа могла это не читать.
+    /// До какого события программа сама знает, какой проект открыт: по приветствию, по положению дел, по ответу на своё
+    /// открытие, по прочитанному разрыву о смене. Рассказанное одной библиотеке сюда не идёт: программа могла этого не читать.
+    /// `None` — в этом запуске ядра она ещё не смотрела, а открыт не тот проект, о котором она знала.
     known: Option<EventNumber>,
+    /// О каком проекте программа знала последним. Переживает перезапуск ядра: по нему видно, тот ли открыт.
+    project: Option<ProjectId>,
     /// Рассказано о смене проекта: случилась она не позже этого события. Дошла ли до программы, видно по `known`.
     switched: Option<EventNumber>,
     /// Рассказанное программе после `told_up_to`. Новая подписка начинает с него же, и часть событий приходит второй раз.
@@ -58,20 +63,66 @@ impl Listening {
         self.told_up_to
     }
 
+    /// Ответ на приветствие новой связи. `true` — это другой запуск ядра, чем прежде: номера прежнего здесь ничего не значат.
+    pub fn meet(&mut self, welcome: &Welcome) -> bool {
+        if self.kernel.as_ref() == Some(&welcome.session) {
+            return false;
+        }
+        let had_another = self.kernel.replace(welcome.session.clone()).is_some();
+        // Подписываются с того, что назвало приветствие: смену, случившуюся между ним и подпиской, ядро расскажет разрывом.
+        self.told_up_to = Some(welcome.event);
+        self.switched = None;
+        self.heard.clear();
+        for start in self.wanted.values_mut() {
+            *start = Some(welcome.event);
+        }
+        // Первое приветствие или прежний проект после перезапуска: программа знает, что перед ней.
+        let is_familiar = self
+            .project
+            .as_ref()
+            .is_none_or(|known| *known == welcome.project);
+        self.known = is_familiar.then_some(welcome.event);
+        if is_familiar {
+            self.project = Some(welcome.project.clone());
+        }
+        had_another
+    }
+
     /// Что программа видела последним: это называют в действии вне документа, и по этому ядро отказывает тому, кто посылал
     /// его до смены проекта. Пока о смене знает только библиотека, называют то, что программа знала до неё: иначе её дело
-    /// легло бы в проект, которого она не видела.
-    pub fn seen(&self) -> Option<EventNumber> {
+    /// легло бы в проект, которого она не видела. Ноль — в этом запуске ядра она не видела ничего.
+    pub fn seen(&self) -> EventNumber {
+        let Some(known) = self.known else {
+            return EventNumber(0);
+        };
         if self.switched > self.known {
-            self.known
+            known
         } else {
-            self.told_up_to.max(self.known)
+            self.told_up_to.map_or(known, |told| told.max(known))
         }
     }
 
-    /// Программа сама увидела, что открыто к этому событию. Подписку это не двигает: события она всё равно услышит.
-    pub fn program_knows(&mut self, up_to: EventNumber) {
-        self.known = self.known.max(Some(up_to));
+    /// Ядро перезапустили с другим проектом, и программа его ещё не видела. Номера версий прежнего запуска могли бы совпасть
+    /// с нынешними, поэтому правки ей не дают отсылать вовсе.
+    pub fn is_stranger(&self) -> bool {
+        self.kernel.is_some() && self.known.is_none()
+    }
+
+    /// Программа сама увидела, что открыто к этому событию запуска `kernel`. Ответ прежнего запуска ничего не говорит о
+    /// нынешнем. Подписку это не двигает: события она всё равно услышит.
+    pub fn program_knows(&mut self, kernel: &SessionId, up_to: EventNumber, project: ProjectId) {
+        if self.kernel.as_ref() != Some(kernel) || Some(up_to) < self.known {
+            return;
+        }
+        self.known = Some(up_to);
+        self.project = Some(project);
+    }
+
+    /// Программа прочитала разрыв о смене проекта. Недочитанное прежнего запуска из очереди убрано, поэтому он нынешний.
+    pub fn program_read_of_a_switch(&mut self, not_later_than: EventNumber, project: ProjectId) {
+        if let Some(kernel) = self.kernel.clone() {
+            self.program_knows(&kernel, not_later_than, project);
+        }
     }
 
     pub fn project_switched(&mut self, not_later_than: EventNumber) {
@@ -125,22 +176,9 @@ impl Listening {
 
     pub fn has_begun(&mut self, event: EventNumber) {
         self.is_changing = false;
-        // Первая подписка: что было до неё, не спрашивали.
         self.told_up_to.get_or_insert(event);
-        self.known.get_or_insert(event);
         for start in self.wanted.values_mut() {
             start.get_or_insert(event);
-        }
-    }
-
-    /// Другое ядро: счёт событий у него свой.
-    pub fn start_over(&mut self) {
-        self.told_up_to = None;
-        self.known = None;
-        self.switched = None;
-        self.heard.clear();
-        for start in self.wanted.values_mut() {
-            *start = None;
         }
     }
 
@@ -180,6 +218,11 @@ impl Queue {
 
     pub fn pop(&mut self) -> Option<News> {
         self.waiting.pop_front()
+    }
+
+    /// Всё недочитанное относилось к другому запуску ядра.
+    pub fn forget_all(&mut self) {
+        self.waiting.clear();
     }
 
     pub fn push(&mut self, news: News) {
@@ -255,22 +298,29 @@ mod tests {
     /// Смену проекта, о которой знает только библиотека, за увиденную программой не выдают.
     #[test]
     fn a_switch_the_program_has_not_seen_is_not_counted_as_seen() {
-        let mut listening = Listening::default();
-        listening.has_begun(EventNumber(1));
+        let run = SessionId::new("run-1").unwrap();
+        let project = |name: &str| ProjectId::new(name).unwrap();
+        let mut listening = Listening {
+            kernel: Some(run.clone()),
+            told_up_to: Some(EventNumber(1)),
+            known: Some(EventNumber(1)),
+            ..Listening::default()
+        };
         listening.is_told(EventNumber(4));
-        assert_eq!(listening.seen(), Some(EventNumber(4)));
+        assert_eq!(listening.seen(), EventNumber(4));
         // Своё открытие стало событием 6, чужое — 9, а рассказано уже по 12.
-        listening.program_knows(EventNumber(6));
+        listening.program_knows(&run, EventNumber(6), project("own"));
         listening.project_switched(EventNumber(6));
         listening.project_switched(EventNumber(9));
         listening.is_told(EventNumber(12));
-        assert_eq!(listening.seen(), Some(EventNumber(6)));
+        assert_eq!(listening.seen(), EventNumber(6));
+        // Ответ другого запуска ядра в этом ничего не значит, сколь бы велик ни был его номер.
+        let former = SessionId::new("run-0").unwrap();
+        listening.program_knows(&former, EventNumber(900), project("stale"));
+        assert_eq!(listening.seen(), EventNumber(6));
         // Прочитала разрыв или положение дел — дальше считается всё рассказанное.
-        listening.program_knows(EventNumber(9));
-        assert_eq!(listening.seen(), Some(EventNumber(12)));
-        // Другое ядро считает события заново.
-        listening.start_over();
-        assert_eq!(listening.seen(), None);
+        listening.program_knows(&run, EventNumber(9), project("theirs"));
+        assert_eq!(listening.seen(), EventNumber(12));
     }
 
     #[test]

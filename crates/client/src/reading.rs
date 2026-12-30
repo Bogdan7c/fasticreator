@@ -2,7 +2,7 @@
 use crate::{Client, Error, News, Subscription};
 use protocol::{
     Ask, Availability, Capability, DocumentState, EventNumber, Page, PageOf, Place, Read, Request,
-    Revision, ServerMessage, Situation, Topic, Value,
+    Revision, ServerMessage, SessionId, Situation, Topic, Value,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -37,16 +37,18 @@ impl Client {
 
     /// Версия проекта, права, работы, аренды и вопросы одним снимком. С него начинают и к нему возвращаются после разрыва.
     pub fn situation(&self) -> Result<Situation, Error> {
-        let situation = self.situation_for_library()?;
+        let (situation, kernel) = self.situation_for_library()?;
         // Программа прочитала, что открыто: с этого мига действия она посылает об этом проекте.
-        self.link.program_knows(situation.event);
+        let project = situation.project.clone();
+        self.link.program_knows(&kernel, situation.event, project);
         Ok(situation)
     }
 
     /// То же, но для самой библиотеки: программа этого ответа не видит, и увиденным он не считается.
-    pub(crate) fn situation_for_library(&self) -> Result<Situation, Error> {
-        match self.ask(Request::Situation)? {
-            ServerMessage::Situation { situation, .. } => Ok(*situation),
+    pub(crate) fn situation_for_library(&self) -> Result<(Situation, SessionId), Error> {
+        let (answer, kernel) = self.ask_naming_the_kernel(Request::Situation)?;
+        match answer {
+            ServerMessage::Situation { situation, .. } => Ok((*situation, kernel)),
             _ => Err(Error::Unexpected),
         }
     }

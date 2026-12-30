@@ -1,5 +1,5 @@
 //! Что клиент знает о своей связи: фаза, ответы по номерам просьб и новости. Меняет это поток, читающий связь.
-use super::news::{Listening, News, Queue};
+use super::news::{Listening, News, Queue, Return};
 use crate::{Error, line::Hangup};
 use protocol::{
     Decision, EventBody, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage, Topic, Welcome,
@@ -102,6 +102,37 @@ impl State {
             decisions: BTreeMap::new(),
             jobs: BTreeMap::new(),
             gaps: 0,
+        }
+    }
+
+    /// Ответ на приветствие. Другой запуск ядра — всё, что держалось на номерах прежнего, кончается здесь, под одним замком
+    /// с этим: читать новости старыми номерами не успеет никто.
+    pub fn welcomed(&mut self, welcome: Welcome) {
+        let former = self.welcome.replace(welcome.clone());
+        let is_another_kernel = self.listening.meet(&welcome);
+        // Первое приветствие: рассказывать программе нечего.
+        let Some(former) = former else { return };
+        // Что стало с работами, пока связи не было, скажет положение дел.
+        self.gaps += 1;
+        if is_another_kernel {
+            // Номера вопросов тоже свои у каждого запуска.
+            self.news.forget_all();
+            self.decisions.clear();
+        }
+        let is_same_place = !is_another_kernel && former.client == welcome.client;
+        self.news.push(News::Back(if is_same_place {
+            Return::SamePlace
+        } else {
+            Return::Anew
+        }));
+        if is_another_kernel {
+            // Прежние события остались в прежнем ядре: всё, что программа знала, она перечитает.
+            self.news.push(News::Gap(protocol::Gap {
+                lost: None,
+                topics: self.listening.wanted_topics(),
+                resume_after: welcome.event,
+                project: Some(welcome.project),
+            }));
         }
     }
 

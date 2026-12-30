@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 6 };
+pub const VERSION: Version = Version { major: 0, minor: 7 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
@@ -68,6 +68,9 @@ pub struct Welcome {
     /// пришёл ответ, неизвестно, и состояние надо перечитать.
     pub client: ClientId,
     pub project: ProjectId,
+    /// Последнее событие на тот же миг, что и `project`: проект открыт к этому событию. С него подписываются, и смену,
+    /// случившуюся позже, клиент услышит, а не примет за увиденную. Номера каждого запуска ядра свои.
+    pub event: EventNumber,
     pub grants: Vec<Grant>,
     /// Пути, которые есть и у клиента, и у этого подключения.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -22,6 +22,10 @@ const SECRET: &str = "fcreator_this-one-is-only-an-example";
 /// «Здесь будет ваше».
 const ANYTHING: &str = "…";
 
+/// Под этими именами в сообщениях лежат номера событий. Счёт у каждого запуска службы начинается со своего случайного числа,
+/// поэтому в разговорах он написан так, будто начат с нуля.
+const EVENT_NUMBERS: [&str; 6] = ["after", "event", "number", "resume_after", "seen", "up_to"];
+
 pub struct Line {
     is_ours: bool,
     message: Value,
@@ -51,18 +55,22 @@ pub fn dialogs(mark: &str) -> Vec<Vec<Line>> {
 }
 
 /// В ответе может быть больше, чем названо, но не меньше и не другое.
-fn check(written: &Value, heard: &Value, line: &str) {
+fn check(written: &Value, heard: &Value, line: &str, learned: &mut Learned) {
     match (written, heard) {
         (Value::String(any), _) if any == ANYTHING => {}
         (Value::Object(written), Value::Object(heard)) => {
             for (name, value) in written {
-                let heard = heard.get(name);
-                check(value, heard.unwrap_or(&Value::Null), line);
+                let heard = heard.get(name).unwrap_or(&Value::Null);
+                let numbers = value.as_u64().zip(heard.as_u64());
+                match numbers.filter(|_| EVENT_NUMBERS.contains(&name.as_str())) {
+                    Some((written, heard)) => learned.compare_events(written, heard, line),
+                    None => check(value, heard, line, learned),
+                }
             }
         }
         (Value::Array(written), Value::Array(heard)) if written.len() == heard.len() => {
             for (written, heard) in written.iter().zip(heard) {
-                check(written, heard, line);
+                check(written, heard, line, learned);
             }
         }
         _ => assert_eq!(written, heard, "в описании: {line}"),
@@ -75,12 +83,15 @@ struct Learned {
     session: Value,
     /// Последнее событие, о котором рассказали.
     event: Value,
+    /// С какого числа служба начала счёт событий: узнают по первому номеру, названному в описании.
+    counted_from: Option<u64>,
 }
 
 impl Learned {
     fn note(&mut self, answer: &Value) {
         if answer["type"] == "welcome" {
             self.session = answer["session"].clone();
+            self.event = answer["event"].clone();
         }
         for event in ["/page/event", "/situation/event", "/number"] {
             if let Some(event) = answer.pointer(event) {
@@ -89,8 +100,24 @@ impl Learned {
         }
     }
 
-    /// Подставляет вместо «…» то, что ядро назвало.
+    /// Номера событий сверяют не сами по себе, а от начала счёта: сдвиг у всех разговоров службы один.
+    fn compare_events(&mut self, written: u64, heard: u64, line: &str) {
+        let counted_from = *self
+            .counted_from
+            .get_or_insert_with(|| heard.saturating_sub(written));
+        assert_eq!(counted_from + written, heard, "в описании: {line}");
+    }
+
+    /// Подставляет вместо «…» то, что ядро назвало, а написанный номер события сдвигает к счёту службы.
     fn fill(&self, message: &mut Value) {
+        for name in ["after", "seen"] {
+            let number = message.get_mut(name);
+            if let Some(number) = number
+                && let (Some(written), Some(counted_from)) = (number.as_u64(), self.counted_from)
+            {
+                *number = Value::from(counted_from + written);
+            }
+        }
         for (place, value) in [("/resume/session", &self.session), ("/seen", &self.event)] {
             if let Some(place) = message.pointer_mut(place)
                 && place == ANYTHING
@@ -120,11 +147,8 @@ pub fn repeat(dialogs: Vec<Vec<Line>>, address: &Path, (connector, secret): (&st
             let mut answer = String::new();
             heard.read_line(&mut answer).unwrap();
             let answer: Value = serde_json::from_str(&answer).unwrap();
-            check(
-                &line.message,
-                &answer,
-                &format!("{written}\nна деле: {answer}"),
-            );
+            let shown = format!("{written}\nна деле: {answer}");
+            check(&line.message, &answer, &shown, &mut learned);
             learned.note(&answer);
         }
         // Следующий разговор начинают, когда прежний закончился: в описании они идут один за другим.

@@ -3,7 +3,9 @@ use crate::{
     Client, Error, OwnerDecides,
     link::{Decided, Sent, request},
 };
-use protocol::{ClientMessage, QuestionId, Refusal, RefusalCode, Request, ServerMessage};
+use protocol::{
+    ClientMessage, QuestionId, Refusal, RefusalCode, Request, ServerMessage, SessionId,
+};
 use std::time::{Duration, Instant};
 
 /// Перерывы между повторами растут от первого к последнему. Не настройки: сколько повторять всего, решает
@@ -17,6 +19,17 @@ const NEWS_ON_THE_WAY: Duration = Duration::from_secs(2);
 impl Client {
     pub(crate) fn ask(&self, wanted: Request) -> Result<ServerMessage, Error> {
         self.ask_again(&mut request(wanted), &mut None)
+    }
+
+    /// Ответ вместе с запуском ядра, чьи в нём номера.
+    pub(crate) fn ask_naming_the_kernel(
+        &self,
+        wanted: Request,
+    ) -> Result<(ServerMessage, SessionId), Error> {
+        let mut sent = None;
+        let answer = self.ask_again(&mut request(wanted), &mut sent)?;
+        let kernel = sent.and_then(Sent::answered_by).ok_or(Error::Unexpected)?;
+        Ok((answer, kernel))
     }
 
     /// `sent` — посылали ли её раньше: см. [`Sent`].

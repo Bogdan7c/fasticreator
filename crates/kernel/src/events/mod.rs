@@ -137,6 +137,8 @@ impl Posted {
 
 pub(crate) struct Stream {
     last: EventNumber,
+    /// С какого номера этот запуск начал счёт. Номер меньше — из другого запуска: таких здесь не выдавали.
+    counted_from: EventNumber,
     /// Важное, от старого к новому.
     kept: VecDeque<Posted>,
     kept_weight: usize,
@@ -153,12 +155,24 @@ impl Stream {
     pub fn new() -> Self {
         Self {
             last: EventNumber(0),
+            counted_from: EventNumber(0),
             kept: VecDeque::new(),
             kept_weight: 0,
             latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
             replaced: None,
         }
+    }
+
+    /// Считает дальше с `number`. Зовут до первого события.
+    pub fn count_from(&mut self, number: EventNumber) {
+        self.last = number;
+        self.counted_from = number;
+    }
+
+    /// Выдан ли такой номер не этим запуском: счёт здесь начался позже него.
+    pub fn is_before_counting(&self, number: EventNumber) -> bool {
+        number < self.counted_from
     }
 
     /// Новости прежнего проекта к новому не относятся: их отдают, чтобы освободить вне замка. Номер достаётся самой перемене:
@@ -237,8 +251,8 @@ impl Stream {
     /// адресованное самому клиенту. Если что-то нужное уже забыто, ничего не досказывает: состояние придётся
     /// перечитать целиком, и старые события его только запутали бы.
     pub fn after(&self, after: EventNumber, topics: &[Topic]) -> Result<Vec<&Posted>, Gap> {
-        // Номер из будущего бывает у того, кто помнит другой запуск ядра.
-        let is_foreign = after > self.last;
+        // Номер из будущего или из времён до начала счёта бывает у того, кто помнит другой запуск ядра.
+        let is_foreign = after > self.last || self.is_before_counting(after);
         // Перемены в своих правах важны любому, а лежат они среди вестей о клиентах.
         let mut needed = topics.to_vec();
         needed.push(Topic::Clients);

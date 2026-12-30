@@ -15,7 +15,7 @@
 | Весь круг чужой программой: открыть, прочитать, поправить, услышать, увидеть кадр, вывести отрезок | пример [`tour.rs`](../../crates/client/examples/tour.rs); его запускает `tests/serve_sdk.rs` против `--serve` |
 | Страница для браузера | [`web/index.html`](../../crates/client/examples/web/index.html), её отдаёт пример `web_bench` |
 
-Язык ещё не заморожен (версия 0.4): до первой большой версии он может меняться и в младшем числе.
+Язык ещё не заморожен (версия 0.7): до первой большой версии он может меняться и в младшем числе.
 
 ## 1. Получить коннектор
 
@@ -75,13 +75,16 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":6},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":7},"session":"…","client":2,"project":"…","event":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
-`session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
+`session` и `client` запомните: с ними программа вернётся на своё место после обрыва. `event` — последнее событие на тот же миг, что и
+`project`: с него и подписывайтесь (`after`), и смену проекта, случившуюся позже, ядро расскажет разрывом. В `limits` — наибольший размер сообщения, сколько просьб
 может ждать ответа разом и сколько секунд ядро помнит ответ на ключ операции. Отпечаток `capabilities` не изменился — список возможностей
 перечитывать незачем.
+
+Номера событий каждого запуска начинаются со своего случайного числа. В разговорах ниже они написаны так, будто счёт идёт с нуля.
 
 Неверный секрет и незнакомый коннектор отвечают одинаково:
 
@@ -97,7 +100,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
 ← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
@@ -142,9 +145,9 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":4}
-→ {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
+→ {"type":"request","id":1,"do":"act","operation":"copy-1","seen":"…","action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
 → {"type":"request","id":2,"do":"dance"}
 ← {"type":"refused","id":2,"refusal":{"code":"malformed","reason":"message.malformed"}}
@@ -180,7 +183,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -189,6 +192,12 @@ macOS отвечает «connection refused» и живому редактору
 `limits.operations_kept_s` приветствия: столько ядро помнит ключ, а позже повтор применился бы второй раз. Своим правом возвращаться нельзя, если владелец отключил
 коннектор или этого клиента.
 
+Другая `session` в приветствии — редактор перезапустили. Всё, что вы помнили номерами, осталось в прошлом запуске. На старый `seen` ядро откажет
+(`project.replaced` или `event.unknown`), на старый `after` ответит разрывом. Версии проекта (`expected`) оно от нынешних отличить не может:
+номера версий каждый запуск начинает заново. Поэтому до первой правки прочтите `situation`, а если `project` другой, решайте заново: это чужой
+для вас проект. Библиотека `client` делает это сама: пока программа не прочтёт положение или разрыв, и действия, и правки получают
+`project.replaced`. С прежним проектом она работает дальше.
+
 ## 8. Свой вариант рядом с проектом
 
 Предложить большую переделку лучше не поверх работы человека, а рядом: завести **рабочую ветку**, править её как обычный проект и показать, что
@@ -196,15 +205,15 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":5}
-→ {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
+→ {"type":"request","id":1,"do":"act","operation":"cut-1","seen":"…","action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
 → {"type":"request","id":2,"do":"edit","operation":"cut-2","place":{"variant":2},"expected":4,"commands":[{"op":"marker.add","input":{"at":"2s"}}]}
 ← {"type":"receipt","id":2,"receipt":{"operation":"cut-2","mode":"apply","repeated":false}}
 → {"type":"request","id":3,"do":"read","query":"variant.compare","place":{"variant":2}}
 ← {"type":"page","id":3,"page":{"items":[{"side":"theirs","unit":"…","theirs":"…"}]}}
-→ {"type":"request","id":4,"do":"act","operation":"cut-3","seen":9,"action":"variant.accept","input":{"from":2,"label":"Tighter cut"}}
+→ {"type":"request","id":4,"do":"act","operation":"cut-3","seen":"…","action":"variant.accept","input":{"from":2,"label":"Tighter cut"}}
 ← {"type":"done","id":4,"output":{"from":2,"into":1,"receipt":{"operation":"cut-3","repeated":false},"taken":"…"}}
 ```
 
@@ -256,7 +265,8 @@ macOS отвечает «connection refused» и живому редактору
 `window.busy`. `seen` в просьбе — последнее событие, при котором вы знаете, какой проект открыт: действие, посланное до смены проекта, к
 новому не применится. Ответ `done` на `project.open` и `project.new` сам называет событие смены и новый проект — в `output` лежит
 `{"event": …, "project": …}`; это число и присылайте в `seen` следующего действия. Проект, открытый кем-то другим, вы знаете, только
-прочитав `situation` или разрыв с его именем: одного `told` с большим номером мало. Библиотека `client` держит это правило сама.
+прочитав `situation` или разрыв с его именем: одного `told` с большим номером мало. Библиотека `client` держит это правило сама и увиденным
+считает только прочитанное программой и названное приветствием.
 
 Просьба относится к проекту, который был открыт, когда она пришла. Успели открыть другой — ответ `project.replaced`: ни `project.save`, ни
 согласие заменить файл (`if_exists: replace`) его не касаются. `unsaved: discard` — согласие потерять ту работу, что уже была: человек или
@@ -283,7 +293,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a window
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":"…"}
 → {"type":"request","id":1,"do":"read","query":"window.state","place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"revision":"…","event":"…","items":{"version":"…","place":{"variant":1},"player":{"at":"0s","is_playing":false,"rate":1.0,"sound":"heard","is_without_gaps":false},"chosen":{},"open":{},"tools":{"on_clips":"select","links_clips":true,"closes_gaps":true}}}}
@@ -295,7 +305,7 @@ macOS отвечает «connection refused» и живому редактору
 ← {"type":"refused","id":4,"refusal":{"code":"out_of_range","reason":"value.out_of_range","field":"at","details":{"least":"0s","most":"8s"}}}
 ```
 
-- **Место** в `read` называют корнем любой ветки: окно открыто на своей, и она названа в ответе. В `seen` стоит `event` из последнего ответа или события.
+- **Место** в `read` называют корнем любой ветки: окно открыто на своей, и она названа в ответе. В `seen` стоит `event` из последнего ответа на чтение.
 - **Подсветка** у коннектора одна: новая снимает прежнюю, `"nothing"` гасит. Она переживает ваш уход: сценарий может показать и закончить. Гаснет она,
   когда человек нажал `Show` или закрыл подпись, предмет пропал, проект сменился или коннектору закрыли вход. `why` — одна строка до 200 знаков.
   Указать можно на клип, переход, маркер, ключ, слова, отрезок, а внутри клипа — на правку, маску, булавку, зону, силу и предмет слежения. Предмет в
@@ -326,7 +336,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a card
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","deliveries":["raw"]}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
 ← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
@@ -371,7 +381,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the settings
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"read","query":"settings.get","input":{"names":["noise.strength","interface.theme"]},"place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"items":{"version":1,"values":{"noise.strength":100,"interface.theme":"dark"}}}}
@@ -411,7 +421,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the shelves
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"act","operation":"shelf-1","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":37.5}}}
 ← {"type":"done","id":1,"output":{"version":2,"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","changed":true}}
@@ -511,9 +521,9 @@ SIGTERM, SIGHUP, Ctrl+C и закрытый stdin (с `--stdin`) заканчи�
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":"…"}
-→ {"type":"request","id":1,"do":"act","operation":"play-1","seen":9,"action":"player.play"}
+→ {"type":"request","id":1,"do":"act","operation":"play-1","seen":"…","action":"player.play"}
 ← {"type":"refused","id":1,"refusal":{"code":"unavailable","reason":"window.absent"}}
 ```
 

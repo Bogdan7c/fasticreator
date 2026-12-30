@@ -248,7 +248,7 @@ fn what_the_service_confirmed_at_its_end_is_in_the_file() {
     let (connector, secret) = &helper;
     let mut lines = vec![
         json!({ "type": "knock", "connector": connector, "secret": secret }),
-        json!({ "type": "hello", "version": { "major": 0, "minor": 6 }, "name": "In a hurry" }),
+        json!({ "type": "hello", "version": { "major": 0, "minor": 7 }, "name": "In a hurry" }),
     ];
     // Просьбы идут, не дожидаясь ответов: конец застанет службу посреди них.
     lines.extend((1..=ASKED).map(|number| match is_about_project(number) {

@@ -127,6 +127,16 @@ impl Hub {
         self.limits = limits;
     }
 
+    /// Задаёт, с какого номера считать события этого запуска. Зовут до первого клиента.
+    pub fn count_events_from(&mut self, number: EventNumber) {
+        self.stream.count_from(number);
+    }
+
+    /// Номер из другого запуска ядра: меньше всего, что выдано в этом.
+    pub fn is_before_counting(&self, number: EventNumber) -> bool {
+        self.stream.is_before_counting(number)
+    }
+
     /// Номер последнего события: тот, с которым читают снимок документа.
     pub fn last_event(&self) -> EventNumber {
         self.stream.last()

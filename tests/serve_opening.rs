@@ -1,13 +1,14 @@
 //! Программа открыла проект и действует дальше, а человек тем временем открыл другой: дело программы не должно лечь в чужой
 //! проект. Настоящие процессы и настоящие файлы; та же проверка библиотекой `client` и своими строками по каналу.
 //!
-//! «Человек» здесь — вторая программа с правом открывать: для службы смена проекта им и окном одна и та же.
+//! «Человек» здесь — вторая программа с правом открывать: для службы смена проекта им и окном одна и та же. Он же
+//! перезапускает редактор с другим проектом, пока программа переподключается.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod service;
 
 use client::{
-    Client, Error,
+    Client, Dial as _, Entrance, Error, Local, Settings,
     protocol::{Place, VERSION, VariantId},
 };
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ use std::{
     io::{BufRead as _, BufReader, Write as _},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -189,5 +191,86 @@ fn the_answer_to_open_names_its_own_event() {
     );
     assert_eq!(fs::read(&table.theirs).unwrap(), before, "чужой файл цел");
     drop((raw, person));
+    assert!(service.stop().status.success());
+}
+
+/// Программа, которая после обрыва возвращается сама. Где служба, ей говорят заново: у каждого запуска свой адрес.
+struct Staying {
+    client: Client,
+    address: Arc<Mutex<PathBuf>>,
+}
+
+impl Staying {
+    fn connect(service: &Service, (connector, secret): &(String, String)) -> Self {
+        let address = Arc::new(Mutex::new(service.address.clone()));
+        let found = Arc::clone(&address);
+        let dial = move || Local::at(found.lock().unwrap().clone()).dial();
+        let entrance = Entrance::knock(connector, secret).unwrap();
+        let settings = Settings {
+            reconnect_for: PATIENCE,
+            ..settings()
+        };
+        let client = Client::connect(dial, entrance, settings).unwrap();
+        Self { client, address }
+    }
+
+    /// Останавливает службу, запускает другую с этим проектом и ждёт, пока программа вернётся.
+    fn restart(&self, machine: &Machine, service: Service, project: &Path) -> Service {
+        let former = self.client.welcome().session;
+        assert!(service.stop().status.success());
+        let service = machine.serve(Some(project));
+        self.address.lock().unwrap().clone_from(&service.address);
+        wait("программа вернулась", || {
+            self.client.welcome().session != former
+        });
+        service
+    }
+}
+
+/// С прежним проектом после перезапуска программа работает дальше. С другим — ничего не делает, пока не прочтёт, что
+/// открыто; а тому, кто говорит своими словами и помнит номер прошлого запуска, отказывает само ядро.
+#[test]
+fn after_a_restart_with_another_project_nothing_is_done_unseen() {
+    let table = Table::new("serve-restart");
+    let (machine, mine, theirs) = (&table.machine, &table.mine, &table.theirs);
+    let service = machine.serve(Some(mine));
+    let staying = Staying::connect(&service, &table.helper);
+    let client = &staying.client;
+    // Записанный файл помнит, что это за проект: после перезапуска он тот же.
+    client.act("project.save", json!({})).unwrap();
+    let mut raw = Raw::come(&service.address, &table.helper);
+    let seen_before = raw.ask(json!({ "do": "situation" }))["situation"]["event"].clone();
+
+    let service = staying.restart(machine, service, mine);
+    client.act("project.save", json!({})).unwrap();
+    let read = client.situation().unwrap().revision;
+
+    let service = staying.restart(machine, service, theirs);
+    let before = fs::read(theirs).unwrap();
+    assert_eq!(
+        reason(client.act("project.save", json!({}))),
+        "project.replaced"
+    );
+    let edit = client.edit(Place::root(VariantId(1)), read);
+    let edit = edit.command("marker.add", json!({ "at": "9s" }));
+    assert_eq!(reason(edit.send()), "project.replaced");
+    let mut raw = Raw::come(&service.address, &table.helper);
+    // Номер прошлого запуска мог оказаться и больше всех нынешних, поэтому причина одна из двух. Ноль — заведомо не отсюда.
+    let refused = raw.act("project.save", &seen_before, json!({}));
+    let why = &refused["refusal"]["reason"];
+    assert!(
+        why == "project.replaced" || why == "event.unknown",
+        "{refused}"
+    );
+    let refused = raw.act("project.save", &json!(0), json!({}));
+    assert_eq!(
+        refused["refusal"]["reason"], "project.replaced",
+        "{refused}"
+    );
+    assert_eq!(fs::read(theirs).unwrap(), before, "чужой файл цел");
+
+    client.situation().unwrap();
+    client.act("project.save", json!({})).unwrap();
+    drop((raw, staying));
     assert!(service.stop().status.success());
 }

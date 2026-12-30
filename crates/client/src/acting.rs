@@ -18,15 +18,16 @@ impl Client {
             input,
         };
         let replaces_project = REPLACING.contains(&action.action.as_str());
-        let output = match self.ask(Request::Act(action))? {
-            ServerMessage::Done { output, .. } => output,
-            _ => return Err(Error::Unexpected),
+        let (answer, kernel) = self.ask_naming_the_kernel(Request::Act(action))?;
+        let ServerMessage::Done { output, .. } = answer else {
+            return Err(Error::Unexpected);
         };
         if replaces_project {
             // Ответ называет событие самой смены: о ней программа теперь знает, о поздней чужой — ещё нет.
             let opened: ProjectOpened =
                 serde_json::from_value(output.clone()).map_err(|_| Error::Unexpected)?;
-            self.link.program_knows(opened.event);
+            let ProjectOpened { event, project } = opened;
+            self.link.program_knows(&kernel, event, project);
         }
         Ok(output)
     }
@@ -52,7 +53,7 @@ impl Client {
     ) -> Result<Job, Error> {
         loop {
             let gaps = self.link.gaps();
-            let jobs = self.situation_for_library()?.jobs;
+            let jobs = self.situation_for_library()?.0.jobs;
             let known = jobs.into_iter().find(|known| known.id == job);
             let mut now = known.ok_or_else(|| forgotten(job))?;
             loop {

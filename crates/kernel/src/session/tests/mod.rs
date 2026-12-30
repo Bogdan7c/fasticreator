@@ -123,6 +123,7 @@ impl Table {
                 requests_at_once: 8,
             },
             history,
+            events_from: EventNumber(0),
         };
         let ports = ports(Ports {
             clock: Arc::new(Ticking::default()),

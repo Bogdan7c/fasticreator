@@ -2418,13 +2418,17 @@
               "items": {"$ref":"#/$defs/Delivery"},
               "type": "array"
             },
+            "event": {
+              "$ref": "#/$defs/EventNumber",
+              "description": "Последнее событие на тот же миг, что и `project`: проект открыт к этому событию. С него подписываются, и смену,\nслучившуюся позже, клиент услышит, а не примет за увиденную. Номера каждого запуска ядра свои."
+            },
             "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
             "limits": {"$ref":"#/$defs/Limits"},
             "project": {"$ref":"#/$defs/ProjectId"},
             "session": {"$ref":"#/$defs/SessionId"},
             "version": {"$ref":"#/$defs/Version"}
           },
-          "required": ["version","session","client","project","grants","limits","capabilities"],
+          "required": ["version","session","client","project","event","grants","limits","capabilities"],
           "type": "object"
         },
         "WindowPart": {
@@ -3045,7 +3049,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":6}
+    "version": {"major":0,"minor":7}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",

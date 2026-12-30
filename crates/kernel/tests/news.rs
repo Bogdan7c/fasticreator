@@ -448,3 +448,29 @@ fn a_waiting_client_is_woken() {
     let heard = hear(&mut hub.lock().unwrap(), connected.link, at(0));
     assert_eq!(heard.events.len(), 1);
 }
+
+/// Счёт запуска начинается не с нуля. Номер другого запуска — раньше начала счёта или дальше последнего — получает разрыв:
+/// что после него случилось, здесь не знают.
+#[test]
+fn a_number_from_another_run_is_answered_with_a_gap() {
+    let mut hub = hub();
+    hub.count_events_from(EventNumber(100));
+    let grants = [Right::ReadProject].map(allow);
+    let link = join_guest(&mut hub, "reader", grants.to_vec(), at(0));
+    hub.publish(from_kernel(edited(1, 1)), at(0));
+    let last = hub.last_event();
+    assert!(hub.is_before_counting(EventNumber(99)));
+    assert!(!hub.is_before_counting(EventNumber(100)));
+    for foreign in [EventNumber(0), EventNumber(99), EventNumber(last.0 + 1)] {
+        listen_after(&mut hub, link, &[Topic::Document], foreign, at(1));
+        let gap = hear(&mut hub, link, at(1)).gap;
+        assert_eq!(gap.map(|gap| gap.resume_after), Some(last), "{foreign:?}");
+    }
+    // Начало счёта — свой номер: с него досказывают всё по порядку.
+    listen_after(&mut hub, link, &[Topic::Document], EventNumber(100), at(1));
+    let heard = hear(&mut hub, link, at(1));
+    assert_eq!(heard.gap, None);
+    let numbers: Vec<_> = heard.events.iter().map(|event| event.number).collect();
+    assert!(last.0 > 101, "{last:?}");
+    assert_eq!(numbers.last(), Some(&last), "{numbers:?}");
+}

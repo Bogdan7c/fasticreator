@@ -16,8 +16,8 @@ use crate::{
     line::{Dial, Incoming, NotSent, Outgoing},
 };
 use protocol::{
-    ClientMessage, EventNumber, Greeting, Refusal, RefusalCode, Resume, ServerMessage, Topic,
-    VERSION, Welcome,
+    ClientMessage, EventNumber, Greeting, ProjectId, Refusal, RefusalCode, Resume, ServerMessage,
+    SessionId, Topic, VERSION, Welcome,
 };
 use state::{Over, Phase, State};
 use std::{
@@ -149,14 +149,14 @@ impl Link {
         known.unwrap_or_else(|| Welcome::clone(&self.first))
     }
 
-    /// Последнее событие, о котором клиент знает. Подписан он всегда, поэтому ноль бывает только у ядра без событий.
+    /// Последнее событие, которое видела программа: см. [`news::Listening::seen`].
     pub fn seen(&self) -> EventNumber {
-        let seen = self.shared.state().listening.seen();
-        seen.unwrap_or(EventNumber(0))
+        self.shared.state().listening.seen()
     }
 
-    pub fn program_knows(&self, up_to: EventNumber) {
-        self.shared.state().listening.program_knows(up_to);
+    pub fn program_knows(&self, kernel: &SessionId, up_to: EventNumber, project: ProjectId) {
+        let mut state = self.shared.state();
+        state.listening.program_knows(kernel, up_to, project);
     }
 
     pub fn close(&self) {
@@ -190,7 +190,7 @@ impl Shared {
                     outgoing.set_largest_message(welcome.limits.largest_message_bytes);
                 }
                 let mut state = self.state();
-                state.welcome = Some(welcome.clone());
+                state.welcomed(welcome.clone());
                 if matches!(state.phase, Phase::Arriving) {
                     state.phase = Phase::Here;
                 }

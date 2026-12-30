@@ -533,7 +533,10 @@ impl Inside {
                 .in_field("seen")
                 .with("event", last.0));
         }
-        if self.world.number > FIRST_WORLD && seen < self.world.first.event {
+        // Номер другого запуска ничего не говорит о том, что открыто сейчас: в этом запуске клиент ещё ничего не видел.
+        let is_from_another_run = self.hub.is_before_counting(seen);
+        let is_before_the_switch = self.world.number > FIRST_WORLD && seen < self.world.first.event;
+        if is_from_another_run || is_before_the_switch {
             return Err(self.replaced().in_field("seen"));
         }
         Ok(())
