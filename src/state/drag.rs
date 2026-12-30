@@ -17,6 +17,7 @@ use crate::model::project::{PlacedClip, PlannedClip};
 use crate::model::ids::ClipId;
 // Импортируем точное время: сдвиг считается в тиках, а не в пикселях.
 use crate::model::time::Time;
+use std::collections::HashSet;
 
 // Что именно тянет пользователь: от этого зависит расчёт предпросмотра.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,7 +409,8 @@ impl Marquee {
     /// поэтому клип, с которого рамка сошла, снова не выделен.
     pub fn selection_with(&self, touched: &[ClipId]) -> Vec<ClipId> {
         let mut clips = self.kept.clone();
-        clips.extend(touched.iter().filter(|clip| !self.kept.contains(clip)));
+        let kept: HashSet<_> = self.kept.iter().collect();
+        clips.extend(touched.iter().filter(|clip| !kept.contains(clip)));
         clips
     }
 }
