@@ -51,6 +51,10 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             "Another Fasticreator window is already downloading this model."
         }
         Some(reasons::MODEL_NOT_STORED) => return format!("The model could not be saved{why}."),
+        Some(reasons::RESULT_NOT_STORED) => return format!("The result could not be saved{why}."),
+        Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
+            "Nobody knows how this work ended. Check the result before you start it again."
+        }
         _ => core_refusal_text(refusal),
     };
     words.to_owned()
@@ -63,6 +67,7 @@ pub(crate) fn not_relinked_text(file: &str, refusal: &Refusal) -> String {
         Some(reasons::MEDIA_HAS_NO_SOUND) => "it has no sound.",
         Some(reasons::MEDIA_OTHER_KIND) => "a still image and a video cannot replace each other.",
         Some(MEDIA_TOO_SHORT) => "it is shorter than the part used in the project.",
+        Some(reasons::MEDIA_FILE_CHANGED) => "it changed while it was being read. Try again.",
         Some(reasons::MEDIA_FILE_MISSING) => {
             return format!("{file}: The media source is missing.");
         }
@@ -112,6 +117,8 @@ mod tests {
             reasons::MODEL_NO_SPACE,
             reasons::MODEL_BUSY,
             reasons::MODEL_NOT_STORED,
+            reasons::RESULT_NOT_STORED,
+            reasons::JOB_FORGOTTEN,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
         }
@@ -122,6 +129,7 @@ mod tests {
             MEDIA_TOO_SHORT,
             reasons::MEDIA_FILE_MISSING,
             reasons::MEDIA_FILE_UNREADABLE,
+            reasons::MEDIA_FILE_CHANGED,
         ] {
             texts.push(not_relinked_text("a.mp4", &told(reason)));
         }

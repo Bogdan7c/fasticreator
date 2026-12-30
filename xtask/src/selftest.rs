@@ -304,11 +304,33 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
     },
     Case {
+        title: "окно ходит на диск: само, прямо из панели и через полку моделей",
+        changes: &[
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn probe(shelf: &dyn ModelLibrary, path: &Path) -> bool { path.is_file() }\n",
+            ),
+            Change::Append(
+                "src/ui/mod.rs",
+                "\nfn probe() { let _ = std::fs::metadata(\"film\"); }\n",
+            ),
+        ],
+        expected: &[
+            "новое нарушение: service | src/app/preview.rs | ModelLibrary",
+            "новое нарушение: service | src/app/preview.rs | is_file",
+            "новое нарушение: service | src/ui/mod.rs | fs",
+        ],
+    },
+    Case {
         title: "служба на своём месте, её инструменты и потоки самого окна — не нарушение",
         changes: &[
             Change::Append(
                 "src/session/works/tools.rs",
                 "\nfn probe() { std::thread::Builder::new(); std::fs::metadata(\"film\"); }\n",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn stays(known: &KnownModels, next: Next) { let _ = Next::File; }\n",
             ),
             Change::Append(
                 "src/app/file_dialogs.rs",

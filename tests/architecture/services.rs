@@ -7,6 +7,10 @@
 //! - исполнитель, которого окно держит у себя: `dyn` в `src/app/services.rs`;
 //! - просьба, ответа на которую ждут в кадре: `Request::Act`. Просят через `WindowController::order`.
 //!
+//! И на диск окно не ходит: он умеет зависнуть, а вместе с ним завис бы кадр. Это два запрета. Сам поход виден по имени (`fs`, `is_file`,
+//! `metadata`), в `src/app` и в `src/ui`. А поход через чужой крейт виден по типу, у которого каждый вопрос — это диск ([`DISK_TYPES`]): таких у столов
+//! окна нет вовсе, им достаётся память о том же, например `KnownModels`.
+//!
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
 //! поток работ. Поэтому `fs`, `File` и `canonicalize` в `src/session/works` не пишут. Файлы, где живут сами инструменты, названы здесь.
 //!
@@ -22,8 +26,25 @@ const EXECUTORS: &str = "src/app/services.rs";
 
 /// Чем ходят на диск мимо [`Tools`].
 const DISK: &[&str] = &["fs", "File", "OpenOptions", "canonicalize", "read_dir"];
+/// То же для окна. Слово `File` здесь ещё и имя вариантов, а настоящий `File` без `fs` не назвать.
+const LOOKS: &[&str] = &[
+    "fs",
+    "OpenOptions",
+    "canonicalize",
+    "read_dir",
+    "metadata",
+    "symlink_metadata",
+    "is_file",
+    "is_dir",
+    "try_exists",
+];
+/// Типы, у которых любой вопрос — поход на диск. В окне им места нет: диском занята служба, а окно спрашивает то, что она запомнила.
+const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "FileStamp"];
+/// Где окну собирают его исполнителей и отдают их службам.
+const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
 /// Инструменты служб: здесь диску и место.
-const TOOLS: &str = "src/session/works/tools.rs";
+const TOOLS: &[&str] = &["src/session/works/tools.rs", "src/session/works/drafts.rs"];
+const PANELS: &str = "src/ui/";
 
 /// Потоки, которые службами не бывают: без них окно не ответит человеку или системе.
 const OWN_THREADS: &[(&str, &str)] = &[
@@ -58,8 +79,14 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
         let mut found = Vec::new();
         if file.path.starts_with(WINDOW) {
             scan(&file.trees, &file.path, &mut found);
-        } else if file.path.starts_with(WORKS) && file.path != TOOLS {
-            scan_for_disk(&file.trees, &mut found);
+            scan_for_disk(&file.trees, &[LOOKS], &mut found);
+            if !ASSEMBLY.contains(&file.path.as_str()) {
+                scan_for_disk(&file.trees, &[DISK_TYPES], &mut found);
+            }
+        } else if file.path.starts_with(PANELS) {
+            scan_for_disk(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
+        } else if file.path.starts_with(WORKS) && !TOOLS.contains(&file.path.as_str()) {
+            scan_for_disk(&file.trees, &[DISK], &mut found);
         }
         findings.extend(found.into_iter().map(|(target, line)| Finding {
             rule: "service",
@@ -110,11 +137,12 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
     }
 }
 
-fn scan_for_disk(trees: &[Tree], found: &mut Vec<(String, u32)>) {
+fn scan_for_disk(trees: &[Tree], names: &[&[&str]], found: &mut Vec<(String, u32)>) {
+    let is_disk = |name: &str| names.iter().any(|names| names.contains(&name));
     for tree in trees {
         match tree {
-            Tree::Group { trees, .. } => scan_for_disk(trees, found),
-            Tree::Ident { name, line } if DISK.contains(&name.as_str()) => {
+            Tree::Group { trees, .. } => scan_for_disk(trees, names, found),
+            Tree::Ident { name, line } if is_disk(name) => {
                 found.push((name.clone(), *line));
             }
             _ => {}
