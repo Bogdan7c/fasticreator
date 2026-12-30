@@ -136,7 +136,7 @@ fn window(theme: &str, presence: Presence) -> Harness<'static, EditorApp> {
     let app = ui.state_mut();
     app.replace_document(talk(), DocumentOrigin::New);
     for model in ["whisper-large-v3", "omniasr-ctc-300m"] {
-        app.fake_models.put(model, presence);
+        app.puts_model(model, presence);
     }
     app.state.library.select_tab(LibraryTab::Subtitles);
     settle(&mut ui);

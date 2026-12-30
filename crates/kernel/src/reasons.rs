@@ -136,6 +136,7 @@ operations::reasons! {
 
     // Службы.
     EXECUTORS_STUCK = "works.stuck", "Диск или другая часть системы не отвечает, и браться за такую работу пока некому. Повторить позже.";
+    RESULT_NOT_STORED = "works.not_stored", "Готовое не записалось на диск. Что именно случилось, говорит why.";
     SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
     MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
     MEDIA_OTHER_KIND = "media.other_kind", "Картинка и видео друг друга не заменяют.";

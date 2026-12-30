@@ -2,31 +2,27 @@
 use super::EditorApp;
 use crate::session::works::{
     attention::{LookedAt, Sight},
-    models::FETCH,
     relink::RELINK,
 };
 use std::time::Duration;
 
 impl EditorApp {
-    /// Раз в кадр, сразу после новостей ядра. Работу мог заказать и не человек: скачала модель чужая программа — она есть и у окна.
+    /// Модель на диске проверки стала такой, и служба об этом уже узнала.
+    #[cfg(test)]
+    pub(in crate::app) fn puts_model(&self, model: &str, presence: model_store::Presence) {
+        self.fake_models.put(model, presence);
+        self.engine_ports.look_at_models();
+    }
+
+    /// Раз в кадр, сразу после новостей ядра. Работу мог заказать и не человек.
     pub(super) fn follow_ended_works(&mut self) {
-        for job in self.controller.take_ended_works() {
-            match job.kind.as_str() {
-                RELINK => self.follow_ended_relink(&job),
-                // И остановленное скачивание оставляет на диске часть.
-                FETCH => self.look_at_models(),
-                _ => {}
+        for done in self.controller.take_done_works() {
+            if done.kind == RELINK {
+                self.follow_done_relink(&done);
             }
         }
         self.follow_relinks();
         self.follow_sound_balance();
-    }
-
-    /// Модели общие: появилась нужная одному — пригодится и другим.
-    fn look_at_models(&mut self) {
-        self.tracking_network.look_at_disk();
-        self.look_for_object_networks();
-        self.transcript.look_at_models();
     }
 
     /// Говорит фону, что сейчас на экране: можно ли занимать видеокарту, решает он сам. `now` — время окна в секундах.

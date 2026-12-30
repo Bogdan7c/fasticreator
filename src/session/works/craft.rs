@@ -2,16 +2,17 @@
 //!
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
-use super::underway::Underway;
+use super::{drafts::Draft, underway::Underway};
 use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
 };
 use document::editor::Batch;
-use kernel::{Asked, Frozen, Host, NotMade, WhileInHand};
+use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
 use model_store::Catalogue;
-use operations::Access;
-use protocol::{ActsOn, HistoryEffect, InputVersions, Priority, Refusal, Right, Value, VariantId};
+use protocol::{
+    ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Right, Value, VariantId,
+};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Map;
@@ -61,7 +62,8 @@ pub struct Described {
     pub summary: &'static str,
     pub occupation: Occupation,
     /// Права, без которых действие не начать. Той, что правит документ, нужно [`Right::EditDirectly`]: в своей ветке клиента его заменит
-    /// меньшее. Файлы добавляет [`Craft::access`].
+    /// меньшее. Той, что откроет названный заказчиком файл, — [`Right::ReadFiles`]: на который именно, сверят, когда она до него дойдёт
+    /// ([`Underway::enter`]).
     pub rights: &'static [Right],
     pub acts_on: ActsOn,
     pub history: HistoryEffect,
@@ -75,23 +77,20 @@ pub struct Described {
 /// работы, а всё небыстрое делает [`Craft::make`], у которого есть [`Tools`](super::Tools).
 pub struct Asking<'a> {
     pub asked: &'a Asked,
-    /// Какие бывают модели. Скачаны ли они, знает только диск.
+    /// Какие бывают модели.
     pub models: &'a Catalogue,
-    host: &'a Host,
 }
 
 impl<'a> Asking<'a> {
-    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue, host: &'a Host) -> Self {
-        Self {
-            asked,
-            models,
-            host,
-        }
+    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue) -> Self {
+        Self { asked, models }
     }
 
-    /// Подтверждённый документ той ветки и того проекта, о которых просили. По нему и считают: вышедшее позже результата не касается.
+    /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Нет его только
+    /// у службы, которой до веток нет дела ([`ActsOn::Whole`]).
     pub fn frozen(&self) -> Result<Frozen, Refusal> {
-        self.host.frozen(self.asked.project, self.asked.variant)
+        let frozen = self.asked.frozen.clone();
+        frozen.ok_or_else(|| Refusal::new(RefusalCode::Failed).because(reasons::CRASHED))
     }
 }
 
@@ -121,19 +120,50 @@ impl<Errand> Ordered<Errand> {
 /// Собирает пакет готовой правки. Зовут её не один раз, поэтому собирать надо по документу из самого пакета.
 pub type Commands = Box<dyn Fn(&mut Batch) -> Result<(), NotMade> + Send>;
 
+/// Рассказывает о документе, каким он выйдет: числа и номера, а не слова.
+pub type Told = Box<dyn Fn(&Project) -> Map<String, Value> + Send>;
+
+/// Последний взгляд перед тем, как правка выйдет. Здесь ещё можно сходить на диск: под замком ядра и рядом с ним уже нельзя.
+pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
+
 /// Готовая правка: пакет, который выйдет одной записью истории от имени заказчика.
 pub struct Edit {
     pub place: Place,
     pub while_in_hand: WhileInHand,
-    /// Что ответить вместе с итогом: числа, а не слова. Версию ядро допишет само.
-    pub told: Map<String, Value>,
+    /// Что ответить вместе с итогом. Версию ядро допишет само.
+    pub told: Told,
+    /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
+    pub last_look: LastLook,
     pub commands: Commands,
 }
 
+/// Готовые файлы. Место им даёт образец, а не служба: под замком сверит входы и отмену, поставит и только тогда скажет «готово».
+pub struct Files {
+    pub drafts: Vec<Box<dyn Draft>>,
+    pub told: Map<String, Value>,
+}
+
+/// Ответы для всех служб: что документ теперь знает о своих файлах.
+pub struct Answers {
+    /// Что было известно, когда за дело взялись: [`Frozen::knowledge`].
+    pub seen: Knowledge,
+    /// Тот же набор вместе с новым.
+    pub known: Knowledge,
+    pub told: Map<String, Value>,
+}
+
 /// Чем кончился расчёт.
+///
+/// Нужно и то и другое — по дороге ставят на место файлы ([`Underway::publish`]), а кончают остальным.
 pub enum Made {
-    /// Всё уже случилось вне документа, а это рассказ о том.
+    /// Посчитанное целиком в ответе. На диске и в документе служба ничего не оставила.
     Told(Map<String, Value>),
+    Files(Files),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится разбору звука и физике")
+    )]
+    Learned(Answers),
     Edit(Edit),
 }
 
@@ -171,15 +201,9 @@ pub trait Craft: Send + Sync + 'static {
         None
     }
 
-    /// Файлы, на которые нужно право. Открывать их потом надо по настоящим путям: [`Asked::real`].
-    fn access(&self, input: &Self::Input) -> Result<Vec<Access>, Refusal> {
-        let _ = input;
-        Ok(Vec::new())
-    }
-
     /// Разбирает просьбу, находит в документе то, о чём она, и снимает всё, что понадобится расчёту. Отказывают здесь только в том, что видно
-    /// сразу. Заказчик ждёт ответа, поэтому считать нельзя, а инструментов для этого [`Asking`] и не даёт. Окно не ждёт и этого: его просьбы
-    /// составляют в стороне ([`super::Clerk`]).
+    /// сразу. Заказчик ждёт ответа, поэтому считать нельзя, а инструментов для этого [`Asking`] и не даёт. Путь к файлу кладут в поручение, каким его
+    /// прислали: куда он ведёт, узнают в [`make`](Self::make). Окно не ждёт и этого: его просьбы составляют в стороне ([`super::Clerk`]).
     fn order(
         &self,
         input: Self::Input,

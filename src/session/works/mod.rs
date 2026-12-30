@@ -11,6 +11,8 @@
 //! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
+//! | [`drafts`] | Готовые файлы, которые ждут своего места |
+//! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
 //! | [`models`] | `models.fetch` и чтение `models.list` |
@@ -20,8 +22,10 @@ pub mod balance;
 mod clerk;
 mod craft;
 mod crew;
+mod drafts;
 #[cfg(test)]
 pub mod fake;
+mod known_models;
 pub mod models;
 pub mod relink;
 mod row;
@@ -33,17 +37,20 @@ mod underway;
 
 pub use clerk::{Clerk, Ticket};
 pub use crew::Patience;
+pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Staff};
+#[cfg(test)]
+pub use tools::Examined;
 pub use tools::{Examine, Heard, Tools, examine_files};
 
 use craft::Asking;
 use crew::Crew;
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, WeakHost, reasons};
-use operations::Access;
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
-use row::Row;
+use row::{Row, without_hands};
 use service::{Of, Service};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Все службы. Новая — модуль рядом и строка здесь.
 fn all() -> Vec<Arc<dyn Service>> {
@@ -65,8 +72,6 @@ enum Shift {
 
 /// Порт, через который службы просят и спрашивают.
 pub(super) struct WorksPort {
-    /// Порт живёт внутри сессии, поэтому держать её сам не может.
-    host: OnceLock<WeakHost>,
     services: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
     shift: Mutex<Shift>,
@@ -99,8 +104,7 @@ impl Actions for WorksPort {
             Shift::Working(crew) if crew.serves(self.service(action)?.occupation()) => {
                 return Ok(());
             }
-            // Все, кто делает такое, зависли, а новых больше не заводят.
-            Shift::Working(_) => (RefusalCode::Busy, reasons::EXECUTORS_STUCK),
+            Shift::Working(_) => return Err(without_hands()),
             Shift::NotStarted => (RefusalCode::Unavailable, reasons::ENGINE_NOT_HERE),
             Shift::Over => (RefusalCode::Unavailable, reasons::SESSION_CLOSING),
         };
@@ -111,14 +115,13 @@ impl Actions for WorksPort {
         self.service(action).ok()?.variant_of(input)
     }
 
-    fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
-        self.service(action)?.access(input)
+    /// Служба идёт на диск сама, в своём потоке: [`underway::Underway::enter`].
+    fn names_files_later(&self, action: &str) -> bool {
+        self.service(action).is_ok()
     }
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let host = self.host.get().and_then(WeakHost::upgrade);
-        let host = host.ok_or_else(|| Refusal::new(RefusalCode::Unavailable))?;
-        let asking = Asking::new(asked, self.tools.models.catalogue(), &host);
+        let asking = Asking::new(asked, self.tools.models.known().catalogue());
         let order = self.service(action)?.order(input, &asking)?;
         Ok(Acted::Ordered(Box::new(order)))
     }
@@ -131,7 +134,7 @@ impl Readings for WorksPort {
 
     fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
         Ok(Reading {
-            items: models::list(&*self.tools.models),
+            items: models::list(&self.tools.models),
             next: None,
         })
     }
@@ -141,6 +144,8 @@ impl Readings for WorksPort {
 pub struct Works {
     pub(super) port: Arc<WorksPort>,
     row: Option<Row>,
+    /// Кто смотрит, какие модели скачаны.
+    lookout: Option<Lookout>,
 }
 
 impl Works {
@@ -151,8 +156,8 @@ impl Works {
     fn of(services: Vec<Arc<dyn Service>>, tools: Tools) -> Self {
         let services = services.into_iter();
         Self {
+            lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
-                host: OnceLock::new(),
                 services: services.map(|own| (own.capability(), own)).collect(),
                 tools,
                 shift: Mutex::new(Shift::NotStarted),
@@ -165,12 +170,6 @@ impl Works {
         &self.port.tools
     }
 
-    /// Сессия появляется позже своих портов.
-    pub(super) fn serve(&self, host: &Host) {
-        // Второй сессии у порта не бывает.
-        let _ = self.port.host.set(host.weak());
-    }
-
     /// Начинает работать.
     pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
         let services = self.port.services.iter();
@@ -181,9 +180,17 @@ impl Works {
         Ok(())
     }
 
+    /// Занят ли хоть один поток этого рода.
+    #[cfg(test)]
+    fn is_busy(&self, occupation: craft::Occupation) -> bool {
+        let row = self.row.as_ref();
+        row.is_some_and(|row| row.crew().is_busy(occupation))
+    }
+
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.
     pub fn close(&mut self) {
         self.port.turn(Shift::Over);
         self.row = None;
+        self.lookout = None;
     }
 }

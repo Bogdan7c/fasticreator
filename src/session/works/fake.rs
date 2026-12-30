@@ -1,5 +1,5 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
-use super::{Examine, Tools, attention::Attention};
+use super::{Examine, Examined, ModelShelf, Tools, attention::Attention};
 use crate::{
     engine::{
         models::fake::FakeModels,
@@ -32,11 +32,13 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// Настоящий файл читает по-настоящему, а о выдуманном рассказывает по его имени.
 pub fn examine_by_name() -> Examine {
     Arc::new(|path, stop| {
-        if Path::new(path.as_str()).exists() {
-            let still_duration = Time::from_ticks(TICKS_PER_SECOND);
-            return examine_until(path, still_duration, move || stop.is_raised());
-        }
-        Ok(simulated_report(path))
+        Examined::reading(path, || {
+            if Path::new(path.as_str()).exists() {
+                let still_duration = Time::from_ticks(TICKS_PER_SECOND);
+                return examine_until(path, still_duration, move || stop.is_raised());
+            }
+            Ok(simulated_report(path))
+        })
     })
 }
 
@@ -110,7 +112,7 @@ pub fn spoken_film_from(voice: &Path) -> (Project, MediaId, TrackId) {
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     Tools {
         workshop,
-        models: Arc::new(FakeModels::default()),
+        models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
         heard: Default::default(),
         attention: Attention::new(exports.clone()),

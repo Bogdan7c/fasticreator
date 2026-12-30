@@ -16,6 +16,7 @@ mod variants;
 #[path = "window_works.rs"]
 mod works;
 pub(super) use variants::NotShown;
+pub(super) use works::DoneWork;
 
 use crate::editor::{
     AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
@@ -30,7 +31,7 @@ use crate::model::{
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::session::works::Clerk;
 use crate::state::client_view::{ClientView, Seat};
-use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
+use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};
 use protocol::{EventBody, Job, Refusal, RefusalCode, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
@@ -89,7 +90,7 @@ pub struct WindowController {
     home: ProjectHome,
     /// Ветки проекта, главная первой, на миг последней новости.
     variants: Vec<Variant>,
-    /// Работы, о конце которых ядро уже сказало, а окно ещё не смотрело.
+    /// Работы, о конце которых ядро уже сказало, а окно ещё не смотрело. Столы получают из них только готовое: [`Self::take_done_works`].
     ended_works: Vec<Job>,
     /// Составляет просьбы к службам: ждать ответа окну нельзя.
     clerk: Clerk,
@@ -158,6 +159,11 @@ impl WindowController {
     /// Связь окна для потока, который сравнивает ветки: читает и примеряет он от того же лица, но кадра не держит.
     pub(super) fn line_for_reading(&self) -> (Session, Link) {
         (self.session.clone(), self.link)
+    }
+
+    /// Будит это окно из чужого потока.
+    pub(super) fn waker(&self) -> Waker {
+        self.ear.waker()
     }
 
     /// Новое ухо на те же новости: им ждут в стороне от окна.

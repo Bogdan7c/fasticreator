@@ -1,10 +1,11 @@
-//! Модели нейросетей глазами приложения: какие бывают, какие уже скачаны.
-use model_store::{Catalogue, Download, Model, Presence, Store, StoreError};
+//! Модели нейросетей на диске: какие бывают, какие уже скачаны и как скачать остальные.
+use model_store::{Catalogue, Download, Fetched, Model, Presence, Store, StoreError};
 use std::{path::PathBuf, sync::Arc};
 
 const MODELS_FOLDER: &str = "models";
 
-/// Каталог один на программу: его смотрят и окно, и потоки работ.
+/// Полка моделей. Каждый вопрос к ней — поход на диск, поэтому держит её тот, у кого для этого есть свой поток: служба моделей. Остальные помнят, что
+/// она рассказала.
 pub trait ModelLibrary: Send + Sync {
     /// Все модели по назначению. Моделей речи, слежения, поверхностей и края не меньше одной,
     /// первая предлагается сразу.
@@ -19,15 +20,15 @@ pub trait ModelLibrary: Send + Sync {
         model: &Model,
         on_change: OnChange,
     ) -> Result<Box<dyn ModelDownload>, StoreError>;
+}
 
-    /// Сколько байт модели ещё не скачано.
-    fn missing(&self, model: &Model) -> u64 {
-        match self.presence(model) {
-            Presence::Ready => 0,
-            // Все байты на месте, но сумма ещё не сверена: модель пока не готова.
-            Presence::Partial { bytes } => model.bytes().saturating_sub(bytes).max(1),
-            Presence::Absent => model.bytes(),
-        }
+/// Сколько байт модели ещё не скачано, если на диске лежит вот столько.
+pub fn missing(model: &Model, presence: Presence) -> u64 {
+    match presence {
+        Presence::Ready => 0,
+        // Все байты на месте, но имени у модели ещё нет: пока она не готова.
+        Presence::Partial { bytes } => model.bytes().saturating_sub(bytes).max(1),
+        Presence::Absent => model.bytes(),
     }
 }
 
@@ -38,7 +39,18 @@ pub trait ModelDownload {
     /// Сколько байт модели уже есть.
     fn done_bytes(&self) -> u64;
     /// Чем кончилось; ответ отдаётся один раз.
-    fn poll(&self) -> Option<Result<(), StoreError>>;
+    fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>>;
+}
+
+/// Скачанная и сверенная модель, которой осталось встать на место. Брошенная остаётся недокачанной: в другой раз её только сверят.
+pub trait FetchedModel: Send {
+    fn publish(self: Box<Self>) -> Result<(), StoreError>;
+}
+
+impl FetchedModel for Fetched {
+    fn publish(self: Box<Self>) -> Result<(), StoreError> {
+        Self::publish(*self).map(drop)
+    }
 }
 
 impl ModelDownload for Download {
@@ -46,8 +58,9 @@ impl ModelDownload for Download {
         self.progress().0
     }
 
-    fn poll(&self) -> Option<Result<(), StoreError>> {
-        Some(self.poll()?.map(|_| ()))
+    fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>> {
+        let fetched = self.poll()?;
+        Some(fetched.map(|own| Box::new(own) as Box<dyn FetchedModel>))
     }
 }
 
@@ -111,8 +124,9 @@ impl ModelLibrary for StoredModels {
 pub mod fake {
     use super::*;
     use std::{
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         sync::{Condvar, Mutex, MutexGuard},
+        thread::{self, ThreadId},
         time::Duration,
     };
 
@@ -128,10 +142,16 @@ pub mod fake {
         leaving: HashMap<String, Underway>,
         /// Брошенное уходит только с разрешения проверки.
         is_slow_to_leave: bool,
+        /// Скачаны и сверены, но места своего ещё не заняли: папка занята.
+        fetched: HashSet<String>,
+        /// Кто смотрит, как готовое встаёт на место.
+        on_publish: Option<Arc<dyn Fn() + Send + Sync>>,
         /// За какими моделями уже ходили, по порядку.
         started: Vec<String>,
-        /// Сколько раз заглядывали на диск.
-        looks: u64,
+        /// Какие потоки заглядывали на диск.
+        looks: Vec<ThreadId>,
+        /// Диск не отвечает: кто пошёл за моделью, тот и стоит.
+        is_frozen: bool,
     }
 
     struct Underway {
@@ -178,9 +198,26 @@ pub mod fake {
             self.world().started.clone()
         }
 
-        /// Сколько раз заглядывали на диск.
-        pub fn looks(&self) -> u64 {
-            self.world().looks
+        /// Сколько раз на диск заглядывал этот поток.
+        pub fn looks_from_here(&self) -> usize {
+            let here = thread::current().id();
+            self.world()
+                .looks
+                .iter()
+                .filter(|own| **own == here)
+                .count()
+        }
+
+        /// Диск перестал отвечать или ожил.
+        pub fn freeze(&self, is_frozen: bool) {
+            self.world().is_frozen = is_frozen;
+            self.world.1.notify_all();
+        }
+
+        /// Ждёт, пока кто-нибудь пойдёт на диск после этих походов. Ответ — сколько их стало.
+        pub fn wait_for_look(&self, after: usize) -> usize {
+            let is_looked = |world: &World| world.looks.len() > after;
+            self.wait("на диск так и не пошли", is_looked).looks.len()
         }
 
         /// Ждёт, пока за этой моделью пойдут.
@@ -216,13 +253,19 @@ pub mod fake {
             self.change(model, |own| own.done = done);
         }
 
-        /// Скачивание этой модели кончилось. Удачное ещё и кладёт её на диск.
+        /// Скачивание этой модели кончилось. На диске она появится, когда ей дадут место.
         pub fn finish(&self, model: &str, outcome: Result<(), StoreError>) {
-            self.wait_for(model);
-            if outcome.is_ok() {
-                self.put(model, Presence::Ready);
-            }
             self.change(model, |own| own.outcome = Some(outcome));
+        }
+
+        /// Зовут с того потока, который ставит модель на место, прямо перед этим.
+        pub fn before_publishing(&self, watch: impl Fn() + Send + Sync + 'static) {
+            self.world().on_publish = Some(Arc::new(watch));
+        }
+
+        /// Скачана, сверена и ждёт, скажут ли ей встать на место.
+        pub fn is_fetched(&self, model: &str) -> bool {
+            self.world().fetched.contains(model)
         }
 
         fn change(&self, model: &str, how: impl FnOnce(&mut Underway)) {
@@ -244,9 +287,44 @@ pub mod fake {
             self.models.world().underway[&self.model].done
         }
 
-        fn poll(&self) -> Option<Result<(), StoreError>> {
+        fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>> {
             let mut world = self.models.world();
-            world.underway.get_mut(&self.model).unwrap().outcome.take()
+            let outcome = world
+                .underway
+                .get_mut(&self.model)
+                .unwrap()
+                .outcome
+                .take()?;
+            Some(outcome.map(|()| {
+                world.fetched.insert(self.model.clone());
+                Box::new(FakeFetched {
+                    model: self.model.clone(),
+                    models: self.models.clone(),
+                }) as Box<dyn FetchedModel>
+            }))
+        }
+    }
+
+    struct FakeFetched {
+        model: String,
+        models: FakeModels,
+    }
+
+    impl FetchedModel for FakeFetched {
+        fn publish(self: Box<Self>) -> Result<(), StoreError> {
+            // Проверка вправе постоять здесь сколько угодно, поэтому вне замка.
+            let watch = self.models.world().on_publish.clone();
+            if let Some(watch) = watch {
+                watch();
+            }
+            self.models.put(&self.model, Presence::Ready);
+            Ok(())
+        }
+    }
+
+    impl Drop for FakeFetched {
+        fn drop(&mut self) {
+            self.models.world().fetched.remove(&self.model);
         }
     }
 
@@ -274,8 +352,9 @@ pub mod fake {
         }
 
         fn presence(&self, model: &Model) -> Presence {
-            let mut world = self.world();
-            world.looks += 1;
+            self.world().looks.push(thread::current().id());
+            self.world.1.notify_all();
+            let world = self.wait("диск так и не ожил", |world| !world.is_frozen);
             let known = world.presence.get(&model.id).copied();
             known.unwrap_or(Presence::Absent)
         }
@@ -291,7 +370,10 @@ pub mod fake {
         ) -> Result<Box<dyn ModelDownload>, StoreError> {
             let mut world = self.world();
             // Настоящая полка ответила бы так же: одну папку пишет кто-то один.
-            if world.underway.contains_key(&model.id) || world.leaving.contains_key(&model.id) {
+            if world.underway.contains_key(&model.id)
+                || world.leaving.contains_key(&model.id)
+                || world.fetched.contains(&model.id)
+            {
                 return Err(StoreError::Busy);
             }
             let underway = Underway {

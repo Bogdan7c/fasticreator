@@ -1,17 +1,17 @@
 //! Поиск потерянного файла глазами окна: выбранную замену проверяет и ставит служба
 //! [`media.source.relink`](crate::session::works::relink), а здесь говорят, что вышло.
-use super::EditorApp;
+use super::{EditorApp, window_controller::DoneWork};
 use crate::{
     model::{ids::MediaId, media::MediaSource, project::Place},
     session::works::{
         Ticket,
-        relink::{RELINK, RelinkInput, relinked},
+        relink::{RELINK, RelinkInput, relinked, version_of},
     },
     state::client_view::Seat,
     ui::notices,
 };
 use kernel::ProjectTurn;
-use protocol::{Job, JobState};
+use protocol::JobState;
 use std::path::Path;
 
 /// Замена, которую ещё проверяют.
@@ -67,25 +67,20 @@ impl EditorApp {
     }
 
     /// Источнику нашли файл — отсюда или из чужой программы, в этой ветке или в соседней. По этому пути файл есть, а потерян ли он в той
-    /// ветке, что на экране, видно по её собственному пути.
-    pub(super) fn follow_ended_relink(&mut self, job: &Job) {
-        let JobState::Done {
-            result: Some(told), ..
-        } = &job.state
-        else {
-            return;
-        };
-        let (Some(media), Some(input)) = (relinked(told), job.input) else {
+    /// ветке, что на экране, видно по её собственному пути. Замену уже отменили или сменили другой — о нынешнем пути эта находка молчит.
+    pub(super) fn follow_done_relink(&mut self, done: &DoneWork) {
+        let (Some((media, version)), Some(variant)) = (relinked(&done.told), done.variant) else {
             return;
         };
         let seat = Seat {
-            variant: input.variant,
+            variant,
             place: Place::MAIN,
         };
         // Ветку могли и убрать: тогда и искать больше нечего.
         if let Ok(document) = self.controller.read_from(seat)
             && let Some(path) = document
                 .media_source(media)
+                .filter(|source| version_of(source) == version)
                 .and_then(MediaSource::asset_path)
         {
             self.save.is_found(path);

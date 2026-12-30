@@ -3,11 +3,13 @@
 //! Сама программа ничего не качает: просит человек или чужая программа с правом выходить в сеть. Проекта это не касается, и скачанное
 //! остаётся, какой бы ни открыли. Второй заказ того же не качает дважды: дождётся первого и увидит, что всё на месте.
 use super::{
-    craft::{Asking, Craft, Described, Inputs, Made, Occupation, Ordered},
-    underway::Underway,
+    craft::{Asking, Craft, Described, Files, Inputs, Made, Occupation, Ordered},
+    drafts::Draft,
+    known_models::{KnownModels, ModelShelf},
+    underway::{Underway, left},
 };
 use crate::{
-    engine::models::ModelLibrary,
+    engine::models::FetchedModel,
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{Waker, reasons};
@@ -57,13 +59,15 @@ pub(super) struct Fetch {
     taken: Arc<Mutex<HashSet<String>>>,
 }
 
-/// Эту модель качают здесь. Живёт она у самого скачивания, а не у работы, которая его начала: отменённое уходит с диска и из сети не сразу,
-/// и пока оно там, вторая работа получила бы отказ, хотя ей хватило бы подождать.
+/// Эту модель качают здесь. Держат это и само скачивание, и готовое, которое ещё не на месте: отменённое уходит с диска и из сети не сразу, и пока
+/// оно там, вторая работа получила бы отказ, хотя ей хватило бы подождать.
 struct Taken {
     model: String,
     all: Arc<Mutex<HashSet<String>>>,
     /// Кто ждал эту модель, тому пора взглянуть.
     waker: Waker,
+    /// Сколько скачано, после ушедшего известно только диску.
+    known: KnownModels,
 }
 
 impl Taken {
@@ -79,18 +83,49 @@ impl Drop for Taken {
             let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
             all.remove(&self.model);
         }
+        self.known.ask_to_look();
         self.waker.wake();
+    }
+}
+
+/// Скачанная модель, которой осталось занять своё место. Брошенная остаётся недокачанной, и в другой раз её только сверят.
+struct FetchedDraft {
+    model: Model,
+    fetched: Box<dyn FetchedModel>,
+    shelf: ModelShelf,
+    _taken: Arc<Taken>,
+}
+
+impl Draft for FetchedDraft {
+    fn publish(self: Box<Self>) -> Result<(), Refusal> {
+        let Self {
+            model,
+            fetched,
+            shelf,
+            _taken,
+        } = *self;
+        fetched
+            .publish()
+            .map_err(|error| not_fetched(&model, &error))?;
+        // Все узнают о ней раньше, чем о конце работы.
+        if shelf.look_at(&model) == Presence::Ready {
+            return Ok(());
+        }
+        Err(failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str()))
     }
 }
 
 impl Fetch {
     /// `None` — модель уже качают.
-    fn take(&self, model: &Model, waker: Waker) -> Option<Taken> {
+    fn take(&self, model: &Model, underway: &Underway<'_>) -> Option<Arc<Taken>> {
         let mut all = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        all.insert(model.id.clone()).then(|| Taken {
-            model: model.id.clone(),
-            all: Arc::clone(&self.taken),
-            waker,
+        all.insert(model.id.clone()).then(|| {
+            Arc::new(Taken {
+                model: model.id.clone(),
+                all: Arc::clone(&self.taken),
+                waker: underway.waker(),
+                known: underway.tools().models.known().clone(),
+            })
         })
     }
 }
@@ -169,35 +204,48 @@ impl Craft for Fetch {
         Inputs::none("модели одни на все проекты")
     }
 
+    /// Модели встают на место по одной: первой можно пользоваться, пока качается вторая.
     fn make(&self, errand: &FetchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        for model in &errand.models {
-            self.fetch(model, &errand.models, underway)?;
+        let mut last = None;
+        for (number, model) in errand.models.iter().enumerate() {
+            let draft = self.fetch(model, &errand.models, underway)?;
+            if number + 1 < errand.models.len() {
+                underway.publish(Vec::from_iter(draft))?;
+            } else {
+                last = draft;
+            }
         }
-        let here: Vec<&str> = errand
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect();
-        Ok(Made::Told(Map::from_iter([(
-            "models".to_owned(),
-            json!(here),
-        )])))
+        let here = errand.models.iter().map(|model| model.id.as_str());
+        let here: Vec<&str> = here.collect();
+        let told = Map::from_iter([("models".to_owned(), json!(here))]);
+        Ok(match last {
+            Some(draft) => Made::Files(Files {
+                drafts: vec![draft],
+                told,
+            }),
+            // Качать было нечего.
+            None => Made::Told(told),
+        })
     }
 }
 
 impl Fetch {
-    /// Доводит одну модель до готовности. Качает её свой поток, а этот спит, пока тому нечего сказать.
-    fn fetch(&self, model: &Model, all: &[Model], underway: &Underway<'_>) -> Result<(), Refusal> {
-        let library = &*underway.tools().models;
-        let is_here = || library.presence(model) == Presence::Ready;
+    /// Скачивает одну модель. Делает это её свой поток, а этот спит, пока тому нечего сказать. `None` — она уже на месте.
+    fn fetch(
+        &self,
+        model: &Model,
+        all: &[Model],
+        underway: &Underway<'_>,
+    ) -> Result<Option<Box<dyn Draft>>, Refusal> {
+        let shelf = &underway.tools().models;
         let taken = loop {
-            if is_here() {
-                return Ok(());
-            }
             if underway.should_stop() {
                 return Err(left());
             }
-            if let Some(taken) = self.take(model, underway.waker()) {
+            if shelf.look_at(model) == Presence::Ready {
+                return Ok(None);
+            }
+            if let Some(taken) = self.take(model, underway) {
                 break taken;
             }
             // Чужое скачивание тоже видно по диску.
@@ -205,15 +253,18 @@ impl Fetch {
             underway.wait_for_news();
         };
         // Место освободится, когда скачивание бросит своего звонаря: раньше его поток с диска не ушёл.
-        let download = library.download(model, Box::new(move || taken.tell()));
+        let bell = Arc::clone(&taken);
+        let download = shelf.download(model, Box::new(move || bell.tell()));
         let download = download.map_err(|error| not_fetched(model, &error))?;
         while !underway.should_stop() {
             if let Some(outcome) = download.poll() {
-                outcome.map_err(|error| not_fetched(model, &error))?;
-                // Скачали, а на диске её нет: второй раз подряд за то же не берутся.
-                return is_here().then_some(()).ok_or_else(|| {
-                    failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str())
-                });
+                let fetched = outcome.map_err(|error| not_fetched(model, &error))?;
+                return Ok(Some(Box::new(FetchedDraft {
+                    model: model.clone(),
+                    fetched,
+                    shelf: shelf.clone(),
+                    _taken: taken,
+                })));
             }
             tell(underway, all, Some((model, download.done_bytes())));
             underway.wait_for_news();
@@ -225,18 +276,13 @@ impl Fetch {
 
 /// Доля от всего, за чем пошли: для заказчика это одно скачивание. `here` — модель, о которой скачавший знает точнее диска.
 fn tell(underway: &Underway<'_>, all: &[Model], here: Option<(&Model, u64)>) {
-    let library = &*underway.tools().models;
+    let shelf = &underway.tools().models;
     let done = all.iter().map(|model| match here {
         Some((own, done)) if own.id == model.id => done,
-        _ => model.bytes().saturating_sub(library.missing(model)),
+        _ => model.bytes().saturating_sub(shelf.known().missing(model)),
     });
     let (done, total) = (done.sum::<u64>(), all.iter().map(Model::bytes).sum::<u64>());
     underway.report((done as f64 / total.max(1) as f64) as f32);
-}
-
-/// Велели остановиться. Почему, ядро знает само.
-fn left() -> Refusal {
-    Refusal::new(RefusalCode::Cancelled)
 }
 
 fn failed(reason: &str) -> Refusal {
@@ -327,9 +373,12 @@ pub(super) fn listed() -> Capability {
     }
 }
 
-pub(super) fn list(library: &dyn ModelLibrary) -> Value {
-    let models = library.catalogue().all().map(|(own, model)| {
-        let state = match library.presence(model) {
+/// Спрашивает чужая программа, в своём потоке, поэтому на диск за ответом можно и сходить.
+pub(super) fn list(shelf: &ModelShelf) -> Value {
+    shelf.look_at_all();
+    let known = shelf.known();
+    let models = known.catalogue().all().map(|(own, model)| {
+        let state = match known.presence(model) {
             Presence::Absent => "absent",
             Presence::Partial { .. } => "partial",
             Presence::Ready => "ready",
@@ -338,7 +387,7 @@ pub(super) fn list(library: &dyn ModelLibrary) -> Value {
         told["about"] = json!(model.about);
         told["purpose"] = json!(purpose(own));
         told["state"] = json!(state);
-        told["missing_bytes"] = json!(library.missing(model));
+        told["missing_bytes"] = json!(known.missing(model));
         told
     });
     models.collect()

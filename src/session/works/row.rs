@@ -9,8 +9,8 @@ use super::{
     service::{Held, Service, crashed},
     tools::Tools,
 };
-use kernel::{Ear, Host, Outcome, Waker, WeakHost};
-use protocol::InputVersions;
+use kernel::{Ear, Host, Outcome, Waker, WeakHost, reasons};
+use protocol::{InputVersions, Refusal, RefusalCode};
 use std::{
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -67,8 +67,8 @@ struct Shared {
     tools: Tools,
     crew: Arc<Crew>,
     threads: Mutex<Vec<(Hand, JoinHandle<()>)>>,
-    /// Итоги, которые ждут руки заказчика. Поток из-за них не стоит.
-    held: Mutex<Vec<Held>>,
+    /// Итоги, которые ждут руки заказчика. Поток из-за них не стоит. Сдаёт их тот же род занятости: ему перед этим ещё раз смотреть на диск.
+    held: Mutex<Vec<(Occupation, Held)>>,
     waker: Waker,
     is_over: AtomicBool,
 }
@@ -101,14 +101,36 @@ impl Shared {
         Ok(())
     }
 
-    /// Пробует сдать то, что в прошлый раз не взяли.
-    fn hand_in_held(&self, host: &Host) {
-        let held = std::mem::take(&mut *lock(&self.held));
-        for held in held {
-            if let Some(still) = held.hand_in(host) {
-                lock(&self.held).push(still);
+    fn take_held(&self, occupation: Occupation) -> Option<Held> {
+        let mut held = lock(&self.held);
+        let at = held.iter().position(|(own, _)| *own == occupation)?;
+        Some(held.remove(at).1)
+    }
+
+    /// Пробует сдать то, что в прошлый раз не взяли, каждое по одному разу. `false` — поток перестали ждать, и ему пора уходить.
+    fn hand_in_held(&self, (hand, occupation): (Hand, Occupation), host: &Host) -> bool {
+        let is_ours = |(own, _): &&(Occupation, Held)| *own == occupation;
+        let waiting = lock(&self.held).iter().filter(is_ours).count();
+        for _ in 0..waiting {
+            let Some(held) = self.take_held(occupation) else {
+                break;
+            };
+            // Сдавая, тоже можно зависнуть: смотритель обязан об этом знать.
+            self.crew.begin(hand, held.run());
+            let handing = AssertUnwindSafe(|| held.hand_in(host));
+            let still = catch_unwind(handing).unwrap_or_default();
+            lock(&self.held).extend(still.map(|still| (occupation, still)));
+            if !self.crew.end(hand) {
+                return false;
             }
         }
+        true
+    }
+
+    fn kinds_of(&self, occupation: Occupation) -> Vec<String> {
+        let own = self.services.iter();
+        let own = own.filter(|service| service.occupation() == occupation);
+        own.map(|service| service.capability().id).collect()
     }
 
     fn work(&self, hand: Hand, occupation: Occupation) {
@@ -125,7 +147,9 @@ impl Shared {
             let Some(host) = self.host.upgrade() else {
                 return;
             };
-            self.hand_in_held(&host);
+            if !self.hand_in_held((hand, occupation), &host) {
+                return;
+            }
             let Some(run) = host.start_next_job(&kinds) else {
                 drop(host);
                 ear.wait_for_news(ASLEEP);
@@ -141,7 +165,7 @@ impl Shared {
             // следующим.
             let working = AssertUnwindSafe(|| Arc::clone(service).work(&host, run, &self.tools));
             let held = catch_unwind(working).unwrap_or_default();
-            lock(&self.held).extend(held);
+            lock(&self.held).extend(held.map(|held| (occupation, held)));
             if !self.crew.end(hand) {
                 return;
             }
@@ -151,6 +175,7 @@ impl Shared {
     /// Смотрит, все ли остановились, кому велели. Спит, пока никого не останавливают.
     fn watch(self: &Arc<Self>, mut ear: Ear) {
         let mut asleep = ASLEEP;
+        let mut stuck: Vec<Occupation> = Vec::new();
         loop {
             ear.wait_for_news(asleep);
             if self.is_over() {
@@ -167,9 +192,36 @@ impl Shared {
             if let Err(error) = self.fill_places() {
                 eprintln!("Новый поток на место зависшего не встал: {error}");
             }
+            self.tell_who_serves(&host, &mut stuck);
             asleep = looked.again_in.unwrap_or(ASLEEP);
         }
     }
+
+    /// Говорит ядру, за какие работы браться некому: очередь к ним кончается отказом, а не стоит вечно. Появились руки — берут снова. `stuck` — кого
+    /// некому делать было в прошлый раз.
+    fn tell_who_serves(&self, host: &Host, stuck: &mut Vec<Occupation>) {
+        for occupation in self.crew.occupations() {
+            let serves = self.crew.serves(*occupation);
+            let was_stuck = stuck.contains(occupation);
+            if serves != was_stuck {
+                continue;
+            }
+            let kinds = self.kinds_of(*occupation);
+            let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+            if serves {
+                stuck.retain(|own| own != occupation);
+                host.take_jobs_again(&kinds);
+            } else {
+                stuck.push(*occupation);
+                host.turn_away_jobs(&kinds, &without_hands());
+            }
+        }
+    }
+}
+
+/// Все, кто делает такое, зависли, а новых больше не заводят.
+pub(super) fn without_hands() -> Refusal {
+    Refusal::new(RefusalCode::Busy).because(reasons::EXECUTORS_STUCK)
 }
 
 /// Потоки ряда. Живут, пока жив он.

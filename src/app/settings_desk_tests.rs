@@ -90,9 +90,8 @@ fn another_surface_network_is_a_choice_with_a_plain_warning() {
         window.harness.query(text).is_some()
     };
     let models = window.app().fake_models.clone();
-    models.put("edgetam", Presence::Ready);
-    models.put("da3-base", Presence::Ready);
-    window.app().tracking_network.look_at_disk();
+    window.app().puts_model("edgetam", Presence::Ready);
+    window.app().puts_model("da3-base", Presence::Ready);
     let relief = |window: &mut Window| {
         let folders = window.app().tracking_network.surface_folders();
         folders.map(|(relief, _)| relief.file_name().unwrap().to_owned())
@@ -116,7 +115,9 @@ fn another_surface_network_is_a_choice_with_a_plain_warning() {
     assert!(is_shown(&window, "(141 MB)"));
     window.click("Download");
     models.wait_for("moge-2-vits-normal");
-    models.put("moge-2-vits-normal", Presence::Ready);
+    window
+        .app()
+        .puts_model("moge-2-vits-normal", Presence::Ready);
     window.click("Stop download");
     assert_eq!(relief(&mut window).unwrap(), "moge-2-vits-normal");
 

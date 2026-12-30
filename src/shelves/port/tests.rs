@@ -73,6 +73,7 @@ impl Desk {
             panic!("согласились на всё, что есть");
         };
         Asked {
+            frozen: None,
             client,
             operation: OperationId::new("one").unwrap(),
             project: parting.project,

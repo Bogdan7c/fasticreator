@@ -2,6 +2,9 @@
 //!
 //! Двигает работу не окно, и даже просьбу составляют не в его потоке: [`Clerk`](crate::session::works::Clerk). Отказать в работе и не справиться
 //! с ней для окна одно и то же: и то и другое — [`JobState::Failed`].
+//!
+//! О конце чужих работ окну рассказывает ядро, и рассказать может дважды или с опозданием. Поэтому столам достаётся только готовое и только из
+//! открытого проекта ([`WindowController::take_done_works`]), а другой дороги к нему нет.
 use super::WindowController;
 use crate::{
     identity::SystemIdentities,
@@ -12,10 +15,21 @@ use crate::{
 use kernel::ProjectTurn;
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, Job, JobState, OperationId, Refusal, RefusalCode, Request, RequestId, ServerMessage,
-    Value,
+    Action, JobState, OperationId, Refusal, RefusalCode, Request, RequestId, ServerMessage, Value,
+    VariantId,
 };
 use serde::Serialize;
+
+/// Готовое, которое чья-то служба сделала для открытого проекта или для любого.
+#[derive(Debug)]
+pub struct DoneWork {
+    /// Какая служба.
+    pub kind: String,
+    /// Что она рассказала.
+    pub told: Value,
+    /// Ветка, для которой считали. `None` — до проекта ей дела не было.
+    pub variant: Option<VariantId>,
+}
 
 impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
@@ -75,9 +89,24 @@ impl WindowController {
         self.sight.project
     }
 
-    /// Работы, которые кончились с прошлого раза, чьи бы они ни были.
-    pub fn take_ended_works(&mut self) -> Vec<Job> {
-        std::mem::take(&mut self.ended_works)
+    /// Что готово с прошлого раза, кто бы это ни заказал. Итог прежнего проекта, отменённая работа и неудача сюда не попадают: менять по ним в
+    /// окне нечего. Готовое мог уже отменить или сменить кто-то ещё, и стоит ли оно на месте, стол сверяет по версии из рассказа.
+    pub fn take_done_works(&mut self) -> Vec<DoneWork> {
+        let here = self.sight.project;
+        let ended = std::mem::take(&mut self.ended_works).into_iter();
+        let done = ended.filter_map(|job| {
+            // Работе, которая считала для проекта, он назван всегда.
+            let is_ours = job.input.is_none() || here.is_of(&job);
+            match job.state {
+                JobState::Done { result } if is_ours => Some(DoneWork {
+                    kind: job.kind,
+                    told: result.unwrap_or_default(),
+                    variant: job.input.map(|input| input.variant),
+                }),
+                _ => None,
+            }
+        });
+        done.collect()
     }
 
     /// Часть новостей потерялась: окно за ними не успевало. О каких работах они были, уже не узнать, поэтому концом считают все, которые ядро

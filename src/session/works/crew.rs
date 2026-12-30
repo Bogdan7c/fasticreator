@@ -17,7 +17,7 @@ use std::{
 /// Сколько терпеть тех, кто не останавливается.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Patience {
-    /// Сколько ждать после веления остановиться.
+    /// Сколько ждать после веления остановиться и сколько — пока готовое встаёт на место.
     pub wait: Duration,
     /// Скольких зависших разом заменять новыми потоками.
     pub replaced: usize,
@@ -38,15 +38,32 @@ struct Place {
 struct Busy {
     job: JobId,
     stop: StopFlag,
-    /// Когда заметили, что ему велено остановиться.
-    told_at: Option<Instant>,
+    /// Чего от него ждут и с какого мига.
+    awaited: Option<(Awaited, Instant)>,
+}
+
+/// Чего ждут от потока. Чтение или расчёт длятся сколько угодно, пока не велели остановиться, а это — мгновения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Awaited {
+    ToStop,
+    /// Поставит на место готовое, вот это по счёту: зависнуть диск может и на переезде.
+    ToPublish(u64),
+}
+
+impl Busy {
+    fn awaited(&self) -> Option<Awaited> {
+        if self.stop.is_raised() {
+            return Some(Awaited::ToStop);
+        }
+        self.stop.publishing().map(Awaited::ToPublish)
+    }
 }
 
 /// Что заметил смотритель.
 pub(super) struct Looked {
     /// Работы тех, кого с этого мига не ждут: их пора кончать.
     pub stuck: Vec<JobId>,
-    /// Когда посмотреть снова. `None` — никого не останавливают.
+    /// Когда посмотреть снова. `None` — никого не ждут.
     pub again_in: Option<Duration>,
 }
 
@@ -72,6 +89,10 @@ impl Crew {
             most: full + staff.patience.replaced,
             places: Mutex::default(),
         }
+    }
+
+    pub fn occupations(&self) -> &[Occupation] {
+        &self.occupations
     }
 
     /// Кому не хватает рук. `None` — всем хватает, или больше потоков заводить нельзя.
@@ -113,7 +134,7 @@ impl Crew {
             place.busy = Some(Busy {
                 job: run.id(),
                 stop: run.stop_flag(),
-                told_at: None,
+                awaited: None,
             });
         }
     }
@@ -135,6 +156,13 @@ impl Crew {
             .any(|place| place.hand == hand && place.is_left)
     }
 
+    #[cfg(test)]
+    pub fn is_busy(&self, occupation: Occupation) -> bool {
+        let (_, places) = &*self.places();
+        let mut own = places.iter().filter(|place| place.occupation == occupation);
+        own.any(|place| place.busy.is_some())
+    }
+
     /// Остался ли хоть кто-то, кто возьмётся за такую работу.
     pub fn serves(&self, occupation: Occupation) -> bool {
         serving(&self.places().1, occupation) > 0
@@ -150,11 +178,14 @@ impl Crew {
             let Some(busy) = &mut place.busy else {
                 continue;
             };
-            if !busy.stop.is_raised() {
+            let Some(awaited) = busy.awaited() else {
+                busy.awaited = None;
                 continue;
-            }
-            let told_at = *busy.told_at.get_or_insert(now);
-            let left = self.wait.saturating_sub(now.duration_since(told_at));
+            };
+            // Прошлое ожидание к новому не относится: кусок за куском ставят на место и час подряд.
+            let known = busy.awaited.filter(|(known, _)| *known == awaited);
+            let (_, since) = *busy.awaited.insert(known.unwrap_or((awaited, now)));
+            let left = self.wait.saturating_sub(now.duration_since(since));
             if left.is_zero() {
                 place.is_left = true;
                 looked.stuck.push(busy.job);

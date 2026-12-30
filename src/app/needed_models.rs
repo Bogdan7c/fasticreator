@@ -1,17 +1,17 @@
-//! Нейросети глазами окна: есть ли они на диске и как идёт их скачивание. Качает служба
-//! [`models.fetch`](crate::session::works::models), и сама программа её ни о чём не просит.
+//! Нейросети глазами окна: скачаны ли они и как идёт их скачивание. Качает служба
+//! [`models.fetch`](crate::session::works::models), и сама программа её ни о чём не просит. На диск окно не ходит: что там лежит, оно спрашивает у
+//! памяти службы ([`KnownModels`]).
 use super::window_controller::WindowController;
 use crate::{
-    engine::models::ModelLibrary,
     session::works::{
-        Ticket,
+        KnownModels, Ticket,
         models::{FETCH, FetchInput},
     },
     state::track_tool::NetworkView,
 };
 use model_store::{Catalogue, Model, Presence};
 use protocol::JobState;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 /// Модель из настроек. Нет такой или не выбирали — берётся первая в каталоге.
 pub(super) fn chosen<'a>(models: &'a [Model], name: Option<&str>) -> &'a Model {
@@ -69,29 +69,21 @@ impl Fetching {
 
 /// Две нейросети, которые нужны вместе.
 pub(super) struct NeededModels {
-    models: Arc<dyn ModelLibrary>,
+    models: KnownModels,
     wanted: [Model; 2],
     fetching: Option<Fetching>,
-    /// Что лежит на диске. Каждый кадр туда не заглядываем.
-    presence: [Presence; 2],
-    /// Сколько байт обеих ещё не скачано.
-    missing: u64,
     /// Чем кончилось неудачное скачивание.
     failure: Option<String>,
 }
 
 impl NeededModels {
-    pub(super) fn new(models: Arc<dyn ModelLibrary>, wanted: [Model; 2]) -> Self {
-        let mut needed = Self {
+    pub(super) const fn new(models: KnownModels, wanted: [Model; 2]) -> Self {
+        Self {
             models,
             wanted,
             fetching: None,
-            presence: [Presence::Absent; 2],
-            missing: 0,
             failure: None,
-        };
-        needed.look_at_disk();
-        needed
+        }
     }
 
     pub(super) fn catalogue(&self) -> &Catalogue {
@@ -107,14 +99,14 @@ impl NeededModels {
         }
     }
 
-    pub(super) fn look_at_disk(&mut self) {
-        self.presence = [0, 1].map(|index| self.models.presence(&self.wanted[index]));
-        let missing = self.wanted.iter().map(|model| self.models.missing(model));
-        self.missing = missing.sum();
+    /// Файлы могли удалить или положить мимо программы. Узнаем об этом в одном из следующих кадров.
+    pub(super) fn ask_to_look(&self) {
+        self.models.ask_to_look();
     }
 
     pub(super) fn is_whole(&self) -> bool {
-        self.presence.iter().all(|known| *known == Presence::Ready)
+        let mut wanted = self.wanted.iter();
+        wanted.all(|model| self.models.presence(model) == Presence::Ready)
     }
 
     /// Папка модели, какая бы она ни была: и та, которую ещё не скачали.
@@ -124,12 +116,12 @@ impl NeededModels {
 
     /// Папка модели, если модель на диске.
     pub(super) fn folder(&self, index: usize) -> Option<PathBuf> {
-        (self.presence[index] == Presence::Ready).then(|| self.place(index))
+        let is_here = self.models.presence(&self.wanted[index]) == Presence::Ready;
+        is_here.then(|| self.place(index))
     }
 
     pub(super) fn fetch(&mut self, window: &WindowController) {
         self.failure = None;
-        self.look_at_disk();
         if self.fetching.is_some() || self.is_whole() {
             return;
         }
@@ -140,7 +132,6 @@ impl NeededModels {
         if let Some(fetching) = self.fetching.take() {
             fetching.stop(window);
         }
-        self.look_at_disk();
     }
 
     /// Раз в кадр: что показать человеку. Кончилось ли скачивание, видно тоже здесь.
@@ -159,10 +150,14 @@ impl NeededModels {
         if self.is_whole() {
             return NetworkView::Settled;
         }
-        let is_begun = |presence: &Presence| matches!(presence, Presence::Partial { .. });
+        let is_begun = |model: &Model| {
+            let known = self.models.presence(model);
+            matches!(known, Presence::Partial { .. })
+        };
+        let missing = self.wanted.iter().map(|model| self.models.missing(model));
         NetworkView::Missing {
-            bytes: self.missing,
-            is_partial: self.presence.iter().any(is_begun),
+            bytes: missing.sum(),
+            is_partial: self.wanted.iter().any(is_begun),
             failure: self.failure.clone(),
         }
     }

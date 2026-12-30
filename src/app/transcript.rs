@@ -11,13 +11,13 @@ use super::{
 };
 use crate::engine::{
     automation::SoundAutomation,
-    models::ModelLibrary,
     plan::PlaybackPlan,
     speech::{SpeechListening, SpokenMontage},
 };
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
+use crate::session::works::KnownModels;
 use crate::spoken::{Seam, SpokenText, TranscriptLine};
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
@@ -46,7 +46,9 @@ struct Considered {
 
 pub(super) struct TranscriptDesk {
     speech: Box<dyn SpeechListening>,
-    models: Arc<dyn ModelLibrary>,
+    models: KnownModels,
+    /// До какой версии известного о моделях дочитан их список.
+    models_seen: Option<u64>,
     /// Место выбранной модели в списке.
     chosen: usize,
     model_views: Arc<[SpeechModelView]>,
@@ -74,7 +76,7 @@ impl TranscriptDesk {
     /// `chosen` — модель из настроек. Нет такой или не выбирали — берётся первая в списке.
     pub(super) fn new(
         speech: Box<dyn SpeechListening>,
-        models: Arc<dyn ModelLibrary>,
+        models: KnownModels,
         chosen: Option<&str>,
     ) -> Self {
         let mut all = models.catalogue().speech.iter();
@@ -82,6 +84,7 @@ impl TranscriptDesk {
         let mut desk = Self {
             speech,
             models,
+            models_seen: None,
             chosen: chosen.unwrap_or(0),
             model_views: Arc::default(),
             has_words: false,
@@ -97,12 +100,16 @@ impl TranscriptDesk {
             lines: Arc::default(),
             seams: Arc::default(),
         };
-        desk.look_at_models();
+        desk.follow_models();
         desk
     }
 
-    /// Узнаёт, что из моделей лежит на диске.
-    pub(super) fn look_at_models(&mut self) {
+    /// Перечитывает список моделей, если о них узнали новое.
+    fn follow_models(&mut self) {
+        let version = self.models.version();
+        if self.models_seen.replace(version) == Some(version) {
+            return;
+        }
         let words = &self.models.catalogue().words;
         let missing_words = self.models.missing(words);
         let is_partial = |model| matches!(self.models.presence(model), Presence::Partial { .. });
@@ -139,8 +146,9 @@ impl TranscriptDesk {
     fn start(&mut self, window: &WindowController) {
         self.failure = None;
         self.is_ordered = false;
-        // Файлы могли удалить или положить мимо программы.
-        self.look_at_models();
+        // Файлы могли удалить или положить мимо программы: тогда это скажет сам расчёт, а список поправится следом.
+        self.models.ask_to_look();
+        self.follow_models();
         if self.model_views[self.chosen].is_ready() {
             self.reach = Reach::Everything;
             return;
@@ -158,7 +166,6 @@ impl TranscriptDesk {
         // Скачанное остаётся на диске.
         if let Some(fetch) = self.fetch.take() {
             fetch.fetching.stop(window);
-            self.look_at_models();
         }
         self.reach = Reach::Stored;
         self.failure = None;
@@ -195,7 +202,6 @@ impl TranscriptDesk {
             Some(Fetched::Underway { done, total }) => Some((done, total)),
             Some(ended) => {
                 let then_listen = self.fetch.take().is_some_and(|fetch| fetch.then_listen);
-                self.look_at_models();
                 match ended {
                     Fetched::Here => {
                         if then_listen {
@@ -219,11 +225,12 @@ impl TranscriptDesk {
         montage: Option<PlayedMontage<'_>>,
         is_watched: bool,
     ) {
+        self.follow_models();
         self.follow_download(window);
         let fixes = window.document().speech_fixes();
         // Модель могло скачать другое окно программы.
         if is_watched && !self.is_watched && self.fetch.is_none() {
-            self.look_at_models();
+            self.models.ask_to_look();
         }
         self.is_watched = is_watched;
         let Some(montage) = montage else { return };
@@ -322,7 +329,8 @@ impl TranscriptDesk {
     /// гигабайты.
     pub(super) fn listen_to_the_rest(&mut self, window: &WindowController) {
         if self.reach == Reach::Stored && self.fetch.is_none() {
-            self.look_at_models();
+            self.models.ask_to_look();
+            self.follow_models();
             if self.model_views[self.chosen].is_ready() {
                 self.start(window);
             }

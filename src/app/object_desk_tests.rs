@@ -27,9 +27,8 @@ const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 pub(in crate::app) fn ready() -> (Window, ClipId) {
     let (mut window, clip) = opened();
     for model in MODELS {
-        window.app().fake_models.put(model, Presence::Ready);
+        window.app().puts_model(model, Presence::Ready);
     }
-    window.app().look_for_object_networks();
     window.app().fake_objects.will_find(&[0.2, 0.6], 1);
     // Не первый кадр: так видно, что маска берётся с того места, где стоит плеер.
     window.seek(4.0);

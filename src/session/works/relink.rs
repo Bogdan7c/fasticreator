@@ -4,6 +4,7 @@
 //! меняет путь не глядя.
 use super::{
     craft::{Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered},
+    tools::Examined,
     underway::Underway,
 };
 use crate::{
@@ -17,10 +18,9 @@ use crate::{
         project::{Place, Project},
     },
 };
-use kernel::{RealPath, WhileInHand, reasons};
+use kernel::{WhileInHand, reasons};
 use media_engine::error::EngineError;
 use operations::{
-    Access,
     reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_NOT_FOUND, MEDIA_PATH_EMPTY, MEDIA_TOO_SHORT},
     wire::{
         Around, Wire,
@@ -36,9 +36,18 @@ pub const RELINK: &str = "media.source.relink";
 /// Под каким именем в итоге лежит источник, которому нашли файл.
 const SOURCE: &str = "media";
 
-/// Источник, которому нашли файл, из итога работы.
-pub fn relinked(told: &Value) -> Option<MediaId> {
-    MediaId::of_name(&told.get(SOURCE)?.as_str()?.parse().ok()?)
+/// Под каким — ревизия его файла: по ней видно, стоит ли находка на месте до сих пор.
+const VERSION: &str = "version";
+
+/// Источник, которому нашли файл, из итога работы и ревизия, с которой файл встал.
+pub fn relinked(told: &Value) -> Option<(MediaId, u64)> {
+    let media = MediaId::of_name(&told.get(SOURCE)?.as_str()?.parse().ok()?)?;
+    Some((media, told.get(VERSION)?.as_u64()?))
+}
+
+/// Ревизия файла у этого источника. Другой файл — другая.
+pub fn version_of(source: &MediaSource) -> u64 {
+    source.content_key().revision().value()
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -66,7 +75,8 @@ impl RelinkInput {
 
 pub struct RelinkErrand {
     media: MediaId,
-    path: MediaPath,
+    /// Путь, каким его прислали.
+    path: String,
 }
 
 pub(super) struct Relink;
@@ -81,7 +91,7 @@ impl Craft for Relink {
             summary: "Читает файл и, если его хватает всем клипам источника, ставит на место прежнего одной правкой. Не подошёл — работа \
                       кончается причиной, а проект не меняется.",
             occupation: Occupation::Files,
-            rights: &[Right::EditDirectly],
+            rights: &[Right::EditDirectly, Right::ReadFiles],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::OneStep,
             answer: Map::new(),
@@ -94,19 +104,13 @@ impl Craft for Relink {
                 MEDIA_TOO_SHORT,
                 reasons::MEDIA_FILE_MISSING,
                 reasons::MEDIA_FILE_UNREADABLE,
+                reasons::MEDIA_FILE_CHANGED,
             ],
         }
     }
 
     fn variant_of(&self, input: &RelinkInput) -> Option<VariantId> {
         input.variant
-    }
-
-    fn access(&self, input: &RelinkInput) -> Result<Vec<Access>, Refusal> {
-        Ok(vec![Access {
-            right: Right::ReadFiles,
-            path: Some(input.path.clone()),
-        }])
     }
 
     fn order(
@@ -118,33 +122,47 @@ impl Craft for Relink {
         let names = input::no_names();
         let around = Around::new(&frozen.document, &names, &frozen.knowledge);
         let media = input::field(input.media, &around, "media")?;
-        let real = asking.asked.real(&input.path).map(RealPath::as_path);
-        let real = real.ok_or_else(|| Refusal::new(RefusalCode::Forbidden).in_field("path"))?;
-        // Путь, который не записать текстом, в документ не положить.
-        let path = real.to_str().and_then(|path| MediaPath::new(path).ok());
-        let path = path.ok_or_else(|| refused(MEDIA_PATH_EMPTY).in_field("path"))?;
+        let path = input.path;
+        if path.trim().is_empty() {
+            return Err(refused(MEDIA_PATH_EMPTY).in_field("path"));
+        }
         Ok(Ordered::about(frozen, RelinkErrand { media, path }))
     }
 
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = document.media_source(errand.media);
-        let source = source.map(|own| (own.id().value(), own.content_key().revision().value()));
-        let source = source.map(|(id, revision)| (format!("media:{id}"), revision));
+        let source = source.map(|own| (format!("media:{}", own.id().value()), version_of(own)));
         Inputs::of(source)
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let RelinkErrand { media, path } = errand;
-        let (media, path) = (*media, path.clone());
-        let report = (underway.tools().examine)(&path, underway.stop_flag());
-        let report = report.map_err(|error| unreadable(&error))?;
-        let file = media.name();
+        let media = errand.media;
+        let real = underway.enter(Right::ReadFiles, &errand.path)?;
+        // Путь, который не записать текстом, в документ не положить.
+        let path = real.as_path().to_str();
+        let path = path.and_then(|path| MediaPath::new(path).ok());
+        let path = path.ok_or_else(|| refused(MEDIA_PATH_EMPTY).in_field("path"))?;
+        let examined = (underway.tools().examine)(&path, underway.stop_flag());
+        let Examined { report, look } = examined.map_err(|error| unreadable(&error))?;
         Ok(Made::Edit(Edit {
             place: Place::MAIN,
             // Файл нашёлся сам по себе: жесту он не мешает, и `Escape` его не унесёт.
             while_in_hand: WhileInHand::GoesBeside,
-            told: Map::from_iter([(SOURCE.to_owned(), json!(file))]),
+            told: Box::new(move |document| {
+                let version = document.media_source(media).map(version_of);
+                Map::from_iter([
+                    (SOURCE.to_owned(), json!(media.name())),
+                    (VERSION.to_owned(), json!(version)),
+                ])
+            }),
+            // Проверили один файл, а поставить могли бы другой с тем же именем.
+            last_look: Box::new(move || {
+                let is_same = look.is_same();
+                is_same
+                    .then_some(())
+                    .ok_or_else(|| refused(reasons::MEDIA_FILE_CHANGED))
+            }),
             commands: Box::new(move |batch| {
                 let document = batch.document()?;
                 let source = document.media_source(media);

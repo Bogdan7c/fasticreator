@@ -108,6 +108,7 @@ fn a_video_of_another_project_is_not_ordered_instead() {
         panic!("согласились на всё, что есть");
     };
     let asked = kernel::Asked {
+        frozen: None,
         client: bench.program("maker", &TO_EXPORT).link.client(),
         operation: OperationId::new("one").unwrap(),
         project: parting.project,

@@ -1,6 +1,6 @@
 //! Скачивание целиком: настоящий HTTP на своём сервере, настоящие файлы на диске.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use model_store::{Download, Model, Presence, RemoteFile, Store, StoreError, Terms};
+use model_store::{Download, Fetched, Model, Presence, RemoteFile, Store, StoreError, Terms};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -144,7 +144,12 @@ fn model(server: &Server) -> Model {
     }
 }
 
+/// Скачанное сразу встаёт на место.
 fn wait(download: &Download) -> Result<PathBuf, StoreError> {
+    fetched(download)?.publish()
+}
+
+fn fetched(download: &Download) -> Result<Fetched, StoreError> {
     let start = Instant::now();
     loop {
         if let Some(outcome) = download.poll() {
@@ -221,6 +226,27 @@ fn a_cancelled_download_is_continued_later() {
     assert_eq!(fs::read(path.join("weights")).unwrap(), content());
     let asked = server.asked();
     assert!(asked[1] >= 200_000, "{asked:?}");
+}
+
+/// Скачанное и сверенное ещё не модель: имя ей даёт тот, кто заказывал. Не дал — всё остаётся на диске, и второй раз из сети не берут ничего. Пока он
+/// решает, в папку никто не пишет.
+#[test]
+fn a_model_gets_its_name_from_the_one_who_ordered_it() {
+    let folder = Folder::new("unnamed");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Honest]);
+    let model = model(&server);
+    let bytes = SIZE as u64;
+    let unnamed = fetched(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(store.presence(&model), Presence::Partial { bytes });
+    let second = wait(&store.download(&model, || {}).unwrap());
+    assert!(matches!(second, Err(StoreError::Busy)), "{second:?}");
+    drop(unnamed);
+    assert_eq!(store.presence(&model), Presence::Partial { bytes });
+    let place = wait(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(fs::read(place.join("weights")).unwrap(), content());
+    assert_eq!(store.presence(&model), Presence::Ready);
+    assert_eq!(server.asked().len(), 1);
 }
 
 /// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.

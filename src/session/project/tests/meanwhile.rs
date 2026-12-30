@@ -160,6 +160,7 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
         panic!("согласились на всё, что есть");
     };
     let asked = Asked {
+        frozen: None,
         client: desk.guest.client(),
         operation: OperationId::new("late").unwrap(),
         project: parting.project,

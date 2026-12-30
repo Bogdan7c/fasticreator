@@ -218,7 +218,7 @@ use crate::session::{
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     window::WindowPort,
-    works::{Tools, attention::Attention},
+    works::{ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
@@ -576,7 +576,7 @@ impl EditorApp {
         let asked = as_asked(workspace.home(), lent_card.clone());
         let tools = Tools {
             workshop: Arc::new(asked),
-            models: Arc::clone(&services.models),
+            models: ModelShelf::new(services.models),
             examine: services.examine,
             heard: Default::default(),
             attention: {
@@ -611,6 +611,7 @@ impl EditorApp {
         )?;
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
+        engine_ports.known_models().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -644,12 +645,12 @@ impl EditorApp {
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
-                Arc::clone(&services.models),
+                engine_ports.known_models().clone(),
                 &workspace.settings().tracking,
             ),
             objects: object_desk::ObjectDesk::new(
                 services.objects,
-                Arc::clone(&services.models),
+                engine_ports.known_models().clone(),
                 workspace.settings().tracking.model.as_deref(),
                 workspace.settings().object_masks.model.as_deref(),
             ),
@@ -657,7 +658,7 @@ impl EditorApp {
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
                 services.speech,
-                services.models,
+                engine_ports.known_models().clone(),
                 workspace.settings().speech_model.as_deref(),
             ),
             microphone: services.microphone,

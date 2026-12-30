@@ -7,11 +7,11 @@ use super::{
     window_controller::WindowController,
 };
 use crate::{
-    engine::models::ModelLibrary, state::track_tool::NetworkView, workspace::TrackingSettings,
+    session::works::KnownModels, state::track_tool::NetworkView, workspace::TrackingSettings,
 };
 use media_engine::tracking::Recognition;
 use model_store::{Catalogue, Model};
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 /// Места моделей в паре: та, что держит предмет, и та, что видит поверхности.
 const HOLDER: usize = 0;
@@ -27,7 +27,7 @@ fn wanted(catalogue: &Catalogue, settings: &TrackingSettings) -> [Model; 2] {
 }
 
 impl TrackingNetwork {
-    pub(super) fn new(models: Arc<dyn ModelLibrary>, settings: &TrackingSettings) -> Self {
+    pub(super) fn new(models: KnownModels, settings: &TrackingSettings) -> Self {
         let wanted = wanted(models.catalogue(), settings);
         Self(NeededModels::new(models, wanted))
     }
@@ -46,15 +46,14 @@ impl TrackingNetwork {
         self.0.choose(wanted, window);
     }
 
-    pub(super) fn look_at_disk(&mut self) {
-        self.0.look_at_disk();
+    pub(super) fn ask_to_look(&self) {
+        self.0.ask_to_look();
     }
 
     /// Помощь для нового поиска. `None` — сети нет на диске или её выключили.
-    pub(super) fn recognition(&mut self, settings: &TrackingSettings) -> Option<Recognition> {
+    pub(super) fn recognition(&self, settings: &TrackingSettings) -> Option<Recognition> {
         let pace = settings.pace()?;
-        // Файлы могли удалить или положить мимо программы.
-        self.look_at_disk();
+        self.ask_to_look();
         let model = self.0.folder(HOLDER)?;
         Some(Recognition { model, pace })
     }

@@ -27,8 +27,8 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
         window.app().fake_speech.clone(),
         window.app().fake_models.clone(),
     );
-    models.put(BEST, presence);
-    models.put(WORDS, presence);
+    window.app().puts_model(BEST, presence);
+    window.app().puts_model(WORDS, presence);
     window.app().state.library.select_tab(LibraryTab::Subtitles);
     window.settle();
     (window, speech, models)
@@ -106,7 +106,7 @@ fn one_click_downloads_the_model_and_listens() {
 #[test]
 fn an_old_text_can_get_its_words() {
     let (mut window, speech, models) = window(Presence::Ready);
-    models.put(WORDS, Presence::Absent);
+    window.app().puts_model(WORDS, Presence::Absent);
     window.app().state.library.select_tab(LibraryTab::Media);
     window.settle();
     window.app().state.library.select_tab(LibraryTab::Subtitles);

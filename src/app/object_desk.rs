@@ -9,7 +9,6 @@ use crate::{
     editor::{EditorAction, EditorCommand},
     engine::{
         cutouts::{CutoutRecipe, hint_of},
-        models::ModelLibrary,
         object_finding::ObjectFinding,
         to_media_time,
     },
@@ -19,7 +18,7 @@ use crate::{
         project::{Clip, MaskEdit, PictureSpot},
         time::Time,
     },
-    session::works::attention::LookedAt,
+    session::works::{KnownModels, attention::LookedAt},
     state::{
         object_search::{CutoutView, FoundObject, ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
@@ -35,7 +34,7 @@ use media_engine::{
     timeline::Takes,
 };
 use model_store::{Catalogue, Model};
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
 /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
@@ -69,7 +68,7 @@ fn wanted(catalogue: &Catalogue, holder: Option<&str>, edge: Option<&str>) -> [M
 impl ObjectDesk {
     pub(super) fn new(
         finder: Box<dyn ObjectFinding>,
-        models: Arc<dyn ModelLibrary>,
+        models: KnownModels,
         holder: Option<&str>,
         edge: Option<&str>,
     ) -> Self {
@@ -149,8 +148,8 @@ impl EditorApp {
     }
 
     /// Модель могли положить или убрать мимо программы.
-    pub(super) fn look_for_object_networks(&mut self) {
-        self.objects.networks.look_at_disk();
+    pub(super) fn look_for_object_networks(&self) {
+        self.objects.networks.ask_to_look();
     }
 
     fn drive_cutouts(&mut self, context: &egui::Context) {

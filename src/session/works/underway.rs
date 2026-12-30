@@ -1,8 +1,11 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
-use super::tools::Tools;
+use super::{
+    drafts::{self, Draft},
+    tools::Tools,
+};
 use crate::model::{knowledge::Knowledge, project::Project};
-use kernel::{Ear, Host, JobRun, ProjectTurn, Report, StopFlag, Waker};
-use protocol::{InputVersions, Revision, VariantId};
+use kernel::{Ear, Host, JobRun, NotPublished, ProjectTurn, RealPath, Report, StopFlag, Waker};
+use protocol::{InputVersions, Refusal, RefusalCode, Revision, Right, VariantId};
 use std::{
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -78,6 +81,33 @@ impl<'a> Underway<'a> {
 
     pub fn should_stop(&self) -> bool {
         self.run.should_stop()
+    }
+
+    /// Файл, который назвал заказчик: куда на самом деле ведёт путь и пускают ли его туда. Открывать и называть в правке дальше надо ответ, а не
+    /// присланное: ссылку могли и перевести. Диск может зависнуть здесь, но держит он только этот поток.
+    pub fn enter(&self, right: Right, path: &str) -> Result<RealPath, Refusal> {
+        self.host.enter_file(self.run, right, path)
+    }
+
+    /// Ставит часть готового на место, не дожидаясь конца: одну модель из двух, минуту из часа. Входы и отмену сверяют здесь же, и если готовое уже
+    /// не нужно, черновики исчезают, а ответ — отказ, с которым остаётся уйти. Вышло — работа идёт дальше, и отменить её снова можно.
+    pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
+        let done = drafts::publish(drafts, || self.host.begin_publishing(self.run, self.inputs));
+        match done {
+            Err(NotPublished::Outdated) => {
+                self.leave_outdated();
+                Err(left())
+            }
+            Err(NotPublished::Stopped) => Err(left()),
+            Err(NotPublished::Refused(why)) => {
+                self.host.end_publishing(self.run);
+                Err(why)
+            }
+            Ok(()) => {
+                self.host.end_publishing(self.run);
+                Ok(())
+            }
+        }
     }
 
     /// Сделана такая доля, от нуля до единицы. Заодно смотрит, не устарел ли вход: досчитывать ненужное незачем.
@@ -163,10 +193,20 @@ impl<'a> Underway<'a> {
         };
         let current = (self.inputs)(&frozen.document, &frozen.knowledge);
         if !self.run.is_still_about(&current) {
-            self.is_outdated.store(true, Ordering::Release);
-            self.run.give_up();
+            self.leave_outdated();
         }
     }
+
+    /// Вход уже другой: досчитывать незачем.
+    fn leave_outdated(&self) {
+        self.is_outdated.store(true, Ordering::Release);
+        self.run.give_up();
+    }
+}
+
+/// Работу остановили. Почему, ядро знает само.
+pub(super) fn left() -> Refusal {
+    Refusal::new(RefusalCode::Cancelled)
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {

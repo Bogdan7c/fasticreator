@@ -1,6 +1,7 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{Asking, Craft, Edit, Made, Occupation, Ordered},
+    craft::{Answers, Asking, Craft, Edit, Files, Made, Occupation, Ordered},
+    drafts,
     tools::Tools,
     underway::Underway,
 };
@@ -9,9 +10,9 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Errand, Finished, Host, JobEdit, JobOrder, JobRun, Outcome, ProjectTurn, ResultIs, reasons,
+    Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished, Outcome,
+    ProjectTurn, ResultIs, reasons,
 };
-use operations::Access;
 use protocol::{
     Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
 };
@@ -25,7 +26,6 @@ pub(super) trait Service: Send + Sync {
     fn capability(&self) -> Capability;
     fn occupation(&self) -> Occupation;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
-    fn access(&self, input: &Value) -> Result<Vec<Access>, Refusal>;
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
     fn work(self: Arc<Self>, host: &Host, run: JobRun, tools: &Tools) -> Option<Held>;
@@ -41,6 +41,10 @@ pub(super) struct Held {
 }
 
 impl Held {
+    pub const fn run(&self) -> &JobRun {
+        &self.run
+    }
+
     pub fn hand_in(self, host: &Host) -> Option<Self> {
         let Self { run, finish } = self;
         match finish(host, run) {
@@ -67,6 +71,7 @@ impl<Own: Craft> Service for Of<Own> {
         let shared = [
             reasons::CRASHED,
             reasons::PROJECT_REPLACED,
+            reasons::EXECUTORS_STUCK,
             reasons::SESSION_CLOSING,
         ];
         Capability {
@@ -93,12 +98,8 @@ impl<Own: Craft> Service for Of<Own> {
     }
 
     fn variant_of(&self, input: &Value) -> Option<VariantId> {
-        // Вход, который не разобрать, назовёт дальше `access`.
+        // Вход, который не разобрать, назовёт дальше `order`.
         self.0.variant_of(&input::read(input).ok()?)
-    }
-
-    fn access(&self, input: &Value) -> Result<Vec<Access>, Refusal> {
-        self.0.access(&input::read(input)?)
     }
 
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal> {
@@ -141,47 +142,97 @@ impl<Own: Craft> Service for Of<Own> {
             let _ = host.finish_job(run, Outcome::Failed(crashed()), &InputVersions::new());
             return None;
         };
+        let inputs = |document: &Project, knowledge: &Knowledge| {
+            self.0
+                .inputs(&parcel.errand, document, knowledge)
+                .versions()
+        };
         let (made, is_outdated) = {
-            let inputs = |document: &Project, knowledge: &Knowledge| {
-                self.0
-                    .inputs(&parcel.errand, document, knowledge)
-                    .versions()
-            };
             let underway = Underway::new((host, &run), tools, parcel.about, &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
             (made, underway.is_outdated())
         };
-        let outcome = match made {
+        if is_outdated {
             // Досчитали бы — всё равно не приняли бы: вход уже другой.
-            _ if is_outdated => {
-                let _ = host.finish_job(run, Outcome::Done(None), &InputVersions::new());
-                return None;
-            }
+            finish_outdated(host, run);
+            return None;
+        }
+        match made {
             Ok(Made::Edit(edit)) => {
                 let finish =
-                    Box::new(move |host: &Host, run| self.publish(host, run, &parcel, &edit));
+                    Box::new(move |host: &Host, run| self.hand_in_edit(host, run, &parcel, &edit));
                 return Held { run, finish }.hand_in(host);
             }
-            Ok(Made::Told(told)) => Outcome::Done(Some(Value::Object(told))),
-            Err(_) if run.should_stop() => Outcome::Stopped,
-            Err(refusal) => Outcome::Failed(refusal),
-        };
-        let current = self.current_inputs(host, &parcel);
-        let _ = host.finish_job(run, outcome, &current);
+            Ok(Made::Files(Files { drafts, told })) => {
+                match drafts::publish(drafts, || host.begin_publishing(&run, &inputs)) {
+                    Ok(()) => finish_as(host, run, Outcome::Done(Some(Value::Object(told)))),
+                    Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
+                    Err(NotPublished::Outdated) => finish_outdated(host, run),
+                    Err(NotPublished::Refused(why)) => finish_as(host, run, Outcome::Failed(why)),
+                }
+            }
+            // Всё посчитанное — в ответе, и отменённому он ни к чему.
+            Ok(Made::Told(_) | Made::Learned(_)) | Err(_) if run.should_stop() => {
+                finish_as(host, run, Outcome::Stopped);
+            }
+            Ok(Made::Told(told)) => {
+                let end = JobEnd {
+                    told: Some(Value::Object(told)),
+                    inputs: &inputs,
+                    learned: None,
+                };
+                let _ = host.finish_job_with(run, &end);
+            }
+            Ok(Made::Learned(Answers { seen, known, told })) => {
+                let Some((about, _)) = parcel.about else {
+                    // Ответы бывают только о файлах открытого проекта.
+                    finish_as(host, run, Outcome::Failed(crashed()));
+                    return None;
+                };
+                let learned = Learned {
+                    about,
+                    seen,
+                    told: known,
+                };
+                let end = JobEnd {
+                    told: Some(Value::Object(told)),
+                    inputs: &inputs,
+                    learned: Some(&learned),
+                };
+                let _ = host.finish_job_with(run, &end);
+            }
+            Err(refusal) => finish_as(host, run, Outcome::Failed(refusal)),
+        }
         None
     }
 }
 
+/// Кончает работу, входы которой уже сверены или ни к чему: она не вышла, остановлена или её файлы на месте.
+fn finish_as(host: &Host, run: JobRun, outcome: Outcome) {
+    let ordered = run.versions().clone();
+    let _ = host.finish_job(run, outcome, &ordered);
+}
+
+/// Вход у этой работы другой: итога у неё нет.
+fn finish_outdated(host: &Host, run: JobRun) {
+    let _ = host.finish_job(run, Outcome::Done(None), &InputVersions::new());
+}
+
 impl<Own: Craft> Of<Own> {
-    fn publish(
+    fn hand_in_edit(
         &self,
         host: &Host,
         run: JobRun,
         parcel: &Parcel<Own::Errand>,
         edit: &Edit,
     ) -> Finished {
+        // Дальше диска нет, а подменить файл могли, пока его проверяли или пока ждали руки.
+        if let Err(refusal) = (edit.last_look)() {
+            let ordered = run.versions().clone();
+            return Finished::Settled(host.finish_job(run, Outcome::Failed(refusal), &ordered));
+        }
         let inputs = |document: &Project, knowledge: &Knowledge| {
             self.0
                 .inputs(&parcel.errand, document, knowledge)
@@ -192,25 +243,11 @@ impl<Own: Craft> Of<Own> {
             &JobEdit {
                 place: edit.place,
                 while_in_hand: edit.while_in_hand,
-                told: edit.told.clone(),
+                told: &*edit.told,
                 inputs: &inputs,
                 commands: &*edit.commands,
             },
         )
-    }
-
-    /// Нынешние версии входов. Документа уже нет — нет и их, и результат к нему не относится.
-    fn current_inputs(&self, host: &Host, parcel: &Parcel<Own::Errand>) -> InputVersions {
-        let frozen = parcel
-            .about
-            .map(|(project, variant)| host.frozen(project, variant));
-        match frozen {
-            Some(Ok(frozen)) => self
-                .0
-                .inputs(&parcel.errand, &frozen.document, &frozen.knowledge)
-                .versions(),
-            Some(Err(_)) | None => InputVersions::new(),
-        }
     }
 }
 

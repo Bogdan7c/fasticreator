@@ -24,7 +24,7 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         window::NoWindow,
-        works::{Examine, Tools, attention::Attention, examine_files},
+        works::{Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -138,7 +138,7 @@ impl Service {
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
         let tools = Tools {
             workshop: card,
-            models,
+            models: ModelShelf::new(models),
             examine,
             heard: Default::default(),
             attention: Attention::new(desk.clone()),

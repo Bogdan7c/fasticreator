@@ -1,21 +1,70 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
-use super::attention::Attention;
+use super::{attention::Attention, known_models::ModelShelf};
 use crate::{
-    engine::{automation::Hearing, models::ModelLibrary, ports::Workshop, provider::examine_until},
+    engine::{automation::Hearing, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},
     model::time::Time,
 };
+use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, StopFlag};
 use media_engine::error::EngineError;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске.
 pub type Examine =
-    Arc<dyn Fn(&MediaPath, StopFlag) -> Result<SourceReport, EngineError> + Send + Sync + 'static>;
+    Arc<dyn Fn(&MediaPath, StopFlag) -> Result<Examined, EngineError> + Send + Sync + 'static>;
+
+/// Каким файл застали, когда за него взялись.
+#[derive(Clone, Debug)]
+pub struct FileLook {
+    path: PathBuf,
+    /// `None` — такого файла нет.
+    stamp: Option<FileStamp>,
+}
+
+impl FileLook {
+    fn at(path: PathBuf) -> Self {
+        Self {
+            stamp: FileStamp::at(&path),
+            path,
+        }
+    }
+
+    /// Тот ли это ещё файл. Смотрит на диск, поэтому зовут из потока работ.
+    pub fn is_same(&self) -> bool {
+        FileStamp::at(&self.path) == self.stamp
+    }
+}
+
+/// Прочитанное о файле и сам он, каким его читали.
+#[derive(Clone, Debug)]
+pub struct Examined {
+    pub report: SourceReport,
+    pub look: FileLook,
+}
+
+impl Examined {
+    /// Приметы снимают до чтения: файл, который подменили посреди него, уже не тот.
+    pub fn reading(
+        path: &MediaPath,
+        read: impl FnOnce() -> Result<SourceReport, EngineError>,
+    ) -> Result<Self, EngineError> {
+        let look = FileLook::at(path.as_str().into());
+        let report = read()?;
+        Ok(Self { report, look })
+    }
+}
 
 /// Чтение настоящих файлов. `still_duration` — сколько в монтаже длится неподвижная картинка.
 pub fn examine_files(still_duration: Time) -> Examine {
-    Arc::new(move |path, stop| examine_until(path, still_duration, move || stop.is_raised()))
+    Arc::new(move |path, stop| {
+        Examined::reading(path, || {
+            examine_until(path, still_duration, move || stop.is_raised())
+        })
+    })
 }
 
 #[derive(Clone)]
@@ -23,7 +72,7 @@ pub struct Tools {
     /// Видеокарта, очередь нейросетей и полки готового. Как считать, спрашивают у настроек в миг просьбы.
     pub workshop: Arc<dyn Workshop>,
     /// Каталог моделей и то, что из него скачано.
-    pub models: Arc<dyn ModelLibrary>,
+    pub models: ModelShelf,
     pub examine: Examine,
     pub heard: Heard,
     /// Можно ли сейчас занимать видеокарту и видеоблок.

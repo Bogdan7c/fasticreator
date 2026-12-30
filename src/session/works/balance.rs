@@ -144,7 +144,9 @@ impl Craft for Balance {
             place: Place::MAIN,
             // Рука может вести ту самую громкость.
             while_in_hand: WhileInHand::Waits,
-            told: Map::from_iter([(LOUDNESS.to_owned(), json!(loudness))]),
+            told: Box::new(move |_| Map::from_iter([(LOUDNESS.to_owned(), json!(loudness))])),
+            // Файлы расчёт только слушал: в правке их нет.
+            last_look: Box::new(|| Ok(())),
             commands: Box::new(move |batch| {
                 for command in &commands {
                     batch.take(command.clone())?;

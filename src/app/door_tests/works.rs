@@ -2,10 +2,12 @@
 use super::*;
 use crate::{
     editor::DocumentOrigin,
+    library::LibraryTab,
+    model::ids::MediaId,
     model::sound_care::LoudnessTarget,
     session::works::fake::{spoken_film, spoken_film_from, voice},
     state::{player::TransportAction, track_tool::NetworkView},
-    ui::file_menu::FileMenuChoice,
+    ui::{file_menu::FileMenuChoice, left_library::TranscriptAction},
 };
 use client::protocol::{Job, JobState, Refusal};
 
@@ -227,24 +229,8 @@ fn the_person_stops_the_work_of_a_program() {
 /// Файл пропал с диска, и нашла его чужая программа: окно больше не зовёт его потерянным.
 #[test]
 fn a_file_found_by_a_program_is_not_lost_for_the_window() {
-    let mut bench = Bench::new();
-    let (film, media, _) = spoken_film_from(&bench.folder.file("gone.wav"));
-    let path = bench.folder.file("lost.fcreator");
-    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
-    let helper = bench.helper();
-    bench
-        .act(
-            &helper,
-            "project.open",
-            json!({ "path": path, "unsaved": "discard" }),
-        )
-        .unwrap();
-    bench.window.settle();
-    let lost = |bench: &mut Bench| bench.window.app().save.unresolved_sources().to_vec();
+    let (mut bench, helper, media, found) = with_a_lost_file();
     assert_eq!(lost(&mut bench), [media]);
-
-    let found = bench.folder.file("found.wav");
-    std::fs::copy(voice(), &found).unwrap();
     let input = json!({ "media": format!("media:{}", media.value()), "path": found });
     let ordered = helper.order("media.source.relink", input).unwrap();
     let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
@@ -286,16 +272,7 @@ fn a_person_finds_a_lost_file() {
 /// Файл нашли в соседней ветке. На экране ветка, где его путь прежний, и там он по-прежнему потерян, а в соседней — на месте.
 #[test]
 fn a_file_found_in_another_variant_is_still_lost_here() {
-    let mut bench = Bench::new();
-    let (film, media, _) = spoken_film_from(&bench.folder.file("gone.wav"));
-    let path = bench.folder.file("lost.fcreator");
-    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
-    let helper = bench.helper();
-    let input = json!({ "path": path, "unsaved": "discard" });
-    bench.act(&helper, "project.open", input).unwrap();
-    bench.window.settle();
-    let found = bench.folder.file("found.wav");
-    std::fs::copy(voice(), &found).unwrap();
+    let (mut bench, helper, media, found) = with_a_lost_file();
     let made = helper
         .act("variant.make", json!({ "name": "Aside" }))
         .unwrap();
@@ -306,7 +283,6 @@ fn a_file_found_in_another_variant_is_still_lost_here() {
     let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
     assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
     bench.window.settle();
-    let lost = |bench: &mut Bench| bench.window.app().save.unresolved_sources().to_vec();
     assert_eq!(lost(&mut bench), [media]);
     assert!(bench.window.app().show_variant(VariantId(aside)));
     bench.window.settle();
@@ -325,7 +301,72 @@ fn a_lost_piece_of_news_does_not_hide_a_model() {
     models.finish(HOLDER, Ok(()));
     models.finish(SURFACES, Ok(()));
     helper.wait_for_job(ordered.job, |_| ()).unwrap();
-    // Очередь новостей окна меньше, чем оно пропустит.
+    news_are_lost(&mut bench);
+    assert_eq!(network(&mut bench.window), NetworkView::Settled);
+}
+
+/// Диск с моделями перестал отвечать посреди работы. Окно спрашивает не его, а память службы: предложение, скачивание, отмена и расшифровка не
+/// ждут ни мгновения, а ожил диск — узнаёт и окно.
+#[test]
+fn a_dead_disk_with_models_does_not_freeze_the_window() {
+    let mut bench = Bench::new();
+    bench.window.settle();
+    let models = bench.window.app().fake_models.clone();
+    let network = |window: &mut Window| window.app().state.track_tool.network.clone();
+    let looks = models.wait_for_look(0);
+    models.freeze(true);
+    let app = bench.window.app();
+    app.engine_ports.known_models().ask_to_look();
+    models.wait_for_look(looks);
+    app.state.library.select_tab(LibraryTab::Subtitles);
+    app.tracking_network.fetch(&app.controller);
+    for _ in 0..20 {
+        bench.window.settle();
+    }
+    assert!(matches!(
+        network(&mut bench.window),
+        NetworkView::Downloading { .. }
+    ));
+    let app = bench.window.app();
+    app.apply_transcript_action(TranscriptAction::Start);
+    app.apply_transcript_action(TranscriptAction::Stop);
+    app.tracking_network.stop_fetching(&app.controller);
+    bench.window.settle();
+    assert!(matches!(
+        network(&mut bench.window),
+        NetworkView::Missing { .. }
+    ));
+    models.put(HOLDER, model_store::Presence::Ready);
+    models.put(SURFACES, model_store::Presence::Ready);
+    models.freeze(false);
+    bench.window.app().engine_ports.known_models().ask_to_look();
+    bench.window.wait_until("диск ожил", |window| {
+        network(window) == NetworkView::Settled
+    });
+    assert_eq!(models.looks_from_here(), 0, "окно само ходило на диск");
+}
+
+/// Проект с потерянным файлом, программа рядом и файл, который ему подойдёт.
+fn with_a_lost_file() -> (Bench, Client, MediaId, PathBuf) {
+    let mut bench = Bench::new();
+    let (film, media, _) = spoken_film_from(&bench.folder.file("gone.wav"));
+    let path = bench.folder.file("lost.fcreator");
+    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+    let helper = bench.helper();
+    let input = json!({ "path": path, "unsaved": "discard" });
+    bench.act(&helper, "project.open", input).unwrap();
+    bench.window.settle();
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    (bench, helper, media, found)
+}
+
+fn lost(bench: &mut Bench) -> Vec<MediaId> {
+    bench.window.app().save.unresolved_sources().to_vec()
+}
+
+/// Окно не успевает за новостями: часть их пропадает, и о концах работ ядро рассказывает заново, обо всех, какие помнит.
+fn news_are_lost(bench: &mut Bench) {
     let kept = crate::session::ClientSettings::default().events_waiting;
     let host = bench.window.app().controller.host().clone();
     for _ in 0..=kept {
@@ -336,20 +377,46 @@ fn a_lost_piece_of_news_does_not_hide_a_model() {
         host.publish(kernel::News::new(kernel::Cause::default(), news));
     }
     bench.window.settle();
-    assert_eq!(network(&mut bench.window), NetworkView::Settled);
 }
 
-/// Моделей нет, и окно предлагает их скачать. На диск ради этого предложения каждый кадр не ходят.
+/// Файл нашли, а потом замену отменили: он снова потерян. Старый итог, о котором окну рассказали ещё раз, этого не меняет: нашли тогда другой путь.
 #[test]
-fn an_offer_to_download_does_not_read_the_disk_every_frame() {
-    let mut bench = Bench::new();
+fn an_old_result_does_not_find_what_is_lost_again() {
+    let (mut bench, _, media, found) = with_a_lost_file();
+    assert_eq!(lost(&mut bench), [media]);
+    bench.window.app().request_relink(media, &found);
+    bench.window.wait_until("файл на месте", |window| {
+        window.app().save.unresolved_sources().is_empty()
+    });
+    bench.window.app().apply_actions(vec![EditorAction::Undo]);
     bench.window.settle();
-    let models = bench.window.app().fake_models.clone();
-    let looked = models.looks();
-    for _ in 0..20 {
-        bench.window.settle();
-    }
-    assert_eq!(models.looks(), looked);
+    assert_eq!(lost(&mut bench), [media]);
+    news_are_lost(&mut bench);
+    assert_eq!(lost(&mut bench), [media]);
+    bench.window.app().apply_actions(vec![EditorAction::Redo]);
+    bench.window.settle();
+    assert!(lost(&mut bench).is_empty());
+}
+
+/// Тот же проект открыли заново, и файл в нём снова потерян. Итог, посчитанный для прежнего, к нему не относится, хотя номера те же.
+#[test]
+fn a_result_of_the_former_project_finds_nothing_here() {
+    let (mut bench, helper, media, found) = with_a_lost_file();
+    let input = json!({ "media": format!("media:{}", media.value()), "path": found });
+    let ordered = helper.order("media.source.relink", input).unwrap();
+    let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
+    // Новость о конце ещё в пути, а проект уже другой: файл в нём тот самый, но в этот миг его нет.
+    std::fs::remove_file(&found).unwrap();
+    let (film, _, _) = spoken_film_from(&found);
+    let path = bench.folder.file("again.fcreator");
+    crate::project_file::save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+    let input = json!({ "path": path, "unsaved": "discard" });
+    bench.act(&helper, "project.open", input).unwrap();
+    bench.window.settle();
+    assert_eq!(lost(&mut bench), [media]);
+    news_are_lost(&mut bench);
+    assert_eq!(lost(&mut bench), [media]);
 }
 
 /// В отказе только номер, а человеку файл и клип называют по имени.

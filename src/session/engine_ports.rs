@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    works::{Heard, Tools, Works, attention::Attention, examine_files},
+    works::{Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention, examine_files},
 };
 use crate::{
     black_box::BlackBox,
@@ -58,7 +58,7 @@ impl EnginePorts {
         let tools = Tools {
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
-            models: Arc::new(StoredModels::new("/nonexistent".into())?),
+            models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
             examine: examine_files(Time::ZERO),
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
@@ -77,10 +77,20 @@ impl EnginePorts {
         &self.works.tools().heard
     }
 
+    /// Какие бывают модели и какие скачаны: память о них, а не сам диск.
+    pub fn known_models(&self) -> &KnownModels {
+        self.works.tools().models.known()
+    }
+
+    /// Служба моделей сходила на диск. Проверке ждать её поток незачем.
+    #[cfg(test)]
+    pub(crate) fn look_at_models(&self) {
+        self.works.tools().models.look_at_all();
+    }
+
     /// Сессия появляется позже своих портов.
     pub(super) fn serve(&self, host: &Host) {
         self.exports.serve(host);
-        self.works.serve(host);
     }
 
     /// Начинает делать то, что просят у служб.
@@ -202,6 +212,11 @@ impl Actions for AllActions {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         self.owner_of(action)?.access(action, input)
+    }
+
+    fn names_files_later(&self, action: &str) -> bool {
+        let owner = self.owner_of(action);
+        owner.is_ok_and(|owner| owner.names_files_later(action))
     }
 
     fn why_absent(&self, action: &str) -> Option<Refusal> {

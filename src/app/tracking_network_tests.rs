@@ -4,7 +4,8 @@ use super::{
     *,
 };
 use crate::{
-    engine::models::fake::FakeModels, model::project::Project, workspace::tracking::NetworkUse,
+    engine::models::fake::FakeModels, model::project::Project, session::works::ModelShelf,
+    workspace::tracking::NetworkUse,
 };
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::tracking::{LookPace, TrackOrder};
@@ -97,13 +98,17 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
 #[test]
 fn a_model_deleted_by_hand_does_not_break_the_search() {
     let (mut window, models) = opened();
-    models.put(SURFACES, Presence::Ready);
-    models.put(MODEL, Presence::Ready);
+    window.app().puts_model(SURFACES, Presence::Ready);
+    window.app().puts_model(MODEL, Presence::Ready);
     assert!(order(&mut window).recognition.is_some());
     models.put(MODEL, Presence::Absent);
-    assert_eq!(order(&mut window).recognition, None);
-    window.settle();
-    assert!(is_shown(&window, OFFER));
+    // Окно на диск не ходит: замечает служба, когда человек снова берётся искать.
+    window.click("Track an object");
+    waits_for(&mut window, OFFER);
+    tracking::draw_box(&mut window);
+    let state = window.app().fake_tracker.state();
+    let last = state.orders.values().next_back().unwrap();
+    assert_eq!(last.recognition, None);
 }
 
 #[test]
@@ -111,14 +116,16 @@ fn the_settings_file_decides_how_often_the_network_looks() {
     let models = FakeModels::default();
     models.put(MODEL, Presence::Ready);
     // Имени из чужой версии программы в каталоге может не быть: берётся первая модель.
+    let shelf = ModelShelf::new(std::sync::Arc::new(models.clone()));
+    shelf.look_at_all();
     let mut network = TrackingNetwork::new(
-        Arc::new(models.clone()),
+        shelf.known().clone(),
         &TrackingSettings {
             model: Some("unknown".into()),
             ..Default::default()
         },
     );
-    let mut pace = |network_use| {
+    let pace = |network_use| {
         let settings = TrackingSettings {
             network: network_use,
             ..Default::default()
@@ -133,7 +140,7 @@ fn the_settings_file_decides_how_often_the_network_looks() {
 
     // Выключенную сеть и скачивать не предлагают.
     models.put(MODEL, Presence::Absent);
-    network.look_at_disk();
+    shelf.look_at_all();
     let off = TrackingSettings {
         network: NetworkUse::Off,
         ..Default::default()

@@ -146,8 +146,11 @@ fn a_found_file_must_be_allowed_and_must_fit() {
         source.asset_path().unwrap().to_owned()
     };
     let before = path_of(media);
-    let outside = relink(&voice()).unwrap_err();
-    assert_eq!(outside.reason(), Some("right.outside_folders"));
+    // Куда ведёт путь, узнаёт сама работа, поэтому и отказ приходит от неё.
+    let job = relink(&voice()).unwrap().job;
+    let job = client.wait_for_job(job, |_| ()).unwrap();
+    assert_eq!(why(&job), "right.outside_folders");
+    assert_eq!(path_of(media), before);
 
     let short = bench.folder.file("short.wav");
     std::fs::copy(short_voice(), &short).unwrap();

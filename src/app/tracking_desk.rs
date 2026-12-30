@@ -194,7 +194,7 @@ impl EditorApp {
     /// Углы сами встают на поверхность под предметом. Те, что уже ставили, остаются на месте.
     fn fit_surface_of(&mut self, object: ObjectId) {
         self.clear_frame_for_tracking();
-        self.tracking_network.look_at_disk();
+        self.tracking_network.ask_to_look();
         self.state.track_tool.fit(object);
         let document = self.controller.document();
         let known = document.tracked_objects().get(object);
@@ -226,7 +226,7 @@ impl EditorApp {
             return;
         }
         self.clear_frame_for_tracking();
-        self.tracking_network.look_at_disk();
+        self.tracking_network.ask_to_look();
         self.state.track_tool.draw(subject);
     }
 
