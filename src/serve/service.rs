@@ -23,6 +23,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        window::NoWindow,
         works::{Examine, Tools, attention::Attention, examine_files},
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
@@ -145,7 +146,8 @@ impl Service {
         let mut engine = EnginePorts::new(tools, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
-            .and(Arc::new(ShelvesPort::new(shelves_home.clone())));
+            .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
+            .and(Arc::new(NoWindow));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
         settings_home.serve(&host);

@@ -20,12 +20,12 @@ const POSITION: KeyframeParameter = KeyframeParameter::Position;
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 const ARM: &str = "Record a movement by hand";
 
-struct Scene {
-    window: Window,
-    clip: ClipId,
+pub(in crate::app) struct Scene {
+    pub(in crate::app) window: Window,
+    pub(in crate::app) clip: ClipId,
 }
 
-fn scene() -> Scene {
+pub(in crate::app) fn scene() -> Scene {
     let mut window = Window::new();
     window.harness.set_size(Vec2::new(1700.0, 1100.0));
     let clip = window.video(0);
@@ -40,7 +40,7 @@ impl Scene {
         document.clip(self.clip).unwrap()
     }
 
-    fn arm(&mut self) {
+    pub(in crate::app) fn arm(&mut self) {
         self.window.click(ARM);
     }
 
@@ -55,7 +55,11 @@ impl Scene {
     }
 
     /// Ведёт прижатую мышь: на каждом шаге проходит четверть секунды.
-    fn glide(&mut self, from: Pos2, steps: impl IntoIterator<Item = Vec2>) -> Pos2 {
+    pub(in crate::app) fn glide(
+        &mut self,
+        from: Pos2,
+        steps: impl IntoIterator<Item = Vec2>,
+    ) -> Pos2 {
         self.window.harness.event(Event::PointerMoved(from));
         self.button(from, true);
         let mut at = from;
@@ -67,7 +71,7 @@ impl Scene {
         at
     }
 
-    fn picture(&self) -> Pos2 {
+    pub(in crate::app) fn picture(&self) -> Pos2 {
         let stage = self.window.harness.get_by_label("Project frame").rect();
         // Мимо точки вращения, но за сам клип.
         stage.center() + Vec2::new(40.0, 40.0)

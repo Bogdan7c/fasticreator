@@ -5,8 +5,11 @@
 mod service;
 
 use client::{
-    Client, Entrance, Launch, News,
-    protocol::{EventBody, Place, Right, Topic, VERSION, VariantId},
+    Client, Entrance, Error, Launch, News,
+    protocol::{
+        EventBody, Place, Right, Topic, VERSION, VariantId,
+        window::{PlayerPlay, PointTarget},
+    },
 };
 use document::project_file::load_document;
 use serde_json::{Value, json};
@@ -295,4 +298,25 @@ fn connectors_are_managed_without_a_window() {
             .contains("watch, suggest, edit")
     );
     assert!(list().contains("Nobody may connect"));
+}
+
+/// Окна у службы нет: в списке его чтения и действий не видно, а на прямую просьбу она отвечает причиной, а не «не знаю такого».
+#[test]
+fn a_service_says_it_has_no_window() {
+    let machine = Machine::new("no-window");
+    let helper = machine.connector(&["--level", "edit"]);
+    let service = machine.serve(None);
+    let client = service.connect(&helper).unwrap();
+    let known = client.capabilities().unwrap();
+    let ids = known.list.iter().map(|own| own.id.as_str());
+    let of_window = ids.filter(|id| id.starts_with("window.") || id.starts_with("player."));
+    assert_eq!(of_window.collect::<Vec<_>>(), [""; 0]);
+    let absent = |error: Error| assert_eq!(error.reason(), Some("window.absent"));
+    absent(client.window().unwrap_err());
+    absent(client.point_at(PointTarget::Nothing, None).unwrap_err());
+    absent(client.play(&PlayerPlay::default()).unwrap_err());
+    absent(client.pause().unwrap_err());
+    absent(client.seek("1s").unwrap_err());
+    let unknown = client.act("window.dance", json!({})).unwrap_err();
+    assert_ne!(unknown.reason(), Some("window.absent"));
 }

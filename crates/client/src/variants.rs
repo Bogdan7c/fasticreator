@@ -83,7 +83,7 @@ impl Client {
     }
 
     /// Просьба своим типом и ответ своим. Ключ повтора у неё один на все пересылки после обрыва.
-    fn act_on<T: DeserializeOwned>(
+    pub(crate) fn act_on<T: DeserializeOwned>(
         &self,
         action: &str,
         input: &impl Serialize,

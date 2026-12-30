@@ -33,7 +33,7 @@
 //! | --- | --- |
 //! | [`line`] | Граница с каналом: внутри программы, сокет, stdin и stdout, WebSocket |
 //! | `link` | Живая связь: приветствие, ответы по номерам, возвращение, очередь новостей |
-//! | `reading`, `editing`, `gesture`, `acting`, `lease`, `media`, `variants` | О чём можно попросить |
+//! | `reading`, `editing`, `gesture`, `acting`, `lease`, `media`, `variants`, `window` | О чём можно попросить |
 //! | `patience` | Ответы «позже» и «владелец решает» |
 #![forbid(unsafe_code)]
 
@@ -51,6 +51,7 @@ mod patience;
 mod reading;
 mod settings;
 mod variants;
+mod window;
 
 pub use acting::Ordered;
 pub use editing::Edit;

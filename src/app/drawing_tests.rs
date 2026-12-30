@@ -1,15 +1,16 @@
 //! Графика из файла SVG глазами человека: ввоз, плитка, цвет, прорисовка и обновление.
 use super::{editing_tests::Window, matte_tests::color_at_moment};
 use crate::{
-    editor::{EditorAction, EditorCommand},
+    editor::{DocumentOrigin, EditorAction, EditorCommand},
     engine,
     library::LibraryTab,
     model::{
         ids::ClipId,
         mask::MaskVector,
         motion::{Leaves, MotionKind, TextUnit},
-        project::{Clip, ClipEdge, SequenceId, Track},
+        project::{Clip, ClipEdge, Project, SequenceId, Track},
         repaint::Shade,
+        settings::{FrameSize, ProjectSettings, SettingsEdit},
         time::Time,
     },
     project_file::{decode, encode},
@@ -357,4 +358,108 @@ fn thick_lines_fit_into_the_frame() {
     // Всё вместе: от 15 до 108 по высоте и от 0 до 165 по ширине.
     let shape = area.size.x / area.size.y;
     assert!((shape - 165.0 / 93.0).abs() < 0.02, "{shape}");
+}
+
+/// Файл ещё читали, когда открыли другой проект: в нём чужой графики не появляется.
+#[test]
+fn a_drawing_asked_for_in_the_former_project_never_lands_in_the_new_one() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let document = studio.window.harness.state().document();
+    let compound = document.drawings().next().unwrap().0.id();
+    let late = ["asked.svg", "relinked.svg"].map(|name| studio.folder.file(name));
+    for file in &late {
+        std::fs::copy(studio.file(), file).unwrap();
+    }
+    let app = studio.window.app();
+    app.import_files(&late[..1]);
+    app.relink_drawing(compound, &late[1]);
+    app.replace_document(
+        Project::new(ProjectSettings::default()),
+        DocumentOrigin::New,
+    );
+    // Файлы читают по порядку: пришёл этот — значит, прочитаны и прежние.
+    let own = studio.file();
+    studio.window.app().import_files(&[own]);
+    let names = |window: &Window| -> Vec<String> {
+        let document = window.harness.state().document();
+        let drawings = document.drawings();
+        drawings.map(|(own, _)| own.name().to_owned()).collect()
+    };
+    studio.wait("своя графика", |window| {
+        names(window).iter().any(|name| name == "summit.svg")
+    });
+    assert_eq!(names(&studio.window), ["summit.svg"]);
+}
+
+/// Файл ещё читали, когда открыли другую ветку: рисунок меняется там, где об этом просили, а не у одноимённой графики рядом.
+#[test]
+fn a_drawing_asked_for_in_a_variant_lands_there() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let files = ["relinked.svg", "asked.svg"].map(|name| studio.folder.file(name));
+    for file in &files {
+        std::fs::copy(studio.file(), file).unwrap();
+    }
+    let app = studio.window.app();
+    let here = app.controller.seat();
+    let other = app.controller.make_variant("Try").unwrap();
+    let compound = app.document().drawings().next().unwrap().0.id();
+    app.relink_drawing(compound, &files[0]);
+    app.import_files(&files[1..]);
+    assert!(app.show_variant(other));
+    // Кадр этой ветки другой, а рисунок меряют по кадру своей.
+    let edits = vec![SettingsEdit::FrameSize(FrameSize::new(400, 300).unwrap())];
+    app.apply_command(EditorCommand::EditProjectSettings { edits });
+    let paths = |document: &Project| -> Vec<String> {
+        let drawings = document.drawings();
+        let name = |file: &str| PathBuf::from(file).file_name().unwrap().to_owned();
+        drawings
+            .map(|(_, file)| name(&file.path).to_string_lossy().into_owned())
+            .collect()
+    };
+    studio.wait("рисунок в своей ветке", |window| {
+        let app = window.harness.state();
+        app.controller.read_from(here).unwrap().drawings().count() == 2
+    });
+    let app = studio.window.app();
+    assert_eq!(paths(app.document()), ["summit.svg"]);
+    let own = app.controller.read_from(here).unwrap();
+    assert_eq!(paths(&own), ["relinked.svg", "asked.svg"]);
+    let scales = own.drawings().map(|(_, file)| file.scale_millionths);
+    let scales: Vec<_> = scales.collect();
+    assert_eq!(scales[0], scales[1], "меряли чужим кадром");
+    let notice = app.state.last_notice.clone().unwrap_or_default();
+    assert!(notice.contains("Main"), "не сказано, куда делось: {notice}");
+}
+
+/// Ветки, где о рисунке просили, больше нет: об этом сказано, а одноимённая графика рядом цела.
+#[test]
+fn a_drawing_asked_for_in_a_lost_variant_goes_nowhere() {
+    let mut studio = Studio::new();
+    studio.write("#ffffff", "");
+    studio.import();
+    let file = studio.folder.file("relinked.svg");
+    std::fs::copy(studio.file(), &file).unwrap();
+    let app = studio.window.app();
+    let other = app.controller.make_variant("Try").unwrap();
+    assert!(app.show_variant(other));
+    let before = app.document().clone();
+    let compound = before.drawings().next().unwrap().0.id();
+    app.relink_drawing(compound, &file);
+    assert!(app.show_variant(protocol::VariantId::MAIN));
+    app.controller.remove_variant(other).unwrap();
+    app.state.last_notice = None;
+    studio.wait("отказ", |window| {
+        window.harness.state().state.last_notice.is_some()
+    });
+    let document = studio.window.app().document();
+    let paths = |document: &Project| {
+        let drawings = document.drawings();
+        let paths = drawings.map(|(_, file)| file.path.clone());
+        paths.collect::<Vec<_>>()
+    };
+    assert_eq!(paths(document), paths(&before));
 }

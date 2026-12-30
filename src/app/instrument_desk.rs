@@ -15,7 +15,7 @@ use crate::{
     },
     timeline::note_rows::step_from,
     ui::editor_request::{EditPoint, EditorActionRequest},
-    workspace::NoteGrid,
+    workspace::{NoteGrid, PanelId},
 };
 use property::Id;
 use sound::{Anchor, Beat, ProjectTime};
@@ -69,6 +69,13 @@ impl EditorApp {
 
     /// Ноты выбраны — и клавиши правки относятся к ним, а не к клипу под сеткой. `false` — эта клавиша не про них.
     pub(super) fn edit_selected_notes(&mut self, action: EditorActionRequest) -> bool {
+        // Сетка свёрнута или не поместилась, спрятан таймлайн, вместо него таблица — выбранных нот не видно, и клавиши не о них.
+        let is_seen = self.state.timeline.notes.is_drawn
+            && self.workspace.memory().panel_visible(PanelId::Timeline)
+            && self.state.tables.open_table().is_none();
+        if !is_seen {
+            return false;
+        }
         let selected = self.state.timeline.notes.selected();
         let document = self.controller.document();
         let Some(pattern) = selected

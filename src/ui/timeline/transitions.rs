@@ -1,8 +1,8 @@
 //! Переходы на дорожке: полоска поверх склейки. Её можно выделить, растянуть и удалить. На свободном
 //! краю перехода нет: там движение самого клипа, и рисует его сам клип.
 
-use super::TimelineAction;
 use super::clips::{CLIP_VERTICAL_INSET_PX, ClipsContext};
+use super::{TimelineAction, pointing_marks};
 use crate::config::AppTheme;
 use crate::editor::EditorAction;
 use crate::editor::transition_edit::{longest_transition, remove_transition, resize_transition};
@@ -113,6 +113,9 @@ fn show_bar(
         },
         &ctx.config.theme,
     );
+    if let Some(name) = state.pointing.at_transition(transition.id()) {
+        pointing_marks::around(ui.painter(), rect, name, ctx.config);
+    }
     let near_edge = |at: Pos2| {
         let (from_left, from_right) = (at.x - rect.left(), rect.right() - at.x);
         let distance = from_left.min(from_right);

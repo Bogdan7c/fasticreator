@@ -355,6 +355,14 @@ impl EditorApp {
         }
     }
 
+    /// Перечитывает расшифровку, хотя вкладка с ней может быть и закрыта: слушать новое это не начинает, а расслышанное раньше
+    /// берёт с диска.
+    pub(super) fn read_transcript(&mut self) {
+        let montage = self.playback.montage(self.sound.automation());
+        self.transcript.follow(&self.controller, montage, true);
+        self.state.transcript = self.transcript.view();
+    }
+
     pub(super) fn apply_transcript_action(&mut self, action: TranscriptAction) {
         match action {
             TranscriptAction::Start => self.transcript.start(&self.controller),

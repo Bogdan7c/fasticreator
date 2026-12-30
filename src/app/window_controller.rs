@@ -31,7 +31,7 @@ use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Sa
 use crate::session::works::Clerk;
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
-use protocol::{EventBody, Job, Refusal, Variant, VariantId};
+use protocol::{EventBody, Job, Refusal, RefusalCode, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
 /// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
@@ -311,6 +311,17 @@ impl WindowController {
 
     pub const fn place(&self) -> Place {
         self.view.place()
+    }
+
+    /// Тот ли проект открыт, о котором просили. Пока просьба ждала окна, его могли заменить, а номера вещей у проектов совпадают.
+    pub(super) fn check_project(&self, asked: kernel::ProjectTurn) -> Result<(), Refusal> {
+        if self.sight.project == asked {
+            return Ok(());
+        }
+        let refusal = Refusal::new(RefusalCode::Conflict);
+        Err(refusal
+            .because(kernel::reasons::PROJECT_REPLACED)
+            .with("event", self.sight.event.0))
     }
 
     /// Откуда окно смотрит: ветка и место в ней.

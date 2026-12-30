@@ -181,6 +181,8 @@ mod filmstrip;
 mod history_steps;
 /// Окно как клиент документа: своё место и готовое чтение.
 mod window_controller;
+/// Окно для чужих программ.
+mod window_desk;
 mod works_desk;
 
 // Импортируем системный выбор файла: им пользуется приложение по умолчанию.
@@ -215,6 +217,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    window::WindowPort,
     works::{Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
@@ -313,6 +316,8 @@ pub struct EditorApp {
     /// Дверь для чужих программ и их просьбы, которые может исполнить только окно.
     door: DoorDesk,
     errands: Arc<Errands>,
+    /// Что окно рассказывает о себе чужим программам.
+    window_teller: window_desk::WindowTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -379,6 +384,8 @@ pub struct EditorApp {
     save_events: Vec<SaveEvent>,
     // Копия клипов между Copy/Paste: это model fragment, а не системные media bytes.
     clipboard: Option<ClipClipboard>,
+    /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
+    has_foreign_drafts: bool,
     // Настройки и память окна: размеры и видимость панелей, масштаб интерфейса.
     workspace: Workspace,
     /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
@@ -582,7 +589,11 @@ impl EditorApp {
         let opened = Opened::new(document);
         let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
         let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
-        let program = ProgramPorts::of(settings_port).and(shelves_port);
+        let window_teller = window_desk::WindowTeller::default();
+        let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let program = ProgramPorts::of(settings_port)
+            .and(shelves_port)
+            .and(Arc::new(window_port));
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -604,6 +615,7 @@ impl EditorApp {
         Ok(Self {
             door,
             errands,
+            window_teller,
             keeper: None,
             close: close::CloseState::Open,
             last_work: ending::LastWork::of(
@@ -743,6 +755,7 @@ impl EditorApp {
             save_events: Vec::new(),
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
             clipboard: None,
+            has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             settings_keeper: None,
@@ -789,6 +802,10 @@ impl EditorApp {
         };
         self.controller.replace_project(next, parting)?;
         self.save.is_settled(&self.controller, lost);
+        // Всё, что человек выбрал и открыл, было в прежнем проекте.
+        self.state.forget_project();
+        self.preview = None;
+        self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
         self.clean.forget();
@@ -803,22 +820,10 @@ impl EditorApp {
         self.gaps.forget_project();
         self.tracking.forget_project();
         self.aim.forget_project();
-        self.state.aim = Default::default();
-        self.state.track_tool = Default::default();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
-        self.state.voice = None;
         self.shelves.forget_project();
-        // Старый pointer snapshot и crop mode относятся к прежним ClipId и не переживают проект.
-        self.state.canvas.reset();
-        self.state.mask_tool.close();
-        self.state.color_hand.put_away();
-        self.state.compare = Default::default();
         self.samples.forget_project();
-        self.state.title_tool = Default::default();
-        self.state.caption_length = None;
-        self.state.speech_selection.clear();
-        self.state.timeline.range.clear();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
         // Часы берём последние известные: по ним исполнитель назначит подтверждения отмены.
         self.media.begin_session(self.media_clock);
@@ -829,15 +834,10 @@ impl EditorApp {
         self.imports.clear();
         self.awaited_picture = None;
         // Номера таблиц у каждого проекта свои: открытая таблица и подставленная строка остались бы от чужой.
-        self.state.tables = Default::default();
-        self.state.rows = Default::default();
         self.rows = Default::default();
         self.tables.forget_project();
         self.variants.forget_project();
-        self.state.variants = Default::default();
         self.drawings.forget_project();
-        // Выделение библиотеки проверяется: прежних адресов в новом проекте нет.
-        self.state.library.clear_card();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
@@ -847,18 +847,28 @@ impl EditorApp {
         self.visible_library_media.clear();
         // Буфер снятых запросов тоже относился к прежнему проекту.
         self.offscreen_library_requests.clear();
-        // Поверхность нового документа начинает без кадра и без старого жеста скраббинга.
-        self.state.player.reset_preview();
-        // Выделение прежнего документа не переживает замену: номера клипов чужого проекта не наши.
-        self.state.clear_selection();
         // Фрагмент мог ссылаться на источники прежнего документа, поэтому Paste не переносится
         // между проектами и не создаёт dangling media references.
         self.clipboard = None;
-        // Незавершённый жест таймлайна тоже не переживает замену: его стартовые значения чужие.
-        self.state.timeline.cancel_interaction();
-        // Перетаскивание маркера и поле имени тоже относятся к прежнему документу.
-        self.state.marker.cancel_interaction();
+        self.has_foreign_drafts = true;
         Ok(())
+    }
+
+    /// Открыли другой проект: недописанное в полях панелей, выбранное внутри них мышью и отмена набора относились к прежнему.
+    /// Лежит это не в [`UiState`], а в памяти виджетов, под номерами объектов, и в новом проекте те же номера у других вещей.
+    /// Размеры панелей и прокрутку egui хранит отдельно: они остаются.
+    fn forget_drafts(&mut self, context: &egui::Context) {
+        if !std::mem::take(&mut self.has_foreign_drafts) {
+            return;
+        }
+        egui::Popup::close_all(context);
+        context.data_mut(|memory| {
+            let drafts: Vec<_> = memory.temp_keys().collect();
+            for draft in drafts {
+                memory.remove_temp_raw(draft);
+            }
+            memory.remove_by_type::<egui::text_edit::TextEditState>();
+        });
     }
 
     /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
@@ -965,7 +975,7 @@ impl EditorApp {
         // Прокачиваем медиасервис до панелей: свежий кадр этого кадра смогут нарисовать (шаг 13).
         self.follow_others();
         self.follow_ended_works();
-        self.follow_door();
+        self.follow_door(ui.ctx());
         self.follow_variants(ui.ctx());
         self.pump_media(ui);
         // Файлы, брошенные в окно снаружи, попадают в очередь импорта до отрисовки библиотеки.
@@ -1031,6 +1041,7 @@ impl EditorApp {
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(frame_time);
         self.follow_kept_physics(ui.ctx());
+        self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         self.follow_mask_wish();
@@ -1102,6 +1113,8 @@ impl EditorApp {
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
         }
+        // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
+        self.tell_window(ui.ctx());
         // Только approval начинает teardown; Cancel и failed save сюда не попадают.
         self.follow_close_approval(ui.ctx());
     }
@@ -2604,6 +2617,8 @@ mod library_search_tests;
 mod library_tests;
 #[cfg(test)]
 mod named_changes_tests;
+#[cfg(test)]
+mod new_project_tests;
 #[cfg(test)]
 mod random_edits_tests;
 #[cfg(test)]

@@ -115,19 +115,33 @@ impl DoorDesk {
             return Vec::new();
         }
         let (participants, questions) = self.who_is_here();
-        let clients = self.clients_by_connector(&participants);
-        let list = self.admission.list();
-        let name_of = |client: ClientId| {
-            let mut known = clients.iter();
-            let (connector, _) = known.find(|(_, here)| here.iter().any(|one| one.id == client))?;
-            let connector = list.iter().find(|one| one.id == *connector)?;
-            Some(connector.name.clone())
-        };
         let questions = questions.into_iter().map(|question| DoorQuestion {
-            name: name_of(question.client).unwrap_or_else(|| "A program".to_owned()),
+            name: self
+                .connector_among(&participants, question.client)
+                .map_or_else(|| "A program".to_owned(), |own| own.name),
             question,
         });
         questions.collect()
+    }
+
+    /// Коннектор, через который пришла программа. Её самой уже может и не быть.
+    pub fn connector_of(&self, client: ClientId) -> Option<Connector> {
+        self.connector_among(&self.who_is_here().0, client)
+    }
+
+    fn connector_among(&self, known: &[Participant], client: ClientId) -> Option<Connector> {
+        let id = known
+            .iter()
+            .find(|one| one.id == client)?
+            .connector
+            .as_ref()?;
+        self.admission.list().into_iter().find(|own| own.id == *id)
+    }
+
+    /// Пускают ли ещё этот коннектор.
+    pub fn lets_in(&self, connector: &ConnectorId) -> bool {
+        let mut known = self.admission.list().into_iter();
+        self.is_open() && known.any(|own| own.is_on && own.id == *connector)
     }
 
     /// Дверь закрыта — и спрашивать не о ком.

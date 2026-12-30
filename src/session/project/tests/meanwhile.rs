@@ -130,11 +130,10 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
                 desk.mark(7.0);
             }
             let marks = desk.markers();
-            let Errand {
-                next,
-                parting,
-                answer,
-            } = errands.take().unwrap();
+            let Errand { wish, answer } = errands.take().unwrap();
+            let Wish::Project { next, parting } = wish else {
+                panic!("просили о проекте, а не об окне");
+            };
             answer.give(desk.home.replace(&desk.host, next, parting));
             let reason = asking.join().unwrap().err();
             let reason = reason.and_then(|refusal| refusal.reason);

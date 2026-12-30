@@ -57,6 +57,8 @@ pub struct LayoutConfig {
     pub curves: CurvesLayout,
     pub notes: NotesLayout,
     pub inspector_rows: InspectorRowsLayout,
+    /// На что указывают чужие программы.
+    pub pointing: PointingLayout,
     pub variants: VariantsLayout,
 }
 
@@ -89,6 +91,23 @@ pub struct VariantsLayout {
     /// Обводка клипа на таймлайне и штрих с пробелом у убранного.
     pub mark: f32,
     pub dash: [f32; 2],
+}
+
+/// То, на что указала чужая программа, и подпись об этом в служебной полосе.
+#[derive(Debug, Clone)]
+pub struct PointingLayout {
+    /// Рамка вокруг указанного и её штрих с пробелом.
+    pub line: f32,
+    pub dash: [f32; 2],
+    /// Ярлык с именем программы: высота, буквы и ширина, дальше которой имя обрезается.
+    pub tag: f32,
+    pub tag_text: f32,
+    pub tag_width: f32,
+    /// Кнопки подписи ниже обычных: полоса узкая.
+    pub button: f32,
+    pub button_text: f32,
+    /// Доля свободного места полосы, которую подпись занимает, пока рядом стоит сообщение.
+    pub beside_notice: f32,
 }
 
 /// Сетка нот под дорожками.
@@ -303,6 +322,16 @@ impl Default for LayoutConfig {
                 tick: 16.0,
                 mark: 2.0,
                 dash: [4.0, 3.0],
+            },
+            pointing: PointingLayout {
+                line: 2.0,
+                dash: [7.0, 4.0],
+                tag: 15.0,
+                tag_text: 10.0,
+                tag_width: 110.0,
+                button: 18.0,
+                button_text: 11.0,
+                beside_notice: 0.6,
             },
         }
     }

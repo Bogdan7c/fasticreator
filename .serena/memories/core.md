@@ -51,7 +51,7 @@ Owner decisions (binding):
 - What clients of the kernel get from the engine (frame, sound, export job, black box): `mem:engine-ports`.
 - Background services as kernel jobs, who may use the card now, how to add a service: `mem:works`.
 - Working branches of a project, comparing, taking work, undoing the work of others: `mem:variants`.
-- Other programs in the open project: SDK, channels, connectors, `--serve`, the Connections page: `mem:door`.
+- Other programs in the open project: SDK, channels, connectors, `--serve`, the Connections page: `mem:door`. What they see and ask of the window (place, playback, pointing at things; the selection is the person's own): `mem:window-door`.
 - Voice recording (microphone, countdown, takes, sync): `mem:voice-recording`.
 - Speed ramping (`SpeedCurve`, speed line on clips): `mem:speed-curves`.
 - `src/shell` native window and shared GPU device: `mem:native-shell`, `mem:egui-boundary`.

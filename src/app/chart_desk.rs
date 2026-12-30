@@ -10,7 +10,7 @@ use crate::{
         table::{Table, TableSpec},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    state::player::TransportAction,
+    state::player::{PlayOrder, TransportAction},
     ui::notices,
 };
 use sheets::{Reading, Sheet};
@@ -85,7 +85,7 @@ impl EditorApp {
     /// Показывает, как появляется то, что только что поставили: в первом кадре его ещё не видно.
     fn play_growth(&mut self) {
         if let Some(range) = self.growth_range() {
-            self.apply_transport_action(TransportAction::PlayRange(range));
+            self.apply_transport_action(TransportAction::Play(PlayOrder::over(range)));
         }
     }
 

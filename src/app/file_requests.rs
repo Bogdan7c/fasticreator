@@ -4,14 +4,55 @@ use super::file_dialogs::FilePurpose;
 use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
+use crate::model::project::Place;
+use crate::state::client_view::Seat;
 use crate::template_shelf::is_template;
+use crate::ui::variants::{MAIN, name_of};
 use crate::ui::{confirm, notices};
+use protocol::VariantId;
 use std::path::{Path, PathBuf};
 
 const DROP_HINT_INSET: f32 = 10.0;
 const DROP_HINT_RADIUS: f32 = 8.0;
 
+/// Где и ради чего просили прочитать файл. Пока его читают, могут открыть другую ветку, а номера вещей у веток общие: прочитанное
+/// достаётся той, где о нём просили.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AskedIn<Thing> {
+    pub(super) variant: VariantId,
+    /// Что теперь берут из этого файла. `None` — он ляжет в проект новым.
+    pub(super) thing: Option<Thing>,
+}
+
 impl EditorApp {
+    /// Просьба из открытой ветки.
+    pub(super) fn asked_here<Thing>(&self, thing: Option<Thing>) -> AskedIn<Thing> {
+        AskedIn {
+            variant: self.controller.variant(),
+            thing,
+        }
+    }
+
+    /// Откуда править проект ветки. Таблицы и рисунки у неё одни на все монтажи, поэтому в неоткрытой годится главный.
+    pub(super) fn seat_in(&self, variant: VariantId) -> Seat {
+        let here = self.controller.seat();
+        if here.variant == variant {
+            return here;
+        }
+        Seat {
+            variant,
+            place: Place::MAIN,
+        }
+    }
+
+    /// Прочитанное легло в ветку, которой на экране нет: без слов человек решил бы, что файл пропал.
+    pub(super) fn tell_landed_elsewhere(&mut self, file: &Path, variant: VariantId) {
+        let mut variants = self.controller.variants().iter();
+        let own = variants.find(|own| own.id == variant);
+        let name = own.map_or(MAIN, name_of);
+        self.state.notify(notices::landed_in_variant(file, name));
+    }
+
     pub(super) fn ask_for_file(&mut self, purpose: FilePurpose) {
         self.save.ask_for_file(purpose);
         self.follow_picked_files();

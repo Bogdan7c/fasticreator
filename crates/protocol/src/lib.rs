@@ -21,6 +21,7 @@ mod resource;
 mod rights;
 mod shelf;
 mod variant;
+pub mod window;
 
 pub use bytes::Bytes;
 pub use capability::{ActsOn, Availability, Capability, CapabilityKind, HistoryEffect};

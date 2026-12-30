@@ -26,6 +26,7 @@ pub struct FakeState {
     pub opened: usize,
     pub updated: usize,
     pub seeks: usize,
+    pub plays: usize,
     /// `false` — кадры не приходят, как при медленном диске.
     pub delivers_frames: bool,
     pub(crate) issues: Vec<LayerIssue>,
@@ -58,6 +59,7 @@ impl Default for FakePlayback {
             opened: 0,
             updated: 0,
             seeks: 0,
+            plays: 0,
             delivers_frames: true,
             issues: Vec::new(),
             device_error: None,
@@ -138,6 +140,7 @@ impl PlaybackDevice for FakePlayback {
             return;
         }
         state.rate = rate;
+        state.plays += 1;
         state.phase = PlaybackPhase::Playing;
     }
 

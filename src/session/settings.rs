@@ -1,6 +1,9 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
-use super::works::{AtOnce, Patience, Staff};
+use super::{
+    window::WindowPace,
+    works::{AtOnce, Patience, Staff},
+};
 use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
@@ -140,6 +143,10 @@ limits! {
     story_rows_most: (1..=10_000), 1_000;
     /// Столько последних секунд журнала читают, если время не названо.
     story_seconds: (1..=86_400), 10;
+    /// Как часто рассказывать, что в окне выбрали, открыли или пустили другое. Перемены чаще этого складываются в одну новость.
+    window_milliseconds: (0..=60_000), 100;
+    /// Как часто рассказывать о самом ходе показа, пока он идёт.
+    playhead_milliseconds: (16..=60_000), 250;
     /// Просьб одного клиента, которые делаются разом.
     requests_at_once: (1..=1_024), 16;
 }
@@ -225,6 +232,15 @@ impl ClientSettings {
                 wait: seconds(own.stuck_seconds),
                 replaced: count(own.stuck_replaced),
             },
+        }
+    }
+
+    /// Как часто окно рассказывает о себе.
+    pub fn of_window(&self) -> WindowPace {
+        let own = self.within_reason();
+        WindowPace {
+            changes: Duration::from_millis(own.window_milliseconds.into()),
+            playhead: Duration::from_millis(own.playhead_milliseconds.into()),
         }
     }
 

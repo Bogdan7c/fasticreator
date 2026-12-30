@@ -14,7 +14,7 @@ use crate::{
     },
     state::{
         canvas::CanvasMode,
-        player::TransportAction,
+        player::{PlayOrder, TransportAction},
         recording::{RecordRequest, TakeView},
     },
 };
@@ -152,7 +152,7 @@ impl EditorApp {
             knobs: Vec::new(),
         });
         if !self.state.player.is_playing() {
-            self.route_playback_transport(TransportAction::TogglePlayback);
+            self.route_playback_transport(TransportAction::Play(PlayOrder::FROM_HERE));
         }
         true
     }
@@ -232,9 +232,7 @@ impl EditorApp {
             Ok(_) => {}
             Err(refusal) => self.lose_hand(&refusal),
         }
-        if self.state.player.is_playing() {
-            self.route_playback_transport(TransportAction::TogglePlayback);
-        }
+        self.route_playback_transport(TransportAction::Pause);
         if self.workspace.settings().recording.returns_to_start {
             self.route_playback_transport(TransportAction::Seek(take.began));
         }

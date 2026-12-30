@@ -11,6 +11,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::widgets::number_field::parse_value;
 use media_engine::reshape::SpareSpace;
 use property::Id;
+use protocol::window::ExportForm;
 use std::path::{Path, PathBuf};
 
 /// Поле времени в секундах. В тексте только тысячные, поэтому нетронутое поле отдаёт
@@ -170,6 +171,24 @@ impl ExportDraft {
         let folder = Path::new(self.output.trim()).parent().map(Path::to_owned);
         self.output = folder.unwrap_or_default().to_string_lossy().into_owned();
         self.rows = rows;
+    }
+
+    /// Форма, какой её видит человек: недописанное число остаётся текстом.
+    pub(super) fn told(&self) -> ExportForm {
+        let rate = self.frame_rate.ratio();
+        let part = |part: u64| u32::try_from(part).unwrap_or(u32::MAX);
+        ExportForm {
+            path: Some(self.output.clone()),
+            files: self.chosen().len().max(1) * self.rows.len().max(1),
+            from: self.start.text.clone(),
+            to: self.end.text.clone(),
+            width: self.width.clone(),
+            height: self.height.clone(),
+            frame_rate: [part(rate.numerator()), part(rate.denominator())],
+            format: self.format.label(),
+            quality: self.quality.label().to_owned(),
+            has_sound: self.include_audio,
+        }
     }
 
     /// Меняет формат вместе с расширением файла.

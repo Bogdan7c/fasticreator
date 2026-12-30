@@ -425,13 +425,13 @@ fn one_permission_is_enough_for_one_balance() {
     app.door.carry_out(set).unwrap();
     let before = master(&mut bench);
     let order = || helper.order("sound.balance", json!({ "loudness": -16.0 }));
-    let ordered = bench.answers("Allow once", order).unwrap();
+    let ordered = bench.answers(CHANGES, "Allow once", order).unwrap();
     let done = helper.wait_for_job(ordered.job, |_| ()).unwrap();
     assert!(matches!(done.state, JobState::Done { .. }), "{done:?}");
     bench.window.settle();
     let after = master(&mut bench);
     assert_ne!(after, before);
-    let refused = bench.answers("Don’t allow", order).unwrap_err();
+    let refused = bench.answers(CHANGES, "Don’t allow", order).unwrap_err();
     assert_eq!(refused.refusal().unwrap().code, RefusalCode::Forbidden);
     assert_eq!(master(&mut bench), after);
 }

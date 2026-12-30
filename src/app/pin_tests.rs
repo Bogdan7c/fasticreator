@@ -1,5 +1,8 @@
 //! Булавки глазами человека: щелчки по кадру, протяжка, ключи и Delete.
-use super::{editing_tests::Window, mask_tests::drag};
+use super::{
+    editing_tests::{PRIMARY, Window, seconds},
+    mask_tests::drag,
+};
 use crate::{
     library::LibraryTab,
     model::{
@@ -33,7 +36,7 @@ fn clip(window: &Window, clip: ClipId) -> &Clip {
     window.harness.state().document().clip(clip).unwrap()
 }
 
-fn places(window: &Window, id: ClipId) -> Vec<PinPlace> {
+pub(in crate::app) fn places(window: &Window, id: ClipId) -> Vec<PinPlace> {
     let at = window.harness.state().state.player.playhead();
     let clip = clip(window, id);
     clip.pins().unwrap().places_at(clip.local_time(at))
@@ -67,6 +70,14 @@ fn click(window: &mut Window, at: Pos2) {
 fn pin(window: &mut Window, aside: Vec2) {
     let at = on_frame(window, aside);
     click(window, at);
+}
+
+/// Окно, где на прямоугольнике выбрана только что поставленная булавка.
+pub(in crate::app) fn with_a_chosen_pin() -> (Window, ClipId) {
+    let (mut window, clip) = pinning();
+    pin(&mut window, LEFT);
+    assert!(window.app().state.pin_tool.chosen().is_some());
+    (window, clip)
 }
 
 const LEFT: Vec2 = Vec2::new(-40.0, 0.0);
@@ -162,6 +173,65 @@ fn delete_takes_the_pin_and_not_the_clip() {
     assert_eq!(window.app().state.pin_tool.clip(), None);
     window.press(Modifiers::NONE, Key::Delete);
     assert!(window.app().document().clip(clip).is_none());
+}
+
+/// Плашка клипа на дорожке: ниже неё с таким именем ничего нет.
+fn chip_of(window: &Window, name: &str) -> egui::Rect {
+    let named = window.harness.get_all_by_label_contains(name);
+    let places = named.map(|node| node.rect());
+    places
+        .max_by(|one, two| one.top().total_cmp(&two.top()))
+        .unwrap()
+}
+
+/// Булавка выбрана, а щёлкнули по клипу на дорожке, по маркеру или по карточке библиотеки: Delete — о том, по чему щёлкнули последним.
+#[test]
+fn a_click_elsewhere_takes_delete_from_the_pin() {
+    let (mut window, clip) = with_a_chosen_pin();
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::AddMarker { at: seconds(4.0) });
+    let marker = window.app().document().markers()[0].id();
+    let chosen = window.app().state.pin_tool.clone();
+    let choose = |window: &mut Window| {
+        window.app().state.select_clip(clip);
+        window.app().state.pin_tool = chosen.clone();
+        window.settle();
+    };
+
+    choose(&mut window);
+    // Линейка стоит прямо над верхней дорожкой, и маркер на ней берут по времени.
+    let above = Vec2::new(0.0, 12.0);
+    let chip = chip_of(&window, "Rectangle");
+    let head = Pos2::new(window.point_at(4.0).x, chip.top()) - above;
+    window.click_at(head, PRIMARY, Modifiers::NONE);
+    assert_eq!(window.app().state.marker.selected(), Some(marker));
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(window.app().document().markers().is_empty(), "маркер цел");
+    assert_eq!(places(&window, clip).len(), 1);
+
+    choose(&mut window);
+    window.app().state.library.select_tab(LibraryTab::Media);
+    window.settle();
+    let card = window.harness.get_all_by_label_contains("talk.mp4");
+    let card = card.map(|node| node.rect().center());
+    let card = card.min_by(|one, two| one.x.total_cmp(&two.x)).unwrap();
+    window.click_at(card, PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(places(&window, clip).len(), 1, "стёрта булавка");
+
+    choose(&mut window);
+    let chip = chip_of(&window, "Rectangle").center();
+    window.click_at(chip, PRIMARY, Modifiers::NONE);
+    assert!(
+        window.app().state.pin_tool.clip().is_some(),
+        "инструмент закрыт"
+    );
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(
+        window.app().document().clip(clip).is_none(),
+        "стёрта булавка"
+    );
 }
 
 /// Одну булавку крутят в инспекторе, и на кадр уходит уже согнутая картинка.

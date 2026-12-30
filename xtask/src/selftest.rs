@@ -13,8 +13,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Что копируется: код и списки. Документация и эталоны правилам не нужны.
-const COPIED_FOLDERS: &[&str] = &["src", "crates", "tests", "xtask", "examples"];
+/// Что копируется: код, списки и инвентарь возможностей. Остальная документация и эталоны правилам не нужны.
+const COPIED_FOLDERS: &[&str] = &[
+    "src",
+    "crates",
+    "tests",
+    "xtask",
+    "examples",
+    "docs/core/coverage",
+];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
 
@@ -248,6 +255,14 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: extern | src/personal_home.rs | egui"],
     },
     Case {
+        title: "состояние окна, о котором программы не спросить и причина не названа",
+        changes: &[Change::Append(
+            "docs/core/coverage/timeline.jsonl",
+            "{\"id\": \"timeline.probe\", \"kind\": \"session\", \"adapters\": {}, \"notes\": \"\"}\n",
+        )],
+        expected: &["timeline.probe: состояние окна без просьбы и без причины"],
+    },
+    Case {
         title: "лишний выключенный тест",
         changes: &[Change::Append(
             "crates/document/src/model/ids.rs",
@@ -348,9 +363,9 @@ fn copy_repository(root: &Path, copy: &Path) -> Result<()> {
     )?;
     let listed = String::from_utf8(listed)?;
     for path in listed.split('\0').filter(|path| !path.is_empty()) {
-        let is_wanted = path
-            .split_once('/')
-            .is_none_or(|(folder, _)| COPIED_FOLDERS.contains(&folder));
+        let mut folders = COPIED_FOLDERS.iter();
+        let is_wanted =
+            !path.contains('/') || folders.any(|folder| Path::new(path).starts_with(folder));
         let source = root.join(path);
         // Удалённый, но ещё не закоммиченный файл git называет, а на диске его нет.
         if !is_wanted || !source.is_file() {

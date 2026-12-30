@@ -114,6 +114,8 @@ pub(crate) struct Posted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Subject {
     Playback(VariantId),
+    /// Окно у программы одно.
+    Window,
     Job(JobId),
 }
 
@@ -121,6 +123,7 @@ impl Posted {
     pub fn subject(&self) -> Option<Subject> {
         match &self.event.body {
             EventBody::Playback { variant, .. } => Some(Subject::Playback(*variant)),
+            EventBody::WindowChanged { .. } => Some(Subject::Window),
             EventBody::Job { job } => Some(Subject::Job(job.id)),
             _ => None,
         }

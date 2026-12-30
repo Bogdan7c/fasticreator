@@ -2,36 +2,40 @@
 //!
 //! Читает файлы и следит за ними отдельный поток ([`DrawingWatch`]); документ меняется здесь обычными
 //! командами, поэтому и ввоз, и обновление отменяются.
-use super::{EditorApp, file_dialogs::FilePurpose};
+use super::{EditorApp, file_dialogs::FilePurpose, file_requests::AskedIn};
 use crate::{
     drawings::{DrawingWatch, ReadDrawing, fonts_with, start_watch},
     editor::{CompoundEdit, DocumentChange, EditorCommand},
     file_watch::{FileNews, FileWatch, Wanted},
     library::{CardKey, DEFAULT_TEXT_DURATION, LibraryTab, ShelvedDrawing},
-    model::ids::CompoundId,
+    model::{ids::CompoundId, project::Project},
+    state::client_view::Seat,
     ui::notices,
 };
 use anyhow::Context as _;
+use kernel::reasons;
 use media_engine::playback::Wake;
+use protocol::{Refusal, RefusalCode, VariantId};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[derive(Default)]
 pub(super) struct DrawingDesk {
     /// `None` — поток не запустили.
-    watch: Option<DrawingWatch>,
+    watch: Option<DrawingWatch<AskedIn<CompoundId>>>,
     /// Почему файл сейчас не читается. Видно в инспекторе.
     problems: HashMap<PathBuf, String>,
-    /// Графики, которым выбирают другой файл.
-    relinking: Vec<(PathBuf, CompoundId)>,
 }
 
 impl DrawingDesk {
     /// Номера графики у каждого проекта свои: выбор файла для прежней к новому не относится.
     pub(super) fn forget_project(&mut self) {
-        self.relinking.clear();
+        if let Some(watch) = &mut self.watch {
+            watch.forget_project();
+        }
     }
 }
 
@@ -48,14 +52,13 @@ impl EditorApp {
     /// Просит прочитать рисунки. Каждый станет графикой в библиотеке.
     pub(super) fn import_drawings(&mut self, files: Vec<PathBuf>) {
         for file in files {
-            self.read_drawing(file);
+            self.read_drawing(file, None);
         }
     }
 
     /// Графика `compound` берётся теперь из файла `file`.
     pub(super) fn relink_drawing(&mut self, compound: CompoundId, file: &Path) {
-        self.drawings.relinking.push((file.to_owned(), compound));
-        self.read_drawing(file.to_owned());
+        self.read_drawing(file.to_owned(), Some(compound));
     }
 
     /// Спрашивает, из какого файла теперь брать выделенную графику.
@@ -68,9 +71,10 @@ impl EditorApp {
         }
     }
 
-    fn read_drawing(&mut self, file: PathBuf) {
+    fn read_drawing(&mut self, file: PathBuf, compound: Option<CompoundId>) {
+        let asked = self.asked_here(compound);
         let watch = self.drawings.watch.as_ref();
-        if !watch.is_some_and(|watch| watch.import(file)) {
+        if !watch.is_some_and(|watch| watch.import(file, asked)) {
             self.state.notify(notices::NO_DRAWINGS);
         }
     }
@@ -104,41 +108,45 @@ impl EditorApp {
             .clone_from(&self.drawings.problems);
     }
 
-    fn take_drawing_news(&mut self, news: FileNews<ReadDrawing>) {
+    fn take_drawing_news(&mut self, news: FileNews<ReadDrawing, AskedIn<CompoundId>>) {
         let FileNews {
             path,
             wanted,
-            content: drawing,
+            content,
         } = news;
-        let drawing = match drawing {
+        let drawing = match content {
             Ok(drawing) => drawing,
-            Err(problem) => {
-                if wanted == Wanted::Import {
-                    self.drawings.relinking.retain(|(file, _)| *file != path);
-                    let text = notices::unreadable_drawing(&path, &problem);
-                    self.state.notify(text);
-                } else {
-                    self.drawings.problems.insert(path, problem);
-                }
+            Err(problem) if wanted == Wanted::Watched => {
+                self.drawings.problems.insert(path, problem);
                 return;
+            }
+            Err(problem) => {
+                return self
+                    .state
+                    .notify(notices::unreadable_drawing(&path, &problem));
             }
         };
         self.drawings.problems.remove(&path);
-        let relinked = self.drawings.relinking.iter();
-        let relinked = relinked.clone().position(|(file, _)| *file == path);
-        match (wanted, relinked) {
-            (Wanted::Watched, _) => self.update_drawings(&path, &drawing),
-            (Wanted::Import, Some(index)) => {
-                let (_, compound) = self.drawings.relinking.remove(index);
-                self.update_drawing(compound, &drawing);
-            }
-            (Wanted::Import, None) => self.add_drawing(&drawing),
+        let Wanted::Import(AskedIn { variant, thing }) = wanted else {
+            return self.update_drawings(&path, &drawing);
+        };
+        // Прочитанное ложится в ту ветку, где о нём просили, даже если открыта уже другая.
+        let is_done = match thing {
+            Some(compound) => self.update_drawing(variant, compound, &drawing),
+            None => self.add_drawing(variant, &drawing),
+        };
+        if is_done && variant != self.controller.variant() {
+            self.tell_landed_elsewhere(&path, variant);
         }
     }
 
-    fn add_drawing(&mut self, read: &ReadDrawing) {
+    fn add_drawing(&mut self, variant: VariantId, read: &ReadDrawing) -> bool {
+        let seat = self.seat_in(variant);
+        let Some(document) = self.document_asked(seat) else {
+            return false;
+        };
         let settings = self.workspace.settings().drawings;
-        let frame = self.controller.document().settings().frame_size();
+        let frame = document.settings().frame_size();
         let mut drawing = read.fitted(frame, settings.share());
         drawing.file.is_followed = settings.follows_file;
         let name = drawing.name.clone();
@@ -146,9 +154,12 @@ impl EditorApp {
             drawing: Box::new(drawing),
             length: DEFAULT_TEXT_DURATION,
         };
-        let Some(done) = self.carry_out(EditorCommand::Compound(add)) else {
-            return;
+        let Some(done) = self.carry_out_at(seat, EditorCommand::Compound(add)) else {
+            return false;
         };
+        if variant != self.controller.variant() {
+            return true;
+        }
         if let DocumentChange::DrawingAdded { compound } = *done.change() {
             self.state.library.select_card(CardKey::Compound(compound));
         }
@@ -158,6 +169,7 @@ impl EditorApp {
             &read.skipped(),
             read.replaced_fonts(),
         ));
+        true
     }
 
     /// Файл изменился: меняются все графики, которые за ним идут.
@@ -168,22 +180,40 @@ impl EditorApp {
         });
         let stale: Vec<_> = stale.map(|(compound, _)| compound.id()).collect();
         for compound in stale {
-            self.update_drawing(compound, read);
+            self.update_drawing(self.controller.variant(), compound, read);
         }
     }
 
-    fn update_drawing(&mut self, compound: CompoundId, read: &ReadDrawing) {
-        let document = self.controller.document();
+    /// Документ ветки, о которой просили. Пока файл читали, её могли убрать: тогда об этом сказано.
+    fn document_asked(&mut self, seat: Seat) -> Option<Arc<Project>> {
+        let document = self.controller.read_from(seat).ok();
+        if document.is_none() {
+            let gone = Refusal::new(RefusalCode::NotFound).because(reasons::VARIANT_NOT_FOUND);
+            self.state.notify(notices::core_refusal_text(&gone));
+        }
+        document
+    }
+
+    /// `false` — графику или саму ветку успели убрать.
+    fn update_drawing(
+        &mut self,
+        variant: VariantId,
+        compound: CompoundId,
+        read: &ReadDrawing,
+    ) -> bool {
+        let seat = self.seat_in(variant);
+        let Some(document) = self.document_asked(seat) else {
+            return false;
+        };
         let known = document.compound(compound).and_then(|known| known.file());
-        // Графику успели убрать.
         let Some(before) = known else {
-            return;
+            return false;
         };
         let update = CompoundEdit::UpdateDrawing {
             compound,
             drawing: Box::new(read.instead_of(before)),
         };
-        let done = self.carry_out(EditorCommand::Compound(update));
+        let done = self.carry_out_at(seat, EditorCommand::Compound(update));
         let change = done.as_ref().map(|done| done.change());
         if let Some(DocumentChange::DrawingUpdated { update, .. }) = change {
             let file = Path::new(read.path()).file_name();
@@ -191,5 +221,6 @@ impl EditorApp {
             let text = notices::drawing_updated(&name.unwrap_or_default(), update);
             self.state.notify(text);
         }
+        done.is_some()
     }
 }

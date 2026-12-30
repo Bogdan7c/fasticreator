@@ -1,6 +1,7 @@
 //! Составные клипы так, как ими пользуется человек: клавиши, двойной щелчок, путь, библиотека.
 
 use super::editing_tests::{PRIMARY, Window, seconds};
+use crate::editor::DocumentOrigin;
 use crate::library::CardKey;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::project::{SequenceId, TrackKind};
@@ -334,4 +335,38 @@ fn a_typed_name_survives_a_click_on_another_clip() {
         let name = window.app().document().compound(compound).unwrap().name();
         assert_eq!(name, expected);
     }
+}
+
+/// Имя набрали и открыли другой проект: набранное относилось к прежнему, а номер графики в новом такой же.
+#[test]
+fn a_typed_name_never_renames_the_graphic_of_another_project() {
+    let (mut window, clip, compound) = with_compound();
+    window.app().state.select_clip(clip);
+    window.settle();
+    let role = egui::accesskit::Role::TextInput;
+    let is_name = |node: &egui_kittest::Node<'_>| node.value().as_deref() == Some(NAME);
+    let field = window.harness.get_all_by_role(role).find(is_name);
+    field.expect("нет поля имени").focus();
+    window.settle();
+    window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+    window.harness.event(egui::Event::Text("Former".to_owned()));
+    window.settle();
+    let twin = window.app().document().clone();
+    window.app().replace_document(twin, DocumentOrigin::New);
+    window.settle();
+    let name = |window: &mut Window| {
+        let compound = window.app().document().compound(compound).unwrap();
+        compound.name().to_owned()
+    };
+    assert_eq!(name(&mut window), NAME);
+    // Выбрали другой клип: брошенный черновик не догоняет и тут.
+    let other = window.video(0);
+    window.app().state.select_clip(other);
+    window.settle();
+    assert_eq!(name(&mut window), NAME);
+    window.app().state.select_clip(clip);
+    window.settle();
+    let fields = window.harness.get_all_by_role(role);
+    let shown: Vec<_> = fields.filter_map(|node| node.value()).collect();
+    assert!(!shown.iter().any(|text| text == "Former"), "{shown:?}");
 }
