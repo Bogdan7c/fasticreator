@@ -37,7 +37,8 @@ pub struct Batch {
 
 /// Нужное не поместилось. Вместо него клиент получит разрыв, а само оно больше ни к чему.
 pub(crate) struct Overflow {
-    pub gap: Gap,
+    /// Копия того, что получит клиент, — для записи о потере. В куче: разрыв велик для ответа об ошибке.
+    pub gap: Box<Gap>,
     pub lost: Vec<Posted>,
 }
 
@@ -182,7 +183,7 @@ impl Mailbox {
         };
         self.gap = Some(gap.clone());
         Overflow {
-            gap,
+            gap: Box::new(gap),
             lost: given_up,
         }
     }
