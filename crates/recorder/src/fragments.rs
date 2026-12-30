@@ -101,6 +101,10 @@ impl Holds {
         self.list().retain(|hold| hold.id != id);
     }
 
+    pub fn has(&self, id: FragmentId) -> bool {
+        self.list().iter().any(|hold| hold.id == id)
+    }
+
     /// Нужно ли это время хоть одному фрагменту.
     pub fn covers(&self, period: Period) -> bool {
         self.list().iter().any(|hold| hold.period.overlaps(period))

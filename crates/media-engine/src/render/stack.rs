@@ -248,6 +248,7 @@ impl FrameRenderer {
                 slots: &EMPTY_SLOTS,
             },
         )?;
+        self.snap_frame(&mut assembly.graph, target);
         let Assembly {
             graph,
             issues,
@@ -256,6 +257,10 @@ impl FrameRenderer {
         } = assembly;
         let report = graph.run(&gpu, &mut self.canvases, |_| {})?;
         self.finish_frame();
+        let trace = FrameTrace {
+            submission: Some(gpu.numbered(report.submission)),
+            ..self.trace
+        };
         Ok(RenderedFrame {
             texture: screen,
             size: output,
@@ -266,10 +271,10 @@ impl FrameRenderer {
             stacked: 0,
             is_rough: self.is_rough,
             submission: Some(report.submission),
-            trace: FrameTrace {
-                submission: Some(gpu.numbered(report.submission)),
-                ..self.trace
-            },
+            trace,
+            snaps: self
+                .snaps
+                .finish(&self.passes, report.submission, (trace, at)),
         })
     }
 

@@ -5,7 +5,6 @@ use crate::{
     collector::{Collector, Rest},
     coverage::FileNumber,
     disk::{DiskSink, Run, Watching},
-    entry::Period,
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
     history::LevelHistory,
     package::{Draft, Evidence, unix_milliseconds},
@@ -13,9 +12,10 @@ use crate::{
     status::Status,
     storage::Storages,
     story::Story,
-    trigger::{COLLECTOR, Fired, Requests, Signal, TriggerKind},
+    trigger::{COLLECTOR, Fired, Pinned, Requests, Signal, TriggerKind},
 };
 use std::{
+    collections::BTreeSet,
     fmt, io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
@@ -24,7 +24,7 @@ use std::{
     thread::{self, JoinHandle, Thread},
     time::{Duration, Instant, SystemTime},
 };
-use trace::{FrameId, Recorder, Window};
+use trace::{Recorder, Window};
 
 /// Что рекордеру приносит владелец программы.
 pub struct Ports {
@@ -87,6 +87,7 @@ impl Shared {
     fn act<Answer>(&self, act: impl FnOnce(&mut Collector) -> Answer) -> Answer {
         let mut collector = locked(&self.collector);
         let answer = act(&mut collector);
+        self.captures.forget_released();
         *locked(&self.published) = collector.status(&self.requests, &self.captures);
         answer
     }
@@ -220,14 +221,19 @@ impl FlightRecorder {
         self.shared.act(|collector| collector.shelf.release(id))
     }
 
-    /// Берут ли сейчас этот кадр в захват. Спрашивают до того, как что-то для него готовить.
-    pub fn wants_capture(&self, frame: FrameId) -> bool {
-        self.shared.captures.wants(frame)
+    /// Отдаёт захваченный кусок на хранение в памяти. Он живёт, пока жив хоть один из `fragments`.
+    pub fn keep_captured(
+        &self,
+        piece: Captured,
+        fragments: &BTreeSet<FragmentId>,
+    ) -> Result<(), CaptureRefused> {
+        self.shared.captures.keep(piece, fragments)
     }
 
-    /// Отдаёт захваченный кусок на хранение в памяти.
-    pub fn keep_captured(&self, piece: Captured) -> Result<(), CaptureRefused> {
-        self.shared.captures.keep(piece)
+    /// Кому сказать о каждом закреплённом фрагменте. Зовут его посреди прохода рекордера: спрашивать рекордер и ждать там
+    /// нельзя, только передать записку своему потоку.
+    pub fn tell_pinned(&self, listener: impl Fn(Pinned) + Send + 'static) {
+        locked(&self.shared.collector).tell_pinned(Box::new(listener));
     }
 
     /// Последние `length` времени из памяти.
@@ -254,18 +260,17 @@ impl FlightRecorder {
         Ok(story)
     }
 
-    /// Захваченное за это время.
-    pub fn captured(&self, period: Period) -> Vec<Captured> {
-        self.shared.captures.during(period)
+    /// Захваченное ради этого фрагмента, в порядке съёмки.
+    pub fn captured(&self, id: FragmentId) -> Vec<Captured> {
+        self.shared.captures.of(id)
     }
 
-    /// Черновик пакета о закреплённом фрагменте вместе с захваченным за его время.
+    /// Черновик пакета о закреплённом фрагменте вместе со всем, что ради него захватили.
     pub fn draft(&self, id: FragmentId, evidence: Arc<dyn Evidence>) -> Result<Draft, DraftError> {
         let story = self.fragment(id).map_err(DraftError::Fragment)?;
-        let captured = story.period().map(|period| self.captured(period));
         let settings = self.settings();
-        let captured = captured.unwrap_or_default();
-        Draft::new(story, captured, evidence, &settings.package).map_err(DraftError::Encoding)
+        Draft::new(story, self.captured(id), evidence, &settings.package)
+            .map_err(DraftError::Encoding)
     }
 
     /// Имя этого запуска в журнале на диске: [`Session::name`](crate::Session).

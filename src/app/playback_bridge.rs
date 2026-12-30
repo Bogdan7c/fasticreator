@@ -59,6 +59,7 @@ use media_engine::{
     playback::{PaceNews, PictureSources, PlaybackPhase, Programme, SideView},
     render::LayerIssue,
     smooth::SmoothShelf,
+    snaps::FrameSnaps,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
@@ -206,6 +207,8 @@ pub(super) struct PlaybackBridge {
     arrived: Option<DeviceFrame>,
     /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
     to_carry: Option<FrameTrace>,
+    /// Снимки того же кадра для чёрного ящика.
+    to_capture: Option<Arc<FrameSnaps>>,
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
@@ -253,6 +256,7 @@ impl PlaybackBridge {
             shown_at: None,
             arrived: None,
             to_carry: None,
+            to_capture: None,
             reported: Vec::new(),
             unreported: Vec::new(),
         }
@@ -268,6 +272,7 @@ impl PlaybackBridge {
         self.steady.want(Vec::new());
         self.arrived = None;
         self.to_carry = None;
+        self.to_capture = None;
         self.phase = PlaybackPhase::Paused;
     }
 
@@ -664,6 +669,11 @@ impl PlaybackBridge {
         self.to_carry.take()
     }
 
+    /// Снимки кадра, который окно только что забрало.
+    pub(super) fn take_frame_to_capture(&mut self) -> Option<Arc<FrameSnaps>> {
+        self.to_capture.take()
+    }
+
     /// Какое место монтажа слышно и когда это измерено. `None` — сейчас не звучит ничего.
     pub(super) fn heard(&self) -> Option<Heard> {
         let is_heard = self.phase == PlaybackPhase::Playing && self.rate == 1.0;
@@ -954,6 +964,7 @@ impl PlaybackBridge {
             frames.clear();
         } else if let Some(frame) = arrived {
             self.to_carry = Some(frame.trace);
+            self.to_capture = frame.snaps.clone();
             frames.present(context, frame);
         }
         player.observe_preview_status(self.preview_status(frames, player));

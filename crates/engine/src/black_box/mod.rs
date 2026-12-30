@@ -4,6 +4,7 @@
 //! Настройки приходят параметром: файлов настроек этот модуль не читает. Не завёлся — редактор работает
 //! дальше, а причину показывает [`BlackBox::broken`].
 
+pub mod captures;
 mod desk;
 mod errand;
 mod evidence;
@@ -13,6 +14,7 @@ mod signals;
 mod tests;
 mod witness;
 
+pub use captures::{CaptureStatus, CaptureWish, Captures};
 pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
@@ -61,6 +63,7 @@ struct Live {
     /// Разобранные происшествия. `None` — разбор заказан или невозможен.
     told: HashMap<FragmentId, Option<Told>>,
     is_saving: bool,
+    captures: Captures,
 }
 
 impl BlackBox {
@@ -111,7 +114,9 @@ impl BlackBox {
         match started {
             Ok((flight, desk, corrections)) => {
                 self.corrections = corrections;
+                let settings = flight.settings().captures.clone();
                 self.live = Some(Live {
+                    captures: Captures::over(&flight, journal.clone(), settings),
                     flight,
                     journal,
                     desk,
@@ -150,6 +155,7 @@ impl BlackBox {
         }
         if let Some(live) = &self.live {
             self.corrections = live.flight.apply(settings.clone()).corrections;
+            live.captures.apply(&live.flight.settings().captures);
         }
         self.settings = settings;
     }
@@ -161,6 +167,12 @@ impl BlackBox {
 
     pub fn status(&self) -> Option<Status> {
         self.live.as_ref().map(|live| live.flight.status())
+    }
+
+    /// Глубокий захват. У чёрного ящика, который не завёлся, он ничего не снимает.
+    pub fn captures(&self) -> Captures {
+        let live = self.live.as_ref();
+        live.map(|live| live.captures.clone()).unwrap_or_default()
     }
 
     /// Происшествия, новые сверху. Неразобранные заказывает фоновому потоку; до ответа о них известен только
@@ -266,6 +278,7 @@ impl BlackBox {
             return;
         };
         let patience = self.settings.pace.close_within;
+        live.captures.close();
         live.desk.close(patience);
         let settled = match Arc::try_unwrap(live.flight) {
             Ok(flight) => flight.stop(),

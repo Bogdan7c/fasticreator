@@ -1,151 +1,250 @@
-//! Захваченные куски: кадры, буферы, звук. Лежат только в памяти, в своём пределе, и наружу выходят одним
-//! путём — экспортом пакета. Пока захват выключен, здесь не выделяется ничего.
+//! Захваченные куски: картинки, числа расчётов, звук. Лежат только в памяти, в своём пределе, пока жив фрагмент, ради
+//! которого их взяли, и на диск уходят одним путём — экспортом пакета. Что и когда снимать, решает владелец программы.
 use crate::{
-    entry::Period,
     forms::named_kinds,
-    fragments::Holds,
+    fragments::{FragmentId, Holds},
     package::{PieceKind, Sensitivity},
     settings::Captures,
 };
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::BTreeSet,
     fmt,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
-use trace::{FrameId, Moment};
+use trace::Moment;
+
+named_kinds! {
+    /// Место, в котором снимают.
+    pub enum CapturePoint {
+        /// Кадр файла сразу после декодера.
+        Source = "source",
+        /// Клип после своих эффектов и цвета.
+        Clip = "clip",
+        Mask = "mask",
+        /// Числа расчёта физики: вода, песок, дым, огонь.
+        Matter = "matter",
+        /// Готовый кадр.
+        Frame = "frame",
+        /// Звук, который ушёл к звуковой карте.
+        Sound = "sound",
+    }
+}
+
+impl CapturePoint {
+    pub const fn piece(self) -> PieceKind {
+        match self {
+            Self::Source | Self::Clip | Self::Frame => PieceKind::Frame,
+            Self::Mask | Self::Matter => PieceKind::Buffer,
+            Self::Sound => PieceKind::Sound,
+        }
+    }
+
+    /// Что узнает чужой человек из такого куска.
+    pub fn sensitivity(self) -> BTreeSet<Sensitivity> {
+        BTreeSet::from_iter(match self {
+            Self::Source => vec![Sensitivity::SourceMedia, Sensitivity::Picture],
+            Self::Clip | Self::Mask | Self::Frame => vec![Sensitivity::Picture],
+            Self::Matter => vec![Sensitivity::ResourceContents],
+            Self::Sound => vec![Sensitivity::Sound],
+        })
+    }
+}
+
+/// Как понимать цвет картинки.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureColor {
+    /// «scene» — свет без верхней границы, «display» — сигнал экрана, «coverage» — не цвет, а доля видимости.
+    pub stage: String,
+    pub primaries: String,
+    pub transfer: String,
+}
+
+/// Что лежит в байтах.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum CaptureLayout {
+    /// Точки подряд, строками сверху вниз, без пропусков. Цвет умножен на непрозрачность.
+    Picture {
+        width: u32,
+        height: u32,
+        /// «rgba8», «rgba16f» или «r16f+0»: одно половинное число и два пустых байта.
+        pixel: String,
+        color: CaptureColor,
+    },
+    /// Слова по четыре байта, младший байт первый.
+    Numbers { words: u64, meaning: String },
+    /// Числа `f32`, младший байт первый, каналы вперемежку.
+    Sound {
+        sample_rate: u32,
+        channels: u32,
+        frames: u64,
+    },
+}
+
+/// Чего в захваченном меньше, чем было.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum Reduction {
+    /// Картинка уменьшена: точка — среднее всех, что в неё попали.
+    Scaled { from_width: u32, from_height: u32 },
+    /// Взято начало: всего слов было столько.
+    Cut { of_words: u64 },
+    /// Кусков звука, которые лента пропустила, чтобы не держать поток звука.
+    MissedBlocks { blocks: u64 },
+}
+
+/// Описание куска: по нему байты читают без программы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureNote {
+    pub point: CapturePoint,
+    /// Номера составных клипов снаружи и самого клипа. Пусто — кадр или звук целиком.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clip: Vec<u64>,
+    /// Кадр в журнале: «frame:5».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    /// Момент монтажа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_seconds: Option<f64>,
+    /// Когда кусок сняли, наносекундами от запуска журнала.
+    #[serde(rename = "taken_ns", with = "crate::forms::moment")]
+    pub taken: Moment,
+    pub layout: CaptureLayout,
+    /// Пусто — байты те же, что были.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reduced: Vec<Reduction>,
+}
+
+/// Одной строкой, для списка состава.
+impl fmt::Display for CaptureNote {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.layout {
+            CaptureLayout::Picture {
+                width,
+                height,
+                pixel,
+                ..
+            } => write!(formatter, "raw {pixel}, {width}x{height}"),
+            CaptureLayout::Numbers { words, .. } => write!(formatter, "raw u32le, {words} words"),
+            CaptureLayout::Sound {
+                sample_rate,
+                channels,
+                frames,
+            } => write!(
+                formatter,
+                "raw f32le, {sample_rate} Hz, {channels} channels, {frames} frames"
+            ),
+        }
+    }
+}
 
 /// Один захваченный кусок.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Captured {
-    pub kind: PieceKind,
+    /// Подпись для списка состава.
     pub title: String,
-    /// Как читать байты: размер, формат точек, частота, раскладка.
-    pub format: String,
-    pub sensitivity: BTreeSet<Sensitivity>,
-    pub frame: Option<FrameId>,
-    pub at: Moment,
+    pub note: CaptureNote,
     pub content: Arc<[u8]>,
 }
 
 named_kinds! {
     pub enum CaptureRefused {
-        /// Захват выключен.
-        Off = "off",
-        /// Не сказано, содержимое каких видов в куске: разрешить такое нельзя.
-        Unlabelled = "unlabelled",
         /// Содержимое такого вида захватывать не разрешено.
         NotAllowed = "not_allowed",
-        /// Кусок больше предела или предел занят закреплёнными фрагментами.
+        /// Предел памяти занят захваченным для других происшествий.
         NoRoom = "no_room",
+        /// Происшествия, ради которого снимали, уже нет.
+        IncidentGone = "incident_gone",
     }
 }
 
 impl fmt::Display for CaptureRefused {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::Off => "захват выключен",
-            Self::Unlabelled => "не сказано, что за содержимое в куске",
             Self::NotAllowed => "содержимое такого вида захватывать не разрешено",
             Self::NoRoom => "для захваченного нет места",
+            Self::IncidentGone => "происшествия, ради которого снимали, уже нет",
         })
     }
 }
 
 impl std::error::Error for CaptureRefused {}
 
-/// Ноль значит «захват выключен»: настоящий шаг не меньше единицы.
-const OFF: u32 = 0;
-
+/// Захваченное хранится, пока жив хоть один фрагмент, ради которого его взяли: само оно места не уступает.
 pub(crate) struct CaptureStore {
-    every_frame: AtomicU32,
     holds: Holds,
     kept: Mutex<Kept>,
 }
 
 struct Kept {
     settings: Captures,
-    pieces: VecDeque<Captured>,
-    bytes: u64,
+    pieces: Vec<(BTreeSet<FragmentId>, Captured)>,
 }
 
 impl CaptureStore {
     pub fn new(settings: &Captures, holds: Holds) -> Self {
-        let store = Self {
-            every_frame: AtomicU32::new(OFF),
+        Self {
             holds,
             kept: Mutex::new(Kept {
                 settings: settings.clone(),
-                pieces: VecDeque::new(),
-                bytes: 0,
+                pieces: Vec::new(),
             }),
-        };
-        store.apply(settings);
-        store
+        }
     }
 
-    /// Выключенный захват отдаёт память сразу, кроме взятого в закреплённые фрагменты.
+    /// Новые пределы — для новых кусков: взятое ради происшествия из-под него не выдёргивают.
     pub fn apply(&self, settings: &Captures) {
-        let every_frame = if settings.enabled {
-            settings.every_frame.max(1)
-        } else {
-            OFF
-        };
-        self.every_frame.store(every_frame, Ordering::Relaxed);
+        self.kept().settings = settings.clone();
+    }
+
+    pub fn keep(
+        &self,
+        piece: Captured,
+        fragments: &BTreeSet<FragmentId>,
+    ) -> Result<(), CaptureRefused> {
         let mut kept = self.kept();
-        kept.settings = settings.clone();
-        let limit = if settings.enabled {
-            settings.memory_bytes
-        } else {
-            0
-        };
-        kept.shrink_to(limit, &self.holds);
-        kept.pieces.shrink_to_fit();
-    }
-
-    pub fn is_on(&self) -> bool {
-        self.every_frame.load(Ordering::Relaxed) != OFF
-    }
-
-    pub fn wants(&self, frame: FrameId) -> bool {
-        let every_frame = self.every_frame.load(Ordering::Relaxed);
-        every_frame != OFF && frame.number().is_multiple_of(every_frame.into())
-    }
-
-    pub fn keep(&self, piece: Captured) -> Result<(), CaptureRefused> {
-        if !self.is_on() {
-            return Err(CaptureRefused::Off);
-        }
-        if piece.sensitivity.is_empty() {
-            return Err(CaptureRefused::Unlabelled);
-        }
-        let mut kept = self.kept();
-        if !piece.sensitivity.is_subset(&kept.settings.contents) {
+        let sensitivity = piece.note.point.sensitivity();
+        if !sensitivity.is_subset(&kept.settings.contents) {
             return Err(CaptureRefused::NotAllowed);
         }
+        let mut fragments = fragments.clone();
+        fragments.retain(|id| self.holds.has(*id));
+        if fragments.is_empty() {
+            return Err(CaptureRefused::IncidentGone);
+        }
         let bytes = piece.content.len() as u64;
-        let Some(room) = kept.settings.memory_bytes.checked_sub(bytes) else {
-            return Err(CaptureRefused::NoRoom);
-        };
-        kept.shrink_to(room, &self.holds);
-        if kept.bytes > room {
+        if kept.bytes().saturating_add(bytes) > kept.settings.memory_bytes {
             return Err(CaptureRefused::NoRoom);
         }
-        kept.bytes += bytes;
-        kept.pieces.push_back(piece);
+        kept.pieces.push((fragments, piece));
         Ok(())
     }
 
-    pub fn during(&self, period: Period) -> Vec<Captured> {
+    /// Отпускает то, чьих фрагментов уже нет.
+    pub fn forget_released(&self) {
+        let mut kept = self.kept();
+        if kept.pieces.is_empty() {
+            return;
+        }
+        kept.pieces.retain_mut(|(fragments, _)| {
+            fragments.retain(|id| self.holds.has(*id));
+            !fragments.is_empty()
+        });
+        if kept.pieces.is_empty() {
+            kept.pieces = Vec::new();
+        }
+    }
+
+    pub fn of(&self, fragment: FragmentId) -> Vec<Captured> {
         let kept = self.kept();
-        let wanted = kept.pieces.iter().filter(|piece| period.contains(piece.at));
-        wanted.cloned().collect()
+        let own = kept.pieces.iter();
+        let own = own.filter(|(fragments, _)| fragments.contains(&fragment));
+        own.map(|(_, piece)| piece.clone()).collect()
     }
 
     pub fn bytes(&self) -> u64 {
-        self.kept().bytes
+        self.kept().bytes()
     }
 
     /// Под замком нет ни чужого кода, ни ожиданий: упавший поток не мог оставить полку испорченной.
@@ -155,20 +254,8 @@ impl CaptureStore {
 }
 
 impl Kept {
-    /// Старые уступают место, пока не станет не больше `limit`. Закреплённые остаются.
-    fn shrink_to(&mut self, limit: u64, holds: &Holds) {
-        let mut bytes = self.bytes;
-        self.pieces.retain(|piece| {
-            let at = Period {
-                from: piece.at,
-                to: piece.at,
-            };
-            let stays = bytes <= limit || holds.covers(at);
-            if !stays {
-                bytes -= piece.content.len() as u64;
-            }
-            stays
-        });
-        self.bytes = bytes;
+    fn bytes(&self) -> u64 {
+        let pieces = self.pieces.iter();
+        pieces.map(|(_, piece)| piece.content.len() as u64).sum()
     }
 }

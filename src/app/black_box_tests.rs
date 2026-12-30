@@ -1,6 +1,8 @@
 //! Чёрный ящик в живом окне редактора: беда видна в списке с причиной, ручки меняют поведение, отчёт читается
 //! обратно, а показанный кадр находит правку, из-за которой нарисован.
 
+mod captures;
+
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
 };

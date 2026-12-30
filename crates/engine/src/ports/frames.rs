@@ -1,11 +1,12 @@
 //! Ресурс `project.frame`: кадр подтверждённого проекта.
 use super::{
-    ServingLimits, input,
+    ServingLimits, input, journal,
     montages::{Lacking, Montages, Need},
     studio::{Craft, go_on},
     workshop::Kit,
 };
 use crate::{
+    black_box::Captures,
     frame_look::FrameLook,
     model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
@@ -35,6 +36,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+use trace::FrameTrace;
 
 pub(super) const FRAME: &str = "project.frame";
 
@@ -202,6 +204,8 @@ pub(super) struct FrameOrder {
     quality: Quality,
     if_lacking: IfLacking,
     handing: Handing,
+    /// Кадры, которые рисуют для клиентов, чёрный ящик снимает наравне с кадрами окна.
+    captures: Captures,
 }
 
 /// Каким путём отдать кадр.
@@ -217,6 +221,7 @@ enum Handing {
 pub(super) fn order(
     wanted: &Wanted<'_>,
     limits: &ServingLimits,
+    captures: Captures,
 ) -> Result<(u64, FrameOrder), Refusal> {
     let input: FrameInput = input::read(wanted.input)?;
     let handing = wanted
@@ -250,6 +255,7 @@ pub(super) fn order(
         quality: input.quality,
         if_lacking: input.if_lacking,
         handing,
+        captures,
     };
     Ok((bytes, order))
 }
@@ -330,8 +336,15 @@ impl Craft for FrameCraft {
         }
         order.if_lacking.check(&lacking)?;
         go_on(stop)?;
+        let trace = FrameTrace::ordered(None);
+        let drawing = journal::drawing(trace, shown.start);
+        tools.renderer.work_for(trace);
+        let snaps = order.captures.order().filter(|snaps| snaps.takes(trace));
+        tools.renderer.snap_next(snaps);
         let frame = tools.renderer.render(timeline, shown.start, size);
-        let frame = frame.map_err(|error| input::engine_failed(&error))?;
+        let mut frame = frame.map_err(|error| input::engine_failed(&error))?;
+        drawing.end();
+        order.captures.shown(frame.snaps.take());
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);

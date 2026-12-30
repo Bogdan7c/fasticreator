@@ -1,5 +1,6 @@
 //! Порты движка глазами клиента ядра: настоящая сессия, настоящая видеокарта, окна нет.
 mod branches;
+mod captures;
 mod diagnostics;
 mod exports;
 mod frames;
@@ -66,6 +67,48 @@ impl Workshop for TestShop {
 
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
+    }
+}
+
+/// Действия двух хозяев одним портом: в программе их складывает сессия.
+struct Both(Arc<ExportActions>, Arc<Diagnostics>);
+
+impl Both {
+    fn owner(&self, action: &str) -> &dyn Actions {
+        let is_second = Actions::list(&*self.1).iter().any(|own| own.id == action);
+        if is_second { &*self.1 } else { &*self.0 }
+    }
+}
+
+impl Actions for Both {
+    fn list(&self) -> Vec<Capability> {
+        let (first, second) = (self.0.list(), Actions::list(&*self.1));
+        first.into_iter().chain(second).collect()
+    }
+
+    fn ready(&self, action: &str) -> Result<(), Refusal> {
+        self.owner(action).ready(action)
+    }
+
+    fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
+        self.owner(action).variant_of(action, input)
+    }
+
+    fn is_about_project(&self, action: &str, input: &Value) -> bool {
+        self.owner(action).is_about_project(action, input)
+    }
+
+    fn access(&self, action: &str, input: &Value) -> Result<Vec<operations::Access>, Refusal> {
+        self.owner(action).access(action, input)
+    }
+
+    fn perform(
+        &self,
+        asked: &kernel::Asked,
+        action: &str,
+        input: &Value,
+    ) -> Result<Acted, Refusal> {
+        self.owner(action).perform(asked, action, input)
     }
 }
 
@@ -160,7 +203,7 @@ impl Bench {
             clock: Arc::new(SystemClock::started_now()),
             files: Arc::new(DiskFiles),
             identities: Arc::new(Counted::default()),
-            actions: exports.clone(),
+            actions: Arc::new(Both(exports.clone(), diagnostics.clone())),
             resources: resources.clone(),
             readings: diagnostics.clone(),
         };

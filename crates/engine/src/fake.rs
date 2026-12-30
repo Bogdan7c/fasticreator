@@ -176,6 +176,7 @@ impl PlaybackDevice for FakePlayback {
                 issues: state.issues.clone(),
                 views: Vec::new(),
                 trace: FrameTrace::UNKNOWN,
+                snaps: None,
             }),
             levels: state.levels.clone(),
             sound_issues: Vec::new(),

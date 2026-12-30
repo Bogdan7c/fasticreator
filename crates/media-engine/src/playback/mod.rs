@@ -255,6 +255,7 @@ fn failed_frame(
         is_rough: false,
         submission: None,
         trace: job.trace,
+        snaps: None,
     }
 }
 
@@ -308,6 +309,7 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                 let preparing = journal::preparing(job.trace);
                 stopwatch.start(&job);
                 renderer.work_for(job.trace);
+                renderer.snap_next(job.snaps.clone());
                 renderer.set_detail(job.detail.clone());
                 let drawn = match &job.stacks {
                     Some(stacks) => {

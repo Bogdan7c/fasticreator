@@ -83,6 +83,7 @@ pub(in crate::app) fn show_pictures(
         issues: Vec::new(),
         views,
         trace: trace::FrameTrace::UNKNOWN,
+        snaps: None,
     };
     window.app().frames.present(&context, frame);
     window.settle();

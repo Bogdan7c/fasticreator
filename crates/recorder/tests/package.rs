@@ -7,9 +7,10 @@ use common::{
     write_steps,
 };
 use recorder::{
-    Cancel, CaptureRefused, Captured, Choice, Conclusion, Draft, Evidence, ExportError, Fact,
-    FlightRecorder, Folders, Hidden, Limit, Missing, Offer, OpenError, Package, Period, PieceKind,
-    Ports, Problem, Sensitivity, Settings, Size, TriggerKind, WhyMissing,
+    Cancel, CaptureColor, CaptureLayout, CaptureNote, CapturePoint, Captured, Choice, Conclusion,
+    Draft, Evidence, ExportError, Fact, FlightRecorder, Folders, Hidden, Limit, Missing, Offer,
+    OpenError, Package, Period, PieceKind, Ports, Problem, Reduction, Sensitivity, Settings, Size,
+    TriggerKind, WhyMissing,
 };
 use std::{
     collections::BTreeSet,
@@ -138,22 +139,37 @@ fn incident(settings: Settings, witness: Witness) -> (Stand, Draft, Arc<Witness>
     write_steps(&writer, 0..20);
     writer.event(&DETAIL).about(FrameId::new(6)).send();
     let captured = Captured {
-        kind: PieceKind::Frame,
         title: "frame 6 before grading".to_owned(),
-        format: "rgba8 2x1".to_owned(),
-        sensitivity: BTreeSet::from([Sensitivity::Picture]),
-        frame: Some(FrameId::new(6)),
-        at: stand.journal.now(),
+        note: CaptureNote {
+            point: CapturePoint::Clip,
+            clip: vec![7],
+            frame: Some("frame:6".to_owned()),
+            at_seconds: Some(0.2),
+            taken: stand.journal.now(),
+            layout: CaptureLayout::Picture {
+                width: 2,
+                height: 1,
+                pixel: "rgba8".to_owned(),
+                color: CaptureColor {
+                    stage: "display".to_owned(),
+                    primaries: "bt709".to_owned(),
+                    transfer: "bt709".to_owned(),
+                },
+            },
+            reduced: vec![Reduction::Scaled {
+                from_width: 4,
+                from_height: 2,
+            }],
+        },
         content: vec![9; 8].into(),
     };
-    if stand.flight.wants_capture(FrameId::new(6)) {
-        stand.flight.keep_captured(captured).unwrap();
-    }
     writer.event(&FAILED).send();
     stand.flight.collect_now();
+    let id = stand.flight.status().fragments[0].id;
+    let kept = stand.flight.keep_captured(captured, &BTreeSet::from([id]));
+    kept.unwrap();
     std::thread::sleep(Duration::from_millis(2));
     stand.flight.collect_now();
-    let id = stand.flight.status().fragments[0].id;
     let witness = Arc::new(witness);
     let draft = stand.flight.draft(id, witness.clone()).unwrap();
     (stand, draft, witness)
@@ -162,8 +178,6 @@ fn incident(settings: Settings, witness: Witness) -> (Stand, Draft, Arc<Witness>
 fn deep() -> Settings {
     let mut settings = quiet();
     settings.memory.levels = common::everything();
-    settings.captures.enabled = true;
-    settings.captures.every_frame = 3;
     settings
 }
 
@@ -283,7 +297,17 @@ fn a_package_is_read_and_judged_without_the_session() {
         .files()
         .iter()
         .find(|file| file.kind == PieceKind::Frame);
-    let name = frame.unwrap().name.clone();
+    let frame = frame.unwrap();
+    // Описание едет вместе с байтами: без него их не прочесть.
+    let note = frame.capture.as_ref().unwrap();
+    assert_eq!((note.point, &*note.clip), (CapturePoint::Clip, &[7][..]));
+    assert_eq!(note.to_string(), "raw rgba8, 2x1");
+    let scaled = Reduction::Scaled {
+        from_width: 4,
+        from_height: 2,
+    };
+    assert_eq!(note.reduced, [scaled]);
+    let name = frame.name.clone();
     assert_eq!(package.read(&name).unwrap(), [9; 8]);
 
     // Чего нет, то названо, и вместе с ним — выводы, которых сделать нельзя.
@@ -565,59 +589,6 @@ fn a_package_remembers_when_details_were_switched_on() {
     }
 }
 
-#[test]
-fn capture_costs_nothing_while_off_and_obeys_its_limits() {
-    let stand = stand(quiet());
-    let piece = |bytes: usize, sensitivity| Captured {
-        kind: PieceKind::Buffer,
-        title: String::new(),
-        format: String::new(),
-        sensitivity: BTreeSet::from([sensitivity]),
-        frame: None,
-        at: stand.journal.now(),
-        content: vec![0; bytes].into(),
-    };
-    let flight = &stand.flight;
-    let keep = |bytes, sensitivity| flight.keep_captured(piece(bytes, sensitivity));
-    assert!(!flight.wants_capture(FrameId::new(0)));
-    assert_eq!(keep(1, Sensitivity::Picture), Err(CaptureRefused::Off));
-
-    let mut settings = deep();
-    settings.captures.memory_bytes = 1 << 20;
-    settings.captures.contents.remove(&Sensitivity::Sound);
-    flight.apply(settings.clone());
-    assert!(flight.wants_capture(FrameId::new(3)) && !flight.wants_capture(FrameId::new(4)));
-    assert!(flight.status().is_deep);
-    assert_eq!(keep(1, Sensitivity::Sound), Err(CaptureRefused::NotAllowed));
-    assert_eq!(
-        keep((1 << 20) + 1, Sensitivity::Picture),
-        Err(CaptureRefused::NoRoom)
-    );
-    for _ in 0..5 {
-        keep(400 << 10, Sensitivity::Picture).unwrap();
-        assert!(
-            flight.status().memory.captured_bytes <= 1 << 20,
-            "старое уступило место"
-        );
-    }
-    // Захваченное за закреплённое время держится, пока фрагмент не отпустят.
-    stand.writer().event(&CARD_LOST).send();
-    flight.collect_now();
-    let id = flight.status().fragments[0].id;
-    let held = flight.status().memory.captured_bytes;
-    std::thread::sleep(Duration::from_millis(1));
-    assert_eq!(
-        keep(800 << 10, Sensitivity::Picture),
-        Err(CaptureRefused::NoRoom)
-    );
-    settings.captures.enabled = false;
-    flight.apply(settings.clone());
-    assert_eq!(flight.status().memory.captured_bytes, held);
-    flight.release(id);
-    flight.apply(settings);
-    assert_eq!(flight.status().memory.captured_bytes, 0);
-}
-
 /// Свидетельства, забывшие сказать, что внутри.
 struct Forgetful;
 
@@ -663,18 +634,6 @@ fn a_piece_that_does_not_say_what_is_inside_stays_out() {
         assert!(item(&draft, PieceKind::Document).is_included);
         draft.exclude_every(Sensitivity::Sound);
         assert!(!item(&draft, PieceKind::Document).is_included);
-
-        let captured = Captured {
-            kind: PieceKind::Buffer,
-            title: String::new(),
-            format: String::new(),
-            sensitivity: BTreeSet::new(),
-            frame: None,
-            at: stand.journal.now(),
-            content: vec![0].into(),
-        };
-        let kept = stand.flight.keep_captured(captured);
-        assert_eq!(kept, Err(CaptureRefused::Unlabelled));
     }
 }
 

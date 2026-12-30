@@ -465,6 +465,10 @@ impl EditorApp {
         app.keep_settings()?;
         app.keep_shelves()?;
         app.engine_ports.follow(&app.black_box);
+        app.black_box.captures().wake_with({
+            let wake = wake.clone();
+            move || wake()
+        });
         app.engine_ports
             .carry_exports(&host, Finished::StaysListed)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
@@ -851,6 +855,9 @@ impl EditorApp {
     /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
     /// находится правка, из-за которой он нарисован.
     pub(crate) fn take_frame_to_carry(&mut self) -> Option<trace::FrameTrace> {
+        // Снимки читают, только когда сам кадр уже уходит на экран.
+        let snaps = self.playback.take_frame_to_capture();
+        self.black_box.captures().shown(snaps);
         self.playback.take_frame_to_carry()
     }
 

@@ -33,8 +33,9 @@
 //! ```
 //!
 //! **Пять уровней.** События, состояние и исполнение — уровни [`trace::Level`], свои у каждой подсистемы и
-//! у каждого приёмника ([`Levels`]). Захват — [`FlightRecorder::keep_captured`]: выключенный не выделяет
-//! ничего. Пакет — [`Draft`]: на диск попадает только по явной просьбе.
+//! у каждого приёмника ([`Levels`]). Захват — [`FlightRecorder::keep_captured`]: куски приносит владелец программы,
+//! живут они вместе со своим фрагментом, а пока их нет, не выделено ничего. Пакет — [`Draft`]: на диск попадает только
+//! по явной просьбе.
 //!
 //! **Приёмники независимы.** Память, диск или оба ([`Settings`]). Пока диск выключен, крейт к хранилищу не
 //! обращается вовсе: ни файла, ни папки. После гибели процесса память пропадает, а на диске читаются все
@@ -82,7 +83,9 @@ mod trigger;
 mod wire;
 
 pub use block::{FORMAT_VERSION, Fault};
-pub use captures::{CaptureRefused, Captured};
+pub use captures::{
+    CaptureColor, CaptureLayout, CaptureNote, CapturePoint, CaptureRefused, Captured, Reduction,
+};
 pub use disk::{DiskState, DiskStatus};
 pub use entry::{
     Clock, Entry, IdText, Kind, Link, Loss, LossReason, LostBy, LostRecords, Period, ProcessorTime,
@@ -106,4 +109,4 @@ pub use settings::{
 pub use status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable};
 pub use storage::{Claim, Folders, Sink, Storage, Storages, StoredFile};
 pub use story::Story;
-pub use trigger::{Fired, Reading, Signal, TriggerKind};
+pub use trigger::{Fired, Pinned, Reading, Signal, TriggerKind};

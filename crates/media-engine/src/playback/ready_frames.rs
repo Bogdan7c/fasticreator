@@ -1,7 +1,6 @@
 //! Откуда проигрыватель берёт кадры: готовые с диска, по лёгким копиям или из исходных файлов.
-use std::time::Duration;
-
-use crate::{proxies::ProxyShelf, render::Detail, stacks::StackShelf};
+use crate::{proxies::ProxyShelf, render::Detail, snaps::SnapOrder, stacks::StackShelf};
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PictureSources {
@@ -9,6 +8,8 @@ pub struct PictureSources {
     /// Лёгкие копии тяжёлых файлов. `None` — клипы читают оригиналы.
     pub proxies: Option<ProxyShelf>,
     pub stills: Stills,
+    /// Что снимать в каждом кадре и в звуке для чёрного ящика. `None` — ничего, и ничего не занято.
+    pub snaps: Option<Arc<SnapOrder>>,
 }
 
 /// Каким остаётся кадр на паузе, если его показали облегчённым.

@@ -28,6 +28,7 @@ pub mod render;
 pub mod reshape;
 pub mod scopes;
 pub mod smooth;
+pub mod snaps;
 pub mod stacks;
 pub mod steady;
 mod surface;

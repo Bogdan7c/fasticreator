@@ -8,6 +8,7 @@ use crate::{
     audio::{CardReport, PlayedRun, SoftEdge, Tidiness},
     error::Result,
     journal::{self, BlockStory, CurrentWork, SoundWatch, WhyLost},
+    snaps::SoundTape,
     time::MediaTime,
     timeline::Timeline,
 };
@@ -96,6 +97,8 @@ struct Order {
     start: u64,
     content: u64,
     rate: f64,
+    /// Куда чёрный ящик просил складывать сведённое.
+    tape: Option<Arc<SoundTape>>,
 }
 
 impl Order {
@@ -191,6 +194,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
                     start: session.start_number(),
                     content: session.content_number(),
                     rate,
+                    tape: session.sound_tape(),
                 });
             }
             session = match rest {
@@ -239,7 +243,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             return;
         }
         if order.is_audible()
-            && let Err(error) = self.refill(order.start)
+            && let Err(error) = self.refill(order)
         {
             self.lose_device(Loss::Mix(error.to_string()));
         }
@@ -354,7 +358,8 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
     }
 
     /// Досыпает буфер карты доверху.
-    fn refill(&mut self, start: u64) -> Result<()> {
+    fn refill(&mut self, order: &Order) -> Result<()> {
+        let start = order.start;
         let Some(device) = &mut self.device else {
             return Ok(());
         };
@@ -368,6 +373,10 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             self.work.set(None);
             let done = story.map(BlockStory::end);
             read?;
+            if let Some(tape) = &order.tape {
+                let format = (device.format.sample_rate, CHANNELS as u32);
+                tape.hear(&self.block, format, Instant::now());
+            }
             // Место проверено условием цикла, а писатель у буфера один.
             for sample in &self.block {
                 let _ = device.producer.push(*sample);

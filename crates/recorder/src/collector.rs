@@ -12,7 +12,7 @@ use crate::{
     history::LevelHistory,
     settings::{Levels, Settings, milliseconds_of},
     status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable},
-    trigger::{Fired, Requests, Signal, TriggerKind, Watch, is_own},
+    trigger::{Fired, Pinned, Requests, Signal, TriggerKind, Watch, is_own},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -53,7 +53,11 @@ pub(crate) struct Collector {
     /// Общая с теми, кто строит рассказы: им она нужна уже без замка на рекордере.
     history: Arc<Mutex<LevelHistory>>,
     meter: Meter,
+    /// Кому сказать о закреплённом фрагменте.
+    listener: Option<PinListener>,
 }
+
+pub(crate) type PinListener = Box<dyn Fn(Pinned) + Send>;
 
 /// Глава, которую ещё собирают для диска.
 struct Outbox {
@@ -97,6 +101,17 @@ impl Collector {
             settings,
             run,
             recorder,
+            listener: None,
+        }
+    }
+
+    pub fn tell_pinned(&mut self, listener: PinListener) {
+        self.listener = Some(listener);
+    }
+
+    fn tell(&self, fragment: FragmentId, fired: Fired) {
+        if let Some(listener) = &self.listener {
+            listener(Pinned { fragment, fired });
         }
     }
 
@@ -313,6 +328,9 @@ impl Collector {
         let outcome = self
             .shelf
             .fire(fired, repeats, &self.recorder, &self.settings);
+        if let Outcome::Pinned(fragment) = outcome {
+            self.tell(fragment, fired);
+        }
         if outcome != Outcome::Refused(PinRefused::RecordingIsOff) && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
             self.outbox.waiting_since.get_or_insert(fired.at);
@@ -327,6 +345,9 @@ impl Collector {
         let pinned = self
             .shelf
             .pin(fired, window, &self.recorder, &self.settings);
+        if let Ok(fragment) = pinned {
+            self.tell(fragment, fired);
+        }
         if pinned.is_ok() && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
             self.outbox.waiting_since.get_or_insert(fired.at);
@@ -475,7 +496,7 @@ impl Collector {
                 disk_permille: disk.busy_permille,
                 ..self.meter.last.unwrap_or_default()
             },
-            is_deep: deepest > Level::Telemetry || captures.is_on(),
+            is_deep: deepest > Level::Telemetry || settings.captures.enabled,
             unavailable,
             disk,
         }

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     block::{BlockKind, SIGNATURE, sealed},
-    captures::Captured,
+    captures::{CaptureNote, Captured},
     chapter::ChapterWriter,
     entry::{IdText, Period},
     history,
@@ -53,6 +53,8 @@ pub struct Total {
 /// Откуда взять содержимое.
 pub(super) enum Content {
     Ready(Arc<[u8]>),
+    /// Захваченный кусок вместе с описанием: без него байты не прочесть.
+    Captured(Arc<[u8]>, Box<CaptureNote>),
     /// Сведения едут в самой описи.
     Facts(Vec<Fact>),
     /// Попросить у порта свидетельств по ключу.
@@ -125,14 +127,14 @@ impl Draft {
             draft.add(
                 Item {
                     id: ItemId(0),
-                    kind: piece.kind,
+                    kind: piece.note.point.piece(),
                     title: piece.title,
-                    format: piece.format,
-                    sensitivity: piece.sensitivity,
+                    format: piece.note.to_string(),
+                    sensitivity: piece.note.point.sensitivity(),
                     size,
                     is_included: false,
                 },
-                Content::Ready(piece.content),
+                Content::Captured(piece.content, Box::new(piece.note)),
                 "bin",
             );
         }

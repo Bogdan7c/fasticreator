@@ -37,10 +37,12 @@ pub enum Purpose {
     Sound,
     /// Поверхности декодеров. Их выделяет не Vulkan, поэтому размер сообщает владелец.
     Decoder,
+    /// Снимки кадра изнутри для чёрного ящика. Ноль, пока человек захвата не просил.
+    Capture,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Canvas,
         Self::Picture,
         Self::Source,
@@ -52,6 +54,7 @@ impl Purpose {
         Self::Simulation,
         Self::Sound,
         Self::Decoder,
+        Self::Capture,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Purpose {
             Self::Simulation => "Simulations",
             Self::Sound => "Sound",
             Self::Decoder => "Decoders",
+            Self::Capture => "Captured moments",
         }
     }
 }

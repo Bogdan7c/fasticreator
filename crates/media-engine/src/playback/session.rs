@@ -12,6 +12,7 @@ use crate::{
     audio::SoundLevels,
     journal::{self, Skip, WhySkipped},
     render::{Detail, LayerIssue, RenderedFrame},
+    snaps::{SnapOrder, SoundTape},
     stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -56,6 +57,8 @@ pub(super) struct PictureJob {
     pub(super) purpose: FramePurpose,
     /// Сколько кадров уже ждали показа, когда заказали этот.
     pub(super) ready_frames: usize,
+    /// Что в этом кадре снять.
+    pub(super) snaps: Option<Arc<SnapOrder>>,
     /// Когда его заказали.
     ordered: Mark,
     document: u64,
@@ -226,6 +229,11 @@ impl Session {
         if self.phase == PlaybackPhase::Ended {
             self.phase = PlaybackPhase::Paused;
         }
+    }
+
+    /// Куда складывать звук, который уходит к карте.
+    pub(super) fn sound_tape(&self) -> Option<Arc<SoundTape>> {
+        self.sources.snaps.as_ref()?.sound.clone()
     }
 
     pub(super) fn draw_from(&mut self, sources: PictureSources) {
@@ -425,6 +433,7 @@ impl Session {
 
     pub(super) fn picture_work(&self, now: Instant) -> PictureWork {
         let job = |at, index: Option<i64>, purpose| {
+            let trace = FrameTrace::ordered(Some(self.plan.plan));
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
                 views: self.views_for(index),
@@ -432,9 +441,14 @@ impl Session {
                 detail: self.sources.detail_for(purpose),
                 at,
                 output: self.output,
-                trace: FrameTrace::ordered(Some(self.plan.plan)),
+                trace,
                 purpose,
                 ready_frames: self.ready.len(),
+                snaps: self
+                    .sources
+                    .snaps
+                    .clone()
+                    .filter(|order| order.takes(trace)),
                 ordered: self.mark(now),
                 document: self.document,
                 content: self.content,

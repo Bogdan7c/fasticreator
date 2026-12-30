@@ -1,6 +1,7 @@
 //! Что заставляет закрепить фрагмент: просьба человека или признак беды в самих записях.
 use crate::{
     forms::{moment, named_kinds},
+    fragments::FragmentId,
     settings::{LengthTrigger, Triggers},
 };
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,13 @@ pub struct Fired {
     pub kind: TriggerKind,
     #[serde(rename = "at_ns", with = "moment")]
     pub at: Moment,
+}
+
+/// Закреплённый только что фрагмент и то, что его завело.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub fragment: FragmentId,
+    pub fired: Fired,
 }
 
 /// Как по записи понять, насколько плохо дело.

@@ -42,6 +42,12 @@ const THRESHOLD: RangeInclusive<u64> = 1..=HOUR;
 const PERCENT: RangeInclusive<u64> = 1..=100;
 const CAPTURE_BYTES: RangeInclusive<u64> = MIB..=64 * GIB;
 const EVERY_FRAME: RangeInclusive<u64> = 1..=1 << 20;
+const CAPTURED_FRAMES: RangeInclusive<u64> = 0..=1000;
+/// Меньше восьми точек на картинке не разобрать ничего, а больше стороны текстуры у видеокарт не бывает.
+const LONGEST_SIDE: RangeInclusive<u64> = 8..=16_384;
+const NUMBERS_BYTES: RangeInclusive<u64> = KIB..=GIB;
+const CAPTURED_SOUND: RangeInclusive<u64> = 0..=60 * SECOND;
+const CAPTURE_WAIT: RangeInclusive<u64> = 100..=HOUR;
 const PACKAGE_BYTES: RangeInclusive<u64> = MIB..=1024 * GIB;
 const COLLECT_EVERY: RangeInclusive<u64> = 5..=5 * SECOND;
 const PATIENCE: RangeInclusive<u64> = 0..=60 * SECOND;
@@ -195,6 +201,29 @@ impl Settings {
             &mut captures.every_frame,
             EVERY_FRAME,
         );
+        for (setting, frames) in [
+            ("captures.before_frames", &mut captures.before_frames),
+            ("captures.after_frames", &mut captures.after_frames),
+        ] {
+            judge.clamp(setting, frames, CAPTURED_FRAMES);
+        }
+        judge.clamp(
+            "captures.longest_side",
+            &mut captures.longest_side,
+            LONGEST_SIDE,
+        );
+        judge.clamp(
+            "captures.numbers_bytes",
+            &mut captures.numbers_bytes,
+            NUMBERS_BYTES,
+        );
+        for (setting, length) in [
+            ("captures.sound_before_ms", &mut captures.sound_before),
+            ("captures.sound_after_ms", &mut captures.sound_after),
+        ] {
+            judge.clamp(setting, length, CAPTURED_SOUND);
+        }
+        judge.clamp("captures.wait_ms", &mut captures.wait, CAPTURE_WAIT);
         judge.clamp(
             "captures.memory_bytes",
             &mut captures.memory_bytes,

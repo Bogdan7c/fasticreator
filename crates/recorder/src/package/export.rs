@@ -37,7 +37,7 @@ impl Cancel {
 }
 
 /// Готовый пакет.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Exported {
     pub path: PathBuf,
     pub bytes: u64,
@@ -219,7 +219,7 @@ impl Folder<'_> {
         let name = format!("{:03}-{}.{}", item.id.0, item.kind.name(), piece.extension);
         let mut outlet = self.outlet(&name)?;
         let written = match &piece.content {
-            Content::Ready(content) => outlet.write_all(content),
+            Content::Ready(content) | Content::Captured(content, _) => outlet.write_all(content),
             Content::Asked(key) => evidence.write(key, &mut outlet, self.cancel),
             Content::Facts(_) => Ok(()),
         };
@@ -239,6 +239,10 @@ impl Folder<'_> {
             sensitivity: item.sensitivity.clone(),
             bytes: finished.bytes,
             crc32: finished.sum,
+            capture: match &piece.content {
+                Content::Captured(_, note) => Some((**note).clone()),
+                _ => None,
+            },
         }))
     }
 

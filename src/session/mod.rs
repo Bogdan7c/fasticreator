@@ -102,7 +102,11 @@ pub fn start(
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    let mut all_actions: Vec<Arc<dyn Actions>> = vec![actions.clone(), engine.exports.clone()];
+    let mut all_actions: Vec<Arc<dyn Actions>> = vec![
+        actions.clone(),
+        engine.exports.clone(),
+        engine.diagnostics.clone(),
+    ];
     all_actions.extend(program.actions);
     let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone()];
     all_readings.extend(program.readings);

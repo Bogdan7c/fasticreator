@@ -2,14 +2,18 @@
 //!
 //! Ничего нового ради клиента не считают и не копят: каждый ответ собран из того, что уже есть, в его же потоке. Числа и
 //! происшествия открывает право `read_telemetry`, сами записи — `read_deep`.
-use super::{input, workshop::Workshop};
+use super::{
+    captures::{self, CAPTURES},
+    input,
+    workshop::Workshop,
+};
 use crate::{
     black_box::{BlackBox, FragmentId, JournalQuestion, NoAnswer, When, Witness, subject_of},
     cache_care::{CacheKind, weigh_cache},
     cache_folder::cache_home,
     model::project::Place,
 };
-use kernel::{Frozen, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Frozen, Reading, ReadingAsked, Readings, reasons};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
 };
@@ -349,6 +353,12 @@ impl Readings for Diagnostics {
                 "Почему это случилось: какие отрезки среди причин держали дольше всего и из-за чего пересчитали.",
                 input::schema_of::<ExplainInput>(),
             ),
+            deep(
+                CAPTURES,
+                "Что снято ради происшествия: точка, клип, момент, размеры, вид чисел, цвет и что ужато. Байты — ресурс, \
+                 названный у каждого снимка.",
+                captures::list_input(),
+            ),
         ]
     }
 
@@ -376,8 +386,32 @@ impl Readings for Diagnostics {
             MEMORY => bare().and_then(|_| self.memory()).map(whole),
             CACHE => bare().map(|_| whole(cache())),
             PHYSICS => bare().and_then(|_| Self::physics(&asked.frozen)).map(whole),
+            CAPTURES => captures::listed(&self.witness()?, input),
             other => Err(Refusal::new(RefusalCode::UnknownOperation).with("got", other)),
         }
+    }
+}
+
+/// Действие у этого порта одно: захват.
+impl Actions for Diagnostics {
+    fn list(&self) -> Vec<Capability> {
+        vec![captures::action()]
+    }
+
+    fn ready(&self, _: &str) -> Result<(), Refusal> {
+        if self.witness()?.is_on() {
+            return Ok(());
+        }
+        Err(told(NoAnswer::IsOff))
+    }
+
+    /// Снимают то, что показывают, какой бы проект ни был открыт.
+    fn is_about_project(&self, _: &str, _: &Value) -> bool {
+        false
+    }
+
+    fn perform(&self, _: &Asked, _: &str, input: &Value) -> Result<Acted, Refusal> {
+        captures::perform(&self.witness()?, input)
     }
 }
 
@@ -385,7 +419,7 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
     let of_black_box = id.starts_with("diagnostics.");
     let refusals: &[&str] = match id {
         MEMORY => &[reasons::CARD_NOT_OPENED],
-        REPORT | JOURNAL | EXPLAIN => &[
+        REPORT | JOURNAL | EXPLAIN | CAPTURES => &[
             reasons::RECORDING_OFF,
             reasons::INCIDENT_GONE,
             reasons::INCIDENT_STILL_RECORDING,
@@ -437,7 +471,7 @@ fn after(page: Option<&Page>) -> Result<Option<u64>, Refusal> {
     place.transpose()
 }
 
-fn told(why: NoAnswer) -> Refusal {
+pub(super) fn told(why: NoAnswer) -> Refusal {
     let (code, reason) = match why {
         NoAnswer::IsOff => (RefusalCode::Unavailable, reasons::RECORDING_OFF),
         NoAnswer::NoSuchIncident => (RefusalCode::NotFound, reasons::INCIDENT_GONE),
@@ -448,7 +482,7 @@ fn told(why: NoAnswer) -> Refusal {
 }
 
 /// Ответ чёрного ящика значением. Не перевёлся — это сбой, а не пустой ответ.
-fn valued(answer: &impl Serialize) -> Result<Value, Refusal> {
+pub(super) fn valued(answer: &impl Serialize) -> Result<Value, Refusal> {
     serde_json::to_value(answer).map_err(|error| {
         eprintln!("Ответ чёрного ящика не перевёлся: {error}");
         Refusal::new(RefusalCode::Failed)

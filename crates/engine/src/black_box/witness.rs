@@ -3,13 +3,13 @@
 //! Свидетель рекордера не держит: программа закрывается, не дожидаясь чужих вопросов. Своей копии журнала у него тоже нет —
 //! каждый ответ собирают из колец памяти тогда, когда его просят.
 use super::{
-    BlackBox, IncidentState,
+    BlackBox, CaptureStatus, CaptureWish, Captures, IncidentState,
     incident::{Cause, Happening, Told},
     signals, state_of,
 };
 use recorder::{
-    Fired, FlightRecorder, FragmentId, FragmentInfo, FragmentNotReady, Page, Period, Place, Query,
-    Scope, Status, Story,
+    Captured, Fired, FlightRecorder, FragmentId, FragmentInfo, FragmentNotReady, Page, Period,
+    PinRefused, Place, Query, Scope, Status, Story,
 };
 use serde::{Serialize, Serializer};
 use std::{
@@ -87,6 +87,7 @@ struct Live {
     journal: Recorder,
     /// Разобранные происшествия: рассказ о законченном не меняется, и читать его второй раз незачем.
     told: Arc<Mutex<HashMap<FragmentId, Told>>>,
+    captures: Captures,
 }
 
 impl BlackBox {
@@ -96,6 +97,7 @@ impl BlackBox {
             flight: Arc::downgrade(&live.flight),
             journal: live.journal.clone(),
             told: Arc::default(),
+            captures: live.captures.clone(),
         });
         Witness { live }
     }
@@ -152,6 +154,27 @@ impl Witness {
             When::Last(length) => flight.remembered(length).map_err(|_| NoAnswer::IsOff),
             When::Around(incident) => Ok(flight.fragment(incident)?),
         }
+    }
+
+    /// Глубокий захват: что снимать в кадрах, которые здесь рисуют. Не ведёт записей — ничего.
+    pub fn captures(&self) -> Captures {
+        let live = self.live.as_ref();
+        live.map(|live| live.captures.clone()).unwrap_or_default()
+    }
+
+    /// Снимает ближайшие кадры и отвечает номером происшествия.
+    pub fn capture(&self, wish: &CaptureWish) -> Result<FragmentId, PinRefused> {
+        self.captures().ask(wish)
+    }
+
+    pub fn capture_status(&self) -> Result<CaptureStatus, NoAnswer> {
+        Ok(self.open()?.0.captures.status())
+    }
+
+    /// Что снято ради этого происшествия, в порядке съёмки.
+    pub fn captured(&self, incident: FragmentId) -> Result<Vec<Captured>, NoAnswer> {
+        self.fired(incident)?;
+        Ok(self.open()?.1.captured(incident))
     }
 
     /// Что закрепило это происшествие.
