@@ -214,10 +214,21 @@ impl Staying {
         Self { client, address }
     }
 
-    /// Останавливает службу, запускает другую с этим проектом и ждёт, пока программа вернётся.
+    /// Просит службу закончить, запускает другую с этим проектом и ждёт, пока программа вернётся.
     fn restart(&self, machine: &Machine, service: Service, project: &Path) -> Service {
+        self.return_to(machine, project, || {
+            assert!(service.stop().status.success());
+        })
+    }
+
+    /// То же, но служба убита на месте: несохранённое пропадает.
+    fn restart_killed(&self, machine: &Machine, service: Service, project: &Path) -> Service {
+        self.return_to(machine, project, || service.kill())
+    }
+
+    fn return_to(&self, machine: &Machine, project: &Path, end: impl FnOnce()) -> Service {
         let former = self.client.welcome().session;
-        assert!(service.stop().status.success());
+        end();
         let service = machine.serve(Some(project));
         self.address.lock().unwrap().clone_from(&service.address);
         wait("программа вернулась", || {
@@ -272,5 +283,54 @@ fn after_a_restart_with_another_project_nothing_is_done_unseen() {
     client.situation().unwrap();
     client.act("project.save", json!({})).unwrap();
     drop((raw, staying));
+    assert!(service.stop().status.success());
+}
+
+fn old_edit(expected: &Value) -> Value {
+    json!({
+        "do": "edit", "operation": "old-edit", "place": { "variant": 1 }, "expected": expected,
+        "commands": [{ "op": "marker.add", "input": { "at": "9s" } }],
+    })
+}
+
+/// Редактор убили с несохранённой работой и подняли с тем же файлом. Правка, задуманная по прежней версии, ни на что не
+/// ложится, даже когда в новом запуске вышло столько же правок; прочитавшая положение дел программа правит дальше.
+#[test]
+fn an_edit_for_a_revision_of_a_former_run_is_refused() {
+    let table = Table::new("serve-revision");
+    let (machine, mine) = (&table.machine, &table.mine);
+    machine.write_settings("[project]\nautosave = false\n");
+    let service = machine.serve(Some(mine));
+    let staying = Staying::connect(&service, &table.helper);
+    let client = &staying.client;
+    client.act("project.save", json!({})).unwrap();
+    let saved = fs::read(mine).unwrap();
+    mark(client, "1s").unwrap();
+    let read = client.situation().unwrap().revision;
+
+    let service = staying.restart_killed(machine, service, mine);
+    assert_eq!(fs::read(mine).unwrap(), saved, "убитая ничего не записала");
+    // Номер версии живёт только в запуске: файл того же проекта остаётся тем же байт в байт.
+    client.situation().unwrap();
+    client.act("project.save", json!({})).unwrap();
+    assert_eq!(fs::read(mine).unwrap(), saved);
+    // Другой правит, и в новом запуске выходит столько же версий, сколько в прежнем.
+    let person = service.connect(&table.person).unwrap();
+    mark(&person, "3s").unwrap();
+    let before = person.situation().unwrap().revision;
+
+    let stale = client.edit(Place::root(VariantId(1)), read);
+    let stale = stale.command("marker.add", json!({ "at": "9s" }));
+    assert_eq!(reason(stale.send()), "revision.unknown");
+    let mut raw = Raw::come(&service.address, &table.helper);
+    let refused = raw.ask(old_edit(&json!(read.0)));
+    assert_eq!(
+        refused["refusal"]["reason"], "revision.unknown",
+        "{refused}"
+    );
+    assert_eq!(person.situation().unwrap().revision, before, "документ цел");
+
+    mark(client, "9s").unwrap();
+    drop((raw, person, staying));
     assert!(service.stop().status.success());
 }

@@ -22,8 +22,24 @@ const SECRET: &str = "fcreator_this-one-is-only-an-example";
 /// «Здесь будет ваше».
 const ANYTHING: &str = "…";
 
-/// Под этими именами в сообщениях лежат номера событий. Счёт у каждого запуска службы начинается со своего случайного числа,
-/// поэтому в разговорах он написан так, будто начат с нуля.
+/// Что считают с начала: номера событий и версии документа. Каждый запуск службы начинает оба счёта со своих случайных чисел,
+/// поэтому в разговорах они написаны так, будто начаты с нуля.
+#[derive(Clone, Copy)]
+enum Count {
+    Events,
+    Revisions,
+}
+
+/// Под каким именем ответа лежит номер какого счёта.
+fn counted_by(name: &str) -> Option<Count> {
+    match name {
+        "revision" => Some(Count::Revisions),
+        name if EVENT_NUMBERS.contains(&name) => Some(Count::Events),
+        _ => None,
+    }
+}
+
+/// Под этими именами в сообщениях лежат номера событий.
 const EVENT_NUMBERS: [&str; 6] = ["after", "event", "number", "resume_after", "seen", "up_to"];
 
 pub struct Line {
@@ -62,8 +78,10 @@ fn check(written: &Value, heard: &Value, line: &str, learned: &mut Learned) {
             for (name, value) in written {
                 let heard = heard.get(name).unwrap_or(&Value::Null);
                 let numbers = value.as_u64().zip(heard.as_u64());
-                match numbers.filter(|_| EVENT_NUMBERS.contains(&name.as_str())) {
-                    Some((written, heard)) => learned.compare_events(written, heard, line),
+                match numbers.zip(counted_by(name)) {
+                    Some(((written, heard), count)) => {
+                        learned.compare(count, written, heard, line);
+                    }
                     None => check(value, heard, line, learned),
                 }
             }
@@ -83,8 +101,8 @@ struct Learned {
     session: Value,
     /// Последнее событие, о котором рассказали.
     event: Value,
-    /// С какого числа служба начала счёт событий: узнают по первому номеру, названному в описании.
-    counted_from: Option<u64>,
+    /// С каких чисел служба начала счёты: узнают по первым номерам, названным в описании. По порядку [`Count`].
+    counted_from: [Option<u64>; 2],
 }
 
 impl Learned {
@@ -100,20 +118,26 @@ impl Learned {
         }
     }
 
-    /// Номера событий сверяют не сами по себе, а от начала счёта: сдвиг у всех разговоров службы один.
-    fn compare_events(&mut self, written: u64, heard: u64, line: &str) {
-        let counted_from = *self
-            .counted_from
-            .get_or_insert_with(|| heard.saturating_sub(written));
+    /// Номера сверяют не сами по себе, а от начала счёта: сдвиг у всех разговоров службы один.
+    fn compare(&mut self, count: Count, written: u64, heard: u64, line: &str) {
+        let counted_from =
+            *self.counted_from[count as usize].get_or_insert_with(|| heard.saturating_sub(written));
         assert_eq!(counted_from + written, heard, "в описании: {line}");
     }
 
-    /// Подставляет вместо «…» то, что ядро назвало, а написанный номер события сдвигает к счёту службы.
+    /// Подставляет вместо «…» то, что ядро назвало, а написанные номера сдвигает к счётам службы. `expected` внутри входа
+    /// действия — версия настроек или полки, её не трогают.
     fn fill(&self, message: &mut Value) {
-        for name in ["after", "seen"] {
+        let sent = [
+            ("after", Count::Events),
+            ("seen", Count::Events),
+            ("expected", Count::Revisions),
+        ];
+        for (name, count) in sent {
             let number = message.get_mut(name);
             if let Some(number) = number
-                && let (Some(written), Some(counted_from)) = (number.as_u64(), self.counted_from)
+                && let (Some(written), Some(counted_from)) =
+                    (number.as_u64(), self.counted_from[count as usize])
             {
                 *number = Value::from(counted_from + written);
             }

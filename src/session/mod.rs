@@ -41,7 +41,8 @@ use project::ProjectActions;
 #[cfg(test)]
 use project::ProjectHome;
 use protocol::{
-    ClientKind, ClientName, EventNumber, Greeting, Refusal, RequestId, SessionId, Subscribe, Topic,
+    ClientKind, ClientName, EventNumber, Greeting, Refusal, RequestId, Revision, SessionId,
+    Subscribe, Topic,
 };
 use std::sync::Arc;
 
@@ -107,6 +108,7 @@ pub fn start(
         session: limits.of_session(),
         history,
         events_from: EventNumber(random_count_start()),
+        revisions_from: Revision(random_count_start()),
     };
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();

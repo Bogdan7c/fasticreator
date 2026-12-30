@@ -131,8 +131,8 @@ fn a_program_that_started_the_service_talks_through_its_streams() {
     ends_quietly(started);
 }
 
-/// Так зовут службу из сценария оболочки: прислали всё разом и закрыли stdin. Ответы приходят все, проект сохранён, процесса
-/// больше нет — автосохранение здесь ни при чём, оно выключено.
+/// Так зовут службу из сценария оболочки: узнали версию, прислали все правки разом и закрыли stdin. Ответы приходят все,
+/// проект сохранён, процесса больше нет — автосохранение здесь ни при чём, оно выключено.
 #[test]
 fn a_closed_stdin_ends_the_service_after_the_last_answer() {
     let machine = Machine::new("serve-pipe");
@@ -143,25 +143,29 @@ fn a_closed_stdin_ends_the_service_after_the_last_answer() {
     command.arg("--serve").arg(&film).arg("--stdin");
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut program = command.stderr(Stdio::piped()).spawn().unwrap();
-    let mut lines = vec![json!({
-        "type": "hello", "version": VERSION, "name": "Shell",
-    })];
-    lines.extend((1..=3).map(|id| {
-        json!({
-            "type": "request", "id": id, "do": "edit", "operation": format!("line-{id}"),
-            "place": { "variant": 1 }, "expected": 1,
-            "commands": [{ "op": "marker.add", "input": { "at": format!("{id}s") } }],
-        })
-    }));
     let mut stdin = program.stdin.take().unwrap();
-    for line in lines {
+    let hello = json!({ "type": "hello", "version": VERSION, "name": "Shell" });
+    let situation = json!({ "type": "request", "id": 0, "do": "situation" });
+    writeln!(stdin, "{hello}\n{situation}").unwrap();
+    // Пока правки не посланы, в трубе только эти два ответа: лишнего этот читатель не заберёт.
+    let mut first = BufReader::new(program.stdout.as_mut().unwrap()).lines();
+    assert!(first.next().unwrap().unwrap().contains("welcome"));
+    let now: Value = serde_json::from_str(&first.next().unwrap().unwrap()).unwrap();
+    // Все три правки решены по одной версии: друг другу они не мешают.
+    let revision = &now["situation"]["revision"];
+    for id in 1..=3 {
+        let line = json!({
+            "type": "request", "id": id, "do": "edit", "operation": format!("line-{id}"),
+            "place": { "variant": 1 }, "expected": revision,
+            "commands": [{ "op": "marker.add", "input": { "at": format!("{id}s") } }],
+        });
         writeln!(stdin, "{line}").unwrap();
     }
     drop(stdin);
     let output = ended(program);
     assert!(output.status.success(), "{output:?}");
     let answers = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(answers.lines().count(), 4, "{answers}");
+    assert_eq!(answers.lines().count(), 3, "{answers}");
     assert_eq!(answers.matches("\"receipt\"").count(), 6, "{answers}");
     assert_eq!(markers_in(&film), before + 3);
 }
@@ -187,9 +191,10 @@ fn a_signal_ends_a_service_that_reads_its_stdin() {
     };
     let hello = json!({ "type": "hello", "version": VERSION, "name": "Shell" });
     assert_eq!(ask(hello)["type"], "welcome");
+    let now = ask(json!({ "type": "request", "id": 0, "do": "situation" }));
     let receipt = ask(json!({
         "type": "request", "id": 1, "do": "edit", "operation": "only-one",
-        "place": { "variant": 1 }, "expected": 1,
+        "place": { "variant": 1 }, "expected": now["situation"]["revision"],
         "commands": [{ "op": "marker.add", "input": { "at": "1s" } }],
     }));
     assert_eq!(receipt["type"], "receipt", "{receipt}");

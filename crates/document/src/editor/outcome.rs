@@ -57,13 +57,16 @@ pub(super) struct Revisions(Arc<AtomicU64>);
 
 impl Default for Revisions {
     fn default() -> Self {
-        Self(Arc::new(AtomicU64::new(
-            DocumentRevision::INITIAL.value() + 1,
-        )))
+        Self::after(DocumentRevision::INITIAL)
     }
 }
 
 impl Revisions {
+    /// Счёт, в котором версия `first` уже занята стоящим документом.
+    pub(super) fn after(first: DocumentRevision) -> Self {
+        Self(Arc::new(AtomicU64::new(first.value() + 1)))
+    }
+
     /// Следующая версия: документ изменился. Дойти до конца u64 правками нельзя: при миллионе правок в секунду на это уйдёт
     /// больше полумиллиона лет.
     pub(super) fn next(&self) -> DocumentRevision {

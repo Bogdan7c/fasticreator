@@ -7,7 +7,7 @@ use super::{
     ports::Ports,
     reads::Frozen,
     saving::WorkVersion,
-    state::{FIRST_WORLD, Inside, Planted},
+    state::{FIRST_WORLD, Inside, Planted, named},
 };
 use crate::{
     bell::Ear,
@@ -124,6 +124,9 @@ pub struct Settings {
     /// С какого номера этот запуск считает события. Программа берёт его случайным, чтобы номер прошлого запуска сюда не
     /// попал: по нему отказывают тому, кто действует, не посмотрев на открытое после перезапуска. Не настройка.
     pub events_from: EventNumber,
+    /// С какой версии документа этот запуск считает версии. Случайна по той же причине: правка по версии прошлого запуска не
+    /// должна лечь на нынешнюю. В файл проекта не попадает. Не настройка.
+    pub revisions_from: Revision,
 }
 
 /// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
@@ -217,7 +220,8 @@ impl Host {
         let identity = identity_of(&origin, &ports);
         let planted = planted(variants, &origin);
         let blank = Project::new(document.settings());
-        let mut editor = EditorController::with_history(blank, settings.history);
+        let editor = EditorController::with_history(blank, settings.history);
+        let mut editor = editor.counting_revisions_from(named(settings.revisions_from));
         drop(editor.open(Opening::of(document, origin, Some(identity))));
         while let Some(chore) = editor.next_chore() {
             editor.accept(chore.work());
