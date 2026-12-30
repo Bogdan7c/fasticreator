@@ -13,8 +13,7 @@ use kernel::{
 };
 use operations::Access;
 use protocol::{
-    Capability, CapabilityKind, InputVersions, JobInput, Priority, Refusal, RefusalCode, Value,
-    VariantId,
+    Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -107,6 +106,7 @@ impl<Own: Craft> Service for Of<Own> {
             errand,
             about,
             answer,
+            priority,
         } = self.0.order(input::read(input)?, asking)?;
         let versions = about.as_ref().map(|frozen| {
             let (document, knowledge) = (&frozen.document, &frozen.knowledge);
@@ -128,8 +128,7 @@ impl<Own: Craft> Service for Of<Own> {
                 about: about.map(|frozen| (frozen.project, frozen.variant)),
             })),
             answer,
-            // Просил человек или программа за него: он ждёт.
-            ..JobOrder::new(self.0.described().id, Priority::Interactive)
+            ..JobOrder::new(self.0.described().id, priority)
         })
     }
 

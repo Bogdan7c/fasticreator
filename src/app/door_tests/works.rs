@@ -36,6 +36,16 @@ fn notice(bench: &mut Bench) -> String {
         .unwrap_or_default()
 }
 
+/// Просьбу окна составляют в стороне. Ждёт, пока из неё выйдет работа.
+fn wait_for_balance(client: &Client) {
+    let deadline = Instant::now() + PATIENCE;
+    let is_balance = |job: &Job| job.kind == "sound.balance";
+    while !client.situation().unwrap().jobs.iter().any(is_balance) {
+        assert!(Instant::now() < deadline, "баланс так и не заказан");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn turn(client: &Client, track: u64, volume: f64) {
     let revision = client.situation().unwrap().revision;
     let edit = client.edit(Place::root(VariantId(1)), revision);
@@ -73,6 +83,7 @@ fn the_window_balances_again_what_sounds_different_now() {
     let track = app.document().tracks()[0].id().value();
     app.controller.begin_gesture().unwrap();
     app.balance_sound(LoudnessTarget::Podcast);
+    wait_for_balance(&helper);
     turn(&helper, track, -9.0);
     bench.window.settle();
     assert!(bench.window.app().state.balance_progress.is_some());

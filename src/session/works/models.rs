@@ -13,7 +13,7 @@ use crate::{
 use kernel::{Waker, reasons};
 use model_store::{Model, Presence, Purpose, StoreError, Terms};
 use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
+    ActsOn, Capability, CapabilityKind, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -161,6 +161,7 @@ impl Craft for Fetch {
                 ("models".to_owned(), json!(told)),
                 (BYTES.to_owned(), json!(bytes)),
             ]),
+            priority: Priority::Interactive,
         })
     }
 

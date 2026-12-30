@@ -11,7 +11,7 @@ use document::editor::Batch;
 use kernel::{Asked, Frozen, Host, NotMade, WhileInHand};
 use model_store::Catalogue;
 use operations::Access;
-use protocol::{ActsOn, HistoryEffect, InputVersions, Refusal, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, InputVersions, Priority, Refusal, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Map;
@@ -102,15 +102,18 @@ pub struct Ordered<Errand> {
     pub about: Option<Frozen>,
     /// Что заказчику надо знать сразу.
     pub answer: Map<String, Value>,
+    /// Ждут ли её. Готовое впрок уступает очередь тому, чего ждут.
+    pub priority: Priority,
 }
 
 impl<Errand> Ordered<Errand> {
-    /// Работа для этого документа.
+    /// Работа для этого документа, которой ждут.
     pub fn about(frozen: Frozen, errand: Errand) -> Self {
         Self {
             errand,
             about: Some(frozen),
             answer: Map::new(),
+            priority: Priority::Interactive,
         }
     }
 }

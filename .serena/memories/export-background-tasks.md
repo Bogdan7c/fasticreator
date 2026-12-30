@@ -20,7 +20,7 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 
 ## Other
 - Project settings in the modal go through `EditorCommand::SetProjectSettings` (document data, undoable), never into the workspace file.
-- Relink: `Project::relink_media_source` changes only the path of the existing `MediaId`; `SaveFlow::mark_source_relinked` is the only owner of clearing the offline mark.
+- Relink: `Project::relink_media_source` changes only the path of the existing `MediaId`; `SaveFlow::is_found(path)` clears the offline mark (`app/save_flow/lost.rs`: lost is the path, so variants and undo differ).
 
 ## Tests
 - `export::*::tests`, `crates/engine/src/export/process_tests.rs` (shell scripts act as the helper), `app::export_tests`, `tests/export_helper.rs` (whole program; encoder cases are `#[ignore]`, one per process, only with the owner's consent).

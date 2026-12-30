@@ -2,7 +2,7 @@
 //!
 //! Остановиться работе велят флагом, но чтение, зависшее внутри системы, его не увидит: пропал сетевой диск — и поток стоит, пока тот не
 //! вернётся. Ждать его вместе со всей очередью незачем. Такую работу кончают без него, а на его место встаёт новый поток. Зависший
-//! отзовётся — уйдёт сам или вернётся на место, если оно пустует. Новых заводят не без конца: каждый зависший держит память.
+//! отзовётся — уйдёт. Новых заводят не без конца: каждый зависший держит память, и пока не уйдёт хоть один, место пустует.
 use super::{
     craft::Occupation,
     row::{AtOnce, Staff},
@@ -74,7 +74,7 @@ impl Crew {
         }
     }
 
-    /// Роды занятости, которым не хватает рук. Зовут, пока ответ не опустеет или потока не взять.
+    /// Кому не хватает рук. `None` — всем хватает, или больше потоков заводить нельзя.
     pub fn short_of(&self) -> Option<Occupation> {
         let (_, places) = &*self.places();
         let mut occupations = self.occupations.iter().copied();
@@ -118,18 +118,14 @@ impl Crew {
         }
     }
 
-    /// Поток отозвался. `false` — пора уходить: на его месте уже другой.
+    /// Поток отозвался. `false` — пора уходить: его больше не ждали, и на его месте другой или вот-вот встанет.
     pub fn end(&self, hand: Hand) -> bool {
         let (_, places) = &mut *self.places();
-        let has_room = places
-            .iter()
-            .find(|place| place.hand == hand)
-            .is_some_and(|own| !own.is_left || self.is_short(places, own.occupation));
-        if let Some(place) = find(places, hand).filter(|_| has_room) {
-            place.is_left = false;
-            place.busy = None;
-        }
-        has_room
+        let Some(place) = find(places, hand) else {
+            return false;
+        };
+        place.busy = None;
+        !place.is_left
     }
 
     pub fn is_left(&self, hand: Hand) -> bool {
