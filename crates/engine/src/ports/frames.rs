@@ -2,6 +2,7 @@
 use super::{
     ServingLimits, input,
     montages::{Lacking, MontageKey, Montages, Need},
+    noted::{ColourTold, NotedPath},
     studio::go_on,
     workshop::Kit,
 };
@@ -34,7 +35,7 @@ use serde::Deserialize;
 use std::{
     num::NonZeroU64,
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub(super) const FRAME: &str = "project.frame";
@@ -234,6 +235,10 @@ pub(super) struct FrameOrder {
     handing: Handing,
 }
 
+/// Какой кадр монтажа рисуют: миг, рамка и точность. Одинаковые дают одну и ту же картинку.
+#[derive(PartialEq)]
+pub(super) struct FrameWish(MediaTime, Option<Room>, Quality);
+
 /// Каким путём отдать кадр.
 #[derive(Clone, Copy)]
 pub(super) enum Handing {
@@ -329,25 +334,7 @@ pub struct SharedFrame(pub RenderedFrame);
 pub(super) struct FrameCraft {
     montages: Montages,
     tools: Option<Tools>,
-    noted: Option<Noted>,
-}
-
-/// Чаще этого кадр, которому чего-то не хватило, ради пути цвета не перерисовывают. Не настройка: недостающее готовится секундами.
-const REDRAWS_EVERY: Duration = Duration::from_millis(250);
-
-/// Последний кадр, о пути цвета которого спрашивали. Спрашивают и по многу раз в секунду, а рисовать ради этого одно и то же незачем. Самой
-/// картинки здесь нет: видеопамять из-за вопроса не держат.
-struct Noted {
-    montage: MontageKey,
-    asked: (MediaTime, Option<Room>, Quality),
-    drawn: Instant,
-    told: Arc<ColourTold>,
-}
-
-/// Путь цвета и кадр, о котором он рассказывает.
-pub(super) struct ColourTold {
-    pub about: FrameFacts,
-    pub path: ColourPath,
+    noted: NotedPath,
 }
 
 /// Что известно о нарисованном кадре без самой картинки.
@@ -388,7 +375,7 @@ impl FrameCraft {
         Self {
             montages: Montages::default(),
             tools: None,
-            noted: None,
+            noted: NotedPath::default(),
         }
     }
 
@@ -407,24 +394,14 @@ impl FrameCraft {
         stop: &AtomicBool,
     ) -> Result<Arc<ColourTold>, Refusal> {
         let montage = MontageKey::of(&order.need, kit);
-        let asked = (order.at, order.within, order.quality);
-        let known = self.noted.as_ref().filter(|own| {
-            let is_whole = own.told.about.lacking.is_empty();
-            let is_same = own.montage == montage && own.asked == asked;
-            is_same && (is_whole || own.drawn.elapsed() < REDRAWS_EVERY)
-        });
-        if let Some(known) = known {
-            order.if_lacking.check(&known.told.about.lacking)?;
-            return Ok(Arc::clone(&known.told));
+        let wish = FrameWish(order.at, order.within, order.quality);
+        if let Some(known) = self.noted.recall(&montage, &wish) {
+            order.if_lacking.check(&known.about.lacking)?;
+            return Ok(Arc::clone(known));
         }
         let Drawn { facts, path, .. } = self.draw(order, ColourNotes::Write, kit, stop)?;
         let told = Arc::new(ColourTold { about: facts, path });
-        self.noted = Some(Noted {
-            montage,
-            asked,
-            drawn: Instant::now(),
-            told: Arc::clone(&told),
-        });
+        self.noted.note(montage, wish, Arc::clone(&told));
         Ok(told)
     }
 
@@ -571,7 +548,7 @@ impl FrameCraft {
 
     pub fn put_away(&mut self) {
         self.tools = None;
-        self.noted = None;
+        self.noted = NotedPath::default();
         self.montages.rest();
     }
 }

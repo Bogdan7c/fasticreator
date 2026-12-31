@@ -11,6 +11,7 @@
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
 //! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes`, `sound.measure`, `sound.events`, `sound.route` |
 //! | `findings` | Что в проекте не в порядке (`project.problems`) и что слышат движения (`motion.heard`) |
+//! | `noted` | Путь цвета последнего кадра: тот же вопрос второй раз не рисуют |
 //! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
@@ -24,6 +25,7 @@ mod frames;
 pub mod input;
 mod measures;
 mod montages;
+mod noted;
 mod pictures;
 mod sound_works;
 mod sounds;
