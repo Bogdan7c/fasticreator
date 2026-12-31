@@ -5,6 +5,7 @@ mod common;
 
 use common::{
     allow,
+    branch::everything_of,
     cut::{Cut, desk_with_cuts},
     desk::{
         Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, package,
@@ -461,6 +462,48 @@ fn a_result_may_complete_the_edit_it_belongs_to() {
         let expected = if is_joined { &before } else { &last };
         assert_eq!(desk.document(), *expected, "{between:?}");
     }
+}
+
+/// Чья работа в ветке ещё не принята. Не узнай начало ветки об отмене, своя работа выглядела бы здесь удалённой в главной.
+fn sides(client: &Client, made: VariantId) -> Vec<Side> {
+    let found = client.compare(made).into_iter();
+    found.map(|one| one.side).collect()
+}
+
+/// Приняли ветку, а итог просит дописать его к этой же правке. У принятия своя отмена, и у итога своя: сними отмена обоих разом, начало ветки не узнало бы свою
+/// правку, и принятое больше никто бы не предложил.
+#[test]
+fn a_result_does_not_join_an_acceptance() {
+    let (desk, _) = desk();
+    let ann = desk.editor("ann");
+    let made = ann.branch("beside");
+    ann.send_in(made, "work", vec![mark(1.0)]).unwrap();
+    let offered = sides(&ann, made);
+    assert_eq!(offered, [Side::Theirs]);
+    let before = desk.document();
+    let accepted = ann.accept("one", &everything_of(made)).unwrap();
+    let after = desk.document();
+    order(&ann, "dim", json!({}));
+    let dim = first_clip(&desk.document());
+    let finished = desk.host.finish_job_editing(
+        start(&desk),
+        &JobEdit {
+            place: Address::MAIN,
+            while_in_hand: WhileInHand::GoesBeside,
+            completes: Some(accepted.receipt.revision),
+            told: &|_| Map::new(),
+            inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
+            commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
+        },
+    );
+    assert_eq!(settled(finished), Settled::Accepted);
+    assert_eq!(opacity(&desk), DIMMED as f32);
+    ann.undo("the result", desk.revision()).unwrap();
+    assert_eq!(desk.document(), after, "принятое стоит");
+    assert_eq!(sides(&ann, made), []);
+    ann.undo("the work", desk.revision()).unwrap();
+    assert_eq!(desk.document(), before);
+    assert_eq!(sides(&ann, made), offered, "принятое снова не принято");
 }
 
 /// Программа заканчивает или человек расстаётся с проектом: готовое не выходит, но и не пропадает. Остались — выйдет.

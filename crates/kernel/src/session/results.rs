@@ -257,8 +257,9 @@ impl Inside {
             return Ok(Step::Again);
         }
         let before = self.revision(variant)?;
-        // Чья запись последняя и не отменена ли она, знает сама история.
-        let completes = manner.completes == Some(before) && !self.hands.contains_key(&author);
+        let completes = manner
+            .completes
+            .is_some_and(|since| self.may_complete(variant, author, since));
         let editor = self.editor(variant)?;
         let released = if completes {
             editor.release_completing(ready, &signature)

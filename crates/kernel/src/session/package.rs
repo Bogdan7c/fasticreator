@@ -372,9 +372,10 @@ impl Inside {
         let signature = case.signature(admitted.author, now).labelled(&label);
         let variant = admitted.site.variant;
         let before = self.revision(variant)?;
-        // Условие то же, что у окна: за это время не было ни чужой правки, ни своего жеста.
-        let completes = matches!(order.entry, Entry::Completes(since) if since == before)
-            && !self.hands.contains_key(&admitted.author);
+        let completes = match order.entry {
+            Entry::Completes(since) => self.may_complete(variant, admitted.author, since),
+            _ => false,
+        };
         let editor = self.editor(variant)?;
         let released = if completes {
             editor.release_completing(ready, &signature)
