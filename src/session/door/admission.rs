@@ -25,6 +25,9 @@ struct Listed {
     connectors: Connectors,
     /// Права, которые ядро уже знает.
     told: BTreeMap<ConnectorId, Charter>,
+    /// Права каждого коннектора из списка, и выключенного, с папками такими, какими их прочли. Окно берёт их отсюда: само оно
+    /// диск не читает и не расходится с ядром.
+    read: BTreeMap<ConnectorId, (Charter, Rights)>,
     /// Список поменялся, а окну об этом ещё не сказали.
     is_unshown: bool,
 }
@@ -35,6 +38,7 @@ impl Admission {
         let mut listed = Listed {
             connectors: Connectors::load(folder),
             told: BTreeMap::new(),
+            read: BTreeMap::new(),
             is_unshown: false,
         };
         listed.apply(&host, &door);
@@ -91,6 +95,13 @@ impl Admission {
         self.lock().connectors.list().to_vec()
     }
 
+    /// Права коннектора, какими их прочли при последней их перемене.
+    pub fn rights(&self, id: &ConnectorId) -> Rights {
+        let listed = self.lock();
+        let read = listed.read.get(id);
+        read.map(|(_, rights)| rights.clone()).unwrap_or_default()
+    }
+
     pub fn roles(&self) -> Vec<Role> {
         self.lock().connectors.roles().to_vec()
     }
@@ -109,22 +120,41 @@ impl Admission {
 impl Listed {
     /// Приводит ядро и дверь к списку. С теми, кого по нему не пустили бы, связь рвётся здесь же.
     fn apply(&mut self, host: &Host, door: &Door) {
+        self.read_changed();
         let is_on = self.connectors.list().iter().filter(|one| one.is_on);
-        let roles = self.connectors.roles();
         let wanted: BTreeMap<_, _> = is_on
-            .map(|one| (one.id.clone(), roles::charter(one, roles)))
+            .filter_map(|one| {
+                let (charter, _) = self.read.get(&one.id)?;
+                Some((one.id.clone(), charter.clone()))
+            })
             .collect();
         // У выключенных и убранных прав нет и в ядре: то, что держалось на прежних, кончается.
         for gone in self.told.keys().filter(|id| !wanted.contains_key(id)) {
             host.set_rights(gone, Rights::default());
         }
         for (id, charter) in &wanted {
-            if self.told.get(id) != Some(charter) {
-                host.set_rights(id, Rights::read_charter(&DiskFiles, charter.clone()));
+            if self.told.get(id) != Some(charter)
+                && let Some((_, rights)) = self.read.get(id)
+            {
+                host.set_rights(id, rights.clone());
             }
         }
         self.told = wanted;
         let passes = self.connectors.list().iter();
         door.set_passes(passes.filter_map(Connector::pass).collect());
+    }
+
+    /// Читает права тех, у кого записанное поменялось: папки смотрят на диске только тогда.
+    fn read_changed(&mut self) {
+        let mut former = std::mem::take(&mut self.read);
+        let roles = self.connectors.roles();
+        for connector in self.connectors.list() {
+            let charter = roles::charter(connector, roles);
+            let rights = match former.remove(&connector.id) {
+                Some((known, rights)) if known == charter => rights,
+                _ => Rights::read_charter(&DiskFiles, charter.clone()),
+            };
+            self.read.insert(connector.id.clone(), (charter, rights));
+        }
     }
 }

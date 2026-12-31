@@ -217,6 +217,33 @@ impl Access {
         grants
     }
 
+    /// Что записать после того, как человек тронул первый уровень карточки. `before` — что она показывала, `former` — свои выдачи
+    /// коннектора. Прямое «нет» выводу видео снимает только переключатель самого вывода: «спрашивать», подставленное выбором
+    /// ступени, его не трогает.
+    pub fn grants_over(&self, before: Option<&Self>, former: &[Grant]) -> Vec<Grant> {
+        let is_switched =
+            before.is_some_and(|own| own.level == self.level && own.export != self.export);
+        let is_denied = if is_switched {
+            self.export == Decision::Deny
+        } else {
+            former
+                .iter()
+                .any(|grant| grant.right == Right::Export && grant.decision == Decision::Deny)
+        };
+        let mut grants = self.grants();
+        // Без доступа выдач нет вовсе, и прежние «нет» хранитель коннекторов бережёт сам.
+        if is_denied && self.level > Level::NoAccess {
+            grants.retain(|grant| grant.right != Right::Export);
+            // Срок коннектора на запрет не распространяется: истёкшее «нет» перестало бы быть запретом.
+            grants.push(Grant {
+                right: Right::Export,
+                decision: Decision::Deny,
+                scope: Scope::default(),
+            });
+        }
+        grants
+    }
+
     /// Те же выдачи и ещё эти права. Ступени такой нет, и окно назовёт её «своей».
     pub fn grants_with(&self, more: impl IntoIterator<Item = Right>) -> Vec<Grant> {
         let more = more.into_iter();

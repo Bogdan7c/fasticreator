@@ -119,9 +119,13 @@ fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
         .filter(|grant| grant.decision != Decision::Deny)
 }
 
-/// Меняет папки программы. Свои разрешения на файлы идут за ними, и без единой папки их не остаётся: пустой список
-/// открыл бы весь диск.
+/// Меняет папки программы: добавленную получают все свои разрешения на файлы, убранную теряют все, а разные списки у чтения и
+/// записи так и остаются разными. Разрешения, которому больше негде действовать, не остаётся: пустой список открыл бы весь диск.
 pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
+    let added: Vec<_> = folders
+        .iter()
+        .filter(|folder| !connector.folders.contains(folder))
+        .collect();
     connector.grants.retain_mut(|grant| {
         let is_placed = grant.decision != Decision::Deny
             && needs_folders(grant.right)
@@ -129,8 +133,14 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         if !is_placed {
             return true;
         }
-        grant.scope.folders.clone_from(&folders);
-        !folders.is_empty()
+        let own = &mut grant.scope.folders;
+        own.retain(|folder| folders.contains(folder));
+        for folder in &added {
+            if !own.contains(folder) {
+                own.push((*folder).clone());
+            }
+        }
+        !own.is_empty()
     });
     connector.folders = folders;
 }

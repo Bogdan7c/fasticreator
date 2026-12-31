@@ -1,4 +1,5 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
+mod action_words;
 mod bounds;
 mod clients;
 mod question;
@@ -408,7 +409,7 @@ fn steps(
     if before.as_ref() != Some(&access) {
         asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
             connector: view.connector.id.clone(),
-            grants: access.grants(),
+            grants: access.grants_over(before.as_ref(), &view.connector.grants),
         }));
     }
 }

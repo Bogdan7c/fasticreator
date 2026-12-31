@@ -8,7 +8,7 @@ use crate::{
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::NodeT as _;
-use protocol::ClientRule;
+use protocol::{ClientRule, Decision};
 
 const ALL_RIGHTS: &str = words::ALL_RIGHTS;
 
@@ -146,6 +146,36 @@ fn every_right_is_behind_one_click_and_works_at_once() {
     press(window, "Watch");
     assert_eq!(missing(&client, "4s"), Some(Right::EditDirectly));
     assert_eq!(view(window).access.unwrap().extra, []);
+}
+
+/// Что программе выходит по выводу видео: слова коннектора об этом праве.
+fn export_words(window: &mut Window) -> Vec<Decision> {
+    let connector = view(window).connector;
+    let grants = connector.grants.iter();
+    let export = grants.filter(|grant| grant.right == Right::Export);
+    export.map(|grant| grant.decision).collect()
+}
+
+/// Прямой запрет вывода снимает только сам вывод: другая ступень подставляет «спрашивать», но это не его изменение.
+#[test]
+fn another_step_does_not_lift_a_denied_export() {
+    for is_on_the_card in [true, false] {
+        let (mut bench, _client, _) = with_helper();
+        let window = &mut bench.window;
+        if is_on_the_card {
+            press(window, ALL_RIGHTS);
+            answer(window, Right::Export, "No");
+            press(window, words::HIDE_RIGHTS);
+        } else {
+            press(window, "No");
+        }
+        for step in ["Suggest", "Watch", "Edit"] {
+            press(window, step);
+            assert_eq!(export_words(window), [Decision::Deny], "{step}");
+        }
+        press(window, "Ask me");
+        assert_eq!(export_words(window), [Decision::Ask], "само право изменили");
+    }
 }
 
 /// Роль заводят из того, что программе уже можно; первый уровень называет её, а правка роли действует на программу сразу.

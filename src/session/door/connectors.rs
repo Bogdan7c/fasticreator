@@ -698,13 +698,16 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
             ));
         }
     }
-    // Прежний вид записи держал срок и папки на выдачах. Уже названные у самого коннектора главнее.
-    for connector in &mut connectors {
-        if connector.until.is_none() {
-            roles::remember_term(connector);
-        }
-        if connector.folders.is_empty() {
-            roles::remember_folders(connector);
+    // Прежний вид записи держал срок и папки на выдачах. Нынешний читают как записано: «папок нет» и «срока нет» в нём — тоже
+    // ответ владельца.
+    if file.version == WITHOUT_ROLES {
+        for connector in &mut connectors {
+            if connector.until.is_none() {
+                roles::remember_term(connector);
+            }
+            if connector.folders.is_empty() {
+                roles::remember_folders(connector);
+            }
         }
     }
     Ok(Listing {

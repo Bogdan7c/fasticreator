@@ -108,7 +108,7 @@ fn narrowing(
             choices.push((RightChoice::Allow, "Yes"));
         }
         let chosen = rights::choice_of(his.decision);
-        if let Some(choice) = rights::switch_row(ui, config, right, &choices, chosen) {
+        if let Some(choice) = rights::switch_row(ui, config, right, &choices, Some(chosen)) {
             asked.push(ConnectionsAction::Ask(DoorAction::SetClientRule {
                 client: client.id,
                 right,

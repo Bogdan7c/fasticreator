@@ -6,7 +6,7 @@ use super::{
     seconds_since_1970,
 };
 use channel::{TurnedAway, Way};
-use kernel::{DiskFiles, FolderProblem, Rights, Ruling};
+use kernel::{FolderProblem, Ruling};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
     RuledRight, ServerMessage,
@@ -116,7 +116,7 @@ impl DoorDesk {
         let role_views = role_views.collect();
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let rights = Rights::read_charter(&DiskFiles, roles::charter(&connector, &roles));
+            let rights = self.admission.rights(id);
             let newcomers = self.watch.as_ref().and_then(|watch| {
                 let told = self.session.newcomer_rules(watch.owner, id);
                 told.ok()

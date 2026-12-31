@@ -3,6 +3,7 @@
 mod edits;
 mod rights;
 mod roles;
+mod storage;
 
 use super::{profiles::Proven, settings::WebAddress, view::ClientView, *};
 use crate::{

@@ -5,8 +5,10 @@ use crate::{
 };
 use channel::Why;
 use kernel::{Because, Origin, Ruling};
-use protocol::{ClientRule, Decision, Grant, Question, Right, RuledRight, ShelfName};
+use protocol::{ClientRule, Decision, Grant, Question, Right, RuledRight};
 use std::time::{Duration, SystemTime};
+
+pub use super::action_words::{acted, wanted};
 
 pub const ABOUT: &str =
     "Other programs can work in your project next to you. You decide what each one may do.";
@@ -39,6 +41,9 @@ pub const NEWCOMERS_FORGOTTEN: &str = "Restarting the editor forgets this.";
 pub const WEARING_DROPS: &str =
     "A role replaces this program’s own “Yes” and “Ask”. Its “No”, time and folders stay.";
 pub const NO_FOLDER_YET: &str = "Add a folder first: files are allowed only inside folders.";
+/// Строки об одном праве говорят разное: переключатель не показывает ни одного ответа.
+pub const MIXED_ANSWERS: &str = "Mixed: the answer differs from place to place";
+pub const MIXED_LIMITS: &str = "Mixed";
 pub const TIME_IS_OVER: &str = "Its time is over";
 pub const STILL_KEPT_OUT: &str = "Its time or folders still keep it out";
 pub const FOLDER_UNREADABLE: &str = "A folder of it cannot be read, so it is closed";
@@ -435,78 +440,6 @@ pub fn deed(deed: &Deed, now: SystemTime) -> String {
     };
     let past = now.duration_since(deed.at).unwrap_or_default();
     format!("Last: {what} · {}", ago(past))
-}
-
-/// Действие словами. `None` — их ещё не придумали: имени из языка сообщений человеку не показывают, и о таком действии напоминает
-/// проверка `every_action_has_words_for_the_person`.
-pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
-    let thing = shelf.map_or("something of yours", thing);
-    Some(match action {
-        "project.save" | "project.save_as" => "Saved the project".to_owned(),
-        "project.open" => "Opened a project".to_owned(),
-        "project.new" => "Started a new project".to_owned(),
-        "export.video" => "Started a video export".to_owned(),
-        "export.retry" => "Repeated a video export".to_owned(),
-        "diagnostics.capture" => "Looked inside the frame on screen".to_owned(),
-        "diagnostics.save_report" => "Saved a diagnostics report".to_owned(),
-        "job.cancel" => "Stopped its own work".to_owned(),
-        "sound.balance" => "Balanced the sound".to_owned(),
-        "media.source.relink" => "Located a missing file".to_owned(),
-        "models.fetch" => "Downloaded a model".to_owned(),
-        "effect.check" => "Checked an effect".to_owned(),
-        "cache.measure" => "Measured the video formats".to_owned(),
-        "proxy.try" => "Tried the format of proxies".to_owned(),
-        "cache.prepare" => "Prepared the montage for playback".to_owned(),
-        "sound.hear" => "Listened to a sound".to_owned(),
-        "cache.clear" => "Cleared part of the cache".to_owned(),
-        "cache.tidy" => "Tidied the cache".to_owned(),
-        "speech.transcribe" => "Transcribed the speech".to_owned(),
-        "speech.stop" => "Stopped transcribing".to_owned(),
-        "voice.clean" => "Cleaned a voice".to_owned(),
-        "media.import" => "Added files".to_owned(),
-        "drawing.import" => "Added a drawing".to_owned(),
-        "drawing.refresh" => "Updated a graphic from its file".to_owned(),
-        "table.import" => "Added a table".to_owned(),
-        "table.refresh" => "Updated a table from its file".to_owned(),
-        "captions.export" => "Saved subtitles to a file".to_owned(),
-        "tracking.object.search" => "Looked for an object".to_owned(),
-        "tracking.object.repair" => "Fixed the path of an object".to_owned(),
-        "tracking.surface.cover" => "Studied a surface".to_owned(),
-        "stabilize.study" => "Studied the camera".to_owned(),
-        "masks.cut_out" => "Cut out an object".to_owned(),
-        "settings.set" => "Changed the editor settings".to_owned(),
-        "settings.reset" => "Reset some editor settings".to_owned(),
-        "variant.make" => "Made a variant".to_owned(),
-        "variant.rename" => "Renamed a variant".to_owned(),
-        "variant.remove" => "Deleted a variant".to_owned(),
-        "variant.choose" => "Switched to another variant".to_owned(),
-        "variant.accept" => "Took changes from a variant".to_owned(),
-        "history.revert" => "Took back an earlier edit".to_owned(),
-        "window.point_at" => "Pointed at something".to_owned(),
-        "player.play" => "Started playback".to_owned(),
-        "player.pause" => "Stopped playback".to_owned(),
-        "player.seek" => "Moved the playhead".to_owned(),
-        "shelf.put" => format!("Saved {thing}"),
-        "shelf.rename" => format!("Renamed {thing}"),
-        "shelf.remove" => format!("Removed {thing}"),
-        "shelf.import" => format!("Added {thing}"),
-        "shelf.export" => format!("Copied {thing} to a folder"),
-        _ => return None,
-    })
-}
-
-/// Вещь с этой полки, какой её зовут в окне.
-const fn thing(shelf: ShelfName) -> &'static str {
-    match shelf {
-        ShelfName::EffectPresets => "a preset",
-        ShelfName::Curves => "a curve",
-        ShelfName::TitleStyles => "a title style",
-        ShelfName::Effects => "an effect",
-        ShelfName::Luts => "a LUT",
-        ShelfName::Templates => "a template",
-        ShelfName::Fonts => "a font",
-        _ => "something of yours",
-    }
 }
 
 pub fn ago(past: Duration) -> String {

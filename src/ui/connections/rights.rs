@@ -18,7 +18,7 @@ use crate::{
 };
 use egui::{ComboBox, Ui, accesskit};
 use kernel::{Because, Ruling};
-use protocol::{Decision, Right};
+use protocol::{Decision, Grant, Right};
 use std::{
     ops::RangeInclusive,
     time::{SystemTime, UNIX_EPOCH},
@@ -52,18 +52,18 @@ pub(super) fn of_connector(
             let Some(ruling) = ruling else {
                 return;
             };
-            let own = view
-                .connector
-                .grants
-                .iter()
-                .find(|grant| grant.right == right);
-            let chosen = match own {
-                Some(grant) => choice_of(grant.decision),
-                None if worn.is_some() => RightChoice::Usual,
-                None => RightChoice::Deny,
+            let own = || {
+                let grants = view.connector.grants.iter();
+                grants.filter(move |grant| grant.right == right)
+            };
+            let chosen = match across(own().map(|grant| choice_of(grant.decision))) {
+                Across::Same(choice) => Some(choice),
+                Across::Mixed => None,
+                Across::Nothing if worn.is_some() => Some(RightChoice::Usual),
+                Across::Nothing => Some(RightChoice::Deny),
             };
             let has_folders = !view.connector.folders.is_empty()
-                || own.is_some_and(|grant| !grant.scope.folders.is_empty());
+                || own().any(|grant| !grant.scope.folders.is_empty());
             if let Some(choice) = picker(ui, config, right, chosen, worn.is_some()) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRight {
                     connector: view.connector.id.clone(),
@@ -71,22 +71,24 @@ pub(super) fn of_connector(
                     choice,
                 }));
             }
+            if chosen.is_none() {
+                hint(ui, config, words::MIXED_ANSWERS);
+            }
             explain(ui, config, ruling, worn);
             // Заранее, пока не нажали «Yes»; если разрешение уже упёрлось в это, так сказано причиной выше.
             let is_told = ruling.because == Because::NeedsFolder;
             if needs_folders(right) && !has_folders && !is_told {
                 hint(ui, config, words::NO_FOLDER_YET);
             }
-            let is_counted = own.is_some_and(|grant| grant.decision != Decision::Deny);
-            if counts_bytes(right) && is_counted {
-                let most = own.and_then(|grant| grant.scope.most_bytes);
-                if let Some(most) = byte_limit(ui, config, most) {
-                    asked.push(ConnectionsAction::Ask(DoorAction::LimitBytes {
-                        connector: view.connector.id.clone(),
-                        right,
-                        most,
-                    }));
-                }
+            if counts_bytes(right)
+                && let Some(limit) = shown_limit(own())
+                && let Some(most) = byte_limit(ui, config, limit)
+            {
+                asked.push(ConnectionsAction::Ask(DoorAction::LimitBytes {
+                    connector: view.connector.id.clone(),
+                    right,
+                    most,
+                }));
             }
         },
     );
@@ -104,8 +106,15 @@ pub(super) fn of_role(
         config,
         |_| true,
         |ui, right| {
-            let own = view.role.grants.iter().find(|grant| grant.right == right);
-            let chosen = own.map_or(RightChoice::Deny, |grant| choice_of(grant.decision));
+            let own = || {
+                let grants = view.role.grants.iter();
+                grants.filter(move |grant| grant.right == right)
+            };
+            let chosen = match across(own().map(|grant| choice_of(grant.decision))) {
+                Across::Same(choice) => Some(choice),
+                Across::Mixed => None,
+                Across::Nothing => Some(RightChoice::Deny),
+            };
             if let Some(choice) = picker(ui, config, right, chosen, false) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRoleRight {
                     role: view.role.id.clone(),
@@ -113,18 +122,22 @@ pub(super) fn of_role(
                     choice,
                 }));
             }
-            let limits = own.and_then(|grant| words::limits(grant, now()));
+            // Пределы нескольких строк одной фразой не сказать: называют их, только когда они у всех одни.
+            let limits = match across(own().map(|grant| words::limits(grant, now()))) {
+                Across::Same(limits) => limits,
+                Across::Mixed => Some(words::MIXED_ANSWERS.to_owned()),
+                Across::Nothing => None,
+            };
             under_switch(ui, config, limits, words::reveals(right));
-            let is_counted = own.is_some_and(|grant| grant.decision != Decision::Deny);
-            if counts_bytes(right) && is_counted {
-                let most = own.and_then(|grant| grant.scope.most_bytes);
-                if let Some(most) = byte_limit(ui, config, most) {
-                    asked.push(ConnectionsAction::Ask(DoorAction::LimitRoleBytes {
-                        role: view.role.id.clone(),
-                        right,
-                        most,
-                    }));
-                }
+            if counts_bytes(right)
+                && let Some(limit) = shown_limit(own())
+                && let Some(most) = byte_limit(ui, config, limit)
+            {
+                asked.push(ConnectionsAction::Ask(DoorAction::LimitRoleBytes {
+                    role: view.role.id.clone(),
+                    right,
+                    most,
+                }));
             }
         },
     );
@@ -169,6 +182,35 @@ fn name_group(ui: &Ui, name: &str) {
     });
 }
 
+/// Что говорит о праве верхняя строка, когда своих строк под ней несколько.
+#[derive(Debug, PartialEq, Eq)]
+enum Across<T> {
+    Nothing,
+    Same(T),
+    /// Строки говорят разное: ни один ответ за всех не годится.
+    Mixed,
+}
+
+fn across<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Across<T> {
+    let Some(first) = values.next() else {
+        return Across::Nothing;
+    };
+    match values.all(|value| value == first) {
+        true => Across::Same(first),
+        false => Across::Mixed,
+    }
+}
+
+/// Предел отданного на разрешающих строках. `None` — ограничивать нечего; внутри `None` — пределы разные.
+fn shown_limit<'a>(own: impl Iterator<Item = &'a Grant>) -> Option<Option<Option<u64>>> {
+    let counted = own.filter(|grant| grant.decision != Decision::Deny);
+    match across(counted.map(|grant| grant.scope.most_bytes)) {
+        Across::Nothing => None,
+        Across::Same(most) => Some(Some(most)),
+        Across::Mixed => Some(None),
+    }
+}
+
 pub(super) const fn choice_of(decision: Decision) -> RightChoice {
     match decision {
         Decision::Deny => RightChoice::Deny,
@@ -182,7 +224,7 @@ fn picker(
     ui: &mut Ui,
     config: &AppConfig,
     right: Right,
-    chosen: RightChoice,
+    chosen: Option<RightChoice>,
     has_role: bool,
 ) -> Option<RightChoice> {
     let mut choices = vec![
@@ -202,15 +244,20 @@ pub(super) fn switch_row(
     config: &AppConfig,
     right: Right,
     choices: &[(RightChoice, &str)],
-    chosen: RightChoice,
+    chosen: Option<RightChoice>,
 ) -> Option<RightChoice> {
+    let choices: Vec<_> = choices
+        .iter()
+        .map(|(choice, label)| (Some(*choice), *label))
+        .collect();
+    // Без ответа за всех не отмечен ни один сегмент.
     let mut wanted = chosen;
     row(ui, config, words::title(right), |knob| {
         wide(knob, SEGMENTS_WIDTH, |knob| {
-            segmented(knob, choices, &mut wanted, config);
+            segmented(knob, &choices, &mut wanted, config);
         });
     });
-    (wanted != chosen).then_some(wanted)
+    wanted.filter(|_| wanted != chosen)
 }
 
 /// Почему выходит так, если переключатель этого не говорит, где действует и что станет видно.
@@ -234,9 +281,11 @@ fn under_switch(ui: &mut Ui, config: &AppConfig, why: Option<String>, reveals: O
     hint(ui, config, &told);
 }
 
-/// Сколько всего можно отдать. `Some` — выбрали другое.
-fn byte_limit(ui: &mut Ui, config: &AppConfig, most: Option<u64>) -> Option<Option<u64>> {
+/// Сколько всего можно отдать. `Some` — выбрали другое. `shown` без значения — у строк пределы разные.
+fn byte_limit(ui: &mut Ui, config: &AppConfig, shown: Option<Option<u64>>) -> Option<Option<u64>> {
     let told = |most: Option<u64>| most.map_or_else(|| "No limit".to_owned(), words::size);
+    let is_mixed = shown.is_none();
+    let most = shown.flatten();
     // «Other…» при готовом числе помнит окно: само число об этом не говорит.
     let picked = ui.make_persistent_id("own_byte_limit");
     let was_picked: bool = ui.data(|memory| memory.get_temp(picked).unwrap_or(false));
@@ -245,16 +294,20 @@ fn byte_limit(ui: &mut Ui, config: &AppConfig, most: Option<u64>) -> Option<Opti
     let mut wanted = None;
     row(ui, config, "  Give out at most", |knob| {
         aligned(knob);
-        let selected = own.map_or_else(|| told(most), |_| OTHER_LIMIT.to_owned());
+        let selected = match own {
+            _ if is_mixed => words::MIXED_LIMITS.to_owned(),
+            Some(_) => OTHER_LIMIT.to_owned(),
+            None => told(most),
+        };
         let list = ComboBox::from_id_salt("most_bytes")
             .selected_text(selected)
             .width(config.layout.connections.limit_width);
         list.show_ui(knob, |list| {
             for choice in BYTE_LIMITS {
-                let is_chosen = own.is_none() && choice == most;
+                let is_chosen = !is_mixed && own.is_none() && choice == most;
                 if list.selectable_label(is_chosen, told(choice)).clicked() {
                     list.data_mut(|memory| memory.insert_temp(picked, false));
-                    wanted = (choice != most).then_some(choice);
+                    wanted = (is_mixed || choice != most).then_some(choice);
                 }
             }
             if list.selectable_label(own.is_some(), OTHER_LIMIT).clicked() {
@@ -289,4 +342,35 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::Scope;
+
+    fn grant(decision: Decision, most_bytes: Option<u64>) -> Grant {
+        Grant {
+            right: Right::ReadSources,
+            decision,
+            scope: Scope {
+                most_bytes,
+                ..Scope::default()
+            },
+        }
+    }
+
+    /// Строки об одном праве говорят разное — верхняя не повторяет первую, а говорит, что разное.
+    #[test]
+    fn the_top_row_does_not_answer_for_rows_that_differ() {
+        let rows = [
+            grant(Decision::Allow, Some(MEGABYTE)),
+            grant(Decision::Ask, None),
+        ];
+        let choices = rows.iter().map(|grant| choice_of(grant.decision));
+        assert_eq!(across(choices), Across::Mixed);
+        assert_eq!(shown_limit(rows.iter()), Some(None));
+        assert_eq!(shown_limit(rows[..1].iter()), Some(Some(Some(MEGABYTE))));
+        assert_eq!(shown_limit([grant(Decision::Deny, None)].iter()), None);
+    }
 }
