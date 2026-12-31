@@ -40,6 +40,9 @@ const LOCK: &str = "lock";
 /// Папка пометок о поставленном, но ещё не принятом.
 const MADE: &str = "made";
 
+#[cfg(test)]
+type BeforeChore = Arc<dyn Fn(&Disk) + Send + Sync>;
+
 /// Копия — та же самая книга.
 #[derive(Clone)]
 pub struct DraftBook(Arc<Book>);
@@ -55,13 +58,13 @@ struct Book {
     by_content: Mutex<HashMap<PathBuf, FileLook>>,
     /// Места, у которых прямо сейчас что-то делают.
     spots: Mutex<HashMap<PathBuf, Weak<Spot>>>,
-    /// Очередь к тому, кто убирает в стороне. Заводят его с первым делом, и живёт он, пока жива книга.
-    cleaner: Mutex<Option<SyncSender<Chore>>>,
+    /// Очереди к тем, кто убирает в стороне, у каждого диска своя: зависший держит только своих. Заводят такого с первым делом, и живёт он, пока жива книга.
+    cleaners: Mutex<HashMap<Disk, SyncSender<Chore>>>,
     /// Сколько дел с диском ещё не сделано.
     chores: Arc<AtomicUsize>,
     /// Проверка стоит в начале каждого такого дела: так зависает диск.
     #[cfg(test)]
-    before_chore: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    before_chore: Mutex<Option<BeforeChore>>,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -147,6 +150,26 @@ impl Spot {
     }
 }
 
+/// Диск, насколько его видно без похода на него.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Disk {
+    /// Тот, где сама книга: стереть пометку.
+    OfTheBook,
+    Device(u64),
+    /// Номера система не говорит: судят по началу пути, «C:» или «\\\\сервер\\папка».
+    Root(OsString),
+}
+
+impl Disk {
+    pub fn of_path(path: &Path) -> Self {
+        let root = path.components().next();
+        Self::Root(
+            root.map(|root| root.as_os_str().to_owned())
+                .unwrap_or_default(),
+        )
+    }
+}
+
 /// Дело с диском в стороне.
 type Chore = Box<dyn FnOnce() + Send>;
 
@@ -183,41 +206,44 @@ impl DraftBook {
             held: Mutex::default(),
             by_content: Mutex::default(),
             spots: Mutex::default(),
-            cleaner: Mutex::default(),
+            cleaners: Mutex::default(),
             chores: Arc::default(),
             #[cfg(test)]
             before_chore: Mutex::default(),
         }))
     }
 
-    /// Делает это в стороне. Работа уже кончена, и ждать диска здесь некому: ни предел молчания, ни смотритель зависшего поверх неё не заметят. Поток у уборки
-    /// один, а очередь к нему конечна: диск, который перестал отвечать, не съест всю память и все потоки. Не влезло — остаётся, как есть: лишняя пометка безвредна и
-    /// достанется следующему запуску, а лишний файл лучше пропавшего.
-    pub(super) fn aside(&self, chore: impl FnOnce() + Send + 'static) {
+    /// Делает это в стороне. Работа уже кончена, и ждать диска здесь некому: ни предел молчания, ни смотритель зависшего поверх неё не заметят. Поток у каждого
+    /// диска один, а очередь к нему конечна: тот, что перестал отвечать, не съест всю память и все потоки и не тронет соседей. Не влезло — остаётся, как есть: пометка
+    /// безвредна и достанется следующему запуску, а лишний файл лучше пропавшего.
+    pub(super) fn aside(&self, disk: Disk, chore: impl FnOnce() + Send + 'static) {
         let counted = Counted::one_more(&self.0.chores);
         #[cfg(test)]
-        let stop = lock(&self.0.before_chore).clone();
+        let stop = {
+            let (stop, disk) = (lock(&self.0.before_chore).clone(), disk.clone());
+            move || stop.iter().for_each(|stop| stop(&disk))
+        };
         let chore: Chore = Box::new(move || {
             #[cfg(test)]
-            stop.iter().for_each(|stop| stop());
+            stop();
             chore();
             drop(counted);
         });
         let left = {
-            let mut cleaner = lock(&self.0.cleaner);
-            if cleaner.is_none() {
+            let mut cleaners = lock(&self.0.cleaners);
+            if !cleaners.contains_key(&disk) {
                 match start_cleaner() {
-                    Ok(new) => *cleaner = Some(new),
+                    Ok(new) => drop(cleaners.insert(disk.clone(), new)),
                     Err(error) => eprintln!("Лишнее на диске убрать некому: {error}"),
                 }
             }
-            let left = match &*cleaner {
+            let left = match cleaners.get(&disk) {
                 Some(own) => own.try_send(chore).err(),
                 None => Some(TrySendError::Disconnected(chore)),
             };
             if matches!(left, Some(TrySendError::Disconnected(_))) {
                 // Того потока больше нет: следующему делу заведут новый.
-                *cleaner = None;
+                cleaners.remove(&disk);
             }
             left
         };
@@ -232,7 +258,7 @@ impl DraftBook {
 
     /// Каждое следующее дело начнёт с этого.
     #[cfg(test)]
-    pub fn before_chores(&self, deed: impl Fn() + Send + Sync + 'static) {
+    pub(super) fn before_chores(&self, deed: impl Fn(&Disk) + Send + Sync + 'static) {
         *lock(&self.0.before_chore) = Some(Arc::new(deed));
     }
 
@@ -394,7 +420,7 @@ impl DraftBook {
     }
 
     /// Убирает черновики запусков, которые кончились не по-хорошему. Ходит на диск, в том числе на давно отключённый: зовут в своём потоке.
-    pub fn sweep(&self) {
+    pub(super) fn sweep(&self) {
         let Ok(pages) = fs::read_dir(&self.0.folder) else {
             // Книги ещё нет.
             return;

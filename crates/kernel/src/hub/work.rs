@@ -4,8 +4,8 @@ use crate::{
     clients::{Client, Link},
     events::{Cause, News},
     jobs::{
-        Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Overdue, OwnJob,
-        Report, Settled, StopFlag, Unawaited,
+        Customer, Expected, Inputs, JobOrder, JobRun, JobSeries, NotPublished, Outcome, Overdue,
+        OwnJob, Report, SeriesLook, Settled, StopFlag, Unawaited,
     },
     reasons, record,
     rights::{Need, Permit},
@@ -80,6 +80,49 @@ impl Hub {
             .add(ordered, Some(customer), permit, waits_for, now);
         self.settle_up();
         Ok(id)
+    }
+
+    /// То же для заказа из нескольких работ. Всё, из-за чего могут отказать, решают раньше, чем заведут первую.
+    pub fn order_permitted_series(
+        &mut self,
+        link: Link,
+        permits: Vec<Permit>,
+        (series, stop): (JobSeries, StopFlag),
+        now: Now,
+    ) -> Result<Vec<JobId>, Refusal> {
+        self.confirm_all(&permits, now)?;
+        let customer = Customer {
+            client: link.client,
+            standing: self.clients.here(link)?.standing.clone(),
+        };
+        self.jobs
+            .admits_series(&series, &customer, &self.limits.jobs)?;
+        let mut waits_for = Vec::new();
+        for own in &series.jobs {
+            for base in &own.order.after {
+                self.job(link, *base, now)?;
+            }
+            waits_for.push(self.jobs.unfinished(&own.order.after)?);
+        }
+        let permit = Permit::of_all(permits);
+        let now = self.now.running;
+        let ordered = (series, stop);
+        let jobs = self
+            .jobs
+            .add_series(ordered, &customer, permit.as_ref(), waits_for, now);
+        self.settle_up();
+        Ok(jobs)
+    }
+
+    /// Как дела у заказа из нескольких работ, номера которых идут подряд.
+    pub fn look_at_series(
+        &mut self,
+        link: Link,
+        first: JobId,
+        all: usize,
+    ) -> Result<SeriesLook, Refusal> {
+        self.clients.here(link)?;
+        Ok(self.jobs.look_at_series(link.client, first, all))
     }
 
     /// Ядро заводит работу само.
@@ -275,19 +318,20 @@ impl Hub {
         self.jobs.add_permits(run, permits);
     }
 
-    /// Заказчик передумал. Работа с этим знаком уже есть — её отменяют, как любую; ещё нет — она такой и родится. Третьего не бывает:
-    /// регистрируют её под этим же замком.
+    /// Заказчик передумал. Работы с этим знаком уже есть — их отменяют, как любую; ещё нет — они такими и родятся. Третьего не бывает:
+    /// регистрируют их под этим же замком.
     pub(crate) fn recall_order(
         &mut self,
         link: Link,
         stop: &StopFlag,
         now: Now,
     ) -> Result<(), Refusal> {
-        if let Some(job) = self.jobs.signed(stop) {
-            return self.cancel_job(link, job, now);
+        let jobs = self.jobs.signed(stop);
+        if jobs.is_empty() {
+            stop.raise();
         }
-        stop.raise();
-        Ok(())
+        jobs.into_iter()
+            .try_for_each(|job| self.cancel_job(link, job, now))
     }
 
     /// Делать работы этих видов сейчас некому: стоящие в очереди кончаются этим отказом, и новым отвечают им же.

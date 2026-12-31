@@ -13,18 +13,18 @@
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
 //! | [`drafts`] | Готовые файлы, которые ждут своего места |
+//! | [`recipe`] | Из чего сделан файл: по этому узнают готовое, которое не успели принять |
 //! | [`draft_book`] | Чьё из написанного ещё не принято и уборка черновиков после падения |
 //! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
 //! | [`turns`] | Очередь к тому, что двоим делать незачем |
+//! | [`model_draft`] | Скачанная модель, которая ждёт своего места |
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
-//! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
-//! | [`models`] | `models.fetch` и чтение `models.list` |
-//! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
+//!
+//! Сами службы живут рядом, в [`services`](super::services): что здесь помечено `pub(super)`, им не видно.
 pub mod attention;
-pub mod balance;
 mod clerk;
-mod craft;
+pub(super) mod craft;
 mod crew;
 #[cfg_attr(
     not(test),
@@ -35,7 +35,7 @@ mod draft_book;
     not(test),
     expect(dead_code, reason = "файлы пока не пишет ни одна служба")
 )]
-mod drafts;
+pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
 #[cfg_attr(
@@ -43,50 +43,57 @@ pub mod fake;
     expect(dead_code, reason = "помощника пока не заводит ни одна служба")
 )]
 mod helpers;
-mod known_models;
-pub mod models;
+pub(super) mod known_models;
+pub(super) mod model_draft;
 #[cfg(test)]
-mod proof;
-pub mod relink;
+pub(super) mod proof;
+#[cfg(test)]
+pub(super) mod proof_kinds;
+mod recipe;
 mod row;
 mod service;
-mod standing;
+pub(super) mod standing;
 #[cfg(test)]
 mod tests;
-mod tools;
-mod turns;
-mod underway;
+pub(super) mod tools;
+pub(super) mod turns;
+pub(super) mod underway;
 
-pub use clerk::{Clerk, Ticket};
+pub use clerk::{Clerk, Counted, Look, Ticket};
+#[expect(
+    unused_imports,
+    reason = "первым понадобится окну, которое бросает клип на лицо"
+)]
+pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
+#[expect(
+    unused_imports,
+    reason = "первым понадобится окну, которое заменяет файл"
+)]
+pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
+pub(super) use service::Served;
 #[cfg(test)]
 pub use tools::Examined;
 pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
 
+use super::services;
 use craft::About;
 use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
 use crew::{Crew, Post};
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
+use kernel::{
+    Acted, Actions, Asked, Host, JobOrder, Reading, ReadingAsked, Readings, Remembered, reasons,
+};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service, crashed, limited};
+use service::{Service, crashed, limit};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Все службы. Новая — модуль рядом и строка здесь.
-fn all() -> Vec<Arc<dyn Service>> {
-    vec![
-        Arc::new(Of(balance::Balance)),
-        Arc::new(Of(models::Fetch::default())),
-        Arc::new(Of(relink::Relink)),
-    ]
-}
 
 /// Есть ли кому работать.
 #[derive(Clone)]
@@ -100,6 +107,8 @@ enum Shift {
 /// Порт, через который службы просят и спрашивают.
 pub(super) struct WorksPort {
     services: Vec<(Capability, Arc<dyn Service>)>,
+    /// Чтения служб: чьё каждое.
+    readings: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
     settings: Choices,
     staff: Staff,
@@ -167,23 +176,55 @@ impl Actions for WorksPort {
         let settings = settings.ok_or_else(crashed)?;
         let asking = Asking::new(asked, self.tools.models.known().catalogue(), settings);
         let service = self.service(action)?;
-        let order = service.order(input, &asking)?;
-        let order = limited(service, &self.staff.silence, order);
-        Ok(Acted::Ordered(Box::new(order)))
+        let mut acted = service.order(input, &asking)?;
+        let limit = |order: &mut JobOrder| limit(service, &self.staff.silence, order);
+        match &mut acted {
+            Acted::Ordered(order) => limit(order),
+            Acted::OrderedAll(series) => {
+                series.jobs.iter_mut().for_each(|own| limit(&mut own.order));
+            }
+            Acted::Done(_) => {}
+        }
+        Ok(acted)
     }
 }
 
 impl Readings for WorksPort {
     fn list(&self) -> Vec<Capability> {
-        vec![models::listed()]
+        let readings = self.readings.iter();
+        readings.map(|(capability, _)| capability.clone()).collect()
     }
 
-    fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
-        Ok(Reading {
-            items: models::list(&self.tools.models),
-            next: None,
-        })
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let mut readings = self.readings.iter();
+        let own = readings.find(|(capability, _)| capability.id == asked.query);
+        let (_, service) = own
+            .ok_or_else(|| Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))?;
+        service.read(asked, &self.tools)
     }
+}
+
+/// Все чтения служб. Имена написаны в коде, поэтому чужое или повторённое — ошибка того, кто его написал: с ней программа не соберёт ряд, а не ответит молча первым
+/// попавшимся.
+fn readings_of(services: &[Arc<dyn Service>]) -> Vec<(Capability, Arc<dyn Service>)> {
+    let family = |id: &str| id.split('.').next().map(str::to_owned);
+    let mut known: Vec<(Capability, Arc<dyn Service>)> = Vec::new();
+    for service in services {
+        let owner = service.capability().id;
+        for reading in service.readings() {
+            let id = &reading.id;
+            assert!(
+                family(id) == family(&owner),
+                "чтение {id} названо не по своей службе {owner}"
+            );
+            assert!(
+                known.iter().all(|(other, _)| other.id != *id),
+                "чтений с именем {id} два"
+            );
+            known.push((reading, Arc::clone(service)));
+        }
+    }
+    known
 }
 
 /// Службы программы: порт для ядра и ряд, который работает.
@@ -198,15 +239,19 @@ pub struct Works {
 
 impl Works {
     pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
-        Self::of(all(), tools, settings, staff)
+        let services = services::all().into_iter();
+        let services = services.map(|own| own.0).collect();
+        Self::of(services, tools, settings, staff)
     }
 
     fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {
+        let readings = readings_of(&services);
         let services = services.into_iter();
         Self {
             lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
+                readings,
                 tools,
                 settings,
                 staff,

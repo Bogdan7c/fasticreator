@@ -245,6 +245,6 @@ fn models_are_not_about_the_project() {
     bench.host.open(Opened::new(spoken_film().0)).unwrap();
     let job = placing.place().unwrap();
     bench.models.finish(HOLDER, Ok(()));
-    let state = bench.ended(job);
+    let state = bench.ended(job.job().unwrap());
     assert!(matches!(state, JobState::Done { .. }), "{state:?}");
 }

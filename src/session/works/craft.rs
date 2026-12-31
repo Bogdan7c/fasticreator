@@ -3,25 +3,28 @@
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
 use super::{
-    drafts::{Draft, Replacement},
+    drafts::{Ready, Replacement},
+    recipe::SourceFiles,
     standing::Situation,
-    tools::Chosen,
+    tools::{Chosen, Tools},
     underway::Underway,
 };
 use crate::model::{
     knowledge::Knowledge,
+    media::MediaSource,
     project::{Place, Project},
 };
-use document::editor::Batch;
-use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
+use document::editor::{Batch, CommandOutcome};
+use kernel::{Asked, Frozen, NotMade, Reading, ReadingAsked, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
     VariantId,
 };
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
+use std::path::PathBuf;
 
 /// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
 /// не должно держать разбор файла.
@@ -111,6 +114,20 @@ pub struct Described {
     pub refusals: &'static [&'static str],
 }
 
+/// Чтение, на которое служба отвечает из своей памяти: ход ввоза, расслышанные слова.
+pub struct Telling {
+    /// Первое слово то же, что в имени службы: `models.list` у `models.fetch`. По нему видно, у кого спрашивать дальше, и два одинаковых имени не соберутся.
+    pub id: &'static str,
+    pub summary: &'static str,
+    /// Схемы входа и ответа.
+    pub input: Value,
+    pub output: Value,
+    /// Те же, что у чтения документа о таком же: слова человека — [`Right::ReadContent`], устройство программы — [`Right::ReadTelemetry`].
+    pub rights: &'static [Right],
+    pub acts_on: ActsOn,
+    pub refusals: &'static [&'static str],
+}
+
 /// Кто просит и что для этого под рукой. Ни диска, ни видеокарты, ни готового с полок здесь нет, и это нарочно: заказчик ждёт номера
 /// работы, а всё небыстрое делает [`Craft::make`], у которого есть [`Tools`](super::Tools).
 pub struct Asking<'a> {
@@ -186,6 +203,19 @@ impl<Errand> Ordered<Errand> {
     }
 }
 
+/// Сколько работ выходит из одной просьбы.
+pub enum Yields<Input> {
+    /// Одна. В ответе её номер: `job`.
+    One,
+    /// Сколько назвали: файлы, ролики. Просьбу делят, и каждая часть становится своей работой: сорвалась одна — остальные дойдут до конца. Заводят их все или ни одной,
+    /// а в ответе номера, `jobs`, в том же порядке; того, что служба хотела сказать сразу о каждой, в нём нет.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первым понадобится ввозу файлов")
+    )]
+    Many(fn(Input) -> Vec<Input>),
+}
+
 /// Дело, за которое служба взялась бы сама.
 pub struct Wanted<'a, Errand> {
     /// Из чего и как это делают, словами, которые не меняются зря: отпечаток, рецепт, номер куска. По ключу помнят, чем кончилось, и второй раз ни готового,
@@ -233,13 +263,34 @@ pub type Told = Box<dyn Fn(&Project) -> Map<String, Value> + Send>;
 /// Последний взгляд перед тем, как правка выйдет. Здесь ещё можно сходить на диск: под замком ядра и рядом с ним уже нельзя.
 pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
 
+/// Правка, к которой просят дописать итог: клип бросили на лицо, а путь лица нашёлся потом. Называет её заказчик, во входе просьбы: версию ему вернула его же
+/// команда. Иначе её и не взять. Версия из снимка документа сюда не годится: между командой и заказом мог успеть кто-то ещё, и отмена сняла бы вместе с итогом
+/// постороннее.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct PriorEdit(Revision);
+
+impl PriorEdit {
+    /// Та, которой кончилась эта команда: так её называет окно.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первым понадобится броску на лицо или предмет")
+    )]
+    pub fn of(outcome: &CommandOutcome) -> Self {
+        Self(Revision(outcome.revision().value()))
+    }
+
+    pub(super) const fn revision(self) -> Revision {
+        self.0
+    }
+}
+
 /// Готовая правка: пакет, который выйдет одной записью истории от имени заказчика.
 pub struct Edit {
     pub place: Place,
     pub while_in_hand: WhileInHand,
-    /// Правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Здесь версия, которой та кончилась, и отменятся они вместе, если
-    /// в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
-    pub completes: Option<Revision>,
+    /// Правка, к которой это продолжение. Отменятся они вместе, если в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
+    pub completes: Option<PriorEdit>,
     /// Что ответить вместе с итогом. Версию ядро допишет само.
     pub told: Told,
     /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
@@ -257,7 +308,7 @@ pub struct Answers {
 }
 
 /// Чем кончился расчёт.
-pub enum End {
+pub(super) enum End {
     /// Посчитанное целиком в ответе.
     Told(Map<String, Value>),
     #[cfg_attr(
@@ -280,7 +331,7 @@ pub struct Made(Goods);
 /// Что внутри готового. Нужно это тому, кто ставит и сдаёт; обратно в [`Made`] отсюда не попасть.
 pub(super) enum Goods {
     Usual {
-        files: Vec<Box<dyn Draft>>,
+        files: Vec<Ready>,
         end: End,
     },
     /// Файл поверх прежнего, и больше ничего.
@@ -323,7 +374,7 @@ impl Made {
 
     /// Файлы к этому концу. Рядом с заменой их не бывает: служба, которая так просит, падает здесь, пока на диске ещё ничего не тронуто.
     #[must_use]
-    pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
+    pub fn with_files(self, files: impl IntoIterator<Item = Ready>) -> Self {
         let Goods::Usual {
             files: mut all,
             end,
@@ -347,22 +398,63 @@ impl Made {
 }
 
 /// От чего зависит результат: имена и версии, «media:7» и 4.
-pub struct Inputs(InputVersions);
+#[derive(Default)]
+pub struct Inputs {
+    versions: InputVersions,
+    /// Среди них — файлы библиотеки.
+    files: SourceFiles,
+    /// Что их нет, сказано вслух.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "спрашивает об этом только проверка входов")
+    )]
+    are_none: bool,
+}
 
 impl Inputs {
+    /// Версия здесь — отпечаток самого содержимого: он тот же и после перезапуска. У файла библиотеки версия другая, счётчик, и называют его через
+    /// [`with_files`](Self::with_files).
     pub fn of(versions: impl IntoIterator<Item = (String, u64)>) -> Self {
-        Self(versions.into_iter().collect())
+        Self {
+            versions: versions.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Файлы библиотеки, которые читают или чьи свойства важны. Другой файл на том же месте — другой вход.
+    #[must_use]
+    pub fn with_files<'a>(mut self, sources: impl IntoIterator<Item = &'a MediaSource>) -> Self {
+        for source in sources {
+            let name = format!("media:{}", source.id().value());
+            let version = source.content_key().revision().value();
+            self.versions.insert(name.clone(), version);
+            self.files
+                .insert(name, source.asset_path().map(PathBuf::from));
+        }
+        self
     }
 
     /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
     /// кладёт на монтаж посчитанное по прежнему.
     pub fn none(why: &'static str) -> Self {
         let _ = why;
-        Self(InputVersions::new())
+        Self {
+            are_none: true,
+            ..Self::default()
+        }
     }
 
     pub(super) fn versions(self) -> InputVersions {
-        self.0
+        self.versions
+    }
+
+    #[cfg(test)]
+    pub(super) fn are_none(&self) -> bool {
+        self.are_none && self.versions.is_empty()
+    }
+
+    pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
+        (self.versions, self.files)
     }
 }
 
@@ -389,6 +481,11 @@ pub trait Craft: Send + Sync + 'static {
         asking: &Asking<'_>,
     ) -> Result<Ordered<Self::Errand>, Refusal>;
 
+    /// Сколько работ выходит из просьбы. [`order`](Self::order) составляет одну из них.
+    fn yields(&self) -> Yields<Self::Input> {
+        Yields::One
+    }
+
     /// Чего не хватает прямо сейчас, от нужного к менее нужному, для службы, которую никто не просит. Чего здесь не назвали, то бросают, даже если уже
     /// считают; что назвали, а ещё не заказывали, заказывают, но не больше, чем у службы рук. Обгоняет одно дело другое — называют только его.
     ///
@@ -408,7 +505,19 @@ pub trait Craft: Send + Sync + 'static {
     /// вернуть после этого, неважно.
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
 
-    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из [`super::all`], а без этого
+    /// О чём ещё спрашивают службу. Список не меняется.
+    fn readings(&self) -> Vec<Telling> {
+        Vec::new()
+    }
+
+    /// Отвечает на чтение из [`readings`](Self::readings). Права уже проверены, а замка ядра здесь нет. Спросить могут когда угодно и сколько угодно раз, поэтому
+    /// отвечают тем, что помнят: ни диска, ни видеокарты.
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        let _ = tools;
+        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
+    }
+
+    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из `services::all`, а без этого
     /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.
     #[cfg(test)]
     fn trial(&self) -> super::proof::Trial;

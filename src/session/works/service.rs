@@ -1,10 +1,14 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, SignsOfLife},
-    drafts::{self, Draft, Placed},
+    craft::{
+        About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
+        SignsOfLife, Telling, Yields,
+    },
+    drafts::{self, Placed, Ready},
+    recipe::{Order, SourceFiles},
     row::Silence,
     standing::Situation,
-    tools::Chosen,
+    tools::{Chosen, Tools},
     underway::{Desk, Underway},
 };
 use crate::{
@@ -12,11 +16,12 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished, Outcome,
-    ProjectTurn, ResultIs, Settled, reasons,
+    Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, Learned,
+    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
 };
 use protocol::{
-    Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
+    Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
+    Value, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -32,7 +37,10 @@ pub(super) trait Service: Send + Sync {
     /// Чем она занята, словами для человека.
     fn doing(&self) -> &'static str;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
-    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal>;
+    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
+    /// О чём её спрашивают.
+    fn readings(&self) -> Vec<Capability>;
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal>;
     /// За что она взялась бы сама.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
@@ -49,13 +57,12 @@ pub(super) struct WantedOrder<'a> {
     pub order: Box<dyn FnOnce() -> JobOrder + 'a>,
 }
 
-/// Та же просьба вместе с тем, сколько такой работе можно молчать.
-pub(super) fn limited(service: &dyn Service, silence: &Silence, mut order: JobOrder) -> JobOrder {
+/// Говорит просьбе, сколько такой работе можно молчать.
+pub(super) fn limit(service: &dyn Service, silence: &Silence, order: &mut JobOrder) {
     if service.signs() == SignsOfLife::Given {
         let silent = silence.of(service.occupation());
         order.limits.silent_ms = u64::try_from(silent.as_millis()).ok();
     }
-    order
 }
 
 /// Сдаёт готовое ядру.
@@ -118,7 +125,33 @@ impl Held {
     }
 }
 
+/// Чтение глазами клиентов.
+fn capability_of(telling: Telling) -> Capability {
+    let refusals = telling.refusals.iter();
+    Capability {
+        id: telling.id.to_owned(),
+        kind: CapabilityKind::Query,
+        summary: telling.summary.to_owned(),
+        input: telling.input,
+        output: telling.output,
+        rights: telling.rights.to_vec(),
+        acts_on: telling.acts_on,
+        history: HistoryEffect::None,
+        can_cancel: false,
+        refusals: refusals.map(|own| (*own).to_owned()).collect(),
+    }
+}
+
 pub(super) struct Of<Own>(pub Own);
+
+/// Служба, готовая встать в ряд. Что с ней делают дальше, знает только образец.
+pub struct Served(pub(super) Arc<dyn Service>);
+
+impl Served {
+    pub fn by(own: impl Craft) -> Self {
+        Self(Arc::new(Of(own)))
+    }
+}
 
 /// То, что работа несёт от заказа к исполнителю.
 struct Parcel<Own> {
@@ -126,13 +159,23 @@ struct Parcel<Own> {
     about: Option<(ProjectTurn, VariantId)>,
     /// Настройки в миг просьбы.
     settings: Chosen,
+    /// Что просили: вход просьбы или ключ дела, за которое взялись сами.
+    asked: String,
+    /// Файлы библиотеки среди входов.
+    files: SourceFiles,
 }
 
 impl<Own: Craft> Service for Of<Own> {
     fn capability(&self) -> Capability {
         let own = self.0.described();
         let mut answer = own.answer;
-        answer.insert("job".to_owned(), json!({ "type": "integer" }));
+        match self.0.yields() {
+            Yields::One => answer.insert("job".to_owned(), json!({ "type": "integer" })),
+            Yields::Many(_) => {
+                let jobs = json!({ "type": "array", "items": { "type": "integer" } });
+                answer.insert("jobs".to_owned(), jobs)
+            }
+        };
         let required: Vec<String> = answer.keys().cloned().collect();
         let shared = [
             reasons::CRASHED,
@@ -186,18 +229,43 @@ impl<Own: Craft> Service for Of<Own> {
         self.0.variant_of(&input::read(input).ok()?)
     }
 
-    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal> {
-        let ordered = self.0.order(input::read(input)?, asking)?;
-        Ok(self.job_of(ordered, asking.settings))
+    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal> {
+        let asked = input.to_string();
+        let input = input::read(input)?;
+        let order = |input, asked| {
+            let ordered = self.0.order(input, asking)?;
+            Ok(self.job_of(ordered, asked, asking.settings))
+        };
+        Ok(match self.0.yields() {
+            Yields::One => Acted::Ordered(Box::new(order(input, asked)?)),
+            Yields::Many(split) => {
+                let parts = split(input).into_iter().enumerate();
+                // Просьба у частей одна, а файлы разные: по номеру и узнают, чей из них остался от упавшего запуска.
+                let orders = parts.map(|(part, input)| order(input, format!("{asked}/{part}")));
+                let orders = orders.collect::<Result<Vec<_>, Refusal>>()?;
+                Acted::OrderedAll(Box::new(JobSeries::of(orders)))
+            }
+        })
+    }
+
+    fn readings(&self) -> Vec<Capability> {
+        self.0.readings().into_iter().map(capability_of).collect()
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        self.0.read(asked, tools)
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {
         let settings = now.settings;
         let wanted = self.0.wanted(now).into_iter();
-        let wanted = wanted.map(|own| WantedOrder {
-            key: own.key,
-            overtakes: own.overtakes,
-            order: Box::new(move || self.job_of((own.order)(), settings)),
+        let wanted = wanted.map(|own| {
+            let asked = own.key.clone();
+            WantedOrder {
+                key: own.key,
+                overtakes: own.overtakes,
+                order: Box::new(move || self.job_of((own.order)(), asked, settings)),
+            }
         });
         wanted.collect()
     }
@@ -217,8 +285,14 @@ impl<Own: Craft> Service for Of<Own> {
                 .versions()
         };
         let (made, is_outdated) = {
-            let order = (parcel.about, &parcel.settings);
-            let underway = Underway::new((host, &run), desk, order, &inputs);
+            let order = Order {
+                service: run.kind(),
+                asked: &parcel.asked,
+                settings: &parcel.settings,
+                inputs: run.versions(),
+                files: &parcel.files,
+            };
+            let underway = Underway::new((host, &run), desk, (parcel.about, order), &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -244,8 +318,15 @@ impl<Own: Craft> Service for Of<Own> {
         let begin = || host.begin_publishing(&run, &inputs);
         let (placed, end) = match goods {
             Goods::Replacing { told, file } => {
-                let placed = drafts::publish_over(file, begin);
-                (placed.map(|placed| vec![placed]), End::Told(told))
+                // Прежнего файла после этого нет. Входы сверены вместе с разрешением, и новая сверка могла бы только отнять рассказ о том, что уже случилось.
+                match drafts::publish_over(file, begin) {
+                    Ok(replaced) => {
+                        Placed::keep_all(vec![replaced]);
+                        finish_as(host, run, Outcome::Done(Some(Value::Object(told))));
+                    }
+                    Err(why) => end_unplaced(host, run, why),
+                }
+                return None;
             }
             Goods::Usual { files, end } if files.is_empty() => (Ok(Vec::new()), end),
             Goods::Usual { files, end } => {
@@ -324,7 +405,7 @@ fn end_unplaced(host: &Host, run: JobRun, why: NotPublished) {
 }
 
 /// Правка вправе назвать то, что служба сделала сама.
-pub(super) fn own_files(host: &Host, run: &JobRun, files: &[Box<dyn Draft>]) {
+pub(super) fn own_files(host: &Host, run: &JobRun, files: &[Ready]) {
     let places = files.iter().filter_map(|file| file.place());
     places.for_each(|place| host.own_file(run, place.to_owned()));
 }
@@ -342,23 +423,24 @@ fn finish_outdated(host: &Host, run: JobRun) {
 
 impl<Own: Craft> Of<Own> {
     /// Работа ядра из просьбы, которую служба поняла.
-    fn job_of(&self, ordered: Ordered<Own::Errand>, settings: &Chosen) -> JobOrder {
+    fn job_of(&self, ordered: Ordered<Own::Errand>, asked: String, settings: &Chosen) -> JobOrder {
         let Ordered {
             errand,
             about,
             answer,
             priority,
         } = ordered;
-        let versions = about.as_ref().map(|frozen| {
+        let inputs = about.as_ref().map(|frozen| {
             let (document, knowledge) = (&frozen.document, &frozen.knowledge);
-            self.0.inputs(&errand, document, knowledge).versions()
+            self.0.inputs(&errand, document, knowledge).into_parts()
         });
+        let (versions, files) = inputs.unwrap_or_default();
         JobOrder {
             input: about.as_ref().map(|frozen| JobInput {
                 variant: frozen.variant,
                 revision: frozen.revision,
             }),
-            versions: versions.unwrap_or_default(),
+            versions,
             result: if about.is_some() {
                 ResultIs::ForItsProject
             } else {
@@ -366,6 +448,8 @@ impl<Own: Craft> Of<Own> {
             },
             errand: Some(Errand::new(Parcel {
                 settings: settings.clone(),
+                asked,
+                files,
                 errand,
                 about: about.map(|frozen| (frozen.project, frozen.variant)),
             })),
@@ -396,7 +480,7 @@ impl<Own: Craft> Of<Own> {
             &JobEdit {
                 place: edit.place,
                 while_in_hand: edit.while_in_hand,
-                completes: edit.completes,
+                completes: edit.completes.map(PriorEdit::revision),
                 told: &*edit.told,
                 inputs: &inputs,
                 commands: &*edit.commands,

@@ -11,7 +11,7 @@
 use super::{
     craft::{About, Occupation},
     row::{AtOnce, Silence, Staff},
-    service::{Service, WantedOrder, limited},
+    service::{Service, WantedOrder, limit},
     tools::{Choices, Chosen, Tools},
 };
 use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost};
@@ -302,7 +302,8 @@ impl Follower {
             if self.is_settled(&own.key) || self.begun.contains_key(&own.key) {
                 continue;
             }
-            let order = limited(service, orders.silence, (own.order)());
+            let mut order = (own.order)();
+            limit(service, orders.silence, &mut order);
             // Рук сейчас нет, полна очередь, открыли другой проект или убрали ветку: обо всём этом ещё позвонят.
             let Ok(job) = orders.host.order_job_about(now.open.project, order) else {
                 break;

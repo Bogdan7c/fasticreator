@@ -1,7 +1,8 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    drafts::{self, Draft, DraftFile, FileSeen, MadeBefore, OverDraft, Place, Placed},
+    drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready},
     helpers::{Helper, Helpers},
+    recipe::{self, Order, ReadFile},
     service::own_files,
     tools::{Chosen, Tools},
 };
@@ -18,7 +19,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, ThreadId},
@@ -77,7 +78,11 @@ pub struct Underway<'a> {
     desk: &'a Desk<'a>,
     /// Для какой ветки какого проекта считают. `None` — документ ни при чём.
     about: Option<(ProjectTurn, VariantId)>,
-    settings: &'a Chosen,
+    order: Order<'a>,
+    /// Приметы файлов библиотеки среди входов. Снимают их один раз, с первым вопросом о файле.
+    sources: OnceLock<Vec<ReadFile>>,
+    /// Файлы заказчика, которые уже открывали.
+    entered: Mutex<Vec<ReadFile>>,
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
@@ -97,7 +102,7 @@ impl<'a> Underway<'a> {
     pub(super) fn new(
         (host, run): (&'a Host, &'a JobRun),
         desk: &'a Desk<'a>,
-        (about, settings): (Option<(ProjectTurn, VariantId)>, &'a Chosen),
+        (about, order): (Option<(ProjectTurn, VariantId)>, Order<'a>),
         inputs: &'a Inputs<'a>,
     ) -> Self {
         Self {
@@ -107,7 +112,9 @@ impl<'a> Underway<'a> {
             run,
             desk,
             about,
-            settings,
+            order,
+            sources: OnceLock::new(),
+            entered: Mutex::default(),
             inputs,
             looked: Mutex::new(Looked {
                 told_at: None,
@@ -128,7 +135,7 @@ impl<'a> Underway<'a> {
         expect(dead_code, reason = "первой понадобится службе, которой мало просьбы")
     )]
     pub const fn settings(&self) -> &Chosen {
-        self.settings
+        self.order.settings
     }
 
     /// Видеокарта, нейросети и полки. Кадры файлов улучшают так, как просили в миг заказа. Берут комплект один раз на работу.
@@ -139,7 +146,7 @@ impl<'a> Underway<'a> {
     pub fn kit(&self) -> Result<Kit, Refusal> {
         let kit = self.tools().workshop.kit()?;
         Ok(Kit {
-            shelves: kit.shelves.improving(self.settings.looks),
+            shelves: kit.shelves.improving(self.order.settings.looks),
             ..kit
         })
     }
@@ -176,18 +183,32 @@ impl<'a> Underway<'a> {
     /// Файл, который назвал заказчик: куда на самом деле ведёт путь и пускают ли его туда. Открывать и называть в правке дальше надо ответ, а не
     /// присланное: ссылку могли и перевести. Диск может зависнуть здесь, но держит он только этот поток.
     pub fn enter(&self, right: Right, path: &str) -> Result<RealPath, Refusal> {
-        self.host.enter_file(self.run, right, path)
+        let real = self.host.enter_file(self.run, right, path)?;
+        if right == Right::ReadFiles {
+            lock(&self.entered).push(ReadFile::at(real.as_path()));
+        }
+        Ok(real)
     }
 
-    /// Заводит черновик файла рядом с местом, где он будет. `made_for` — из чего и как его делают: имя и приметы исходника, настройки. По этим словам
-    /// повтор того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
+    /// Из чего и как делают файл для этого места.
+    fn made_for(&self, place: &Place) -> String {
+        let sources = self
+            .sources
+            .get_or_init(|| recipe::look_at(self.order.files));
+        let entered = lock(&self.entered);
+        recipe::words(&self.order, (sources, &entered), place)
+    }
+
+    /// Заводит черновик файла рядом с местом, где он будет. Из чего и как его делают, образец знает сам: просьба, настройки, входы, прочитанные файлы. По этому повтор
+    /// того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
     )]
-    pub fn draft(&self, place: Place, made_for: &str) -> Result<DraftFile, Refusal> {
+    pub fn draft(&self, place: Place) -> Result<DraftFile, Refusal> {
         let steps = Some(self.steps());
-        self.tools().drafts.draft(place, made_for, steps)
+        let made_for = self.made_for(&place);
+        self.tools().drafts.draft(place, &made_for, steps)
     }
 
     /// Черновик файла, который встанет поверх лежащего. `agreed` — вид, на который согласился заказчик: он пришёл во входе, и на диск за ним не ходят. Не было там
@@ -201,14 +222,15 @@ impl<'a> Underway<'a> {
         self.tools().drafts.draft_over(place, agreed, steps)
     }
 
-    /// Файл, который для того же самого уже сделали. Спрашивают раньше, чем браться за долгое.
+    /// Файл, который для того же самого места уже сделали. Спрашивают раньше, чем браться за долгое: заодно запоминают, какими были исходники, пока их ещё не прочли.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
     )]
-    pub fn made_before(&self, made_for: &str) -> Option<MadeBefore> {
+    pub fn made_before(&self, place: &Place) -> Option<Ready> {
         let steps = self.steps();
-        self.tools().drafts.made_before(made_for, Some(&steps))
+        let made_for = self.made_for(place);
+        self.tools().drafts.made_before(&made_for, Some(&steps))
     }
 
     /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
@@ -228,7 +250,7 @@ impl<'a> Underway<'a> {
     /// Ставит часть готового на место, не дожидаясь конца: одну модель из двух, минуту из часа. Входы и отмену сверяют здесь же, и если готовое уже
     /// не нужно, черновики исчезают, а ответ — отказ, с которым остаётся уйти. Поставленное остаётся, чем бы работа ни кончилась. Велели остановиться,
     /// пока оно вставало, — об этом скажет следующий вопрос.
-    pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
+    pub fn publish(&self, drafts: Vec<Ready>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
         let begin = || self.host.begin_publishing(self.run, self.inputs);
         let done = drafts::publish(drafts, begin, || self.host.begin_next_file(self.run));
@@ -309,7 +331,7 @@ impl<'a> Underway<'a> {
     }
 
     /// То же, но не дольше. `false` — вышел срок, и никто не звонил.
-    pub(super) fn wait_for_news_within(&self, at_most: Duration) -> bool {
+    pub fn wait_for_news_within(&self, at_most: Duration) -> bool {
         self.should_stop() || self.sleep(at_most)
     }
 
@@ -385,7 +407,7 @@ impl<'a> Underway<'a> {
 }
 
 /// Работу остановили. Почему, ядро знает само.
-pub(super) fn left() -> Refusal {
+pub fn left() -> Refusal {
     Refusal::new(RefusalCode::Cancelled)
 }
 

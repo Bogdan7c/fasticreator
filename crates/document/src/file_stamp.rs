@@ -38,6 +38,14 @@ impl FileStamp {
         own
     }
 
+    /// На каком устройстве лежит файл. `None` — система этого не говорит.
+    pub const fn device(&self) -> Option<u64> {
+        #[cfg(unix)]
+        return Some(self.place.0);
+        #[cfg(not(unix))]
+        None
+    }
+
     /// Приметы того, что лежит там сейчас. `None` — файла нет или диск о нём не говорит.
     pub fn at(path: &Path) -> Option<Self> {
         fs::metadata(path).ok().as_ref().map(Self::of)

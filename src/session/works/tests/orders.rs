@@ -208,7 +208,7 @@ fn a_late_order_does_not_replace_what_came_meanwhile() {
     let newer = bench.orders(bench.owner, relink::RELINK, newer);
     assert!(matches!(bench.ended(newer), JobState::Done { .. }));
     let late = late.place().unwrap();
-    assert_eq!(bench.ended(late), JobState::Outdated);
+    assert_eq!(bench.ended(late.job().unwrap()), JobState::Outdated);
     let document = bench.document();
     let path = document.media_source(bench.media).unwrap().asset_path();
     let real = std::fs::canonicalize(&file).unwrap();
@@ -382,6 +382,6 @@ fn a_work_keeps_the_settings_it_was_ordered_with() {
     let second = press("second").unwrap().place().unwrap();
     choose(4);
     gate.open();
-    assert_eq!(told(first), json!([1, 1]));
-    assert_eq!(told(second), json!([3, 3]));
+    assert_eq!(told(first.job().unwrap()), json!([1, 1]));
+    assert_eq!(told(second.job().unwrap()), json!([3, 3]));
 }

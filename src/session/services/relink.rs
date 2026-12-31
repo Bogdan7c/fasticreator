@@ -2,7 +2,7 @@
 //!
 //! Файл сначала читают и только потом меняют путь: неподходящую замену называют, а проект остаётся прежним. Команда языка `media.relink`
 //! меняет путь не глядя.
-use super::{
+use crate::session::works::{
     craft::{
         About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
     },
@@ -136,9 +136,7 @@ impl Craft for Relink {
 
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
-        let source = document.media_source(errand.media);
-        let source = source.map(|own| (format!("media:{}", own.id().value()), version_of(own)));
-        Inputs::of(source)
+        Inputs::default().with_files(document.media_source(errand.media))
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -183,11 +181,23 @@ impl Craft for Relink {
     }
 
     #[cfg(test)]
-    fn trial(&self) -> super::proof::Trial {
-        let (film, media, _) = super::fake::spoken_film();
-        let found = super::fake::voice().to_string_lossy().into_owned();
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        use crate::session::works::{proof, proof_kinds as kinds};
+        let (film, media, _) = crate::session::works::fake::spoken_film();
+        let found = crate::session::works::fake::voice()
+            .to_string_lossy()
+            .into_owned();
         let input = RelinkInput::of(media, found, VariantId::MAIN);
-        super::proof::Stage::of(film, json!(input))
+        // Замену мерят по длине и потокам клипов, а клипы ищут и в составных: их тут нет.
+        let lacks = [
+            kinds::PICTURE,
+            kinds::NOTES,
+            kinds::BESIDE_THE_FILM,
+            kinds::DRESSED_CLIPS,
+            kinds::SPEECH,
+            &[kinds::ANSWERS],
+        ];
+        proof::Stage::of(film, json!(input), lacks)
     }
 }
 

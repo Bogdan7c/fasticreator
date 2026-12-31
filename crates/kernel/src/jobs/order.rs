@@ -1,6 +1,9 @@
 //! Заказ работы: что считать, для какой версии документа и что делать с готовым.
 use super::Errand;
-use protocol::{InputVersions, JobId, JobInput, JobLimits, OperationId, Priority, Value};
+use crate::reasons;
+use protocol::{
+    InputVersions, JobId, JobInput, JobLimits, OperationId, Priority, Refusal, RefusalCode, Value,
+};
 use serde_json::Map;
 
 /// Имя, под которым среди версий входа работы лежит номер проекта. Есть оно только у той, что считает для документа.
@@ -90,5 +93,52 @@ impl JobOrder {
             errand: None,
             answer: Map::new(),
         }
+    }
+}
+
+/// Заказ из нескольких работ: заведут либо все, либо ни одной.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JobSeries {
+    pub jobs: Vec<InSeries>,
+    /// Что заказчику надо знать сразу. Уходит в ответе вместе с номерами работ, поэтому у самих работ ответа здесь нет.
+    pub answer: Map<String, Value>,
+}
+
+/// Одна работа такого заказа.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InSeries {
+    pub order: JobOrder,
+    /// Каких работ того же заказа ей дождаться: места в списке, считая с нуля. Номеров в миг заказа ещё нет. Называть можно только стоящих раньше, поэтому
+    /// круга не бывает.
+    pub after: Vec<usize>,
+}
+
+impl JobSeries {
+    /// Работы, которые друг друга не ждут.
+    pub fn of(jobs: impl IntoIterator<Item = JobOrder>) -> Self {
+        let jobs = jobs.into_iter().map(|order| InSeries {
+            order,
+            after: Vec::new(),
+        });
+        Self {
+            jobs: jobs.collect(),
+            answer: Map::new(),
+        }
+    }
+
+    /// Годится ли заказ сам по себе, что бы ни стояло в очереди.
+    pub(crate) fn check(&self, most: usize) -> Result<(), Refusal> {
+        if self.jobs.len() > most {
+            return Err(Refusal::new(RefusalCode::OutOfRange)
+                .because(reasons::JOB_SERIES_TOO_LONG)
+                .with("most", most)
+                .with("got", self.jobs.len()));
+        }
+        let mut jobs = self.jobs.iter().enumerate();
+        let is_backward = jobs.all(|(own, job)| job.after.iter().all(|earlier| *earlier < own));
+        if is_backward {
+            return Ok(());
+        }
+        Err(Refusal::new(RefusalCode::Malformed).because(reasons::JOB_WAITS_FOR_LATER))
     }
 }

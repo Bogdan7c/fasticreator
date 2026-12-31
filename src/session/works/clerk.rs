@@ -7,8 +7,10 @@
 //! Знак остановки заводит билет, и работа рождается уже с ним. Поэтому передумать можно в любой миг: ещё не принятая просьба станет работой,
 //! которую никто не начнёт.
 use super::service::crashed;
-use kernel::{Link, Placing, Session, StopFlag, Waker, reasons};
-use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
+use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
+#[cfg(test)]
+use protocol::JobId;
+use protocol::{Action, JobState, Refusal, RefusalCode};
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -30,8 +32,33 @@ struct Own {
 #[derive(Debug)]
 enum Fate {
     Underway,
-    Taken(JobId),
+    Taken(PlacedOrder),
     Refused(Refusal),
+}
+
+/// Как дела у просьбы.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    /// Состояние работы, а если их несколько — всех вместе: кончились все — `done`, чем бы ни кончилась каждая.
+    pub state: JobState,
+    /// `None` — работа одна.
+    pub counted: Option<Counted>,
+}
+
+/// Сколько работ заказа уже кончилось.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Counted {
+    pub over: usize,
+    pub all: usize,
+}
+
+impl From<JobState> for Look {
+    fn from(state: JobState) -> Self {
+        Self {
+            state,
+            counted: None,
+        }
+    }
 }
 
 impl Ticket {
@@ -53,7 +80,7 @@ impl Ticket {
     #[cfg(test)]
     pub fn job(&self) -> Option<JobId> {
         match *self.fate() {
-            Fate::Taken(job) => Some(job),
+            Fate::Taken(placed) => placed.job(),
             _ => None,
         }
     }
@@ -66,24 +93,42 @@ impl Ticket {
     /// Просьба, которую ещё составляют, и та, что уже стала работой.
     #[cfg(test)]
     pub fn of_tests(job: Option<JobId>) -> Self {
-        Self::of(StopFlag::default(), job.map_or(Fate::Underway, Fate::Taken))
+        Self::of(StopFlag::default(), {
+            let placed = job.map(PlacedOrder::Job);
+            placed.map_or(Fate::Underway, Fate::Taken)
+        })
     }
 
     /// Как дела. Работу, чей итог ядро уже забыло, готовой или отменённой не зовут: чем она кончилась, неизвестно.
-    pub fn state(&self, session: &Session, link: Link) -> JobState {
-        let job = match &*self.fate() {
-            Fate::Underway if self.0.stop.is_raised() => return JobState::Cancelled,
-            Fate::Underway => return JobState::Queued { ahead: None },
+    pub fn look(&self, session: &Session, link: Link) -> Look {
+        let placed = match &*self.fate() {
+            Fate::Underway if self.0.stop.is_raised() => return JobState::Cancelled.into(),
+            Fate::Underway => return JobState::Queued { ahead: None }.into(),
             Fate::Refused(refusal) => {
                 let refusal = refusal.clone();
-                return JobState::Failed { refusal };
+                return JobState::Failed { refusal }.into();
             }
-            Fate::Taken(job) => *job,
+            Fate::Taken(placed) => *placed,
         };
-        match session.job(link, job) {
-            Ok(job) => job.state,
-            Err(refusal) => JobState::Failed { refusal },
-        }
+        let look = match placed {
+            PlacedOrder::Job(job) => session.job(link, job).map(|job| job.state.into()),
+            PlacedOrder::Series { first, count } => {
+                let look = session.look_at_series(link, first, count);
+                look.map(|look| Look {
+                    state: look.state,
+                    counted: Some(Counted {
+                        over: look.over,
+                        all: look.all,
+                    }),
+                })
+            }
+        };
+        look.unwrap_or_else(|refusal| JobState::Failed { refusal }.into())
+    }
+
+    /// То же без счёта.
+    pub fn state(&self, session: &Session, link: Link) -> JobState {
+        self.look(session, link).state
     }
 
     /// Больше не нужно, и неважно, успела ли из просьбы выйти работа. Кончилась сама — останавливать нечего.
@@ -121,7 +166,7 @@ struct InHands {
 }
 
 impl InHands {
-    fn end(self, answer: Result<JobId, Refusal>) {
+    fn end(self, answer: Result<PlacedOrder, Refusal>) {
         *self.ticket.fate() = answer.map_or_else(Fate::Refused, Fate::Taken);
     }
 }

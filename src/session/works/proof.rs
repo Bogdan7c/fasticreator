@@ -4,14 +4,21 @@
 //! полю и сравнивают два итога на новом документе: посчитанный раньше и посчитанный заново. Итоги разные, а входы те же — служба прочитала то, чего не
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
-//! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из [`super::all`] сами.
+//! Вправе она сказать и что не зависит ни от чего: [`Inputs::none`]. Тогда итоги обязаны сойтись на всех переменах до единой.
+//!
+//! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из `services::all` сами.
+//!
+//! У той, что пишет файлы, сверяют и слова, по которым готовое узнают после падения ([`recipe`](super::recipe)): два разных файла под одними словами — и повтор заказа взял бы чужой.
+//! Документ для этого читают заново, как после перезапуска: версии файлов библиотеки в нём начинаются сначала.
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made},
-    drafts::Draft,
+    drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
+    proof_kinds::ANSWERS,
+    recipe::Order,
     standing::Situation,
     tools::{Chosen, Tools},
     underway::{Desk, Underway},
@@ -26,12 +33,17 @@ use crate::{
 };
 use document::{
     editor::{Basis, Batch, Rehearsal},
-    project_file::{Variation, variations},
+    project_file::{Variation, Variations, variations},
 };
 use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
 use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 /// На чём проверять службу.
 pub enum Trial {
@@ -49,10 +61,19 @@ pub struct Stage {
     pub settings: Chosen,
     /// Другие ответы служб о том же монтаже: по полям их не разобрать.
     pub answers: Vec<Knowledge>,
+    /// Каких видов входа в монтаже нет.
+    pub lacks: BTreeSet<String>,
 }
 
 impl Stage {
-    pub fn of(film: Project, input: Value) -> Trial {
+    /// `lacks` — каких видов входа в этом монтаже нет: [`proof_kinds`](super::proof_kinds). Не названо то, чего нет, или названо то, что есть, — проверка красная. Сменить
+    /// можно только то, что есть, и о забытом входе такого вида она промолчала бы.
+    pub fn of<'a>(
+        film: Project,
+        input: Value,
+        lacks: impl IntoIterator<Item = &'a [&'a str]>,
+    ) -> Trial {
+        let lacks = lacks.into_iter().flatten();
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
         Trial::On(Box::new(Self {
             film,
@@ -60,6 +81,7 @@ impl Stage {
             tools: fake::tools(Arc::new(NoCard::default()), &desk),
             settings: fake::settings().now(),
             answers: Vec::new(),
+            lacks: lacks.map(|kind| (*kind).to_owned()).collect(),
         }))
     }
 }
@@ -93,11 +115,13 @@ pub fn prove<Own: Craft>(service: &Own) {
     let lab = Lab::of(&stage);
     let known = Knowledge::default();
     prove_keys(service, &stage);
-    let (original, others) = variations(&stage.film).unwrap();
+    let variations = variations(&stage.film).unwrap();
+    prove_the_stage(service.described().id, &stage, &variations.absent);
+    let (original, others) = (&variations.original, &variations.others);
     assert!(others.len() > 10, "{}: менять в монтаже нечего", own.id);
     let read = |variation: &Variation| variation.document().unwrap();
-    let first = lab.work(service, &read(&original), &known);
-    let is_useful = first.lay_on(&read(&original), &known);
+    let first = lab.work(service, &read(original), &known);
+    let is_useful = first.lay_on(&read(original), &known);
     assert!(
         is_useful.is_ok(),
         "{}: и сам монтаж службе не подошёл: {is_useful:?}",
@@ -106,7 +130,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     let mut forgotten = Vec::new();
     let mut seen = 0;
     let others = others.iter().map(|other| (other, &known));
-    let answers = stage.answers.iter().map(|answers| (&original, answers));
+    let answers = stage.answers.iter().map(|answers| (original, answers));
     for (variation, known) in others.chain(answers) {
         if first.inputs_of(service, &read(variation), known) != first.inputs {
             seen += 1;
@@ -119,19 +143,83 @@ pub fn prove<Own: Craft>(service: &Own) {
             forgotten.push(field.map_or("ответы других служб", String::as_str));
         }
     }
-    assert!(seen > 0, "{}: входы не заметили ни одной перемены", own.id);
+    if first.is_free {
+        // Сказано вслух: результат ни от чего здесь не зависит. Что посчитанное раньше ложится как посчитанное заново, проверено на каждой перемене ниже.
+        assert_eq!(seen, 0, "{}: сказано, что входов нет, а они есть", own.id);
+    } else {
+        assert!(seen > 0, "{}: входы не заметили ни одной перемены", own.id);
+    }
     assert!(
         forgotten.is_empty(),
         "{} читает это, а входом не называет:\n{}",
         own.id,
         forgotten.join("\n")
     );
+    prove_words(service, &lab, &variations);
 }
 
-/// Падает, если ключ дела стал другим, а входы у него прежние.
+/// Падает, если о монтаже сказано не то, что в нём есть.
+fn prove_the_stage(service: &str, stage: &Stage, absent: &BTreeSet<String>) {
+    let mut absent = absent.clone();
+    if stage.answers.is_empty() {
+        absent.insert(ANSWERS.to_owned());
+    }
+    let listed = |kinds: BTreeSet<&String>| {
+        let kinds = kinds.into_iter().map(String::as_str);
+        kinds.collect::<Vec<_>>().join("\n")
+    };
+    let silent = listed(absent.difference(&stage.lacks).collect());
+    assert!(
+        silent.is_empty(),
+        "{service}: этого в монтаже нет, и забытое не найти. Положи в монтаж или назови в `lacks`:\n{silent}"
+    );
+    let extra = listed(stage.lacks.difference(&absent).collect());
+    assert!(
+        extra.is_empty(),
+        "{service}: сказано, что этого в монтаже нет, а оно есть:\n{extra}"
+    );
+}
+
+/// Падает, если у двух разных файлов одни и те же слова.
+fn prove_words<Own: Craft>(
+    service: &Own,
+    lab: &Lab<'_>,
+    Variations {
+        original, others, ..
+    }: &Variations,
+) {
+    let written = |variation: &Variation| {
+        let document = variation.reopened().unwrap();
+        let worked = lab.work(service, &document, &Knowledge::default());
+        worked.written()
+    };
+    let mut known: HashMap<String, Vec<u8>> = HashMap::new();
+    let first = written(original);
+    if first.is_empty() {
+        return;
+    }
+    let others = others
+        .iter()
+        .map(|other| (other.field.as_str(), written(other)));
+    for (field, files) in [("сам монтаж", first)].into_iter().chain(others) {
+        for (words, content) in files {
+            let before = known.entry(words).or_insert_with(|| content.clone());
+            assert!(
+                *before == content,
+                "{}: два разных файла под одними словами: {field}",
+                service.described().id
+            );
+        }
+    }
+}
+
+/// Падает, если ключ дела стал другим, а входы у него прежние. Дело, которое просто стало никому не нужно, — не новый ключ: видно это по тому, что под новым именем его
+/// никто не назвал.
 pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
     let known = Knowledge::default();
-    let (original, others) = variations(&stage.film).unwrap();
+    let Variations {
+        original, others, ..
+    } = variations(&stage.film).unwrap();
     let open = |document: Project, revision| Everywhere {
         project: ProjectTurn::FIRST,
         shown: VariantId::MAIN,
@@ -160,6 +248,7 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         (own.key, errand, inputs)
     });
     let wanted: Vec<_> = wanted.collect();
+    let former: HashSet<&String> = wanted.iter().map(|(key, ..)| key).collect();
     let mut fickle = Vec::new();
     for variation in &others {
         let varied = open(variation.document().unwrap(), 2);
@@ -167,12 +256,20 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
             open: &varied,
             ..now
         };
-        let keys = service.wanted(&now).into_iter();
-        let keys: HashSet<String> = keys.map(|own| own.key).collect();
         let document = &varied.documents[0].document;
-        let same = wanted.iter();
-        let mut same = same.filter(|(_, errand, before)| inputs(errand, document) == *before);
-        if same.any(|(key, ..)| !keys.contains(key)) {
+        let named = service.wanted(&now).into_iter();
+        let named = named.map(|own| {
+            let errand = (own.order)().errand;
+            (own.key, inputs(&errand, document))
+        });
+        let named: Vec<(String, InputVersions)> = named.collect();
+        let is_renamed = |(key, errand, before): &(String, Own::Errand, InputVersions)| {
+            let is_named = named.iter().any(|(now, _)| now == key);
+            let is_same = inputs(errand, document) == *before;
+            let mut newcomers = named.iter().filter(|(now, _)| !former.contains(now));
+            !is_named && is_same && newcomers.any(|(_, after)| after == before)
+        };
+        if wanted.iter().any(is_renamed) {
             fickle.push(variation.field.as_str());
         }
     }
@@ -195,6 +292,8 @@ struct Worked<Errand> {
     /// `None` — служба отказалась ещё от просьбы.
     errand: Option<Errand>,
     inputs: InputVersions,
+    /// Служба сказала вслух, что входов у этой работы нет.
+    is_free: bool,
     made: Result<Made, Refusal>,
 }
 
@@ -243,12 +342,14 @@ impl<'a> Lab<'a> {
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
         let models = self.stage.tools.models.known().catalogue();
         let asking = Asking::new(&asked, models, &self.stage.settings);
+        let settings = &self.stage.settings;
         let errand = match service.order(input, &asking) {
             Ok(ordered) => ordered.errand,
             Err(refusal) => {
                 return Worked {
                     errand: None,
                     inputs: InputVersions::new(),
+                    is_free: false,
                     made: Err(refusal),
                 };
             }
@@ -264,20 +365,26 @@ impl<'a> Lab<'a> {
             patience: Duration::from_secs(1),
         };
         let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
-        let made = service.make(
-            &errand,
-            &Underway::new(
-                (&self.host, &run),
-                &desk,
-                (None, &self.stage.settings),
-                &nothing,
-            ),
-        );
+        let inputs = service.inputs(&errand, document, knowledge);
+        let is_free = inputs.are_none();
+        let (inputs, files) = inputs.into_parts();
+        let asked = self.stage.input.to_string();
+        let order = Order {
+            service: id,
+            asked: &asked,
+            settings,
+            inputs: &inputs,
+            files: &files,
+        };
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &nothing);
+        let made = service.make(&errand, &underway);
+        drop(underway);
         let _ = self
             .host
             .finish_job(run, kernel::Outcome::Stopped, &InputVersions::new());
         Worked {
-            inputs: Inputs::versions(service.inputs(&errand, document, knowledge)),
+            inputs,
+            is_free,
             errand: Some(errand),
             made,
         }
@@ -296,11 +403,21 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
         Inputs::versions(service.inputs(errand, document, knowledge))
     }
 
+    /// Написанные файлы: слова о каждом и что внутри.
+    fn written(&self) -> Vec<(String, Vec<u8>)> {
+        let Some(Goods::Usual { files, .. }) = self.made.as_ref().ok().map(Made::goods) else {
+            return Vec::new();
+        };
+        let files = files.iter();
+        let files = files.filter_map(|file| Some((file.made_for()?.to_owned(), file.content()?)));
+        files.collect()
+    }
+
     /// Что вышло бы, прими этот документ посчитанное.
     fn lay_on(&self, document: &Project, knowledge: &Knowledge) -> Laid {
         let why = |refusal: &Refusal| refusal.reason.as_deref().map(str::to_owned);
         let made = self.made.as_ref().map_err(why)?;
-        let look = |file: &dyn Draft| (file.place().map(PathBuf::from), file.content());
+        let look = |file: &Ready| (file.place().map(PathBuf::from), file.content());
         let mut laid = Outcome {
             document: document.clone(),
             told: Map::new(),
@@ -311,11 +428,11 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
             Goods::Usual { files, end } => (files, end),
             Goods::Replacing { told, file } => {
                 laid.told = told.clone();
-                laid.files.push(look(file.seen()));
+                laid.files.push(file.seen());
                 return Ok(laid);
             }
         };
-        laid.files.extend(files.iter().map(|file| look(&**file)));
+        laid.files.extend(files.iter().map(look));
         let edit = match end {
             End::Told(told) => {
                 laid.told = told.clone();

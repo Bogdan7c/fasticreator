@@ -1,19 +1,23 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
 mod card;
+mod completing;
 mod downloads;
 mod drafts_kept;
 mod endings;
 mod files;
 mod hands;
 mod orders;
+mod readings;
 mod reads;
 mod self_ordered;
+mod series;
 mod silence;
 mod sound;
 mod stands;
 
 use super::{
     fake::{Gate, NoCard, examine_by_name, spoken_film},
+    service::Of,
     *,
 };
 use crate::{
@@ -29,6 +33,7 @@ use crate::{
     session::{
         ClientSettings, EnginePorts, Keeper, ProgramPorts, connect_window,
         project::{Errands, ProjectActions},
+        services::{balance, models, relink},
     },
     test_support::TempDir,
 };
@@ -58,6 +63,11 @@ const EDGE: &str = "vitmatte-small-composition-1k";
 
 /// Столько рука должна быть спокойна, прежде чем [`Drawing`] начнёт.
 const CALM: Duration = Duration::from_millis(1);
+
+fn all() -> Vec<Arc<dyn Service>> {
+    let services = services::all().into_iter();
+    services.map(|own| own.0).collect()
+}
 
 struct Bench {
     host: Host,
@@ -347,6 +357,20 @@ impl Bench {
             .session()
             .apply(self.owner, place, command)
             .unwrap();
+    }
+
+    fn undoes(&self) {
+        let revision = self.host.revision();
+        let undo = Request::Undo {
+            operation: OperationId::new(format!("undo-{}", revision.0)).unwrap(),
+            variant: VariantId::MAIN,
+            expected: revision,
+        };
+        let answer = self.host.session().handle(self.owner, RequestId(0), undo);
+        assert!(
+            !matches!(answer, ServerMessage::Refused { .. }),
+            "{answer:?}"
+        );
     }
 
     fn turns_down(&self) {

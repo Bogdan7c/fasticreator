@@ -362,18 +362,34 @@ const CASES: &[Case] = &[
     Case {
         title: "служба, которая ходит на диск мимо инструментов",
         changes: &[Change::Append(
-            "src/session/works/relink.rs",
+            "src/session/services/relink.rs",
             "\nfn probe(path: &str) -> bool { std::fs::metadata(path).is_ok() }\n",
         )],
-        expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
+        expected: &["новое нарушение: service | src/session/services/relink.rs | fs"],
+    },
+    Case {
+        title: "служба смотрит на диск, пока решает, чего ей не хватает: зависший остановил бы всех",
+        changes: &[Change::Append(
+            "src/session/services/relink.rs",
+            "\nfn wanted(path: &std::path::Path) -> bool { path.exists() }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/services/relink.rs | exists"],
+    },
+    Case {
+        title: "служба сама соглашается заменить чужой файл",
+        changes: &[Change::Append(
+            "src/session/services/relink.rs",
+            "\nfn probe(path: &std::path::Path) { drop(FileSeen::agreed_by_person(path)); }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/services/relink.rs | agreed_by_person"],
     },
     Case {
         title: "служба, которая заводит процесс мимо ряда: зависшего некому убить",
         changes: &[Change::Append(
-            "src/session/works/relink.rs",
+            "src/session/services/relink.rs",
             "\nfn probe(command: &mut std::process::Command) { drop(command.spawn()); }\n",
         )],
-        expected: &["новое нарушение: service | src/session/works/relink.rs | process.spawn"],
+        expected: &["новое нарушение: service | src/session/services/relink.rs | process.spawn"],
     },
     Case {
         title: "окно ходит на диск: само, прямо из панели и через полку моделей",
@@ -410,7 +426,11 @@ const CASES: &[Case] = &[
             ),
             Change::Append(
                 "src/app/file_dialogs.rs",
-                "\nfn probe() { std::thread::Builder::new(); }\n",
+                "\nfn probe(path: &Path) { std::thread::Builder::new(); FileSeen::agreed_by_person(path); }\n",
+            ),
+            Change::Append(
+                "src/session/services/relink.rs",
+                "\ntrait Probe { fn make(&self, path: &std::path::Path) -> bool { path.exists() } }\n",
             ),
             Change::Append(
                 "src/app/preview.rs",
