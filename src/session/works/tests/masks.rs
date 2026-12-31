@@ -58,7 +58,7 @@ impl Studio {
         // Накидка здесь ни при чём, пока о ней не спросят.
         making.state().veil_progress = Some(MakingProgress::Ready);
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        let desk = ExportDesk::alone(Box::new(runner.clone()), 1);
         let bench = Bench::with(|tools| {
             tools.objects = Objects::new(
                 ObjectMeans::default().masked_by(fake::masks(&making)),

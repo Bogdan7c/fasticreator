@@ -32,6 +32,7 @@ pub use queue::RunEvent;
 pub use queue::fake;
 pub(crate) use queue::{Attempt, ExportSnapshot, NotEnlisted};
 pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner};
+pub(crate) use request::stands_on;
 pub use request::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError};
 
 pub(crate) use helper::lost_media;

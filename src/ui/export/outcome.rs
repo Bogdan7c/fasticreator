@@ -1,21 +1,15 @@
 //! Чем кончились видео, о которых человек ещё не узнал.
 //!
 //! Строка внизу окна одна и живёт несколько секунд, а видео кончаются по одному и пока окно свёрнуто: успех последнего закрыл бы собой срыв первого. Поэтому итоги складывают и рассказывают обо
-//! всех сразу, пока человек не откроет список видео.
+//! всех сразу, пока человек не увидит строку каждого в списке видео.
 use super::unimproved_text;
 use crate::{
-    export::{ExportNews, Unimproved},
+    export::{ExportJobId, ExportNews},
     ui::notices,
 };
 
 #[derive(Debug, Default)]
-pub struct ExportsReport {
-    ready: Vec<String>,
-    /// Имя файла и почему он не вышел.
-    failed: Vec<(String, String)>,
-    /// Клипы, которым не досталось улучшения, во всех готовых видео.
-    unimproved: Vec<Unimproved>,
-}
+pub struct ExportsReport(Vec<(ExportJobId, ExportNews)>);
 
 /// Строка внизу окна и подробность, которая в неё не поместилась.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,33 +19,47 @@ pub struct Told {
 }
 
 impl ExportsReport {
-    pub fn add(&mut self, news: ExportNews) {
-        match news {
-            ExportNews::Finished { file, unimproved } => {
-                self.ready.push(file);
-                self.unimproved.extend(unimproved);
-            }
-            ExportNews::Failed { file, reason } => {
-                let reason = notices::helper_failure_text(&reason);
-                self.failed.push((file, reason));
-            }
-        }
+    pub fn add(&mut self, export: ExportJobId, news: ExportNews) {
+        // Строку повторили: прежний её итог уже ничего не значит.
+        self.saw(export);
+        self.0.push((export, news));
+    }
+
+    /// Человек увидел, чем кончилось это видео.
+    pub fn saw(&mut self, export: ExportJobId) {
+        self.0.retain(|(own, _)| *own != export);
     }
 
     /// Ждать ли человека. Об одном готовом видео хватит и мелькнувшей строки, а о срыве и об итоге серии он должен узнать, когда бы ни вернулся.
     pub fn waits_for_person(&self) -> bool {
-        !self.failed.is_empty() || self.ready.len() > 1
+        let has_failed = |(_, news): &(_, ExportNews)| matches!(news, ExportNews::Failed { .. });
+        self.0.len() > 1 || self.0.iter().any(has_failed)
     }
 
     /// `None` — рассказывать не о чем.
     pub fn told(&self) -> Option<Told> {
-        let left = unimproved_text(&self.unimproved);
+        let (mut ready, mut failed, mut unimproved) = (Vec::new(), Vec::new(), Vec::new());
+        for (_, news) in &self.0 {
+            match news {
+                ExportNews::Finished {
+                    file,
+                    unimproved: left,
+                } => {
+                    ready.push(file.as_str());
+                    unimproved.extend_from_slice(left);
+                }
+                ExportNews::Failed { file, reason } => {
+                    failed.push((file.as_str(), notices::helper_failure_text(reason)));
+                }
+            }
+        }
+        let left = unimproved_text(&unimproved);
         let with_left = |text: String| match &left {
             Some(left) => format!("{text}. {left}"),
             None => text,
         };
         let short = |line| Told { line, detail: None };
-        match (self.ready.as_slice(), self.failed.as_slice()) {
+        match (ready.as_slice(), failed.as_slice()) {
             ([], []) => None,
             ([file], []) => Some(short(with_left(format!("Exported {file}")))),
             ([], [(file, reason)]) => Some(short(format!("Export of {file} failed. {reason}"))),
@@ -96,7 +104,9 @@ mod tests {
 
     fn report(news: impl IntoIterator<Item = ExportNews>) -> ExportsReport {
         let mut report = ExportsReport::default();
-        news.into_iter().for_each(|own| report.add(own));
+        for (number, own) in news.into_iter().enumerate() {
+            report.add(ExportJobId::of_tests(number as u64), own);
+        }
         report
     }
 
@@ -139,5 +149,19 @@ mod tests {
             told.detail.unwrap(),
             "a.mp4: The disk is full.\nc.mp4: The disk is full.\nExported: b.mp4"
         );
+    }
+    /// Увиденное из отчёта уходит, а остальное ждёт дальше.
+    #[test]
+    fn only_what_was_seen_is_forgotten() {
+        let mut both = report([failed("a.mp4"), failed("b.mp4")]);
+        both.saw(ExportJobId::of_tests(0));
+        assert_eq!(
+            both.told().unwrap().line,
+            "Export of b.mp4 failed. The disk is full."
+        );
+        // Повторили, и теперь оно вышло.
+        both.add(ExportJobId::of_tests(1), ready("b.mp4"));
+        assert_eq!(both.told().unwrap().line, "Exported b.mp4");
+        assert!(!both.waits_for_person());
     }
 }

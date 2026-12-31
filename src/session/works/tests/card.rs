@@ -34,7 +34,7 @@ pub(super) fn still() -> attention::Sight {
 fn a_heavy_work_sleeps_until_the_card_is_free() {
     let mut watched = None;
     let bench = Bench::with(|tools| {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         // Словам окна верят дольше, чем длится проверка: проснуться по сроку здесь нельзя.
         tools.attention = attention::Attention::trusting(desk, PATIENCE * 10);
         watched = Some(tools.attention.clone());
@@ -240,7 +240,7 @@ impl craft::Craft for Shooting {
 fn a_film_is_let_go_before_an_export_opens_it() {
     for is_asleep in [false, true] {
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        let desk = ExportDesk::alone(Box::new(runner.clone()), 1);
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         let folder = TempDir::new("shooting");

@@ -636,7 +636,7 @@ mod tests {
     fn the_film_is_improved_the_way_the_window_shows_it() {
         let gpu = media_engine::test_support::gpu();
         every_choice_reaches_the_helper("export-looks", |project, window| {
-            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
+            let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
             let request = request(project, "/tmp/movie.mp4");
             queue
                 .submit(request, project, FilmStyle::default(), window)

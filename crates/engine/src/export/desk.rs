@@ -5,7 +5,7 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use super::{ExportRequest, ExportValidationError};
-use crate::coder::Coder;
+use crate::{cache_gate::CacheGates, coder::Coder};
 #[cfg(any(test, feature = "test-support"))]
 use crate::{model::project::Project, shelves::Shelves};
 #[cfg(any(test, feature = "test-support"))]
@@ -29,10 +29,10 @@ pub struct ExportDesk {
 type Follower = Arc<dyn Fn() + Send + Sync>;
 
 impl ExportDesk {
-    /// `kept` — сколько законченных экспортов помнить: каждый держит снимок своего проекта.
-    pub fn new(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
+    /// `kept` — сколько законченных экспортов помнить: каждый держит снимок своего проекта. `gates` — полки того кеша, откуда экспорт берёт готовое: их бережёт от очистки сам заказ.
+    pub fn new(runner: Box<dyn ExportRunner>, kept: usize, gates: CacheGates) -> Self {
         Self {
-            queue: Arc::new(Mutex::new(ExportQueue::new(runner, kept))),
+            queue: Arc::new(Mutex::new(ExportQueue::new(runner, kept, gates))),
             followers: Arc::default(),
             is_lent: Arc::default(),
         }
@@ -127,6 +127,11 @@ impl ExportDesk {
 /// Заказ, до которого очередь ядра уже дошла: проверкам, которым важен сам экспорт, ядро ни к чему.
 #[cfg(any(test, feature = "test-support"))]
 impl ExportDesk {
+    /// Стол, рядом с которым никто не чистит кеш.
+    pub fn alone(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
+        Self::new(runner, kept, CacheGates::default())
+    }
+
     pub fn submit(
         &self,
         request: ExportRequest,

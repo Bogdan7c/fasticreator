@@ -616,7 +616,8 @@ impl EditorApp {
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
-        let exports = ExportDesk::new(services.exports, clients.exports_kept());
+        let gates = services.cache_care.gates().clone();
+        let exports = ExportDesk::new(services.exports, clients.exports_kept(), gates);
         let lent_card = Arc::<LentCard>::default();
         let models = ModelShelf::new(services.models);
         let (card, file) = (lent_card.clone(), home.clone());

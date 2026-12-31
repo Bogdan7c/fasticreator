@@ -5,7 +5,10 @@
 use super::request::{ExportRequest, ExportValidationError};
 use crate::model::project::Project;
 use crate::{
-    cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe,
+    cache_gate::{CacheGates, KeptForExport},
+    cutouts::CutoutRecipe,
+    shelves::Shelves,
+    smooth_frames::SmoothRecipe,
     sound_graphs::SoundChoices,
 };
 use crate::{
@@ -106,8 +109,7 @@ impl ExportSnapshot {
 
     /// Можно ли начинать такой экспорт прямо сейчас. Ходит на диск, поэтому зовут без замка очереди.
     pub(crate) fn check(&self) -> Result<(), ExportValidationError> {
-        self.request.validate(&self.project)?;
-        self.check_destination()
+        self.request.check(&self.project)
     }
 
     /// Одно место на диске: остальное с мига заказа не меняется.
@@ -184,6 +186,12 @@ impl ExportJobId {
         self.0
     }
 
+    /// Номер для проверки, которой очередь ни к чему.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn of_tests(number: u64) -> Self {
+        Self(number)
+    }
+
     /// Строка с таким номером. Есть ли она, скажет сама очередь.
     pub(crate) const fn numbered(number: u64) -> Self {
         Self(number)
@@ -216,14 +224,24 @@ struct Course {
     phase: ExportPhase,
     /// Клипы, которые пойдут в файл без улучшения.
     unimproved: Vec<Unimproved>,
+    /// Готовое в кеше, которое пойдёт в этот файл. Занято с мига, когда заказ приняли, и до конца попытки, чем бы она ни кончилась.
+    kept: Option<Arc<KeptForExport>>,
 }
 
 impl Attempt {
-    fn begin() -> Self {
+    fn begin(gates: &CacheGates) -> Self {
         Self(Arc::new(Mutex::new(Course {
             phase: ExportPhase::Queued,
             unimproved: Vec::new(),
+            kept: Some(Arc::new(gates.keep_for_export())),
         })))
+    }
+
+    /// Ждёт, пока с нужных полок уйдёт очистка, начатая до заказа. Зовут перед самым запуском и без замка очереди. Ложь — ждать велели перестать.
+    pub(crate) fn settle(&self, should_stop: &dyn Fn() -> bool) -> bool {
+        // Замок попытки на время ожидания отпускают: о ней спрашивают и под кадром.
+        let kept = self.course().kept.clone();
+        kept.is_none_or(|kept| kept.settle(should_stop))
     }
 
     fn course(&self) -> MutexGuard<'_, Course> {
@@ -251,8 +269,10 @@ pub struct ExportJob {
     /// Нынешняя попытка: о ней знает и тот, кто её заказал.
     attempt: Attempt,
     turn: Turn,
-    /// Помощник молчал слишком долго, и ждать его перестали. Уйдёт он как остановленный, но для человека это неудача.
-    is_given_up: bool,
+    /// Почему видео остановили сами: помощник молчал слишком долго, или заменять файл стало нельзя. Уйдёт он как остановленный, но для человека это неудача.
+    given_up: Option<HelperFailure>,
+    /// Видел ли человек, чем кончилось.
+    is_seen: bool,
 }
 
 /// Дошла ли до задачи очередь ядра.
@@ -301,7 +321,11 @@ impl ExportJob {
 
     fn enter(&mut self, phase: ExportPhase) {
         self.phase.clone_from(&phase);
-        self.attempt.course().phase = phase;
+        let mut course = self.attempt.course();
+        if !phase.is_unfinished() {
+            course.kept = None;
+        }
+        course.phase = phase;
     }
 }
 
@@ -331,12 +355,15 @@ pub(crate) enum NotEnlisted {
 /// Столько итогов ждут, пока о них расскажут. Рассказывать некому, пока окно свёрнуто, а у службы без окна — никогда, и без конца их не копят. Не настройка: серию такой длины человек не
 /// заказывает, а место это занимает один раз, около мегабайта.
 const NEWS_AT_MOST: usize = 10_000;
+/// Сколько неудач держать, пока их никто не видел. Не настройка: это предел памяти, каждая помнит целый проект.
+const UNSEEN_AT_MOST: usize = 1_000;
 
 pub struct ExportQueue {
     runner: Box<dyn ExportRunner>,
+    gates: CacheGates,
     jobs: Vec<ExportJob>,
     /// Итоги, о которых человеку ещё не сказали.
-    news: Vec<ExportNews>,
+    news: Vec<(ExportJobId, ExportNews)>,
     /// Сколько законченных задач помнить. Каждая держит снимок своего проекта: без него её не повторить.
     kept: usize,
     active: Option<(ExportJobId, Box<dyn ExportRun>)>,
@@ -346,9 +373,11 @@ pub struct ExportQueue {
 }
 
 impl ExportQueue {
-    pub fn new(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
+    /// `gates` — полки кеша: принятое видео занимает на них то, что ему понадобится.
+    pub fn new(runner: Box<dyn ExportRunner>, kept: usize, gates: CacheGates) -> Self {
         Self {
             runner,
+            gates,
             jobs: Vec::new(),
             news: Vec::new(),
             kept,
@@ -373,35 +402,41 @@ impl ExportQueue {
         &mut self,
         snapshots: Vec<Arc<ExportSnapshot>>,
     ) -> Result<Vec<(ExportJobId, Attempt)>, Vec<usize>> {
-        let mut writers: HashMap<&Path, usize> = HashMap::new();
-        for snapshot in &snapshots {
-            *writers.entry(&snapshot.request.output).or_default() += 1;
-        }
-        let shares = |snapshot: &ExportSnapshot| {
-            let output = &snapshot.request.output;
-            self.is_written(output) || writers[output.as_path()] > 1
-        };
-        let places = snapshots.iter().enumerate();
-        let sharing = places.filter(|(_, snapshot)| shares(snapshot));
-        let sharing: Vec<usize> = sharing.map(|(place, _)| place).collect();
+        let outputs = snapshots.iter().map(|own| own.request.output.as_path());
+        let sharing = self.sharing(outputs);
         if !sharing.is_empty() {
             return Err(sharing);
         }
         let enlisted = snapshots.into_iter().map(|snapshot| {
             let id = ExportJobId(self.next_id);
             self.next_id += 1;
-            let attempt = Attempt::begin();
+            let attempt = Attempt::begin(&self.gates);
             self.jobs.push(ExportJob {
                 id,
                 snapshot,
                 phase: ExportPhase::Queued,
                 attempt: attempt.clone(),
                 turn: Turn::Awaited(None),
-                is_given_up: false,
+                given_up: None,
+                is_seen: false,
             });
             (id, attempt)
         });
         Ok(enlisted.collect())
+    }
+
+    /// Какие по счёту из этих файлов уже кто-то пишет: другая задача или соседнее видео того же заказа.
+    pub(crate) fn sharing<'a>(
+        &self,
+        outputs: impl Iterator<Item = &'a Path> + Clone,
+    ) -> Vec<usize> {
+        let mut writers: HashMap<&Path, usize> = HashMap::new();
+        for output in outputs.clone() {
+            *writers.entry(output).or_default() += 1;
+        }
+        let shares = |output: &Path| self.is_written(output) || writers[output] > 1;
+        let sharing = outputs.enumerate().filter(|(_, output)| shares(output));
+        sharing.map(|(place, _)| place).collect()
     }
 
     /// Снимок, который можно вывести ещё раз. `None` — такой строки уже нет, или она готова, или ещё не кончилась.
@@ -422,13 +457,13 @@ impl ExportQueue {
         let job = self.jobs.iter_mut().find(|job| job.id == id);
         let job = job.filter(|job| job.can_repeat());
         let job = job.ok_or(NotEnlisted::Gone)?;
-        let attempt = Attempt::begin();
+        let attempt = Attempt::begin(&self.gates);
         job.turn = Turn::Awaited(Some(Former {
             snapshot: std::mem::replace(&mut job.snapshot, snapshot),
             phase: std::mem::replace(&mut job.phase, ExportPhase::Queued),
             attempt: std::mem::replace(&mut job.attempt, attempt.clone()),
         }));
-        job.is_given_up = false;
+        (job.given_up, job.is_seen) = (None, false);
         Ok(attempt)
     }
 
@@ -482,19 +517,23 @@ impl ExportQueue {
 
     /// Помощник слишком долго молчит. Дальше его не ждут: он уходит сам, а зависшего останавливает [`Self::advance`].
     pub(crate) fn give_up(&mut self, attempt: &Attempt) {
+        // Либо его так и не завели: кодер не вернул тот, у кого он был.
+        self.abandon(attempt, HelperFailure::Engine(EngineRefusal::HelperSilent));
+    }
+
+    /// Дописывать нельзя или незачем. Человеку это неудача, и причина — `why`.
+    pub(crate) fn abandon(&mut self, attempt: &Attempt, why: HelperFailure) {
         let Some(job) = self.job_of(attempt) else {
             return;
         };
         if job.phase == ExportPhase::Queued {
-            // Помощника так и не завели: кодер не вернул тот, у кого он был.
-            let silent = HelperFailure::Engine(EngineRefusal::HelperSilent);
-            return self.fail(attempt, silent);
+            return self.fail(attempt, why);
         }
         // Уже отменённый человеком уходит как отменённый, сколько бы ни молчал.
         if !matches!(job.phase, ExportPhase::Running { .. }) {
             return;
         }
-        job.is_given_up = true;
+        job.given_up = Some(why);
         let id = job.id;
         self.cancel(id);
     }
@@ -545,13 +584,23 @@ impl ExportQueue {
         }
     }
 
-    /// Держит столько законченных, сколько велено: каждая помнит целый проект.
+    /// Держит столько законченных, сколько велено: каждая помнит целый проект. Неудача, которую ещё не видели, места не уступает: человек узнаёт о ней отсюда.
     fn forget_the_oldest(&mut self) {
-        let finished = self.jobs.iter().filter(|job| !job.phase.is_unfinished());
-        let mut extra = finished.count().saturating_sub(self.kept);
+        let is_unseen =
+            |job: &ExportJob| matches!(job.phase, ExportPhase::Failed(_)) && !job.is_seen;
+        let finished = || self.jobs.iter().filter(|job| !job.phase.is_unfinished());
+        let unseen = finished().filter(|job| is_unseen(job)).count();
+        let mut extra = finished().count().saturating_sub(self.kept);
+        // Без человека неудачи копились бы без конца.
+        let mut too_many = unseen.saturating_sub(UNSEEN_AT_MOST);
         self.jobs.retain(|job| {
-            let goes = extra > 0 && !job.phase.is_unfinished();
-            extra -= usize::from(goes);
+            let limit = if is_unseen(job) {
+                &mut too_many
+            } else {
+                &mut extra
+            };
+            let goes = *limit > 0 && !job.phase.is_unfinished();
+            *limit -= usize::from(goes);
             !goes
         });
         let old = self.news.len().saturating_sub(NEWS_AT_MOST);
@@ -563,8 +612,23 @@ impl ExportQueue {
     }
 
     /// Итоги, о которых человеку ещё не сказали.
-    pub fn take_news(&mut self) -> Vec<ExportNews> {
+    pub fn take_news(&mut self) -> Vec<(ExportJobId, ExportNews)> {
         std::mem::take(&mut self.news)
+    }
+
+    /// Человек видел, чем кончилось это видео: дальше строка уступает место новым, как и остальные.
+    pub fn saw(&mut self, id: ExportJobId) {
+        if let Some(job) = self.job_mut(id).filter(|job| !job.is_seen) {
+            job.is_seen = true;
+            self.forget_the_oldest();
+        }
+    }
+
+    /// То же, если о ней знают по попытке.
+    pub(crate) fn saw_attempt(&mut self, attempt: &Attempt) {
+        if let Some(id) = self.job_of(attempt).map(|job| job.id) {
+            self.saw(id);
+        }
     }
 
     /// Забирает события идущего экспорта и запускает следующий. Двигать очередь могут несколько хозяев: итоги дождутся того,
@@ -605,8 +669,9 @@ impl ExportQueue {
         };
         let file = file_label(&job.snapshot.request);
         let event = match event {
-            RunEvent::Cancelled if job.is_given_up => {
-                RunEvent::Failed(HelperFailure::Engine(EngineRefusal::HelperSilent))
+            RunEvent::Cancelled => {
+                let why = job.given_up.take();
+                why.map_or(RunEvent::Cancelled, RunEvent::Failed)
             }
             event => event,
         };
@@ -631,7 +696,7 @@ impl ExportQueue {
             ),
         };
         job.enter(phase);
-        self.news.extend(news);
+        self.news.extend(news.map(|news| (id, news)));
         self.forget_the_oldest();
     }
 
@@ -643,6 +708,11 @@ impl ExportQueue {
 /// Заказ, до которого очередь ядра уже дошла: проверкам самой очереди ядро ни к чему.
 #[cfg(any(test, feature = "test-support"))]
 impl ExportQueue {
+    /// Очередь, рядом с которой никто не чистит кеш.
+    pub fn alone(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
+        Self::new(runner, kept, CacheGates::default())
+    }
+
     pub fn submit(
         &mut self,
         request: ExportRequest,
@@ -674,7 +744,8 @@ impl ExportQueue {
     /// [`Self::advance`] и итоги, о которых человеку ещё не сказали.
     pub fn poll(&mut self) -> Vec<ExportNews> {
         self.advance();
-        self.take_news()
+        let news = self.take_news().into_iter();
+        news.map(|(_, news)| news).collect()
     }
 }
 

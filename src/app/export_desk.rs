@@ -9,7 +9,7 @@ use crate::{
     model::project::SequenceId,
     session::works::Ticket,
     ui::{
-        export::{self as export_ui, ExportUiAction, ExportsReport, Taken},
+        export::{self as export_ui, Asker, ExportUiAction, Taken},
         left_library::LibraryAction,
         notices,
     },
@@ -73,33 +73,43 @@ impl EditorApp {
 
     /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
     pub(super) fn start_export(&mut self, mut requests: Vec<ExportRequest>) {
+        if self.asked_export.is_some() {
+            return;
+        }
         let formats = self.controller.confirmed_document().formats();
         for request in &mut requests {
             // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
             request.frame = request.frame.filter(|frame| formats.get(*frame).is_some());
         }
         // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
-        let form = &self.export_ui;
-        let agreed = |file: &std::path::Path| form.agreed(file);
+        let answer = self.export_ui.answer(Asker::Form);
+        let agreed = |file: &std::path::Path| answer.agreed(file);
         let input = ExportInput::of(&requests, self.controller.variant(), agreed);
         if let Some(input) = input {
             self.ask_for_export(What::New, |app| app.controller.order(EXPORT, &input));
         }
     }
 
-    fn retry_export(&mut self, export: ExportJobId) {
-        let input = RetryInput::of(export, self.export_ui.agreed_again(export));
+    pub(super) fn retry_export(&mut self, export: ExportJobId) {
+        if self.asked_export.is_some() {
+            return;
+        }
+        let answer = self.export_ui.answer(Asker::Row(export));
+        let agreed = {
+            let queue = self.exports.queue();
+            let job = queue.jobs().iter().find(|job| job.id() == export);
+            job.and_then(|job| answer.agreed(&job.snapshot().request().output))
+        };
+        let input = RetryInput::of(export, agreed);
         self.ask_for_export(What::Again(export), |app| {
             app.controller.order(RETRY, &input)
         });
     }
 
-    /// Второе нажатие, пока первую просьбу ещё составляют, ничего не меняет: иначе тот же ролик заказали бы дважды.
+    /// Пока прежнюю просьбу ещё составляют, новой не берут: второе нажатие ничего не меняет, иначе тот же ролик заказали бы дважды.
     fn ask_for_export(&mut self, what: What, order: impl FnOnce(&Self) -> Ticket) {
-        if self.asked_export.is_none() {
-            let ticket = order(self);
-            self.asked_export = Some(AskedExport { ticket, what });
-        }
+        let ticket = order(self);
+        self.asked_export = Some(AskedExport { ticket, what });
     }
 
     /// Останавливает видео по строке списка. Строка меняется сразу, а работа ядра уходит вместе с ней: ждущей своей очереди для этого не надо.
@@ -139,24 +149,22 @@ impl EditorApp {
         self.follow_asked_export();
         let news = self.exports.queue().take_news();
         let has_news = !news.is_empty();
-        news.into_iter()
-            .for_each(|own| self.exports_report.add(own));
+        for (export, news) in news {
+            self.exports_report.add(export, news);
+        }
         if has_news {
             self.tell_exports();
         }
-        if self.export_ui.is_open() {
-            // Список перед глазами: в нём видно каждое.
-            self.exports_report = ExportsReport::default();
-            if let Some(told) = self.state.exports_told.take().filter(|_| !has_news) {
-                self.state.withdraw_notice(&told);
-            }
+        for export in self.export_ui.in_sight().to_vec() {
+            self.exports_report.saw(export);
+            self.exports.queue().saw(export);
+        }
+        if !self.exports_report.waits_for_person() {
+            // Дальше это обычное сообщение: оно погаснет само.
+            self.state.exports_told = None;
         } else if self.state.last_notice.is_none() {
-            // Строку закрыло другое сообщение, и оно погасло. Одно готовое видео второй раз не вспоминают.
-            if self.exports_report.waits_for_person() {
-                self.tell_exports();
-            } else {
-                self.exports_report = ExportsReport::default();
-            }
+            // Строку закрыло другое сообщение, и оно погасло.
+            self.tell_exports();
         }
     }
 
@@ -199,14 +207,17 @@ impl EditorApp {
             self.last_refusal = refusal.reason.as_deref().map(str::to_owned);
         }
         match (why_not_started(refusal), what) {
-            (Some(ExportValidationError::PlaceTaken), What::New) => {
-                self.export_ui.ask_to_replace(taken_files(refusal));
-            }
-            // Разрешали заменить другой файл, или его там и не было.
-            (Some(error @ ExportValidationError::PlaceTaken), What::Again(export)) => {
-                match taken_files(refusal).pop() {
-                    Some(taken) => self.export_ui.ask_to_retry_over(export, taken),
-                    None => self.export_ui.refuse(error),
+            (Some(error @ ExportValidationError::PlaceTaken), what) => {
+                let places = taken_files(refusal);
+                let asker = match what {
+                    What::New => Asker::Form,
+                    What::Again(export) => Asker::Row(export),
+                };
+                if places.is_empty() {
+                    // Имя занимает не файл: заменять нечего.
+                    self.export_ui.refuse(error);
+                } else {
+                    self.export_ui.ask_to_replace(asker, places);
                 }
             }
             (Some(ExportValidationError::AlreadyExporting), What::New) => {

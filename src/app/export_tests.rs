@@ -1,5 +1,6 @@
 //! Экспорт от кнопки в шапке до сообщения о готовом файле. Кодирует управляемый исполнитель.
 use super::acceptance_tests::{Interaction, labels};
+use super::tests::text_center;
 use super::*;
 use super::{file_dialogs::FilePurpose, picker::FilePicker};
 use crate::config::AppConfig;
@@ -13,7 +14,7 @@ use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
 use crate::ui::export::ExportUiAction;
 use crate::ui::top_bar::TopBarAction;
-use egui::Context;
+use egui::{Context, Event};
 use media_engine::{error::EngineError, export::IfTaken};
 use std::path::{Path, PathBuf};
 
@@ -240,7 +241,18 @@ fn a_failure_in_a_series_waits_for_the_person() {
     }
     assert!(told(&stage).contains("one.mp4: The disk is full."));
     stage.input.label(&mut stage.app, "Export");
-    stage.press("Close");
+    // Новые видео сверху, и строка первого — за краем списка. Сообщение гаснет, когда до неё дошли.
+    assert!(told(&stage).contains("one.mp4: The disk is full."));
+    let output = stage.input.settle(&mut stage.app);
+    let list = text_center(&output.shapes, "two.mp4").unwrap();
+    let wheel = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::Vec2::new(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Default::default(),
+    };
+    let input = vec![Event::PointerMoved(list), wheel];
+    stage.input.frame(&mut stage.app, input);
     for _ in 0..600 {
         stage.input.frame(&mut stage.app, Vec::new());
     }
@@ -581,4 +593,148 @@ fn a_click_past_the_dialog_keeps_what_was_typed() {
     assert!(stage.sees("Export video"), "окно закрылось от промаха");
     stage.press("Close");
     assert!(!stage.sees("Export video"));
+}
+
+/// Чем человек занимался, пока его спрашивали о занятом имени.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// Нажал Export: форма выводит в `form.mp4`.
+    Export,
+    /// Нажал Retry у прежнего видео, `listed.mp4`.
+    Retry,
+    /// Файл на месте формы подменили.
+    FormChanges,
+    /// То же о прежнем видео.
+    ListedChanges,
+}
+
+/// Согласие — это ответ на показанный вопрос. Заменить можно только тот файл и той кнопкой, о которых спросили последними; всё, что случилось между ними, спрашивает заново. Перебраны
+/// все последовательности из трёх шагов.
+#[test]
+fn a_consent_answers_only_the_question_on_the_screen() {
+    use Step::{Export, FormChanges, ListedChanges, Retry};
+    let steps = [Export, Retry, FormChanges, ListedChanges];
+    let mut stage = Stage::new();
+    let mut changes = 0;
+    for number in 0..steps.len().pow(3) {
+        let way = [number / 16, number / 4 % 4, number % 4].map(|step| steps[step]);
+        if !matches!(way[2], Export | Retry) {
+            // Последний шаг ничего не заменит.
+            continue;
+        }
+        follows(&mut stage, way, &mut changes);
+    }
+}
+
+fn follows(stage: &mut Stage, way: [Step; 3], changes: &mut usize) {
+    let place = |stage: &Stage, name: &str| stage.folder.path().join(name);
+    let (form, listed) = (place(stage, "form.mp4"), place(stage, "listed.mp4"));
+    for file in [&form, &listed] {
+        let _ = std::fs::remove_file(file);
+    }
+    let settle = |stage: &mut Stage| {
+        stage.app.waits_for_exports();
+        stage.input.settle(&mut stage.app);
+    };
+    let fail = |stage: &mut Stage| stage.send(RunEvent::Failed("no memory".to_owned().into()));
+    let montage = stage.app.document().clone();
+    let order = |place: &PathBuf| vec![request_of(&montage, place.clone())];
+    // Прежнее видео сорвалось, когда место ещё было свободно.
+    stage.app.start_export(order(&listed));
+    settle(stage);
+    fail(stage);
+    let export = stage.app.exports.queue().jobs().last().unwrap().id();
+    let write = |place: &PathBuf, changes: &mut usize| {
+        *changes += 1;
+        std::fs::write(place, format!("чужое {changes}")).unwrap();
+    };
+    write(&form, changes);
+    write(&listed, changes);
+    // О чём спросили последним, и не сменился ли с тех пор этот файл.
+    let mut question = None;
+    for step in way {
+        let started = stage.started();
+        match step {
+            Step::FormChanges => write(&form, changes),
+            Step::ListedChanges => write(&listed, changes),
+            Step::Export => stage.app.start_export(order(&form)),
+            Step::Retry => stage.app.retry_export(export),
+        }
+        settle(stage);
+        if step == Step::FormChanges && question == Some(Step::Export)
+            || step == Step::ListedChanges && question == Some(Step::Retry)
+        {
+            question = None;
+        }
+        if !matches!(step, Step::Export | Step::Retry) {
+            continue;
+        }
+        let is_answer = question == Some(step);
+        assert_eq!(
+            stage.started() > started,
+            is_answer,
+            "{way:?}, шаг {step:?}"
+        );
+        if is_answer {
+            fail(stage);
+            return;
+        }
+        question = Some(step);
+        let name = if step == Step::Export {
+            "form.mp4"
+        } else {
+            "listed.mp4"
+        };
+        assert!(stage.sees(&format!("{name} already exists")), "{way:?}");
+    }
+}
+
+/// Видео не вышло, а его строка осталась за краем списка: список открыт, но человек её не видел. Итог ждёт дальше.
+#[test]
+fn an_outcome_out_of_sight_is_not_seen() {
+    let mut stage = Stage::new();
+    let montage = stage.app.document().clone();
+    let films = (0..8).map(|number| {
+        let output = stage.folder.path().join(format!("{number}.mp4"));
+        request_of(&montage, output)
+    });
+    stage.app.start_export(films.collect());
+    let why = "The disk is full.".to_owned();
+    stage.app.waits_for_exports();
+    stage.app.fake_exports.send(RunEvent::Failed(why.into()));
+    for _ in 1..8 {
+        stage.app.waits_for_exports();
+        stage.app.fake_exports.send(RunEvent::Finished);
+    }
+    stage.app.waits_for_exports();
+    stage.input.settle(&mut stage.app);
+    stage.press("Close");
+    for _ in 0..600 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    let told = stage.app.state.last_notice.clone().unwrap_or_default();
+    assert!(told.contains("0.mp4: The disk is full."), "{told}");
+}
+
+/// Список открыт, а окно свёрнуто: кадры рисуют, но никто их не видит.
+#[test]
+fn an_outcome_in_a_hidden_window_is_not_seen() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.input.is_hidden = true;
+    stage.send(RunEvent::Failed("The disk is full.".to_owned().into()));
+    for _ in 0..600 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    let told = |stage: &Stage| stage.app.state.last_notice.clone().unwrap_or_default();
+    assert!(
+        told(&stage).contains("The disk is full."),
+        "{}",
+        told(&stage)
+    );
+    stage.input.is_hidden = false;
+    for _ in 0..600 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    assert_eq!(told(&stage), "", "строка видео была перед глазами");
 }

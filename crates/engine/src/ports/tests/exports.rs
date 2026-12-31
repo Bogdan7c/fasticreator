@@ -370,3 +370,33 @@ fn closing_the_program_cancels_what_was_begun() {
     assert!(!bench.exports.has_orders());
     assert!(Actions::ready(&*bench.exports, "export.video").is_ok());
 }
+
+/// Карта не открылась, и видео здесь не выйдет никак. Но сперва говорят о том, что в просьбе можно исправить: иначе, поставив драйвер, человек узнал бы об этом только теперь.
+#[test]
+fn what_can_be_put_right_is_said_before_the_card() {
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let film = |name: &str| target(&bench, name);
+    std::fs::write(film("old.mp4"), b"old").unwrap();
+    let twice = json!({ "path": film("same.mp4"), "also": [{ "path": film("same.mp4") }] });
+    let far = json!({ "path": film("film.mp4"), "range": { "start": "1s", "end": "60s" } });
+    let asked = [
+        (far, reasons::EXPORT_OUTSIDE),
+        (json!({ "path": film("old.mp4") }), reasons::FILE_EXISTS),
+        (
+            json!({ "path": film("нет/film.mp4") }),
+            reasons::EXPORT_NO_FOLDER,
+        ),
+        (json!({ "path": "/tmp/film.mp4" }), reasons::OUTSIDE_FOLDERS),
+        (twice, reasons::EXPORT_SAME_FILE),
+        (
+            json!({ "path": film("film.mp4") }),
+            reasons::CARD_NOT_OPENED,
+        ),
+    ];
+    for (number, (input, expected)) in asked.into_iter().enumerate() {
+        let refused = program.act(&format!("try-{number}"), "export.video", input);
+        assert_eq!(reason(&refused.unwrap_err()), expected);
+    }
+    assert!(bench.desk.queue().jobs().is_empty());
+}

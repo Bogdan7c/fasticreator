@@ -9,7 +9,7 @@ fn shelves() -> Shelves {
 
 fn queue() -> (ExportQueue, FakeRunner) {
     let runner = FakeRunner::default();
-    (ExportQueue::new(Box::new(runner.clone()), 100), runner)
+    (ExportQueue::alone(Box::new(runner.clone()), 100), runner)
 }
 
 /// Повтор, до которого очередь ядра уже дошла.
@@ -190,7 +190,7 @@ fn refused_start_is_a_failure_and_the_next_job_still_runs() {
 #[test]
 fn finished_exports_do_not_keep_their_projects_forever() {
     let runner = FakeRunner::default();
-    let mut queue = ExportQueue::new(Box::new(runner.clone()), 2);
+    let mut queue = ExportQueue::alone(Box::new(runner.clone()), 2);
     let project = demo();
     for number in 0..6 {
         let request = request(&project, &format!("/tmp/{number}.mp4"));
@@ -338,4 +338,33 @@ fn a_silent_helper_is_a_failure_and_not_a_cancel() {
         assert_eq!(attempt.phase(), ends);
     }
     assert_eq!(queue.take_news().len(), 1, "об отмене человек знает и сам");
+}
+
+/// Сорвавшееся видео из списка не пропадает, пока человек его не увидел, сколько бы их ни набралось. Готовые место уступают.
+#[test]
+fn a_failure_stays_until_it_is_seen() {
+    let runner = FakeRunner::default();
+    let mut queue = ExportQueue::alone(Box::new(runner.clone()), 1);
+    let project = demo();
+    for number in 0..4 {
+        let request = request(&project, &format!("/tmp/{number}.mp4"));
+        let style = FilmStyle::default();
+        queue.submit(request, &project, style, &shelves()).unwrap();
+    }
+    queue.advance();
+    let why = || RunEvent::Failed("no memory".to_owned().into());
+    for event in [why(), why(), RunEvent::Finished, RunEvent::Finished] {
+        runner.send(event);
+        queue.advance();
+    }
+    let left = |queue: &ExportQueue| -> Vec<String> {
+        let jobs = queue.jobs().iter();
+        jobs.map(|job| file_label(job.snapshot().request()))
+            .collect()
+    };
+    let left = left(&queue);
+    assert!(
+        left.starts_with(&["0.mp4".to_owned(), "1.mp4".to_owned()]),
+        "{left:?}"
+    );
 }

@@ -272,9 +272,12 @@ impl ExportInput {
     ) -> Result<ExportRequest, Refusal> {
         let project = around.project;
         let publishing = Publishing {
-            if_taken: match video.if_exists {
-                IfExists::Refuse => FileView::consent(video.agreed.as_ref(), output),
-                IfExists::Replace => FileView::consent(FileView::at(output).as_ref(), output),
+            if_taken: match (video.if_exists, &video.agreed) {
+                (IfExists::Replace, None) => {
+                    FileView::consent(FileView::at(output).as_ref(), output)
+                }
+                // Назвали, на какой файл согласны, — решает это: на его месте мог оказаться другой.
+                (_, agreed) => FileView::consent(agreed.as_ref(), output),
             },
             folder: Some(folder_of(output)?),
         };

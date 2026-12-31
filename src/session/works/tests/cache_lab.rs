@@ -70,7 +70,9 @@ impl Lab {
     pub fn new() -> Self {
         let folder = TempDir::new("cache-lab");
         let exports = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(exports.clone()), 1);
+        let care = CacheCare::of(folder.path().join("cache"));
+        let gates = care.gates().clone();
+        let desk = ExportDesk::new(Box::new(exports.clone()), 1, gates.clone());
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         let maker = FakeMaker::default();
@@ -89,19 +91,18 @@ impl Lab {
         };
         let shelves = Shelves::within(folder.path().join("shelves"));
         let frames = {
-            let open = |name: &str| StackShelf::open(folder.path().join(name));
+            let cache = folder.path().join("cache");
+            let open = |kind: CacheKind| StackShelf::open(cache.join(kind.folder()));
             let costs = folder.path().join("costs");
             let shelves = FrameShelves {
-                playback: open("frames"),
-                originals: open("originals"),
+                playback: open(CacheKind::Frames),
+                originals: open(CacheKind::Originals),
             };
             KnownFrames::new(
                 shelves,
                 Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
             )
         };
-        let care = CacheCare::of(folder.path().join("cache"));
-        let gates = care.gates().clone();
         let bench = Bench::with(|tools| {
             tools.media.memory.cache = CacheShelf::new(&care, tools.afresh.clone());
             tools.media.cache = care;

@@ -209,6 +209,14 @@ pub enum ExportValidationError {
     FolderChanged,
 }
 
+/// Стоит ли монтаж на этом файле: путь к нему уже раскрыт. Ходит на диск: под другим именем файл может быть тем же самым.
+pub(crate) fn stands_on(project: &Project, existing: &Path) -> bool {
+    let sources = project.media_sources().iter();
+    sources
+        .filter_map(|source| Path::new(source.asset_path()?).canonicalize().ok())
+        .any(|source| source == existing)
+}
+
 impl ExportRequest {
     /// Проверка по документу, без обращения к диску.
     pub fn validate(&self, project: &Project) -> Result<(), ExportValidationError> {
@@ -223,6 +231,12 @@ impl ExportRequest {
             return Err(ExportValidationError::OddFrameSize);
         }
         Ok(())
+    }
+
+    /// Обе проверки. Ходит на диск.
+    pub(crate) fn check(&self, project: &Project) -> Result<(), ExportValidationError> {
+        self.validate(project)?;
+        self.check_destination(project)
     }
 
     /// Проверка места на диске: папка есть и та самая, чужой файл и исходники проекта останутся целы. Последнее слово всё равно
@@ -244,12 +258,7 @@ impl ExportRequest {
         let Ok(existing) = self.output.canonicalize() else {
             return Ok(());
         };
-        let replaces_source = project
-            .media_sources()
-            .iter()
-            .filter_map(|source| Path::new(source.asset_path()?).canonicalize().ok())
-            .any(|source| source == existing);
-        if replaces_source {
+        if stands_on(project, &existing) {
             return Err(ExportValidationError::WouldReplaceSource);
         }
         Ok(())

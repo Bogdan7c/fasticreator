@@ -13,7 +13,7 @@ use std::path::Path;
 /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
 fn queue(script: &str) -> ExportQueue {
     let script = format!("read -r task\n{script}");
-    ExportQueue::new(
+    ExportQueue::alone(
         Box::new(HelperProcess {
             program: "sh".into(),
             arguments: vec!["-c".into(), script.into()],
@@ -310,7 +310,7 @@ fn nothing_outlives_a_program_that_is_told_to_end() {
         wake: Arc::new(|| {}),
         cancel_patience: Duration::from_secs(60),
     };
-    let mut queue = ExportQueue::new(Box::new(runner), 100);
+    let mut queue = ExportQueue::alone(Box::new(runner), 100);
     submit(&mut queue, &folder.join("movie.mp4"));
     submit(&mut queue, &folder.join("next.mp4"));
     queue.poll();
@@ -325,7 +325,7 @@ fn nothing_outlives_a_program_that_is_told_to_end() {
 #[test]
 fn missing_program_is_reported_instead_of_waiting_forever() {
     let folder = folder("export-missing");
-    let mut queue = ExportQueue::new(
+    let mut queue = ExportQueue::alone(
         Box::new(HelperProcess {
             program: "/nonexistent/fasticreator".into(),
             arguments: Vec::new(),

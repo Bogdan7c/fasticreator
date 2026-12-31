@@ -129,7 +129,7 @@ fn write_again(order: Order, enough: &AtomicBool) -> Result<Done, String> {
         prepared,
     } = order;
     let shelves = Shelves::of_system(engine::shelves::FootageLooks::usual());
-    let mut queue = ExportQueue::new(runner, 1);
+    let mut queue = ExportQueue::alone(runner, 1);
     let mut amount = 0.0;
     let mut outcome = Ok(());
     while !enough.load(Ordering::Relaxed) && outcome.is_ok() {

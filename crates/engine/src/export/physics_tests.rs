@@ -91,7 +91,7 @@ fn written_with(
 ) -> (Result<(), Stop>, Vec<String>) {
     let folder = TempDir::new("export-physics");
     let output = folder.file("film.mp4");
-    let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
+    let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
     let order = request(project, output.to_str().unwrap());
     let shelves = Shelves::of_system(crate::shelves::FootageLooks::usual());
     queue

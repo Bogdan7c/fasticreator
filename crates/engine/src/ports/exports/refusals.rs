@@ -85,6 +85,7 @@ pub(super) fn as_failure(error: ExportValidationError, output: &Path) -> HelperF
         ExportValidationError::MissingFolder | ExportValidationError::FolderChanged => {
             EngineRefusal::FolderChanged
         }
+        ExportValidationError::WouldReplaceSource => EngineRefusal::OverSource,
         _ => EngineRefusal::NotWritten,
     })
 }
@@ -97,6 +98,9 @@ pub(super) fn not_written(reason: &HelperFailure) -> Refusal {
         }
         HelperFailure::Engine(EngineRefusal::FolderChanged) => {
             not_startable(ExportValidationError::FolderChanged)
+        }
+        HelperFailure::Engine(EngineRefusal::OverSource) => {
+            not_startable(ExportValidationError::WouldReplaceSource)
         }
         other => {
             let failed = match other.name() {
