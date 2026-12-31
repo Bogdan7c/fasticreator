@@ -6,6 +6,7 @@ mod drafts_kept;
 mod endings;
 mod files;
 mod hands;
+mod masks;
 mod objects;
 mod orders;
 mod readings;

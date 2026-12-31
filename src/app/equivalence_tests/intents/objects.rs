@@ -1,10 +1,13 @@
 //! Предметы на картинке: рука щёлкает по поверхности, программа называет её углы.
 use super::*;
 use crate::app::equivalence_tests::start::{CAR, STREET, WORDS, id};
+use crate::{engine::mask_making::fake::MakingProgress, state::object_search::CutoutView};
+use media_engine::error::EngineError;
 use model_store::Presence;
+use protocol::VariantId;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &LOST_CAR];
+pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &LOST_CAR, &FORGOTTEN_CAR, &CUT_AGAIN];
 
 /// Этикетка вокруг середины картинки. Числа — доли двойки: у руки и у программы они совпадают до бита.
 const LABEL: [[f64; 2]; 4] = [
@@ -77,6 +80,75 @@ const LOST_CAR: Intent = Intent {
     },
     ends: DONE,
 };
+
+/// За машиной больше не следят.
+const FORGOTTEN_CAR: Intent = Intent {
+    name: "забытый предмет",
+    covers: &["tracking.remove"],
+    start: Start::with_a_lost_car,
+    hand: |window, _| {
+        click_chip(window, STREET);
+        click_shown(window, "Remove track");
+    },
+    program: |speaker, start| {
+        let mut objects = start.project.tracked_objects().iter();
+        let car = objects.next().expect("машина").id();
+        let car = format!("tracked_object:{}", car.value());
+        speaker.edit(
+            VariantId::MAIN,
+            &[("tracking.remove", json!({ "object": car }))],
+        )
+    },
+    ends: DONE,
+};
+
+/// С первого раза маска не вышла, и её вырезают ещё раз. Документа это не касается, а готово у всех одно и то же.
+const CUT_AGAIN: Intent = Intent {
+    name: "вырезать ещё раз",
+    covers: &["masks.cut_out"],
+    start: Start::with_a_shown_object,
+    hand: |window, start| {
+        let failure = MakingProgress::Failed(EngineError::NothingToTrack);
+        window.app().fake_masks.state().progress = Some(failure);
+        for model in ["edgetam", "vitmatte-small-composition-1k"] {
+            window.app().puts_model(model, Presence::Ready);
+        }
+        click_chip(window, STREET);
+        let (_, mask) = start.shown_object();
+        window.app().state.edit_mask(mask);
+        let is_seen = |window: &mut Window, is_it: fn(&CutoutView) -> bool| {
+            let views = &window.app().state.cutouts.masks;
+            views.get(&mask).is_some_and(is_it)
+        };
+        wait_until(window, "неудача", |window| {
+            is_seen(window, |view| matches!(view, CutoutView::Failed(_)))
+        });
+        window.app().fake_masks.state().progress = Some(MakingProgress::Ready);
+        click_shown(window, "Try again");
+        wait_until(window, "маска готова", |window| {
+            is_seen(window, |view| *view == CutoutView::Ready)
+        });
+    },
+    program: |speaker, start| {
+        let (clip, mask) = start.shown_object();
+        let mask = format!("mask:{}", mask.value());
+        speaker.work("masks.cut_out", json!({ "clip": id(clip), "mask": mask }))
+    },
+    ends: Ends::Told {
+        by: "masks.progress",
+        about: |start| json!({ "clip": id(start.shown_object().0) }),
+    },
+};
+
+#[test]
+fn a_forgotten_object_is_gone_for_everyone() {
+    all_ways_agree(&FORGOTTEN_CAR);
+}
+
+#[test]
+fn an_object_is_cut_out_again_by_every_way() {
+    all_ways_agree(&CUT_AGAIN);
+}
 
 #[test]
 fn a_lost_part_is_found_the_same_by_every_way() {

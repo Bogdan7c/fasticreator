@@ -5,7 +5,7 @@ use super::{
     services::objects::Objects,
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
-        examine_files,
+        examine_files, tools::Afresh,
     },
 };
 use crate::{
@@ -87,6 +87,11 @@ impl EnginePorts {
     /// Что нашли на картинке поиски, которые ещё идут.
     pub fn objects(&self) -> &Objects {
         &self.works.tools().objects
+    }
+
+    /// Велит службам взяться за дело заново.
+    pub fn afresh(&self) -> &Afresh {
+        &self.works.tools().afresh
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

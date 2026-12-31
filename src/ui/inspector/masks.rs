@@ -62,10 +62,8 @@ pub enum MaskRequest {
         clip: ClipId,
         owner: MaskOwner,
     },
-    /// Считать маски сейчас.
-    CutOut,
-    /// Попробовать вырезать ещё раз.
-    Retry(MaskId),
+    /// Вырезать эту маску сейчас, в первый раз или после неудачи.
+    CutOut(MaskId),
     FetchNetworks,
     StopFetching,
     /// Положить титр за вырезанный предмет.

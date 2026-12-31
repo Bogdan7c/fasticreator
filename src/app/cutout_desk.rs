@@ -1,0 +1,206 @@
+//! Вырезанные предметы и накидки глазами окна: как идёт каждая, что её держит и кнопка «Cut out».
+//!
+//! Считают их службы [`masks.cut_out`](crate::session::services::objects::masks::cut_out) и
+//! [`tracking.surface.cover`](crate::session::services::objects::masks::cover), чаще всего сами. Окно только показывает то, что они помнят: ни диска, ни своего расписания здесь нет.
+use super::EditorApp;
+use crate::{
+    engine::{cutouts::CutoutRecipe, mask_making::CutoutFrames},
+    model::{ids::MaskId, project::Clip},
+    session::{
+        services::objects::masks::{
+            FilmOf, FilmState, KnownFilms, MaskTools,
+            cut_out::{CUT_OUT, CutOutInput},
+        },
+        works::Ticket,
+    },
+    state::{object_search::CutoutView, track_tool::VeilView},
+    ui::notices,
+};
+use kernel::ProjectTurn;
+use protocol::JobState;
+
+/// Готовое, из которого собирают картинку.
+pub(super) struct ReadyMasks {
+    pub(super) cutouts: KnownFilms,
+    pub(super) covers: KnownFilms,
+    pub(super) frames: CutoutFrames,
+}
+
+impl ReadyMasks {
+    pub(super) fn of(tools: &MaskTools, frames: CutoutFrames) -> Self {
+        Self {
+            cutouts: tools.cutouts.clone(),
+            covers: tools.covers.clone(),
+            frames,
+        }
+    }
+
+    /// Другие числа — на диске прибавилось готового, и картинку пора собрать заново.
+    pub(super) fn grown(&self) -> [u64; 2] {
+        [self.cutouts.grown(), self.covers.grown()]
+    }
+}
+
+/// Маска, которую велели вырезать кнопкой.
+struct Awaited {
+    of: FilmOf,
+    work: Ticket,
+    project: ProjectTurn,
+    /// Чем её режут.
+    recipe: CutoutRecipe,
+}
+
+#[derive(Default)]
+pub(super) struct CutoutDesk {
+    awaited: Vec<Awaited>,
+}
+
+impl CutoutDesk {
+    fn awaits(&self, of: FilmOf) -> bool {
+        self.awaited.iter().any(|own| own.of == of)
+    }
+}
+
+impl EditorApp {
+    /// Раз в кадр: чем вырезать, чем кончилось велённое и как идут маски и накидка выделенного клипа. О других в окне не говорится.
+    pub(super) fn follow_cutouts(&mut self) {
+        let models = self.engine_ports.known_models();
+        let cutting = self.workspace.settings().of_works().objects.cutting;
+        let recipe = cutting.recipe(models.catalogue(), |model| models.folder(model));
+        self.follow_awaited_cutouts(&recipe);
+        self.playback.set_cutout_recipe(recipe);
+        self.show_cutouts(cutting.starts_at_once);
+        self.show_cover();
+    }
+
+    fn follow_awaited_cutouts(&mut self, recipe: &CutoutRecipe) {
+        for own in std::mem::take(&mut self.cutouts.awaited) {
+            if own.project != self.controller.project_turn() {
+                continue;
+            }
+            // Выбрали другую сеть или подробность: прежняя маска уже не нужна, а просьба остаётся, и по-новому её вырежет сама служба.
+            if own.recipe != *recipe {
+                self.controller.stop_work(&own.work);
+                continue;
+            }
+            let films = &self.engine_ports.objects().masks().cutouts;
+            match self.controller.work_state(&own.work) {
+                // Остановили: дальше сами за неё не берутся, пока не попросят снова.
+                JobState::Cancelled => films.take_back(own.of),
+                JobState::Failed { refusal } => {
+                    let state = films.state_of(own.project, own.of);
+                    // О том, что не вышло посчитать, сказано прямо у маски.
+                    if !matches!(state, Some(FilmState::Failed(_))) {
+                        self.state.notify(self.controller.refusal_text(&refusal));
+                    }
+                }
+                // Маску поправили, пока её считали: просьба остаётся в силе, и служба возьмётся за новую сама.
+                JobState::Done { .. } | JobState::Outdated => {}
+                _ => self.cutouts.awaited.push(own),
+            }
+        }
+    }
+
+    fn show_cutouts(&mut self, starts_at_once: bool) {
+        self.state.cutouts.masks.clear();
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let Some(selected) = selected else {
+            return;
+        };
+        let has_networks = self.objects.has_networks();
+        let is_exporting = self.engine_ports.attention().is_exporting();
+        let around = document.forms_around(selected).into_iter();
+        for clip in std::iter::once(selected).chain(around) {
+            let masks = clip.all_masks().filter(|(_, mask)| mask.object().is_some());
+            for (_, mask) in masks {
+                let of = self.film_of(clip, mask.id());
+                let state = self.cutout_state(of).unwrap_or(FilmState::Waiting);
+                // Кнопку уже нажали или маску завели только что: служба вот-вот возьмётся.
+                let is_soon = self.cutouts.awaits(of) || starts_at_once && self.is_unheard(of);
+                let state = match state {
+                    FilmState::Waiting if is_soon => FilmState::Queued,
+                    state => state,
+                };
+                let view = match state {
+                    // Считать нечем: об этом говорит предложение скачать сети.
+                    FilmState::Waiting | FilmState::Queued if !has_networks => continue,
+                    FilmState::Waiting => CutoutView::Waiting,
+                    FilmState::Queued | FilmState::Working(_) if is_exporting => CutoutView::Paused,
+                    FilmState::Queued => CutoutView::Working(0.0),
+                    FilmState::Working(share) => CutoutView::Working(share),
+                    FilmState::Ready => CutoutView::Ready,
+                    FilmState::Failed(error) => {
+                        CutoutView::Failed(notices::cutout_error_text(&error))
+                    }
+                };
+                self.state.cutouts.masks.insert(mask.id(), view);
+            }
+        }
+    }
+
+    fn film_of(&self, clip: &Clip, mask: MaskId) -> FilmOf {
+        FilmOf {
+            variant: self.controller.variant(),
+            clip: clip.id(),
+            mask: Some(mask),
+        }
+    }
+
+    fn cutout_state(&self, of: FilmOf) -> Option<FilmState> {
+        let films = &self.engine_ports.objects().masks().cutouts;
+        films.state_of(self.controller.project_turn(), of)
+    }
+
+    /// Службе о ней ещё не рассказали.
+    fn is_unheard(&self, of: FilmOf) -> bool {
+        self.cutout_state(of).is_none()
+    }
+
+    /// Ход накидки перед выделенным клипом.
+    fn show_cover(&mut self) {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let state = selected.and_then(|clip| {
+            let of = FilmOf {
+                variant: self.controller.variant(),
+                clip: clip.id(),
+                mask: None,
+            };
+            let films = &self.engine_ports.objects().masks().covers;
+            films.state_of(self.controller.project_turn(), of)
+        });
+        self.state.track_tool.veil = match state {
+            None | Some(FilmState::Waiting | FilmState::Ready) => VeilView::Settled,
+            Some(FilmState::Queued) => VeilView::Working(0.0),
+            Some(FilmState::Working(share)) => VeilView::Working(share),
+            Some(FilmState::Failed(error)) => VeilView::Failed(notices::veil_error_text(&error)),
+        };
+    }
+
+    /// «Cut out» и «Try again»: эту маску вырезают сейчас и раньше остальных, даже если сразу после щелчка считать не велено.
+    pub(super) fn cut_out(&mut self, mask: MaskId) {
+        let document = self.controller.document();
+        let selected = document.sole_subject(self.state.selection().clips());
+        let owner = selected.and_then(|clip| document.mask_around(clip, mask));
+        let Some(of) = owner.map(|(clip, _)| self.film_of(clip, mask)) else {
+            return;
+        };
+        if self.cutouts.awaits(of) {
+            return;
+        }
+        let input = CutOutInput::of(of.variant, of.clip, mask);
+        let work = self.controller.order(CUT_OUT, &input);
+        self.engine_ports.objects().masks().cutouts.ask_for(of);
+        self.cutouts.awaited.push(Awaited {
+            of,
+            work,
+            project: self.controller.project_turn(),
+            recipe: self.playback.cutout_recipe().clone(),
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "cutout_desk_tests.rs"]
+pub(in crate::app) mod tests;

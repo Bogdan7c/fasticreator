@@ -281,7 +281,9 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
+| `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place` | `edit_directly` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
@@ -375,6 +377,16 @@ macOS отвечает «connection refused» и живому редактору
 - Что уже нашлось, пока ищут, говорит чтение **`tracking.path`** (`{"job": …, "from": …}`, право `read_project`): место, размер, поворот, наклон и доверие на
   каждом кадре, в том порядке, в каком их просмотрели — от рамки до конца, потом от рамки назад. `next` прошлого ответа пришлите в `from`, и повторять
   прочитанное не придётся. Когда поиск кончился, ответ — `tracking.not_searching`: готовый путь читают через `tracked_object.path`.
+- **`masks.cut_out`** вырезает предмет, отмеченный маской: на всём, что монтаж показывает из файла, со всеми правками и половинками разрезанного клипа. Просить об этом
+  обычно не нужно: чего не хватает монтажу, редактор вырезает сам, если человек не выключил это в настройках (`object_masks.start_at_once`). Просьба ставит маску первой и
+  работает и тогда, когда сам он не берётся. Документ не меняется, готовое лежит в кеше, а в итоге `parts` — какие части файла вырезаны. Пока в окне идёт показ или пишется
+  видео, работа стоит `paused` и потом продолжает с того же кадра. Сети нет на диске — `masks.model_absent`, в `model` — какой; маску сейчас ничто не показывает —
+  `masks.not_shown`; поправили маску, пока её считали, — `outdated`.
+- **`tracking.surface.cover`** узнаёт, что проходит перед поверхностью, на которой лежит клип, — если клип просит уходить за проходящих или перенимать свет съёмки. Тоже
+  начинается само. Поверхность сама всё время меняется, как экран, — `engine.failed`, в `why` — `surface_changes`.
+- Как идёт каждая маска клипа, говорит чтение **`masks.progress`** (`{"clip": …}`, право `read_project`), а о поверхности — **`tracking.surface.progress`**. `state` бывает
+  `waiting` (само не начнётся: ждёт просьбы, сетей или того, чтобы её показали), `queued`, `working` с `progress`, `paused`, `ready` и `failed` с причиной в `refusal`.
+  О только что заведённой маске узнают через мгновение. Кадр, где маска ещё не готова, показывает клип без неё.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 ### Окно и показ

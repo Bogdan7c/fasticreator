@@ -47,7 +47,7 @@ pub(super) fn make(
 ) -> Result<()> {
     let CutoutNeed { cutout, span } = need;
     let films = Films::of(cutout)?;
-    let mut rough = FilmWriter::open(&films.rough)?;
+    let mut rough = FilmWriter::open(&films.rough, watch.is_wanted)?;
     let care = cutout.edge.as_ref().zip(films.fine.as_ref());
     if order == MakingOrder::RoughFirst && care.is_some() {
         let report = |share: f32| (watch.report)(share * ROUGH_SHARE);
@@ -68,11 +68,11 @@ pub(super) fn make(
         report: &report,
     };
     let pass = Pass::new(gpu, crew, cutout, *span, &watch);
-    let mut moves = FilmWriter::open(&films.moves)?;
+    let mut moves = FilmWriter::open(&films.moves, watch.is_wanted)?;
     let Some((care, path)) = care else {
         return pass.run(&mut rough, None, Some(&mut moves));
     };
-    let mut fine = FilmWriter::open(path)?;
+    let mut fine = FilmWriter::open(path, watch.is_wanted)?;
     pass.run(
         &mut rough,
         Some(Edges {

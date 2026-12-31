@@ -11,6 +11,15 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
             "This object is already being fixed. Wait for that to finish or stop it first."
         }
         reasons::TRACKING_NOT_SEARCHING => "This search is already over.",
+        reasons::TRACKING_NOTHING_TO_COVER => {
+            "Nothing can pass in front of this clip now: it does not lie on a surface or is not shown."
+        }
+        reasons::MASKS_NOT_SHOWN => {
+            "This mask is not used now, so there is nothing to cut out. Turn the clip and its track on first."
+        }
+        reasons::MASKS_MODEL_ABSENT => {
+            "The network that cuts out objects is gone from this computer. Download it again."
+        }
         _ => return None,
     })
 }
@@ -28,6 +37,9 @@ mod tests {
             reasons::TRACKING_MODEL_ABSENT,
             reasons::TRACKING_REPAIRING,
             reasons::TRACKING_NOT_SEARCHING,
+            reasons::TRACKING_NOTHING_TO_COVER,
+            reasons::MASKS_NOT_SHOWN,
+            reasons::MASKS_MODEL_ABSENT,
         ] {
             let refusal = Refusal::new(RefusalCode::Failed).because(reason);
             let text = work_refusal_text(&refusal, None);

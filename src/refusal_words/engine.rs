@@ -45,6 +45,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::SurfaceChanges => {
             "The surface itself changes here, so what passes in front of it cannot be told apart."
         }
+        EngineRefusal::FilmBusy => {
+            "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."
+        }
         EngineRefusal::Cancelled => "Cancelled.",
     };
     words.to_owned()

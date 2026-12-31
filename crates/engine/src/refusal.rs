@@ -44,6 +44,8 @@ pub enum EngineRefusal {
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
+    /// Маску вырезает кто-то другой, и дождаться его не вышло.
+    FilmBusy,
     Cancelled,
 }
 
@@ -68,6 +70,7 @@ impl EngineRefusal {
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
+            Self::FilmBusy => "film_busy",
             Self::Cancelled => "cancelled",
         }
     }
@@ -96,6 +99,7 @@ impl EngineRefusal {
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
+            "film_busy" => Self::FilmBusy,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -133,6 +137,7 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::InvalidRequest(_) => Self::NotPlayable,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
+            EngineError::FilmBusy(_) => Self::FilmBusy,
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -164,6 +169,7 @@ mod tests {
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,
+            EngineRefusal::FilmBusy,
             EngineRefusal::Cancelled,
         ];
         for refusal in all {

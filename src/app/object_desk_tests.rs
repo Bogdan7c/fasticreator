@@ -2,12 +2,14 @@
 //! Предмет под рукой в настоящем окне: подсветка, щелчок, рамка, поправки и ход счёта.
 use super::{
     super::{
+        cutout_desk::tests::{all_needs, cutting, finishes, makes},
         editing_tests::{PRIMARY, Window},
         tracking_desk::tests::opened,
     },
     *,
 };
 use crate::{
+    engine::mask_making::fake::MakingProgress,
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
     library::CardKey,
     model::{
@@ -16,11 +18,14 @@ use crate::{
     },
     state::last_choice::LastChoice,
     test_support::TempDir,
-    workspace::CutoutOrder,
+    workspace::{CutoutOrder, ObjectMaskSettings},
 };
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::{By, Queryable as _};
-use media_engine::{cutouts::MakingOrder, timeline::Start};
+use media_engine::{
+    cutouts::MakingOrder,
+    timeline::{CutoutNeed, Start},
+};
 use model_store::Presence;
 
 const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
@@ -129,29 +134,24 @@ fn a_click_cuts_the_object_out_of_the_whole_clip() {
     );
     // Маска открыта, а счёт уже идёт, и на весь клип.
     assert!(window.app().state.mask_tool.edited().is_some());
-    let need = {
-        let state = window.app().fake_cutouts.state();
-        assert_eq!((state.wanted.len(), state.order), (1, MakingOrder::Whole));
-        state.wanted[0].clone()
-    };
+    let (need, manner) = cutting(&mut window).expect("маску считают");
+    assert_eq!(manner.order, MakingOrder::Whole);
     let length = window.harness.state().controller.document();
     let length = length.clip(clip).unwrap().duration();
     assert!(need.span.duration().ticks() >= length.ticks());
     assert!(is_shown(&window, "Cutting out… 0%"));
-    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Working(0.426));
-    window.settle();
-    assert!(is_shown(&window, "Cutting out… 42%"));
-    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Ready);
-    window.settle();
-    assert!(!is_shown(&window, "Cutting out"));
+    makes(
+        &mut window,
+        MakingProgress::Working(0.426),
+        "Cutting out… 42%",
+    );
+    finishes(&mut window);
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(objects(&window, clip), vec![]);
-    window.settle();
-    assert_eq!(
-        window.app().fake_cutouts.state().wanted,
-        vec![],
-        "отменённое не считают"
-    );
+    let begun = window.app().fake_masks.state().begun.len();
+    assert_eq!(cutting(&mut window), None);
+    let state = window.app().fake_masks.state();
+    assert_eq!(state.begun.len(), begun, "отменённое не считают");
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
-    let before = window.app().fake_cutouts.state().wanted[0].cutout.clone();
+    let before = cutting(&mut window).unwrap().0.cutout;
     // Кисть с такой же подписью стоит ниже.
     window
         .harness
@@ -260,17 +260,24 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
     window.settle();
     window.settle();
     assert_eq!(objects(&window, clip)[0].edge, ObjectEdge::Hair);
-    let after = window.app().fake_cutouts.state().wanted[0].cutout.clone();
+    let after = cutting(&mut window).unwrap().0.cutout;
     assert_eq!((&after.start, after.at), (&before.start, before.at));
     assert_ne!(after.edge, before.edge);
-    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Failed(
-        media_engine::error::EngineError::NothingToTrack,
-    ));
-    window.settle();
-    assert!(is_shown(&window, "The object was not found"));
+    let failure = media_engine::error::EngineError::NothingToTrack;
+    makes(
+        &mut window,
+        MakingProgress::Failed(failure),
+        "The object was not found",
+    );
+    let begun = window.app().fake_masks.state().begun.len();
     window.click("Try again");
-    window.settle();
-    assert_eq!(window.app().fake_cutouts.state().retried, 1);
+    window.wait_until("второй попытки", |window| {
+        window.app().fake_masks.state().begun.len() > begun
+    });
+    assert_eq!(cutting(&mut window), None);
+    let again = window.app().fake_masks.state().begun.len();
+    assert_eq!(again, begun + 1, "пробуют один раз");
+    assert!(is_shown(&window, "The object was not found"));
 }
 
 #[test]
@@ -282,7 +289,7 @@ fn without_networks_the_window_offers_them_and_downloads_nothing_itself() {
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
     assert_eq!(objects(&window, clip), vec![]);
-    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    assert_eq!(cutting(&mut window), None);
 }
 
 #[test]
@@ -300,22 +307,22 @@ fn the_settings_decide_when_and_how_the_work_goes() {
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
-    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    assert_eq!(cutting(&mut window), None);
     window.click("Cut out");
-    window.settle();
-    let detail = {
-        let state = window.app().fake_cutouts.state();
-        assert_eq!(state.order, MakingOrder::RoughFirst);
-        state.wanted[0].cutout.edge.as_ref().unwrap().detail
-    };
-    assert_eq!(detail, 720);
+    window.wait_until("просьбы", |window| is_shown(window, "Cutting out"));
+    let detail = |need: &CutoutNeed| need.cutout.edge.as_ref().unwrap().detail;
+    let (need, manner) = cutting(&mut window).unwrap();
+    assert_eq!(manner.order, MakingOrder::RoughFirst);
+    assert_eq!(detail(&need), 720);
     // Другая подробность — другая маска.
     window
         .app()
         .change_settings(|own| own.object_masks.edge_size = 1440);
-    window.settle();
-    let state = window.app().fake_cutouts.state();
-    assert_eq!(state.wanted[0].cutout.edge.as_ref().unwrap().detail, 1440);
+    window.wait_until("другой маски", |window| {
+        let state = window.app().fake_masks.state();
+        let now = state.cutting.first();
+        now.is_some_and(|(need, _)| detail(need) == 1440)
+    });
 }
 
 /// Писать в плёнку может кто-то один: пока идёт экспорт, это его помощник.
@@ -325,8 +332,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
-    let wanted = window.app().fake_cutouts.state().wanted.clone();
-    assert_eq!(wanted.len(), 1);
+    let (wanted, _) = cutting(&mut window).unwrap();
     let document = window.app().document().clone();
     let folder = TempDir::new("object-export");
     let request = ExportRequest {
@@ -343,27 +349,27 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         audio: ExportAudio::Muted,
     };
     window.app().start_export(vec![request]);
-    window.settle();
-    assert!(window.app().fake_cutouts.state().wanted.is_empty());
+    window.wait_until("отпущенных плёнок", |window| {
+        window.app().fake_masks.state().cutting.is_empty()
+    });
     assert!(is_shown(&window, "Continues after the export"));
     let recipe = {
         let script = window.app().fake_exports.script();
         script.started[0].recipe().clone()
     };
-    let edge = wanted[0].cutout.edge.as_ref().unwrap();
+    let edge = wanted.cutout.edge.as_ref().unwrap();
     assert_eq!(
         (&recipe.follower, &recipe.edge),
-        (&wanted[0].cutout.follower, &edge.model)
+        (&wanted.cutout.follower, &edge.model)
     );
     assert_eq!(recipe.detail, edge.detail);
     window.app().fake_exports.send(RunEvent::Finished);
-    window.settle();
+    window.wait_until("продолжения", |window| {
+        !window.app().fake_masks.state().cutting.is_empty()
+    });
     assert!(!is_shown(&window, "Continues after the export"));
-    assert_eq!(
-        window.app().fake_cutouts.state().wanted,
-        wanted,
-        "окно досчитывает своё"
-    );
+    let again = cutting(&mut window).unwrap().0;
+    assert_eq!(again, wanted, "служба досчитывает своё");
 }
 
 /// Быстрая рука успевает нажать и отпустить между двумя кадрами окна.
@@ -407,7 +413,7 @@ fn what_the_mask_hides_is_seen_while_picking() {
         None,
         "виден готовый вид"
     );
-    let wanted = window.app().fake_cutouts.state().wanted.clone();
+    let wanted = cutting(&mut window).unwrap();
     window
         .harness
         .event(Event::ModifiersChanged(Modifiers::SHIFT));
@@ -444,7 +450,8 @@ fn what_the_mask_hides_is_seen_while_picking() {
     };
     assert_eq!(window.app().picture_for_objects(), Some(whole));
     // Показ целиком — на минуту, и начатый счёт из-за него не бросают.
-    assert_eq!(window.app().fake_cutouts.state().wanted, wanted);
+    assert_eq!(cutting(&mut window).unwrap(), wanted);
+    assert_eq!(window.app().fake_masks.state().begun.len(), 1);
 }
 
 /// Ручки края стоят у вырезанного предмета. У маски эффекта чистить цвет не от чего, и ползунка там нет.
@@ -488,9 +495,8 @@ fn the_mask_in_hand_goes_first() {
     }
     let known = objects(&window, clip);
     let first = |window: &mut Window| {
-        let wanted = window.app().fake_cutouts.state().wanted.clone();
-        assert_eq!(wanted.len(), 2);
-        let Start::Hint(hint) = wanted[0].cutout.start else {
+        let (need, _) = cutting(window).unwrap();
+        let Start::Hint(hint) = need.cutout.start else {
             panic!("это не показ предмета");
         };
         hint
@@ -498,8 +504,15 @@ fn the_mask_in_hand_goes_first() {
     assert_eq!(Some(first(&mut window)), hint_of(&known[1]));
     let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].id();
     window.app().state.edit_mask(mask);
-    window.settle();
+    window.wait_until("другой маски", |window| {
+        let state = window.app().fake_masks.state();
+        let now = state.cutting.first();
+        now.is_some_and(|(need, _)| {
+            Some(&need.cutout.start) == hint_of(&known[0]).map(Start::Hint).as_ref()
+        })
+    });
     assert_eq!(Some(first(&mut window)), hint_of(&known[0]));
+    assert_eq!(all_needs(&mut window).len(), 2, "вторую не забыли");
 }
 
 /// Щёлкнули по предмету или обвели его и, пока его разглядывали, выбрали карточку. Предмет вырезан, а Delete по-прежнему о карточке.

@@ -310,6 +310,13 @@ impl Works {
         row.is_some_and(|row| row.crew().is_busy(Post::Does(occupation)))
     }
 
+    /// Занят ли кто-нибудь такой работой.
+    #[cfg(test)]
+    pub(crate) fn is_making(&self, action: &str) -> bool {
+        let service = self.port.service(action);
+        service.is_ok_and(|service| self.is_busy(service.occupation()))
+    }
+
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.
     pub fn close(&mut self) {
         self.port.turn(Shift::Over);

@@ -3,7 +3,7 @@
 //!
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
-use super::cutout_work::CutoutWork;
+use super::cutout_desk::ReadyMasks;
 use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
@@ -18,7 +18,6 @@ use crate::{
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
-        cutout_making::CutoutMaking,
         cutouts::CutoutRecipe,
         effect_permits::EffectPermits,
         plan::PlaybackPlan,
@@ -30,7 +29,6 @@ use crate::{
         },
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
         to_media_time, to_project_time,
-        veil_making::VeilMaking,
         voice_cleaning::VoiceCleaning,
     },
     model::{
@@ -53,6 +51,7 @@ use crate::{
 };
 use effect_catalog::Effect;
 use kernel::reasons;
+use media_engine::steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress};
 use media_engine::{
     cleaning::CleaningProgress,
     denoise::{CleanShelf, NoiseLook},
@@ -63,10 +62,6 @@ use media_engine::{
     smooth::SmoothShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
-};
-use media_engine::{
-    steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress},
-    veils::VeilProgress,
 };
 use protocol::{Refusal, RefusalCode};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
@@ -117,10 +112,8 @@ struct Loaded {
     version: SeenVersion,
     offline: HashSet<MediaId>,
     permits: EffectPermits,
-    /// Сколько накидок было готово.
-    veils: usize,
-    /// Сколько раз прибавлялись вырезанные кадры и чем их вырезали.
-    cutouts: u64,
+    /// Сколько раз прибавлялось вырезанного и накрытого и чем вырезали.
+    masks: [u64; 2],
     recipe: Arc<CutoutRecipe>,
     /// Какие плавные кадры были готовы и как их рисуют.
     smooth: (SmoothShelf, u64),
@@ -178,10 +171,8 @@ pub(super) struct PlaybackBridge {
     trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
     voices: Box<dyn VoiceCleaning>,
-    /// Что проходит перед поверхностями и закрывает лежащее на них.
-    veils: Box<dyn VeilMaking>,
-    /// Вырезанные предметы.
-    cutouts: CutoutWork,
+    /// Вырезанные предметы и то, что проходит перед поверхностями. Делают их службы.
+    masks: ReadyMasks,
     /// Пути камеры без тряски.
     steady: Box<dyn SteadyMaking>,
     /// Для какой версии документа и какого ответа о них спрашивали последний раз.
@@ -221,8 +212,7 @@ impl PlaybackBridge {
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
         voices: Box<dyn VoiceCleaning>,
-        veils: Box<dyn VeilMaking>,
-        cutouts: Box<dyn CutoutMaking>,
+        masks: ReadyMasks,
         steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
         trials: EffectTrials,
@@ -237,8 +227,7 @@ impl PlaybackBridge {
             trial: None,
             builder: TimelineBuilder::default(),
             voices,
-            veils,
-            cutouts: CutoutWork::new(cutouts),
+            masks,
             steady,
             steady_seen: None,
             shelves,
@@ -263,8 +252,6 @@ impl PlaybackBridge {
         self.device = None;
         // Начатая минута бросается на полпути: закрытие её не ждёт.
         self.voices.want(Vec::new());
-        self.veils.want(Vec::new());
-        self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.arrived = None;
         self.to_carry = None;
@@ -291,8 +278,6 @@ impl PlaybackBridge {
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.
     pub(super) fn forget_ready_work(&mut self) {
         self.voices.want(Vec::new());
-        self.veils.want(Vec::new());
-        self.cutouts.allow(None);
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
@@ -449,9 +434,8 @@ impl PlaybackBridge {
             && loaded.preview.as_ref() == preview
             && loaded.looks == looks
             && loaded.detail == detail
-            // Накидка досчиталась уже после правки: монтаж прежний, а картинка другая.
-            && loaded.veils == self.veils.ready_count()
-            && loaded.cutouts == self.cutouts.edition()
+            // Маска досчиталась уже после правки: монтаж прежний, а картинка другая.
+            && loaded.masks == self.masks.grown()
             && loaded.recipe == self.shelves.recipe
             && loaded.smooth == smooth
             && loaded.clean == clean
@@ -498,8 +482,7 @@ impl PlaybackBridge {
             version,
             offline: offline.clone(),
             permits: self.trials.permits().clone(),
-            veils: self.veils.ready_count(),
-            cutouts: self.cutouts.edition(),
+            masks: self.masks.grown(),
             recipe: self.shelves.recipe.clone(),
             smooth: smooth.clone(),
             clean: clean.clone(),
@@ -521,9 +504,8 @@ impl PlaybackBridge {
                     && old.detail == detail
                     && old.permits == *self.trials.permits()
                     && old.kept_physics == self.kept_physics
-                    // Готовая накидка меняет картинку того же монтажа.
-                    && old.veils == self.veils.ready_count()
-                    && old.cutouts == self.cutouts.edition()
+                    // Готовая маска меняет картинку того же монтажа.
+                    && old.masks == self.masks.grown()
                     && old.recipe == self.shelves.recipe
                     && old.smooth == smooth
                     && old.clean == clean
@@ -556,11 +538,6 @@ impl PlaybackBridge {
         ));
         self.built = Some((timeline.clone(), output));
         self.voices.want(timeline.voices_to_clean(self.position));
-        self.veils.want(timeline.veils_to_make());
-        // Показ без масок — на минуту: из-за него начатое бросать незачем.
-        if preview.is_none_or(LivePreview::keeps_masks) {
-            self.cutouts.need(timeline.cutouts_to_make());
-        }
         let views = looks.into_iter().filter_map(|wanted| {
             let permits = self.trials.permits();
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
@@ -837,6 +814,11 @@ impl PlaybackBridge {
         }
     }
 
+    /// Чем вырезают сейчас.
+    pub(super) fn cutout_recipe(&self) -> &CutoutRecipe {
+        &self.shelves.recipe
+    }
+
     /// Полка в папке проверки: обычная лежит там, куда писать нельзя.
     #[cfg(test)]
     pub(super) fn keep_smooth_frames_in(&mut self, folder: std::path::PathBuf) {
@@ -881,17 +863,9 @@ impl PlaybackBridge {
         }
     }
 
-    pub(super) const fn cutouts(&self) -> &CutoutWork {
-        &self.cutouts
-    }
-
-    pub(super) const fn cutouts_mut(&mut self) -> &mut CutoutWork {
-        &mut self.cutouts
-    }
-
-    /// Готовы ли накидки клипа. `None`: клип о них не просил.
-    pub(super) fn veil_progress(&self, clip: ClipId) -> Option<VeilProgress> {
-        self.veils.progress(clip)
+    /// Вырезанное, что уже видно.
+    pub(super) const fn masks(&self) -> &ReadyMasks {
+        &self.masks
     }
 
     /// `None`: проигрыватель ещё ничего не получил или играет пробный монтаж.

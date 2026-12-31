@@ -1,0 +1,227 @@
+//! `tracking.surface.cover`: узнаёт, что проходит перед поверхностью, на которой лежит клип, чтобы рука или прохожий закрыли и его.
+//!
+//! Устроена как [`masks.cut_out`](super::cut_out): документа не меняет, берётся за дело сама и уступает показу. Нейросеть ей не нужна, поэтому и рука у неё своя.
+use super::{
+    cut_out::failed,
+    giving_way::giving_way,
+    known_films::{Cause, FilmOf, Named},
+    survey::{Covering, Surveys},
+};
+use crate::{
+    engine::{cutouts::CutoutRecipe, ports::input},
+    model::{ids::ClipId, knowledge::Knowledge, project::Project},
+    session::works::{
+        craft::{
+            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
+            Telling, Wanted,
+        },
+        standing::Situation,
+        tools::Tools,
+        underway::{Underway, left},
+    },
+};
+use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use media_engine::error::EngineError;
+use operations::{
+    reasons::CLIP_NOT_FOUND,
+    wire::{
+        Around,
+        ids::{Numbered as _, Ref},
+    },
+};
+use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, json};
+use std::{collections::HashSet, sync::Arc, time::Instant};
+
+pub const COVER: &str = "tracking.surface.cover";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoverInput {
+    /// Ветка. Не названа — та, которую вы показываете.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variant: Option<VariantId>,
+    /// Клип, который лежит на поверхности и уходит за проходящих или перенимает свет съёмки.
+    clip: Ref<ClipId>,
+}
+
+pub struct CoverErrand {
+    variant: VariantId,
+    clip: ClipId,
+    covering: Arc<Covering>,
+    recipe: CutoutRecipe,
+    cause: Cause,
+    ordered: Instant,
+}
+
+pub(super) struct Cover {
+    surveys: Arc<Surveys>,
+}
+
+impl Cover {
+    pub(super) const fn new(surveys: Arc<Surveys>) -> Self {
+        Self { surveys }
+    }
+}
+
+impl Craft for Cover {
+    type Input = CoverInput;
+    type Errand = CoverErrand;
+
+    fn described(&self) -> Described {
+        Described {
+            id: COVER,
+            summary: "Узнаёт, что проходит перед поверхностью, на которой лежит клип: рука, прохожий, ветка. Без этого клип остался бы поверх них. Само это начинается без просьб; как \
+                      идёт, говорит tracking.surface.progress.",
+            doing: "Studying a surface",
+            occupation: Occupation::Ahead("veils"),
+            signs: SignsOfLife::Given,
+            about: About::Project,
+            rights: &[Right::EditDirectly],
+            acts_on: ActsOn::OneVariant,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[
+                CLIP_NOT_FOUND,
+                reasons::TRACKING_NOTHING_TO_COVER,
+                reasons::ENGINE_NOT_HERE,
+                reasons::ENGINE_FAILED,
+            ],
+        }
+    }
+
+    fn variant_of(&self, input: &CoverInput) -> Option<VariantId> {
+        input.variant
+    }
+
+    fn order(
+        &self,
+        input: CoverInput,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<CoverErrand>, Refusal> {
+        let frozen = asking.frozen()?;
+        let names = input::no_names();
+        let around = Around::new(&frozen.document, &names, &frozen.knowledge);
+        let clip = input::field(input.clip, &around, "clip")?;
+        let recipe = asking
+            .settings
+            .objects
+            .cutting
+            .recipe_by_names(asking.models);
+        let survey = self.surveys.of(frozen.variant, &frozen.document, &recipe);
+        let covering = survey.cover(clip).and_then(|own| own.covering.clone());
+        let covering = covering.ok_or_else(|| {
+            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+            let refusal = refusal.because(reasons::TRACKING_NOTHING_TO_COVER);
+            refusal.in_field("clip").with("clip", clip.name())
+        })?;
+        let errand = CoverErrand {
+            variant: frozen.variant,
+            clip,
+            covering,
+            recipe,
+            cause: Cause::Asked,
+            ordered: Instant::now(),
+        };
+        Ok(Ordered::about(frozen, errand))
+    }
+
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CoverErrand>> {
+        let films = &now.tools.objects.masks().covers;
+        let models = now.tools.models.known().catalogue();
+        let recipe = now.settings.objects.cutting.recipe_by_names(models);
+        let mut documents: Vec<&'a Frozen> = now.open.documents.iter().collect();
+        documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
+        let (mut named, mut wanted) = (Vec::new(), Vec::new());
+        let mut known = HashSet::new();
+        for frozen in documents {
+            let survey = self.surveys.of(frozen.variant, &frozen.document, &recipe);
+            for own in &survey.covers {
+                named.push(Named {
+                    of: FilmOf {
+                        variant: frozen.variant,
+                        clip: own.clip,
+                        mask: None,
+                    },
+                    film: own.covering.as_ref().map(|covering| covering.print),
+                    is_next: own.covering.is_some(),
+                });
+                let Some(covering) = &own.covering else {
+                    continue;
+                };
+                if !known.insert(covering.print) || films.is_left_to_ask(covering.print) {
+                    continue;
+                }
+                let errand = CoverErrand {
+                    variant: frozen.variant,
+                    clip: own.clip,
+                    covering: Arc::clone(covering),
+                    recipe: recipe.clone(),
+                    cause: Cause::Ahead,
+                    ordered: Instant::now(),
+                };
+                let key = format!("{:016x}", covering.print);
+                wanted.push(Wanted::new(key, move || {
+                    Ordered::ahead(frozen.clone(), errand)
+                }));
+            }
+        }
+        films.names(now.open.project, named);
+        wanted
+    }
+
+    /// Вход — сама накидка: где поверхность на каждом кадре и в каком файле.
+    fn inputs(&self, errand: &CoverErrand, document: &Project, _: &Knowledge) -> Inputs {
+        let survey = self.surveys.of(errand.variant, document, &errand.recipe);
+        let known = survey.cover(errand.clip);
+        let covering = known.and_then(|own| own.covering.as_ref());
+        let covering = covering.map(|own| ("surface".to_owned(), own.print));
+        Inputs::of(covering).with_files(document.media_source(errand.covering.source))
+    }
+
+    fn make(&self, errand: &CoverErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        let own = underway.tools().objects.masks();
+        let cover_up = (own.cover_up)(underway)?;
+        let failure = own
+            .covers
+            .failure_since(errand.covering.print, errand.ordered);
+        if let Some(error) = failure {
+            return Err(failed(&error, errand.covering.source));
+        }
+        let film = own.covers.begin(errand.covering.print, errand.cause);
+        let veil = &errand.covering.veil;
+        let outcome = giving_way(underway, |is_wanted| {
+            cover_up(veil, &mut |share| {
+                film.report(share);
+                underway.report_in_loop(share);
+                is_wanted()
+            })
+        });
+        if outcome == Err(EngineError::Cancelled) {
+            return Err(left());
+        }
+        film.end(&outcome);
+        outcome.map_err(|error| {
+            eprintln!("Накидка не вышла: {error}");
+            failed(&error, errand.covering.source)
+        })?;
+        let mut told = Map::new();
+        told.insert("frames".to_owned(), json!(veil.frames.len()));
+        Ok(Made::told(told))
+    }
+
+    fn readings(&self) -> Vec<Telling> {
+        vec![super::progress::of_covers()]
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        super::progress::read(asked, &tools.objects.masks().covers, &tools.attention)
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::services::objects::trials::cover()
+    }
+}

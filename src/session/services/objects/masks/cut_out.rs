@@ -1,0 +1,374 @@
+//! `masks.cut_out`: вырезает предмет на всём, что монтаж показывает из файла.
+//!
+//! Документа служба не меняет: готовое лежит на полке плёнок, и находят его по отпечатку. Поэтому берётся за дело и сама, без просьб: маску, которой не хватает монтажу, досчитывает
+//! впрок, а ту, что под рукой, — раньше всех.
+//!
+//! Предмет вырезают из файла, а не из клипа. Разрезали клип, показали его в другой ветке — плёнка та же, и работа над ней одна.
+use super::{
+    giving_way::giving_way,
+    known_films::{Cause, FilmOf, Named},
+    survey::{Cut, Surveys},
+};
+use crate::{
+    engine::{cutouts::CutoutRecipe, ports::input, to_media_time, to_project_time},
+    model::{
+        ids::{ClipId, MaskId, MediaId},
+        knowledge::Knowledge,
+        project::{Clip, Project},
+        time::TimeSpan,
+    },
+    session::{
+        services::objects::footage::Part,
+        works::{
+            craft::{
+                About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
+                Telling, Wanted,
+            },
+            standing::Situation,
+            tools::Tools,
+            underway::{Underway, left},
+        },
+    },
+};
+use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use media_engine::{
+    cutouts::{Manner, Urgency},
+    error::EngineError,
+    timeline::{CutoutNeed, ShownTakes},
+};
+use model_store::Presence;
+use operations::{
+    reasons::{CLIP_NOT_FOUND, MASK_NOT_FOUND},
+    wire::{
+        Around, Wire as _,
+        ids::{Numbered as _, Ref},
+    },
+};
+use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, json};
+use std::{collections::HashSet, sync::Arc, time::Instant};
+
+pub const CUT_OUT: &str = "masks.cut_out";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CutOutInput {
+    /// Ветка. Не названа — та, которую вы показываете.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variant: Option<VariantId>,
+    clip: Ref<ClipId>,
+    /// Маска-предмет этого клипа: своя, у эффекта или силуэт для частиц.
+    mask: Ref<MaskId>,
+}
+
+impl CutOutInput {
+    /// Та же просьба от своего кода.
+    pub fn of(variant: VariantId, clip: ClipId, mask: MaskId) -> Self {
+        Self {
+            variant: Some(variant),
+            clip: Ref::write(&clip),
+            mask: Ref::write(&mask),
+        }
+    }
+}
+
+pub struct CutOutErrand {
+    variant: VariantId,
+    /// По этому клипу и этой маске плёнку находят в документе снова.
+    clip: Clip,
+    mask: MaskId,
+    cut: Arc<Cut>,
+    /// С именами сетей вместо папок.
+    recipe: CutoutRecipe,
+    cause: Cause,
+    ordered: Instant,
+}
+
+pub(super) struct CutOut {
+    surveys: Arc<Surveys>,
+}
+
+impl CutOut {
+    pub(super) const fn new(surveys: Arc<Surveys>) -> Self {
+        Self { surveys }
+    }
+
+    fn errand(
+        frozen: &Frozen,
+        (clip, mask): (ClipId, MaskId),
+        cut: &Arc<Cut>,
+        (recipe, cause): (&CutoutRecipe, Cause),
+    ) -> Option<CutOutErrand> {
+        Some(CutOutErrand {
+            variant: frozen.variant,
+            clip: clip_anywhere(&frozen.document, clip)?.clone(),
+            mask,
+            cut: Arc::clone(cut),
+            recipe: recipe.clone(),
+            cause,
+            ordered: Instant::now(),
+        })
+    }
+}
+
+/// Клип любого монтажа, открыт тот или нет.
+fn clip_anywhere(document: &Project, clip: ClipId) -> Option<&Clip> {
+    let montages = document.sequences();
+    let mut clips = montages.flat_map(|(_, montage)| montage.clips());
+    clips.find(|own| own.id() == clip)
+}
+
+impl Craft for CutOut {
+    type Input = CutOutInput;
+    type Errand = CutOutErrand;
+
+    fn described(&self) -> Described {
+        Described {
+            id: CUT_OUT,
+            summary: "Вырезает предмет на всём, что монтаж показывает из его файла. Само это начинается без просьб, если так выбрано в настройках; просьба ставит маску первой. Как \
+                      идёт каждая, говорит masks.progress.",
+            doing: "Cutting out an object",
+            occupation: Occupation::Ahead("masks"),
+            signs: SignsOfLife::Given,
+            about: About::Project,
+            rights: &[Right::EditDirectly],
+            acts_on: ActsOn::OneVariant,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[
+                CLIP_NOT_FOUND,
+                MASK_NOT_FOUND,
+                reasons::MASKS_NOT_SHOWN,
+                reasons::MASKS_MODEL_ABSENT,
+                reasons::ENGINE_NOT_HERE,
+                reasons::ENGINE_FAILED,
+            ],
+        }
+    }
+
+    fn variant_of(&self, input: &CutOutInput) -> Option<VariantId> {
+        input.variant
+    }
+
+    fn order(
+        &self,
+        input: CutOutInput,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<CutOutErrand>, Refusal> {
+        let frozen = asking.frozen()?;
+        let names = input::no_names();
+        let around = Around::new(&frozen.document, &names, &frozen.knowledge);
+        let clip = input::field(input.clip, &around, "clip")?;
+        let mask = input::field(input.mask, &around, "mask")?;
+        let absent = |reason, field: &str| {
+            let refusal = Refusal::new(RefusalCode::NotFound).because(reason);
+            refusal.in_field(field)
+        };
+        if clip_anywhere(&frozen.document, clip).is_none() {
+            return Err(absent(CLIP_NOT_FOUND, "clip").with("clip", clip.name()));
+        }
+        let recipe = asking
+            .settings
+            .objects
+            .cutting
+            .recipe_by_names(asking.models);
+        let survey = self.surveys.of(frozen.variant, &frozen.document, &recipe);
+        let known = survey.mask(clip, mask);
+        let known =
+            known.ok_or_else(|| absent(MASK_NOT_FOUND, "mask").with("mask", mask.name()))?;
+        let errand = known
+            .cut
+            .as_ref()
+            .and_then(|cut| Self::errand(&frozen, (clip, mask), cut, (&recipe, Cause::Asked)));
+        let errand = errand.ok_or_else(|| {
+            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+            let refusal = refusal.because(reasons::MASKS_NOT_SHOWN);
+            refusal.in_field("mask").with("mask", mask.name())
+        })?;
+        Ok(Ordered::about(frozen, errand))
+    }
+
+    /// Плёнки, которых не хватает: сначала та, на которую смотрят, потом те, о которых просили, потом остальные; ветка под глазами раньше других.
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CutOutErrand>> {
+        let tools = now.tools;
+        let films = &tools.objects.masks().cutouts;
+        let cutting = &now.settings.objects.cutting;
+        let known_models = tools.models.known();
+        let recipe = cutting.recipe_by_names(known_models.catalogue());
+        let networks = cutting.networks(known_models.catalogue());
+        let mut networks = networks.iter();
+        let has_networks = networks.all(|model| known_models.presence(model) == Presence::Ready);
+        let looked_at = tools.attention.looked_at().mask;
+        let mut documents: Vec<&'a Frozen> = now.open.documents.iter().collect();
+        documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
+        let open: Vec<_> = documents.iter().map(|frozen| frozen.variant).collect();
+        self.surveys.keep(&open);
+
+        let (mut named, mut wanted) = (Vec::new(), Vec::new());
+        let mut known = HashSet::new();
+        for frozen in documents {
+            let survey = self.surveys.of(frozen.variant, &frozen.document, &recipe);
+            for own in &survey.masks {
+                let of = FilmOf {
+                    variant: frozen.variant,
+                    clip: own.clip,
+                    mask: Some(own.mask),
+                };
+                let is_asked = films.is_asked(of);
+                let is_next = own.cut.is_some()
+                    && has_networks
+                    && !films.is_stopped(of)
+                    && (cutting.starts_at_once || is_asked);
+                named.push(Named {
+                    of,
+                    film: own.cut.as_ref().map(|cut| cut.print),
+                    is_next,
+                });
+                let Some(cut) = own.cut.as_ref().filter(|_| is_next) else {
+                    continue;
+                };
+                let is_looked_at = frozen.variant == now.open.shown && looked_at == Some(own.mask);
+                let turn = match (is_looked_at, is_asked) {
+                    (true, _) => Turn::LookedAt,
+                    (false, true) => Turn::Asked,
+                    (false, false) => Turn::Ahead,
+                };
+                wanted.push((turn, frozen, (own.clip, own.mask), Arc::clone(cut)));
+            }
+        }
+        films.names(now.open.project, named);
+        // Сортировка устойчивая: остальные остаются в порядке монтажа.
+        wanted.sort_by_key(|(turn, ..)| *turn);
+        wanted.retain(|(.., cut)| known.insert(cut.print) && !films.is_left_to_ask(cut.print));
+        let wanted = wanted.into_iter().filter_map(|(turn, frozen, of, cut)| {
+            let errand = Self::errand(frozen, of, &cut, (&recipe, Cause::Ahead))?;
+            let key = format!("{:016x}", cut.print);
+            let own = Wanted::new(key, move || Ordered::ahead(frozen.clone(), errand));
+            Some(match turn {
+                Turn::LookedAt | Turn::Asked => own.overtaking(),
+                Turn::Ahead => own,
+            })
+        });
+        wanted.collect()
+    }
+
+    /// Вход — сама плёнка: предмет, сети и куски файла, которые показывают. Остальной монтаж вправе меняться.
+    fn inputs(&self, errand: &CutOutErrand, document: &Project, _: &Knowledge) -> Inputs {
+        let survey = self.surveys.of(errand.variant, document, &errand.recipe);
+        let known = survey.mask(errand.clip.id(), errand.mask);
+        let film = known.and_then(|own| own.cut.as_ref());
+        let film = film.map(|cut| ("film".to_owned(), cut.print));
+        Inputs::of(film).with_files(document.media_source(errand.cut.source))
+    }
+
+    fn make(&self, errand: &CutOutErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        let own = underway.tools().objects.masks();
+        let shown = with_folders(&errand.cut.shown, underway)?;
+        let cut_out = (own.cut_out)(underway)?;
+        if let Some(error) = own.cutouts.failure_since(errand.cut.print, errand.ordered) {
+            return Err(failed(&error, errand.cut.source));
+        }
+        let film = own.cutouts.begin(errand.cut.print, errand.cause);
+        let mut needs = shown.needs();
+        put_first(&mut needs, &shown, errand, underway.tools());
+        let manner = Manner {
+            order: underway.settings().objects.cutting.order,
+            urgency: Urgency::Background,
+        };
+        let count = needs.len().max(1) as f32;
+        let mut outcome = Ok(());
+        for (done, need) in needs.iter().enumerate() {
+            let report = |share: f32| {
+                let whole = (done as f32 + share) / count;
+                film.report(whole);
+                underway.report_in_loop(whole);
+            };
+            outcome = giving_way(underway, |is_wanted| {
+                cut_out(need, manner, is_wanted, &report)
+            });
+            if outcome.is_err() {
+                break;
+            }
+        }
+        if outcome == Err(EngineError::Cancelled) {
+            return Err(left());
+        }
+        film.end(&outcome);
+        outcome.map_err(|error| {
+            // Подробности с путями остаются владельцу.
+            eprintln!("Маска не вышла: {error}");
+            failed(&error, errand.cut.source)
+        })?;
+        let parts = shown.spans.iter().map(|span| {
+            let [start, end] = [span.start, span.end].map(to_project_time);
+            Part::write(TimeSpan::new(start, end))
+        });
+        let mut told = Map::new();
+        told.insert("parts".to_owned(), json!(parts.collect::<Vec<_>>()));
+        Ok(Made::told(told))
+    }
+
+    fn readings(&self) -> Vec<Telling> {
+        vec![super::progress::of_masks()]
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        super::progress::read(asked, &tools.objects.masks().cutouts, &tools.attention)
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::services::objects::trials::cut_out()
+    }
+}
+
+pub(super) fn failed(error: &EngineError, source: MediaId) -> Refusal {
+    input::engine_failed(error).with("media", source.name())
+}
+
+/// Чей черёд.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    LookedAt,
+    Asked,
+    Ahead,
+}
+
+/// Тот же предмет, но сети названы папками на этом компьютере. Модель могли удалить мимо программы, поэтому смотрят на диск.
+fn with_folders(shown: &ShownTakes, underway: &Underway<'_>) -> Result<ShownTakes, Refusal> {
+    let models = &underway.tools().models;
+    let cutting = &underway.settings().objects.cutting;
+    let networks = cutting.networks(models.known().catalogue());
+    let absent = networks
+        .iter()
+        .find(|model| models.look_at(model) != Presence::Ready);
+    if let Some(absent) = absent {
+        let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+        let refusal = refusal.because(reasons::MASKS_MODEL_ABSENT);
+        return Err(refusal.with("model", absent.id.as_str()));
+    }
+    let [holder, edge] = networks.map(|model| models.known().folder(&model));
+    Ok(ShownTakes {
+        takes: shown.takes.each(|cutout| {
+            cutout.follower.clone_from(&holder);
+            if let Some(care) = &mut cutout.edge {
+                care.model.clone_from(&edge);
+            }
+        }),
+        ..shown.clone()
+    })
+}
+
+/// Первой считают ту правку, на которую сейчас смотрят.
+fn put_first(needs: &mut [CutoutNeed], shown: &ShownTakes, errand: &CutOutErrand, tools: &Tools) {
+    let at = tools.attention.looked_at().moment;
+    if !errand.clip.timeline().contains(at) {
+        return;
+    }
+    let seen = shown
+        .takes
+        .main_at(to_media_time(errand.clip.frame_moment_at(at)));
+    needs.sort_by_key(|need| Some(&need.cutout) != seen);
+}

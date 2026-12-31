@@ -123,6 +123,35 @@ impl Start {
         start.prepared(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
     }
 
+    /// На том же видео щелчком отмечен предмет, который надо вырезать.
+    pub(super) fn with_a_shown_object() -> Self {
+        let start = Self::with_street();
+        let mut clips = start
+            .project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips());
+        let street = clips.find(|clip| clip.media_source() == start.street);
+        let street = street.expect("клип видео").id();
+        let mask = json!({
+            "shape": "object",
+            "object": { "shown_at": "0s", "clues": [{ "at": [0.5, 0.5], "side": "object" }] },
+        });
+        let add = json!({ "clip": id(street), "owner": "clip", "mask": mask });
+        start.prepared(&[("mask.add", add)])
+    }
+
+    /// Вырезанный предмет и клип, на котором он отмечен.
+    pub(super) fn shown_object(&self) -> (ClipId, crate::model::ids::MaskId) {
+        let mut clips = self.project.tracks().iter().flat_map(|track| track.clips());
+        let found = clips.find_map(|clip| {
+            let mut masks = clip.all_masks().map(|(_, mask)| mask);
+            let mask = masks.find(|mask| mask.object().is_some())?;
+            Some((clip.id(), mask.id()))
+        });
+        found.expect("отмеченный предмет")
+    }
+
     /// Номер дорожки клипа таким, каким её называют в просьбах.
     pub(super) fn track_of(&self, clip: ClipId) -> String {
         let mut tracks = self.project.tracks().iter();

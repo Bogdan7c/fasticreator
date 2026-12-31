@@ -157,7 +157,11 @@ impl Craft for Repair {
         };
         let repair = frozen.document.track_repair(&spot);
         let repair = repair.ok_or_else(|| out_of_range("pose"))?;
-        let network = Called::of(input.network, &asking.settings.objects, asking.models)?;
+        let network = Called::of(
+            input.network,
+            &asking.settings.objects.searching,
+            asking.models,
+        )?;
         let errand = RepairErrand {
             variant: frozen.variant,
             spot,

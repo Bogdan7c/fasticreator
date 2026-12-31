@@ -47,10 +47,6 @@ pub enum Occupation {
     Helpers,
     /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
     /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     Ahead(&'static str),
 }
 
@@ -190,10 +186,6 @@ impl<Errand> Ordered<Errand> {
     }
 
     /// То же, когда никто не ждёт: готовят впрок.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn ahead(frozen: Frozen, errand: Errand) -> Self {
         Self {
             priority: Priority::Background,
@@ -227,10 +219,6 @@ pub struct Wanted<'a, Errand> {
 }
 
 impl<'a, Errand> Wanted<'a, Errand> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
         Self {
             key: key.into(),
@@ -241,10 +229,6 @@ impl<'a, Errand> Wanted<'a, Errand> {
 
     /// Ждать, пока кончится начатое, этому делу нельзя: человек смотрит на него прямо сейчас. Начатое бросают, а когда дойдёт очередь — берутся за него снова, и посчитанного
     /// на полке уже не считают. Остальные дела служба называет по-прежнему: не выйдет это — возьмутся за них.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn overtaking(self) -> Self {
         Self {
             overtakes: true,

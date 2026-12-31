@@ -233,9 +233,8 @@ impl EditorApp {
         let models =
             |own: &WorkspaceSettings| (own.tracking.model.clone(), own.object_masks.model.clone());
         if models(&now) != models(before) {
-            let (holder, edge) = models(&now);
-            let chosen = [holder.as_deref(), edge.as_deref()];
-            self.objects.follow_settings(chosen, &self.controller);
+            let cutting = now.of_works().objects.cutting;
+            self.objects.follow_settings(&cutting, &self.controller);
         }
         if now.speech_model != before.speech_model {
             let model = now.speech_model.as_deref();
@@ -397,6 +396,8 @@ impl EditorApp {
         if std::mem::take(&mut self.is_clearing_cache) {
             // Нужное открытому проекту посчитается снова.
             self.playback.forget_ready_work();
+            // И службам: сделанного ими на диске больше нет.
+            self.engine_ports.afresh().all();
             self.frames_ahead.look_at_disk();
             self.originals.look_at_disk();
             self.proxies.look_at_disk();

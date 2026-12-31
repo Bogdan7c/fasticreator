@@ -33,14 +33,7 @@ const STEPS: u8 = 17;
 pub(super) fn path_of(veil: &Veil) -> Result<PathBuf> {
     let mut name = Fingerprint::of_file(&veil.source)?;
     name.add(&VERSION.to_le_bytes());
-    name.add(format!("{:?}", veil.profile).as_bytes());
-    for frame in veil.frames.iter() {
-        name.add(&frame.from.ticks().to_le_bytes());
-        for side in frame.surface.0.as_flattened() {
-            name.add(&side.to_le_bytes());
-        }
-        name.add(&[u8::from(frame.is_sure)]);
-    }
+    veil.add_shape(&mut name);
     Ok(veil.shelf.folder().join(name.name()))
 }
 

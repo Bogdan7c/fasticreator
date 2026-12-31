@@ -74,12 +74,6 @@ pub enum PreviewPlace {
 }
 
 impl LivePreview {
-    /// Показывает ли он настоящие маски документа. Только по такому показу видно, какие из них считать: примерка
-    /// под мышью меняется каждую секунду, а показ без масок ничего о них не говорит.
-    pub const fn keeps_masks(&self) -> bool {
-        matches!(self, Self::Revealed { .. })
-    }
-
     /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
     pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<SoundKey> {
         let Self::Motion(parts) = self else {

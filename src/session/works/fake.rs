@@ -1,10 +1,12 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
-    Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
+    Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
+    attention::Attention,
 };
 use crate::{
     engine::{
-        models::fake::FakeModels,
+        mask_making::fake::{FakeMaskMaking, MakingProgress},
+        models::{ModelLibrary as _, fake::FakeModels},
         object_tracking::fake::FakeObjectTracking,
         ports::{Kit, Workshop},
         provider::examine_until,
@@ -18,17 +20,23 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::objects::{Objects, Seeking, networks::Searching},
+    session::services::objects::{
+        ObjectChoices, Objects, Seeking,
+        masks::{MaskTools, cutting::Cutting},
+        networks::Searching,
+    },
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
 use media_engine::{
     Gpu, Neural,
+    cutouts::MakingOrder,
     error::EngineError,
     test_support::media,
     time::MediaTime,
     tracking::{Sighting, TrackOrder, Trust},
 };
+use model_store::Presence;
 use projection::Quad;
 use protocol::{Refusal, RefusalCode};
 use std::{
@@ -186,6 +194,75 @@ fn follow_fake(
     Err(EngineError::Cancelled)
 }
 
+/// Маски и накидки, которые делает вот этот. Ход задаёт проверка, а служба ведёт себя с ним как с настоящим: слышит долю и спрашивает, нужно ли ещё.
+pub fn masks(making: &FakeMaskMaking) -> MaskTools {
+    let (cutting, covering) = (making.clone(), making.clone());
+    MaskTools::made_by(
+        Arc::new(move |_| {
+            let making = cutting.clone();
+            Ok(Box::new(move |need, manner, is_wanted, report| {
+                {
+                    let mut state = making.state();
+                    state.begun.push(need.clone());
+                    state.cutting.push((need.clone(), manner));
+                }
+                let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
+                    share.into_iter().for_each(report);
+                    making.state().steps += 1;
+                    is_wanted()
+                });
+                making.state().cutting.retain(|(own, _)| own != need);
+                ended
+            }))
+        }),
+        Arc::new(move |_| {
+            let making = covering.clone();
+            Ok(Box::new(move |veil, watch| {
+                let own = Arc::new(veil.clone());
+                making.state().veiling.push(own.clone());
+                let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
+                    watch(share.unwrap_or(0.0))
+                });
+                making.state().veiling.retain(|veil| *veil != own);
+                ended
+            }))
+        }),
+    )
+}
+
+/// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
+pub fn prompt_objects() -> Objects {
+    let making = FakeMaskMaking::default();
+    make_at_once(&making);
+    objects(&prompt_tracker()).masked_by(masks(&making))
+}
+
+/// То же от исполнителя, который уже есть у окна.
+pub fn make_at_once(making: &FakeMaskMaking) {
+    let mut state = making.state();
+    state.progress = Some(MakingProgress::Ready);
+    state.veil_progress = Some(MakingProgress::Ready);
+}
+
+/// `step` слышит долю, если она есть, и отвечает, нужно ли ещё.
+fn make_fake(
+    progress: impl Fn() -> Option<MakingProgress>,
+    step: &mut dyn FnMut(Option<f32>) -> bool,
+) -> Result<(), EngineError> {
+    loop {
+        let share = match progress() {
+            None => None,
+            Some(MakingProgress::Working(share)) => Some(share),
+            Some(MakingProgress::Ready) => return Ok(()),
+            Some(MakingProgress::Failed(error)) => return Err(error),
+        };
+        if !step(share) {
+            return Err(EngineError::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// Трекер, который отвечает сразу: предмет на каждом кадре там же, где его обвели, только едет вправо на сотую долю картинки в секунду.
 pub fn prompt_tracker() -> FakeObjectTracking {
     let tracker = FakeObjectTracking::default();
@@ -222,6 +299,30 @@ fn sliding(order: &TrackOrder) -> Vec<Sighting> {
     frames.map(sighting).collect()
 }
 
+/// Память о моделях, которых здесь нет.
+pub fn known_models() -> KnownModels {
+    ModelShelf::new(Arc::new(FakeModels::default()))
+        .known()
+        .clone()
+}
+
+/// Библиотека, где уже есть модели, которые вырезают предметы.
+pub fn library_for_masks() -> FakeModels {
+    let library = FakeModels::default();
+    let cutting = settings().now().objects.cutting;
+    for model in cutting.networks(library.catalogue()) {
+        library.put(&model.id, Presence::Ready);
+    }
+    library
+}
+
+/// Память о такой библиотеке: на диск уже сходили.
+pub fn models_for_masks() -> ModelShelf {
+    let shelf = ModelShelf::new(Arc::new(library_for_masks()));
+    shelf.look_at_all();
+    shelf
+}
+
 /// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     Tools {
@@ -241,9 +342,23 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
-        objects: Searching {
-            network: None,
-            pace: None,
+        objects: ObjectChoices {
+            searching: Searching {
+                network: None,
+                pace: None,
+            },
+            cutting: Cutting {
+                starts_at_once: true,
+                order: MakingOrder::Whole,
+                holder: None,
+                edge: None,
+                detail: 1080,
+                soft_reach: 0.03,
+                hair_reach: 0.06,
+                hardness: 0.85,
+                fix_blend: 0.3,
+            },
+            shelf_limit: u64::MAX,
         },
     })
 }

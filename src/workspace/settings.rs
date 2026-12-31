@@ -24,7 +24,9 @@ use crate::{
         described::{Limits, described},
     },
     saving::Autosaving,
-    session::{ClientSettings, door::DoorSettings, works::Chosen},
+    session::{
+        ClientSettings, door::DoorSettings, services::objects::ObjectChoices, works::Chosen,
+    },
     spoken::gaps::GapRules,
     theme::ThemeChoice,
 };
@@ -409,7 +411,11 @@ impl WorkspaceSettings {
         Chosen {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
-            objects: self.tracking.searching(),
+            objects: ObjectChoices {
+                searching: self.tracking.searching(),
+                cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
+                shelf_limit: self.storage.limit(),
+            },
         }
     }
 

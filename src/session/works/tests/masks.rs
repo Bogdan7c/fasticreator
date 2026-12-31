@@ -1,0 +1,498 @@
+//! Маски и накидки, за которые службы берутся сами: чей черёд, кому уступают, что помнят и что слышит программа.
+use super::*;
+use crate::{
+    engine::{
+        mask_making::fake::{FakeMaskMaking, MakingProgress},
+        shelves::Shelves,
+    },
+    export::{
+        ExportAudio, ExportDesk, ExportFormat, ExportQuality, ExportRequest, RunEvent,
+        fake::FakeRunner,
+    },
+    model::{
+        ids::{ClipId, MaskId},
+        mask::{MaskObject, MaskOwner, MaskTemplate, ObjectEdge},
+        project::{ClipSpec, LinkPolicy, MaskEdit, Speed},
+        time::{TICKS_PER_SECOND, TimeRange},
+    },
+    session::services::objects::{
+        masks::{FilmOf, FilmState, cover::COVER, cut_out::CUT_OUT},
+        trials::cut_film,
+    },
+    test_support::TempDir,
+};
+use media_engine::{error::EngineError, timeline::CutoutNeed};
+
+/// Стенд, где вырезан один предмет, а титр уходит за проходящих перед поверхностью. Делает всё подставной, ход задаёт проверка.
+struct Studio {
+    bench: Bench,
+    making: FakeMaskMaking,
+    runner: FakeRunner,
+    desk: ExportDesk,
+    clip: ClipId,
+    title: ClipId,
+    mask: MaskId,
+}
+
+impl Studio {
+    fn new() -> Self {
+        Self::choosing(|_| ())
+    }
+
+    /// `choose` меняет настройки человека раньше, чем откроется монтаж.
+    fn choosing(choose: impl FnOnce(&mut Chosen)) -> Self {
+        let making = FakeMaskMaking::default();
+        // Накидка здесь ни при чём, пока о ней не спросят.
+        making.state().veil_progress = Some(MakingProgress::Ready);
+        let runner = FakeRunner::default();
+        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        let bench = Bench::with(|tools| {
+            tools.objects = tools.objects.clone().masked_by(fake::masks(&making));
+            tools.models = fake::models_for_masks();
+            // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
+            tools.attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
+        });
+        choose(&mut bench.chosen.lock().unwrap());
+        let (scene, film, mask) = cut_film();
+        bench.host.open(Opened::new(film)).unwrap();
+        Self {
+            bench,
+            making,
+            runner,
+            desk,
+            clip: scene.clip,
+            title: scene.title,
+            mask,
+        }
+    }
+
+    fn until(&self, what: &str, is_so: impl Fn() -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(
+                Instant::now() < deadline,
+                "не дождались: {what}; маски: {}",
+                self.progress("masks.progress", self.clip)
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn begun(&self) -> usize {
+        self.making.state().begun.len()
+    }
+
+    fn is_cutting(&self) -> bool {
+        !self.making.state().cutting.is_empty()
+    }
+
+    fn makes(&self, progress: MakingProgress) {
+        self.making.state().progress = Some(progress);
+    }
+
+    /// Что о ходе слышит программа.
+    fn progress(&self, query: &str, clip: ClipId) -> Value {
+        let input = json!({ "clip": named(clip) });
+        self.bench.reads(self.bench.owner, query, input).unwrap()
+    }
+
+    fn state(&self) -> String {
+        let told = self.progress("masks.progress", self.clip);
+        told[0]["state"].as_str().unwrap_or("не названа").to_owned()
+    }
+
+    fn is(&self, state: &str) {
+        self.until(state, || self.state() == state);
+    }
+
+    /// Служба узнала обо всём, что уже случилось: спрашивают её кругами, и второй круг начинается после того, как кончился первый.
+    fn is_asked_again(&self) {
+        let films = &self.bench.engine.objects().masks().cutouts;
+        for _ in 0..2 {
+            let before = films.rounds();
+            self.edits_beside();
+            self.until("вопроса", || films.rounds() > before);
+        }
+    }
+
+    /// Служба узнала обо всём и взялась за то, за что берётся.
+    fn is_heard(&self) {
+        self.is_asked_again();
+        let works = &self.bench.engine.works;
+        self.until("дела", || {
+            self.is_cutting() || !works.is_making(CUT_OUT)
+        });
+    }
+
+    /// Правка, до которой маскам нет дела: метка на линейке.
+    fn edits_beside(&self) {
+        // На один кадр две метки не ставят.
+        let known = self.bench.document().markers().len() as i64;
+        let at = Time::from_ticks(TICKS_PER_SECOND * (known + 1) / 10);
+        self.bench.person(EditorCommand::AddMarker { at });
+    }
+
+    /// Человек поправил маску: край ищут иначе, и плёнка нужна другая.
+    fn changes_the_edge(&self, clip: ClipId, mask: MaskId) {
+        let document = self.bench.document();
+        let object = document.clip(clip).unwrap().mask(mask).unwrap().object();
+        let mut object = object.unwrap().clone();
+        object.edge = ObjectEdge::Hair;
+        self.bench.person(EditorCommand::EditClipMask {
+            clip,
+            edit: MaskEdit::Object { mask, object },
+        });
+    }
+
+    /// Рядом стоит ещё один клип того же файла, и на нём вырезан тот же предмет, но край у него — волосы: плёнка нужна другая.
+    fn cuts_another(&self) -> (ClipId, MaskId) {
+        let document = self.bench.document();
+        let own = document.clip(self.clip).unwrap();
+        let object = own.mask(self.mask).unwrap().object().unwrap();
+        let object = MaskObject {
+            edge: ObjectEdge::Hair,
+            ..object.clone()
+        };
+        let before: Vec<ClipId> = self.clips();
+        let media = own.media_source().unwrap();
+        let range = TimeRange::new(Time::ZERO, own.duration()).unwrap();
+        let spec = ClipSpec::media("again", media, range, Time::ZERO, Speed::NORMAL);
+        self.bench.person(EditorCommand::ConnectClip { spec });
+        let mut now = self.clips().into_iter();
+        let clip = now.find(|clip| !before.contains(clip)).unwrap();
+        self.bench.person(EditorCommand::EditClipMask {
+            clip,
+            edit: MaskEdit::Add {
+                owner: MaskOwner::Clip,
+                template: MaskTemplate::cut_out(object),
+            },
+        });
+        (clip, self.mask_of(clip))
+    }
+
+    fn clips(&self) -> Vec<ClipId> {
+        let document = self.bench.document();
+        let clips = document.tracks().iter().flat_map(|track| track.clips());
+        clips.map(|clip| clip.id()).collect()
+    }
+
+    fn mask_of(&self, clip: ClipId) -> MaskId {
+        let document = self.bench.document();
+        let clip = document.clip(clip).unwrap();
+        let mut masks = clip.all_masks().map(|(_, mask)| mask);
+        masks.find(|mask| mask.object().is_some()).unwrap().id()
+    }
+
+    fn plays(&self, is_playing: bool, mask: Option<MaskId>) {
+        let attention = &self.bench.engine.works.tools().attention;
+        attention.watch(attention::Sight {
+            at: Duration::from_secs(1),
+            version: 1,
+            is_in_hand: false,
+            is_playing,
+            awaits_frame: false,
+            looked_at: attention::LookedAt {
+                mask,
+                moment: Time::ZERO,
+            },
+        });
+    }
+
+    fn exports(&self, folder: &TempDir) {
+        let document = self.bench.document();
+        let settings = document.settings();
+        let request = ExportRequest {
+            output: folder.file("film.mp4"),
+            publishing: Default::default(),
+            range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
+            frame_size: settings.frame_size(),
+            frame_rate: settings.frame_rate(),
+            format: ExportFormat::ALL[0],
+            quality: ExportQuality::Standard,
+            audio: ExportAudio::Muted,
+            spare: Default::default(),
+            row: None,
+            frame: None,
+        };
+        let shelves = Shelves::within("/nonexistent");
+        let mut queue = self.desk.queue();
+        let submitted = queue.submit(request, &document, Default::default(), &shelves);
+        submitted.unwrap();
+        queue.advance();
+    }
+}
+
+fn named(clip: ClipId) -> String {
+    format!("clip:{}", clip.value())
+}
+
+fn reach(need: &CutoutNeed) -> f32 {
+    need.cutout.edge.as_ref().unwrap().band.reach
+}
+
+/// Никто не просил, а маска вырезается, и программа видит, сколько готово. Документ от этого не меняется, а посчитанное второй раз не считают, сколько бы ни правили рядом.
+#[test]
+fn a_mask_is_cut_out_without_being_asked() {
+    let studio = Studio::new();
+    studio.is("working");
+    assert!(studio.is_cutting());
+    studio.makes(MakingProgress::Working(0.5));
+    let share = || studio.progress("masks.progress", studio.clip)[0]["progress"].clone();
+    // У маски два показа: щелчок и правка, и первый готов наполовину.
+    studio.until("четверти", || share() == json!(0.25));
+    let revision = studio.bench.host.revision();
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    assert_eq!(studio.bench.host.revision(), revision, "документ не тронут");
+    assert_eq!(studio.begun(), 2);
+    studio.is_heard();
+    assert_eq!((studio.begun(), studio.state().as_str()), (2, "ready"));
+
+    // Поправили маску — нужна другая плёнка.
+    studio.changes_the_edge(studio.clip, studio.mask);
+    studio.until("новой плёнки", || studio.begun() == 4);
+    studio.is("ready");
+    let begun = studio.making.state().begun.clone();
+    assert!(reach(&begun[3]) > reach(&begun[0]));
+}
+
+/// Идёт показ — вырезание стоит и сети не трогает, а плёнки остаются у него. Остановили — продолжает с того же места.
+#[test]
+fn cutting_gives_way_to_a_show() {
+    let studio = Studio::new();
+    studio.is("working");
+    studio.makes(MakingProgress::Working(0.4));
+    studio.plays(true, None);
+    studio.is("paused");
+    studio.until("паузы", || {
+        let asked = studio.making.state().steps;
+        std::thread::sleep(Duration::from_millis(30));
+        studio.making.state().steps == asked
+    });
+    assert_eq!(studio.begun(), 1, "плёнки не закрывали");
+    assert!(studio.is_cutting());
+    studio.plays(false, None);
+    studio.is("working");
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    assert_eq!(studio.begun(), 2);
+}
+
+/// Писать в плёнку может кто-то один. Начался экспорт — вырезание её бросает, а кончился — берётся снова.
+#[test]
+fn an_export_has_the_films_for_itself() {
+    let studio = Studio::new();
+    studio.is("working");
+    let folder = TempDir::new("masks-export");
+    studio.exports(&folder);
+    studio.until("плёнок", || !studio.is_cutting());
+    studio.is("paused");
+    let begun = studio.begun();
+    studio.is_asked_again();
+    assert_eq!(studio.begun(), begun, "экспорт досчитывает сам");
+    studio.runner.send(RunEvent::Finished);
+    studio.desk.queue().advance();
+    studio.until("продолжения", || studio.is_cutting());
+    let begun_at = |at: usize| studio.making.state().begun[at].clone();
+    assert_eq!(begun_at(begun), begun_at(0), "продолжают с того же");
+}
+
+/// Маска под рукой обгоняет начатую, а брошенную потом досчитывают.
+#[test]
+fn the_mask_in_hand_overtakes_another() {
+    let studio = Studio::new();
+    studio.is("working");
+    let (_, mask) = studio.cuts_another();
+    let now = || {
+        let state = studio.making.state();
+        state.cutting.first().map(|(need, _)| reach(need))
+    };
+    studio.until("первой маски", || now().is_some());
+    let first = now().unwrap();
+    studio.plays(false, Some(mask));
+    studio.until("второй маски", || {
+        now().is_some_and(|own| own > first)
+    });
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    let last = reach(studio.making.state().begun.last().unwrap());
+    assert_eq!(last, first, "к первой вернулись");
+}
+
+/// Сами не берутся, пока не попросят, и просьба относится к своей маске.
+#[test]
+fn without_leave_only_the_asked_mask_is_cut_out() {
+    let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+    studio.makes(MakingProgress::Ready);
+    studio.is("waiting");
+    let (another, mask) = studio.cuts_another();
+    studio.is_heard();
+    assert_eq!(studio.begun(), 0);
+
+    let input = json!({ "clip": named(another), "mask": format!("mask:{}", mask.value()) });
+    let job = studio.bench.orders(studio.bench.owner, CUT_OUT, input);
+    let JobState::Done { result } = studio.bench.ended(job) else {
+        panic!("{:?}", studio.bench.job(job).state);
+    };
+    let parts = result.unwrap()["parts"].clone();
+    assert_eq!(parts.as_array().unwrap().len(), 1, "{parts}");
+    let own = studio.progress("masks.progress", another);
+    assert_eq!(own[0]["state"], "ready");
+    assert_eq!(studio.state(), "waiting", "чужую просьба не касается");
+}
+
+/// Разрезали клип — предмет у половинок один, и плёнка одна: работа над ней тоже одна, а ход у обеих общий.
+#[test]
+fn halves_of_a_clip_share_one_film() {
+    let studio = Studio::new();
+    studio.is("working");
+    let before: Vec<ClipId> = studio.clips();
+    let half = Time::from_ticks(TICKS_PER_SECOND * 4);
+    studio.bench.person(EditorCommand::SplitClips {
+        clips: vec![studio.clip],
+        at: half,
+        links: LinkPolicy::IgnoreLinks,
+    });
+    let mut now = studio.clips().into_iter();
+    let other = now.find(|clip| !before.contains(clip)).unwrap();
+    studio.is_heard();
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    let of_other = studio.progress("masks.progress", other);
+    assert_eq!(of_other[0]["state"], "ready");
+    let mask = format!("mask:{}", studio.mask_of(other).value());
+    let input = json!({ "clip": named(other), "mask": mask });
+    let job = studio.bench.orders(studio.bench.owner, CUT_OUT, input);
+    let JobState::Done { result } = studio.bench.ended(job) else {
+        panic!("{:?}", studio.bench.job(job).state);
+    };
+    let parts = result.unwrap()["parts"].clone();
+    assert_eq!(parts.as_array().unwrap().len(), 2, "{parts}");
+}
+
+/// Просили, и не вышло: попыток ровно одна, и сама служба следом не берётся.
+#[test]
+fn a_failure_after_an_ask_is_left_to_the_person() {
+    let studio = Studio::choosing(|chosen| chosen.objects.cutting.starts_at_once = false);
+    studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
+    let films = &studio.bench.engine.objects().masks().cutouts;
+    let of = FilmOf {
+        variant: VariantId::MAIN,
+        clip: studio.clip,
+        mask: Some(studio.mask),
+    };
+    // Так же просит и кнопка окна.
+    let ask = || {
+        let mask = format!("mask:{}", studio.mask.value());
+        let input = json!({ "clip": named(studio.clip), "mask": mask });
+        let job = studio.bench.orders(studio.bench.owner, CUT_OUT, input);
+        films.ask_for(of);
+        assert!(matches!(studio.bench.ended(job), JobState::Failed { .. }));
+        studio.is_heard();
+        studio.begun()
+    };
+    assert_eq!(ask(), 1);
+    assert_eq!(ask(), 2);
+}
+
+/// Не вышло — причину слышит и программа, а сами второй раз не берутся. Просят снова — берутся.
+#[test]
+fn a_failure_is_told_and_not_repeated_by_itself() {
+    let studio = Studio::new();
+    studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
+    studio.is("failed");
+    let told = studio.progress("masks.progress", studio.clip);
+    assert_eq!(told[0]["refusal"]["details"]["why"], "nothing_to_track");
+    let begun = studio.begun();
+    studio.is_heard();
+    assert_eq!(studio.begun(), begun, "неудачу повторяют");
+    studio.makes(MakingProgress::Ready);
+    studio.bench.engine.afresh().service(CUT_OUT);
+    studio.is("ready");
+}
+
+/// Велели вырезать и остановили: сама служба за эту маску больше не берётся, пока не попросят снова.
+#[test]
+fn a_stopped_mask_waits_to_be_asked() {
+    let studio = Studio::new();
+    studio.is("working");
+    let films = &studio.bench.engine.objects().masks().cutouts;
+    let of = FilmOf {
+        variant: VariantId::MAIN,
+        clip: studio.clip,
+        mask: Some(studio.mask),
+    };
+    films.take_back(of);
+    studio.is_heard();
+    studio.until("тишины", || !studio.is_cutting());
+    studio.is("waiting");
+    films.ask_for(of);
+    studio.edits_beside();
+    studio.until("новой попытки", || studio.is_cutting());
+    let project = studio.bench.host.everywhere().project;
+    assert!(matches!(
+        films.state_of(project, of),
+        Some(FilmState::Working(_))
+    ));
+}
+
+/// Без нейросети не берутся, а просьба говорит, какой не хватает.
+#[test]
+fn without_networks_nothing_begins() {
+    let making = FakeMaskMaking::default();
+    let bench = Bench::with(|tools| {
+        tools.objects = tools.objects.clone().masked_by(fake::masks(&making));
+    });
+    let (scene, film, mask) = cut_film();
+    bench.host.open(Opened::new(film)).unwrap();
+    let input = json!({ "clip": named(scene.clip), "mask": format!("mask:{}", mask.value()) });
+    let job = bench.orders(bench.owner, CUT_OUT, input);
+    let JobState::Failed { refusal } = bench.ended(job) else {
+        panic!("{:?}", bench.job(job).state);
+    };
+    assert_eq!(reason(&refusal), "masks.model_absent");
+    assert_eq!(refusal.details["model"], HOLDER);
+    assert!(making.state().begun.is_empty());
+}
+
+/// Маску, которой никто не показывает, не режут, и просьба объясняет почему.
+#[test]
+fn a_mask_nobody_shows_is_left_alone() {
+    let studio = Studio::new();
+    studio.is("working");
+    studio.bench.person(EditorCommand::SetClipsEnabled {
+        clips: vec![studio.clip],
+        enabled: false,
+        links: LinkPolicy::IgnoreLinks,
+    });
+    studio.until("тишины", || !studio.is_cutting());
+    studio.is("waiting");
+    let input = json!({
+        "clip": named(studio.clip),
+        "mask": format!("mask:{}", studio.mask.value()),
+    });
+    let refusal = studio.bench.acts(studio.bench.owner, CUT_OUT, input);
+    assert_eq!(reason(&refusal.unwrap_err()), "masks.not_shown");
+}
+
+/// Что проходит перед поверхностью, узнают тоже сами, а причину неудачи слышит и программа.
+#[test]
+fn a_surface_is_studied_without_being_asked() {
+    let studio = Studio::new();
+    let state = || studio.progress("tracking.surface.progress", studio.title);
+    studio.until("накидки", || state()[0]["state"] == "ready");
+    assert_eq!(state()[0].get("mask"), None);
+    assert_eq!(
+        studio.progress("tracking.surface.progress", studio.clip),
+        json!([]),
+        "на поверхности он не лежит"
+    );
+    let failure = EngineError::SurfaceChanges;
+    studio.making.state().veil_progress = Some(MakingProgress::Failed(failure));
+    studio.bench.engine.afresh().service(COVER);
+    studio.until("неудачи", || state()[0]["state"] == "failed");
+    assert_eq!(state()[0]["refusal"]["details"]["why"], "surface_changes");
+    let input = json!({ "clip": named(studio.clip) });
+    let refusal = studio.bench.acts(studio.bench.owner, COVER, input);
+    assert_eq!(reason(&refusal.unwrap_err()), "tracking.nothing_to_cover");
+}

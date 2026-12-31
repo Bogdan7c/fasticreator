@@ -1,5 +1,6 @@
 //! Чем считать для клиентов ядра.
 use crate::{
+    cutouts::CutoutRecipe,
     format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
     sound_graphs::{SoundChoices, SoundGraphs},
@@ -146,9 +147,11 @@ impl Card for LentCard {
 }
 
 /// Как человек просит считать прямо сейчас.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Asked {
     pub looks: FootageLooks,
+    /// Чем вырезаны предметы: с другим рецептом их масок на полке не найти.
+    pub recipe: CutoutRecipe,
     /// Чем писать недостающие кадры.
     pub prepared: FilmStyle,
 }
@@ -180,11 +183,15 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             shelves,
             trials,
         } = self.shop.on_hand()?;
-        let Asked { looks, prepared } = (self.asked)(&trials);
+        let Asked {
+            looks,
+            recipe,
+            prepared,
+        } = (self.asked)(&trials);
         Ok(Kit {
             gpu,
             neural,
-            shelves: shelves.improving(looks),
+            shelves: shelves.improving(looks).cutting_by(recipe),
             prepared,
         })
     }

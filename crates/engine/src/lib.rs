@@ -22,7 +22,6 @@ pub mod cache_care;
 pub mod cache_folder;
 pub mod cache_making;
 mod copies_guide;
-pub mod cutout_making;
 pub mod cutouts;
 pub mod detail_pace;
 pub mod ears;
@@ -42,6 +41,8 @@ mod frame_look;
 /// Язык, которым помощники рассказывают о работе.
 pub mod helper_channel;
 pub mod made_sounds;
+/// Какие маски и накидки показывает монтаж и что из них уже есть.
+pub mod mask_making;
 mod masks;
 pub mod media;
 pub mod models;
@@ -75,7 +76,6 @@ pub mod surface_finding;
 pub mod test_support;
 mod timeline;
 pub mod titles;
-pub mod veil_making;
 pub mod voice_cleaning;
 mod whole_montage;
 

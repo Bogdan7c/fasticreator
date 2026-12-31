@@ -13,7 +13,7 @@ use crate::{
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const WIDTH: f64 = 640.0;
@@ -193,33 +193,23 @@ fn a_surface_that_changes_itself_is_refused_and_work_can_be_stopped() {
     make(&busy).unwrap();
     assert!(!path_of(&busy).unwrap().exists());
 
-    let maker = VeilMaker::start(gpu(), u64::MAX, || {}).unwrap();
-    let need = |clip, veil: &Arc<Veil>| VeilNeed {
-        clip,
-        veil: veil.clone(),
-    };
-    maker.want(vec![need(7, &busy)]);
-    let wait = |rule: &dyn Fn(Option<VeilProgress>) -> bool, clip| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !rule(maker.progress(clip)) {
-            assert!(Instant::now() < deadline, "{:?}", maker.progress(clip));
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    let refused = Some(VeilProgress::Failed(EngineError::SurfaceChanges));
-    wait(&|progress| progress == refused, 7);
-    assert_eq!(maker.progress(8), None);
+    let told = cover_up(&gpu(), &busy, u64::MAX, &mut |_| true);
+    assert_eq!(told, Err(EngineError::SurfaceChanges));
 
-    // Начатую работу бросают, когда она больше не нужна, и берутся за следующую.
+    // Начатую работу бросают, когда она больше не нужна, а в следующий раз доводят до конца.
     let hand = veil(behind_a_hand(), folder.shelf(), known);
-    maker.want(vec![need(8, &hand)]);
-    wait(
-        &|progress| matches!(progress, Some(VeilProgress::Working(share)) if share > 0.0),
-        8,
-    );
-    maker.want(Vec::new());
-    assert_eq!((maker.progress(8), maker.ready_count()), (None, 0));
-    maker.want(vec![need(9, &hand)]);
-    wait(&|progress| progress == Some(VeilProgress::Ready), 9);
-    assert_eq!(maker.ready_count(), 1);
+    let left = cover_up(&gpu(), &hand, u64::MAX, &mut |share| share == 0.0);
+    assert_eq!(left, Err(EngineError::Cancelled));
+    assert!(!path_of(&hand).unwrap().exists());
+    let mut last = 0.0;
+    let whole = cover_up(&gpu(), &hand, u64::MAX, &mut |share| {
+        assert!(share >= last, "доля пошла назад: {last} → {share}");
+        last = share;
+        true
+    });
+    assert_eq!(whole, Ok(()));
+    assert!(last > 0.9 && path_of(&hand).unwrap().exists());
+    // Готовую не считают заново.
+    let again = cover_up(&gpu(), &hand, u64::MAX, &mut |_| panic!("считают заново"));
+    assert_eq!(again, Ok(()));
 }

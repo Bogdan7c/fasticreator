@@ -11,7 +11,7 @@ use crate::{
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
-    session::services::objects::{Objects, networks::Searching},
+    session::services::objects::{ObjectChoices, Objects},
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -127,8 +127,8 @@ pub struct Chosen {
     pub calm: Duration,
     /// Как улучшают кадры файлов.
     pub looks: FootageLooks,
-    /// Как искать предметы.
-    pub objects: Searching,
+    /// Как искать и вырезать предметы.
+    pub objects: ObjectChoices,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.
@@ -162,10 +162,6 @@ impl Afresh {
     }
 
     /// Всем службам: готовое пропало с диска.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn all(&self) {
         let mut told = self.told();
         told.all += 1;

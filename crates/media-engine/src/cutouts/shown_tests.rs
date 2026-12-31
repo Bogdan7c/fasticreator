@@ -77,7 +77,7 @@ fn left_half() -> Cover {
 }
 
 fn fine(cutout: &Cutout) -> FilmWriter {
-    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap()).unwrap()
+    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap(), &|| true).unwrap()
 }
 
 /// Один и тот же предмет во весь ролик.
@@ -282,7 +282,7 @@ fn a_rough_shape_is_shown_until_the_edge_is_ready() {
     };
     let empty = print();
     assert!(empty.1, "запас кадров ждёт маску");
-    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough).unwrap();
+    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough, &|| true).unwrap();
     rough.add(range(0.0, 100.0), &left_half()).unwrap();
     assert!(level(0.25) > 250 && level(0.75) < 5);
     // Форма — ещё не готовая маска.
@@ -579,7 +579,7 @@ impl Short {
         let cutout = cutout(shelf, white);
         let mut film = fine(&cutout);
         let films = Films::of(&cutout).unwrap();
-        let mut moves = FilmWriter::open(&films.moves).unwrap();
+        let mut moves = FilmWriter::open(&films.moves, &|| true).unwrap();
         let seen = |number: u32| range(f64::from(number) / 10.0, f64::from(number + 1) / 10.0);
         for number in 0..6 {
             let own = cover(number);

@@ -137,7 +137,7 @@ impl Bench {
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
             drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
-            objects: fake::objects(&fake::prompt_tracker()),
+            objects: fake::prompt_objects(),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));

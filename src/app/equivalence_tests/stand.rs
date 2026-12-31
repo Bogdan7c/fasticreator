@@ -22,6 +22,7 @@ use client::{Client, Entrance, Local, Settings};
 use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
 use media_engine::test_support::gpu;
+use model_store::Presence;
 use protocol::{
     ClientKind, ClientName, ConnectorId, Decision, Delivery, EventBody, Grant, Greeting, Place,
     Request, ResourceId, Right, Scope, ServerMessage, Subscribe, Topic,
@@ -113,9 +114,10 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых находит один и тот же подставной трекер, и отвечает он сразу.
+/// Предметы у всех четверых ищут и вырезают одни и те же подставные, и отвечают они сразу.
 fn answer_searches(window: &mut Window) {
     fake::answer_at_once(&window.app().fake_tracker);
+    fake::make_at_once(&window.app().fake_masks);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
@@ -148,6 +150,10 @@ impl Stage {
                 give_card(&mut window);
                 keep_settings(&mut window);
                 answer_searches(&mut window);
+                // У службы и голого ядра нейросети уже на месте. Рука скачивает их сама, если они ей нужны.
+                for model in ["edgetam", "vitmatte-small-composition-1k"] {
+                    window.app().puts_model(model, Presence::Ready);
+                }
                 let mut bench = Bench::around(window);
                 let (client, _) = bench.helper_with(SETS_UP);
                 Actor::Program(bench, client)
@@ -283,6 +289,11 @@ impl Stage {
         read["values"].take()
     }
 
+    /// Что на этот вопрос отвечают клиенту.
+    pub(super) fn reading(&mut self, query: &str, input: Value) -> Value {
+        Speaker::read(&mut self.eye.look, query, input)
+    }
+
     pub(super) fn events(&mut self, expects_settings: bool) -> Vec<Value> {
         self.eye.events(expects_settings)
     }
@@ -325,12 +336,13 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = Arc::new(as_asked(&settings, lent));
+    let workshop = Arc::new(as_asked(&settings, &fake::known_models(), lent));
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
     let mut tools = fake::tools(workshop, &desk);
-    tools.objects = fake::objects(&fake::prompt_tracker());
+    tools.objects = fake::prompt_objects();
+    tools.models = fake::models_for_masks();
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
     let mut engine = EnginePorts::new(tools, chosen, desk, &limits);

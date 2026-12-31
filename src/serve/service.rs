@@ -147,10 +147,12 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
-        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let models = ModelShelf::new(models);
+        let card = as_asked(&settings_home, models.known(), Arc::new(card));
+        let card = Arc::new(card);
         let tools = Tools {
             workshop: card,
-            models: ModelShelf::new(models),
+            models,
             examine,
             heard: Default::default(),
             attention: Attention::new(desk.clone()),

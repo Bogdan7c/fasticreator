@@ -146,10 +146,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Настройки, какими они были в миг просьбы. Сменили их, пока работа ждала очереди или шла, — это уже для следующей.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которой мало просьбы")
-    )]
     pub const fn settings(&self) -> &Chosen {
         self.order.settings
     }
@@ -364,10 +360,6 @@ impl<'a> Underway<'a> {
 
     /// Спит, пока видеокарту не станет можно занять надолго: показ и экспорт кончились, а рука спокойна дольше `pause`. Работа тем временем
     /// стоит на паузе, и заказчик это видит. `false` — велели остановиться.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая считает впрок")
-    )]
     pub fn wait_until_free(&self, pause: Duration) -> bool {
         let attention = &self.tools().attention;
         let _woken = attention.wakes(self.waker());
@@ -388,13 +380,6 @@ impl<'a> Underway<'a> {
     /// Спит, пока видеокарта нужна глазам: идёт показ или ждут кадра. Работа тем временем на паузе, а начатое у неё в руках: так ждут посреди дела, между двумя
     /// кадрами. Начался экспорт — возвращается сразу, хотя бы глаза и ждали: файлы, в которые писать может кто-то один, к этому мигу надо отпустить, их откроет он.
     /// Дальше ждут уже в [`wait_until_free`](Self::wait_until_free), пауза у обоих ожиданий одна.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "первой понадобится службе, которая вырезает маски"
-        )
-    )]
     pub fn wait_for_eyes(&self) -> Eyes {
         let attention = &self.tools().attention;
         let _woken = attention.wakes(self.waker());

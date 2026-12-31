@@ -1,14 +1,22 @@
 //! Монтаж, на котором проверяют входы служб о предметах: ролик с маской и замедлением, титр над ним, предмет с известным путём и ещё один формат кадра.
 use super::{
+    masks::cut_out::CutOutInput,
     repair::RepairInput,
     search::{Followed, SearchInput, Subject},
 };
 use crate::{
     editor::EditorCommand,
-    engine::object_tracking::Sought,
+    engine::{
+        mask_making::fake::{FakeMaskMaking, MakingProgress},
+        object_tracking::Sought,
+    },
     model::{
+        ids::MaskId,
         knowledge::Knowledge,
-        mask::{MaskOwner, MaskShape, MaskTemplate},
+        mask::{
+            ClueSide, FixAction, FixFigure, FixStroke, MaskObject, MaskOwner, MaskShape,
+            MaskTemplate, ObjectClue, ObjectEdge, ObjectFix, SeenCells,
+        },
         project::{
             ClipPace, Follower, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, Project,
             RepairSpot, Speed, TrackingEdit,
@@ -17,7 +25,7 @@ use crate::{
         source_color::SourceColor,
         time::{Time, TimeSpan},
         tracking::{
-            FitEdit,
+            FitEdit, Follow,
             scene::{HIDDEN, OUTLINE, Scene, path, pose, seconds},
         },
     },
@@ -30,6 +38,7 @@ use crate::{
 };
 use color::Profile;
 use document::editor::Rehearsal;
+use operations::wire::ids::Numbered as _;
 use protocol::{Value, VariantId};
 use serde_json::json;
 
@@ -182,4 +191,136 @@ pub(super) fn repair() -> Trial {
         moved: Some(pose(HIDDEN.start + 0.5)),
     };
     stage(film, json!(RepairInput::of(VariantId::MAIN, &spot)))
+}
+
+/// Монтаж, где на замедленном клипе вырезан предмет, поправленный на одном кадре, а титр лежит на поверхности и уходит за проходящих перед ней.
+pub(in crate::session) fn cut_film() -> (Scene, Project, MaskId) {
+    let (scene, film) = film();
+    let object = MaskObject {
+        shown_at: seconds(1.0),
+        frame: Some([0.2, 0.2, 0.7, 0.8]),
+        clues: vec![ObjectClue {
+            at: [0.5, 0.5],
+            side: ClueSide::Object,
+        }],
+        reading: Some(1),
+        edge: ObjectEdge::Soft,
+        fixes: vec![ObjectFix {
+            at: seconds(2.0),
+            shape: SeenCells::new(8, vec![255; 64]).unwrap(),
+            strokes: vec![FixStroke {
+                action: FixAction::Add,
+                figure: FixFigure::Brush { reach: 0.05 },
+                points: vec![[0.3, 0.3], [0.4, 0.4]],
+            }],
+        }],
+    };
+    let home = pose(0.0);
+    let behind = Follow {
+        surface: true,
+        goes_behind: true,
+        ..Follow::beside(scene.object, home, OUTLINE.corners_at(&home))
+    };
+    let commands = [
+        EditorCommand::EditClipMask {
+            clip: scene.clip,
+            edit: MaskEdit::Add {
+                owner: MaskOwner::Clip,
+                template: MaskTemplate::cut_out(object),
+            },
+        },
+        EditorCommand::EditTracking(TrackingEdit::Follow {
+            clip: scene.title,
+            follow: Some(behind),
+            seen_at: Time::ZERO,
+        }),
+    ];
+    let known = Knowledge::default();
+    let built = Rehearsal::of(&film, Place::MAIN, commands, &known);
+    assert_eq!(built.refused(), [], "монтаж не собрался");
+    let film = built.into_document();
+    let mask = {
+        let clip = film.clip(scene.clip).unwrap();
+        let mut masks = clip.all_masks().map(|(_, mask)| mask);
+        masks.find(|mask| mask.object().is_some()).unwrap().id()
+    };
+    (scene, film, mask)
+}
+
+/// Чего в этом монтаже нет. Забыть о таком службы не могут: что нужно маскам, говорит собранный монтаж, а помнят его вместе со всем документом, пока в том не сменится хоть что-то.
+const DRESS: &[&str] = &[
+    "formats/zone",
+    "luts",
+    "safe_zone",
+    "settings/material_frame",
+    "settings/motion_blur",
+    "settings/preview_quality",
+    "sources/corrections",
+    "sources/frame_rate",
+    "tracks/balance",
+    "tracks/clips/animation",
+    "tracks/clips/formats",
+    "tracks/clips/masks/animation",
+    "tracks/clips/masks/contour",
+    "tracks/clips/masks/follow",
+    "tracks/clips/masks/object/extra",
+    "tracks/clips/masks/object/fixes/strokes/snap",
+    "tracks/clips/masks/poses",
+    "tracks/clips/matte",
+    "tracks/clips/motions",
+    "tracks/clips/outside",
+    "tracks/clips/path",
+    "tracks/clips/path_link",
+    "tracks/clips/path_repeat",
+    "tracks/clips/pins",
+    "tracks/clips/repaint",
+    "tracks/clips/silhouette",
+    "tracks/clips/speed_rendering",
+    "tracks/clips/steadiness",
+    "tracks/clips/style/blend_mode",
+    "tracks/clips/style/detail",
+    "tracks/clips/style/pivot",
+    "tracks/clips/text_presentation/animation",
+    "tracks/clips/text_presentation/design",
+    "tracks/clips/text_presentation/parts",
+    "tracks/clips/text_presentation/words",
+    "tracks/clips/voice_cleaning",
+    "tracks/clips/voice_evenness",
+    "tracks/ducking_db",
+    "tracks/role",
+    "tracks/solo",
+    "tracks/volume_db",
+];
+
+/// Проверка масок и накидок. Делает их тот, кто отвечает сразу, а сети на месте.
+fn masked_stage(film: Project, input: Value) -> Trial {
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        DRESS,
+        &[kinds::ANSWERS],
+    ];
+    let mut trial = Stage::of(film, input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let making = FakeMaskMaking::default();
+        making.state().progress = Some(MakingProgress::Ready);
+        making.state().veil_progress = Some(MakingProgress::Ready);
+        let objects = stage.tools.objects.clone();
+        stage.tools.objects = objects.masked_by(fake::masks(&making));
+        stage.tools.models = fake::models_for_masks();
+    }
+    trial
+}
+
+pub(super) fn cut_out() -> Trial {
+    let (scene, film, mask) = cut_film();
+    let input = CutOutInput::of(VariantId::MAIN, scene.clip, mask);
+    masked_stage(film, json!(input))
+}
+
+pub(super) fn cover() -> Trial {
+    let (scene, film, _) = cut_film();
+    masked_stage(film, json!({ "clip": scene.title.name() }))
 }

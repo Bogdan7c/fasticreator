@@ -1,48 +1,37 @@
-//! Вырезание предметов: какой кадр разглядеть, что показать под рукой, что сделать с выбранным и как идёт счёт.
+//! Вырезание предметов: какой кадр разглядеть, что показать под рукой и что сделать с выбранным. Как идёт счёт, показывает [`cutout_desk`](super::cutout_desk).
 use super::{
     EditorApp, needed_models::NeededModels, object_fix_desk::SceneKey,
     window_controller::WindowController,
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
-    engine::{
-        cutouts::{CutoutRecipe, hint_of},
-        models::chosen,
-        object_finding::ObjectFinding,
-        to_media_time,
-    },
+    engine::{cutouts::hint_of, object_finding::ObjectFinding, to_media_time},
     model::{
         ids::{ClipId, MaskId},
         mask::{Mask, MaskObject, MaskOwner, MaskTemplate, MaskVector, ObjectClue, ObjectEdge},
         project::{Clip, MaskEdit, PictureSpot},
         time::Time,
     },
-    session::works::{KnownModels, attention::LookedAt},
+    session::{services::objects::masks::cutting::Cutting, works::KnownModels},
     state::{
-        object_search::{CutoutView, FoundObject, ObjectsHere, PickedObject, Pointing},
+        object_search::{FoundObject, ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
     },
-    ui::{inspector::LivePreview, notices},
-    workspace::ObjectMaskSettings,
+    ui::inspector::LivePreview,
 };
 use media_engine::{
-    cutouts::{
-        Answer, Candidate, CutoutProgress, Hint, ObjectView, SceneOrder, outline_of, tidied,
-    },
+    cutouts::{Answer, Candidate, Hint, ObjectView, SceneOrder, outline_of, tidied},
     facets::Study,
     timeline::Takes,
 };
-use model_store::{Catalogue, Model};
-use std::collections::HashMap;
 
 const NOTHING_HERE: &str = "Nothing to cut out here. Drag a box around the object instead.";
 /// Точка относится к кадру, где показали предмет: на другом она лежала бы на чужом месте.
 const OTHER_FRAME: &str = "Click on the frame where the object was picked, or use Fix by hand.";
 const FIXED_BY_HAND: &str = "This frame is fixed by hand. Use Add or Remove.";
 
-/// Места моделей в паре: та, что держит предмет, и та, что рисует край.
+/// Место модели, которая держит предмет, среди нужных: [`Cutting::networks`].
 const HOLDER: usize = 0;
-const EDGE: usize = 1;
 
 pub(super) struct ObjectDesk {
     finder: Box<dyn ObjectFinding>,
@@ -51,58 +40,35 @@ pub(super) struct ObjectDesk {
     still: Option<(Time, f64)>,
     /// Последний вопрос: рука и та же просьба на языке документа.
     asked: Option<(Pointing, MaskObject)>,
-    /// Человек попросил считать, хотя сразу после щелчка это выключено.
-    is_asked_to_work: bool,
     /// Для чего посчитана линия, за которую тянут край.
     pub(super) fix_scene: Option<SceneKey>,
-}
-
-fn wanted(catalogue: &Catalogue, holder: Option<&str>, edge: Option<&str>) -> [Model; 2] {
-    [
-        chosen(&catalogue.tracking, holder).clone(),
-        chosen(&catalogue.matting, edge).clone(),
-    ]
 }
 
 impl ObjectDesk {
     pub(super) fn new(
         finder: Box<dyn ObjectFinding>,
         models: KnownModels,
-        holder: Option<&str>,
-        edge: Option<&str>,
+        cutting: &Cutting,
     ) -> Self {
-        let wanted = wanted(models.catalogue(), holder, edge);
+        let wanted = cutting.networks(models.catalogue());
         Self {
             finder,
             networks: NeededModels::new(models, wanted),
             still: None,
             asked: None,
-            is_asked_to_work: false,
             fix_scene: None,
         }
     }
 
     /// Берёт модели, которые выбраны теперь. Начатое доделают прежние.
-    pub(super) fn follow_settings(
-        &mut self,
-        [holder, edge]: [Option<&str>; 2],
-        window: &WindowController,
-    ) {
-        let wanted = wanted(self.networks.catalogue(), holder, edge);
+    pub(super) fn follow_settings(&mut self, cutting: &Cutting, window: &WindowController) {
+        let wanted = cutting.networks(self.networks.catalogue());
         self.networks.choose(wanted, window);
     }
 
-    fn recipe(&self, settings: &ObjectMaskSettings) -> CutoutRecipe {
-        let [soft_reach, hair_reach] = settings.bands();
-        CutoutRecipe {
-            follower: self.networks.place(HOLDER),
-            edge: self.networks.place(EDGE),
-            detail: settings.edge_size(),
-            soft_reach,
-            hair_reach,
-            hardness: settings.hardness(),
-            fix_blend: settings.fix_blend(),
-        }
+    /// Есть ли чем вырезать.
+    pub(super) fn has_networks(&self) -> bool {
+        self.networks.is_whole()
     }
 
     /// Разглядывает кадр для броска на картинку и спрашивает о точке. Отдаёт, что известно сейчас.
@@ -124,10 +90,10 @@ impl ObjectDesk {
 }
 
 impl EditorApp {
-    /// Раз в кадр: двигает счёт масок и поиск под рукой.
+    /// Раз в кадр: рассказывает о масках и двигает поиск под рукой.
     pub(super) fn follow_objects(&mut self, context: &egui::Context) {
         self.state.cutouts.network = self.objects.networks.follow(&self.controller);
-        self.drive_cutouts(context);
+        self.follow_cutouts();
         self.search_under_hand(context);
         self.follow_object_fixes();
         self.follow_particle_silhouettes();
@@ -141,87 +107,9 @@ impl EditorApp {
         self.objects.networks.stop_fetching(&self.controller);
     }
 
-    /// Кнопка «Cut out»: сразу после щелчка считать не велено, а теперь можно.
-    pub(super) fn cut_out_now(&mut self) {
-        self.objects.is_asked_to_work = true;
-    }
-
     /// Модель могли положить или убрать мимо программы.
     pub(super) fn look_for_object_networks(&self) {
         self.objects.networks.ask_to_look();
-    }
-
-    fn drive_cutouts(&mut self, context: &egui::Context) {
-        let settings = self.workspace.settings().object_masks.clone();
-        self.playback
-            .set_cutout_recipe(self.objects.recipe(&settings));
-        let may_work = settings.start_at_once || self.objects.is_asked_to_work;
-        let attention = self.engine_ports.attention().clone();
-        let is_possible = self.objects.networks.is_whole() && !attention.is_exporting();
-        let order = (may_work && is_possible).then(|| settings.order.making());
-        let work = self.playback.cutouts_mut();
-        work.allow(order);
-        self.playback.cutouts_mut().hold(attention.eyes_wait());
-        self.show_cutouts(context);
-    }
-
-    /// Рассказывает окну, как идут маски выделенного клипа.
-    fn show_cutouts(&mut self, context: &egui::Context) {
-        self.state.cutouts.masks.clear();
-        let document = self.controller.document();
-        let selected = document.sole_subject(self.state.selection().clips());
-        let Some(selected) = selected else {
-            return;
-        };
-        let around = document.forms_around(selected).into_iter().map(Clip::id);
-        let clips: Vec<_> = std::iter::once(selected.id()).chain(around).collect();
-        let masks = clips.iter().flat_map(|clip| {
-            let own = self.cutouts_of(*clip).into_iter();
-            own.map(move |(mask, takes)| (*clip, mask, takes))
-        });
-        let masks: Vec<_> = masks.collect();
-        let mut is_working = false;
-        let attention = self.engine_ports.attention().clone();
-        let LookedAt {
-            mask: looked_at,
-            moment: at,
-        } = attention.looked_at();
-        let pictures: HashMap<_, _> = clips
-            .iter()
-            .filter_map(|clip| {
-                Some((
-                    *clip,
-                    document.own_picture(*clip, at, self.controller.knowledge())?,
-                ))
-            })
-            .collect();
-        for (clip, mask, takes) in masks {
-            if looked_at == Some(mask) {
-                // Первой считается та правка, на которую сейчас смотрят.
-                let shown = pictures.get(&clip);
-                let main = shown.and_then(|spot| takes.main_at(to_media_time(spot.moment)));
-                let first = main.unwrap_or(&takes.all()[0]).clone();
-                self.playback.cutouts_mut().put_first(first);
-            }
-            let view = match self.playback.cutouts().progress(&takes) {
-                // Считать нечем: об этом говорит предложение скачать сети.
-                None if !self.objects.networks.is_whole() => continue,
-                None if attention.is_exporting() => CutoutView::Paused,
-                None => CutoutView::Waiting,
-                Some(CutoutProgress::Working(share)) => {
-                    is_working = true;
-                    CutoutView::Working(share)
-                }
-                Some(CutoutProgress::Ready) => CutoutView::Ready,
-                Some(CutoutProgress::Failed(error)) => {
-                    CutoutView::Failed(notices::cutout_error_text(&error))
-                }
-            };
-            self.state.cutouts.masks.insert(mask, view);
-        }
-        if is_working {
-            context.request_repaint_after(self.config.background.tracking_interval);
-        }
     }
 
     /// Маски-предметы клипа вместе с заказом движку.
@@ -242,18 +130,6 @@ impl EditorApp {
             Some((mask.id(), takes))
         });
         masks.collect()
-    }
-
-    pub(super) fn retry_cutout(&mut self, mask: MaskId) {
-        let document = self.controller.document();
-        let selected = document.sole_subject(self.state.selection().clips());
-        let owner = selected.and_then(|clip| document.mask_around(clip, mask));
-        let Some(clip) = owner.map(|(clip, _)| clip.id()) else {
-            return;
-        };
-        for (_, takes) in self.cutouts_of(clip).iter().filter(|(id, _)| *id == mask) {
-            self.playback.cutouts_mut().retry(takes);
-        }
     }
 
     /// Пока показывают новый предмет, клип виден целиком: под его масками выбирать не из чего. А пока поправляют

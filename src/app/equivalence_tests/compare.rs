@@ -25,12 +25,15 @@ pub(super) struct Seen {
     sounds: Vec<Vec<u8>>,
     /// Документ показанной ветки после одной отмены. Отказ отменять нечего.
     undone: Option<Value>,
+    /// Ответ чтения, если в документе сделанного не видно.
+    told: Value,
 }
 
 /// Что было до намерения: по этому видно, что рука что-то сделала и что мерили не пустоту.
 pub(super) struct Before {
     document: Value,
     settings: Value,
+    told: Value,
     frame: Vec<u8>,
     sound: Vec<u8>,
 }
@@ -41,6 +44,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
     let before = Before {
         document: stage.document(VariantId::MAIN),
         settings: stage.settings(),
+        told: told(&mut stage, intent, start),
         frame: stage.frame(VariantId::MAIN),
         sound: stage.sound(VariantId::MAIN),
     };
@@ -67,8 +71,9 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
             stage.undo(undo_in);
             Some(stage.document(undo_in))
         }
-        Ends::Done { .. } | Ends::Kept | Ends::Refused(_) => None,
+        Ends::Done { .. } | Ends::Kept | Ends::Told { .. } | Ends::Refused(_) => None,
     };
+    let told = told(&mut stage, intent, start);
     let seen = Seen {
         refusal,
         variants,
@@ -79,8 +84,17 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         frames,
         sounds,
         undone,
+        told,
     };
     (seen, before)
+}
+
+/// Что о сделанном говорит чтение, если намерение его назвало.
+fn told(stage: &mut Stage, intent: &Intent, start: &Start) -> Value {
+    match intent.ends {
+        Ends::Told { by, about } => stage.reading(by, about(start)),
+        Ends::Done { .. } | Ends::Kept | Ends::Refused(_) => Value::Null,
+    }
 }
 
 fn loudest(one: &[u8], other: &[u8]) -> f32 {
@@ -154,6 +168,9 @@ pub(super) fn differences(way: Way, hand: &Seen, seen: &Seen) -> Vec<String> {
     }
     if seen.undone != hand.undone {
         differ("после отмены документы разные".to_owned());
+    }
+    if seen.told != hand.told {
+        differ(format!("чтение: {}, у руки {}", seen.told, hand.told));
     }
     found
 }
@@ -254,6 +271,19 @@ pub(super) fn all_ways_agree(intent: &Intent) {
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
             assert!(
                 !hand.changed_settings.is_empty(),
+                "{}: рука ничего не сделала",
+                intent.name
+            );
+        }
+        Ends::Told { .. } => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            assert_eq!(
+                hand.documents[0], before,
+                "{}: документ не трогают",
+                intent.name
+            );
+            assert_ne!(
+                hand.told, start_of_hand.told,
                 "{}: рука ничего не сделала",
                 intent.name
             );

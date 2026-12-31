@@ -2,6 +2,7 @@
 //!
 //! Маска почти вся из одинаковых мест, поэтому кадр поделён на клетки 8 × 8: пустая и сплошная клетка
 //! занимают два бита, остальные лежат как есть, без потерь.
+use super::scouts::IsWanted;
 use crate::{
     error::{EngineError, Result},
     time::{MediaRange, MediaTime},
@@ -13,7 +14,14 @@ use std::{
     io::{self, Seek, SeekFrom, Write},
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+/// Сколько ждать того, кто пишет в плёнку сейчас. Не настройка: свои отпускают её между двумя кадрами, и дольше всего при этом загружается сеть. Не отпустили
+/// и за минуту — там не заминка, а чужая работа или забытый замок, и ждать его можно вечно.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(60);
+/// Как часто смотреть, не отпустили ли. О чужом замке никто не звонит.
+const LOOKS_EVERY: Duration = Duration::from_millis(20);
 
 const MARK: [u8; 8] = *b"FCCUT001";
 const TILE: usize = 8;
@@ -343,8 +351,12 @@ pub(super) struct FilmWriter {
 }
 
 impl FilmWriter {
-    /// Открывает плёнку вместе со всем, что в ней уже есть.
-    pub(super) fn open(path: &Path) -> Result<Self> {
+    /// Открывает плёнку вместе со всем, что в ней уже есть. Пишет в неё кто-то другой — ждёт его, пока она нужна, но не вечно: тогда [`EngineError::FilmBusy`].
+    pub(super) fn open(path: &Path, is_wanted: IsWanted<'_>) -> Result<Self> {
+        Self::open_within(path, is_wanted, LETS_GO_WITHIN)
+    }
+
+    fn open_within(path: &Path, is_wanted: IsWanted<'_>, patience: Duration) -> Result<Self> {
         let failure = |error: io::Error| output_error(path, &error);
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(failure)?;
@@ -356,13 +368,22 @@ impl FilmWriter {
             .truncate(false)
             .open(path)
             .map_err(failure)?;
-        file.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => EngineError::Output {
-                path: path.to_owned(),
-                reason: "эту маску сейчас считает другая программа".into(),
-            },
-            TryLockError::Error(error) => failure(error),
-        })?;
+        let mut deadline = Instant::now() + patience;
+        while let Err(error) = file.try_lock() {
+            if let TryLockError::Error(error) = error {
+                return Err(failure(error));
+            }
+            let asked = Instant::now();
+            if !is_wanted() {
+                return Err(EngineError::Cancelled);
+            }
+            // Пока отвечали, работа могла стоять на паузе: тому, кто держит плёнку, это не в вину.
+            deadline += asked.elapsed();
+            if Instant::now() >= deadline {
+                return Err(EngineError::FilmBusy(path.to_owned()));
+            }
+            std::thread::sleep(LOOKS_EVERY);
+        }
         let mut writer = Self {
             path: path.to_owned(),
             file,
@@ -462,6 +483,7 @@ fn output_error(path: &Path, error: &io::Error) -> EngineError {
 mod tests {
     use super::*;
     use crate::test_support::range;
+    use std::cell::{Cell, RefCell};
 
     fn path(name: &str) -> PathBuf {
         let own = format!("fasticreator-cutout-{name}-{}", std::process::id());
@@ -501,7 +523,7 @@ mod tests {
     fn frames_are_seen_while_the_film_is_still_written() {
         let path = path("live");
         assert!(OpenFilm::open(&path).is_none());
-        let mut writer = FilmWriter::open(&path).unwrap();
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
         let mut film = OpenFilm::open(&path).unwrap();
         let moment = |seconds| range(seconds, 9.0).start;
         assert_eq!(film.cover_at(moment(1.0)), None);
@@ -529,20 +551,58 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Пишет кто-то один, и остальные его ждут: отпустил — берутся сами. Не отпускает — ждут не вечно, а кому плёнка больше не нужна, уходит сразу.
+    #[test]
+    fn a_film_is_waited_for_but_not_forever() {
+        let path = path("busy");
+        let busy = || Some(EngineError::FilmBusy(path.clone()));
+        let within = |patience, is_wanted: IsWanted<'_>| {
+            FilmWriter::open_within(&path, is_wanted, Duration::from_millis(patience))
+        };
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
+        writer.add(range(0.0, 1.0), &circle(10.0)).unwrap();
+        assert_eq!(within(0, &|| true).err(), busy());
+        assert_eq!(within(50, &|| true).err(), busy());
+        let left = within(60_000, &|| false).err();
+        assert_eq!(left, Some(EngineError::Cancelled));
+        // Работу отложили надолго, а срок у того, кто держит, свой: паузу в него не считают.
+        let asked = Cell::new(0);
+        let slow = || {
+            asked.set(asked.get() + 1);
+            std::thread::sleep(Duration::from_millis(60));
+            true
+        };
+        assert_eq!(within(50, &slow).err(), busy());
+        assert!(asked.get() > 1, "пауза съела весь срок");
+
+        let mut held = Some(writer);
+        let asked = Cell::new(0);
+        let lets_go = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 3 {
+                held.take();
+            }
+            true
+        };
+        let lets_go = RefCell::new(lets_go);
+        let next = within(60_000, &|| (lets_go.borrow_mut())()).unwrap();
+        assert!(next.covers(range(0.0, 1.0)), "готовое осталось");
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn work_goes_on_after_a_crash_in_the_middle_of_a_frame() {
         let path = path("crash");
-        let mut writer = FilmWriter::open(&path).unwrap();
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
         writer.add(range(0.0, 1.0), &circle(10.0)).unwrap();
         writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
-        assert!(FilmWriter::open(&path).is_err(), "пишет кто-то один");
         drop(writer);
         let whole = std::fs::metadata(&path).unwrap().len();
         let file = File::options().write(true).open(&path).unwrap();
         file.set_len(whole - 5).unwrap();
         let film = OpenFilm::open(&path).unwrap();
         assert!(film.covers(range(0.0, 1.0)) && !film.covers(range(0.0, 1.1)));
-        let mut writer = FilmWriter::open(&path).unwrap();
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
         assert!(writer.has(range(0.5, 1.0).start) && !writer.has(range(1.5, 2.0).start));
         writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
         assert!(writer.covers(range(0.0, 2.0)));
@@ -551,7 +611,7 @@ mod tests {
         std::fs::write(&path, b"something else entirely").unwrap();
         assert!(OpenFilm::open(&path).is_none() && !path.exists());
         std::fs::write(&path, b"something else entirely").unwrap();
-        let writer = FilmWriter::open(&path).unwrap();
+        let writer = FilmWriter::open(&path, &|| true).unwrap();
         assert!(!writer.has(range(0.5, 1.0).start));
         std::fs::remove_file(path).unwrap();
     }

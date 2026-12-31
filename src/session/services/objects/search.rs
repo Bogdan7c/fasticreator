@@ -274,7 +274,11 @@ impl Craft for Search {
         let seen = seen.map_err(|error| gone(operations::fault_of_place(error)))?;
         let around = Around::new(&seen, &names, &frozen.knowledge);
         let followed = input.attach.map(|own| own.read(&around)).transpose()?;
-        let network = Called::of(input.network, &asking.settings.objects, asking.models)?;
+        let network = Called::of(
+            input.network,
+            &asking.settings.objects.searching,
+            asking.models,
+        )?;
         let errand = SearchErrand {
             sought: Sought {
                 source,

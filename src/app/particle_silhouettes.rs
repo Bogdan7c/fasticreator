@@ -25,7 +25,7 @@ impl EditorApp {
         let spots = wanted
             .iter()
             .map(|(_, mask, spot, _)| (*mask, spot.clone()));
-        let edition = self.playback.cutouts().edition();
+        let edition = self.playback.masks().cutouts.grown();
         let key = (!wanted.is_empty()).then(|| (spots.collect(), edition));
         if key == self.state.particles.silhouettes.key {
             return;
@@ -33,7 +33,8 @@ impl EditorApp {
         let lines = wanted.iter().flat_map(|(clip, _, spot, takes)| {
             let seen = self
                 .playback
-                .cutouts()
+                .masks()
+                .frames
                 .edge_at(takes, to_media_time(spot.moment));
             let rings = seen.map_or_else(Vec::new, |seen| outline_of(&tidied(&seen.silhouette())));
             let on_frame = |ring: Vec<[f32; 2]>| ring.into_iter().map(|at| spot.place_of(at));

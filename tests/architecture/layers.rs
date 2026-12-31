@@ -122,12 +122,11 @@ const ENGINE_ORDER: &[&str] = &[
     "made_sounds",
     "ears",
     "sound_balance",
-    "cutout_making",
     "face_finding",
     "object_finding",
     "object_tracking",
     "surface_finding",
-    "veil_making",
+    "mask_making",
     "voice_cleaning",
     "recorder",
     // Работа в отдельном процессе.

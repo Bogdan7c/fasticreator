@@ -236,8 +236,8 @@ tracking.follow	ещё не сделано
 tracking.hold_line_end	ещё не сделано
 tracking.lay	ещё не сделано
 tracking.mend	ещё не сделано
-tracking.remove	ещё не сделано
 tracking.rename	ещё не сделано
+tracking.surface.cover	нет пути в окне
 transition.add	ещё не сделано
 transition.remove	ещё не сделано
 transition.set_duration	ещё не сделано
