@@ -21,6 +21,7 @@ pub struct LayoutConfig {
     pub status_bar_height: f32,
     // Внешние отступы, зазоры и скругление поверхностей панелей.
     pub panel_chrome: PanelChrome,
+    pub connections: ConnectionsLayout,
     // Авто-режим размеров: пока пользователь не двигал кромку, панели считаются по долям окна.
     pub auto_layout: AutoLayoutShares,
     // Высота строки тулбара над дорожками таймлайна.
@@ -179,6 +180,38 @@ pub struct WidgetLayout {
     pub content_gap: f32,
 }
 
+/// Списки прав и ролей на странице подключений.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConnectionsLayout {
+    /// Ширина списка пределов отданного и поля своего предела.
+    pub limit_width: f32,
+    pub own_limit_width: f32,
+    /// Ширина списка ролей в карточке программы.
+    pub role_width: f32,
+    /// Просветы перед группой прав, перед списком ролей и между карточками ролей.
+    pub group_gap: f32,
+    pub list_gap: f32,
+    pub card_gap: f32,
+    /// Кегли заголовка списка и названий внутри него.
+    pub heading_size: f32,
+    pub name_size: f32,
+}
+
+impl Default for ConnectionsLayout {
+    fn default() -> Self {
+        Self {
+            limit_width: 150.0,
+            own_limit_width: 90.0,
+            role_width: 250.0,
+            group_gap: 8.0,
+            list_gap: 12.0,
+            card_gap: 6.0,
+            heading_size: 14.0,
+            name_size: 13.0,
+        }
+    }
+}
+
 /// Внешняя «оправа» панелей: отступ от края окна, зазоры между панелями и скругление.
 ///
 /// Значения — в egui points и целые: `egui::Margin` хранит целые числа, а граница по целому
@@ -271,6 +304,7 @@ impl Default for LayoutConfig {
             // Служебная полоса статуса тонкая.
             status_bar_height: 24.0,
             panel_chrome: PanelChrome::default(),
+            connections: ConnectionsLayout::default(),
             auto_layout: AutoLayoutShares::default(),
             timeline_toolbar_height: 40.0,
             // Полоса прокрутки тонкая: она не должна отнимать место у дорожек.

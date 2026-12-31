@@ -42,6 +42,29 @@ impl Bench {
         bench
     }
 
+    /// Ставит шаблон в проект от имени человека. Программе это пока закрыто: в шаблоне может лежать файл, а права на файлы
+    /// без папки не бывает (`docs/backlog.md`).
+    fn owner_places(&mut self, input: Value) {
+        let session = self.window.app().controller.host().session();
+        let link = crate::session::connect_window(&session).unwrap().link;
+        let ask = |number, request| session.handle(link, protocol::RequestId(number), request);
+        let situation = ask(1, protocol::Request::Situation);
+        let protocol::ServerMessage::Situation { situation, .. } = situation else {
+            panic!("положение дел не прочитать: {situation:?}");
+        };
+        let edit = json!({
+            "operation": format!("owner-places-{}", situation.event.0),
+            "place": { "variant": 1 },
+            "expected": situation.revision,
+            "commands": [{ "op": "template.accept", "input": input }],
+        });
+        let edit = protocol::Request::Edit(serde_json::from_value(edit).unwrap());
+        let answer = ask(2, edit);
+        let is_done = matches!(answer, protocol::ServerMessage::Receipt { .. });
+        assert!(is_done, "{answer:?}");
+        self.window.settle();
+    }
+
     fn wait(&mut self, what: &str, is_done: impl Fn(&EditorApp) -> bool) {
         let until = Instant::now() + PATIENCE;
         while !is_done(self.window.harness.state()) {
@@ -448,8 +471,10 @@ fn a_program_saves_what_stands_in_the_montage() {
     assert_eq!(read["content"]["mark"], told["mark"]);
     let place = json!({ "template": read["content"], "delivery": { "place": { "at": "7s" } } });
     let before = bench.window.app().document().compounds().len();
-    send("template.accept", place).unwrap();
-    bench.window.settle();
+    let refused = send("template.accept", place.clone()).unwrap_err();
+    let missing = refused.refusal().and_then(|refusal| refusal.missing_right);
+    assert_eq!(missing, Some(Right::ReadFiles));
+    bench.owner_places(place);
     assert_eq!(bench.window.app().document().compounds().len(), before + 1);
     // Убранный шаблон не стёрт: он лежит рядом, в папке убранного.
     let own = json!({ "shelf": "templates", "name": "Plate" });
@@ -499,7 +524,7 @@ fn a_program_sees_that_a_template_has_a_new_edition() {
     save(graphic("Anna", "1s", "3s"));
     let template = get(&helper, "templates", "Plate").unwrap()["content"].clone();
     let place = json!({ "template": template, "delivery": { "place": { "at": "7s" } } });
-    send("template.accept", place);
+    bench.owner_places(place);
     let marks = || {
         let read = |query: &str, input: Value| {
             let page = helper.pages(query, input, main.clone()).next();

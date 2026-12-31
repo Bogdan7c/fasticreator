@@ -58,7 +58,7 @@ fn one(
     });
     if !is_open {
         for ruled in &client.rules {
-            let program = view.standing.iter().find(|own| own.right == ruled.right);
+            let program = view.rulings.iter().find(|own| own.right == ruled.right);
             hint(ui, config, &words::ruled(ruled.right, ruled.rule, program));
         }
         return;
@@ -66,7 +66,8 @@ fn one(
     narrowing(ui, config, view, client, asked);
 }
 
-/// Урезание одного подключения: только то, что у программы есть, и то, что ему разрешено сверх неё.
+/// Урезание одного подключения: только то, что у программы есть, и то, что ему разрешено сверх неё. Что на переключателе,
+/// говорит ответ ядра об этом подключении, а не решение, которое о нём записано: записанное могло ничего не дать.
 fn narrowing(
     ui: &mut Ui,
     config: &AppConfig,
@@ -74,16 +75,14 @@ fn narrowing(
     client: &ClientView,
     asked: &mut Vec<ConnectionsAction>,
 ) {
-    let program = |right: Right| {
-        let standing = view.standing.iter().find(|own| own.right == right);
-        standing.map_or(Decision::Deny, |own| own.decision)
-    };
+    let program = |right: Right| view.rulings.iter().find(|own| own.right == right);
     let ruled = |right: Right| {
         let own = client.rules.iter().find(|own| own.right == right);
         own.map_or(ClientRule::AsConnector, |own| own.rule)
     };
     let is_held = |right: Right| {
-        program(right) != Decision::Deny || ruled(right) == ClientRule::AllowWhileHere
+        program(right).is_some_and(|own| own.decision != Decision::Deny)
+            || ruled(right) == ClientRule::AllowWhileHere
     };
     if !words::GROUPS
         .iter()
@@ -94,13 +93,21 @@ fn narrowing(
         return;
     }
     rights::groups(ui, config, is_held, |ui, right| {
-        let (own, rule) = (program(right), ruled(right));
-        let chosen = shown_choice(rule, own);
-        let mut choices = vec![(RightChoice::Deny, "No"), (RightChoice::Allow, "Yes")];
+        let his = client.rulings.iter().find(|own| own.right == right);
+        let (Some(program), Some(his)) = (program(right), his) else {
+            return;
+        };
+        let (own, rule) = (program.decision, ruled(right));
+        let mut choices = vec![(RightChoice::Deny, "No")];
         // Спрашивать о том, чего у программы нет, нечего: урезание не даёт права.
         if own != Decision::Deny {
-            choices.insert(1, (RightChoice::Ask, "Ask"));
+            choices.push((RightChoice::Ask, "Ask"));
         }
+        // «Yes» предлагают, только когда ядро такое разрешение исполнит.
+        if own == Decision::Allow || program.can_be_lifted {
+            choices.push((RightChoice::Allow, "Yes"));
+        }
+        let chosen = rights::choice_of(his.decision);
         if let Some(choice) = rights::switch_row(ui, config, right, &choices, chosen) {
             asked.push(ConnectionsAction::Ask(DoorAction::SetClientRule {
                 client: client.id,
@@ -112,10 +119,10 @@ fn narrowing(
             .newcomers
             .iter()
             .any(|new| new.right == right && new.rule == rule);
-        let standing = view.standing.iter().find(|own| own.right == right);
-        let is_kept_out = standing.is_some_and(|own| !words::can_be_lifted(own));
         let why = match rule {
-            ClientRule::AllowWhileHere if is_kept_out => Some(words::STILL_KEPT_OUT),
+            ClientRule::AllowWhileHere if his.decision != Decision::Allow => {
+                Some(words::STILL_KEPT_OUT)
+            }
             ClientRule::AllowWhileHere if own == Decision::Deny => Some(words::DENIED_BUT_HERE),
             ClientRule::AllowWhileHere => Some(words::UNTIL_DISCONNECT),
             ClientRule::Deny | ClientRule::Ask if is_newcomers_too => {
@@ -127,16 +134,6 @@ fn narrowing(
             hint(ui, config, why);
         }
     });
-}
-
-/// Что стоит на переключателе подключения: решение о нём самом, а без него — то, что выходит программе.
-const fn shown_choice(rule: ClientRule, program: Decision) -> RightChoice {
-    match rule {
-        ClientRule::Deny => RightChoice::Deny,
-        ClientRule::Ask => RightChoice::Ask,
-        ClientRule::AllowWhileHere => RightChoice::Allow,
-        _ => rights::choice_of(program),
-    }
 }
 
 /// Выбор того же, что у программы, снимает отдельное решение. «Yes» сверх неё — разрешение до отключения.
@@ -156,29 +153,26 @@ fn rule_for(wanted: RightChoice, program: Decision) -> ClientRule {
 mod tests {
     use super::*;
 
-    /// Переключатель показывает ровно то решение, которое сам и поставил бы.
+    /// Выбор того же, что у программы, не оставляет отдельного решения; остальное — ровно то, что выбрали.
     #[test]
-    fn a_choice_for_one_connection_reads_back_as_it_was_made() {
+    fn a_choice_for_one_connection_becomes_the_matching_rule() {
         use RightChoice as Choice;
-        for program in [Decision::Deny, Decision::Ask, Decision::Allow] {
-            for wanted in [Choice::Deny, Choice::Ask, Choice::Allow] {
-                // Под запретом программы спрашивать не предлагают.
-                if program == Decision::Deny && wanted == Choice::Ask {
-                    continue;
-                }
-                let rule = rule_for(wanted, program);
-                let shown = shown_choice(rule, program);
-                assert_eq!(shown, wanted, "{program:?} {wanted:?} {rule:?}");
-            }
-        }
+        let rule = |wanted, program| rule_for(wanted, program);
         assert_eq!(
-            rule_for(Choice::Allow, Decision::Allow),
+            rule(Choice::Allow, Decision::Allow),
             ClientRule::AsConnector
         );
+        assert_eq!(rule(Choice::Ask, Decision::Ask), ClientRule::AsConnector);
+        assert_eq!(rule(Choice::Deny, Decision::Deny), ClientRule::AsConnector);
         assert_eq!(
-            rule_for(Choice::Allow, Decision::Ask),
+            rule(Choice::Allow, Decision::Ask),
             ClientRule::AllowWhileHere
         );
-        assert_eq!(rule_for(Choice::Deny, Decision::Allow), ClientRule::Deny);
+        assert_eq!(
+            rule(Choice::Allow, Decision::Deny),
+            ClientRule::AllowWhileHere
+        );
+        assert_eq!(rule(Choice::Ask, Decision::Allow), ClientRule::Ask);
+        assert_eq!(rule(Choice::Deny, Decision::Allow), ClientRule::Deny);
     }
 }

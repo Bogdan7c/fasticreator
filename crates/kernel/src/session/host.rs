@@ -22,7 +22,7 @@ use crate::{
     },
     limits::{HubLimits, SessionLimits},
     reasons, record,
-    rights::{RealPath, Rights},
+    rights::{RealPath, Rights, Ruling},
     time::Now,
 };
 use document::{
@@ -426,6 +426,12 @@ impl Host {
     pub fn load_rights(&self, connector: &ConnectorId, rights: Rights) -> Result<(), Refusal> {
         self.0
             .within(|inside, now| inside.hub.load_rights(connector, rights, now))
+    }
+
+    /// Что выходит коннектору по каждому праву: то же решение, по которому ядро отвечает на его просьбы.
+    pub fn rulings(&self, connector: &ConnectorId, rights: Rights) -> Vec<Ruling> {
+        self.0
+            .within(|inside, _| inside.hub.rulings(connector, rights))
     }
 
     /// Права коннектора с этого мига. То, что держалось на отобранном, обрывается сразу.

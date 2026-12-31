@@ -5,7 +5,10 @@ use crate::{
     events::{Cause, News},
     owner::Answer,
     reasons, record,
-    rights::{Basis, Because, Closed, Effective, Found, Need, Permit, Rights, Verdict, forbidden},
+    rights::{
+        Basis, Because, Closed, Effective, Found, Need, Permit, Personal, Rights, Ruling, Spending,
+        Verdict, forbidden,
+    },
     time::Now,
 };
 use protocol::{
@@ -167,13 +170,19 @@ impl Hub {
     }
 
     /// Права одного клиента переменились: прежние ответы на вопросы забыты, ему рассказано, лишнее оборвано.
-    fn apply_to(&mut self, id: ClientId, cause: &Cause) {
+    pub(super) fn apply_to(&mut self, id: ClientId, cause: &Cause) {
         let client = self.clients.get_mut(id);
         let closed = client.map(|client| client.questions.clear());
         for closed in closed.into_iter().flatten() {
             self.announce_closed(closed, id, cause.clone());
         }
-        self.announce_rights(id, cause.clone());
+        self.reconsider(id, cause.clone());
+    }
+
+    /// Дорога отзыва, одна на все случаи: права коннектора или подключения поменял владелец, кончилось разрешённое до
+    /// отключения, вышел срок, вернулся урезанный. Клиенту говорят, что ему теперь можно, и обрывают лишнее.
+    pub(super) fn reconsider(&mut self, id: ClientId, cause: Cause) {
+        self.announce_rights(id, cause);
         self.cut_unpermitted(id);
     }
 
@@ -206,6 +215,32 @@ impl Hub {
         self.apply_to(client, &Cause::client(by.client));
         self.settle_up();
         Ok(())
+    }
+
+    /// Ответ по каждому праву о коннекторе, с учётом уже отданного. `rights` — сложенные из списка владельца: коннектор
+    /// может быть и выключен, и тогда в ядре у него прав нет, а показать их всё равно надо.
+    pub fn rulings(&self, connector: &ConnectorId, mut rights: Rights) -> Vec<Ruling> {
+        rights.act_in(self.accounts.here());
+        let account = self.accounts.of(&Standing::Guest(connector.clone()));
+        let effective = Effective {
+            rights: &rights,
+            personal: &Personal::default(),
+        };
+        rulings_of(effective, self.now.unix_seconds, &account.spending)
+    }
+
+    /// То же о подключённой программе: с решениями о ней самой.
+    pub fn client_rulings(&self, by: Link, client: ClientId) -> Result<Vec<Ruling>, Refusal> {
+        self.clients.owner(by)?;
+        let missing = || Refusal::new(RefusalCode::NotFound).with("client", client.0);
+        let client = self.clients.get(client).ok_or_else(missing)?;
+        let account = self.accounts.of(&client.standing);
+        let effective = self.accounts.effective(client);
+        Ok(rulings_of(
+            effective,
+            self.now.unix_seconds,
+            &account.spending,
+        ))
     }
 
     /// Чем урезаны новые подключения коннектора.
@@ -386,8 +421,7 @@ impl Hub {
     pub(super) fn close_changed_rights(&mut self) {
         for standing in self.accounts.take_changed(self.now) {
             for client in self.clients.of(&standing) {
-                self.announce_rights(client, Cause::kernel());
-                self.cut_unpermitted(client);
+                self.reconsider(client, Cause::kernel());
             }
         }
     }
@@ -405,12 +439,17 @@ impl Hub {
         }
     }
 
-    /// Обрывает всё, на что у клиента больше нет права.
-    pub(super) fn cut_unpermitted(&mut self, id: ClientId) {
+    /// Обрывает всё, на что у клиента больше нет права: подписку с непрочитанным, жесты, аренды и работы.
+    fn cut_unpermitted(&mut self, id: ClientId) {
         let now = self.now;
         let Some(client) = self.clients.get_mut(id) else {
             return;
         };
+        if let Some(mut mailbox) = client.mailbox.take() {
+            let eyes = client.eyes(self.accounts.effective(client), now);
+            self.spent.leave_all(mailbox.revoke(&eyes));
+            client.mailbox = Some(mailbox);
+        }
         let account = self.accounts.of(&client.standing);
         let rights = Effective {
             rights: &account.rights,
@@ -430,6 +469,11 @@ impl Hub {
             Some(JobState::Failed { refusal })
         });
     }
+}
+
+fn rulings_of(effective: Effective<'_>, unix_seconds: u64, spent: &Spending) -> Vec<Ruling> {
+    let of_right = |right: &Right| effective.ruling(*right, unix_seconds, spent);
+    Right::ALL.iter().map(of_right).collect()
 }
 
 fn describe(

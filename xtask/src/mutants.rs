@@ -175,6 +175,58 @@ const MUTANTS: &[Mutant] = &[
             name: "a_subscription_hears_nothing_without_the_right",
         },
     },
+    Mutant {
+        title: "общий срок коннектора права не кончает",
+        changes: &[Change::Rename(
+            "crates/kernel/src/rights/decide.rs",
+            "return refused(Because::Expired);",
+            "let _ = refused(Because::Expired);",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--lib"],
+            name: "rights::tests::every_combination_of_sources_follows_the_written_order",
+        },
+    },
+    Mutant {
+        title: "за непрочитанной папкой решают нижние строки",
+        changes: &[Change::Rename(
+            "crates/kernel/src/rights/decide.rs",
+            "return refused(Because::FolderUnreadable);",
+            "continue;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--lib"],
+            name: "rights::tests::several_lines_about_folders_agree_with_the_requests_they_answer",
+        },
+    },
+    Mutant {
+        title: "вернувшийся под потолком доделывает начатое",
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/entry.rs",
+            "self.apply_to(id, &Cause::kernel());",
+            "let _ = id;",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "personal"],
+            name: "a_returning_client_is_stopped_by_the_limit_it_missed",
+        },
+    },
+    Mutant {
+        title: "отзыв не забирает непрочитанное",
+        changes: &[Change::Rename(
+            "crates/kernel/src/hub/access.rs",
+            "self.spent.leave_all(mailbox.revoke(&eyes));",
+            "let _ = (&mut mailbox, eyes);",
+        )],
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "roads"],
+            name: "unread_news_leave_with_the_right",
+        },
+    },
 ];
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.

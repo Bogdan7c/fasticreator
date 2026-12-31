@@ -46,7 +46,8 @@ impl EditorApp {
             .then(|| self.diagnostics_view(ui.ctx()));
         let door =
             (self.state.settings.page == SettingsPage::Connections).then(|| self.door_view());
-        if door.is_some() {
+        if let Some(door) = &door {
+            self.state.settings.connections.seen = Some(door.revision);
             // Сроки и последние дела идут и без движения мыши.
             let every = self.config.background.diagnostics_interval;
             ui.ctx().request_repaint_after(every);

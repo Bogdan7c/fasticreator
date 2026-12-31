@@ -9,7 +9,7 @@ use crate::{
     operations::Fingerprint,
     owner::Answer,
     reasons,
-    rights::Rights,
+    rights::{Rights, Ruling},
 };
 use document::editor::Direction;
 use protocol::{
@@ -105,6 +105,11 @@ impl Session {
             self.within(|inside, now| inside.hub.set_client_rule(by, client, right, rule, now));
         self.tidy();
         done
+    }
+
+    /// Что выходит подключённой программе по каждому праву, с решениями владельца о ней самой.
+    pub fn client_rulings(&self, by: Link, client: ClientId) -> Result<Vec<Ruling>, Refusal> {
+        self.within(|inside, _| inside.hub.client_rulings(by, client))
     }
 
     /// Чем урезаны новые подключения коннектора.

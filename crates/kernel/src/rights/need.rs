@@ -77,7 +77,7 @@ impl Need {
 }
 
 /// Право, которое всегда выдают на место: на папки.
-pub(crate) const fn names_a_place(right: Right) -> bool {
+pub const fn names_a_place(right: Right) -> bool {
     matches!(right, Right::ReadFiles | Right::WriteFiles)
 }
 
@@ -91,8 +91,12 @@ pub enum Because {
     /// Номер ветки тот же, а проект другой.
     OtherProject,
     OutsideFolders,
+    /// Право на файлы, а у программы нет ни одной папки.
+    NeedsFolder,
     /// Право ограничено местом, а место в запросе не названо.
     PlaceNotNamed,
+    /// Папку выдачи не прочесть: что ею прикрыто, неизвестно.
+    FolderUnreadable,
     Expired,
     BytesSpent,
     /// Владелец запретил прямо.
@@ -115,7 +119,9 @@ impl Because {
             Self::OtherVariant => reasons::OTHER_VARIANT,
             Self::OtherProject => reasons::OTHER_PROJECT,
             Self::OutsideFolders => reasons::OUTSIDE_FOLDERS,
+            Self::NeedsFolder => reasons::NEEDS_FOLDER,
             Self::PlaceNotNamed => reasons::PLACE_NOT_NAMED,
+            Self::FolderUnreadable => reasons::FOLDER_UNREADABLE,
             Self::Expired => reasons::EXPIRED,
             Self::BytesSpent => reasons::BYTES_SPENT,
             Self::Denied => reasons::DENIED,

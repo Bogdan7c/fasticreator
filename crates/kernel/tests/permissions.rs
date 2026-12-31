@@ -450,9 +450,11 @@ mod folders {
         let link = join_again(&mut hub, "reader", at(0));
         let film = disk.real("films/day/one.mp4").unwrap();
         let read = Need::new(Right::ReadFiles).at(film.clone());
-        assert_eq!(why(&mut hub, link, &read, at(0)).1, Because::Denied);
+        // Причина называет беду: запрет или не запрет — решить нечем, пока папку не прочесть.
+        let unreadable = Because::FolderUnreadable;
+        assert_eq!(why(&mut hub, link, &read, at(0)).1, unreadable);
         let write = Need::new(Right::WriteFiles).at(film);
-        assert_eq!(why(&mut hub, link, &write, at(0)).1, Because::PlaceNotNamed);
+        assert_eq!(why(&mut hub, link, &write, at(0)).1, unreadable);
     }
 
     /// Спросили про один файл — другой по этому ответу не записать.

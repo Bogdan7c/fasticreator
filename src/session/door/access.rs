@@ -142,6 +142,21 @@ impl Access {
         }
     }
 
+    /// Есть ли у права свой переключатель рядом со ступенью. Остальные приходят вместе со ступенью или с папками, и называет
+    /// их выбор не по отдельности.
+    pub fn has_own_switch(right: Right) -> bool {
+        let switched = matches!(
+            right,
+            Right::Export
+                | Right::ReadSettings
+                | Right::ChangeSettings
+                | Right::ChangeShelves
+                | Right::CompileShaders
+                | Right::Network
+        );
+        switched || BEYOND_THE_STEPS.contains(&right)
+    }
+
     /// Выдачи ядру. Не названное не разрешено.
     pub fn grants(&self) -> Vec<Grant> {
         use Decision::{Allow, Ask};

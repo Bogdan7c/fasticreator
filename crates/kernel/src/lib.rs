@@ -50,7 +50,8 @@ pub use operations::{BasedOn, Fingerprint, Kept, Operation, Recall, Reply};
 pub use owner::{Answer, OwnerDecisions, consult};
 pub use record::operation_number;
 pub use rights::{
-    Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
+    Because, Charter, DiskFiles, Files, FolderProblem, Need, Origin, PathProblem, Permit, RealPath,
+    Rights, Ruling, Verdict, names_a_place,
 };
 pub use session::{
     Acted, Actions, AllowedFile, Asked, AutosaveStart, Everywhere, Finished, Frame, Frozen, Host,

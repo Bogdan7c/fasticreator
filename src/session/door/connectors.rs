@@ -3,16 +3,20 @@
 //!
 //! Не прочиталось — не разрешено: испорченный файл не пускает никого, и поверх него не пишут, пока владелец не разберётся.
 use super::{
+    access::Access,
     private_file,
     profiles::Profile,
     roles::{self, Places, RightChoice, Role, RoleId},
 };
 use channel::{Origin, Pass, SecretPrint};
+use kernel::{DiskFiles, Rights};
 use protocol::{ConnectorId, Decision, Grant, Right, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fmt,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub(super) const FILE_NAME: &str = "connectors.json";
@@ -152,6 +156,12 @@ pub enum ConnectorsError {
     RoleName,
     #[error("files are allowed only in folders: add a folder first")]
     NoFolder,
+    #[error("the list was changed elsewhere in the meantime: look again and repeat")]
+    ChangedElsewhere,
+    #[error("this program's rights cannot become a role without changing what it may do")]
+    RoleWouldChange,
+    #[error("two connections cannot have one identifier: {0}")]
+    SameId(String),
 }
 
 /// Список вместе со своим файлом.
@@ -163,6 +173,10 @@ pub(super) struct Connectors {
     problem: Option<ConnectorsError>,
     /// Что лежало в файле в последний раз.
     in_file: Option<InFile>,
+    /// Растёт с каждой переменой списка, своей или чужой.
+    revision: u64,
+    /// Какой список видел тот, чью правку сейчас исполняют.
+    expected: Option<u64>,
 }
 
 /// Содержимое файла или почему его не взять. `Ok(None)` — файла нет.
@@ -201,7 +215,18 @@ impl Connectors {
             }
         };
         self.in_file = Some(in_file);
+        self.revision += 1;
         true
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Следующие правки пройдут, только пока список тот, который видел просящий. `None` — правит тот, кто смотрит на сам
+    /// список.
+    pub fn expect(&mut self, seen: Option<u64>) {
+        self.expected = seen;
     }
 
     pub fn list(&self) -> &[Connector] {
@@ -228,6 +253,10 @@ impl Connectors {
         if let Some(problem) = &self.problem {
             return Err(problem.clone());
         }
+        // Под замком и после перечитывания: раньше этого мига чужая правка ещё могла не дойти.
+        if self.expected.is_some_and(|seen| seen != self.revision) {
+            return Err(ConnectorsError::ChangedElsewhere);
+        }
         let mut listing = self.listing.clone();
         let done = how(&mut listing)?;
         self.write(&listing)?;
@@ -236,7 +265,9 @@ impl Connectors {
     }
 
     fn write(&mut self, listing: &Listing) -> Result<(), ConnectorsError> {
+        check_ids(&listing.connectors).map_err(ConnectorsError::SameId)?;
         let Some(path) = &self.path else {
+            self.revision += 1;
             return Ok(());
         };
         let file = File {
@@ -251,6 +282,7 @@ impl Connectors {
         });
         let bytes = written.map_err(|why| self.not_written(&why))?;
         self.in_file = Some(Ok(Some(bytes)));
+        self.revision += 1;
         Ok(())
     }
 
@@ -357,7 +389,7 @@ impl Connectors {
         grants: Vec<Grant>,
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
-            connector.grants = grants;
+            connector.grants = keeping_denials(&connector.grants, grants);
             roles::remember_bounds(connector);
             connector.decide_engineering_if_named();
         })
@@ -457,7 +489,9 @@ impl Connectors {
         })
     }
 
-    /// Заводит роль из того, что сейчас можно коннектору, и надевает её на него: права при этом не меняются.
+    /// Заводит роль из того, что сейчас можно коннектору, и надевает её на него: права при этом не меняются. Что роли не
+    /// выразить без изменения смысла — свои запреты, свой срок или свои папки у отдельного права, ветки, — остаётся у
+    /// самой программы.
     pub fn make_role(&mut self, name: &str, from: &ConnectorId) -> Result<RoleId, ConnectorsError> {
         let name = plain_name(name).map_err(|_| ConnectorsError::RoleName)?;
         let id = RoleId(new_id(&name)?.as_str().to_owned());
@@ -465,26 +499,22 @@ impl Connectors {
         self.change(|listing| {
             listing.name_is_free(&name, &id)?;
             let connector = listing.connectors.iter().find(|one| one.id == *from);
-            let connector = connector.ok_or(ConnectorsError::NotFound)?;
-            // Срок и папки остаются у программы: роль, списанная с неё, не должна гаснуть у всех вместе с ней.
-            let allowed = roles::effective(connector, &listing.roles).into_iter();
-            let allowed = allowed.filter(|grant| grant.decision != Decision::Deny);
-            let grants = allowed.map(|mut grant| {
-                grant.scope.until = None;
-                grant.scope.folders.clear();
-                grant
-            });
-            let grants = grants.collect();
+            let connector = connector.ok_or(ConnectorsError::NotFound)?.clone();
+            let before = allowed_now(&connector, &listing.roles);
+            let (grants, kept) = split_for_role(&connector, &listing.roles);
             listing.roles.push(Role {
                 id: id.clone(),
                 name,
                 grants,
             });
-            let connector = listing.connector(from)?;
-            connector.role = Some(id);
-            connector
-                .grants
-                .retain(|grant| grant.decision == Decision::Deny);
+            let changed = listing.connector(from)?;
+            changed.role = Some(id);
+            changed.grants = kept;
+            // Обязательная сверка: роль — только другая запись тех же прав.
+            let changed = changed.clone();
+            if allowed_now(&changed, &listing.roles) != before {
+                return Err(ConnectorsError::RoleWouldChange);
+            }
             Ok(())
         })?;
         Ok(made)
@@ -547,6 +577,88 @@ impl Connector {
     }
 }
 
+/// Новые выдачи вместе с прежними прямыми запретами. Смена ступени или срока запрет не снимает; переключатель отдельного
+/// права — снимает, ведь человек включил именно его.
+fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {
+    let named: BTreeSet<Right> = grants.iter().map(|grant| grant.right).collect();
+    let is_kept = |old: &&Grant| {
+        old.decision == Decision::Deny
+            && !(Access::has_own_switch(old.right) && named.contains(&old.right))
+    };
+    let kept: Vec<Grant> = former.iter().filter(is_kept).cloned().collect();
+    let is_denied = |right| kept.iter().any(|old| old.right == right);
+    let grants = grants.into_iter().filter(|grant| !is_denied(grant.right));
+    let mut grants: Vec<Grant> = grants.collect();
+    grants.extend(kept);
+    grants
+}
+
+/// Что сейчас можно программе по каждому праву — словами ядра. Порядок папок смысла не меняет.
+fn allowed_now(connector: &Connector, roles: &[Role]) -> Vec<(Right, Decision, Vec<Grant>)> {
+    let charter = roles::charter(connector, roles);
+    let rights = Rights::read_charter(&DiskFiles, charter);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let rulings = rights.rulings(now.as_secs()).into_iter();
+    rulings
+        .map(|mut ruling| {
+            for grant in &mut ruling.grants {
+                grant.scope.folders.sort();
+            }
+            (ruling.right, ruling.decision, ruling.grants)
+        })
+        .collect()
+}
+
+/// Делит права программы на то, что уходит в новую роль, и то, что остаётся у неё самой. Право переезжает целиком: оставь
+/// программа хоть одну строку о нём, слово роли для неё пропало бы.
+fn split_for_role(connector: &Connector, roles: &[Role]) -> (Vec<Grant>, Vec<Grant>) {
+    let same_folders = |folders: &[String]| {
+        let theirs: BTreeSet<&String> = folders.iter().collect();
+        folders.is_empty() || theirs == connector.folders.iter().collect()
+    };
+    let is_common = |grant: &Grant| {
+        let scope = &grant.scope;
+        grant.decision != Decision::Deny
+            && scope.variants.is_empty()
+            && scope.project.is_none()
+            && (scope.until.is_none() || scope.until == connector.until)
+            && same_folders(&scope.folders)
+    };
+    let stays: BTreeSet<Right> = connector
+        .grants
+        .iter()
+        .filter(|grant| !is_common(grant))
+        .map(|grant| grant.right)
+        .collect();
+    let spoken: BTreeSet<Right> = connector.grants.iter().map(|own| own.right).collect();
+    let (kept, moved): (Vec<Grant>, Vec<Grant>) = connector
+        .grants
+        .iter()
+        .cloned()
+        .partition(|grant| stays.contains(&grant.right));
+    let worn = roles::worn(connector, roles).into_iter();
+    let of_former = worn.flat_map(|role| role.grants.iter());
+    let of_former = of_former.filter(|grant| !spoken.contains(&grant.right));
+    let moved = moved.into_iter().map(|mut grant| {
+        grant.scope.until = None;
+        grant.scope.folders.clear();
+        grant
+    });
+    (moved.chain(of_former.cloned()).collect(), kept)
+}
+
+/// Файл правят и руками: два коннектора под одним номером смешали бы права одного с секретом другого.
+fn check_ids(connectors: &[Connector]) -> Result<(), String> {
+    let mut known = BTreeSet::new();
+    let twin = connectors.iter().find(|one| !known.insert(one.id.as_str()));
+    match twin {
+        Some(twin) => Err(twin.id.as_str().to_owned()),
+        None => Ok(()),
+    }
+}
+
 impl Listing {
     fn connector(&mut self, id: &ConnectorId) -> Result<&mut Connector, ConnectorsError> {
         let known = self.connectors.iter_mut().find(|one| one.id == *id);
@@ -572,6 +684,7 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let mut connectors = file.connectors;
     check_roles(&file.roles)?;
+    check_ids(&connectors).map_err(|id| format!("two connectors have the identifier \"{id}\""))?;
     match file.version {
         VERSION => {}
         WITHOUT_ROLES => {
@@ -586,10 +699,14 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
         }
     }
     // Прежний вид записи держал срок и папки на выдачах. Уже названные у самого коннектора главнее.
-    let of_former = connectors
-        .iter_mut()
-        .filter(|one| one.until.is_none() && one.folders.is_empty());
-    of_former.for_each(roles::remember_bounds);
+    for connector in &mut connectors {
+        if connector.until.is_none() {
+            roles::remember_term(connector);
+        }
+        if connector.folders.is_empty() {
+            roles::remember_folders(connector);
+        }
+    }
     Ok(Listing {
         connectors,
         roles: file.roles,

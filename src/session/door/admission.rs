@@ -7,8 +7,8 @@ use super::{
     roles::{self, Role},
 };
 use channel::Door;
-use kernel::{DiskFiles, Host, Rights};
-use protocol::{ConnectorId, Grant};
+use kernel::{Charter, DiskFiles, Host, Rights};
+use protocol::ConnectorId;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -24,7 +24,7 @@ pub(super) struct Admission {
 struct Listed {
     connectors: Connectors,
     /// Права, которые ядро уже знает.
-    told: BTreeMap<ConnectorId, Vec<Grant>>,
+    told: BTreeMap<ConnectorId, Charter>,
     /// Список поменялся, а окну об этом ещё не сказали.
     is_unshown: bool,
 }
@@ -57,13 +57,17 @@ impl Admission {
         self.list.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Меняет список. Новое действует сразу: чьё право отобрано, у того обрывается и начатое.
+    /// Меняет список. Новое действует сразу: чьё право отобрано, у того обрывается и начатое. `seen` — какой список видел
+    /// просящий: сменили его с тех пор — правка не проходит, иначе старый снимок вернул бы отозванное.
     pub fn change<T>(
         &self,
+        seen: Option<u64>,
         how: impl FnOnce(&mut Connectors) -> Result<T, ConnectorsError>,
     ) -> Result<T, ConnectorsError> {
         let mut listed = self.lock();
+        listed.connectors.expect(seen);
         let done = how(&mut listed.connectors);
+        listed.connectors.expect(None);
         listed.apply(&self.host, &self.door);
         done
     }
@@ -91,6 +95,11 @@ impl Admission {
         self.lock().connectors.roles().to_vec()
     }
 
+    /// Номер того списка, что сейчас действует.
+    pub fn revision(&self) -> u64 {
+        self.lock().connectors.revision()
+    }
+
     pub fn problem(&self) -> Option<String> {
         let listed = self.lock();
         listed.connectors.problem().map(ToString::to_string)
@@ -103,15 +112,15 @@ impl Listed {
         let is_on = self.connectors.list().iter().filter(|one| one.is_on);
         let roles = self.connectors.roles();
         let wanted: BTreeMap<_, _> = is_on
-            .map(|one| (one.id.clone(), roles::effective(one, roles)))
+            .map(|one| (one.id.clone(), roles::charter(one, roles)))
             .collect();
         // У выключенных и убранных прав нет и в ядре: то, что держалось на прежних, кончается.
         for gone in self.told.keys().filter(|id| !wanted.contains_key(id)) {
             host.set_rights(gone, Rights::default());
         }
-        for (id, grants) in &wanted {
-            if self.told.get(id) != Some(grants) {
-                host.set_rights(id, Rights::read(&DiskFiles, grants.clone()));
+        for (id, charter) in &wanted {
+            if self.told.get(id) != Some(charter) {
+                host.set_rights(id, Rights::read_charter(&DiskFiles, charter.clone()));
             }
         }
         self.told = wanted;

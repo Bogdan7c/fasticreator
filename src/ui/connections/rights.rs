@@ -3,8 +3,7 @@ use super::{ConnectionsAction, SEGMENTS_WIDTH, aligned, words};
 use crate::{
     config::AppConfig,
     session::door::{
-        ConnectorView, DoorAction, RightChoice, RightStanding, RoleView, Source, counts_bytes,
-        needs_folders,
+        ConnectorView, DoorAction, RightChoice, RoleView, counts_bytes, needs_folders,
     },
     theme::fonts,
     ui::{
@@ -18,21 +17,22 @@ use crate::{
     },
 };
 use egui::{ComboBox, Ui, accesskit};
+use kernel::{Because, Ruling};
 use protocol::{Decision, Right};
 use std::{
     ops::RangeInclusive,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const LIMIT_WIDTH: f32 = 150.0;
-const OWN_WIDTH: f32 = 90.0;
 /// Готовые пределы отданного. Любой другой человек называет сам.
 const BYTE_LIMITS: [Option<u64>; 4] = [None, Some(100 << 20), Some(1 << 30), Some(10 << 30)];
 const OTHER_LIMIT: &str = "Other…";
 const MEGABYTE: u64 = 1 << 20;
-/// С чего начинается свой предел, пока человек не назвал число.
+/// С чего начинается свой предел, пока человек не назвал число. Не настройка: это только подсказка в поле, число тут же
+/// меняют на своё.
 const OWN_LIMIT: u64 = 500 * MEGABYTE;
 /// Границы поля своего предела в мегабайтах: от одного до терабайта. Число вне их — опечатка, поле прижимает его к краю.
+/// Не настройка: это защита от опечатки, а не выбор.
 const OWN_LIMITS_MB: RangeInclusive<f64> = 1.0..=1_048_576.0;
 
 /// Права одной программы: своё слово владельца о ней поверх роли.
@@ -48,8 +48,8 @@ pub(super) fn of_connector(
         config,
         |_| true,
         |ui, right| {
-            let standing = view.standing.iter().find(|own| own.right == right);
-            let Some(standing) = standing else {
+            let ruling = view.rulings.iter().find(|own| own.right == right);
+            let Some(ruling) = ruling else {
                 return;
             };
             let own = view
@@ -71,9 +71,9 @@ pub(super) fn of_connector(
                     choice,
                 }));
             }
-            explain(ui, config, standing, worn);
+            explain(ui, config, ruling, worn);
             // Заранее, пока не нажали «Yes»; если разрешение уже упёрлось в это, так сказано причиной выше.
-            let is_told = standing.source == Source::NeedsFolder;
+            let is_told = ruling.because == Because::NeedsFolder;
             if needs_folders(right) && !has_folders && !is_told {
                 hint(ui, config, words::NO_FOLDER_YET);
             }
@@ -144,8 +144,13 @@ pub(super) fn groups(
         }
         ui.scope(|ui| {
             name_group(ui, group);
-            ui.add_space(8.0);
-            ui.label(fonts::strong(group, 13.0, config.theme.text_primary));
+            let size = config.layout.connections;
+            ui.add_space(size.group_gap);
+            ui.label(fonts::strong(
+                group,
+                size.name_size,
+                config.theme.text_primary,
+            ));
             for right in rights.iter().filter(|right| is_shown(**right)) {
                 // Подписи у переключателей всех строк одинаковы: без имени строки egui спутал бы их.
                 ui.push_id(*right, |ui| {
@@ -208,16 +213,13 @@ pub(super) fn switch_row(
     (wanted != chosen).then_some(wanted)
 }
 
-/// Почему выходит так, если переключатель этого не говорит, пределы и что станет видно.
-fn explain(ui: &mut Ui, config: &AppConfig, standing: &RightStanding, worn: Option<&str>) {
-    let limits = standing.grant.as_ref();
-    // О пределах того, что не действует, говорить нечего.
-    let limits = limits.filter(|_| standing.decision != Decision::Deny);
-    let limits = limits.and_then(|grant| words::limits(grant, now()));
-    let why = words::shown_reason(standing, worn);
-    let told: Vec<String> = why.into_iter().chain(limits).collect();
+/// Почему выходит так, если переключатель этого не говорит, где действует и что станет видно.
+fn explain(ui: &mut Ui, config: &AppConfig, ruling: &Ruling, worn: Option<&str>) {
+    let why = words::shown_reason(ruling, worn);
+    let reach = words::reach(ruling, now());
+    let told: Vec<String> = why.into_iter().chain(reach).collect();
     let told = (!told.is_empty()).then(|| told.join(" · "));
-    under_switch(ui, config, told, words::reveals(standing.right));
+    under_switch(ui, config, told, words::reveals(ruling.right));
 }
 
 /// Пояснение в колонке под переключателем. Нечего сказать — строки нет.
@@ -246,7 +248,7 @@ fn byte_limit(ui: &mut Ui, config: &AppConfig, most: Option<u64>) -> Option<Opti
         let selected = own.map_or_else(|| told(most), |_| OTHER_LIMIT.to_owned());
         let list = ComboBox::from_id_salt("most_bytes")
             .selected_text(selected)
-            .width(LIMIT_WIDTH);
+            .width(config.layout.connections.limit_width);
         list.show_ui(knob, |list| {
             for choice in BYTE_LIMITS {
                 let is_chosen = own.is_none() && choice == most;
@@ -272,7 +274,7 @@ fn own_limit(ui: &mut Ui, config: &AppConfig, bytes: u64) -> Option<u64> {
     let spec = NumberSpec::new("own_megabytes", "Own limit in MB")
         .range(OWN_LIMITS_MB)
         .suffix(" MB")
-        .width(OWN_WIDTH);
+        .width(config.layout.connections.own_limit_width);
     let value = NumberValue::Single(bytes as f64 / MEGABYTE as f64);
     let field = NumberField::new(spec, value, config);
     match field.show(ui, Availability::enabled()).edit {

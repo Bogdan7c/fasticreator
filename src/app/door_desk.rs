@@ -250,8 +250,13 @@ impl EditorApp {
 
     /// Просьба владельца. Секрет в ответе показывают один раз, а отказ остаётся на странице, пока не удастся следующая.
     fn ask_door(&mut self, action: DoorAction) {
-        let answer = self.door.carry_out(action);
+        let seen = self.state.settings.connections.seen;
+        let answer = self.door.carry_out_seen(action, seen);
         let page = &mut self.state.settings.connections;
+        // Своя прошедшая правка сменила номер: следующая просьба этого же кадра — уже по новому списку.
+        if answer.is_ok() {
+            page.seen = seen.map(|_| self.door.revision());
+        }
         page.problem = answer.as_ref().err().map(ToString::to_string);
         if let Ok(DoorAnswer::Secret { connector, secret }) = answer {
             page.open = Some(connector.clone());
@@ -262,6 +267,8 @@ impl EditorApp {
     /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
+        // Папки берут из только что прочитанного списка, а не из того, что был на странице до выбора.
+        self.state.settings.connections.seen = Some(view.revision);
         let mut known = view.connectors.into_iter();
         let Some(known) = known.find(|known| known.connector.id == *connector) else {
             return;

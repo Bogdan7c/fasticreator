@@ -3,7 +3,7 @@
 use super::{settings::title_only, *};
 use crate::{
     engine::ports::exports::Finished,
-    session::door::{ConnectorView, EngineeringLine, RightChoice, Source},
+    session::door::{ConnectorView, EngineeringLine, RightChoice},
     ui::settings::width as settings_width,
     workspace::SettingsHome,
 };
@@ -180,9 +180,9 @@ fn a_role_is_made_and_changed_on_the_page() {
     press(window, "Change role…");
     answer(window, Right::EditDirectly, "No");
     assert_eq!(missing(&client, "2s"), Some(Right::EditDirectly));
-    let standing = view(window).standing;
-    let own = standing.iter().find(|own| own.right == Right::EditDirectly);
-    assert_eq!(own.unwrap().source, Source::Role("Colorist".to_owned()));
+    let rulings = view(window).rulings;
+    let own = rulings.iter().find(|own| own.right == Right::EditDirectly);
+    assert_eq!(own.unwrap().origin, Some(kernel::Origin::Role));
     press(window, words::DELETE_ROLE);
     assert!(window.app().door_view().roles.is_empty());
 }

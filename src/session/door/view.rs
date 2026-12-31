@@ -2,11 +2,11 @@
 use super::{
     Access, Connector, Deed, DoorDesk,
     gates::Gate,
-    roles::{self, RightStanding, Role},
+    roles::{self, Role},
     seconds_since_1970,
 };
 use channel::{TurnedAway, Way};
-use kernel::{DiskFiles, FolderProblem, Rights};
+use kernel::{DiskFiles, FolderProblem, Rights, Ruling};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
     RuledRight, ServerMessage,
@@ -25,6 +25,8 @@ pub struct DoorView {
     pub turned_away: Vec<TurnedAway>,
     /// Список коннекторов не прочитан: никого не пускают, и менять его нельзя.
     pub problem: Option<String>,
+    /// Номер показанного списка: правку по этому снимку принимают, только пока список тот же.
+    pub revision: u64,
 }
 
 /// Просьба и имя, которым владелец назвал программу: её собственным словам о себе верить незачем.
@@ -49,8 +51,8 @@ pub struct ConnectorView {
     pub access: Option<Access>,
     /// Имя надетой роли.
     pub role: Option<String>,
-    /// Что выходит по каждому праву и почему.
-    pub standing: Vec<RightStanding>,
+    /// Ответ ядра по каждому праву: без решений об отдельных подключениях.
+    pub rulings: Vec<Ruling>,
     /// Чем урезаны новые подключения: тем же, чем урезали какое-то из нынешних.
     pub newcomers: Vec<RuledRight>,
     /// Папки из прав, которые не прочитались: разрешение на них не действует.
@@ -82,6 +84,8 @@ pub struct ClientView {
     pub since: SystemTime,
     /// Что владелец решил об этом подключении.
     pub rules: Vec<RuledRight>,
+    /// Ответ ядра по каждому праву этому подключению, с этими решениями.
+    pub rulings: Vec<Ruling>,
     /// В чём ей отказали.
     pub refusals: Vec<RefusalNote>,
 }
@@ -96,6 +100,8 @@ impl DoorDesk {
             .as_ref()
             .map(super::Watch::seen)
             .unwrap_or_default();
+        // Номер берут раньше списка: сменись список между ними, правка по такому снимку не пройдёт, а не пройдёт лишней.
+        let revision = self.admission.revision();
         let list = self.admission.list();
         let roles = self.admission.roles();
         let role_views = roles.iter().map(|role| {
@@ -108,10 +114,9 @@ impl DoorDesk {
             }
         });
         let role_views = role_views.collect();
-        let now = seconds_since_1970(SystemTime::now());
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let rights = Rights::read(&DiskFiles, roles::effective(&connector, &roles));
+            let rights = Rights::read_charter(&DiskFiles, roles::charter(&connector, &roles));
             let newcomers = self.watch.as_ref().and_then(|watch| {
                 let told = self.session.newcomer_rules(watch.owner, id);
                 told.ok()
@@ -120,9 +125,9 @@ impl DoorDesk {
             ConnectorView {
                 access: Access::read(&roles::own(&connector)),
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
-                standing: roles::standing(&connector, &roles, now),
-                newcomers: newcomers.unwrap_or_default(),
                 problems: rights.problems().to_vec(),
+                rulings: self.host.rulings(id, rights),
+                newcomers: newcomers.unwrap_or_default(),
                 clients: clients.remove(id).unwrap_or_default(),
                 people: self
                     .watch
@@ -142,6 +147,7 @@ impl DoorDesk {
             questions,
             turned_away: self.door.turned_away(),
             problem: self.admission.problem(),
+            revision,
         }
     }
 
@@ -201,6 +207,15 @@ impl DoorDesk {
         }
     }
 
+    fn client_rulings(&self, client: ClientId) -> Vec<Ruling> {
+        let told = self.watch.as_ref().and_then(|watch| {
+            let told = self.session.client_rulings(watch.owner, client);
+            told.ok()
+        });
+        // Клиент мог только что уйти: показывать о нём нечего.
+        told.unwrap_or_default()
+    }
+
     fn clients_by_connector(
         &self,
         participants: &[Participant],
@@ -221,6 +236,7 @@ impl DoorDesk {
                 page: connection.page.map(|page| page.to_string()),
                 since: connection.since,
                 rules: known.rules.clone(),
+                rulings: self.client_rulings(id),
                 refusals: known.refusals.clone(),
             });
         }

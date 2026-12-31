@@ -63,7 +63,7 @@ impl Hub {
                 continue;
             };
             let eyes = client.eyes(self.accounts.effective(client), self.now);
-            if eyes.is_for_him(&posted, mailbox.topics()) {
+            if mailbox.takes(&eyes, &posted) {
                 let put = mailbox.put(posted.clone(), self.limits.events.waiting);
                 if let Err(Overflow { gap, lost }) = put {
                     record::events_lost(client.id, &gap);
@@ -86,9 +86,9 @@ impl Hub {
     ) -> Result<Subscribed, Refusal> {
         let now = self.advance(now);
         let client = self.clients.here_mut(link)?;
-        let mut mailbox = Mailbox::new(wanted.topics.clone());
         let eyes = client.eyes(self.accounts.effective(client), now);
         let closed = eyes.closed_topics(&wanted.topics);
+        let mut mailbox = Mailbox::new(wanted.topics.clone(), closed.clone());
         match wanted
             .after
             .map(|after| self.stream.after(after, &wanted.topics))

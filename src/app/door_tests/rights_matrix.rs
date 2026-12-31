@@ -2,11 +2,13 @@
 //! строки здесь, право, снятое с действия, и право, названное входом без пробы, делают проверку красной. Дороги, которые
 //! у всех действий общие (отзыв, подписка, аренда, начатая работа), проверяет `crates/kernel/tests/roads.rs`.
 use super::*;
+use crate::{black_box::BlackBox, workspace::BlackBoxSettings};
 use protocol::{
     Action, Capability, EventNumber, OperationId, Read, Refusal, Request, RequestId, Revision,
     Variant, VariantId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use trace::Recorder;
 
 /// Права всего, что не команда и не чтение языка: у тех право одно на всех. Строку сюда вписывают вместе с новым действием и
 /// решают при этом, каким правом оно закрыто.
@@ -106,6 +108,50 @@ const BY_INPUT: &[(&str, &[Right])] = &[
     ("shelf.export", &[Right::WriteFiles, Right::ReadContent]),
 ];
 
+/// Команды, чьё содержимое может нести свой код: ему нужно `compile_shaders`. Список независим от пометок схем: снятая с одной
+/// команды пометка краснит проверку, даже если та же проверка стоит у соседней.
+const BRING_CODE: &[&str] = &[
+    "captions.edit",
+    "captions.place",
+    "clip.connect",
+    "clip.insert",
+    "effect.add",
+    "effect.add_layer",
+    "effect.add_shared",
+    "effect.replace",
+    "effect.set_code",
+    "effect.update_everywhere",
+    "effect_folder.add",
+    "motion.add",
+    "motion.change",
+    "motion.replace_all",
+    "physics.set_release",
+    "title.dress",
+    "track.add_effect",
+    "track.replace_effect",
+    "transition.add",
+    "transition.set_kind",
+];
+
+/// Команды, называющие файл на диске: им нужно `read_files`.
+const NAME_FILES: &[&str] = &[
+    "graphic.add_drawing",
+    "graphic.update_drawing",
+    "media.add",
+    "media.relink",
+    "table.add",
+    "table.set_file",
+    "voice.add_take",
+];
+
+/// Несут и то и другое: записанный кусок проекта или шаблон из файла.
+const BRING_BOTH: &[&str] = &[
+    "clip.paste",
+    "clip.paste_attributes",
+    "clip.paste_effects",
+    "template.accept",
+];
+
 /// Свою работу отменяет тот, кто её заказал: права на это не нужно, чужую отменяет только владелец.
 const WITHOUT_RIGHTS: &[&str] = &["job.cancel"];
 
@@ -113,9 +159,20 @@ fn declared_by_input() -> BTreeMap<String, BTreeSet<Right>> {
     let rows = BY_INPUT
         .iter()
         .map(|(id, rights)| ((*id).to_owned(), rights.iter().copied().collect()));
-    let language = operations::capabilities().into_iter();
-    let language = language.map(|own| (own.id, own.rights_by_input.into_iter().collect()));
-    language.chain(rows).collect()
+    let marked = [
+        (BRING_CODE, &[Right::CompileShaders][..]),
+        (NAME_FILES, &[Right::ReadFiles]),
+        (BRING_BOTH, &[Right::ReadFiles, Right::CompileShaders]),
+    ];
+    let marked = marked.into_iter().flat_map(|(commands, rights)| {
+        let rights: BTreeSet<Right> = rights.iter().copied().collect();
+        let of_command = move |id: &&str| ((*id).to_owned(), rights.clone());
+        commands.iter().map(of_command)
+    });
+    // Группа несёт чужие команды, поэтому ей может понадобиться всё, что нужно любой из них.
+    let of_group = BTreeSet::from([Right::ReadFiles, Right::CompileShaders]);
+    let group = [("edit.group".to_owned(), of_group)];
+    rows.chain(marked).chain(group).collect()
 }
 
 fn host(bench: &mut Bench) -> Host {
@@ -416,4 +473,36 @@ fn without_a_right_named_by_the_input_nothing_starts() {
         }
     }
     assert!(wrong.is_empty(), "начато без права:\n{}", wrong.join("\n"));
+}
+
+/// Даёт программе чёрный ящик со своим журналом: окно проверок его не заводит.
+fn write_journal(bench: &mut Bench) {
+    let recorder = BlackBoxSettings::default().recorder(None);
+    let journal = Recorder::new(recorder.rings()).expect("журнал заведён");
+    let app = bench.window.app();
+    app.black_box = BlackBox::on(journal, recorder);
+    app.engine_ports.follow(&app.black_box);
+}
+
+/// Настоящий журнал программы, а не заглушка: с правом читается, без него — отказ с именем права.
+#[test]
+fn the_real_journal_closes_with_its_right() {
+    let mut bench = Bench::new();
+    write_journal(&mut bench);
+    let host = host(&mut bench);
+    let session = host.session();
+    let (all, _) = session.capabilities();
+    let journal = all.iter().find(|own| own.id == "diagnostics.journal");
+    let journal = journal.expect("у программы есть журнал");
+    let folder = bench.folder.path().display().to_string();
+    let (connector, link) = probe(&host, &folder);
+    let known = known(&host, link);
+    assert_eq!(refusal(&host, link, request(journal, 1, known)), None);
+    host.set_rights(
+        &connector,
+        everything_but(&host, &folder, &[Right::ReadDeep]),
+    );
+    let refused = refusal(&host, link, request(journal, 2, known));
+    let named = refused.and_then(|refusal| refusal.missing_right);
+    assert_eq!(named, Some(Right::ReadDeep));
 }

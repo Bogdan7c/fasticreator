@@ -270,3 +270,34 @@ fn an_expelled_client_does_not_come_back_unlimited() {
     let asked = hub.authorize(anew, &export(), at(700));
     assert_eq!(code(asked).1, reasons::CLIENT_LIMITED);
 }
+
+/// Вернувшийся по ключу возобновления попадает под потолок, поставленный без него, тем же отзывом, что и все: начатое им
+/// обрывается.
+#[test]
+fn a_returning_client_is_stopped_by_the_limit_it_missed() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let first = join_guest(&mut hub, "maker", vec![allow(Right::Export)], at(0));
+    let order = JobOrder {
+        when_client_leaves: WhenClientLeaves::Finish,
+        ..work()
+    };
+    let job = hub.order_job(first, &export(), order, at(0)).unwrap();
+    let run = hub.start_job(job, at(0)).unwrap();
+    let session = hub.session().clone();
+    hub.disconnect(first, at(1));
+    let second = join_again(&mut hub, "maker", at(1));
+    let denied = ClientRule::Deny;
+    hub.set_client_rule(owner, second.client(), Right::Export, denied, at(1))
+        .unwrap();
+    // Урезали соседа: ушедшего это настигает, только когда он вернётся.
+    assert!(!run.should_stop());
+    let back = comes_back(arrival("Maker", guest("maker")), &session, first.client());
+    let back = hub.connect(back, at(2)).unwrap();
+    assert_eq!(back.link.client(), first.client());
+    assert!(run.should_stop());
+    assert_eq!(
+        refused(&mut hub, back.link, &export()),
+        reasons::CLIENT_LIMITED
+    );
+}

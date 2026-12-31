@@ -1,9 +1,10 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
-    session::door::{Deed, GateView, RightStanding, Source, What, needs_folders},
+    session::door::{Deed, GateView, What},
     state::connections::StandingEdit,
 };
 use channel::Why;
+use kernel::{Because, Origin, Ruling};
 use protocol::{ClientRule, Decision, Grant, Question, Right, RuledRight, ShelfName};
 use std::time::{Duration, SystemTime};
 
@@ -40,6 +41,8 @@ pub const WEARING_DROPS: &str =
 pub const NO_FOLDER_YET: &str = "Add a folder first: files are allowed only inside folders.";
 pub const TIME_IS_OVER: &str = "Its time is over";
 pub const STILL_KEPT_OUT: &str = "Its time or folders still keep it out";
+pub const FOLDER_UNREADABLE: &str = "A folder of it cannot be read, so it is closed";
+pub const BYTES_SPENT: &str = "Everything it was allowed to take is taken";
 pub const LIFT_NEWCOMERS: &str = "Lift for new ones";
 pub const TAKE_OFF_ROLE: &str = "Take off the role";
 pub const MAKE_ROLE: &str = "Make a role from these rights";
@@ -139,6 +142,30 @@ pub const fn reveals(right: Right) -> Option<&'static str> {
     })
 }
 
+/// Откуда взялся ответ ядра — словами окна.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Сказал владелец об этом коннекторе.
+    Own,
+    Role(String),
+    /// Право на файлы разрешено, но у программы нет ни одной папки, поэтому не действует.
+    NeedsFolder,
+    /// Никто не называл: права нет.
+    NotGiven,
+}
+
+impl Source {
+    /// `worn` — имя роли, которую носит программа.
+    pub fn of(ruling: &Ruling, worn: Option<&str>) -> Self {
+        match (ruling.because, ruling.origin, worn) {
+            (Because::NeedsFolder, ..) => Self::NeedsFolder,
+            (_, Some(Origin::Own), _) => Self::Own,
+            (_, Some(Origin::Role), Some(role)) => Self::Role(role.to_owned()),
+            _ => Self::NotGiven,
+        }
+    }
+}
+
 /// Решение о праве и его причина полной фразой. `Ask` значит «каждый раз»: этого переключатель сам не говорит.
 pub fn reason(decision: Decision, source: &Source) -> String {
     match (decision, source) {
@@ -155,12 +182,20 @@ pub fn reason(decision: Decision, source: &Source) -> String {
 
 /// Причина под переключателем — только когда он сам её не показывает. `worn` — роль, которую носит программа:
 /// при ней переключатель может стоять на «Role» и ничего не говорить о том, что из роли выходит.
-pub fn shown_reason(standing: &RightStanding, worn: Option<&str>) -> Option<String> {
-    let told = || reason(standing.decision, &standing.source);
-    if is_over(standing) {
-        return Some(TIME_IS_OVER.to_owned());
+pub fn shown_reason(ruling: &Ruling, worn: Option<&str>) -> Option<String> {
+    // Отказ по сроку, месту или счёту переключатель не объясняет никогда.
+    let kept_out = match ruling.because {
+        Because::Expired => Some(TIME_IS_OVER),
+        Because::FolderUnreadable => Some(FOLDER_UNREADABLE),
+        Because::BytesSpent => Some(BYTES_SPENT),
+        _ => None,
+    };
+    if let Some(why) = kept_out.filter(|_| ruling.decision == Decision::Deny) {
+        return Some(why.to_owned());
     }
-    match (&standing.source, standing.decision, worn) {
+    let source = Source::of(ruling, worn);
+    let told = || reason(ruling.decision, &source);
+    match (&source, ruling.decision, worn) {
         (Source::Role(_) | Source::NeedsFolder, _, _) | (_, Decision::Ask, _) => Some(told()),
         // Свой запрет поверх роли: роль могла это разрешать.
         (Source::Own, Decision::Deny, Some(role)) => {
@@ -171,17 +206,42 @@ pub fn shown_reason(standing: &RightStanding, worn: Option<&str>) -> Option<Stri
     }
 }
 
-/// Выдача разрешает, а выходит «нет» — её срок кончился.
-fn is_over(standing: &RightStanding) -> bool {
-    let grant = standing.grant.as_ref();
-    standing.decision == Decision::Deny
-        && grant.is_some_and(|grant| grant.decision != Decision::Deny)
+/// Где и докуда действует то, что вышло, и где выходит иначе. `None` — без оговорок.
+pub fn reach(ruling: &Ruling, now: u64) -> Option<String> {
+    if ruling.decision == Decision::Deny {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let deciding = ruling
+        .grants
+        .iter()
+        .find(|own| own.decision == ruling.decision);
+    parts.extend(deciding.and_then(|grant| limits(grant, now)));
+    for (decision, told) in [
+        (Decision::Deny, "No in some variants"),
+        (Decision::Ask, "asks in some variants"),
+    ] {
+        let mut other = ruling.grants.iter();
+        let is_narrower = |own: &Grant| own.decision == decision && !own.scope.variants.is_empty();
+        if decision != ruling.decision && other.any(is_narrower) {
+            parts.push(told.to_owned());
+        }
+    }
+    let most = deciding.and_then(|grant| grant.scope.most_bytes);
+    if let (Some(most), Some(left)) = (most, ruling.bytes_left)
+        && left < most
+    {
+        parts.push(format!("{} left", about_size(left)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// Поднимет ли ядро разрешение одному подключению: то, чего не давали или запретили, и вопрос — да, срок и папки — нет.
-/// Права на файлы без папки не бывает вовсе.
-pub fn can_be_lifted(standing: &RightStanding) -> bool {
-    standing.decision == Decision::Ask || !(needs_folders(standing.right) || is_over(standing))
+/// Остаток не обязан быть круглым: мелкое отбрасывают, обещать лишнего нельзя.
+fn about_size(bytes: u64) -> String {
+    match bytes >> 20 {
+        0 => format!("{bytes} B"),
+        megabytes => format!("{megabytes} MB"),
+    }
 }
 
 /// Пределы выдачи словами. `None` — их нет.
@@ -222,11 +282,12 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// Что владелец решил об одном подключении, одной строкой. `program` — что выходит по этому праву коннектору.
-pub fn ruled(right: Right, decided: ClientRule, program: Option<&RightStanding>) -> String {
+pub fn ruled(right: Right, decided: ClientRule, program: Option<&Ruling>) -> String {
     let name = title(right);
     let is_denied =
-        program.is_some_and(|own| own.decision == Decision::Deny && own.source != Source::NotGiven);
-    let is_kept_out = program.is_some_and(|own| !can_be_lifted(own));
+        program.is_some_and(|own| own.decision == Decision::Deny && own.origin.is_some());
+    let is_kept_out =
+        program.is_some_and(|own| own.decision != Decision::Allow && !own.can_be_lifted);
     match decided {
         ClientRule::AllowWhileHere if is_kept_out => {
             format!("{name}: you allowed it, but its time or folders still keep it out")
@@ -531,43 +592,69 @@ mod tests {
         ];
         for (decision, source, whole, alone, worn) in table {
             assert_eq!(reason(decision, &source), whole, "{decision:?} {source:?}");
-            let standing = RightStanding {
-                right: Right::Export,
-                decision,
-                source,
-                grant: None,
+            let origin = match source {
+                Source::Own | Source::NeedsFolder => Some(Origin::Own),
+                Source::Role(_) => Some(Origin::Role),
+                Source::NotGiven => None,
             };
-            let told = shown_reason(&standing, None);
-            assert_eq!(told.as_deref(), alone, "{standing:?}");
-            let told = shown_reason(&standing, Some("Colorist"));
-            assert_eq!(told.as_deref(), worn, "{standing:?} при роли");
+            let because = match source {
+                Source::NeedsFolder => Because::NeedsFolder,
+                _ => Because::Granted,
+            };
+            let told = |worn| shown_reason(&ruling(decision, because, origin), worn);
+            // Без роли то, что идёт из роли, не бывает.
+            if !matches!(source, Source::Role(_)) {
+                assert_eq!(told(None).as_deref(), alone, "{decision:?} {source:?}");
+            }
+            let told = told(Some("Colorist"));
+            assert_eq!(told.as_deref(), worn, "{decision:?} {source:?} при роли");
+        }
+    }
+
+    fn ruling(decision: Decision, because: Because, origin: Option<Origin>) -> Ruling {
+        Ruling {
+            right: Right::Export,
+            decision,
+            because,
+            origin,
+            grants: Vec::new(),
+            bytes_left: None,
+            can_be_lifted: false,
         }
     }
 
     /// Вышедший срок ни причиной «вы запретили», ни обещанием разрешить «пока здесь» не называют.
     #[test]
     fn an_ended_right_is_called_ended_and_is_not_offered_to_a_connection() {
-        let ended = RightStanding {
-            right: Right::Export,
-            decision: Decision::Deny,
-            source: Source::Own,
-            grant: Some(Grant {
-                right: Right::Export,
-                decision: Decision::Allow,
-                scope: protocol::Scope {
-                    until: Some(1),
-                    ..protocol::Scope::default()
-                },
-            }),
-        };
+        let ended = ruling(Decision::Deny, Because::Expired, Some(Origin::Own));
         assert_eq!(shown_reason(&ended, None).as_deref(), Some(TIME_IS_OVER));
         assert_eq!(
             shown_reason(&ended, Some("Colorist")).as_deref(),
             Some(TIME_IS_OVER)
         );
-        assert!(!can_be_lifted(&ended));
         let told = ruled(Right::Export, ClientRule::AllowWhileHere, Some(&ended));
         assert!(told.contains("still keep it out"), "{told}");
+    }
+
+    /// Составной ответ называет и главное, и где выходит иначе.
+    #[test]
+    fn a_right_that_differs_between_variants_says_so() {
+        let grant = |decision, variants: &[u64]| Grant {
+            right: Right::ReadSound,
+            decision,
+            scope: protocol::Scope {
+                variants: variants
+                    .iter()
+                    .map(|own| protocol::VariantId(*own))
+                    .collect(),
+                ..protocol::Scope::default()
+            },
+        };
+        let mut said = ruling(Decision::Allow, Because::Granted, Some(Origin::Own));
+        said.grants = vec![grant(Decision::Deny, &[1]), grant(Decision::Allow, &[])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("No in some variants"));
+        said.grants = vec![grant(Decision::Allow, &[2])];
+        assert_eq!(reach(&said, 0).as_deref(), Some("only in some variants"));
     }
 
     #[test]

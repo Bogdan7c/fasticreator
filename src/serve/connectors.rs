@@ -9,18 +9,22 @@ use crate::{
     model::{project::Project, settings::ProjectSettings},
     session::{
         ClientSettings, EnginePorts, ProgramPorts,
-        door::{ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
+        door::{
+            ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile,
+            seconds_since_1970,
+        },
         project::{Errands, ProjectActions, ProjectHome},
         works::Choices,
     },
     workspace::WorkspaceSettings,
 };
-use kernel::Opened;
-use protocol::ConnectorId;
-use std::{path::PathBuf, process::ExitCode, slice::Iter, sync::Arc};
+use kernel::{Opened, Ruling};
+use protocol::{ConnectorId, Decision, Right};
+use std::{path::PathBuf, process::ExitCode, slice::Iter, sync::Arc, time::SystemTime};
 
 const USAGE: &str = "\
 Usage: fasticreator --connectors [--workspace <file>]                 list them
+       fasticreator --connectors show <connector>                     what it may do, right by right, and why
        fasticreator --connectors add <name> [options]                 make one and show its secret once
        fasticreator --connectors secret|off|on|remove <connector>     new secret, disconnect, let in, delete
 
@@ -42,6 +46,7 @@ Options of add:
 enum Asked {
     Help,
     List,
+    Show(ConnectorId),
     Add(New),
     Change(DoorAction),
 }
@@ -67,6 +72,7 @@ pub fn manage(args: &[String]) -> anyhow::Result<ExitCode> {
     match asked {
         Asked::Help => print!("{USAGE}"),
         Asked::List => desk.list()?,
+        Asked::Show(connector) => desk.show(&connector)?,
         Asked::Add(new) => desk.add(new)?,
         Asked::Change(action) => desk.change(action)?,
     }
@@ -88,6 +94,7 @@ fn read(args: &[String]) -> Result<(Asked, Option<PathBuf>), String> {
     let asked = match rest.next().map(String::as_str) {
         None | Some("list") => Asked::List,
         Some("add") => Asked::Add(read_new(&mut rest)?),
+        Some(what @ "show") => Asked::Show(connector_named(value(&mut rest, what)?)?),
         Some(what) => {
             let action = match what {
                 "secret" => DoorAction::ReplaceSecret,
@@ -96,15 +103,17 @@ fn read(args: &[String]) -> Result<(Asked, Option<PathBuf>), String> {
                 "remove" => DoorAction::Remove,
                 _ => return Err(format!("Unknown command {what}.")),
             };
-            let name = value(&mut rest, what)?;
-            let connector = ConnectorId::new(name);
-            Asked::Change(action(connector.map_err(|_| no_such(name))?))
+            Asked::Change(action(connector_named(value(&mut rest, what)?)?))
         }
     };
     match rest.next() {
         Some(extra) => Err(format!("{extra} is not expected here.")),
         None => Ok((asked, workspace)),
     }
+}
+
+fn connector_named(name: &str) -> Result<ConnectorId, String> {
+    ConnectorId::new(name).map_err(|_| no_such(name))
 }
 
 fn no_such(name: &str) -> String {
@@ -188,6 +197,21 @@ impl Desk {
         Ok(())
     }
 
+    fn show(&self, connector: &ConnectorId) -> anyhow::Result<()> {
+        let connectors = self.0.view().connectors;
+        let one = connectors.iter().find(|one| one.connector.id == *connector);
+        let one = one.ok_or_else(|| anyhow::anyhow!(no_such(connector.as_str())))?;
+        println!("{}", line_of(one));
+        let now = seconds_since_1970(SystemTime::now());
+        for ruling in &one.rulings {
+            println!("{}", ruling_line(ruling, now));
+        }
+        for problem in &one.problems {
+            println!("folder {} is closed: {}", problem.folder, problem.problem);
+        }
+        Ok(())
+    }
+
     fn add(&self, new: New) -> anyhow::Result<()> {
         let (name, profile) = (new.name.clone(), new.profile);
         let DoorAnswer::Secret { connector, secret } =
@@ -256,4 +280,55 @@ pub(super) fn line_of(one: &ConnectorView) -> String {
     }
     words.extend(connector.pages.iter().cloned());
     words.join("  ")
+}
+
+/// Ответ ядра об одном праве строкой: что вышло, почему, и каждая действующая строка со своими пределами.
+fn ruling_line(ruling: &Ruling, now: u64) -> String {
+    let mut words = vec![
+        word_of(&ruling.right),
+        answer_word(ruling.decision).to_owned(),
+        ruling.because.name().to_owned(),
+    ];
+    for grant in &ruling.grants {
+        let scope = &grant.scope;
+        let mut limits = vec![answer_word(grant.decision).to_owned()];
+        limits.extend(scope.folders.iter().map(|folder| format!("in {folder}")));
+        let variants = scope.variants.iter().map(|own| own.0.to_string());
+        let variants = variants.collect::<Vec<_>>().join(",");
+        if !variants.is_empty() {
+            limits.push(format!("variants {variants}"));
+        }
+        if let Some(project) = &scope.project {
+            limits.push(format!("project {}", project.as_str()));
+        }
+        if let Some(until) = scope.until {
+            limits.push(format!("{}s left", until.saturating_sub(now)));
+        }
+        if let Some(most) = scope.most_bytes {
+            limits.push(format!("up to {most} bytes"));
+        }
+        // Строка без пределов сказана уже первыми словами.
+        if limits.len() > 1 {
+            words.push(format!("[{}]", limits.join(" ")));
+        }
+    }
+    if let Some(left) = ruling.bytes_left {
+        words.push(format!("{left} bytes left"));
+    }
+    words.join("  ")
+}
+
+const fn answer_word(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Allow => "yes",
+        Decision::Ask => "ask",
+        Decision::Deny => "no",
+    }
+}
+
+/// Имя права то же, что в протоколе.
+fn word_of(right: &Right) -> String {
+    let told = serde_json::to_value(right).ok();
+    let told = told.and_then(|value| value.as_str().map(str::to_owned));
+    told.unwrap_or_else(|| format!("{right:?}"))
 }

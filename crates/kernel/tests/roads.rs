@@ -336,3 +336,101 @@ fn a_variant_of_the_project_stops_at_its_rights() {
         |_, client, made| passed(client.accept("take", &common::branch::everything_of(made))),
     );
 }
+
+/// Идущую работу отзыв обрывает: исполнителю велено остановиться, а принесённое им не принимают.
+#[test]
+fn running_work_stops_with_the_right() {
+    walk(
+        &[Right::Export],
+        Barred::Lacks(Right::Export),
+        |desk, client| {
+            let ordered = client.act("one", EXPORT, json!({})).unwrap();
+            let run = desk.host.start_next_job(&[PROBE]).unwrap();
+            (JobId(ordered["job"].as_u64().unwrap()), run)
+        },
+        |desk, client, (job, run)| {
+            let is_told_to_stop = run.stop_flag().is_raised();
+            let done = Outcome::Done(None);
+            let _ = desk.host.finish_job(run, done, &InputVersions::new());
+            match desk.session.job(client.link, job).unwrap().state {
+                JobState::Failed { refusal } => {
+                    assert!(is_told_to_stop, "исполнителю не велели остановиться");
+                    Err(barred(refusal))
+                }
+                JobState::Done { .. } => Ok(()),
+                other => panic!("работа в неожиданном состоянии: {other:?}"),
+            }
+        },
+    );
+}
+
+fn situation(client: &Client) -> Situation {
+    match client.ask(Request::Situation) {
+        ServerMessage::Situation { situation, .. } => *situation,
+        other => panic!("ждали положения дел: {other:?}"),
+    }
+}
+
+/// Снимок положения дел показывает ровно то, что вышло: отнятого нет ни в списке прав, ни среди чужих работ.
+#[test]
+fn the_situation_shows_only_what_is_left() {
+    for right in Right::ALL.iter().copied() {
+        walk(&[right], Barred::Silent, nothing, |_, client, ()| {
+            let listed = situation(client).grants;
+            let is_listed = listed.iter().any(|own| own.right == right);
+            is_listed.then_some(()).ok_or(Barred::Silent)
+        });
+    }
+    // Работу, заказанную владельцем, видит только тот, кому виден проект.
+    walk(
+        &[Right::ReadProject],
+        Barred::Silent,
+        |desk, _| drop(desk.owner().act("owners", EXPORT, json!({})).unwrap()),
+        |_, client, ()| {
+            let is_shown = !situation(client).jobs.is_empty();
+            is_shown.then_some(()).ok_or(Barred::Silent)
+        },
+    );
+}
+
+fn subscribed_and_behind(_: &Desk, client: &Client) {
+    client.listen(&[Topic::Document]);
+    drop(client.news());
+}
+
+fn hears_edits(client: &Client) -> Result<(), Barred> {
+    let news = client.news();
+    let is_told = news
+        .iter()
+        .any(|body| matches!(body, EventBody::Edited { .. }));
+    is_told.then_some(()).ok_or(Barred::Silent)
+}
+
+/// Непрочитанное подписки отзыв забирает вместе с правом, а выданное заново право прежнюю подписку не оживляет.
+#[test]
+fn unread_news_leave_with_the_right() {
+    walk(
+        &[Right::ReadProject],
+        Barred::Silent,
+        |desk, client| {
+            subscribed_and_behind(desk, client);
+            desk.owner().send("owners", vec![mark(1.0)]).unwrap();
+        },
+        |_, client, ()| hears_edits(client),
+    );
+    let desk = Desk::on(film(), settings(), |own| own);
+    let client = desk.join(CLIENT, everything());
+    subscribed_and_behind(&desk, &client);
+    let owner = desk.owner();
+    owner.send("owners", vec![mark(1.0)]).unwrap();
+    for grants in [Vec::new(), everything()] {
+        let given = rights(desk.host.signed(grants));
+        desk.host.set_rights(&connector(CLIENT), given);
+    }
+    owner.send("more", vec![mark(2.0)]).unwrap();
+    assert_eq!(hears_edits(&client), Err(Barred::Silent));
+    // Новая подписка слышит как обычно.
+    client.listen(&[Topic::Document]);
+    owner.send("last", vec![mark(3.0)]).unwrap();
+    assert_eq!(hears_edits(&client), Ok(()));
+}

@@ -1,12 +1,13 @@
 //! Роль — именованный набор прав, который надевают на несколько коннекторов и правят в одном месте.
 //!
-//! Итог по коннектору — его свои выдачи, а по правам, о которых он сам не сказал ничего, — выдачи роли. Своё слово о праве
-//! заменяет слово роли целиком, вместе с пределом, местом и сроком: иначе, исчерпав свой предел, программа перешла бы на
-//! ролевую выдачу без него. Срок и папки принадлежат коннектору и накладываются на всё, что он получает.
+//! Здесь только то, что записывает владелец. Что из этого выходит программе, складывает ядро ([`Charter`]): второй раз это
+//! нигде не считают.
 use super::connectors::Connector;
+use kernel::Charter;
 use protocol::{Decision, Grant, Right, Scope};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+
+pub use kernel::names_a_place as needs_folders;
 
 /// Имя роли для программы. Человек видит [`Role::name`], и переименование ссылок не рвёт.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -42,44 +43,21 @@ impl RightChoice {
     }
 }
 
-/// Откуда взялось решение о праве.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
-    /// Сказал владелец об этом коннекторе.
-    Own,
-    Role(String),
-    /// Право на файлы разрешено, но у программы нет ни одной папки, поэтому не действует.
-    NeedsFolder,
-    /// Никто не называл: права нет.
-    NotGiven,
-}
-
-/// Решение по одному праву и его причина.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RightStanding {
-    pub right: Right,
-    pub decision: Decision,
-    pub source: Source,
-    /// Выдача, которая решила, с её пределами.
-    pub grant: Option<Grant>,
-}
-
 /// Роль, которую носит коннектор. `None` — не носит или такой больше нет: тогда от неё ничего и не достаётся.
 pub fn worn<'a>(connector: &Connector, roles: &'a [Role]) -> Option<&'a Role> {
     let worn = connector.role.as_ref()?;
     roles.iter().find(|role| role.id == *worn)
 }
 
-/// Выдачи, которые получает ядро: свои, а за ними ролевые о том, о чём своих нет. Всё — в сроке коннектора.
-pub fn effective(connector: &Connector, roles: &[Role]) -> Vec<Grant> {
-    let spoken: BTreeSet<Right> = connector.grants.iter().map(|own| own.right).collect();
-    let worn = worn(connector, roles).into_iter();
-    let of_role = worn.flat_map(|role| role.grants.iter());
-    let of_role = of_role.filter(|grant| !spoken.contains(&grant.right));
-    let of_role = of_role.filter_map(|grant| placed(connector, grant));
-    let all = own(connector).into_iter();
-    all.chain(of_role.map(|grant| bounded(connector, grant)))
-        .collect()
+/// Права коннектора, как их получает ядро: своё слово, выдачи роли, общий срок и папки.
+pub fn charter(connector: &Connector, roles: &[Role]) -> Charter {
+    let role = worn(connector, roles).map(|role| role.grants.clone());
+    Charter {
+        own: connector.grants.clone(),
+        role: role.unwrap_or_default(),
+        until: connector.until,
+        folders: Some(connector.folders.clone()),
+    }
 }
 
 /// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек.
@@ -88,7 +66,7 @@ pub fn own(connector: &Connector) -> Vec<Grant> {
     own.map(|grant| bounded(connector, grant)).collect()
 }
 
-/// Накладывает на выдачу срок коннектора. Запрет не сужают: вышедший срок снял бы его.
+/// Накладывает на выдачу срок коннектора: по такой ступень и срок узнают обратно.
 fn bounded(connector: &Connector, mut grant: Grant) -> Grant {
     if grant.decision != Decision::Deny {
         let ends = [grant.scope.until, connector.until].into_iter().flatten();
@@ -97,31 +75,34 @@ fn bounded(connector: &Connector, mut grant: Grant) -> Grant {
     grant
 }
 
-/// Выдача роли на месте того, кто её носит: файлы по ней открыты в его папках. Без единой папки такой выдачи нет вовсе:
-/// пустой список значил бы весь диск.
-fn placed(connector: &Connector, grant: &Grant) -> Option<Grant> {
-    let mut grant = grant.clone();
-    let is_unplaced = grant.decision != Decision::Deny
-        && needs_folders(grant.right)
-        && grant.scope.folders.is_empty();
-    if is_unplaced {
-        if connector.folders.is_empty() {
-            return None;
-        }
-        grant.scope.folders.clone_from(&connector.folders);
-    }
-    Some(grant)
+/// Записывает на сам коннектор срок и папки из его выдач: тогда они действуют и на то, что придёт из роли, и переживают
+/// смену своих ответов.
+pub fn remember_bounds(connector: &mut Connector) {
+    remember_term(connector);
+    remember_folders(connector);
 }
 
-/// Записывает на сам коннектор срок и папки из его выдач: тогда они действуют и на то, что придёт из роли, и переживают
-/// смену своих ответов. Общий срок переезжает целиком; разный у разных строк составили руками, и он остаётся на строках.
-/// Папки остаются и на своих строках: пустой список у своей выдачи значит «где угодно», и стирать его там нельзя.
-pub fn remember_bounds(connector: &mut Connector) {
-    let allowing = |grant: &&Grant| grant.decision != Decision::Deny;
-    let mut terms = connector.grants.iter().filter(allowing);
-    let term = terms.next().and_then(|grant| grant.scope.until);
-    connector.until = term.filter(|_| terms.all(|grant| grant.scope.until == term));
-    let file_grants = connector.grants.iter().filter(allowing);
+/// Общий срок переезжает на коннектор целиком; разный у разных строк составили руками, и он остаётся на строках.
+pub fn remember_term(connector: &mut Connector) {
+    // Заимствование выдач кончается вместе с этим блоком: дальше их меняют.
+    let (term, is_common) = {
+        let mut terms = allowing(&connector.grants);
+        let term = terms.next().and_then(|grant| grant.scope.until);
+        let is_common = terms.all(|grant| grant.scope.until == term);
+        (term, is_common)
+    };
+    connector.until = term.filter(|_| is_common);
+    for grant in &mut connector.grants {
+        if connector.until.is_some() && grant.scope.until == connector.until {
+            grant.scope.until = None;
+        }
+    }
+}
+
+/// Папки программы — все, что названы на её файловых выдачах. На самих строках они остаются: у чтения и записи они
+/// могут быть разными.
+pub fn remember_folders(connector: &mut Connector) {
+    let file_grants = allowing(&connector.grants);
     let file_grants = file_grants.filter(|grant| needs_folders(grant.right));
     let mut folders: Vec<String> = Vec::new();
     for folder in file_grants.flat_map(|grant| &grant.scope.folders) {
@@ -130,11 +111,12 @@ pub fn remember_bounds(connector: &mut Connector) {
         }
     }
     connector.folders = folders;
-    for grant in &mut connector.grants {
-        if connector.until.is_some() && grant.scope.until == connector.until {
-            grant.scope.until = None;
-        }
-    }
+}
+
+fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
+    grants
+        .iter()
+        .filter(|grant| grant.decision != Decision::Deny)
 }
 
 /// Меняет папки программы. Свои разрешения на файлы идут за ними, и без единой папки их не остаётся: пустой список
@@ -151,44 +133,6 @@ pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
         !folders.is_empty()
     });
     connector.folders = folders;
-}
-
-/// Что выходит по каждому праву и почему. Вышедшие выдачи не считаются, как и в ядре. Выдачи с пределом по месту здесь
-/// названы первыми: что выйдет для конкретного файла или ветки, решает ядро.
-pub fn standing(connector: &Connector, roles: &[Role], unix_seconds: u64) -> Vec<RightStanding> {
-    let role = worn(connector, roles);
-    let composed = effective(connector, roles);
-    let is_over = |grant: &Grant| grant.scope.until.is_some_and(|until| unix_seconds >= until);
-    let of_right = |right: &Right| {
-        let right = *right;
-        let named = |grants: &[Grant]| grants.iter().any(|grant| grant.right == right);
-        let source = match role {
-            _ if named(&connector.grants) => Source::Own,
-            Some(role) if named(&role.grants) => Source::Role(role.name.clone()),
-            _ => Source::NotGiven,
-        };
-        let mut of_right = composed.iter().filter(|grant| grant.right == right);
-        let first = of_right.clone().next();
-        let alive = of_right.find(|grant| !is_over(grant));
-        // Названо, но не дошло даже до выдачи — значит, это право на файлы без папки.
-        let source = match first {
-            None if source != Source::NotGiven => Source::NeedsFolder,
-            _ => source,
-        };
-        RightStanding {
-            right,
-            decision: alive.map_or(Decision::Deny, |grant| grant.decision),
-            source,
-            // Вышедшая выдача тоже названа: по ней человеку говорят, что срок кончился.
-            grant: alive.or(first).cloned(),
-        }
-    };
-    Right::ALL.iter().map(of_right).collect()
-}
-
-/// Права, которые выдают только на папки: без них такое разрешение открыло бы весь диск.
-pub const fn needs_folders(right: Right) -> bool {
-    matches!(right, Right::ReadFiles | Right::WriteFiles)
 }
 
 /// Где открыть файлы тому, кому их разрешают.

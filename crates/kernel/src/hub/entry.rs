@@ -26,7 +26,10 @@ impl Hub {
         let (id, welcomed) = match former {
             Some(id) => {
                 self.leave(id);
-                self.seat_again(id, &arrival, &deliveries);
+                // Пока его не было, соседа могли урезать: это такой же отзыв, как и любой другой.
+                if self.seat_again(id, &arrival, &deliveries) {
+                    self.apply_to(id, &Cause::kernel());
+                }
                 (id, Welcomed::Back)
             }
             None => (self.seat_new(&arrival, &deliveries), Welcomed::Anew),
@@ -128,17 +131,18 @@ impl Hub {
         id
     }
 
-    fn seat_again(&mut self, id: ClientId, arrival: &Arrival, deliveries: &[Delivery]) {
-        // Пока его не было, соседа могли урезать: возвращаются под тем же потолком, что и новые.
+    /// Сажает вернувшегося на прежнее место. Возвращаются под тем же потолком, что и новые; отвечает, стало ли ему строже.
+    fn seat_again(&mut self, id: ClientId, arrival: &Arrival, deliveries: &[Delivery]) -> bool {
         let newcomers = &self.accounts.of(&arrival.standing).newcomers;
         let Some(client) = self.clients.get_mut(id) else {
-            return;
+            return false;
         };
-        client.personal.tighten_to(newcomers);
+        let is_tighter = client.personal.tighten_to(newcomers);
         client.kind = arrival.kind;
         client.name = arrival.greeting.name.clone();
         client.presence = Presence::Here;
         client.deliveries = deliveries.to_vec();
+        is_tighter
     }
 
     /// Всё, что держалось на живой связи.
@@ -167,8 +171,7 @@ impl Hub {
             goes.then_some(JobState::Cancelled)
         });
         if visit_ended {
-            self.announce_rights(id, Cause::client(id));
-            self.cut_unpermitted(id);
+            self.reconsider(id, Cause::client(id));
         }
         record::left(id);
         self.post(News::new(Cause::client(id), EventBody::ClientLeft));

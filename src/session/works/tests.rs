@@ -104,6 +104,16 @@ struct Bench {
     asked: std::cell::Cell<u32>,
 }
 
+/// Права на файлы всегда выдают на папку, поэтому проверкам им названа вся файловая система.
+fn anywhere(right: Right) -> Scope {
+    let mut scope = Scope::default();
+    if kernel::names_a_place(right) {
+        let root = std::path::absolute("/").unwrap();
+        scope.folders = vec![root.display().to_string()];
+    }
+    scope
+}
+
 impl Bench {
     fn new() -> Self {
         Self::with(|_| ())
@@ -290,7 +300,7 @@ impl Bench {
         let grants = rights.iter().map(|right| Grant {
             right: *right,
             decision: Decision::Allow,
-            scope: Scope::default(),
+            scope: anywhere(*right),
         });
         let rights = Rights::read(&DiskFiles, grants.collect());
         self.host.load_rights(&connector, rights).unwrap();

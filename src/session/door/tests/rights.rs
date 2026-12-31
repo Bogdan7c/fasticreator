@@ -1,6 +1,7 @@
 //! Роли, отдельные подключения и коннекторы из прежней версии: через настоящую дверь и клиента из библиотеки.
 use super::*;
-use crate::session::door::{EngineeringAnswer, EngineeringLine, RightChoice, RoleId, Source};
+use crate::session::door::{EngineeringAnswer, EngineeringLine, RightChoice, RoleId};
+use kernel::Origin;
 use protocol::{ClientRule, Grant};
 
 impl Program {
@@ -18,11 +19,11 @@ impl Program {
         roles[0].role.id.clone()
     }
 
-    /// Что выходит коннектору по праву и откуда это взялось.
-    fn said(&self, id: &ConnectorId, right: Right) -> (Decision, Source) {
-        let standing = self.seen(id).standing;
-        let own = standing.iter().find(|own| own.right == right).unwrap();
-        (own.decision, own.source.clone())
+    /// Что выходит коннектору по праву и чья строка это решила.
+    fn said(&self, id: &ConnectorId, right: Right) -> (Decision, Option<Origin>) {
+        let rulings = self.seen(id).rulings;
+        let own = rulings.iter().find(|own| own.right == right).unwrap();
+        (own.decision, own.origin)
     }
 }
 
@@ -52,12 +53,9 @@ fn a_role_on_two_programs_is_changed_in_one_place() {
     let clients = [&first, &second].map(|one| program.connect(one).unwrap());
     mark(&clients[0], "1s").unwrap();
     mark(&clients[1], "2s").unwrap();
-    let by_role = Source::Role("Colorist".to_owned());
+    let by_role = Some(Origin::Role);
     let edit = Right::EditDirectly;
-    assert_eq!(
-        program.said(&second.0, edit),
-        (Decision::Allow, by_role.clone())
-    );
+    assert_eq!(program.said(&second.0, edit), (Decision::Allow, by_role));
 
     program.owner_does(DoorAction::SetRoleRight {
         role: role.clone(),
@@ -78,7 +76,7 @@ fn a_role_on_two_programs_is_changed_in_one_place() {
     assert_eq!(missing(&clients[0], "5s"), Some(edit));
     assert_eq!(
         program.said(&second.0, edit),
-        (Decision::Allow, Source::Own)
+        (Decision::Allow, Some(Origin::Own))
     );
 
     // Убрали роль — всё, что шло из неё, кончается; своё остаётся.
@@ -211,7 +209,7 @@ fn single_rights_on_top_of_a_step_keep_the_step() {
     assert_eq!(access.level, Level::Edit);
     assert_eq!(
         program.said(&id, Right::Network),
-        (Decision::Deny, Source::Own)
+        (Decision::Deny, Some(Origin::Own))
     );
     // Запрет того, что ступень даёт, — уже своё.
     assert_eq!(choose(Right::EditDirectly, RightChoice::Deny), None);

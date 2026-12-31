@@ -89,6 +89,13 @@ impl Eyes<'_> {
             && self.sight(posted) != Sight::Hidden
     }
 
+    /// Его собственное: сделанное им, его работы и сказанное о нём.
+    pub fn is_own(&self, event: &Event) -> bool {
+        let is_his_job =
+            matches!(&event.body, EventBody::Job { job } if job.owner == Some(self.client));
+        event.client == Some(self.client) || is_his_job || self.is_addressed(event)
+    }
+
     /// О самом клиенте: приходит ему, на какие бы темы он ни подписался.
     fn is_addressed(&self, event: &Event) -> bool {
         match &event.body {

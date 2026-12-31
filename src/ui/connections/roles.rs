@@ -12,8 +12,6 @@ use crate::{
 use egui::{ComboBox, Ui};
 use protocol::Decision;
 
-const ROLE_WIDTH: f32 = 250.0;
-
 pub(super) fn list(
     ui: &mut Ui,
     config: &AppConfig,
@@ -24,14 +22,19 @@ pub(super) fn list(
     if view.roles.is_empty() {
         return;
     }
-    ui.add_space(12.0);
-    ui.label(fonts::strong("Roles", 14.0, config.theme.text_primary));
+    let size = config.layout.connections;
+    ui.add_space(size.list_gap);
+    ui.label(fonts::strong(
+        "Roles",
+        size.heading_size,
+        config.theme.text_primary,
+    ));
     hint(ui, config, words::ABOUT_ROLES);
     for role in &view.roles {
         ui.push_id(("role", &role.role.id.0), |ui| {
             card(ui, config, role, page, asked)
         });
-        ui.add_space(6.0);
+        ui.add_space(size.card_gap);
     }
 }
 
@@ -48,7 +51,8 @@ fn card(
     frame(config, theme.panel_edge).show(ui, |ui| {
         ui.set_width(ui.available_width());
         line(ui, |line| {
-            let name = fonts::strong(&view.role.name, 13.0, theme.text_primary);
+            let size = config.layout.connections.name_size;
+            let name = fonts::strong(&view.role.name, size, theme.text_primary);
             titled_line(line, name, |end| {
                 let label = if is_open {
                     "Close role"
@@ -103,7 +107,7 @@ pub(super) fn of_connector(
             let chosen = view.role.as_deref().unwrap_or(words::NO_ROLE);
             let list = ComboBox::from_id_salt("its_role")
                 .selected_text(chosen)
-                .width(ROLE_WIDTH)
+                .width(config.layout.connections.role_width)
                 .truncate();
             list.show_ui(knob, |list| {
                 let mut wanted = view.connector.role.clone();
