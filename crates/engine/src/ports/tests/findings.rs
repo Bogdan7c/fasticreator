@@ -1,6 +1,8 @@
 //! Что в проекте не в порядке и что слышат движения: ответ собран из документа, видеокарта для него не нужна.
-use super::*;
+use super::{sounds::tone_of, *};
 use crate::{
+    ears::hear_for_motions,
+    model::knowledge::Knowledge,
     music_tests::{after, clip_named, opened, wire},
     project_file::{decode, encode},
 };
@@ -96,15 +98,18 @@ fn blurred() -> Project {
 }
 
 /// Проект хранит копию кода каждого своего эффекта. Эту копию не прочитать: эффект остался, а рисовать его нечем.
-#[test]
-fn an_unknown_effect_is_named_with_its_clip() {
-    let project = blurred();
-    assert_eq!(problems(&project), Vec::<Value>::new());
-    let mut file: Value = serde_json::from_slice(&encode(&project).unwrap()).unwrap();
+fn with_an_unknown_effect() -> Project {
+    let mut file: Value = serde_json::from_slice(&encode(&blurred()).unwrap()).unwrap();
     let description = &mut file["project"]["effects"][0]["description"];
     assert!(description.is_string());
     *description = json!("is not a description");
-    let project = decode(file.to_string().as_bytes()).unwrap();
+    decode(file.to_string().as_bytes()).unwrap()
+}
+
+#[test]
+fn an_unknown_effect_is_named_with_its_clip() {
+    assert_eq!(problems(&blurred()), Vec::<Value>::new());
+    let project = with_an_unknown_effect();
     let clip = wire(clip_named(&project, "Звезда"));
     let found = problems(&project);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -112,12 +117,7 @@ fn an_unknown_effect_is_named_with_its_clip() {
         (&found[0]["about"], &found[0]["problem"]),
         (&json!(clip), &json!("effect_unknown"))
     );
-    assert!(
-        found[0]["kind"]
-            .as_str()
-            .unwrap()
-            .ends_with("gaussian_blur")
-    );
+    assert_eq!(found[0]["kind"], "gaussian_blur");
 }
 
 /// Ошибка названа вместе с местом в тексте: его подчёркивает и окно.
@@ -178,14 +178,21 @@ fn numbers_that_read_two_ways_are_counted() {
     );
 }
 
-/// Шрифт, колонка и текст формулы — слова человека: без права на содержимое беда названа, а слова нет.
+/// Шрифт, колонка, текст формулы и имя чужого эффекта — слова человека: без права на содержимое беда названа, а слова нет.
 #[test]
 fn words_of_the_person_need_their_own_right() {
-    let bench = Bench::without_card(troubled());
-    let program = bench.program("reader", &[Right::ReadProject]);
-    let told = program.read("project.problems", json!({}), None).unwrap();
+    let first_of = |project: Project| {
+        let bench = Bench::without_card(project);
+        let program = bench.program("reader", &[Right::ReadProject]);
+        let told = program.read("project.problems", json!({}), None).unwrap();
+        told.items[0].clone()
+    };
     let font = json!({ "about": "project", "problem": "font_missing", "family": null });
-    assert_eq!(told.items[0], font);
+    assert_eq!(first_of(troubled()), font);
+    // Имя вида у чужого эффекта придумал тот, кто его написал.
+    let effect = first_of(with_an_unknown_effect());
+    assert_eq!(effect["problem"], "effect_unknown");
+    assert_eq!(effect["kind"], Value::Null);
 }
 
 #[test]
@@ -210,9 +217,68 @@ fn a_link_with_sound_tells_what_it_hears() {
     assert_eq!(
         told,
         json!({ "clip": title, "ears": [{
-            "knob": "rotation", "trouble": "nothing_sounds", "levels": [0.0, 0.0, 0.0, 0.0],
+            "knob": "rotation", "is_on": true, "trouble": "nothing_sounds",
+            "levels": [0.0, 0.0, 0.0, 0.0],
         }] })
     );
     let gone = read(project, "motion.heard", json!({ "clip": "clip:999" }));
     assert_eq!(gone.unwrap_err().code, RefusalCode::NotFound);
+}
+
+/// Движение идёт под настоящий тон, и отклик приходит числами. Пока файл не прослушали, так и сказано.
+#[test]
+fn a_motion_under_sound_tells_what_it_really_hears() {
+    let project = after(
+        &tone_of(2),
+        json!([
+            {"op": "clip.connect", "as": "star", "input": {"new": {
+                "name": "Звезда", "content": {"shape": {"kind": "star"}},
+                "timeline": {"start": "0s", "end": "2s"}}}},
+            {"op": "motion.add", "input": {"clip": {"$created": "star"}, "motion": {"cycle": {
+                "kind": "pulse", "period": "1s", "strength": 50.0, "unit": "whole",
+                "ear": {"hears": "loudness", "low": 300, "high": 600, "quiet": 10, "fade": "0.2s"}}}}}
+        ]),
+    );
+    let star = wire(clip_named(&project, "Звезда"));
+    let nothing = Knowledge::default();
+    let heard = hear_for_motions(project.clone(), &nothing, &Default::default());
+    let (_, heard) = heard.unwrap();
+    let bench = Bench::without_card(project);
+    let told = |knowledge: &Knowledge, query: &str, input: Value| {
+        let turn = bench.host.project_turn();
+        let mut frozen = bench.host.frozen(turn, VariantId(1)).unwrap();
+        frozen.knowledge = knowledge.clone();
+        let asked = ReadingAsked {
+            client: ClientId(1),
+            query,
+            content: operations::Content::Shown,
+            input: &input,
+            page: None,
+            frozen,
+        };
+        Findings.read(&asked).unwrap().items
+    };
+    let asked = json!({ "clip": star, "parts": 4 });
+    let ear = told(&heard, "motion.heard", asked.clone())["ears"][0].clone();
+    let motion = ear["motion"].as_str().unwrap();
+    assert!(motion.starts_with("motion:"), "{ear}");
+    assert_eq!(
+        (&ear["trouble"], &ear["is_on"]),
+        (&Value::Null, &json!(true))
+    );
+    let levels = ear["levels"].as_array().unwrap();
+    let middle = levels[1..].iter();
+    assert!(
+        middle.clone().all(|level| level.as_f64() > Some(0.1)),
+        "{ear}"
+    );
+    assert_eq!(told(&heard, "project.problems", json!({})), json!([]));
+
+    let ear = told(&nothing, "motion.heard", asked)["ears"][0].clone();
+    assert_eq!(ear["trouble"], "still_listening");
+    assert_eq!(
+        told(&nothing, "project.problems", json!({})),
+        json!([{ "about": star, "problem": "nothing_heard", "motion": motion,
+            "because": "still_listening" }])
+    );
 }

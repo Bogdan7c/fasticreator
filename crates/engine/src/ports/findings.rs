@@ -10,9 +10,8 @@ use crate::{
     model::{
         chart::{ChartSpec, skipped_rows},
         creative::EffectKind,
-        ear::{Ear, EarTrouble},
+        ear::{Ear, EarTrouble, HeardSounds},
         ids::ClipId,
-        lead::LeadSource,
         project::{Clip, KeptApart, Place, Project},
         time::Time,
     },
@@ -89,11 +88,15 @@ enum Problem {
     /// Эффекта в этой программе нет, а копия его кода в проекте не читается: он хранится, но не рисуется.
     EffectUnknown {
         effect: String,
-        /// Имя вида: «кто сделал/что это».
-        kind: String,
+        /// Имя вида. Пусто, если права на содержимое нет.
+        kind: Option<String>,
     },
     /// Движение ничего не слышит.
-    NothingHeard { knob: KnobRef, because: DeafBecause },
+    NothingHeard {
+        #[serde(flatten)]
+        by: Listener,
+        because: DeafBecause,
+    },
 }
 
 #[derive(Clone, Copy, Serialize, JsonSchema)]
@@ -194,43 +197,86 @@ fn problems(frozen: &Frozen, content: Content) -> Result<ProblemsTold, Refusal> 
     let heard = frozen.knowledge.heard();
     for clip in document.clips_everywhere() {
         let kept = document.kept_apart(clip).filter(|_| clip.joins_in());
-        if let Some(because) = kept {
-            let because = because.into();
-            say(clip.id().name(), Problem::InsideKeptApart { because });
-        }
-        for effect in clip.effects().instances() {
-            if let EffectKind::Unknown(unknown) = effect.kind() {
-                let kind = format!("{}/{}", unknown.provider_id, unknown.kind_id);
-                let effect = effect.id().name();
-                say(clip.id().name(), Problem::EffectUnknown { effect, kind });
-            }
-        }
-        for (parameter, lead) in clip.leads().filter(|(_, lead)| lead.is_on) {
-            let knob = KnobRef::write(&parameter);
-            let problem = match &lead.source {
-                LeadSource::Formula(formula) => {
-                    formula.mistake().map(|mistake| Problem::FormulaBroken {
-                        knob: knob.clone(),
-                        mistake: shown(&mistake.text, content),
-                        from: mistake.at.start,
-                        to: mistake.at.end,
-                    })
-                }
-                LeadSource::Sound(ear) => ear
-                    .trouble(clip.duration(), |sound| heard.knows(sound))
-                    .map(|because| Problem::NothingHeard {
-                        knob: knob.clone(),
-                        because: because.into(),
-                    }),
-                // Пропавшую ведущую документ сам превращает в ключи: потерянной связи в нём не бывает.
-                LeadSource::Knob { .. } => None,
-            };
-            if let Some(problem) = problem {
-                say(clip.id().name(), problem);
-            }
-        }
+        let kept = kept.map(|because| Problem::InsideKeptApart {
+            because: because.into(),
+        });
+        let own = kept
+            .into_iter()
+            .chain(of_effects(clip, content))
+            .chain(of_formulas(clip, content))
+            .chain(of_ears(clip, heard));
+        own.for_each(|problem| say(clip.id().name(), problem));
     }
     Ok(ProblemsTold(found))
+}
+
+fn of_effects(clip: &Clip, content: Content) -> impl Iterator<Item = Problem> + '_ {
+    let effects = clip.effects().instances().iter();
+    effects.filter_map(move |effect| match effect.kind() {
+        EffectKind::Unknown(unknown) => Some(Problem::EffectUnknown {
+            effect: effect.id().name(),
+            kind: shown(&unknown.kind_id, content),
+        }),
+        EffectKind::Catalog(_) | EffectKind::Lut(_) => None,
+    })
+}
+
+/// Ручки, формула которых не считается. Пропавшую ведущую документ сам превращает в ключи: потерянной связи в нём не бывает.
+fn of_formulas(clip: &Clip, content: Content) -> impl Iterator<Item = Problem> + '_ {
+    let leads = clip.leads().filter(|(_, lead)| lead.is_on);
+    leads.filter_map(move |(parameter, lead)| {
+        let mistake = lead.formula()?.mistake()?;
+        Some(Problem::FormulaBroken {
+            knob: KnobRef::write(&parameter),
+            mistake: shown(&mistake.text, content),
+            from: mistake.at.start,
+            to: mistake.at.end,
+        })
+    })
+}
+
+fn of_ears(clip: &Clip, heard: &HeardSounds) -> impl Iterator<Item = Problem> {
+    let ears = ears_of(clip).filter(|ear| ear.is_on);
+    ears.filter_map(|Listening { by, ear, .. }| {
+        let trouble = ear.trouble(clip.duration(), |sound| heard.knows(sound))?;
+        let because = trouble.into();
+        Some(Problem::NothingHeard { by, because })
+    })
+}
+
+/// Кто в клипе слушает звук.
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Listener {
+    /// Ручка, которую ведёт звук.
+    Knob(KnobRef),
+    /// Движение, которое отвечает на звук, а не повторяется само.
+    Motion(String),
+}
+
+struct Listening<'a> {
+    by: Listener,
+    ear: &'a Ear,
+    is_on: bool,
+}
+
+/// Движения и связи клипа, которые слушают звук.
+fn ears_of(clip: &Clip) -> impl Iterator<Item = Listening<'_>> {
+    let motions = clip.motions().as_slice().iter().filter_map(|motion| {
+        Some(Listening {
+            by: Listener::Motion(motion.id().name()),
+            ear: motion.kind().ear()?,
+            is_on: motion.is_on(),
+        })
+    });
+    let leads = clip.leads().filter_map(|(parameter, lead)| {
+        Some(Listening {
+            by: Listener::Knob(KnobRef::write(&parameter)),
+            ear: lead.ear()?,
+            is_on: lead.is_on,
+        })
+    });
+    motions.chain(leads)
 }
 
 fn of_chart(document: &Project, spec: &ChartSpec, content: Content) -> Vec<Problem> {
@@ -274,17 +320,18 @@ const fn usual_parts() -> NonZeroU16 {
 #[derive(Serialize, JsonSchema)]
 struct HeardTold {
     clip: String,
-    /// Связи этого клипа со звуком.
+    /// Движения и связи этого клипа, которые слушают звук: выключенные тоже.
     ears: Vec<EarTold>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct EarTold {
-    /// Ручка, которую ведёт звук.
-    knob: KnobRef,
+    #[serde(flatten)]
+    by: Listener,
+    is_on: bool,
     /// Почему ничего не слышно. Пусто — слышно.
     trouble: Option<DeafBecause>,
-    /// Отклик от 0 до 1 в начале каждой равной части клипа: по нему и движется ручка.
+    /// Отклик от 0 до 1 в начале каждой равной части клипа: по нему клип и движется.
     levels: Vec<f32>,
 }
 
@@ -296,27 +343,21 @@ fn heard_by(frozen: &Frozen, asked: HeardInput) -> Result<HeardTold, Refusal> {
     let clip = document.clip(id);
     let clip = clip.ok_or_else(|| Refusal::new(RefusalCode::NotFound).in_field("clip"))?;
     let parts = asked.parts.get().min(MOST_PARTS);
-    let ears = clip.leads().filter_map(|(parameter, lead)| {
-        let ear = lead.ear()?;
-        Some(ear_told(
-            frozen,
-            clip,
-            (KnobRef::write(&parameter), ear),
-            parts,
-        ))
-    });
+    let ears = ears_of(clip).map(|listening| ear_told(frozen, clip, listening, parts));
     Ok(HeardTold {
         clip: id.name(),
         ears: ears.collect(),
     })
 }
 
-fn ear_told(frozen: &Frozen, clip: &Clip, (knob, ear): (KnobRef, &Ear), parts: u16) -> EarTold {
+fn ear_told(frozen: &Frozen, clip: &Clip, listening: Listening<'_>, parts: u16) -> EarTold {
+    let Listening { by, ear, is_on } = listening;
     let length = clip.duration();
     let heard = frozen.knowledge.heard();
     let at = |part: u16| Time::from_ticks(length.ticks() / i64::from(parts) * i64::from(part));
     EarTold {
-        knob,
+        by,
+        is_on,
         trouble: ear
             .trouble(length, |sound| heard.knows(sound))
             .map(DeafBecause::from),
