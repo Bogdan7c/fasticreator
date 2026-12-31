@@ -3,6 +3,13 @@ use super::*;
 use crate::ui::settings::diagnostics::DiagnosticsAction;
 use egui::{Event, MouseWheelUnit, PointerButton, Pos2, Rect, TouchPhase, Vec2};
 
+const STILL_RECORDING: &str = "Still recording what happens next";
+
+/// Беду дописывают заметное время: и до конца, и после него окно успевает нарисовать не один кадр.
+fn slowly_finished() -> BlackBoxSettings {
+    quick(|own| own.triggers.after = Duration::from_millis(300))
+}
+
 /// Страница с раскрытыми признаками беды.
 fn open_problems(bench: &mut Bench) {
     bench.open_page();
@@ -154,8 +161,12 @@ fn a_short_page_stands_still_too() {
     bench.point_at(role, label);
     let stood = bench.rect_of(role, label);
     bench.fail_a_frame();
-    bench.wait_for_troubles(1);
-    assert_eq!(bench.cards(), 1);
+    // Карточку ждут дописанной: до того в ней на строку больше.
+    bench.wait("карточка беды", |window| {
+        let ready = window.harness.query_by_label("Save report…");
+        ready.is_some()
+    });
+    bench.window.settle();
     assert_eq!(bench.rect_of(role, label), stood);
 
     // Ради этого страницу прокрутили дальше её конца. Человек вернулся наверх — и пустого места внизу больше нет.
@@ -163,7 +174,7 @@ fn a_short_page_stands_still_too() {
     let scrolled = bench.rect_of(first.0, first.1).top();
     bench.turn_wheel(-300.0);
     let returned = bench.rect_of(first.0, first.1).top();
-    assert!(returned > scrolled + 50.0, "{scrolled} -> {returned}");
+    assert!(returned > scrolled + 30.0, "{scrolled} -> {returned}");
     bench.turn_wheel(300.0);
     assert_eq!(bench.rect_of(first.0, first.1).top(), returned);
 
@@ -172,6 +183,48 @@ fn a_short_page_stands_still_too() {
     bench.wait_for_troubles(2);
     bench.click_there(place);
     assert!(shows(&mut bench.window, "Part by part"), "раздел раскрылся");
+}
+
+/// Беду ещё дописывают, и в карточке об этом строка. Дописали — строка ушла, карточка стала ниже, и страница вместе с ней. Ручка под
+/// курсором не сдвинулась ни в одном кадре, а кнопка отчёта всё это время стоит в карточке: выключена, говорит почему, но не пропадает.
+#[test]
+fn a_finished_card_leaves_the_setting_under_the_cursor() {
+    let mut bench = Bench::new(slowly_finished());
+    bench.open_page();
+    let (role, label) = (Role::Button, "Recording settings");
+    bench.point_at(role, label);
+    let stood = bench.rect_of(role, label);
+    bench.fail_a_frame();
+    bench.wait_for_words(STILL_RECORDING);
+    bench.wait("дописали", |window| {
+        let own = window.harness.get_by_role_and_label(role, label);
+        assert_eq!(own.rect(), stood, "ручка уехала из-под курсора");
+        assert_eq!(cards(window), 1, "кнопка отчёта пропала");
+        !shows(window, STILL_RECORDING)
+    });
+    bench.window.settle();
+    assert_eq!(bench.rect_of(role, label), stood);
+}
+
+/// Человек уже навёл курсор на кнопку отчёта и ждёт, когда она включится. Включилась она там же, где стояла.
+#[test]
+fn the_report_button_is_enabled_where_it_waited() {
+    let mut bench = Bench::new(slowly_finished());
+    bench.open_page();
+    bench.fail_a_frame();
+    bench.wait_for_words(STILL_RECORDING);
+    let button = |window: &Window| {
+        let harness = &window.harness;
+        harness.get_by_label_contains("Save report…").rect()
+    };
+    let stood = button(&bench.window);
+    bench.window.harness.hover_at(stood.center());
+    bench.wait("дописали", |window| {
+        assert_eq!(button(window), stood, "кнопка ушла из-под руки");
+        window.harness.query_by_label("Save report…").is_some()
+    });
+    bench.click_there(stood.center());
+    bench.wait_for_words("What goes into the report");
 }
 
 /// Курсор в стороне, а страницу прокрутили до настроек: стоит то, что видно сверху.

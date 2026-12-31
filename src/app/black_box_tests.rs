@@ -104,6 +104,16 @@ impl Bench {
         wait(&mut self.window, what, ready);
     }
 
+    /// Сберегает последнюю минуту и ждёт, пока момент допишут. Слова о нём на странице раньше: до того «Save report…» и «Show details» стоят
+    /// выключенными, а в имени у них причина.
+    fn keep_the_last_minute(&mut self) {
+        self.window.click("Keep the last minute");
+        self.wait("момент дописан", |window| {
+            window.harness.query_by_label("Save report…").is_some()
+        });
+        assert!(shows(&mut self.window, "You kept this moment"));
+    }
+
     fn wait_for_words(&mut self, words: &str) {
         self.wait(words, |window| shows(window, words));
     }

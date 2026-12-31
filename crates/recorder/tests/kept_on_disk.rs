@@ -503,3 +503,35 @@ fn a_moment_is_marked_where_its_files_are_after_the_recording_has_left() {
         assert_eq!(left_of(&storages, &session, marked), marked);
     }
 }
+
+/// Отметку не дали поставить, и тут сменили настройки диска: прежний приёмник закончил, так её и не поставив. Просьба переходит к новому, даже
+/// если записывать ему нечего.
+#[test]
+fn a_request_to_keep_is_taken_over_by_the_next_writer() {
+    let mut settings = small();
+    // Прежний к этой просьбе вернуться не успеет.
+    settings.disk.retry_after = Duration::from_secs(60);
+    let stand = stand(settings.clone());
+    pour(&stand, 0, 1);
+    stand.storages.forbid_creating(Some(".fckept"));
+    let id = stand.flight.pin(AROUND).unwrap();
+    stand.flight.flush(PATIENCE);
+    assert_eq!(stand.flight.status().disk.unmarked, [id]);
+    settings.disk.enabled = false;
+    stand.flight.apply(settings.clone());
+    stand.flight.flush(PATIENCE);
+    assert_eq!(
+        stand.flight.status().disk.unmarked,
+        [id],
+        "сказано и теперь"
+    );
+    stand.storages.forbid_creating(None);
+    settings.disk.enabled = true;
+    stand.flight.apply(settings);
+    wait_until("отметка на диске", || {
+        pins(&stand.storages) == 1
+    });
+    wait_until("сказано, что отмечено", || {
+        stand.flight.status().disk.unmarked.is_empty()
+    });
+}

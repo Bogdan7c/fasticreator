@@ -425,8 +425,7 @@ fn a_problem_without_timings_offers_to_record_them() {
 fn a_moment_kept_by_hand_has_nothing_to_follow() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.open_page();
-    bench.window.click("Keep the last minute");
-    bench.wait_for_words("You kept this moment");
+    bench.keep_the_last_minute();
     bench.window.click("Show details");
     bench.wait_for_words("Nothing single stands behind this moment");
     bench.window.click("Forget");

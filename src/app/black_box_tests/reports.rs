@@ -57,8 +57,7 @@ fn the_person_sees_the_contents_and_ticks_the_personal_himself() {
             .name()
             .to_owned()
     };
-    bench.window.click("Keep the last minute");
-    bench.wait_for_words("You kept this moment");
+    bench.keep_the_last_minute();
     bench.window.click("Save report…");
     bench.wait_for_words("What goes into the report");
     // Личное названо личным и стоит отдельно, без галочки.
@@ -110,8 +109,7 @@ fn an_unticked_piece_stays_at_home() {
     let home = TempDir::new("black-box-unticked");
     let target = home.path().join("report");
     let mut bench = bench(&target);
-    bench.window.click("Keep the last minute");
-    bench.wait_for_words("You kept this moment");
+    bench.keep_the_last_minute();
     bench.window.click("Save report…");
     bench.wait_for_words("What goes into the report");
     tick(&mut bench.window, "Operating system and processor");

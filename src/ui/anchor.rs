@@ -64,7 +64,7 @@ pub(in crate::ui) fn hold_pressed(ui: &Ui, scroll: Id, content_top: f32, shown: 
     let pointer = context.pointer_latest_pos();
     let pointer = pointer.filter(|place| is_pressed_here && shown.contains(*place));
     let moved = shift_since_last(context, scroll, content_top, pointer.map(|place| place.y));
-    follow(context, scroll, moved);
+    follow(context, scroll, shown.top() - content_top, moved);
 }
 
 /// Прокручиваемое содержимое, строки в которое приходят сами.
@@ -91,7 +91,8 @@ pub(in crate::ui) fn hold_watched(ui: &Ui, watched: &Watched) {
     let pointer = pointer.filter(|place| shown.contains(*place));
     let watched = pointer.map_or(shown.top(), |place| place.y);
     let moved = shift_since_last(context, scroll, content.top(), Some(watched));
-    let offset = follow(context, scroll, moved);
+    let drawn = shown.top() - content.top();
+    let offset = follow(context, scroll, drawn, moved);
     // Короткой странице прокручиваться некуда: место под последней строкой оставляют ровно на столько, сколько не хватило.
     let room = room(context, room_id);
     let lacking = offset + shown.height() - (content.height() - room);
@@ -105,7 +106,7 @@ pub(in crate::ui) fn hold_watched(ui: &Ui, watched: &Watched) {
     context.data_mut(|memory| memory.insert_temp(room_id, room.max(0.0)));
     // Страница сама стала короче, и её нарисовали дальше конца: egui вернёт её только в следующем кадре, и всё прыгнет ещё раз.
     let end = (content.height() - shown.height()).max(0.0);
-    if shown.top() - content.top() > end + NOTICEABLE {
+    if drawn > end + NOTICEABLE {
         context.request_discard("страница стала короче прокрутки");
         context.request_repaint();
     }
@@ -140,13 +141,15 @@ fn shift_since_last(context: &Context, scroll: Id, content_top: f32, watched: Op
     })
 }
 
-/// Двигает прокрутку вместе с содержимым и отвечает, какой она стала.
-fn follow(context: &Context, scroll: Id, moved: f32) -> f32 {
+/// Двигает прокрутку вместе с содержимым и отвечает, какой она стала. `drawn` — прокрутка, с которой содержимое нарисовано в этом кадре.
+fn follow(context: &Context, scroll: Id, drawn: f32, moved: f32) -> f32 {
     let Some(mut state) = State::load(context, scroll) else {
         return 0.0;
     };
     if moved.abs() >= NOTICEABLE {
-        state.offset.y = (state.offset.y + moved).max(0.0);
+        // Считают от нарисованного, а не от того, что помнит egui: содержимое стало короче — и прокрутку он уже подрезал сам. Прибавить к
+        // подрезанной значило бы сдвинуть всё дважды.
+        state.offset.y = (drawn + moved).max(0.0);
         state.store(context, scroll);
         // Кадр, где всё съехало, человек не видит: он рисуется заново с новой прокруткой. Если egui уже
         // перерисовывал его по другой причине, новая прокрутка видна со следующего кадра.
@@ -180,6 +183,8 @@ fn shift_under(before: &[Heading], now: &[Heading], pointer: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::{Event, MouseWheelUnit, ScrollArea, TouchPhase, Vec2};
+    use egui_kittest::{Harness, kittest::Queryable as _};
 
     fn headings(places: &[(&str, f32)]) -> Vec<Heading> {
         let heading = |(title, top): &(&str, f32)| Heading {
@@ -208,5 +213,48 @@ mod tests {
             shift_under(&before, &headings(&[("Fill", 60.0)]), 55.0),
             0.0
         );
+    }
+
+    /// Панель, прокрученная до конца. Строка выше курсора пропала, содержимое стало короче, и egui подрезал прокрутку сам: строка под
+    /// курсором от этого никуда не делась, хотя место под неё считают двое.
+    #[test]
+    fn a_row_gone_at_the_very_end_is_not_counted_twice() {
+        let draw = |ui: &mut Ui, rows: &mut Vec<String>| {
+            begin(ui.ctx());
+            let area = ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |list| {
+                    let top = list.cursor().top();
+                    for row in rows {
+                        note_heading(list.ctx(), row, list.cursor().top());
+                        list.label(&*row);
+                    }
+                    top
+                });
+            hold_pressed(ui, area.id, area.inner, area.inner_rect);
+        };
+        let rows = (0..40).map(|number| format!("row {number}")).collect();
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(200.0, 200.0))
+            .build_ui_state(draw, rows);
+        let held = |harness: &Harness<'_, Vec<String>>| harness.get_by_label("row 38").rect();
+        harness.hover_at(harness.ctx.content_rect().center());
+        harness.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Page,
+            delta: Vec2::new(0.0, -100.0),
+            phase: TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(30);
+        let place = held(&harness).center();
+        harness.drag_at(place);
+        harness.drop_at(place);
+        // Отпустив, проверка убирает и курсор.
+        harness.hover_at(place);
+        harness.run_steps(30);
+        let stood = held(&harness);
+        harness.state_mut().remove(2);
+        harness.step();
+        assert_eq!(held(&harness), stood);
     }
 }
