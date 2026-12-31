@@ -236,6 +236,8 @@ impl Life {
 
     /// Дожидается, пока всё начатое кончится. Диск держат — ждать нечего, и делают то, что можно без него.
     fn settle(&mut self) {
+        // Настоящее окно о перемене слышит от ядра, а здесь о том, что программа уже записала, надо посмотреть.
+        self.app.controller.look();
         if self.disk.now().is_held {
             (0..3).for_each(|_| self.app.pump_save());
         } else if !(0..SETTLES_IN).any(|_| settles(&mut self.app)) {
