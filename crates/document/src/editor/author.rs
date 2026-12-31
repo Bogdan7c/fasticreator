@@ -50,6 +50,8 @@ pub struct Signature {
     pub label: Option<Arc<str>>,
     /// Когда её сделали. Часов у документа нет: время говорит тот, кто выпускает правку. `None` — он его не сказал.
     pub made_at: Option<SystemTime>,
+    /// К этой записи ничего не дописывают: отменяется она всегда одна. На её версию ссылаются снаружи истории, а у дописанной версия была бы новой.
+    pub stands_alone: bool,
 }
 
 impl Signature {
@@ -62,6 +64,7 @@ impl Signature {
             operation: None,
             label: None,
             made_at: None,
+            stands_alone: false,
         }
     }
 
@@ -71,6 +74,7 @@ impl Signature {
             operation: Some(operation),
             label: None,
             made_at: None,
+            stands_alone: false,
         }
     }
 
@@ -78,6 +82,13 @@ impl Signature {
     #[must_use]
     pub const fn at(mut self, made_at: SystemTime) -> Self {
         self.made_at = Some(made_at);
+        self
+    }
+
+    /// Та же подпись под записью, к которой ничего не дописывают.
+    #[must_use]
+    pub const fn standing_alone(mut self) -> Self {
+        self.stands_alone = true;
         self
     }
 

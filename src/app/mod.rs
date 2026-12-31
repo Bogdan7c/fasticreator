@@ -73,7 +73,7 @@ use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
 use crate::shelves::{ShelfPlaces, ShelvesHome, ShelvesPort};
 use crate::workspace::{
-    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
+    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked, chosen_in,
     complaint_detail, complaint_text,
 };
 
@@ -606,6 +606,7 @@ impl EditorApp {
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
+            afresh: Default::default(),
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());
@@ -613,7 +614,8 @@ impl EditorApp {
                 attention
             },
         };
-        let mut engine_ports = EnginePorts::new(tools, exports.clone(), &clients);
+        let chosen = chosen_in(workspace.home());
+        let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
         let opened = Opened::new(document);
         let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
         let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
@@ -625,7 +627,7 @@ impl EditorApp {
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
-        engine_ports.start_works(&host, &clients)?;
+        engine_ports.start_works(&host)?;
         shelves_home.serve(&host);
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));

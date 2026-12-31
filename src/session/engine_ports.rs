@@ -3,7 +3,7 @@
 use super::{
     ClientSettings,
     works::{
-        DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
+        Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
     },
 };
@@ -21,7 +21,7 @@ use crate::{
     export::{ExportDesk, HelperProcess},
     model::time::Time,
 };
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use std::sync::Arc;
@@ -38,8 +38,8 @@ pub struct EnginePorts {
 }
 
 impl EnginePorts {
-    /// `tools` — чем работают службы, `desk` — очередь экспорта этой программы: у окна и клиентов она одна.
-    pub fn new(tools: Tools, desk: ExportDesk, limits: &ClientSettings) -> Self {
+    /// `tools` — чем работают службы, `settings` — что для них выбрал человек, `desk` — очередь экспорта этой программы: у окна и клиентов она одна.
+    pub fn new(tools: Tools, settings: Choices, desk: ExportDesk, limits: &ClientSettings) -> Self {
         let workshop = Arc::clone(&tools.workshop);
         let resources = MediaResources::new(Arc::clone(&workshop), limits.of_engine());
         let exports = ExportActions::new(Arc::clone(&workshop), desk.clone());
@@ -47,14 +47,14 @@ impl EnginePorts {
             resources: Arc::new(resources),
             exports: Arc::new(exports),
             diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
-            works: Works::new(tools, limits.staff().silence),
+            works: Works::new(tools, settings, limits.staff()),
             desk,
             worker: None,
         }
     }
 
     /// Порты программы, которая ничего не считает: список коннекторов правят и без движка.
-    pub fn absent() -> anyhow::Result<Self> {
+    pub fn absent(settings: Choices) -> anyhow::Result<Self> {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
@@ -66,8 +66,9 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
+            afresh: Default::default(),
         };
-        Ok(Self::new(tools, desk, &limits))
+        Ok(Self::new(tools, settings, desk, &limits))
     }
 
     /// Можно ли сейчас занимать видеокарту. Окно рассказывает ему о себе.
@@ -103,8 +104,8 @@ impl EnginePorts {
     }
 
     /// Начинает делать то, что просят у служб.
-    pub fn start_works(&mut self, host: &Host, limits: &ClientSettings) -> std::io::Result<()> {
-        self.works.start(host, &limits.staff())
+    pub fn start_works(&mut self, host: &Host) -> std::io::Result<()> {
+        self.works.start(host)
     }
 
     /// Начинает нести экспорты клиентов в общую очередь.
@@ -217,6 +218,10 @@ impl Actions for AllActions {
         // Чужого здесь нет: остальные действия у самой сессии, а о незнакомом скажут дальше.
         let owner = self.owner_of(action);
         owner.map_or(true, |owner| owner.is_about_project(action, input))
+    }
+
+    fn remembered(&self, action: &str) -> Option<Remembered> {
+        self.owner_of(action).ok()?.remembered(action)
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

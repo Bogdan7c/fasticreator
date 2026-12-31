@@ -60,7 +60,7 @@ pub fn open(
 ) -> anyhow::Result<Host> {
     let errands = Arc::<project::Errands>::default();
     let actions = ProjectActions::new(ProjectHome::default(), errands);
-    let engine = EnginePorts::absent()?;
+    let engine = EnginePorts::absent(works::fake::settings())?;
     start(
         Opened::new(document),
         limits,

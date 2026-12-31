@@ -122,7 +122,7 @@ fn everything_outside_the_document_is_in_the_guide() {
 /// Одно действие зовут по имени, чьё бы оно ни было, а незнакомое не достаётся никому.
 #[test]
 fn actions_of_several_owners_are_one_list() {
-    let engine = EnginePorts::absent().unwrap();
+    let engine = EnginePorts::absent(works::fake::settings()).unwrap();
     let project = ProjectActions::new(Default::default(), Arc::<project::Errands>::default());
     let all = AllActions::of(vec![Arc::new(project), engine.exports.clone()]);
     let ids: Vec<String> = all.list().into_iter().map(|own| own.id).collect();

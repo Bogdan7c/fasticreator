@@ -5,9 +5,11 @@ mod common;
 
 use common::{
     allow,
+    branch::{everything_of, only, property},
     cut::{Cut, desk_with_cuts},
     desk::{
-        Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, settings, turn,
+        Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, package,
+        settings, turn,
     },
 };
 use document::{
@@ -127,6 +129,7 @@ fn finish_with(
         &JobEdit {
             place: Address::MAIN,
             while_in_hand,
+            completes: None,
             told: &|_| Map::from_iter([("share".to_owned(), json!(0.4))]),
             inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
             commands,
@@ -375,6 +378,180 @@ fn a_result_beside_the_gesture_survives_escape() {
     assert_eq!(opacity(&desk), DIMMED as f32);
 }
 
+/// Клип положили, а приглушили его потом: заказчик назвал версию, которой кончилась его правка, и одна отмена снимает обе. Но дописывают только свою и только
+/// последнюю в этой ветке. Поправил кто-то ещё, прежнюю уже отменили, версия оказалась чужой правкой или заказчик снова ведёт рукой — итог всё равно выходит,
+/// просто отмена у него своя.
+#[test]
+fn a_result_may_complete_the_edit_it_belongs_to() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Between {
+        Nothing,
+        ElsewhereInAnotherBranch,
+        SomebodyEdited,
+        EditedByTheCustomer,
+        TakenBack,
+        InHand,
+        NamedAnEditOfAnother,
+    }
+    use Between::*;
+    for between in [
+        Nothing,
+        ElsewhereInAnotherBranch,
+        SomebodyEdited,
+        EditedByTheCustomer,
+        TakenBack,
+        InHand,
+        NamedAnEditOfAnother,
+    ] {
+        let (desk, _) = desk();
+        let (ann, bob) = (desk.editor("ann"), desk.editor("bob"));
+        let clip = clips(&desk.document())[0].clone();
+        let branch = (between == ElsewhereInAnotherBranch).then(|| ann.branch("beside"));
+        let (before, branched) = (desk.document(), desk.revision());
+        ann.send("drop", vec![mark(1.0)]).unwrap();
+        let own = desk.revision();
+        order(&ann, "dim", json!({}));
+        let run = start(&desk);
+        match between {
+            Nothing => {}
+            ElsewhereInAnotherBranch => {
+                let edit = package("beside", branched, vec![mark(2.0)]);
+                let place = protocol::Place::root(branch.unwrap());
+                bob.edit(Edit { place, ..edit }).unwrap();
+            }
+            SomebodyEdited | NamedAnEditOfAnother => {
+                bob.send("beside", vec![mark(2.0)]).unwrap();
+            }
+            EditedByTheCustomer => {
+                ann.send("next", vec![mark(2.0)]).unwrap();
+            }
+            TakenBack => {
+                ann.undo("back", own).unwrap();
+            }
+            InHand => {
+                ann.begin(1).unwrap();
+                ann.show(1, 1, vec![turn(&clip, 5.0)]).unwrap();
+            }
+        }
+        let named = if between == NamedAnEditOfAnother {
+            desk.revision()
+        } else {
+            own
+        };
+        let last = desk.document();
+        let dim = first_clip(&last);
+        let finished = desk.host.finish_job_editing(
+            run,
+            &JobEdit {
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::GoesBeside,
+                completes: Some(named),
+                told: &|_| Map::new(),
+                inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
+            },
+        );
+        assert_eq!(settled(finished), Settled::Accepted, "{between:?}");
+        assert_eq!(opacity(&desk), DIMMED as f32, "{between:?}");
+        if between == InHand {
+            let gesture = GestureId(1);
+            ann.ask(Request::Gesture(GestureStep::Cancel { gesture }));
+        }
+        ann.undo("undo", desk.revision()).unwrap();
+        let is_joined = matches!(between, Nothing | ElsewhereInAnotherBranch);
+        let expected = if is_joined { &before } else { &last };
+        assert_eq!(desk.document(), *expected, "{between:?}");
+    }
+}
+
+/// Чья работа в ветке ещё не принята. Не узнай начало ветки об отмене, своя работа выглядела бы здесь удалённой в главной.
+fn sides(client: &Client, made: VariantId) -> Vec<Side> {
+    let found = client.compare(made).into_iter();
+    found.map(|one| one.side).collect()
+}
+
+/// Приняли ветку, а итог просит дописать его к этой же правке. У принятия своя отмена, и у итога своя: сними отмена обоих разом, начало ветки не узнало бы свою
+/// правку, и принятое больше никто бы не предложил. Так при любом принятии и что бы ни случилось с самой веткой потом.
+#[test]
+fn a_result_does_not_join_an_acceptance() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum How {
+        AtOnce,
+        /// Отменили и вернули: версия у правки теперь другая.
+        Redone,
+        /// Ветки больше нет, и спросить о правке, кроме истории, некого.
+        BranchRemoved,
+        /// Приняли одну вещь из двух.
+        InPart,
+        /// Приняли, ветка сделала ещё, и приняли снова.
+        Again,
+        /// Последняя правка — отмена чужими словами: сняли само принятие.
+        Reverted,
+    }
+    use How::*;
+    for how in [AtOnce, Redone, BranchRemoved, InPart, Again, Reverted] {
+        let (desk, _) = desk();
+        let ann = desk.editor("ann");
+        let clip = clips(&desk.document())[0].clone();
+        let made = ann.branch("beside");
+        let work = vec![mark(1.0), turn(&clip, 15.0)];
+        ann.send_in(made, "work", work).unwrap();
+        let work = match how {
+            InPart => only(made, vec![property(made, &clip, "look.rotation")]),
+            _ => everything_of(made),
+        };
+        let first = ann.accept("one", &work).unwrap();
+        match how {
+            AtOnce | InPart => {}
+            Redone => {
+                ann.undo("back", desk.revision()).unwrap();
+                ann.redo("again", desk.revision()).unwrap();
+            }
+            BranchRemoved => {
+                ann.drop_branch("gone", made).unwrap();
+            }
+            Again => {
+                ann.send_in(made, "more", vec![mark(2.0)]).unwrap();
+                ann.accept("two", &everything_of(made)).unwrap();
+            }
+            Reverted => {
+                let edit = (MAIN, first.receipt.revision);
+                ann.revert("no", edit, Reach::ThisEdit).unwrap();
+            }
+        }
+        let after = desk.document();
+        let is_here = how != BranchRemoved;
+        let offered = is_here.then(|| sides(&ann, made));
+        order(&ann, "dim", json!({}));
+        let dim = first_clip(&desk.document());
+        let finished = desk.host.finish_job_editing(
+            start(&desk),
+            &JobEdit {
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::GoesBeside,
+                completes: Some(desk.revision()),
+                told: &|_| Map::new(),
+                inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
+            },
+        );
+        assert_eq!(settled(finished), Settled::Accepted, "{how:?}");
+        assert_eq!(opacity(&desk), DIMMED as f32, "{how:?}");
+        ann.undo("the result", desk.revision()).unwrap();
+        assert_eq!(desk.document(), after, "{how:?}: снято и принятое");
+        ann.undo("the acceptance", desk.revision()).unwrap();
+        assert_ne!(
+            desk.document(),
+            after,
+            "{how:?}: вторая отмена ничего не сняла"
+        );
+        // Начало ветки пошло за отменой: в ветке снова видно то же, что и до последнего шага.
+        ann.redo("returned", desk.revision()).unwrap();
+        assert_eq!(desk.document(), after, "{how:?}");
+        assert_eq!(is_here.then(|| sides(&ann, made)), offered, "{how:?}");
+    }
+}
+
 /// Программа заканчивает или человек расстаётся с проектом: готовое не выходит, но и не пропадает. Остались — выйдет.
 #[test]
 fn nothing_comes_out_behind_the_last_save() {
@@ -527,6 +704,7 @@ fn answers_between_the_two_locks_are_an_input_too() {
             &JobEdit {
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::Waits,
+                completes: None,
                 told: &|_| Map::new(),
                 inputs: &inputs,
                 commands: &|batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?),
@@ -628,12 +806,18 @@ fn a_job_does_not_wait_for_a_stuck_executor() {
     let before = desk.document();
     let job = order(&ann, "cancelled", json!({}));
     let run = start(&desk);
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::GoesOn
+    );
     assert!(matches!(state(&ann, job), JobState::Running { .. }));
     ann.act("cancel", "job.cancel", json!({ "job": job }))
         .unwrap();
     assert_eq!(state(&ann, job), JobState::Stopping);
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Cancelled);
     assert_eq!(settled(finish(&desk, run)), Settled::Stopped);
     assert_eq!(desk.document(), before);
@@ -641,7 +825,10 @@ fn a_job_does_not_wait_for_a_stuck_executor() {
     let job = order(&ann, "outdated", json!({}));
     let run = start(&desk);
     run.give_up();
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Outdated);
     drop(run);
     assert_eq!(

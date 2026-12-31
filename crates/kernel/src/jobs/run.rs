@@ -1,22 +1,25 @@
 //! Работа в руках исполнителя.
-use super::{Errand, order::are_same_inputs};
+use super::{Errand, order::are_same_inputs, own::Ending};
 use crate::bell::{Bell, Ear, Waker};
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// То, о чём реестр и исполнитель договариваются без замка.
 #[derive(Debug, Default)]
-pub(super) struct Signal {
+pub(in crate::jobs) struct Signal {
     stop: AtomicBool,
     /// Исполнитель исчез, не сказав, чем кончилось: упал или вышел раньше срока.
     lost: AtomicBool,
-    /// Сколько раз работа начинала и кончала ставить готовое на место. Нечётное — ставит прямо сейчас.
+    /// Сколько раз работа начинала и кончала ставить готовое на место; каждый вставший файл — это и конец, и начало. Нечётное — ставит прямо сейчас. Меняет его
+    /// только реестр, под замком сессии: там же решают, что переезд завис.
     publishing: AtomicU64,
     /// Сколько раз исполнитель подал признак жизни.
     beats: AtomicU64,
+    /// Чем она кончилась.
+    ending: OnceLock<Ending>,
     /// Звонок этой работы: велено остановиться, или пришло то, чего она сама ждёт.
     bell: Bell,
 }
@@ -44,7 +47,31 @@ impl Signal {
     pub fn turn_publishing(&self) {
         self.publishing.fetch_add(1, Ordering::AcqRel);
     }
+
+    /// Один файл встал на место, а за ним пошёл следующий.
+    pub fn next_move(&self) {
+        self.publishing.fetch_add(2, Ordering::AcqRel);
+    }
+
+    /// Что ставят на место прямо сейчас.
+    pub fn moving(&self) -> Option<Moving> {
+        let turns = self.publishing.load(Ordering::Acquire);
+        (turns % 2 == 1).then_some(Moving(turns))
+    }
+
+    /// Кончается работа один раз.
+    pub fn end(&self, ending: Ending) {
+        let _ = self.ending.set(ending);
+    }
+
+    pub fn ending(&self) -> Option<&Ending> {
+        self.ending.get()
+    }
 }
+
+/// Одно готовое на пути к своему месту. Следующее — уже другое, хотя бы и у той же работы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moving(u64);
 
 /// Велено ли остановиться. Копии можно раздать потокам одной работы.
 ///
@@ -64,10 +91,9 @@ impl StopFlag {
         self.0.stop();
     }
 
-    /// Которое по счёту готовое работа ставит на место прямо сейчас. Смотрителю: зависнуть можно и здесь.
-    pub fn publishing(&self) -> Option<u64> {
-        let turns = self.0.publishing.load(Ordering::Acquire);
-        (turns % 2 == 1).then_some(turns)
+    /// Что работа ставит на место прямо сейчас. Смотрителю: зависнуть можно и здесь, а терпения у него на каждый файл своё.
+    pub fn moving(&self) -> Option<Moving> {
+        self.0.moving()
     }
 
     /// Тот же флаг для расчёта, который о работах ничего не знает и смотрит на атомик.

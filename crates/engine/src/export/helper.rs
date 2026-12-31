@@ -4,7 +4,7 @@ use super::request::{ExportCodec, ExportContainer};
 use crate::black_box::{Errand, Settings};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
-use crate::helper_channel::{HelperFailure, HelperMessage, to_line};
+use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -135,6 +135,7 @@ fn read_task() -> Result<(ExportTask, Arc<Control>), Stop> {
             // Сбой чтения — тоже потерянный редактор.
             let _ = input.read_to_end(&mut Vec::new());
             heard.cancel.store(true, Ordering::Relaxed);
+            leave_anyway()
         })
         .map_err(|error| format!("The exporter cannot start: {error}"))?;
     Ok((task, control))

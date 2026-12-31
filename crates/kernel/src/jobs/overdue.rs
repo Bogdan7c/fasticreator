@@ -1,16 +1,42 @@
 //! Просрочившие, замолчавшие и пропавшие: кого пора остановить и когда посмотреть снова.
-use super::{Jobs, entry::Stage};
+use super::{Jobs, entry::Stage, run::Moving};
 use crate::reasons;
 use protocol::{JobId, JobState, Refusal, RefusalCode};
 use std::time::Duration;
 
+/// Чего исполнитель не сделал вовремя. Решение смотрителя — о том, что он видел, а с тех пор работа могла сдвинуться.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overdue {
+    /// Не остановился, хотя велели.
+    Stop,
+    /// Не поставил на место вот это.
+    Move(Moving),
+}
+
+/// Согласно ли ядро кончить работу без исполнителя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "работа, которая идёт дальше, исполнителю ещё нужна"]
+pub enum Unawaited {
+    /// Работа кончена, сейчас или раньше: исполнитель ей больше ни к чему.
+    Over,
+    /// Она идёт дальше: переезд кончился, пока на него смотрели, или начался уже следующий, а останавливать её никто не велел.
+    GoesOn,
+}
+
 impl Jobs {
     /// Исполнителю велено остановиться, а он не отвечает: диск завис и держит чтение. Больше его не ждут, и работа кончается тем, чем
     /// должна была. Отзовётся позже — сдавать ему уже нечего, и флаг скажет, что дальше делать незачем.
-    pub fn stop_waiting_for(&mut self, id: JobId, now: Duration) {
+    pub fn stop_waiting_for(&mut self, id: JobId, overdue: Overdue, now: Duration) -> Unawaited {
         let Some(entry) = self.active.get(&id) else {
-            return;
+            return Unawaited::Over;
         };
+        let is_so = match overdue {
+            Overdue::Stop => entry.signal.is_stopped(),
+            Overdue::Move(moving) => entry.signal.moving() == Some(moving),
+        };
+        if !is_so {
+            return Unawaited::GoesOn;
+        }
         let state = match &entry.stage {
             Stage::Stopping { then } => then.clone(),
             // Доехало ли готовое до места, не скажет никто: завис сам диск.
@@ -20,10 +46,11 @@ impl Jobs {
             },
             // Расчёт остановил сам исполнитель: увидел, что вход устарел.
             _ if entry.signal.is_stopped() => JobState::Outdated,
-            _ => return,
+            _ => return Unawaited::GoesOn,
         };
         entry.signal.stop();
         self.settle(id, state, now);
+        Unawaited::Over
     }
 
     /// Останавливает просрочивших и замолчавших, закрывает брошенные и говорит о доле тех, о ком промолчали.

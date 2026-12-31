@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{events::Cause, reasons, time::Now};
 use document::{
-    editor::Beside,
+    editor::{Author, Beside},
     model::{
         knowledge::Knowledge,
         project::{Project, Sides},
@@ -309,6 +309,16 @@ impl Branches {
 }
 
 impl Inside {
+    /// Дописать ли новую правку автора к той, что выпустила версию `since`.
+    ///
+    /// К правке, которой приняли работу ветки, не дописывают: начало ветки узнаёт её по версии, а у дописанной версия новая. Отмена вернула бы документ, но не
+    /// начало, и принятое больше никто бы не предложил. Помнит об этом сама запись истории, а не ветка: ту могли и убрать.
+    pub fn may_complete(&self, variant: VariantId, author: Author, since: Revision) -> bool {
+        let branch = self.branches.get(variant);
+        let takes_more = branch.is_some_and(|own| own.editor.takes_more(author, named(since)));
+        takes_more && !self.hands.contains_key(&author)
+    }
+
     /// Правки, вышедшие в `variant` версиями `published`, обращены версией `released`: начала веток идут за ними, а кто ветки
     /// сравнивал, узнаёт, что делать это надо заново.
     ///

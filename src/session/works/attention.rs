@@ -177,7 +177,7 @@ impl Attention {
 
     /// Окно рассказывает, что в нём происходит. Правил у него нет.
     pub fn watch(&self, sight: Sight) {
-        let has_let_go = {
+        let is_worth_telling = {
             let mut seen = self.seen();
             let calm_since = match &*seen {
                 Some(seen) if seen.sight.version == sight.version && !sight.is_in_hand => {
@@ -192,11 +192,16 @@ impl Attention {
             };
             let is_held = |own: &Seen| own.waited() || own.sight.is_in_hand;
             let is_free = !is_held(&own);
+            let mask = own.sight.looked_at.mask;
             let before = seen.replace(own);
-            is_free && before.as_ref().is_some_and(is_held)
+            // Взялись за другую маску: первой считают её.
+            let has_turned = before
+                .as_ref()
+                .is_none_or(|own| own.sight.looked_at.mask != mask);
+            has_turned || is_free && before.as_ref().is_some_and(is_held)
         };
         // Каждый кадр будить незачем: покой уснувший отсчитает сам.
-        if has_let_go {
+        if is_worth_telling {
             let waiting = self.waiting();
             waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
         }

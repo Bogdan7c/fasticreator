@@ -5,13 +5,16 @@ mod entry;
 mod errand;
 mod order;
 mod overdue;
+mod own;
 mod publishing;
 mod run;
 
 pub use errand::Errand;
 pub use order::{JobOrder, ResultIs, WhenClientLeaves};
+pub use overdue::{Overdue, Unawaited};
+pub use own::{Ending, OwnJob};
 pub use publishing::NotPublished;
-pub use run::{JobRun, Pulse, StopFlag};
+pub use run::{JobRun, Moving, Pulse, StopFlag};
 
 pub(crate) use customer::Customer;
 pub(crate) use order::{Inputs, PROJECT_INPUT};
@@ -505,6 +508,11 @@ impl Jobs {
         Ok(())
     }
 
+    /// Программа передумала о своей работе: спрашивать, можно ли её отменять, незачем.
+    pub fn recall(&mut self, id: JobId, now: Duration) {
+        self.stop(id, JobState::Cancelled, now);
+    }
+
     /// Останавливает всё, что подошло под `which`. `then` — чем такая работа кончится.
     pub fn stop_where(
         &mut self,
@@ -611,6 +619,9 @@ impl Jobs {
                 load.last_ended = now;
             }
             let is_done = matches!(state, JobState::Done { .. });
+            if let Some(ending) = Ending::of(&state) {
+                entry.signal.end(ending);
+            }
             let told = entry.view(state, now);
             self.changes.push(told.clone());
             self.finished.push_back(told);

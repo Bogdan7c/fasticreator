@@ -29,6 +29,10 @@ enum Manner {
     Status(&'static str),
     /// Отдаёт понемногу, чтобы успеть отменить.
     Slow,
+    /// Отвечает не сразу.
+    Thinks,
+    /// Отвечает не сразу, а продолжать с середины не умеет.
+    ThinksAndForgets,
 }
 
 /// Сервер, который помнит, с какого места у него просили.
@@ -81,12 +85,17 @@ fn answer(
     log.lock().unwrap().push(from);
     let status = match manner {
         Manner::Status(status) => status,
-        _ if from > 0 && manner != Manner::ForgetsRange => "206 Partial Content",
+        _ if from > 0 && !matches!(manner, Manner::ForgetsRange | Manner::ThinksAndForgets) => {
+            "206 Partial Content"
+        }
         _ => {
             from = 0;
             "200 OK"
         }
     };
+    if matches!(manner, Manner::Thinks | Manner::ThinksAndForgets) {
+        thread::sleep(Duration::from_millis(500));
+    }
     let body = &content[from..];
     let length = body.len();
     write!(
@@ -100,7 +109,9 @@ fn answer(
             thread::sleep(Duration::from_millis(20));
             stream.write_all(chunk)
         }),
-        Manner::Honest | Manner::ForgetsRange => stream.write_all(body),
+        Manner::Honest | Manner::ForgetsRange | Manner::Thinks | Manner::ThinksAndForgets => {
+            stream.write_all(body)
+        }
     }
 }
 
@@ -228,6 +239,32 @@ fn a_cancelled_download_is_continued_later() {
     assert!(asked[1] >= 200_000, "{asked:?}");
 }
 
+/// Скачанное наполовину лежит на диске. Сервер думает, а человек тем временем передумал; ответ приходит, и начинать в нём предлагают сначала. Недокачанное цело: в
+/// следующий раз его продолжат.
+#[test]
+fn a_late_answer_does_not_spoil_what_is_already_here() {
+    let folder = Folder::new("late");
+    let store = Store::new(folder.0.clone());
+    let manners = vec![Manner::Slow, Manner::ThinksAndForgets, Manner::Honest];
+    let server = Server::new(content(), manners);
+    let model = model(&server);
+    let download = store.download(&model, || {}).unwrap();
+    wait_for_bytes(&download, 200_000);
+    drop(download);
+    let second = store.download(&model, || {}).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !second.awaits_network() || server.asked().len() < 2 {
+        assert!(Instant::now() < deadline, "до сервера не дошло");
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Ещё думает.
+    drop(second);
+    let path = wait(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(fs::read(path.join("weights")).unwrap(), content());
+    let asked = server.asked();
+    assert!(asked[2] >= 200_000, "скачанное пропало: {asked:?}");
+}
+
 /// Скачанное и сверенное ещё не модель: имя ей даёт тот, кто заказывал. Не дал — всё остаётся на диске, и второй раз из сети не берут ничего. Пока он
 /// решает, в папку никто не пишет.
 #[test]
@@ -271,6 +308,26 @@ fn every_attempt_is_heard_even_without_a_byte() {
             "молчала попытка {attempt}: {heard:?}"
         );
     }
+}
+
+/// Сервер думает, и ни байта нет. О том, что ждут сети, скачивание говорит само: зависшим его не сочтут, сколько бы терпения ни осталось. Кончило — уже не
+/// ждёт.
+#[test]
+fn a_download_says_that_it_waits_for_the_network() {
+    let server = Server::new(content(), vec![Manner::Thinks]);
+    let model = model(&server);
+    let folder = Folder::new("thinks");
+    let store = Store::new(folder.0.clone());
+    let download = store.download(&model, || ()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !download.awaits_network() {
+        assert!(Instant::now() < deadline, "не сказало");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(download.progress().0, 0);
+    let fetched = fetched(&download).unwrap();
+    assert!(!download.awaits_network());
+    fetched.publish().unwrap();
 }
 
 /// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.

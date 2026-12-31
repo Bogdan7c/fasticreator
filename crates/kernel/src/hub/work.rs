@@ -4,8 +4,8 @@ use crate::{
     clients::{Client, Link},
     events::{Cause, News},
     jobs::{
-        Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Report, Settled,
-        StopFlag,
+        Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Overdue, OwnJob,
+        Report, Settled, StopFlag, Unawaited,
     },
     reasons, record,
     rights::{Need, Permit},
@@ -84,13 +84,39 @@ impl Hub {
 
     /// Ядро заводит работу само.
     pub fn order_own_job(&mut self, order: JobOrder, now: Now) -> Result<JobId, Refusal> {
+        self.order_ahead(order, now).map(|own| own.id())
+    }
+
+    /// То же для того, кто готовит впрок: чем работа кончилась, он узнаёт от неё самой. Не взяли из-за полной очереди — позвонят, когда в ней освободится место.
+    pub(crate) fn order_ahead(&mut self, order: JobOrder, now: Now) -> Result<OwnJob, Refusal> {
         let now = self.advance(now);
-        self.jobs.admits(&order, None, &self.limits.jobs)?;
+        let admitted = self.jobs.admits(&order, None, &self.limits.jobs);
+        self.owes_followers_a_ring |= admitted.is_err();
+        admitted?;
         let waits_for = self.jobs.unfinished(&order.after)?;
-        let ordered = (order, StopFlag::default());
+        let stop = StopFlag::default();
+        let ordered = (order, stop.clone());
         let id = self.jobs.add(ordered, None, None, waits_for, now.running);
         self.settle_up();
-        Ok(id)
+        Ok(OwnJob::of(id, &stop))
+    }
+
+    /// Работа перешла из очереди в руки, и там освободилось место.
+    fn note_free_place(&mut self) {
+        if std::mem::take(&mut self.owes_followers_a_ring) {
+            self.ring_for_followers();
+        }
+    }
+
+    /// Своя работа ядру больше не нужна. Клиентскую здесь не трогают.
+    pub(crate) fn recall_own_job(&mut self, job: JobId, now: Now) {
+        let now = self.advance(now);
+        let own = self.jobs.find(job, now.running);
+        if own.is_ok_and(|own| own.job.owner.is_none() && !own.job.state.is_over()) {
+            // Отмену запрещают только клиентам.
+            self.jobs.recall(job, now.running);
+        }
+        self.settle_up();
     }
 
     /// Следующая работа для исполнителя, который умеет `kinds`. `None` — готовых нет:
@@ -99,6 +125,9 @@ impl Hub {
         let now = self.advance(now);
         self.jobs.check_on_executors(now.running);
         let run = self.jobs.start_next(kinds, &self.limits.jobs, now.running);
+        if run.is_some() {
+            self.note_free_place();
+        }
         self.settle_up();
         run
     }
@@ -107,6 +136,9 @@ impl Hub {
     pub fn start_job(&mut self, job: JobId, now: Now) -> Result<JobRun, Refusal> {
         let now = self.advance(now);
         let run = self.jobs.start(job, now.running);
+        if run.is_ok() {
+            self.note_free_place();
+        }
         self.settle_up();
         run
     }
@@ -207,6 +239,10 @@ impl Hub {
         begun
     }
 
+    pub(crate) fn begin_next_file(&mut self, run: &JobRun) -> Result<(), NotPublished> {
+        self.jobs.begin_next_file(run)
+    }
+
     pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
         let now = self.advance(now);
         self.jobs.end_publishing(run, now.running);
@@ -264,6 +300,7 @@ impl Hub {
     /// Исполнители этих видов вернулись.
     pub(crate) fn take_jobs_again(&mut self, kinds: &[&str]) {
         self.jobs.take_again(kinds);
+        self.ring_for_followers();
     }
 
     /// Ждут ли ещё результата этой работы. Отобрали право, по которому её заказали, или вышел его срок — уже нет: такую останавливают
@@ -282,10 +319,11 @@ impl Hub {
     }
 
     /// Исполнитель, которому велено остановиться, не отвечает: работу заканчивают без него.
-    pub fn stop_waiting_for_job(&mut self, job: JobId, now: Now) {
+    pub fn stop_waiting_for_job(&mut self, job: JobId, overdue: Overdue, now: Now) -> Unawaited {
         let now = self.advance(now);
-        self.jobs.stop_waiting_for(job, now.running);
+        let ended = self.jobs.stop_waiting_for(job, overdue, now.running);
         self.settle_up();
+        ended
     }
 
     /// Отменяет свою работу, владелец — любую. Идущая работа остановится, когда это подтвердит исполнитель.

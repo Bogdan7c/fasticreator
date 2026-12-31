@@ -235,6 +235,8 @@ impl Inside {
         } = release;
         let label = label_of(work);
         let signature = case.signature(author, now).labelled(&label);
+        // Начало ветки пойдёт за этой записью, и узнаёт оно её по версии.
+        let signature = signature.standing_alone();
         let Ok(outcome) = self.editor(into)?.release(ready, &signature) else {
             self.spent.leave((base, composed));
             return Ok(Err(self.ground_of(author, (from, into, child), work.at)?));

@@ -38,6 +38,8 @@ pub type OnChange = Box<dyn Fn() + Send>;
 pub trait ModelDownload {
     /// Сколько байт модели уже есть.
     fn done_bytes(&self) -> u64;
+    /// Ждёт ли оно сейчас сеть. Срок у такого ожидания свой, и кончится оно само; замолчать навсегда умеет только диск.
+    fn awaits_network(&self) -> bool;
     /// Чем кончилось; ответ отдаётся один раз.
     fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>>;
 }
@@ -56,6 +58,10 @@ impl FetchedModel for Fetched {
 impl ModelDownload for Download {
     fn done_bytes(&self) -> u64 {
         self.progress().0
+    }
+
+    fn awaits_network(&self) -> bool {
+        Self::awaits_network(self)
     }
 
     fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>> {
@@ -156,6 +162,7 @@ pub mod fake {
 
     struct Underway {
         done: u64,
+        awaits_network: bool,
         outcome: Option<Result<(), StoreError>>,
         on_change: OnChange,
     }
@@ -253,6 +260,11 @@ pub mod fake {
             self.change(model, |own| own.done = done);
         }
 
+        /// Ждёт ли скачивание этой модели ответа сервера.
+        pub fn asks_network(&self, model: &str, is_asking: bool) {
+            self.change(model, |own| own.awaits_network = is_asking);
+        }
+
         /// Скачивание этой модели кончилось. На диске она появится, когда ей дадут место.
         pub fn finish(&self, model: &str, outcome: Result<(), StoreError>) {
             self.change(model, |own| own.outcome = Some(outcome));
@@ -285,6 +297,10 @@ pub mod fake {
     impl ModelDownload for FakeDownload {
         fn done_bytes(&self) -> u64 {
             self.models.world().underway[&self.model].done
+        }
+
+        fn awaits_network(&self) -> bool {
+            self.models.world().underway[&self.model].awaits_network
         }
 
         fn poll(&self) -> Option<Result<Box<dyn FetchedModel>, StoreError>> {
@@ -377,6 +393,7 @@ pub mod fake {
                 return Err(StoreError::Busy);
             }
             let underway = Underway {
+                awaits_network: false,
                 done: 0,
                 outcome: None,
                 on_change,

@@ -89,6 +89,18 @@ impl Jobs {
         Ok(())
     }
 
+    /// Один файл из нескольких на месте, и пора ставить следующий. Отказ — ставить его уже незачем: велели остановиться, или работу кончили без исполнителя, сочтя
+    /// прошлый переезд зависшим. Спрашивают и меняют номер разом, поэтому решение о прошлом переезде следующему не достанется.
+    pub fn begin_next_file(&mut self, run: &JobRun) -> Result<(), NotPublished> {
+        let entry = self.entry_of(run).ok_or(NotPublished::Stopped)?;
+        let is_placing = matches!(entry.stage, Stage::Publishing { .. });
+        if !is_placing || entry.signal.is_stopped() {
+            return Err(NotPublished::Stopped);
+        }
+        entry.signal.next_move();
+        Ok(())
+    }
+
     /// Часть готового на месте. Дальше работа продолжается, а если за это время ей велели остановиться — останавливается теперь.
     pub fn end_publishing(&mut self, run: &JobRun, now: Duration) {
         let Some(entry) = self.entry_of(run) else {

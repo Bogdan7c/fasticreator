@@ -4,6 +4,48 @@ use crate::model::{media::MediaContentKey, project::Place};
 use kernel::WhileInHand;
 use std::path::PathBuf;
 
+/// Служба, которая ждёт новостей сразу в двух потоках.
+pub struct Doubling;
+
+impl craft::Craft for Doubling {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "sound.double",
+            signs: craft::SignsOfLife::Unknowable("спит, пока не остановят"),
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let sleep = || {
+            while !underway.should_stop() {
+                underway.wait_for_news();
+            }
+        };
+        std::thread::scope(|both| {
+            both.spawn(sleep);
+            sleep();
+        });
+        Err(underway::left())
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
 /// Служба, которая сама не кончает никогда: слушает монтаж, пока он звучит так же.
 pub struct Listening;
 
@@ -225,7 +267,8 @@ impl craft::Craft for Pondering {
 }
 
 /// Служба, которая пишет файл. Просят о нём так: `place` — куда, `pieces` — сколько кусков (они встают по одному), `is_slow` — стоять ли на самом
-/// переезде, `by_content` — назвать ли его по содержимому, `relinks` — поставить ли его источнику вместо голоса.
+/// переезде, `by_content` — назвать ли его по содержимому, `relinks` — поставить ли его источнику вместо голоса, `together` — ставить ли все куски разом, в
+/// конце, `takes` — сколько миллисекунд едет каждый.
 pub struct Filing {
     pub ready: Gate,
     pub moves: Gate,
@@ -239,7 +282,23 @@ pub struct FilingErrand {
     is_slow: bool,
     by_content: bool,
     relinks: Option<MediaId>,
+    is_together: bool,
+    takes: Duration,
     track: TrackId,
+}
+
+/// Готовое, которое едет столько.
+struct Lazy(Box<dyn drafts::Draft>, Duration);
+
+impl drafts::Draft for Lazy {
+    fn place(&self) -> Option<&std::path::Path> {
+        self.0.place()
+    }
+
+    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
+        std::thread::sleep(self.1);
+        self.0.publish()
+    }
 }
 
 /// Готовое, которое переезжает долго.
@@ -285,7 +344,7 @@ impl Filing {
         Ok(if errand.is_slow {
             Box::new(Slow(draft, self.moves.clone()))
         } else {
-            draft
+            Box::new(Lazy(draft, errand.takes))
         })
     }
 }
@@ -315,6 +374,8 @@ impl craft::Craft for Filing {
             pieces: input.get("pieces").and_then(Value::as_u64).unwrap_or(1),
             is_slow: is_asked("is_slow"),
             by_content: is_asked("by_content"),
+            is_together: is_asked("together"),
+            takes: Duration::from_millis(input.get("takes").and_then(Value::as_u64).unwrap_or(0)),
             relinks: is_asked("relinks").then(|| frozen.document.media_sources()[0].id()),
             track: frozen.document.tracks()[0].id(),
         };
@@ -335,8 +396,14 @@ impl craft::Craft for Filing {
         errand: &FilingErrand,
         underway: &underway::Underway<'_>,
     ) -> Result<craft::Made, Refusal> {
+        let mut ready = Vec::new();
         for number in 1..errand.pieces {
-            underway.publish(vec![self.piece(errand, number, underway)?])?;
+            let piece = self.piece(errand, number, underway)?;
+            if errand.is_together {
+                ready.push(piece);
+            } else {
+                underway.publish(vec![piece])?;
+            }
         }
         let last = self.piece(errand, errand.pieces, underway)?;
         self.ready.pass();
@@ -348,6 +415,7 @@ impl craft::Craft for Filing {
                 place: Place::MAIN,
                 while_in_hand: WhileInHand::GoesBeside,
                 told: Box::new(move |_| told.clone()),
+                completes: None,
                 last_look: Box::new(|| Ok(())),
                 commands: Box::new(move |batch| {
                     let path = place.clone();
@@ -356,7 +424,8 @@ impl craft::Craft for Filing {
                 }),
             }),
         };
-        Ok(made.with_files([last]))
+        ready.push(last);
+        Ok(made.with_files(ready))
     }
 
     fn trial(&self) -> proof::Trial {
@@ -464,6 +533,7 @@ impl craft::Craft for Lingering {
             place: Place::MAIN,
             while_in_hand: WhileInHand::Waits,
             told: Box::new(|_| Default::default()),
+            completes: None,
             last_look: Box::new(move || {
                 if is_dead.load(Ordering::SeqCst) {
                     gate.pass();
@@ -579,6 +649,7 @@ impl craft::Craft for Surveying {
             place: Place::MAIN,
             while_in_hand: WhileInHand::GoesBeside,
             told: Box::new(move |_| told.clone()),
+            completes: None,
             last_look: Box::new(|| Ok(())),
             commands: Box::new(|batch| {
                 batch.take(EditorCommand::AddMarker { at: Time::ZERO })?;
@@ -593,45 +664,139 @@ impl craft::Craft for Surveying {
     }
 }
 
-/// Служба, которая забыла назвать вход: рассказывает имя дорожки, а о нём молчит.
-pub struct Forgetful;
+/// Служба, которую никто не просит: заготавливает что-нибудь для каждого клипа и заказывает это себе сама. Дело зовётся именем клипа.
+pub struct Stocking(pub Arc<Stock>);
 
-impl craft::Craft for Forgetful {
+#[derive(Default)]
+pub struct Stock {
+    /// Взялась ли она за дело. Остальным проверкам её работы ни к чему.
+    pub is_open: AtomicBool,
+    /// Что у неё не выходит.
+    pub spoiled: Mutex<Vec<&'static str>>,
+    /// Эти дела важнее остальных: называет только их.
+    pub urgent: Mutex<Vec<&'static str>>,
+    /// Эти дела называет первыми, и начатое ради них бросают.
+    pub overtaking: Mutex<Vec<&'static str>>,
+    /// Начатое стоит, пока не отпустят или не велят остановиться.
+    pub holds: AtomicBool,
+    /// Упадёт, решая, чего ей не хватает.
+    pub is_cursed: AtomicBool,
+    /// Кладёт в ключ ревизию: так делать нельзя.
+    pub is_fickle: AtomicBool,
+    /// Другая служба того же рода.
+    pub is_second: AtomicBool,
+    pub asked: AtomicUsize,
+    /// О какой версии документа её спрашивали в последний раз.
+    pub seen: AtomicU64,
+    /// За что бралась, по порядку.
+    pub begun: Mutex<Vec<String>>,
+    /// Что бросила на полпути.
+    pub left: Mutex<Vec<String>>,
+}
+
+pub struct StockErrand {
+    name: String,
+    clip: crate::model::ids::ClipId,
+}
+
+pub const STOCK: &str = "film.stock";
+/// Её соседка.
+pub const SECOND_STOCK: &str = "film.stock.second";
+
+impl craft::Craft for Stocking {
     type Input = serde_json::Map<String, Value>;
-    type Errand = String;
+    type Errand = StockErrand;
 
     fn described(&self) -> craft::Described {
         craft::Described {
-            id: "track.tell",
-            summary: "Рассказывает о дорожке.",
-            ..Listening.described()
+            id: if self.0.is_second.load(Ordering::SeqCst) {
+                SECOND_STOCK
+            } else {
+                STOCK
+            },
+            summary: "Заготавливает по куску на клип.",
+            doing: "Stocking",
+            occupation: craft::Occupation::Ahead("stock"),
+            signs: craft::SignsOfLife::Given,
+            about: craft::About::Project,
+            rights: &[Right::ReadProject],
+            acts_on: ActsOn::OneVariant,
+            history: HistoryEffect::None,
+            answer: Default::default(),
+            refusals: &[],
         }
     }
 
     fn order(
         &self,
         _: Self::Input,
-        asking: &Asking<'_>,
-    ) -> Result<craft::Ordered<String>, Refusal> {
-        let frozen = asking.frozen()?;
-        let track = frozen.document.tracks().first();
-        let name = track.map(|track| track.name().to_owned());
-        Ok(craft::Ordered::about(frozen, name.unwrap_or_default()))
+        _: &Asking<'_>,
+    ) -> Result<craft::Ordered<StockErrand>, Refusal> {
+        unreachable!("её никто не просит")
     }
 
-    fn inputs(&self, _: &String, document: &Project, known: &Knowledge) -> craft::Inputs {
-        let Some(track) = document.tracks().first() else {
-            return craft::Inputs::none("дорожек нет");
-        };
-        Listening.inputs(&track.id(), document, known)
+    fn wanted<'a>(&'a self, now: &standing::Situation<'a>) -> Vec<craft::Wanted<'a, StockErrand>> {
+        let stock = &self.0;
+        if !stock.is_open.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let film = &now.open.documents[0];
+        stock.asked.fetch_add(1, Ordering::SeqCst);
+        stock.seen.store(film.revision.0, Ordering::SeqCst);
+        assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
+        let urgent = stock.urgent.lock().unwrap().clone();
+        let overtaking = stock.overtaking.lock().unwrap().clone();
+        let clips = film.document.tracks().iter().flat_map(|own| own.clips());
+        let clips = clips.filter(|clip| urgent.is_empty() || urgent.contains(&clip.name()));
+        let wanted = clips.map(|clip| {
+            let mut key = clip.name().to_owned();
+            if stock.is_fickle.load(Ordering::SeqCst) {
+                key = format!("{key}@{}", film.revision.0);
+            }
+            let wanted = craft::Wanted::new(key, || {
+                let (name, clip) = (clip.name().to_owned(), clip.id());
+                craft::Ordered::ahead(film.clone(), StockErrand { name, clip })
+            });
+            if overtaking.contains(&clip.name()) {
+                wanted.overtaking()
+            } else {
+                wanted
+            }
+        });
+        let mut wanted: Vec<_> = wanted.collect();
+        wanted.sort_by_key(|own| !own.overtakes);
+        wanted
     }
 
-    fn make(&self, name: &String, _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
-        let told = serde_json::Map::from_iter([("name".to_owned(), json!(name))]);
-        Ok(craft::Made::told(told))
+    fn inputs(&self, errand: &StockErrand, document: &Project, _: &Knowledge) -> craft::Inputs {
+        let clip = document.clip(errand.clip);
+        craft::Inputs::of(clip.map(|clip| (clip.name().to_owned(), 1)))
+    }
+
+    fn make(
+        &self,
+        errand: &StockErrand,
+        underway: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        let stock = &self.0;
+        stock.begun.lock().unwrap().push(errand.name.clone());
+        while stock.holds.load(Ordering::SeqCst) {
+            if underway.should_stop() {
+                stock.left.lock().unwrap().push(errand.name.clone());
+                return Err(underway::left());
+            }
+            underway.report_in_loop(0.5);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let spoiled = stock.spoiled.lock().unwrap();
+        if spoiled.contains(&errand.name.as_str()) {
+            return Err(Refusal::new(RefusalCode::Failed).because(reasons::RESULT_NOT_STORED));
+        }
+        Ok(craft::Made::told(Default::default()))
     }
 
     fn trial(&self) -> proof::Trial {
-        proof::Stage::of(spoken_film().0, json!({}))
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }

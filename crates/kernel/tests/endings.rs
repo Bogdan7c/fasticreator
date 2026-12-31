@@ -124,6 +124,7 @@ fn hand_in(desk: &Desk, run: JobRun, path: &str) -> Settled {
         &JobEdit {
             place: Address::MAIN,
             while_in_hand: WhileInHand::GoesBeside,
+            completes: None,
             told: &|document| Map::from_iter([("path".to_owned(), json!(path_of(document)))]),
             inputs: &inputs,
             commands: &|batch: &mut Batch| {
@@ -273,10 +274,11 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let folder = Folder::new("entered-files");
     let film_file = folder.file("film.mp4", "film");
     let link = folder.link("link.mp4", "film.mp4");
+    let neighbour = folder.file("other.mp4", "other");
     let (desk, _, _) = desk();
     let ann = desk.editor("ann");
     let before = desk.document();
-    for wrong in [link.as_str(), "/films/other.mp4"] {
+    for wrong in [&link, &neighbour] {
         let job = order(&ann, wrong);
         let run = start(&desk);
         desk.host.enter_file(&run, Right::ReadFiles, &link).unwrap();
@@ -296,10 +298,11 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let refusal = blind.act("find", FIND, json!({})).unwrap_err();
     assert_eq!(refusal.missing_right, Some(Right::ReadFiles));
 
-    // Право только на другую папку: заказать можно, а войти нельзя.
+    // Право только на другую папку: заказать можно, а войти нельзя. Папка настоящая: придуманное «/films» на Windows не полный путь, там нужен диск.
+    let foreign = Folder::new("entered-elsewhere");
     let elsewhere = Grant {
         scope: Scope {
-            folders: vec!["/films".to_owned()],
+            folders: vec![foreign.place().display().to_string()],
             ..Scope::default()
         },
         ..allow(Right::ReadFiles)
@@ -310,9 +313,10 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let run = start(&desk);
     let refused = desk.host.enter_file(&run, Right::ReadFiles, &film_file);
     assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
-    // Остановленной входить некуда.
+    // Остановленной входить некуда, даже туда, куда право есть.
     desk.host.close_jobs(&[FIND]);
-    let refused = desk.host.enter_file(&run, Right::ReadFiles, "/films/a.mp4");
+    let allowed = foreign.file("a.mp4", "a");
+    let refused = desk.host.enter_file(&run, Right::ReadFiles, &allowed);
     assert_eq!(refused.unwrap_err().code, RefusalCode::Cancelled);
     drop(run);
 }
@@ -491,7 +495,7 @@ fn a_stop_on_the_way_is_remembered() {
                 continue;
             }
             desk.host.end_publishing(&run);
-            assert_eq!(run.stop_flag().publishing(), None);
+            assert_eq!(run.stop_flag().moving(), None);
             let next = desk.host.begin_publishing(&run, &inputs);
             if is_told {
                 assert_eq!(next, Err(NotPublished::Stopped), "случай {case}");
@@ -519,11 +523,61 @@ fn every_move_is_counted_on_its_own() {
     let mut overseer = desk.host.ear_for_overseers();
     desk.host.begin_publishing(&run, &inputs).unwrap();
     assert!(overseer.has_news(), "зависнуть можно и на переезде");
-    let first = run.stop_flag().publishing().unwrap();
+    let first = run.stop_flag().moving().unwrap();
     desk.host.end_publishing(&run);
-    assert_eq!(run.stop_flag().publishing(), None);
+    assert_eq!(run.stop_flag().moving(), None);
     desk.host.begin_publishing(&run, &inputs).unwrap();
-    assert_ne!(run.stop_flag().publishing(), Some(first));
+    assert_ne!(run.stop_flag().moving(), Some(first));
+}
+
+/// Смотритель решил, что переезд завис, а он как раз кончился: следующий уже идёт, и остановился ли он, не знает никто. Прежнее решение на него не
+/// распространяется, где бы работа ни стояла.
+#[test]
+fn a_verdict_on_one_move_does_not_touch_the_next() {
+    let (desk, _, _) = desk();
+    let ann = desk.editor("ann");
+    let job = order(&ann, "many files");
+    let run = start(&desk);
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    let first = Overdue::Move(run.stop_flag().moving().unwrap());
+    let goes_on = |why: &str| {
+        let answer = desk.host.stop_waiting_for_job(job, first);
+        assert_eq!(answer, Unawaited::GoesOn, "{why}");
+        assert!(!run.should_stop(), "{why}");
+    };
+    desk.host.begin_next_file(&run).unwrap();
+    goes_on("встал один файл, едет другой");
+    desk.host.end_publishing(&run);
+    goes_on("переезд кончился");
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    goes_on("начался следующий");
+    let answer = desk.host.stop_waiting_for_job(job, Overdue::Stop);
+    assert_eq!(answer, Unawaited::GoesOn, "остановиться не велели");
+    let second = Overdue::Move(run.stop_flag().moving().unwrap());
+    let answer = desk.host.stop_waiting_for_job(job, second);
+    assert_eq!(answer, Unawaited::Over);
+    // Решено: очнувшийся следующего файла уже не поставит.
+    let next = desk.host.begin_next_file(&run);
+    assert_eq!(next, Err(NotPublished::Stopped));
+}
+
+/// Следующий файл ставят, только пока ставят: не начали, кончили или велели остановиться — нельзя.
+#[test]
+fn the_next_file_needs_a_permission_too() {
+    let (desk, _, _) = desk();
+    let ann = desk.editor("ann");
+    let job = order(&ann, "many files");
+    let run = start(&desk);
+    let next = || desk.host.begin_next_file(&run);
+    assert_eq!(next(), Err(NotPublished::Stopped), "ещё не начали");
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    assert_eq!(next(), Ok(()));
+    desk.session.cancel_job(desk.window, job).unwrap();
+    let before = run.stop_flag().moving();
+    assert_eq!(next(), Err(NotPublished::Stopped), "велели остановиться");
+    assert_eq!(run.stop_flag().moving(), before, "следующий не начался");
+    desk.host.end_publishing(&run);
+    assert_eq!(next(), Err(NotPublished::Stopped), "кончили");
 }
 
 /// Диск завис прямо на переезде: работу кончают без исполнителя и честно говорят, что чем кончилось, не знает никто. А тот, кого перестали ждать раньше,
@@ -535,7 +589,8 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "stuck on the way");
     let run = start(&desk);
     desk.host.begin_publishing(&run, &inputs).unwrap();
-    desk.host.stop_waiting_for_job(job);
+    let moving = Overdue::Move(run.stop_flag().moving().unwrap());
+    assert_eq!(desk.host.stop_waiting_for_job(job, moving), Unawaited::Over);
     assert_eq!(
         refusal_of(state(&ann, job)).code,
         RefusalCode::OutcomeUnknown
@@ -547,7 +602,10 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "left");
     let run = start(&desk);
     desk.session.cancel_job(desk.window, job).unwrap();
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Cancelled);
     let refused = desk.host.begin_publishing(&run, &inputs);
     assert_eq!(refused, Err(NotPublished::Stopped));

@@ -38,6 +38,9 @@ const PAUSES: [Duration; 5] = [
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
 /// Как быстро отмена прерывает ожидание.
 const CANCEL_CHECK: Duration = Duration::from_millis(50);
+/// Столько скачанного самое большее ждёт дороги на диск. Копилось бы без предела — последняя запись гигабайтов длилась бы минуты, и всё это время о скачивании не было бы
+/// слышно ничего.
+const SYNC_EVERY: u64 = 64 << 20;
 /// Как часто сообщать о продвижении.
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 256 << 10;
@@ -56,6 +59,7 @@ pub struct Download {
 struct Shared {
     done: AtomicU64,
     is_cancelled: AtomicBool,
+    awaits_network: AtomicBool,
     outcome: Mutex<Option<Result<Fetched>>>,
 }
 
@@ -116,6 +120,11 @@ impl Download {
         (self.shared.done.load(Ordering::Relaxed), self.total)
     }
 
+    /// Ждёт ли оно сети: ответа, данных или следующей попытки. Каждое такое ожидание кончается само, по своему сроку. Молчит и не ждёт — значит, завис диск.
+    pub fn awaits_network(&self) -> bool {
+        self.shared.awaits_network.load(Ordering::Relaxed)
+    }
+
     /// Чем кончилось; ответ отдаётся один раз. При успехе модели осталось встать на место.
     pub fn poll(&self) -> Option<Result<Fetched>> {
         let outcome = self.shared.outcome.lock();
@@ -131,7 +140,10 @@ impl Drop for Download {
 
 fn agent() -> Agent {
     let config = Agent::config_builder()
+        // Срок нужен каждому шагу: без него шаг ждал бы вечно, а снаружи это неотличимо от честного ожидания.
+        .timeout_resolve(Some(CONNECT_PATIENCE))
         .timeout_connect(Some(CONNECT_PATIENCE))
+        .timeout_send_request(Some(CONNECT_PATIENCE))
         .timeout_recv_response(Some(CONNECT_PATIENCE))
         .timeout_per_read(Some(READ_PATIENCE))
         // Коды ответа разбираются здесь: у докачки они разные.
@@ -161,6 +173,8 @@ struct Part {
     path: PathBuf,
     file: File,
     bytes: u64,
+    /// Сколько из них диск ещё мог и не записать.
+    unsynced: u64,
     sum: Sha256,
 }
 
@@ -249,7 +263,7 @@ impl<F: Fn()> Worker<F> {
                             reason,
                         }));
                     };
-                    self.sleep(*pause)?;
+                    self.over_network(|| self.sleep(*pause))?;
                 }
                 Err(trouble) => return Err(trouble),
             }
@@ -286,6 +300,7 @@ impl<F: Fn()> Worker<F> {
             path,
             file: opened,
             bytes,
+            unsynced: 0,
             sum,
         };
         if part.bytes > file.bytes {
@@ -301,11 +316,13 @@ impl<F: Fn()> Worker<F> {
             request = request.header(header::RANGE, format!("bytes={}-", part.bytes));
         }
         let passing = |error: ureq::Error| Trouble::Passing(error.to_string());
-        let response = request.call().map_err(passing)?;
+        let response = self.over_network(|| request.call()).map_err(passing)?;
         match response.status() {
             StatusCode::PARTIAL_CONTENT => {}
             // Сервер не умеет продолжать и прислал всё сначала.
             StatusCode::OK => {
+                // Пока он думал, скачивать могли и передумать. Скачанное раньше ещё пригодится.
+                self.check_cancelled()?;
                 self.shared.done.fetch_sub(part.bytes, Ordering::Relaxed);
                 part.restart()?;
             }
@@ -327,9 +344,8 @@ impl<F: Fn()> Worker<F> {
         let mut chunk = vec![0; CHUNK];
         while part.bytes < file.bytes {
             self.check_cancelled()?;
-            let count = body
-                .read(&mut chunk)
-                .map_err(|error| Trouble::Passing(error.to_string()))?;
+            let count = self.over_network(|| body.read(&mut chunk));
+            let count = count.map_err(|error| Trouble::Passing(error.to_string()))?;
             if count == 0 {
                 return Err(Trouble::Passing("связь оборвалась".into()));
             }
@@ -338,6 +354,15 @@ impl<F: Fn()> Worker<F> {
             self.report();
         }
         Ok(())
+    }
+
+    /// Ждёт сети и говорит об этом тем, кто ждёт его.
+    fn over_network<Answer>(&self, ask: impl FnOnce() -> Answer) -> Answer {
+        let awaits = &self.shared.awaits_network;
+        awaits.store(true, Ordering::Relaxed);
+        let answer = ask();
+        awaits.store(false, Ordering::Relaxed);
+        answer
     }
 
     /// Рассказывает о себе, но не слишком часто.
@@ -391,6 +416,7 @@ impl Part {
         let start = start.and_then(|()| self.file.seek(SeekFrom::Start(0)));
         start.map_err(|source| disk(&self.path, source))?;
         self.bytes = 0;
+        self.unsynced = 0;
         self.sum = Sha256::new();
         Ok(())
     }
@@ -400,6 +426,12 @@ impl Part {
         written.map_err(|source| disk(&self.path, source))?;
         self.sum.update(chunk);
         self.bytes += chunk.len() as u64;
+        self.unsynced += chunk.len() as u64;
+        if self.unsynced >= SYNC_EVERY {
+            let synced = self.file.sync_data();
+            synced.map_err(|source| disk(&self.path, source))?;
+            self.unsynced = 0;
+        }
         Ok(())
     }
 }

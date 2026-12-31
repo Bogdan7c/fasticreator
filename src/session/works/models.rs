@@ -21,10 +21,12 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 pub const FETCH: &str = "models.fetch";
 pub const LIST: &str = "models.list";
+/// Как часто смотреть, чего ждёт молчащее скачивание: сети или зависшего диска. Заметно реже секунды, а это самый короткий предел молчания.
+const LOOKS_EVERY: Duration = Duration::from_millis(200);
 /// Под каким именем в ответе лежит, сколько всё это весит вместе.
 pub const BYTES: &str = "bytes";
 
@@ -222,6 +224,7 @@ impl Fetch {
         let bell = Arc::clone(&taken);
         let download = shelf.download(model, Box::new(move || bell.turn.wake()));
         let download = download.map_err(|error| not_fetched(model, &error))?;
+        let mut has_news = true;
         while !underway.should_stop() {
             if let Some(outcome) = download.poll() {
                 let fetched = outcome.map_err(|error| not_fetched(model, &error))?;
@@ -232,10 +235,15 @@ impl Fetch {
                     _taken: taken,
                 })));
             }
-            let done = download.done_bytes();
-            taken.turn.tell(done);
-            tell_of(done);
-            underway.wait_for_news();
+            if has_news {
+                let done = download.done_bytes();
+                taken.turn.tell(done);
+                tell_of(done);
+            } else if download.awaits_network() {
+                // Долгое ожидание само не звонит. А зависший диск не звонит и сети не ждёт: о нём здесь молчат.
+                underway.step();
+            }
+            has_news = underway.wait_for_news_within(LOOKS_EVERY);
         }
         // Брошенное скачивание останавливается само, скачанное остаётся на диске.
         Err(left())

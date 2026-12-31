@@ -26,6 +26,7 @@
 //!
 //! Входа два, а путь один: адаптеры отличаются только разбором просьбы и видом ответа.
 mod actions;
+mod ahead;
 mod bases;
 mod branches;
 mod chores;
@@ -55,13 +56,14 @@ mod wire;
 
 pub use actions::Placing;
 pub use actions::{Piece, own_actions};
+pub use ahead::Everywhere;
 pub use endings::{InputsNow, JobEnd};
 pub use files::AllowedFile;
 pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Settings, WeakHost};
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{
     Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,
-    Readings, Resources, Supply, Wanted,
+    Readings, Remembered, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
 pub use results::{Finished, JobEdit, NotMade, WhileInHand};

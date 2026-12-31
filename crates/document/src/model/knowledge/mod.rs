@@ -9,6 +9,8 @@
 mod asking;
 mod hearing;
 mod joining;
+#[cfg(any(test, feature = "test-support"))]
+mod telling;
 mod world;
 
 pub(in crate::model) use joining::Joining;

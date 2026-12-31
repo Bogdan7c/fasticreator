@@ -64,31 +64,30 @@ fn a_slow_file_is_not_silent() {
     assert_eq!(bench.ended(relinking), JobState::Cancelled);
 }
 
-/// Помощник молчит и просьбы остановиться не слышит. Его убивают вместе с тем, кого завёл он сам, а поток, который его ждал, цел и берётся за следующую
-/// работу.
+/// Помощник, которого завела работа, и тот, кого завёл он сам.
 #[cfg(unix)]
-#[test]
-fn a_silent_helper_is_killed_with_its_children() {
-    let bench = Bench::within(soon_noticed(), |_| ());
-    let hands = || bench.engine.works.row.as_ref().unwrap().crew().hands();
-    let before = hands();
-    let job = bench.orders(bench.owner, "helper.ask", json!({}));
+fn helpers_of(bench: &Bench) -> Vec<u32> {
     let deadline = Instant::now() + PATIENCE;
-    let processes = loop {
+    loop {
         let known = bench.processes.lock().unwrap().clone();
         if known.len() == 2 {
-            break known;
+            return known;
         }
         assert!(Instant::now() < deadline, "помощник не сказал о себе");
         std::thread::sleep(Duration::from_millis(1));
-    };
-    assert_eq!(why(&bench.ended(job)), reasons::JOB_SILENT);
-    bench.quiet("helper.ask");
-    let is_alive = |process: &u32| {
-        let state = std::fs::read_to_string(format!("/proc/{process}/stat"));
-        // Убитый, которого ещё не похоронила система, — уже не живой.
-        state.is_ok_and(|state| !state.contains(") Z "))
-    };
+    }
+}
+
+/// Убитый, которого ещё не похоронила система, — уже не живой.
+#[cfg(unix)]
+fn is_alive(process: &u32) -> bool {
+    let state = std::fs::read_to_string(format!("/proc/{process}/stat"));
+    state.is_ok_and(|state| !state.contains(") Z "))
+}
+
+#[cfg(unix)]
+fn wait_until_dead(processes: &[u32]) {
+    let deadline = Instant::now() + PATIENCE;
     while processes.iter().any(is_alive) {
         assert!(
             Instant::now() < deadline,
@@ -96,6 +95,109 @@ fn a_silent_helper_is_killed_with_its_children() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// Программа заканчивает, а помощник просьбы остановиться не слышит. Пережить её он не должен: видеокарту и файлы держал бы процесс, о котором никто не
+/// знает. Уходит и тот, кого завёл он сам.
+#[cfg(unix)]
+#[test]
+fn no_helper_outlives_the_program() {
+    let mut bench = Bench::new();
+    bench.orders(bench.owner, "helper.ask", json!({}));
+    let processes = helpers_of(&bench);
+    bench.engine.close();
+    assert!(!is_alive(&processes[0]), "помощник пережил программу");
+    wait_until_dead(&processes);
+}
+
+/// Служба, помощник которой слышит просьбу остановиться, но не сразу: сперва он убирает за собой.
+#[cfg(unix)]
+struct Tidying {
+    is_ready: Arc<AtomicBool>,
+    /// Что он пишет, когда всё убрал.
+    word: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl craft::Craft for Tidying {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "helper.tidy",
+            summary: "Помощник, который за собой убирает.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", r#"cat > /dev/null; sleep 0.2; echo tidy > "$0""#])
+            .arg(&self.word)
+            .stdin(std::process::Stdio::piped());
+        let mut helper = underway.help(&mut command)?;
+        self.is_ready.store(true, Ordering::SeqCst);
+        while !underway.should_stop() {
+            underway.wait_for_news();
+        }
+        drop(helper.input.take());
+        while helper.is_over().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(underway::left())
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Программа заканчивает, а помощник слышит и убирает за собой. Время на это у него есть: убивают только того, кто не послушался.
+#[cfg(unix)]
+#[test]
+fn a_helper_has_time_to_tidy_up_at_the_end() {
+    let folder = TempDir::new("tidy-helper");
+    let word = folder.file("word");
+    let is_ready = Arc::<AtomicBool>::default();
+    let service = Tidying {
+        is_ready: Arc::clone(&is_ready),
+        word: word.clone(),
+    };
+    let mut bench = Bench::serving(Arc::new(Of(service)), |_| ());
+    bench.orders(bench.owner, "helper.tidy", json!({}));
+    let deadline = Instant::now() + PATIENCE;
+    while !is_ready.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "помощник не родился");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    bench.engine.close();
+    assert_eq!(std::fs::read_to_string(&word).unwrap(), "tidy\n");
+}
+
+/// Помощник молчит и просьбы остановиться не слышит. Его убивают вместе с тем, кого завёл он сам, а поток, который его ждал, цел и берётся за следующую
+/// работу.
+#[cfg(unix)]
+#[test]
+fn a_silent_helper_is_killed_with_its_children() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    let hands = || bench.engine.works.row.as_ref().unwrap().crew().awaited();
+    let before = hands();
+    let job = bench.orders(bench.owner, "helper.ask", json!({}));
+    let processes = helpers_of(&bench);
+    assert_eq!(why(&bench.ended(job)), reasons::JOB_SILENT);
+    bench.quiet("helper.ask");
+    wait_until_dead(&processes);
     assert_eq!(hands(), before, "поток ни при чём, и менять его незачем");
     let next = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(next, "следующая", is_running);
@@ -164,10 +266,7 @@ fn a_dead_disk_at_the_second_try_is_noticed_too() {
     let both = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    bench.is_dead.store(true, Ordering::SeqCst);
-    bench.host.accept_edits(NoEdits::Parting);
-    bench.lingers.wait_for_work();
-    let [stuck, other] = bench.stuck_and_other(both);
+    let [stuck, other] = bench.hangs_handing_in(both);
     bench.is_dead.store(false, Ordering::SeqCst);
     assert_eq!(why(&bench.ended(stuck)), reasons::JOB_SILENT);
     let state = bench.ended(other);
@@ -202,4 +301,19 @@ fn waiting_for_a_neighbour_is_not_silence_at_any_limit() {
         let state = bench.ended(job);
         assert!(matches!(state, JobState::Done { .. }), "{state:?}");
     }
+}
+
+/// Скачивание ждёт ответа сервера дольше предела молчания. Срок у сети свой, и зависшим его не считают; перестал отвечать диск — считают.
+#[test]
+fn waiting_for_the_network_is_not_silence() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    let input = json!({ "models": [HOLDER] });
+    let job = bench.orders(bench.owner, models::FETCH, input);
+    bench.models.wait_for(HOLDER);
+    bench.models.asks_network(HOLDER, true);
+    std::thread::sleep(LONG_ENOUGH);
+    let state = bench.job(job).state;
+    assert!(is_running(&state), "{state:?}");
+    bench.models.asks_network(HOLDER, false);
+    assert_eq!(why(&bench.ended(job)), reasons::JOB_SILENT);
 }

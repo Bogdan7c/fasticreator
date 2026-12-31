@@ -9,6 +9,7 @@
 //! | [`service`] | Служба глазами ряда: заказ и приём, одинаковые у всех |
 //! | [`underway`] | Работа, которую делают прямо сейчас, глазами службы |
 //! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
+//! | [`standing`] | Службы, которые берутся за дело сами |
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
 //! | [`drafts`] | Готовые файлы, которые ждут своего места |
@@ -49,6 +50,7 @@ mod proof;
 pub mod relink;
 mod row;
 mod service;
+mod standing;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -62,18 +64,19 @@ pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Examine, Heard, Tools, examine_files};
+pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
 
+use craft::About;
 use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
-use craft::{About, SignsOfLife};
 use crew::{Crew, Post};
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service};
+use service::{Of, Service, crashed, limited};
+use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Все службы. Новая — модуль рядом и строка здесь.
@@ -98,8 +101,8 @@ enum Shift {
 pub(super) struct WorksPort {
     services: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
-    /// Сколько работе каждого рода можно молчать.
-    silence: Silence,
+    settings: Choices,
+    staff: Staff,
     shift: Mutex<Shift>,
 }
 
@@ -152,14 +155,20 @@ impl Actions for WorksPort {
         self.service(action).is_ok()
     }
 
+    /// Настройки, какими они были, когда нажали кнопку: составлять просьбу начнут чуть позже, и за это время их могли сменить.
+    fn remembered(&self, _: &str) -> Option<Remembered> {
+        Some(Arc::new(self.settings.now()))
+    }
+
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let asking = Asking::new(asked, self.tools.models.known().catalogue());
+        let settings = asked.remembered.as_ref();
+        let settings = settings.and_then(|own| own.downcast_ref::<Chosen>());
+        // Без них просьба пришла бы мимо ядра, а такой дороги нет.
+        let settings = settings.ok_or_else(crashed)?;
+        let asking = Asking::new(asked, self.tools.models.known().catalogue(), settings);
         let service = self.service(action)?;
-        let mut order = service.order(input, &asking)?;
-        if service.signs() == SignsOfLife::Given {
-            let silent = self.silence.of(service.occupation());
-            order.limits.silent_ms = u64::try_from(silent.as_millis()).ok();
-        }
+        let order = service.order(input, &asking)?;
+        let order = limited(service, &self.staff.silence, order);
         Ok(Acted::Ordered(Box::new(order)))
     }
 }
@@ -180,26 +189,30 @@ impl Readings for WorksPort {
 /// Службы программы: порт для ядра и ряд, который работает.
 pub struct Works {
     pub(super) port: Arc<WorksPort>,
+    /// Уходит раньше ряда: заказывать тому больше нечего.
+    standing: Option<Standing>,
     row: Option<Row>,
     /// Кто смотрит, какие модели скачаны.
     lookout: Option<Lookout>,
 }
 
 impl Works {
-    pub fn new(tools: Tools, silence: Silence) -> Self {
-        Self::of(all(), tools, silence)
+    pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
+        Self::of(all(), tools, settings, staff)
     }
 
-    fn of(services: Vec<Arc<dyn Service>>, tools: Tools, silence: Silence) -> Self {
+    fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {
         let services = services.into_iter();
         Self {
             lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
                 tools,
-                silence,
+                settings,
+                staff,
                 shift: Mutex::new(Shift::NotStarted),
             }),
+            standing: None,
             row: None,
         }
     }
@@ -209,13 +222,17 @@ impl Works {
     }
 
     /// Начинает работать.
-    pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
+    pub fn start(&mut self, host: &Host) -> std::io::Result<()> {
+        let staff = &self.port.staff;
         let services = self.port.services.iter();
-        let services = services.map(|(_, own)| Arc::clone(own)).collect();
+        let services: Vec<_> = services.map(|(_, own)| Arc::clone(own)).collect();
         self.sweep();
-        let row = Row::start(host, services, self.tools().clone(), staff)?;
+        let row = Row::start(host, services.clone(), self.tools().clone(), staff)?;
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
+        let settings = self.port.settings.clone();
+        let standing = Standing::start(host, services, (self.tools().clone(), settings), staff)?;
+        self.standing = Some(standing);
         Ok(())
     }
 
@@ -239,6 +256,12 @@ impl Works {
         of(one).is_some() && of(one) == of(another)
     }
 
+    /// Сколько таких работ делают разом. `None` — это не служба.
+    pub fn hands_for(&self, action: &str) -> Option<usize> {
+        let occupation = self.port.service(action).ok()?.occupation();
+        Some(self.port.staff.at_once.of(occupation))
+    }
+
     /// Занят ли хоть один поток этого рода.
     #[cfg(test)]
     fn is_busy(&self, occupation: Occupation) -> bool {
@@ -249,6 +272,7 @@ impl Works {
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.
     pub fn close(&mut self) {
         self.port.turn(Shift::Over);
+        self.standing = None;
         self.row = None;
         self.lookout = None;
     }

@@ -7,6 +7,7 @@ mod files;
 mod hands;
 mod orders;
 mod reads;
+mod self_ordered;
 mod silence;
 mod sound;
 mod stands;
@@ -40,10 +41,11 @@ use protocol::{
 };
 use serde_json::json;
 use stands::{
-    Deaf, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stumbling, Surveying, Teaching,
+    Deaf, Doubling, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stock, Stocking,
+    Stumbling, Surveying, Teaching,
 };
 use std::{
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -83,6 +85,10 @@ struct Bench {
     written: Arc<AtomicUsize>,
     /// Процессы, которые завела [`Helping`].
     processes: Arc<Mutex<Vec<u32>>>,
+    /// Чем занята [`Stocking`].
+    stock: Arc<Stock>,
+    /// Настройки, какими их видят службы.
+    chosen: Arc<Mutex<Chosen>>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -97,14 +103,34 @@ impl Bench {
     }
 
     fn within(limits: ClientSettings, change: impl FnOnce(&mut Tools)) -> Self {
+        Self::made_of(limits, None, change)
+    }
+
+    /// Рядом со всеми работает ещё одна служба.
+    fn serving(service: Arc<dyn Service>, change: impl FnOnce(&mut Tools)) -> Self {
+        Self::made_of(ClientSettings::default(), Some(service), change)
+    }
+
+    fn made_of(
+        limits: ClientSettings,
+        more: Option<Arc<dyn Service>>,
+        change: impl FnOnce(&mut Tools),
+    ) -> Self {
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = ModelShelf::new(Arc::new(models.clone()));
         change(&mut tools);
-        let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
+        let chosen = Arc::new(Mutex::new(fake::settings().now()));
+        let settings = {
+            let chosen = Arc::clone(&chosen);
+            Choices::of(move || chosen.lock().unwrap().clone())
+        };
+        let mut engine = EnginePorts::new(tools.clone(), settings.clone(), desk, &limits);
         let mut services = all();
+        services.extend(more);
         services.push(Arc::new(Of(Listening)));
+        services.push(Arc::new(Of(Doubling)));
         services.push(Arc::new(Of(Stumbling::default())));
         let (thinks, draws, ignores) = (Gate::default(), Gate::default(), Gate::default());
         let drawn = Arc::<AtomicUsize>::default();
@@ -130,6 +156,8 @@ impl Bench {
         services.push(Arc::new(Of(Helping {
             processes: Arc::clone(&processes),
         })));
+        let stock = Arc::<Stock>::default();
+        services.push(Arc::new(Of(Stocking(Arc::clone(&stock)))));
         services.push(Arc::new(Of(Surveying)));
         services.push(Arc::new(Of(Teaching {
             gate: ready.clone(),
@@ -138,7 +166,7 @@ impl Bench {
             gate: lingers.clone(),
             is_dead: Arc::clone(&is_dead),
         })));
-        engine.works = Works::of(services, tools, limits.staff().silence);
+        engine.works = Works::of(services, tools, settings, limits.staff());
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
         let host = crate::session::start(
@@ -150,7 +178,7 @@ impl Bench {
             ProgramPorts::default(),
         );
         let host = host.unwrap();
-        engine.start_works(&host, &limits).unwrap();
+        engine.start_works(&host).unwrap();
         let keeper = Keeper::of_dues(host.clone()).unwrap();
         Self {
             owner: connect_window(&host.session()).unwrap().link,
@@ -170,6 +198,8 @@ impl Bench {
             _keeper: keeper,
             written,
             processes,
+            stock,
+            chosen,
             asked: Default::default(),
         }
     }
@@ -226,8 +256,15 @@ impl Bench {
         }
     }
 
-    /// Кто из двух завис, когда его понесли снова, и кто стоит за ним. Отложенное носят по кругу, и первым мог оказаться любой.
-    fn stuck_and_other(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+    /// Оба итога отложены, пока человек расстаётся с проектом. Он остался, а диск умер, и понесённый снова завис. Ответ — кто завис и кто стоит за ним: отложенное
+    /// носят по кругу, и первым мог оказаться любой.
+    fn hangs_handing_in(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+        self.is_dead.store(true, Ordering::SeqCst);
+        // Их ещё могли нести с прошлого звонка: разреши править сейчас — и такой итог успел бы лечь. Сначала дожидаются, что завис первый же, кого понесли потом.
+        self.host.refuse_edits(NoEdits::Ending);
+        self.host.accept_edits(NoEdits::Ending);
+        self.lingers.wait_for_work();
+        self.host.accept_edits(NoEdits::Parting);
         let row = self.engine.works.row.as_ref().unwrap();
         if row.crew().handed_in() == Some(one) {
             [one, two]

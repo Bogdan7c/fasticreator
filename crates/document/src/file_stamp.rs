@@ -28,6 +28,16 @@ impl FileStamp {
         }
     }
 
+    /// Те же приметы одной строкой: ими меняются тот, кто файл видел, и тот, кто за него возьмётся. Разбирать её незачем, только сравнить.
+    pub fn written_out(&self) -> String {
+        let since = |time: SystemTime| time.duration_since(SystemTime::UNIX_EPOCH);
+        let modified = self.modified.and_then(|time| since(time).ok());
+        let own = format!("{}/{:?}", self.size, modified.map(|own| own.as_nanos()));
+        #[cfg(unix)]
+        let own = format!("{own}/{:?}", self.place);
+        own
+    }
+
     /// Приметы того, что лежит там сейчас. `None` — файла нет или диск о нём не говорит.
     pub fn at(path: &Path) -> Option<Self> {
         fs::metadata(path).ok().as_ref().map(Self::of)

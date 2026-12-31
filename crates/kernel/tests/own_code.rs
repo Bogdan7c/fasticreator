@@ -4,7 +4,8 @@ mod common;
 
 use common::{
     allow,
-    desk::{Desk, clips, everything, fade, film, mark, turn},
+    branch::everything_of,
+    desk::{Client, Desk, clips, everything, fade, film, mark, turn},
 };
 use document::{
     editor::{CommandError, EditorCommand, EditorController, GestureOutcome, HistoryOutcome},
@@ -35,6 +36,12 @@ fn marker(seconds: f64) -> EditorCommand {
 
 fn first_clip(project: &Project) -> ClipId {
     project.tracks()[0].clips()[0].id()
+}
+
+/// Чья работа в ветке ещё не принята. Не узнай начало ветки об отмене, своя работа выглядела бы здесь удалённой в главной.
+fn sides(client: &Client, made: VariantId) -> Vec<Side> {
+    let found = client.compare(made).into_iter();
+    found.map(|one| one.side).collect()
 }
 
 /// Один и тот же труд человека: прежним путём, прямо в редакторе документа, и через сессию. Документы, итоги, отмены и то, что
@@ -116,6 +123,29 @@ fn the_window_gets_exactly_what_it_had() {
         assert!(direct.redo().unwrap().is_restored());
         same(&direct, "повтор");
     }
+}
+
+/// Окно дописывает правку к прошлой, а прошлой приняли работу ветки. Отмен две: первая снимает дописанное, вторая — принятое, и ветка предлагает его снова.
+#[test]
+fn the_window_does_not_join_an_acceptance() {
+    let desk = Desk::new();
+    let owner = desk.owner();
+    let (session, window) = (&owner.session, owner.link);
+    let made = owner.branch("beside");
+    owner.send_in(made, "work", vec![mark(1.0)]).unwrap();
+    let offered = sides(&owner, made);
+    assert_eq!(offered, [Side::Theirs]);
+    owner.accept("one", &everything_of(made)).unwrap();
+    let accepted = desk.document();
+    let since = session.view(window).unwrap().revision;
+    let late = |batch: &mut document::editor::Batch| batch.take(marker(3.5)).map(drop);
+    session
+        .run(window, &Package::at(HERE).completing(since), late)
+        .unwrap();
+    session.undo(window).unwrap();
+    assert_eq!(desk.document(), accepted);
+    session.undo(window).unwrap();
+    assert_eq!(sides(&owner, made), offered);
 }
 
 /// Отказ команды окно получает тем же словом, что и раньше, а не чужим кодом.

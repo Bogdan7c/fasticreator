@@ -12,7 +12,7 @@ use crate::{
     ears::hear_for_motions,
     file_paces::{FileNote, FilePaces},
     format_trials::{FormatTrials, Verdict},
-    helper_channel::{HelperFailure, HelperMessage, to_line},
+    helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line},
     model::project::Project,
     project_file, recipe_check,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
@@ -143,6 +143,7 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
                 }
             }
             heard.cancel();
+            leave_anyway()
         })
         .map_err(|error| format!("The helper cannot start: {error}"))?;
     Ok((task, orders))

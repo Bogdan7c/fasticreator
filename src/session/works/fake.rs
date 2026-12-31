@@ -1,11 +1,13 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
-use super::{DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention};
+use super::{
+    Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
+};
 use crate::{
     engine::{
         models::fake::FakeModels,
         ports::{Kit, Workshop},
         provider::examine_until,
-        shelves::Shelves,
+        shelves::{FootageLooks, Shelves},
     },
     export::ExportDesk,
     media::simulated_report,
@@ -149,7 +151,16 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
+        afresh: Default::default(),
     }
+}
+
+/// Настройки, каких никто не менял.
+pub fn settings() -> Choices {
+    Choices::of(|| Chosen {
+        calm: Duration::ZERO,
+        looks: FootageLooks::usual(),
+    })
 }
 
 /// Видеокарта проверок и очередь её нейросетей.

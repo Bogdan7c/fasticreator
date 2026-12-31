@@ -303,3 +303,85 @@ fn a_service_about_the_whole_project_sees_every_variant() {
     // До документа правка дошла: отказал уже он, на этом кадре метка есть.
     assert_eq!(why(&state), "marker.frame_taken");
 }
+
+/// Служба, которая рассказывает, при каких настройках её просили.
+struct Choosing(Gate);
+
+impl craft::Craft for Choosing {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = Duration;
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "settings.tell",
+            summary: "Рассказывает о настройках.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(
+        &self,
+        _: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<Duration>, Refusal> {
+        Ok(craft::Ordered::about(
+            asking.frozen()?,
+            asking.settings.calm,
+        ))
+    }
+
+    fn inputs(&self, _: &Duration, _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(
+        &self,
+        asked: &Duration,
+        underway: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        self.0.pass();
+        let own = [asked.as_secs(), underway.settings().calm.as_secs()];
+        let told = [("calm".to_owned(), json!(own))];
+        Ok(craft::Made::told(serde_json::Map::from_iter(told)))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Настройку сменили, пока просьбу ещё не начали составлять, пока работа ждала или уже шла. Считает она по той, что была, когда просили, а следующая — уже по новой.
+#[test]
+fn a_work_keeps_the_settings_it_was_ordered_with() {
+    let gate = Gate::default();
+    let service = Arc::new(Of(Choosing(gate.clone())));
+    let bench = Bench::serving(service, |_| ());
+    let choose = |seconds| bench.chosen.lock().unwrap().calm = Duration::from_secs(seconds);
+    let told = |job| match bench.ended(job) {
+        JobState::Done { result } => result.unwrap()["calm"].clone(),
+        other => panic!("ждали рассказа: {other:?}"),
+    };
+    let session = bench.host.session();
+    // Нажали кнопку, а поток, который составит просьбу, ещё не начал.
+    let press = |name: &str| {
+        let action = Action {
+            operation: OperationId::new(name).unwrap(),
+            seen: Some(session.view(bench.owner).unwrap().event),
+            action: "settings.tell".to_owned(),
+            input: json!({}),
+        };
+        session.begin_order(bench.owner, action, kernel::StopFlag::default())
+    };
+    choose(1);
+    let first = press("first").unwrap();
+    choose(2);
+    let first = first.place().unwrap();
+    gate.wait_for_work();
+    choose(3);
+    let second = press("second").unwrap().place().unwrap();
+    choose(4);
+    gate.open();
+    assert_eq!(told(first), json!([1, 1]));
+    assert_eq!(told(second), json!([3, 3]));
+}

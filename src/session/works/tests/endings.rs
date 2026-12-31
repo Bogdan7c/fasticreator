@@ -149,6 +149,23 @@ fn a_stop_on_the_way_spares_only_what_is_already_placed() {
     }
 }
 
+/// Файлов у работы три, и встают они разом, в конце. Остановиться велели, пока вставал первый: остальных не ставят, и первого не оставляют. Половины не бывает.
+#[test]
+fn a_stop_between_the_files_leaves_none_of_them() {
+    let place = Place::new("between");
+    let bench = place.bench();
+    let mut input = place.input(&["is_slow", "together"]);
+    input["pieces"] = json!(3);
+    let job = bench.orders(bench.owner, "file.write", input);
+    bench.ready.open();
+    bench.moves.wait_for_work();
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, job).unwrap();
+    bench.moves.open();
+    assert_eq!(bench.ended(job), JobState::Cancelled);
+    place.wait_until_empty();
+}
+
 /// Куски, которые встали на место раньше, остаются, когда отменили остальное.
 #[test]
 fn pieces_already_placed_stay() {
@@ -275,6 +292,41 @@ fn a_publication_that_hangs_does_not_hold_the_row() {
     assert_eq!(refusal.code, RefusalCode::OutcomeUnknown);
     bench.wait(listening, "следующая", is_running);
     bench.moves.open();
+}
+
+/// Файлов много, и едут они дольше, чем ждут зависшего. Но зависает файл, а не переезд: пока они встают один за другим, работу не бросают.
+#[test]
+fn a_long_move_of_many_files_is_not_a_hang() {
+    let place = Place::new("many");
+    let bench = place.bench_of(impatient);
+    bench.ready.open();
+    let mut input = place.input(&["together"]);
+    input["pieces"] = json!(6);
+    input["takes"] = json!(350);
+    let job = bench.orders(bench.owner, "file.write", input);
+    let state = bench.ended(job);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    assert_eq!(place.files().len(), 6);
+}
+
+/// Программа заканчивает: один поток завис, и ожидание его съело всё время на прощание. Готовое, которое не приняли, всё равно убрано раньше, чем программа
+/// ушла: другого случая убрать его не будет.
+#[test]
+fn what_was_not_accepted_is_removed_before_the_exit() {
+    let place = Place::new("at-exit");
+    let mut bench = place.bench();
+    bench.host.refuse_edits(NoEdits::Parting);
+    bench.ready.open();
+    let mut input = place.input(&["together", "relinks"]);
+    input["pieces"] = json!(300);
+    let held = bench.orders(bench.owner, "file.write", input);
+    bench.orders(bench.owner, "sound.ignore", json!({}));
+    bench.ignores.wait_for_work();
+    assert!(is_running(&bench.job(held).state));
+    assert_eq!(place.files().len(), 300);
+    bench.engine.close();
+    assert_eq!(place.files(), Vec::<String>::new());
+    bench.ignores.open();
 }
 
 /// Папку для файла не завести: работа кончается причиной, и путей в ней нет.

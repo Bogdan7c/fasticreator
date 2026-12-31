@@ -7,7 +7,6 @@
 use super::{
     craft::Occupation,
     crew::{Crew, Hand, Patience, Post},
-    drafts::Placed,
     service::{Held, Service, crashed},
     tools::Tools,
     underway::Desk,
@@ -30,6 +29,11 @@ const ASLEEP: Duration = Duration::from_secs(3_600);
 /// Сколько ждать потоков в конце. Не настройка: остановиться им уже велено, и обычно это мгновения, а зависший диск не должен держать
 /// программу, работа которой записана.
 const LEAVE_WITHIN: Duration = Duration::from_secs(2);
+/// Сколько из этого времени помощникам дают уйти самим. Остальное — потокам, которые ждали убитых.
+const ASKED_WITHIN: Duration = Duration::from_secs(1);
+/// Сколько после этого ждать, пока уберут готовое, которое не приняли. Своё время, а не остаток того: зависший поток съел бы его целиком, и файлы остались бы
+/// лежать у человека.
+const CLEAN_WITHIN: Duration = Duration::from_secs(1);
 /// Как часто смотреть, ушли ли они.
 const LOOKS_EVERY: Duration = Duration::from_millis(2);
 
@@ -51,6 +55,7 @@ impl AtOnce {
             Occupation::Sound => self.sounds,
             Occupation::Networks => self.networks,
             Occupation::Helpers => self.helpers,
+            Occupation::Ahead(_) => NonZeroUsize::MIN,
         };
         most.get()
     }
@@ -64,6 +69,7 @@ pub struct Silence {
     pub sounds: Duration,
     pub networks: Duration,
     pub helpers: Duration,
+    pub ahead: Duration,
 }
 
 impl Silence {
@@ -74,6 +80,7 @@ impl Silence {
             Occupation::Sound => self.sounds,
             Occupation::Networks => self.networks,
             Occupation::Helpers => self.helpers,
+            Occupation::Ahead(_) => self.ahead,
         }
     }
 }
@@ -96,7 +103,7 @@ struct Shared {
     /// Готовое, которое не взяли сразу: рука заказчика занята, или человек расстаётся с проектом.
     held: Mutex<Vec<Held>>,
     /// Звонки потоков: в конце программы будят всех.
-    wakers: Mutex<Vec<Waker>>,
+    wakers: Mutex<Vec<(Hand, Waker)>>,
     /// Будит смотрителя и того, кто сдаёт отложенное.
     for_overseers: Waker,
     is_over: AtomicBool,
@@ -123,13 +130,17 @@ impl Shared {
                     Post::HandsIn => shared.hand_in(hand),
                 }
                 shared.crew.leave(hand);
+                lock(&shared.wakers).retain(|(own, _)| *own != hand);
                 // Место освободилось, и смотритель мог ждать именно его.
                 shared.for_overseers.wake();
             });
             self.crew.set_denied(thread.is_err());
             // Не встал — место снова пустое.
             let thread = thread.inspect_err(|_| self.crew.leave(hand))?;
-            lock(&self.threads).push((hand, thread));
+            let mut threads = lock(&self.threads);
+            // Ушедшие зависшие: каждого уже заменили.
+            threads.retain(|(_, thread)| !thread.is_finished());
+            threads.push((hand, thread));
         }
         Ok(())
     }
@@ -141,8 +152,8 @@ impl Shared {
     }
 
     /// Ухо потока. Конец программы его разбудит, когда бы ни пришёл.
-    fn heard_to_the_end(&self, ear: Ear) -> Ear {
-        lock(&self.wakers).push(ear.waker());
+    fn heard_to_the_end(&self, hand: Hand, ear: Ear) -> Ear {
+        lock(&self.wakers).push((hand, ear.waker()));
         ear
     }
 
@@ -160,7 +171,7 @@ impl Shared {
         else {
             return;
         };
-        let mut ear = self.heard_to_the_end(ear);
+        let mut ear = self.heard_to_the_end(hand, ear);
         while !self.is_over() {
             let Some(host) = self.host.upgrade() else {
                 return;
@@ -201,7 +212,7 @@ impl Shared {
         let Some(ear) = self.host.upgrade().map(|host| host.ear_for_overseers()) else {
             return;
         };
-        let mut ear = self.heard_to_the_end(ear);
+        let mut ear = self.heard_to_the_end(hand, ear);
         while !self.is_over() {
             let Some(host) = self.host.upgrade() else {
                 return;
@@ -238,19 +249,21 @@ impl Shared {
             if self.is_over() {
                 return;
             }
-            let looked = self.crew.look(Instant::now());
+            let now = Instant::now();
+            let looked = self.crew.look(now);
             let Some(host) = self.host.upgrade() else {
                 return;
             };
-            for job in looked.stuck {
-                eprintln!("Работа {} не останавливается, и её больше не ждут", job.0);
-                host.stop_waiting_for_job(job);
+            let (abandoned, again_in) = self.crew.give_up_on_all(&host, looked, now);
+            for job in abandoned {
+                let job = job.0;
+                eprintln!("Работа {job} не останавливается, и её больше не ждут");
             }
             if let Err(error) = self.fill_places() {
                 eprintln!("Новый поток на место зависшего не встал: {error}");
             }
             self.tell_who_serves(&host, &mut stuck);
-            asleep = looked.again_in.unwrap_or(ASLEEP);
+            asleep = again_in.unwrap_or(ASLEEP);
         }
     }
 
@@ -284,22 +297,10 @@ impl Shared {
 
     fn turn_away_held(&self, host: &Host) {
         let held = std::mem::take(&mut *lock(&self.held));
-        let files = held.into_iter();
-        let files = files.flat_map(|held| held.turn_away(host, without_hands()));
-        leave_files(files.collect());
+        for held in held {
+            held.turn_away(Some(host), without_hands());
+        }
     }
-}
-
-/// Убирает файлы, которых не дождались. В своём потоке: диск мог и зависнуть, а ждать его некому.
-fn leave_files(files: Vec<Placed>) -> Option<JoinHandle<()>> {
-    if files.is_empty() {
-        return None;
-    }
-    let thread = Builder::new().name("works-cleanup".to_owned());
-    let thread = thread.spawn(move || drop(files));
-    thread
-        .inspect_err(|error| eprintln!("Лишние файлы убрать некому: {error}"))
-        .ok()
 }
 
 /// Все, кто делает такое, зависли, а новых больше не заводят.
@@ -322,11 +323,12 @@ impl Row {
         staff: &Staff,
     ) -> std::io::Result<Self> {
         let ear = host.ear_for_overseers();
-        let occupations = Occupation::ALL.into_iter();
-        let occupations = occupations.filter(|occupation| {
-            let mut services = services.iter();
-            services.any(|service| service.occupation() == *occupation)
-        });
+        let mut occupations: Vec<Occupation> = Vec::new();
+        for occupation in services.iter().map(|service| service.occupation()) {
+            if !occupations.contains(&occupation) {
+                occupations.push(occupation);
+            }
+        }
         let crew = Crew::new(staff, occupations);
         let shared = Arc::new(Shared {
             host: host.weak(),
@@ -352,6 +354,12 @@ impl Row {
     pub fn crew(&self) -> &Arc<Crew> {
         &self.shared.crew
     }
+
+    /// Скольких потоков будут будить в конце.
+    #[cfg(test)]
+    pub fn heard(&self) -> usize {
+        lock(&self.shared.wakers).len()
+    }
 }
 
 impl Drop for Row {
@@ -365,21 +373,32 @@ impl Drop for Row {
             let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
             host.close_jobs(&kinds);
         }
+        let crew = &self.shared.crew;
+        crew.close();
+        let wakers = lock(&self.shared.wakers);
+        wakers.iter().for_each(|(_, waker)| waker.wake());
+        drop(wakers);
+        let began = Instant::now();
+        let wait_for_all = |most: Duration| {
+            while crew.awaits_anyone() && began.elapsed() < most {
+                std::thread::sleep(LOOKS_EVERY);
+            }
+        };
+        // Сначала по-хорошему: помощник уберёт за собой сам. Кто не послушался, того убивают, и поток, который его ждал, уходит следом.
+        wait_for_all(ASKED_WITHIN);
+        crew.kill_helpers();
+        wait_for_all(LEAVE_WITHIN);
+        // Смотритель сам ничего не ждёт. После него новых потоков уже точно не прибавится.
         self.shared.for_overseers.wake();
-        // Смотритель сам ничего не ждёт. После него новых потоков не прибавится.
         if self.watch.take().is_some_and(|watch| watch.join().is_err()) {
             eprintln!("Смотритель ряда упал");
         }
-        lock(&self.shared.wakers).iter().for_each(Waker::wake);
+        // Место поток отдаёт последним делом, и ждать его конца — мгновение.
         let threads = std::mem::take(&mut *lock(&self.shared.threads));
-        let until = Instant::now() + LEAVE_WITHIN;
-        let is_awaited = |(hand, thread): &(Hand, JoinHandle<()>)| {
-            !thread.is_finished() && !self.shared.crew.is_left(*hand)
-        };
-        while threads.iter().any(is_awaited) && Instant::now() < until {
-            std::thread::sleep(LOOKS_EVERY);
-        }
-        for (_, thread) in threads {
+        for (hand, thread) in threads {
+            while !thread.is_finished() && !crew.has(hand) {
+                std::thread::yield_now();
+            }
             if !thread.is_finished() {
                 eprintln!("Работа не остановилась вовремя, и программа её не ждёт");
             } else if thread.join().is_err() {
@@ -388,14 +407,12 @@ impl Drop for Row {
         }
         let held = std::mem::take(&mut *lock(&self.shared.held));
         let ending = Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING);
-        let files = held.into_iter().flat_map(|held| match &host {
-            Some(host) => held.turn_away(host, ending.clone()),
-            None => held.leave(),
-        });
-        let Some(cleanup) = leave_files(files.collect()) else {
-            return;
-        };
-        while !cleanup.is_finished() && Instant::now() < until {
+        for held in held {
+            held.turn_away(host.as_ref(), ending.clone());
+        }
+        let drafts = &self.shared.tools.drafts;
+        let until = Instant::now() + CLEAN_WITHIN;
+        while !drafts.is_tidy() && Instant::now() < until {
             std::thread::sleep(LOOKS_EVERY);
         }
     }

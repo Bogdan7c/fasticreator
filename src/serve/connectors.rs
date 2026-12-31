@@ -11,7 +11,9 @@ use crate::{
         ClientSettings, EnginePorts, ProgramPorts,
         door::{ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
         project::{Errands, ProjectActions, ProjectHome},
+        works::Choices,
     },
+    workspace::WorkspaceSettings,
 };
 use kernel::Opened;
 use protocol::ConnectorId;
@@ -163,7 +165,8 @@ impl Desk {
             &limits,
             Default::default(),
             Arc::new(actions),
-            &EnginePorts::absent()?,
+            // Служб у этой программы нет, и настройки им ни к чему.
+            &EnginePorts::absent(Choices::of(|| WorkspaceSettings::default().of_works()))?,
             ProgramPorts::default(),
         )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);

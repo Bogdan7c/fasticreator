@@ -5,11 +5,15 @@
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
 //! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из [`super::all`] сами.
+//!
+//! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
-    craft::{About, Asking, Craft, End, Inputs, Made},
+    craft::{About, Asking, Craft, End, Goods, Inputs, Made},
+    drafts::Draft,
     fake::{self, NoCard},
     helpers::Helpers,
-    tools::Tools,
+    standing::Situation,
+    tools::{Chosen, Tools},
     underway::{Desk, Underway},
 };
 use crate::{
@@ -24,10 +28,10 @@ use document::{
     editor::{Basis, Batch, Rehearsal},
     project_file::{Variation, variations},
 };
-use kernel::{Asked, Frozen, Host, JobOrder, NotMade, Opened};
-use protocol::{InputVersions, OperationId, Priority, Refusal, Value, VariantId};
+use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
+use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 /// На чём проверять службу.
 pub enum Trial {
@@ -41,6 +45,8 @@ pub struct Stage {
     pub film: Project,
     pub input: Value,
     pub tools: Tools,
+    /// Настройки, при которых просят.
+    pub settings: Chosen,
     /// Другие ответы служб о том же монтаже: по полям их не разобрать.
     pub answers: Vec<Knowledge>,
 }
@@ -52,13 +58,26 @@ impl Stage {
             film,
             input,
             tools: fake::tools(Arc::new(NoCard::default()), &desk),
+            settings: fake::settings().now(),
             answers: Vec::new(),
         }))
     }
 }
 
-/// Итог, каким его увидят: документ после правки и рассказ о ней. Отказ сравнивают по причине.
-type Laid = Result<(Project, Map<String, Value>), Option<String>>;
+/// Итог, каким его увидят. Отказ сравнивают по причине.
+type Laid = Result<Outcome, Option<String>>;
+
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    /// Документ после правки.
+    document: Project,
+    /// Рассказ о ней.
+    told: Map<String, Value>,
+    /// Что документ узнал о своих файлах, по строке на ответ.
+    answers: Vec<String>,
+    /// Готовые файлы: куда встанут и что внутри. `None` — о себе файл такого не говорит.
+    files: Vec<(Option<PathBuf>, Option<Vec<u8>>)>,
+}
 
 /// Падает, если служба прочитала то, чего не назвала. В сообщении — какое поле.
 pub fn prove<Own: Craft>(service: &Own) {
@@ -73,6 +92,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     assert_eq!(own.about, About::Project, "{}", own.id);
     let lab = Lab::of(&stage);
     let known = Knowledge::default();
+    prove_keys(service, &stage);
     let (original, others) = variations(&stage.film).unwrap();
     assert!(others.len() > 10, "{}: менять в монтаже нечего", own.id);
     let read = |variation: &Variation| variation.document().unwrap();
@@ -108,6 +128,62 @@ pub fn prove<Own: Craft>(service: &Own) {
     );
 }
 
+/// Падает, если ключ дела стал другим, а входы у него прежние.
+pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
+    let known = Knowledge::default();
+    let (original, others) = variations(&stage.film).unwrap();
+    let open = |document: Project, revision| Everywhere {
+        project: ProjectTurn::FIRST,
+        shown: VariantId::MAIN,
+        documents: vec![Frozen {
+            document,
+            knowledge: known.clone(),
+            variant: VariantId::MAIN,
+            revision: Revision(revision),
+            project: ProjectTurn::FIRST,
+        }],
+        awaited: Vec::new(),
+    };
+    let first = open(original.document().unwrap(), 1);
+    let now = Situation {
+        open: &first,
+        settings: &stage.settings,
+        tools: &stage.tools,
+    };
+    let inputs = |errand: &Own::Errand, document: &Project| {
+        Inputs::versions(service.inputs(errand, document, &known))
+    };
+    let wanted = service.wanted(&now).into_iter();
+    let wanted = wanted.map(|own| {
+        let errand = (own.order)().errand;
+        let inputs = inputs(&errand, &first.documents[0].document);
+        (own.key, errand, inputs)
+    });
+    let wanted: Vec<_> = wanted.collect();
+    let mut fickle = Vec::new();
+    for variation in &others {
+        let varied = open(variation.document().unwrap(), 2);
+        let now = Situation {
+            open: &varied,
+            ..now
+        };
+        let keys = service.wanted(&now).into_iter();
+        let keys: HashSet<String> = keys.map(|own| own.key).collect();
+        let document = &varied.documents[0].document;
+        let same = wanted.iter();
+        let mut same = same.filter(|(_, errand, before)| inputs(errand, document) == *before);
+        if same.any(|(key, ..)| !keys.contains(key)) {
+            fickle.push(variation.field.as_str());
+        }
+    }
+    assert!(
+        fickle.is_empty(),
+        "{}: ключ меняется от того, что входом не названо:\n{}",
+        service.described().id,
+        fickle.join("\n")
+    );
+}
+
 /// Ядро и инструменты, при которых служба считает.
 struct Lab<'a> {
     host: Host,
@@ -126,7 +202,7 @@ impl<'a> Lab<'a> {
     fn of(stage: &'a Stage) -> Self {
         let limits = ClientSettings::default();
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
-        let engine = EnginePorts::new(stage.tools.clone(), desk, &limits);
+        let engine = EnginePorts::new(stage.tools.clone(), fake::settings(), desk, &limits);
         let host = crate::session::start(
             Opened::new(stage.film.clone()),
             &limits,
@@ -161,10 +237,12 @@ impl<'a> Lab<'a> {
                 revision: self.host.revision(),
                 project,
             }],
+            remembered: None,
             files: Vec::new(),
         };
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
-        let asking = Asking::new(&asked, self.stage.tools.models.known().catalogue());
+        let models = self.stage.tools.models.known().catalogue();
+        let asking = Asking::new(&asked, models, &self.stage.settings);
         let errand = match service.order(input, &asking) {
             Ok(ordered) => ordered.errand,
             Err(refusal) => {
@@ -188,7 +266,12 @@ impl<'a> Lab<'a> {
         let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
         let made = service.make(
             &errand,
-            &Underway::new((&self.host, &run), &desk, None, &nothing),
+            &Underway::new(
+                (&self.host, &run),
+                &desk,
+                (None, &self.stage.settings),
+                &nothing,
+            ),
         );
         let _ = self
             .host
@@ -217,9 +300,33 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
     fn lay_on(&self, document: &Project, knowledge: &Knowledge) -> Laid {
         let why = |refusal: &Refusal| refusal.reason.as_deref().map(str::to_owned);
         let made = self.made.as_ref().map_err(why)?;
-        let edit = match &made.end {
-            End::Told(told) => return Ok((document.clone(), told.clone())),
-            End::Learned(answers) => return Ok((document.clone(), answers.told.clone())),
+        let look = |file: &dyn Draft| (file.place().map(PathBuf::from), file.content());
+        let mut laid = Outcome {
+            document: document.clone(),
+            told: Map::new(),
+            answers: Vec::new(),
+            files: Vec::new(),
+        };
+        let (files, end) = match made.goods() {
+            Goods::Usual { files, end } => (files, end),
+            Goods::Replacing { told, file } => {
+                laid.told = told.clone();
+                laid.files.push(look(file.seen()));
+                return Ok(laid);
+            }
+        };
+        laid.files.extend(files.iter().map(|file| look(&**file)));
+        let edit = match end {
+            End::Told(told) => {
+                laid.told = told.clone();
+                return Ok(laid);
+            }
+            End::Learned(answers) => {
+                laid.told = answers.told.clone();
+                let known = knowledge.joined_by(&answers.seen, &answers.known);
+                laid.answers = known.told_in_words();
+                return Ok(laid);
+            }
             End::Edit(edit) => edit,
         };
         let mut batch = Batch::over(document, edit.place, Basis::AsShown(knowledge)).unwrap();
@@ -229,8 +336,8 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
             NotMade::ByDocument(error) => Some(format!("{error:?}")),
         })?;
         let commands = batch.commands().to_vec();
-        let after = Rehearsal::of(document, edit.place, commands, knowledge).into_document();
-        let told = (edit.told)(&after);
-        Ok((after, told))
+        laid.document = Rehearsal::of(document, edit.place, commands, knowledge).into_document();
+        laid.told = (edit.told)(&laid.document);
+        Ok(laid)
     }
 }

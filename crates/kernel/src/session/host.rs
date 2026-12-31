@@ -15,7 +15,10 @@ use crate::{
     bell::Ear,
     events::News,
     hub::Hub,
-    jobs::{JobOrder, JobRun, NotPublished, Outcome, PROJECT_INPUT, Report, ResultIs, Settled},
+    jobs::{
+        JobOrder, JobRun, NotPublished, Outcome, Overdue, PROJECT_INPUT, Report, ResultIs, Settled,
+        Unawaited,
+    },
     limits::{HubLimits, SessionLimits},
     reasons, record,
     rights::{RealPath, Rights},
@@ -43,7 +46,7 @@ use std::{
 
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
 #[derive(Clone)]
-pub struct Host(Session);
+pub struct Host(pub(super) Session);
 
 /// Почему чужих правок сейчас не берут.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,6 +184,7 @@ impl Inside {
         let former = main.editor.open(opening);
         self.spent.leave(former);
         self.enter_world(project, planted, now);
+        self.hub.ring_for_followers();
         record::opened(self.branches.main().revision());
     }
 
@@ -204,6 +208,7 @@ impl Inside {
             self.spent.leave(former);
         }
         self.spent.leave(knowledge);
+        self.hub.ring_for_followers();
     }
 }
 
@@ -518,7 +523,7 @@ impl Host {
         self.0.finish_with(run, end)
     }
 
-    /// Готовый файл пора ставить на место. Можно — входы сверены, а велят остановиться теперь — начатый переезд всё равно кончится; дальше либо
+    /// Готовый файл пора ставить на место. Можно — входы сверены, а велят остановиться теперь — файл, который уже встаёт, всё равно встанет; дальше либо
     /// [`end_publishing`](Self::end_publishing), либо сам конец работы. Нельзя — готовое никому не нужно, и чем работа кончится, сказано в отказе.
     pub fn begin_publishing(
         &self,
@@ -526,6 +531,11 @@ impl Host {
         inputs: &InputsNow<'_>,
     ) -> Result<(), NotPublished> {
         self.0.begin_publishing(run, inputs)
+    }
+
+    /// Файлов несколько, и один уже на месте: можно ли ставить следующий. Спрашивают перед каждым: терпение смотрителя на каждый своё.
+    pub fn begin_next_file(&self, run: &JobRun) -> Result<(), NotPublished> {
+        self.0.within(|inside, _| inside.hub.begin_next_file(run))
     }
 
     /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.
@@ -602,10 +612,10 @@ impl Host {
     }
 
     /// Исполнитель, которому велено остановиться, не отвечает: чтение зависло вместе с диском. Работа кончается без него, а то, что он
-    /// принесёт позже, никому уже не нужно. С работой, которой останавливаться не велели, ничего не делает.
-    pub fn stop_waiting_for_job(&self, job: JobId) {
+    /// принесёт позже, никому уже не нужно. `overdue` — чего от него не дождались: сдвинулась она с того места — с ней ничего не делают.
+    pub fn stop_waiting_for_job(&self, job: JobId, overdue: Overdue) -> Unawaited {
         self.0
-            .within(|inside, now| inside.hub.stop_waiting_for_job(job, now));
+            .within(|inside, now| inside.hub.stop_waiting_for_job(job, overdue, now))
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

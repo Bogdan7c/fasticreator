@@ -5,6 +5,30 @@
 use crate::refusal::EngineRefusal;
 use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// Сколько помощнику дают доделать начатое, когда его вход закрылся. Больше, чем терпение живого редактора (`CANCEL_PATIENCE` у обоих помощников): пока редактор
+/// есть, решает он. Не настройка: это не выбор человека, а предел для процесса, о котором никто не знает.
+const LEAVES_WITHIN: Duration = Duration::from_secs(10);
+
+/// Вход закрылся, и работе велено кончать, но услышать это она может и не успеть: стоит на мёртвом диске или в драйвере. Убить помощника мог бы редактор, а его,
+/// может быть, уже нет. Поэтому последнее дело потока, который слушал вход, — уйти вместе со всем процессом. Молча: канал ошибок читал тот же редактор, и слово в забитый
+/// канал держало бы помощника вечно.
+pub(crate) fn leave_anyway() -> ! {
+    std::thread::sleep(LEAVES_WITHIN);
+    end_now()
+}
+
+/// Кончает процесс, не прибирая за ним: прощальные дела драйвера ждали бы того же, на чём стоит работа.
+pub(crate) fn end_now() -> ! {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Signal, getpid, kill_process};
+        // Не вышло — ниже есть и обычный выход.
+        let _ = kill_process(getpid(), Signal::KILL);
+    }
+    std::process::exit(1)
+}
 
 /// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

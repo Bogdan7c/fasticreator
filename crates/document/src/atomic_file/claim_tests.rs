@@ -1,5 +1,5 @@
 //! Запасной путь записи в свободное место: для дисков, где неделимого переезда нет.
-use super::{Look, claim_and_fill, is_our_claim, write_draft};
+use super::{Look, claim_and_fill, fill_the_claim, is_our_claim, write_draft};
 use crate::test_support::TempDir;
 use std::{
     fs, io,
@@ -64,6 +64,19 @@ fn a_file_that_appeared_before_the_move_is_not_replaced() {
         assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
         assert_eq!(names(folder.path()), ["film.srt"]);
     }
+}
+
+/// Имя заняли, а спросить у диска, какая она, своя пустышка, не вышло: он отвечал долго, и человек успел положить туда своё. Чей это файл, уже не узнать — его
+/// не трогают.
+#[test]
+fn a_file_nobody_can_tell_is_not_removed() {
+    let folder = TempDir::new("claim-unknown");
+    let path = folder.file("film.srt");
+    fs::write(&path, "чужое").unwrap();
+    let unknown = Err(io::ErrorKind::TimedOut.into());
+    let refused = fill_the_claim(&path, unknown, || panic!("писать уже незачем"));
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "чужое");
 }
 
 #[test]

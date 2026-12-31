@@ -49,6 +49,10 @@ pub struct Hub {
     last_question: u64,
     /// Для тех, кто смотрит за исполнителями и сдаёт отложенное.
     for_overseers: Bell,
+    /// Для тех, кто готовит впрок и после перемены решает заново, чего не хватает.
+    for_followers: Bell,
+    /// Им отказали, потому что очередь полна. Освободится место — об этом надо сказать: сами они о чужих работах не узнают.
+    owes_followers_a_ring: bool,
     for_tick: Bell,
     /// Забытые ответы и новости. Освобождают их вне замка: правка тысяч клипов оставляет такие же большие следы.
     spent: Spent,
@@ -104,6 +108,8 @@ impl Hub {
             dropped_gestures: Vec::new(),
             last_question: 0,
             for_overseers,
+            for_followers: Bell::default(),
+            owes_followers_a_ring: false,
             for_tick,
             spent: Spent::default(),
         }
@@ -160,6 +166,16 @@ impl Hub {
     /// отложенное снова можно нести.
     pub fn ear_for_overseers(&self) -> Ear {
         self.for_overseers.ear()
+    }
+
+    /// Будит тех, кто готовит впрок: [`Host::ear_for_followers`](crate::Host::ear_for_followers).
+    pub(crate) fn ear_for_followers(&self) -> Ear {
+        self.for_followers.ear()
+    }
+
+    /// Стало другим то, о чём клиентам новостью не говорят: ответы служб, открытый проект, чего ждут просьбы.
+    pub(crate) fn ring_for_followers(&self) {
+        self.for_followers.ring();
     }
 
     /// Работа, которой мешала рука заказчика или прощание с проектом, могла дождаться.

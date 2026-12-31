@@ -68,6 +68,11 @@ impl EditorController {
         self.release_as(ready, signature, Entry::Own)
     }
 
+    /// Можно ли дописать к правке, которая выпустила версию `since`: она ли последняя, этого ли автора и не стоит ли особняком. Знает это сама запись.
+    pub fn takes_more(&self, author: Author, since: DocumentRevision) -> bool {
+        self.history.takes_more(author, since).is_some()
+    }
+
     /// Дописывает правкой последнюю запись автора: отменяются они вместе. Годится, только пока после неё документ никто не
     /// менял; иначе это обычная новая запись.
     pub fn release_completing(

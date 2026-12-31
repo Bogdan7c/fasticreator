@@ -64,7 +64,7 @@ fn started(home: &ProjectHome, project: Whole) -> Host {
         &ClientSettings::default(),
         HistoryLimits::default(),
         actions,
-        &EnginePorts::absent().unwrap(),
+        &EnginePorts::absent(crate::session::works::fake::settings()).unwrap(),
         ProgramPorts::default(),
     );
     let host = host.unwrap();
