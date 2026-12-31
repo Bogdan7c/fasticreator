@@ -376,6 +376,8 @@ pub struct Inputs {
     versions: InputVersions,
     /// Среди них — файлы библиотеки.
     files: SourceFiles,
+    /// Что их нет, сказано вслух.
+    are_none: bool,
 }
 
 impl Inputs {
@@ -405,11 +407,19 @@ impl Inputs {
     /// кладёт на монтаж посчитанное по прежнему.
     pub fn none(why: &'static str) -> Self {
         let _ = why;
-        Self::default()
+        Self {
+            are_none: true,
+            ..Self::default()
+        }
     }
 
     pub(super) fn versions(self) -> InputVersions {
         self.versions
+    }
+
+    #[cfg(test)]
+    pub(super) fn are_none(&self) -> bool {
+        self.are_none && self.versions.is_empty()
     }
 
     pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {

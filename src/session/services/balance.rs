@@ -174,11 +174,19 @@ impl Craft for Balance {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
+        use crate::session::works::{proof, proof_kinds as kinds};
         let film = crate::session::works::fake::spoken_film_with_music();
-        crate::session::works::proof::Stage::of(
-            film,
-            json!(BalanceInput::of(-16.0, VariantId::MAIN)),
-        )
+        let input = json!(BalanceInput::of(-16.0, VariantId::MAIN));
+        // Весь монтаж сводят в один отпечаток звука: им и названо всё, что слышно.
+        let lacks = [
+            kinds::PICTURE,
+            kinds::NOTES,
+            kinds::BESIDE_THE_FILM,
+            kinds::DRESSED_CLIPS,
+            kinds::SPEECH,
+            &[kinds::ANSWERS],
+        ];
+        proof::Stage::of(film, input, lacks)
     }
 }
 

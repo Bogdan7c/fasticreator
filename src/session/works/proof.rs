@@ -4,6 +4,8 @@
 //! полю и сравнивают два итога на новом документе: посчитанный раньше и посчитанный заново. Итоги разные, а входы те же — служба прочитала то, чего не
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
+//! Вправе она сказать и что не зависит ни от чего: [`Inputs::none`]. Тогда итоги обязаны сойтись на всех переменах до единой.
+//!
 //! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из `services::all` сами.
 //!
 //! У той, что пишет файлы, сверяют и слова, по которым готовое узнают после падения ([`recipe`](super::recipe)): два разных файла под одними словами — и повтор заказа взял бы чужой.
@@ -15,6 +17,7 @@ use super::{
     drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
+    proof_kinds::ANSWERS,
     recipe::Order,
     standing::Situation,
     tools::{Chosen, Tools},
@@ -30,13 +33,13 @@ use crate::{
 };
 use document::{
     editor::{Basis, Batch, Rehearsal},
-    project_file::{Variation, variations},
+    project_file::{Variation, Variations, variations},
 };
 use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
 use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -58,10 +61,19 @@ pub struct Stage {
     pub settings: Chosen,
     /// Другие ответы служб о том же монтаже: по полям их не разобрать.
     pub answers: Vec<Knowledge>,
+    /// Каких видов входа в монтаже нет.
+    pub lacks: BTreeSet<String>,
 }
 
 impl Stage {
-    pub fn of(film: Project, input: Value) -> Trial {
+    /// `lacks` — каких видов входа в этом монтаже нет: [`proof_kinds`](super::proof_kinds). Не названо то, чего нет, или названо то, что есть, — проверка красная. Сменить
+    /// можно только то, что есть, и о забытом входе такого вида она промолчала бы.
+    pub fn of<'a>(
+        film: Project,
+        input: Value,
+        lacks: impl IntoIterator<Item = &'a [&'a str]>,
+    ) -> Trial {
+        let lacks = lacks.into_iter().flatten();
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
         Trial::On(Box::new(Self {
             film,
@@ -69,6 +81,7 @@ impl Stage {
             tools: fake::tools(Arc::new(NoCard::default()), &desk),
             settings: fake::settings().now(),
             answers: Vec::new(),
+            lacks: lacks.map(|kind| (*kind).to_owned()).collect(),
         }))
     }
 }
@@ -103,7 +116,8 @@ pub fn prove<Own: Craft>(service: &Own) {
     let known = Knowledge::default();
     prove_keys(service, &stage);
     let variations = variations(&stage.film).unwrap();
-    let (original, others) = &variations;
+    prove_the_stage(service.described().id, &stage, &variations.absent);
+    let (original, others) = (&variations.original, &variations.others);
     assert!(others.len() > 10, "{}: менять в монтаже нечего", own.id);
     let read = |variation: &Variation| variation.document().unwrap();
     let first = lab.work(service, &read(original), &known);
@@ -129,7 +143,12 @@ pub fn prove<Own: Craft>(service: &Own) {
             forgotten.push(field.map_or("ответы других служб", String::as_str));
         }
     }
-    assert!(seen > 0, "{}: входы не заметили ни одной перемены", own.id);
+    if first.is_free {
+        // Сказано вслух: результат ни от чего здесь не зависит. Что посчитанное раньше ложится как посчитанное заново, проверено на каждой перемене ниже.
+        assert_eq!(seen, 0, "{}: сказано, что входов нет, а они есть", own.id);
+    } else {
+        assert!(seen > 0, "{}: входы не заметили ни одной перемены", own.id);
+    }
     assert!(
         forgotten.is_empty(),
         "{} читает это, а входом не называет:\n{}",
@@ -139,11 +158,35 @@ pub fn prove<Own: Craft>(service: &Own) {
     prove_words(service, &lab, &variations);
 }
 
+/// Падает, если о монтаже сказано не то, что в нём есть.
+fn prove_the_stage(service: &str, stage: &Stage, absent: &BTreeSet<String>) {
+    let mut absent = absent.clone();
+    if stage.answers.is_empty() {
+        absent.insert(ANSWERS.to_owned());
+    }
+    let listed = |kinds: BTreeSet<&String>| {
+        let kinds = kinds.into_iter().map(String::as_str);
+        kinds.collect::<Vec<_>>().join("\n")
+    };
+    let silent = listed(absent.difference(&stage.lacks).collect());
+    assert!(
+        silent.is_empty(),
+        "{service}: этого в монтаже нет, и забытое не найти. Положи в монтаж или назови в `lacks`:\n{silent}"
+    );
+    let extra = listed(stage.lacks.difference(&absent).collect());
+    assert!(
+        extra.is_empty(),
+        "{service}: сказано, что этого в монтаже нет, а оно есть:\n{extra}"
+    );
+}
+
 /// Падает, если у двух разных файлов одни и те же слова.
 fn prove_words<Own: Craft>(
     service: &Own,
     lab: &Lab<'_>,
-    (original, others): &(Variation, Vec<Variation>),
+    Variations {
+        original, others, ..
+    }: &Variations,
 ) {
     let written = |variation: &Variation| {
         let document = variation.reopened().unwrap();
@@ -174,7 +217,9 @@ fn prove_words<Own: Craft>(
 /// никто не назвал.
 pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
     let known = Knowledge::default();
-    let (original, others) = variations(&stage.film).unwrap();
+    let Variations {
+        original, others, ..
+    } = variations(&stage.film).unwrap();
     let open = |document: Project, revision| Everywhere {
         project: ProjectTurn::FIRST,
         shown: VariantId::MAIN,
@@ -247,6 +292,8 @@ struct Worked<Errand> {
     /// `None` — служба отказалась ещё от просьбы.
     errand: Option<Errand>,
     inputs: InputVersions,
+    /// Служба сказала вслух, что входов у этой работы нет.
+    is_free: bool,
     made: Result<Made, Refusal>,
 }
 
@@ -302,6 +349,7 @@ impl<'a> Lab<'a> {
                 return Worked {
                     errand: None,
                     inputs: InputVersions::new(),
+                    is_free: false,
                     made: Err(refusal),
                 };
             }
@@ -317,7 +365,9 @@ impl<'a> Lab<'a> {
             patience: Duration::from_secs(1),
         };
         let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
-        let (inputs, files) = service.inputs(&errand, document, knowledge).into_parts();
+        let inputs = service.inputs(&errand, document, knowledge);
+        let is_free = inputs.are_none();
+        let (inputs, files) = inputs.into_parts();
         let asked = self.stage.input.to_string();
         let order = Order {
             service: id,
@@ -334,6 +384,7 @@ impl<'a> Lab<'a> {
             .finish_job(run, kernel::Outcome::Stopped, &InputVersions::new());
         Worked {
             inputs,
+            is_free,
             errand: Some(errand),
             made,
         }

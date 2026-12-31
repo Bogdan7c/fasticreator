@@ -4,8 +4,8 @@
 //! Списка полей здесь нет и быть не должно: забытое в нём поле молчало бы так же, как забытый вход. Имена спрашивают у самого формата, у serde: файл не
 //! хранит того, что стоит по умолчанию, но читатель называет и такие поля.
 //!
-//! Чего так не увидеть: предмет, которого в документе нет вовсе (ни одного эффекта, ни одной маски), и пропущенные поля внутри записей, у которых вид
-//! назван полем (`kind`). Такое кладут в проверяемый документ заранее.
+//! Чего так не увидеть: предмет, которого в документе нет вовсе (ни одного эффекта, ни одной маски), — такие виды названы ([`Variations::absent`]), — и пропущенные поля
+//! внутри записей, у которых вид назван полем (`kind`). Такое кладут в проверяемый документ заранее.
 use super::{
     read::decode,
     schema::FileEnvelope,
@@ -21,7 +21,11 @@ use serde::{
     forward_to_deserialize_any,
 };
 use serde_json::{Error, Value, json};
-use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Документ, записанный как в файл проекта. Читают его каждый раз заново: копии одного документа делят счётчики, и правка первой меняла бы номера у второй.
 #[derive(Debug, Clone)]
@@ -61,9 +65,18 @@ fn guesses() -> [Value; 9] {
     ]
 }
 
-/// Документ, каким его прочтут из файла, и все, которые отличаются от него одним полем и читаются. Ошибка — документ, который не записать или не
-/// прочесть.
-pub fn variations(document: &Project) -> Result<(Variation, Vec<Variation>), String> {
+/// Документ и всё, чем он мог бы отличаться.
+pub struct Variations {
+    /// Документ, каким его прочтут из файла.
+    pub original: Variation,
+    /// Те, которые отличаются от него одним полем и читаются.
+    pub others: Vec<Variation>,
+    /// Чего в документе нет и чего не выдумать: `tracks/clips/masks`. Таких перемен среди `others` не будет, сколько ни ищи.
+    pub absent: BTreeSet<String>,
+}
+
+/// Ошибка — документ, который не записать или не прочесть.
+pub fn variations(document: &Project) -> Result<Variations, String> {
     let record = encode(ProjectRecord::excerpt(document));
     let record = record.map_err(|error| format!("{error:?}"))?;
     let record = serde_json::from_slice::<Value>(&record).map_err(|error| error.to_string())?;
@@ -76,37 +89,75 @@ pub fn variations(document: &Project) -> Result<(Variation, Vec<Variation>), Str
         former: Arc::new(paths.collect()),
     };
     let mut found = Vec::new();
-    let mut try_out = |place: &str, value: Value| -> Option<String> {
+    // Ответ — вышел ли из этого другой документ, а если его не прочесть, то почему.
+    let mut try_out = |place: &str, value: Value| -> Result<bool, String> {
         let mut changed = record.clone();
-        put(&mut changed, place, value.clone())?;
+        if put(&mut changed, place, value.clone()).is_none() {
+            return Ok(false);
+        }
         match read(&changed) {
             Ok(document) => {
-                if document != before {
+                let is_other = document != before;
+                if is_other {
                     found.push(Variation {
                         field: format!("{place} = {value}"),
                         record: changed,
                         former: Arc::clone(&original.former),
                     });
                 }
-                None
+                Ok(is_other)
             }
-            Err(why) => Some(why),
+            Err(why) => Err(why),
         }
     };
+    let mut absent = BTreeSet::new();
+    let mut present = BTreeSet::new();
     for place in places_of(&record) {
+        let value = record.pointer(&place);
+        let is_empty = value.is_none_or(|value| match value {
+            Value::Null => true,
+            Value::Array(items) => items.is_empty(),
+            Value::Object(fields) => fields.is_empty(),
+            _ => false,
+        });
+        let mut can_change = false;
         let guesses = match record.pointer(&place) {
             Some(value) => others(value),
             None => guesses().to_vec(),
         };
         for guess in guesses {
             // Не подошло слово — формат сам назвал те, которые подошли бы.
-            let why = try_out(&place, guess);
-            for name in why.iter().flat_map(|why| names_in(why)) {
-                try_out(&place, json!(name));
+            let names = match try_out(&place, guess) {
+                Ok(is_other) => {
+                    can_change |= is_other;
+                    continue;
+                }
+                Err(why) => names_in(&why),
+            };
+            for name in names {
+                can_change |= try_out(&place, json!(name)).unwrap_or(false);
             }
         }
+        let kind = kind_of(&place);
+        if is_empty && !can_change {
+            absent.insert(kind);
+        } else {
+            present.insert(kind);
+        }
     }
-    Ok((original, found))
+    Ok(Variations {
+        original,
+        others: found,
+        // Нет у одного клипа, но есть у другого — значит, есть.
+        absent: &absent - &present,
+    })
+}
+
+/// Имя поля без номеров: `/project/tracks/0/clips/2/masks` — это `tracks/clips/masks`.
+fn kind_of(place: &str) -> String {
+    let parts = place.split('/').skip(2);
+    let named = parts.filter(|part| part.parse::<usize>().is_err());
+    named.collect::<Vec<_>>().join("/")
 }
 
 /// Источник с другим файлом получил бы от правки новую ревизию, а чтение раздаёт их заново и одинаково. Ею службы и узнают, что файл другой.
@@ -398,7 +449,8 @@ mod tests {
     fn a_field_nobody_wrote_is_varied_too() {
         let mut project = Project::new(Default::default());
         project.add_track(TrackKind::Audio, "A1");
-        let (before, found) = variations(&project).unwrap();
+        let found = variations(&project).unwrap();
+        let (before, found) = (found.original, found.others);
         let fields: Vec<&str> = found.iter().map(|own| own.field.as_str()).collect();
         for expected in [
             "/project/tracks/0/name = \"A1 other\"",
@@ -415,6 +467,22 @@ mod tests {
         }
     }
 
+    /// Чего в документе нет, то названо: выдумать маску или эффект перебором нельзя. Появился хоть один — его больше не называют.
+    #[test]
+    fn what_the_film_lacks_is_named() {
+        let mut project = Project::new(Default::default());
+        let absent = |project: &Project| variations(project).unwrap().absent;
+        assert!(absent(&project).contains("sources"));
+        assert!(absent(&project).contains("markers"));
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let spec = MediaSourceSpec::new("voice", streams, Time::from_ticks(1));
+        project.add_source(spec).unwrap();
+        let after = absent(&project);
+        assert!(!after.contains("sources"), "{after:?}");
+        assert!(after.contains("sources/corrections"), "{after:?}");
+        assert!(!after.contains("sources/name"), "{after:?}");
+    }
+
     /// Файл у источника другой — и ревизия другая, как после настоящей правки. Остальные поля её не трогают.
     #[test]
     fn a_source_with_another_file_has_another_revision() {
@@ -422,7 +490,8 @@ mod tests {
         let streams = MediaStreams::only(MediaKind::Audio);
         let spec = MediaSourceSpec::new("voice", streams, Time::from_ticks(1));
         project.add_source(spec.with_path("/voice.wav")).unwrap();
-        let (before, found) = variations(&project).unwrap();
+        let found = variations(&project).unwrap();
+        let (before, found) = (found.original, found.others);
         let revision = |project: &Project| {
             let source = project.media_sources().first();
             source.map(|source| source.content_key().revision())

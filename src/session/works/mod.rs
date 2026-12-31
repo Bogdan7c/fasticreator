@@ -47,6 +47,8 @@ pub(super) mod known_models;
 pub(super) mod model_draft;
 #[cfg(test)]
 pub(super) mod proof;
+#[cfg(test)]
+pub(super) mod proof_kinds;
 mod recipe;
 mod row;
 mod service;

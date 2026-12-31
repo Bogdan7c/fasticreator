@@ -182,12 +182,22 @@ impl Craft for Relink {
 
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
+        use crate::session::works::{proof, proof_kinds as kinds};
         let (film, media, _) = crate::session::works::fake::spoken_film();
         let found = crate::session::works::fake::voice()
             .to_string_lossy()
             .into_owned();
         let input = RelinkInput::of(media, found, VariantId::MAIN);
-        crate::session::works::proof::Stage::of(film, json!(input))
+        // Замену мерят по длине и потокам клипов, а клипы ищут и в составных: их тут нет.
+        let lacks = [
+            kinds::PICTURE,
+            kinds::NOTES,
+            kinds::BESIDE_THE_FILM,
+            kinds::DRESSED_CLIPS,
+            kinds::SPEECH,
+            &[kinds::ANSWERS],
+        ];
+        proof::Stage::of(film, json!(input), lacks)
     }
 }
 
