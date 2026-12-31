@@ -23,10 +23,11 @@ pub(super) struct Walk {
 }
 
 impl Walk {
-    /// Первым будет кадр, на котором показали предмет: с него начинают обе стороны.
+    /// Первым будет кадр, который виден в момент `start`.
     pub(super) fn open(
         gpu: &Gpu,
         cutout: &Cutout,
+        start: MediaTime,
         direction: StudyDirection,
         fit: StudyFit,
     ) -> Result<Self> {
@@ -35,13 +36,13 @@ impl Walk {
             cutout.source.clone(),
             cutout.profile,
             direction,
-            cutout.at,
+            start,
             fit,
         )?;
         Ok(Self {
             reader: reader.ok_or(EngineError::NothingToTrack)?,
             direction,
-            start: cutout.at,
+            start,
             last: None,
         })
     }

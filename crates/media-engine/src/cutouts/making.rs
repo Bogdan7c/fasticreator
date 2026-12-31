@@ -17,7 +17,7 @@ use gpu::{Gpu, Size};
 use std::path::Path;
 
 /// Одному трекеру крупнее не нужно: он всё равно сжимает кадр в квадрат 1024 × 1024.
-const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
+pub(super) const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
 /// Какую долю всей работы занимает первый проход, когда сначала идёт одна форма.
 const ROUGH_SHARE: f32 = 0.25;
 
@@ -293,7 +293,8 @@ impl<'a> Pass<'a> {
         } else {
             Some(self.crew.holder(self.watch.is_wanted)?)
         };
-        let walk = Walk::open(self.gpu, self.cutout, direction, fit)?;
+        // С кадра, на котором показали предмет, начинают обе стороны.
+        let walk = Walk::open(self.gpu, self.cutout, self.cutout.at, direction, fit)?;
         let marks = match &self.cutout.start {
             Start::Hint(_) => &[][..],
             Start::Fixed(fixed) => &fixed.marks,
