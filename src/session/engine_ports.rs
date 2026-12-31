@@ -2,6 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
+    services::ahead::Ahead,
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
@@ -67,6 +68,7 @@ impl EnginePorts {
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
             afresh: Default::default(),
+            ahead: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -80,6 +82,12 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Что помнят службы, которые готовят и проверяют заранее.
+    #[expect(dead_code, reason = "первой понадобится пробе эффектов")]
+    pub fn ahead(&self) -> &Ahead {
+        &self.works.tools().ahead
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

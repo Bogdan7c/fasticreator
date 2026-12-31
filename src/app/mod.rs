@@ -602,6 +602,7 @@ impl EditorApp {
             examine: services.examine,
             drafts: services.drafts,
             afresh: Default::default(),
+            ahead: Default::default(),
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());

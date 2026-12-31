@@ -152,6 +152,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         afresh: Default::default(),
+        ahead: Default::default(),
     }
 }
 

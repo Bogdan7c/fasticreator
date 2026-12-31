@@ -151,6 +151,7 @@ impl Service {
             attention: Attention::new(desk.clone()),
             drafts,
             afresh: Default::default(),
+            ahead: Default::default(),
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);

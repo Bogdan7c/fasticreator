@@ -5,9 +5,11 @@
 //!
 //! | Модуль | Служба |
 //! | --- | --- |
+//! | [`ahead`] | Всё, что готовят и проверяют заранее |
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
 //! | [`models`] | `models.fetch` и чтение `models.list` |
 //! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
+pub mod ahead;
 pub mod balance;
 pub mod models;
 pub mod relink;
@@ -16,9 +18,11 @@ use super::works::Served;
 
 /// Все службы. Новая — модуль рядом и строка здесь.
 pub(super) fn all() -> Vec<Served> {
-    vec![
+    let mut all = vec![
         Served::by(balance::Balance),
         Served::by(models::Fetch::default()),
         Served::by(relink::Relink),
-    ]
+    ];
+    all.extend(ahead::all());
+    all
 }

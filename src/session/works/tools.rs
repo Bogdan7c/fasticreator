@@ -11,6 +11,7 @@ use crate::{
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
+    session::services::ahead::Ahead,
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -112,6 +113,8 @@ pub struct Tools {
     pub drafts: DraftBook,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
+    /// Исполнители и память служб, которые готовят и проверяют заранее.
+    pub ahead: Ahead,
 }
 
 /// Настройки, по которым службы работают. Файл настроек стоит выше служб: он о них знает, а они о нём нет. Поэтому набор здесь свой, а заполняет его хозяин
