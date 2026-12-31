@@ -690,6 +690,8 @@ pub struct Stock {
     pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
     pub is_second: AtomicBool,
+    /// Берётся за дело для самой новой ветки, а не для главной.
+    pub is_for_newest: AtomicBool,
     pub asked: AtomicUsize,
     /// О какой версии документа её спрашивали в последний раз.
     pub seen: AtomicU64,
@@ -745,7 +747,12 @@ impl craft::Craft for Stocking {
         if !stock.is_open.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let film = &now.open.documents[0];
+        let films = &now.open.documents;
+        let film = if stock.is_for_newest.load(Ordering::SeqCst) {
+            &films[films.len() - 1]
+        } else {
+            &films[0]
+        };
         stock.asked.fetch_add(1, Ordering::SeqCst);
         stock.seen.store(film.revision.0, Ordering::SeqCst);
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");

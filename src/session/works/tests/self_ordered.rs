@@ -35,6 +35,20 @@ impl Bench {
         bench
     }
 
+    /// Заводит ветку от главной.
+    pub(super) fn branch(&self, name: &str) -> VariantId {
+        let input = json!({ "name": name, "parent": 1 });
+        let made = self.acts(self.owner, "variant.make", input).unwrap();
+        VariantId(made["id"].as_u64().unwrap())
+    }
+
+    pub(super) fn removes(&self, variant: VariantId) {
+        let documents = self.host.everywhere().documents;
+        let known = documents.iter().find(|own| own.variant == variant);
+        let input = json!({ "variant": variant.0, "at": known.unwrap().revision.0 });
+        self.acts(self.owner, "variant.remove", input).unwrap();
+    }
+
     fn stock(&self) -> &Stock {
         &self.stock
     }
@@ -312,6 +326,52 @@ fn another_project_begins_from_nothing() {
     bench.edits_beside(1);
     bench.is_asked_about_now();
     assert_eq!(bench.begun().len(), 5);
+}
+
+/// Ветку, для которой взялись, убрали. Само дело тут ни при чём: пока оно нужно хоть кому-то, за него берутся снова, каждый раз для живой ветки. Не нужно никому — не берутся.
+#[test]
+fn a_branch_that_is_gone_does_not_take_its_work_along() {
+    let bench = Bench::stocking(0);
+    let stock = bench.stock();
+    let mut others: Vec<VariantId> = ["One", "Two", "Three"]
+        .map(|name| bench.branch(name))
+        .into();
+    stock.holds.store(true, Ordering::SeqCst);
+    stock.is_for_newest.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    let begun = |count: usize| {
+        bench.until("дела", |stock| {
+            stock.begun.lock().unwrap().len() == count
+        });
+        bench.until("ухода от прежнего", |stock| {
+            stock.left.lock().unwrap().len() == count - 1
+        });
+    };
+    begun(1);
+    let last = others.remove(0);
+    for (gone, other) in others.into_iter().rev().enumerate() {
+        bench.removes(other);
+        begun(gone + 2);
+    }
+    // Последняя уходит, когда дело не нужно уже никому.
+    stock.urgent.lock().unwrap().push("nothing");
+    bench.removes(last);
+    bench.until("ухода", |stock| stock.left.lock().unwrap().len() == 3);
+    for number in 1..5 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun(), named(&["voice"; 3]));
+    stock.urgent.lock().unwrap().clear();
+    stock.holds.store(false, Ordering::SeqCst);
+    bench.edits_beside(5);
+    bench.until("конца", |stock| stock.begun.lock().unwrap().len() == 4);
+    bench.quiet(STOCK);
+    for number in 6..10 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun(), named(&["voice"; 4]), "сделанное повторяют");
 }
 
 /// Служба падает, решая, чего ей не хватает. Остальных это не касается, а её не спрашивают до следующего проекта или пока не попросят попробовать снова: упала бы после каждой
