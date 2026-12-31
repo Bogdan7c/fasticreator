@@ -2,9 +2,12 @@
 //!
 //! Устроена как [`masks.cut_out`](super::cut_out): документа не меняет, берётся за дело сама и уступает показу. Нейросеть ей не нужна, поэтому и рука у неё своя.
 use super::{
+    super::replaced::Rest,
     asks::{Ask, Asks},
     cut_out::failed,
+    film_of,
     giving_way::giving_way,
+    is_replaced,
     known_films::{FilmOf, Lack, Named},
     survey::{Covering, Surveys},
 };
@@ -138,6 +141,8 @@ impl Craft for Cover {
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CoverErrand>> {
         let films = &now.memory.objects.masks().covers;
         self.asks.wakes(&now.memory.afresh);
+        let replaced = films.replaced();
+        replaced.wakes(&now.memory.afresh);
         let has_card = !films.lacks_card();
         let models = now.memory.models.catalogue();
         let recipe = now.settings.objects.cutting.recipe_by_names(models);
@@ -145,7 +150,7 @@ impl Craft for Cover {
         let mut documents: Vec<&'a Frozen> = now.open.documents.iter().collect();
         documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
         let (mut named, mut wanted) = (Vec::new(), Vec::new());
-        let mut known = HashSet::new();
+        let (mut known, mut sources) = (HashSet::new(), Vec::new());
         for frozen in documents {
             let survey = self.surveys.of(frozen.variant, &frozen.document, &recipe);
             for own in &survey.covers {
@@ -166,9 +171,16 @@ impl Craft for Cover {
                 if !known.insert(print) || !is_ours {
                     continue;
                 }
+                let source = film_of(&frozen.document, covering.source);
+                sources.extend(source);
+                let rest = source.map_or(Rest::Untouched, |source| replaced.rest_of(source));
+                // Ролик ещё меняют: возьмутся, как только перестанут.
+                let Some(mark) = rest.mark() else {
+                    continue;
+                };
                 let (clip, covering) = (own.clip, Arc::clone(covering));
                 let recipe = Arc::clone(&recipe);
-                let key = format!("{print:016x}-{}", films.turn_of(print));
+                let key = format!("{print:016x}-{}{mark}", films.turn_of(print));
                 wanted.push(Wanted::new(key, move || {
                     let errand = CoverErrand {
                         variant: frozen.variant,
@@ -183,6 +195,10 @@ impl Craft for Cover {
             }
         }
         films.names(now.open.project, named);
+        replaced.only(
+            sources.into_iter(),
+            now.settings.objects.files_checked_every,
+        );
         wanted
     }
 
@@ -218,7 +234,11 @@ impl Craft for Cover {
         if outcome.as_ref().err() == Some(&EngineError::Cancelled) {
             return Err(left());
         }
-        film.end(outcome.as_ref());
+        if is_replaced(covers, &outcome, underway) {
+            film.leaves();
+        } else {
+            film.end(outcome.as_ref());
+        }
         // О готовом сказали, и полка снова свободна.
         drop(outcome.map_err(|error| {
             eprintln!("Накидка не вышла: {error}");

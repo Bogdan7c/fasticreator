@@ -9,6 +9,7 @@
 //! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
 //! | [`masks`] | `masks.cut_out` и `tracking.surface.cover`: вырезанные предметы и то, что проходит перед поверхностью |
 //! | [`steady`] | `stabilize.study`: как шла камера и куда из-за этого сдвинуть каждый кадр |
+//! | [`replaced`] | Ролики, которые заменили посреди работы: когда за них браться снова |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
@@ -23,6 +24,7 @@ pub mod masks;
 pub mod networks;
 mod path;
 pub mod repair;
+mod replaced;
 pub mod search;
 mod seeking;
 pub mod steady;
@@ -38,6 +40,7 @@ use crate::engine::cache_gate::CacheGates;
 use kernel::Waker;
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use networks::Searching;
+use std::time::Duration;
 use steady::{KnownSteady, SteadyMeans};
 
 /// Службы этой папки.
@@ -84,6 +87,8 @@ pub struct ObjectChoices {
     pub cutting: Cutting,
     /// Сколько байт можно занять полке накидок.
     pub shelf_limit: u64,
+    /// Как часто смотреть на ролик, который заменили посреди работы.
+    pub files_checked_every: Duration,
 }
 
 impl Default for ObjectMeans {

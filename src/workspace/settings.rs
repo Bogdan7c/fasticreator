@@ -446,6 +446,7 @@ impl WorkspaceSettings {
                 searching: self.tracking.searching(),
                 cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
                 shelf_limit: self.storage.limit(),
+                files_checked_every: self.files_checked_every(),
             },
         }
     }
