@@ -1,5 +1,5 @@
 cache.clear	ещё не сделано
-cache.measure	ещё не сделано
+cache.forget	ещё не сделано
 cache.prepare	ещё не сделано
 cache.tidy	нет пути в окне
 captions.edit	ещё не сделано

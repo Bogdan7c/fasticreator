@@ -8,6 +8,7 @@ use super::{
     making::{Ended, do_everything, do_one},
     measure::HAND,
     pieces::Piece,
+    postponed::{Lack, Request},
     range::{AskedRange, FramesInput, do_range},
     told::{self, CLIPS, FRAMES, clips_of, frames_of, frames_total, totals_of},
     turns::{Drops, Urgent, Waits},
@@ -24,7 +25,7 @@ use crate::{
         underway::Underway,
     },
 };
-use kernel::{Reading, ReadingAsked, reasons};
+use kernel::{Frozen, Reading, ReadingAsked, reasons};
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,7 +61,15 @@ pub enum PrepareErrand {
     Range {
         /// Монтаж, о котором просили, каким его видно.
         document: Box<Project>,
-        range: AskedRange,
+        range: Box<AskedRange>,
+        request: Box<Request>,
+        #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
+        waits: Waits,
+    },
+    /// Просьба, которой не хватало места или масок. Монтаж — какой он теперь.
+    Again {
+        number: u64,
+        frozen: Box<Frozen>,
         #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
         waits: Waits,
     },
@@ -78,6 +87,43 @@ impl Prepare {
             urgent,
             grown: Mutex::new([0; 2]),
         }
+    }
+
+    /// Просьбы об отрезках, которым теперь есть чем заняться. Их ждёт человек, и идут они раньше всего, что готовят сами; а просьбе, ради которой бросают всё, уступают и они.
+    fn postponed<'a>(
+        &'a self,
+        now: &Situation<'a>,
+        is_cache_full: bool,
+    ) -> Vec<Wanted<'a, PrepareErrand>> {
+        if self.urgent.drops() == Some(Drops::Everything) {
+            return Vec::new();
+        }
+        let masks = now.memory.objects.masks();
+        let has_come = |variant, lack| match lack {
+            Lack::Room => !is_cache_full,
+            // Больше ничего не делают — тоже ответ: просьба кончится и скажет, чего не дождалась.
+            Lack::Masks(seen) => {
+                !masks.is_any_coming(now.open.project, variant) || masks.grown() != seen
+            }
+        };
+        let known = &now.memory.ahead.postponed;
+        let due = known.due(has_come).into_iter().filter_map(|due| {
+            let mut documents = now.open.documents.iter();
+            let Some(frozen) = documents.find(|own| own.variant == due.variant) else {
+                // Ветку убрали вместе с тем, о чём просили.
+                known.is_over(due.number);
+                return None;
+            };
+            Some(Wanted::new(due.key, move || {
+                let errand = PrepareErrand::Again {
+                    number: due.number,
+                    frozen: Box::new(frozen.clone()),
+                    waits: self.urgent.waits(Drops::LightWork),
+                };
+                Ordered::ahead(frozen.clone(), errand)
+            }))
+        });
+        due.collect()
     }
 
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
@@ -102,7 +148,7 @@ impl Craft for Prepare {
         Described {
             id: PREPARE,
             summary: "Готовит заранее то, без чего монтаж играет с заминками: файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
-                      копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка и, если кеш полон, ждёт места на паузе. Открытое окно готовит нужное само, когда рука спокойна; \
+                      копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Не хватило места в кеше или масок, которые ещё делают, — работа кончается и говорит об этом в waits_for, а просьба ждёт дальше под номером request: служба вернётся к ней сама (cache.waiting, cache.forget). Открытое окно готовит нужное само, когда рука спокойна; \
                       просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог.",
             doing: "Preparing the montage",
             occupation: HAND,
@@ -134,10 +180,16 @@ impl Craft for Prepare {
     ) -> Result<Ordered<PrepareErrand>, Refusal> {
         let frozen = asking.frozen()?;
         if let Some(frames) = input.frames {
+            let request = Box::new(Request {
+                variant: frozen.variant,
+                input: frames.clone(),
+                begun: None,
+            });
             let (document, range) = frames.read(&frozen, asking.settings)?;
             let errand = PrepareErrand::Range {
                 document: Box::new(document),
-                range,
+                range: Box::new(range),
+                request,
                 waits: self.urgent.waits(Drops::LightWork),
             };
             return Ok(Ordered::about(frozen, errand));
@@ -168,11 +220,13 @@ impl Craft for Prepare {
         {
             return Vec::new();
         }
+        let is_cache_full = known.preparing.is_cache_full(&now.memory.media.cache);
+        let again = self.postponed(now, is_cache_full);
         let choice = Choice {
             known,
             rules: now.settings.ahead,
             obstacles,
-            is_cache_full: known.preparing.is_cache_full(&now.memory.media.cache),
+            is_cache_full,
             drops: self.urgent.drops(),
             playhead: to_media_time(attention.looked_at().moment),
         };
@@ -205,7 +259,7 @@ impl Craft for Prepare {
                 wanted
             }
         });
-        wanted.collect()
+        again.into_iter().chain(wanted).collect()
     }
 
     fn inputs(&self, _: &PrepareErrand, _: &Project, _: &Knowledge) -> Inputs {
@@ -230,8 +284,24 @@ impl Craft for Prepare {
             }
             PrepareErrand::Asked { document, .. } => do_everything(document, underway),
             PrepareErrand::Range {
-                document, range, ..
-            } => do_range(document, range, underway),
+                document,
+                range,
+                request,
+                ..
+            } => do_range((document, range), (None, request), underway),
+            PrepareErrand::Again { number, frozen, .. } => {
+                let postponed = &underway.tools().ahead.known.postponed;
+                let Some(request) = postponed.starts(*number) else {
+                    // Сняли, пока работа ждала руки.
+                    return Ok(Made::told(Map::new()));
+                };
+                let read = request.input.clone().read(frozen, underway.settings());
+                let (document, range) = read.inspect_err(|_| {
+                    // Монтаж стал короче или кадры выключили: ждать больше нечего.
+                    postponed.is_over(*number);
+                })?;
+                do_range((&document, &range), (Some(*number), &request), underway)
+            }
         }
     }
 

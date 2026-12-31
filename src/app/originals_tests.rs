@@ -8,6 +8,7 @@ use crate::{
     },
     cache_making::Stop,
     editor::EditorCommand,
+    engine::cache_kind::CacheKind,
     model::time::Time,
 };
 use egui::{Key, Modifiers};
@@ -211,5 +212,38 @@ fn everything_counted_is_not_everything_written() {
     bench.finish();
     until(&mut bench.window, "показа", |window| {
         checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+}
+
+/// Отрезок доиграл и должен пойти сначала, а кадров на полке уже нет. Повтор ждёт готового так же, как и первый запуск, и начинается сам.
+#[test]
+fn a_repeat_waits_for_what_was_cleared() {
+    let mut bench = Bench::new("originals-repeat");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    let task = bench.finish();
+    let device = device(&mut bench.window);
+    until(&mut bench.window, "показа", |_| {
+        device.state().phase == PlaybackPhase::Playing
+    });
+    let print = task.print().unwrap();
+    std::fs::remove_dir_all(bench.film(FramesShelf::Originals, print)).unwrap();
+    let known = bench.window.app().engine_ports.ahead().clone();
+    known.cleared(CacheKind::Originals);
+    until(&mut bench.window, "конца отрезка", |_| {
+        device.state().phase != PlaybackPhase::Playing
+    });
+    assert_ne!(
+        device.state().phase,
+        PlaybackPhase::Playing,
+        "играть нечего"
+    );
+    bench.finish();
+    until(&mut bench.window, "повтора", |_| {
+        device.state().phase == PlaybackPhase::Playing
     });
 }

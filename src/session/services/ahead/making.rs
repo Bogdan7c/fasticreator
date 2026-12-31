@@ -1,5 +1,6 @@
 //! Как делают то, что готовят впрок: одно дело и всё, чего не хватает монтажу, одно за другим.
 use super::{
+    KnownAhead,
     helper::{self, Done, Pace, Watch},
     pieces::{Materials, Piece},
     told::totals_of,
@@ -29,7 +30,7 @@ use crate::{
 use kernel::reasons;
 use media_engine::{
     detail::DetailLook,
-    films::{FilmCoder, FilmFormat},
+    films::FilmFormat,
     time::{MediaRange, MediaTime},
     timeline::Timeline,
 };
@@ -47,9 +48,6 @@ use std::{
 
 /// Как часто смотреть, составлен ли план: считает его соседний поток.
 pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
-
-/// Как часто смотреть, не появилось ли места. Обычно об этом позвонят, а это на случай, если место освободили мимо программы.
-const LOOKS_FOR_ROOM_EVERY: Duration = Duration::from_millis(500);
 
 /// Окно говорит, чем помощник занят и сколько осталось.
 struct Seen<'a> {
@@ -182,21 +180,6 @@ pub(super) fn is_cache_full(underway: &Underway<'_>) -> bool {
     preparing.is_cache_full(&tools.media.memory.cache)
 }
 
-/// Ждёт места в кеше. Отказ — работу остановили.
-pub(super) fn wait_for_room(underway: &Underway<'_>) -> Result<(), Refusal> {
-    let has_room = underway.wait_while(LOOKS_FOR_ROOM_EVERY, || is_cache_full(underway));
-    has_room.then_some(()).ok_or_else(left)
-}
-
-/// Что делать, если кеш полон, а сделано не всё.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum WhenFull {
-    /// Кончить и сказать, чего не хватает.
-    Ends,
-    /// Ждать места: этого просил человек, и просьба живёт до конца.
-    Waits,
-}
-
 /// `None` — велели остановиться раньше, чем полка освободилась.
 fn hold_shelf(piece: &Piece, underway: &Underway<'_>) -> Option<Option<Writing>> {
     let gates = &underway.tools().ahead.gates;
@@ -247,11 +230,18 @@ fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
 /// Запоминает, что не вышло: от этого зависит, чего ещё не хватает.
 fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
     let known = &underway.tools().ahead.known;
+    if let Some(format) = piece.written_by() {
+        // Формат — дело видеокарты, а не проекта.
+        suspect(format, failure, underway);
+    }
+    known.hears_of(underway.project(), |known| remember(piece, failure, known));
+}
+
+fn remember(piece: &Piece, failure: &HelperFailure, known: &KnownAhead) {
     match piece {
         Piece::Footage(job, style) => {
             let source = job.source().display();
             eprintln!("{:?} для {source} не вышло: {failure:?}", job.kind());
-            suspect(style.format, failure, underway);
             known.footage.lost(job, style.format, failure);
         }
         Piece::Proxy(ProxyJob::Weigh { source, .. }) => {
@@ -260,9 +250,6 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
         }
         Piece::Proxy(ProxyJob::Make { part, recipe }) => {
             eprintln!("Копия {} не готова: {failure:?}", part.source.display());
-            if let FilmCoder::Card(format) = recipe.coder {
-                suspect(format, failure, underway);
-            }
             let (part, recipe) = (part.clone(), recipe.clone());
             known.proxies.lost(part, recipe, failure.clone());
         }
@@ -271,7 +258,6 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
                 "Кадры {shelf:?} куска {} не готовы: {failure:?}",
                 order.part
             );
-            suspect(order.style.format, failure, underway);
             known.frames.lost(order.print, order.style.format);
         }
         Piece::Frames(FrameJob::Weigh { parts, shown }) => {
@@ -285,7 +271,6 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
                 "Кадры {:?} куска {} не готовы: {failure:?}",
                 own.shelf, own.part
             );
-            suspect(own.style.format, failure, underway);
         }
     }
 }
@@ -344,9 +329,7 @@ pub(super) fn do_everything(document: &Project, underway: &Underway<'_>) -> Resu
         pieces.extend(copies);
         Ok((pieces, totals_of(&footage, &proxies)))
     };
-    let totals = work.one_by_one(&lacking, WhenFull::Ends, &mut |share| {
-        underway.report(share)
-    })?;
+    let totals = work.one_by_one(&lacking, &mut |share| underway.report(share))?;
     Ok(told(totals))
 }
 
@@ -386,7 +369,6 @@ impl<'a> Work<'a> {
     pub fn one_by_one(
         &self,
         lacking: &dyn Fn() -> Result<Lacking, Refusal>,
-        when_full: WhenFull,
         say: &mut dyn FnMut(f32),
     ) -> Result<Vec<Value>, Refusal> {
         let mut tried = HashSet::new();
@@ -395,11 +377,6 @@ impl<'a> Work<'a> {
             let next = pieces
                 .into_iter()
                 .find(|piece| !tried.contains(&piece.key()));
-            if next.is_some() && when_full == WhenFull::Waits && is_cache_full(self.underway) {
-                wait_for_room(self.underway)?;
-                // Пока ждали, могло перемениться всё.
-                continue;
-            }
             let next = next.filter(|_| !is_cache_full(self.underway));
             let Some(piece) = next else {
                 return Ok(totals);
@@ -467,6 +444,10 @@ fn share_of(totals: &[Value]) -> (f32, f32) {
 }
 
 pub(super) fn told(totals: Vec<Value>) -> Made {
-    let prepared = Value::Array(totals);
-    Made::told(Map::from_iter([("prepared".to_owned(), prepared)]))
+    Made::told(Map::from_iter([prepared(totals)]))
+}
+
+/// Под этим именем в итоге лежат числа, по строке на вид.
+pub(super) fn prepared(totals: Vec<Value>) -> (String, Value) {
+    ("prepared".to_owned(), Value::Array(totals))
 }

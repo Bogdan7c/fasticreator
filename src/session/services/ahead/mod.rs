@@ -26,6 +26,7 @@ pub mod measure;
 mod nurse;
 pub mod pace;
 pub mod pieces;
+pub mod postponed;
 pub mod prepare;
 pub mod range;
 pub mod stopwatch;
@@ -59,6 +60,7 @@ pub(super) fn all() -> Vec<Served> {
             urgent: urgent.clone(),
         }),
         Served::by(prepare::Prepare::beside(urgent)),
+        Served::by(postponed::Forget),
     ]
 }
 
@@ -86,6 +88,8 @@ pub struct KnownAhead {
     pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
     pub preparing: turns::Preparing,
+    /// Просьбы, которым сейчас не хватает места в кеше или чужой работы.
+    pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
     opened: Arc<Mutex<Option<ProjectTurn>>>,
 }
@@ -100,6 +104,7 @@ impl KnownAhead {
             frames,
             detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
+            postponed: postponed::Postponed::default(),
             opened: Arc::default(),
         }
     }
@@ -118,6 +123,23 @@ impl KnownAhead {
             self.proxies.forget_project();
             self.footage.forget_project();
             self.frames.forget_project();
+            self.postponed.forget();
+        }
+    }
+
+    /// Рассказывает памяти о неудаче работы, которую делали для `project`. Открыт уже другой — молчит: о его файлах она ничего не говорит, хотя бы они и были теми же самыми.
+    pub(in crate::session) fn hears_of(
+        &self,
+        project: Option<ProjectTurn>,
+        tell: impl FnOnce(&Self),
+    ) {
+        // Под этим замком прежний проект и забывают: между вопросом и рассказом его не сменят.
+        let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_late = (*opened)
+            .zip(project)
+            .is_some_and(|(opened, own)| own < opened);
+        if !is_late {
+            tell(self);
         }
     }
 
@@ -139,6 +161,19 @@ impl KnownAhead {
         self.proxies.calls(Arc::clone(wake));
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
+    }
+
+    /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.
+    pub fn swept(&self, kind: CacheKind) {
+        match kind {
+            CacheKind::Proxies => self.proxies.look_again(),
+            CacheKind::Frames => self.frames.look_at(FramesShelf::Playback),
+            CacheKind::Originals => self.frames.look_at(FramesShelf::Originals),
+            CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
+                self.footage.look_again();
+            }
+            _ => {}
+        }
     }
 
     /// Эту полку чистили: увиденное на ней и прежние неудачи забывают. Читает папку, поэтому зовут из работы или по просьбе человека.

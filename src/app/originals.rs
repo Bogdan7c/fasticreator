@@ -170,6 +170,7 @@ impl EditorApp {
         }
         let mut strip = ReadyStrip::default();
         let mut work = OriginalsWork::Rendering(0.0);
+        let is_settled = known.frames.settled().is_some();
         if let Some(counted) = &check.counted {
             let now = rendering(&known.preparing, FramesShelf::Originals);
             strip.rendering = now.and_then(|(order, share)| {
@@ -182,7 +183,8 @@ impl EditorApp {
             range: check.range,
             work,
         });
-        self.play_check(work == OriginalsWork::Ready);
+        // Полку могли почистить, и план об этом ещё считают: запустить показ по прежнему нельзя.
+        self.play_check(is_settled && work == OriginalsWork::Ready);
         Some(strip)
     }
 
@@ -200,9 +202,9 @@ impl EditorApp {
             check.plays_when_ready = false;
             return;
         }
-        let starts = check.plays_when_ready && is_ready;
-        let repeats = was_running && loops && position >= check.range.end();
-        if starts || repeats {
+        // Повтор — тот же первый запуск: он ждёт готового, как и тот.
+        check.plays_when_ready |= was_running && loops && position >= check.range.end();
+        if check.plays_when_ready && is_ready {
             check.plays_when_ready = false;
             let range = check.range;
             self.apply_transport_action(TransportAction::Play(PlayOrder::over(range)));

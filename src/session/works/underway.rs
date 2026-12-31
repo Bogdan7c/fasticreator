@@ -166,6 +166,11 @@ impl<'a> Underway<'a> {
         })
     }
 
+    /// Для какого проекта она. `None` — ни для какого.
+    pub fn project(&self) -> Option<ProjectTurn> {
+        self.about.map(|(project, _)| project)
+    }
+
     /// Номер этой работы.
     pub fn job(&self) -> JobId {
         self.run.id()
@@ -416,25 +421,6 @@ impl<'a> Underway<'a> {
             self.pause();
             // Себя среди ждущих записали раньше, чем спросили: звонок об экспорте, который начался с тех пор, сну уже не помешает — он кончится сразу.
             self.sleep(asleep);
-        }
-    }
-
-    /// Спит на паузе, пока правда `is_held`: ждут не видеокарту, а места на диске или чужую работу. Смотрят снова, когда кого-нибудь будит [`Attention`], и не реже чем через
-    /// `looks_every`. `false` — велели остановиться.
-    ///
-    /// [`Attention`]: super::attention::Attention
-    pub fn wait_while(&self, looks_every: Duration, is_held: impl Fn() -> bool) -> bool {
-        let _woken = self.tools().attention.wakes(self.waker());
-        loop {
-            self.look_at_inputs();
-            if self.should_stop() {
-                return false;
-            }
-            if !is_held() {
-                return self.resume();
-            }
-            self.pause();
-            self.sleep(looks_every);
         }
     }
 

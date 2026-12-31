@@ -121,9 +121,25 @@ impl KnownFootage {
         })));
     }
 
-    /// Кеш чистили: неудачи забываются. Сами полки забывает тот, чьи они.
+    /// Кеш чистили: и увиденное на полках, и неудачи забываются.
     pub fn look_at_disk(&self) {
+        self.look_again();
         self.0.tell(News::Afresh);
+    }
+
+    /// С полок убрали лишнее: что на них осталось, смотрят заново. Неудачи помнят дальше.
+    pub fn look_again(&self) {
+        self.0.asks_again(|asked| {
+            let FootageShelves {
+                clean,
+                detail,
+                smooth,
+            } = &asked.shelves;
+            clean.look_again();
+            detail.look_again();
+            smooth.look_again();
+            asked.editions = asked.shelves.editions();
+        });
     }
 
     /// Открыли другой проект: прежний монтаж ничего больше не просит.

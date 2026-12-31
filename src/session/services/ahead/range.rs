@@ -4,12 +4,14 @@
 //! отпечаток узнаёт он сам.
 use super::{
     helper::Pace,
-    making::{Ended, LOOKS_EVERY, WhenFull, Work, do_one, is_cache_full, told, wait_for_room},
+    making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
+    postponed::{Lack, Request},
 };
 use crate::{
     engine::{
         ahead::{
+            AskedFrames,
             footage::FootagePlan,
             frames::{
                 FrameJob, FramesPlan, FramesShelf, OriginalState, SeenVersion, Verdict,
@@ -20,13 +22,10 @@ use crate::{
         to_media_time,
     },
     model::project::Project,
-    session::{
-        services::objects::masks::MaskMemory,
-        works::{
-            craft::Made,
-            tools::Chosen,
-            underway::{Underway, left},
-        },
+    session::works::{
+        craft::Made,
+        tools::Chosen,
+        underway::{Underway, left},
     },
 };
 use kernel::{Frozen, ProjectTurn, reasons};
@@ -40,13 +39,10 @@ use operations::wire::{Around, time::Span};
 use protocol::{FormatId, LookId, Place, Refusal, RefusalCode, Sequence};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use serde_json::{Map, Value, json};
+use std::{collections::HashMap, sync::Arc};
 
-/// Как часто смотреть, делают ли ещё маски. Обычно об этом позвонят.
-const LOOKS_FOR_MASKS_EVERY: Duration = Duration::from_millis(500);
-
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FramesInput {
     /// Рисуют кусками по нескольку секунд: все, которых отрезок коснулся.
@@ -138,48 +134,34 @@ fn in_frames(refusal: Refusal) -> Refusal {
     refusal.in_field("frames")
 }
 
-/// Чем кончилось с кусками отрезка. Кусок, которому не хватило места в кеше, сюда не попадает: его дожидаются.
-#[derive(Default)]
-struct Tally {
-    ready: usize,
-    /// Ничего не нарисовано, и писать нечего.
-    empty: usize,
-    /// В кадре не всё посчитано, и считать это никто не собирается.
-    missing: usize,
-    failed: usize,
-    /// Пока рисовали, эти куски поправили: прежние никому не нужны.
-    outdated: usize,
-}
-
-impl Tally {
-    const fn settled(&self) -> usize {
-        self.ready + self.empty + self.missing + self.failed + self.outdated
-    }
-
-    const fn of(&mut self, outcome: Outcome) -> &mut usize {
-        match outcome {
-            Outcome::Ready => &mut self.ready,
-            Outcome::Empty => &mut self.empty,
-            Outcome::Early => &mut self.missing,
-            Outcome::Failed => &mut self.failed,
-            Outcome::Outdated => &mut self.outdated,
-        }
-    }
-}
-
 /// Чем кончилось с одним куском.
 #[derive(Clone, Copy)]
 enum Outcome {
-    Ready,
+    Ready(Written),
+    /// Ничего не нарисовано, и писать нечего.
     Empty,
-    /// Не всё, что должно быть в кадре, посчитано.
+    /// В кадре не всё посчитано, и считать это никто не собирается.
     Early,
+    /// Кеш полон, и класть его некуда.
+    NoRoom,
     Failed,
+    /// Пока рисовали остальные, его поправили: прежний никому не нужен.
     Outdated,
+}
+
+/// Кусок, который положили на полку.
+#[derive(Clone, Copy)]
+struct Written {
+    /// `None` — каким он вышел, знает только помощник.
+    print: Option<StackPrint>,
+    /// Номер полки до того, как за кусок взялись. Стал другим — её чистили.
+    era: u64,
 }
 
 /// Как сейчас обстоят дела с куском.
 enum Now {
+    /// Лежит на полке.
+    Ready(StackPrint),
     /// Рисовать его незачем или рано.
     Known(Outcome),
     /// `None` — отпечатка не знает никто: монтажа нет на экране.
@@ -188,7 +170,6 @@ enum Now {
 
 /// Как рисуют весь отрезок.
 struct Way<'a> {
-    asked: &'a AskedRange,
     document: &'a Project,
     pace: Pace,
     underway: &'a Underway<'a>,
@@ -196,40 +177,103 @@ struct Way<'a> {
     prints: HashMap<i64, StackPrint>,
 }
 
-impl Way<'_> {
-    fn masks(&self) -> &MaskMemory {
-        self.underway.tools().objects.memory().masks()
-    }
+type Settled = Vec<(i64, Outcome)>;
 
-    /// Дожидается масок и накидок, которые прямо сейчас делает другая служба. Ответ — прибавилось ли их с тех пор, как `seen`: если нет, то и кадрам, которым чего-то не хватило,
-    /// взять это неоткуда. Отказ — работу остановили.
-    fn gets_more_than(&self, seen: [u64; 2]) -> Result<bool, Refusal> {
-        let (project, variant) = (self.asked.project, self.asked.version.variant);
-        let is_coming = || self.masks().is_any_coming(project, variant);
-        if !self.underway.wait_while(LOOKS_FOR_MASKS_EVERY, is_coming) {
-            return Err(left());
+/// Что от просьбы уже сделано. Поправили монтаж — начинают сначала: куски в нём могли стать другими.
+#[derive(Clone)]
+pub(super) struct Begun {
+    version: SeenVersion,
+    left: Vec<i64>,
+    /// Готовое здесь — это обещание: лежит ли оно на полке, спрашивают у неё в самом конце.
+    settled: Settled,
+}
+
+/// Чем кончился один заход.
+struct Course {
+    rows: Vec<Value>,
+    /// Чего не хватило, чтобы кончить дело, и что к этому мигу сделано.
+    lack: Option<(Lack, Option<Begun>)>,
+    shown: Option<AskedFrames>,
+}
+
+/// Что вышло у одного захода по кускам.
+struct Drawn {
+    begun: Begun,
+    lack: Option<Lack>,
+}
+
+/// Под этим именем в итоге стоит, чего не хватило.
+const WAITS_FOR: &str = "waits_for";
+/// А под этим — номер просьбы, которая осталась ждать.
+const REQUEST: &str = "request";
+
+/// Исполняет просьбу об отрезке. Не хватило места или масок — работа кончается, а просьба остаётся ждать. `number` — под каким номером её уже помнят.
+pub(super) fn do_range(
+    (document, asked): (&Project, &AskedRange),
+    (number, request): (Option<u64>, &Request),
+    underway: &Underway<'_>,
+) -> Result<Made, Refusal> {
+    let postponed = &underway.tools().ahead.known.postponed;
+    let say = |share: f32| {
+        underway.report(share);
+        if let Some(number) = number {
+            postponed.did(number, share);
         }
-        let has_grown = self.masks().grown() != seen;
-        if has_grown {
-            // План монтажа об этом мог ещё не услышать.
-            let known = &self.underway.tools().ahead.known;
-            known.frames.sources_arrived();
+    };
+    let begun = request.begun.clone();
+    let course = match one_course((document, asked), begun, underway, &say) {
+        Ok(course) => course,
+        Err(refusal) => {
+            if let Some(number) = number {
+                if refusal.code == RefusalCode::Cancelled {
+                    postponed.is_interrupted(number);
+                } else {
+                    postponed.is_over(number);
+                }
+            }
+            return Err(refusal);
         }
-        Ok(has_grown)
+    };
+    let mut answer = Map::from_iter([prepared(course.rows)]);
+    if let Some((lack, begun)) = course.lack {
+        let request = Request {
+            begun,
+            ..request.clone()
+        };
+        if let Some(number) = postponed.waits(number, request, lack, course.shown) {
+            answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
+            answer.insert(REQUEST.to_owned(), json!(number));
+        }
+    } else if let Some(number) = number {
+        postponed.is_over(number);
     }
+    Ok(Made::told(answer))
 }
 
 /// Рисует кадры отрезка. Сперва готовит файлы, по которым их рисуют, — тоже только этого отрезка.
-pub(super) fn do_range(
-    document: &Project,
-    asked: &AskedRange,
+fn one_course(
+    (document, asked): (&Project, &AskedRange),
+    begun: Option<Begun>,
     underway: &Underway<'_>,
-) -> Result<Made, Refusal> {
+    say: &dyn Fn(f32),
+) -> Result<Course, Refusal> {
     let Some(work) = Work::of(document, Some(asked.range), underway)? else {
-        let footage = FootagePlan::default();
-        return Ok(told(rows_of(&footage, asked.shelf, &Tally::default())));
+        let mut rows = super::told::totals_of_footage(&FootagePlan::default());
+        rows.push(row_of(asked.shelf, &[], 0));
+        return Ok(Course {
+            rows,
+            lack: None,
+            shown: None,
+        });
     };
     let parts = Parts::of(&work, asked, underway)?;
+    // Пока просьба жива, на полосе над линейкой видно, что эти куски ждут.
+    let is_playback = asked.shelf == FramesShelf::Playback;
+    let shown = is_playback.then(|| {
+        let numbers = parts.numbers.iter().copied().collect();
+        let known = &underway.tools().ahead.known;
+        known.frames.asks(asked.version, numbers)
+    });
     // Сколько труда в файлах, до плана неизвестно: отдаём им первую половину, а кадрам — вторую. Файлов не нужно — вся полоса достаётся кадрам.
     let (pieces, _) = work.footage()?;
     let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
@@ -237,29 +281,45 @@ pub(super) fn do_range(
         let (pieces, plan) = work.footage()?;
         Ok((pieces, super::told::totals_of_footage(&plan)))
     };
-    let mut rows = work.one_by_one(&lacking, WhenFull::Waits, &mut |share| {
-        underway.report(share * share_of_files)
-    })?;
-    let mut say = |share: f32| underway.report(share_of_files + share * (1.0 - share_of_files));
-    let tally = parts.draw(document, underway, &mut say)?;
-    rows.push(row_of(asked.shelf, &tally));
-    Ok(told(rows))
+    let mut rows = work.one_by_one(&lacking, &mut |share| say(share * share_of_files))?;
+    let begun = begun.filter(|begun| begun.version == asked.version);
+    let begun = begun.unwrap_or_else(|| Begun {
+        version: asked.version,
+        left: parts.numbers.clone(),
+        settled: Vec::new(),
+    });
+    let (left, _) = work.footage()?;
+    let Drawn { begun, lack } = if !left.is_empty() && is_cache_full(underway) {
+        // Файлам не хватило места, а рисовать по неулучшенным незачем: такие кадры никому не нужны.
+        Drawn {
+            begun,
+            lack: Some(Lack::Room),
+        }
+    } else {
+        let mut say = |share: f32| say(share_of_files + share * (1.0 - share_of_files));
+        parts.draw(document, underway, begun, &mut say)?
+    };
+    rows.push(row_of(asked.shelf, &begun.settled, begun.left.len()));
+    Ok(Course {
+        rows,
+        lack: lack.map(|lack| (lack, Some(begun))),
+        shown,
+    })
 }
 
-fn rows_of(footage: &FootagePlan, shelf: FramesShelf, tally: &Tally) -> Vec<Value> {
-    let mut rows = super::told::totals_of_footage(footage);
-    rows.push(row_of(shelf, tally));
-    rows
-}
-
-fn row_of(shelf: FramesShelf, tally: &Tally) -> Value {
+/// `waiting` — сколько кусков осталось ждать вместе с просьбой.
+fn row_of(shelf: FramesShelf, settled: &[(i64, Outcome)], waiting: usize) -> Value {
+    let count = |is_so: fn(&Outcome) -> bool| {
+        let own = settled.iter().filter(|(_, outcome)| is_so(outcome));
+        own.count()
+    };
     json!({
         "what": shelf.kind(),
-        "ready": tally.ready,
-        "empty": tally.empty,
-        "missing": tally.missing,
-        "failed": tally.failed,
-        "outdated": tally.outdated,
+        "ready": count(|own| matches!(own, Outcome::Ready(_))),
+        "empty": count(|own| matches!(own, Outcome::Empty)),
+        "missing": waiting + count(|own| matches!(own, Outcome::Early | Outcome::NoRoom)),
+        "failed": count(|own| matches!(own, Outcome::Failed)),
+        "outdated": count(|own| matches!(own, Outcome::Outdated)),
     })
 }
 
@@ -302,53 +362,99 @@ impl<'a> Parts<'a> {
         &self,
         document: &Project,
         underway: &Underway<'_>,
+        begun: Begun,
         say: &mut dyn FnMut(f32),
-    ) -> Result<Tally, Refusal> {
-        let known = &underway.tools().ahead.known;
-        let shelf = self.asked.shelf;
-        let is_playback = shelf == FramesShelf::Playback;
-        // Пока просьба жива, на полосе над линейкой видно, что эти куски ждут.
-        let _asked = is_playback.then(|| {
-            let numbers = self.numbers.iter().copied().collect();
-            known.frames.asks(self.asked.version, numbers)
-        });
+    ) -> Result<Drawn, Refusal> {
         let calm = underway.settings().calm;
-        let pace = if is_playback {
+        let pace = match self.asked.shelf {
             // Готовые кадры уступают руке, даже когда о них попросили.
-            Pace {
+            FramesShelf::Playback => Pace {
                 before: calm,
                 during: calm,
-            }
-        } else {
-            Pace::ASKED
+            },
+            FramesShelf::Originals => Pace::ASKED,
         };
         let way = Way {
-            asked: self.asked,
             document,
             pace,
             underway,
             prints: self.prints_in(&*Self::plan(underway)?),
         };
-        let whole = self.numbers.len() as f32;
-        let mut tally = Tally::default();
-        let mut left = self.numbers.clone();
+        let masks = underway.tools().objects.memory().masks();
+        let Begun {
+            version,
+            mut left,
+            mut settled,
+        } = begun;
+        let whole = self.numbers.len().max(1) as f32;
+        let drawn = |left, settled, lack| Drawn {
+            begun: Begun {
+                version,
+                left,
+                settled,
+            },
+            lack,
+        };
         loop {
-            let seen = way.masks().grown();
+            let seen = masks.grown();
             let mut early = Vec::new();
-            for number in std::mem::take(&mut left) {
-                let done = tally.settled() + early.len();
+            for (at, number) in left.iter().enumerate() {
+                let done = settled.len() + early.len();
                 let mut say = |share: f32| say((done as f32 + share) / whole);
-                match self.draw_one(number, &way, &mut say)? {
-                    Outcome::Early => early.push(number),
-                    outcome => *tally.of(outcome) += 1,
+                match self.draw_one(*number, &way, &mut say)? {
+                    Outcome::NoRoom => {
+                        let rest = left[at..].iter().copied().chain(early).collect();
+                        return Ok(drawn(rest, settled, Some(Lack::Room)));
+                    }
+                    Outcome::Early => early.push(*number),
+                    outcome => settled.push((*number, outcome)),
                 }
             }
-            if early.is_empty() || !way.gets_more_than(seen)? {
-                tally.missing += early.len();
-                return Ok(tally);
+            let swept = self.take_swept(&mut settled, underway);
+            if !swept.is_empty() {
+                left = swept.into_iter().chain(early).collect();
+                continue;
             }
-            left = early;
+            // Спрашивают в этом порядке: у плёнки, которую больше не делают, новое число уже видно.
+            let is_coming = masks.is_any_coming(self.asked.project, version.variant);
+            if !early.is_empty() && (is_coming || masks.grown() != seen) {
+                return Ok(drawn(early, settled, Some(Lack::Masks(seen))));
+            }
+            let early = early.into_iter().map(|number| (number, Outcome::Early));
+            settled.extend(early);
+            return Ok(drawn(Vec::new(), settled, None));
         }
+    }
+
+    /// Забирает из готового то, чего на полке уже нет: пока рисовали остальные, её могли почистить. Такие куски рисуют снова.
+    fn take_swept(&self, settled: &mut Settled, underway: &Underway<'_>) -> Vec<i64> {
+        let ahead = &underway.tools().ahead;
+        let shelf = self.asked.shelf;
+        let era = ahead.gates.era(shelf.kind());
+        ahead.known.frames.look_at(shelf);
+        let shelves = ahead.known.frames.shelves();
+        let mut swept = Vec::new();
+        settled.retain_mut(|(number, outcome)| {
+            let Outcome::Ready(written) = outcome else {
+                return true;
+            };
+            let is_there = match written.print {
+                Some(print) => shelves.of(shelf).has(print),
+                // Каким вышел кусок, знает только помощник: верят ему, пока полку не чистили.
+                None => written.era == era,
+            };
+            if is_there {
+                return true;
+            }
+            if written.era == era {
+                // Полки не касались, а куска на ней нет: он не вышел, и снова не выйдет.
+                *outcome = Outcome::Failed;
+                return true;
+            }
+            swept.push(*number);
+            false
+        });
+        swept
     }
 
     fn draw_one(
@@ -358,21 +464,24 @@ impl<'a> Parts<'a> {
         say: &mut dyn FnMut(f32),
     ) -> Result<Outcome, Refusal> {
         let underway = way.underway;
-        let is_playback = self.asked.shelf == FramesShelf::Playback;
+        let shelf = self.asked.shelf;
         let mut draw = |piece| {
             let piece = Arc::new(piece);
             do_one(&piece, way.document, way.pace, underway, say)
         };
         loop {
+            let era = underway.tools().ahead.gates.era(shelf.kind());
             let plan = Self::plan(underway)?;
-            let print = match self.look_at(number, &plan, &way.prints) {
+            let mut print = match self.look_at(number, &plan, &way.prints) {
+                Now::Ready(print) => {
+                    let print = Some(print);
+                    return Ok(Outcome::Ready(Written { print, era }));
+                }
                 Now::Known(outcome) => return Ok(outcome),
                 Now::Missing(print) => print,
             };
-            if is_playback && is_cache_full(underway) {
-                // Пока ждали, монтаж могли и поправить: смотрят снова.
-                wait_for_room(underway)?;
-                continue;
+            if shelf == FramesShelf::Playback && is_cache_full(underway) {
+                return Ok(Outcome::NoRoom);
             }
             let mut ended = draw(self.piece(number, print))?;
             // Пока готовили файлы, монтаж на экране стал другим, а окно его ещё не пересобрало. Каким выйдет кусок, скажет помощник.
@@ -380,10 +489,11 @@ impl<'a> Parts<'a> {
                 && let Ended::Lost(refusal) = &ended
                 && is_about_another_montage(refusal)
             {
-                ended = draw(self.piece(number, None))?;
+                print = None;
+                ended = draw(self.piece(number, print))?;
             }
             return Ok(match ended {
-                Ended::Ready => Outcome::Ready,
+                Ended::Ready => Outcome::Ready(Written { print, era }),
                 Ended::Empty => Outcome::Empty,
                 Ended::TooEarly => Outcome::Early,
                 Ended::Lost(_) => Outcome::Failed,
@@ -449,7 +559,7 @@ impl<'a> Parts<'a> {
                 FramesShelf::Originals => part.original == OriginalState::Ready,
             };
             return if is_ready {
-                Now::Known(Outcome::Ready)
+                Now::Ready(part.whole)
             } else if part.is_waiting {
                 Now::Known(Outcome::Early)
             } else {

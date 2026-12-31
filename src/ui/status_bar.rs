@@ -5,7 +5,7 @@ use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder}
 use super::{program_notes, works_strip};
 use crate::config::AppConfig;
 use crate::model::project::Project;
-use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress};
+use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress, works::AwaitedNumber};
 
 const TEXT_SIZE: f32 = 11.0;
 /// Подписи стоят на одной линии с содержимым панелей над ними.
@@ -22,7 +22,7 @@ pub enum StatusWish {
     /// Ответ на подпись чужой программы.
     Note(NoteWish),
     /// Работа больше не нужна.
-    StopWork(u64),
+    StopWork(AwaitedNumber),
     /// Щёлкнули по итогу видео: его хотят разглядеть.
     Exports,
 }

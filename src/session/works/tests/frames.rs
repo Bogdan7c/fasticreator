@@ -20,10 +20,14 @@ use crate::{
         project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
         time::TimeRange,
     },
-    session::services::ahead::{
-        prepare::PREPARE,
-        told::{FRAMES, PROGRESS},
-        turns::Obstacles,
+    session::services::{
+        ahead::{
+            prepare::PREPARE,
+            told::{FRAMES, PROGRESS},
+            tries::TRY,
+            turns::Obstacles,
+        },
+        media::cache::CLEAR,
     },
     test_support::DirectEdits as _,
     workspace::ProxySettings,
@@ -94,11 +98,8 @@ impl Lab {
     }
 
     fn puts(&self, shelf: FramesShelf, order: &StackOrder) {
-        let name = match shelf {
-            FramesShelf::Playback => "frames",
-            FramesShelf::Originals => "originals",
-        };
-        let folder = self.folder.path().join(name);
+        let folder = self.folder.path().join("cache");
+        let folder = folder.join(shelf.kind().folder());
         let folder = folder.join(format!("{:016x}", order.print.number()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("film"), "film").unwrap();
@@ -206,31 +207,83 @@ fn what_nobody_counts_is_named_missing() {
     assert_eq!(lab.started(), 1);
 }
 
-/// Кеш полон, и рисовать отрезок некуда. Просьба не пропадает: она ждёт места и берётся за дело сама, как только оно появилось.
+/// Кеш полон, и рисовать отрезок некуда. Ждать можно и час, поэтому ждёт просьба, а не работа: помощник свободен для проб, а место появилось — отрезок рисуют без новой просьбы.
 #[test]
-fn a_range_waits_for_room() {
+fn a_range_waits_for_room_without_holding_the_helper() {
     let lab = Lab::with_three_clips();
     lab.wants(WhichFrames::OnlyAsked);
     lab.fills_cache(true);
     let order = || {
         lab.bench
-            .orders(lab.bench.owner, PREPARE, range("1s", "2s"))
+            .orders(lab.bench.owner, PREPARE, range("1s", "5s"))
     };
-    let job = order();
-    lab.stays_with(0);
-    assert!(!lab.bench.job(job).state.is_over(), "просьба ждёт места");
-    assert!(matches!(lab.bench.job(job).state, JobState::Paused));
-    lab.fills_cache(false);
-    lab.film_at(1);
-    lab.ends(Ok(()));
-    assert_eq!(counts(&lab.row(job)), [1, 0, 0, 0]);
-    // Ждать можно сколько угодно, но «Стоп» слышат и тут.
-    lab.fills_cache(true);
-    let job = order();
+    let JobState::Done { result } = lab.bench.ended(order()) else {
+        panic!("просьба держит руку помощника");
+    };
+    let result = result.unwrap();
+    assert_eq!(result["waits_for"], json!("room"));
+    assert_eq!(
+        counts(result["prepared"].as_array().unwrap().last().unwrap()),
+        [0, 2, 0, 0]
+    );
+    let trying = lab.bench.orders(lab.bench.owner, TRY, json!({}));
+    assert!(matches!(lab.waits_for(1), CacheTask::Check { .. }));
+    lab.fails();
+    lab.bench.ended(trying);
     lab.stays_with(1);
-    let session = lab.bench.host.session();
-    session.cancel_job(lab.bench.owner, job).unwrap();
-    assert!(matches!(lab.bench.ended(job), JobState::Cancelled));
+
+    lab.fills_cache(false);
+    assert_eq!(lab.film_at(2).part, 0);
+    lab.ends(Ok(()));
+    assert_eq!(lab.film_at(3).part, 1);
+    lab.ends(Ok(()));
+    lab.stays_with(3);
+    until("просьба исполнена", || {
+        lab.reads("cache.waiting").is_empty()
+    });
+
+    // Снять её можно, пока она ждёт.
+    lab.fills_cache(true);
+    lab.bench.ended(order());
+    let waiting = lab.reads("cache.waiting");
+    assert_eq!(waiting[0]["waits_for"], json!("room"));
+    let forget = json!({ "request": waiting[0]["request"] });
+    let forgotten = lab
+        .bench
+        .orders(lab.bench.owner, "cache.forget", forget.clone());
+    assert!(matches!(lab.bench.ended(forgotten), JobState::Done { .. }));
+    lab.fills_cache(false);
+    lab.stays_with(3);
+    let again = lab.bench.orders(lab.bench.owner, "cache.forget", forget);
+    assert!(matches!(lab.bench.ended(again), JobState::Failed { .. }));
+}
+
+/// Первый кусок записали, а пока рисовали второй, полку очистили. Готовым называют только то, что лежит на ней в конце: стёртое рисуют снова.
+#[test]
+fn what_was_cleared_on_the_way_is_drawn_again() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    // Клип, который просит убрать шум, в отрезок не попал, и чистить его сейчас незачем.
+    lab.bench.chosen.lock().unwrap().ahead.in_background = false;
+    lab.shows();
+    let prints: Vec<_> = (0..2).map(|part| lab.print_of(part)).collect();
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "5s"));
+    lab.renders(&lab.film_at(1), prints[0]);
+    let second = lab.film_at(2);
+    let clear = json!({ "kinds": ["frames"] });
+    let clearing = lab.bench.orders(lab.bench.owner, CLEAR, clear);
+    assert!(matches!(lab.bench.ended(clearing), JobState::Done { .. }));
+    lab.renders(&second, prints[1]);
+    let again = lab.film_at(3);
+    assert_eq!((again.part, again.print()), (0, Some(prints[0])));
+    lab.renders(&again, prints[0]);
+    assert_eq!(counts(&lab.row(job)), [2, 0, 0, 0]);
+    assert!(prints.iter().all(|print| {
+        let shelves = lab.known().frames.shelves();
+        shelves.playback.has(*print)
+    }));
 }
 
 /// Отрезка в монтаже нет, готовые кадры выключены, такого монтажа не бывает: отказывают сразу и по имени.

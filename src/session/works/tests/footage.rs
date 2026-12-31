@@ -7,7 +7,10 @@ use super::{
 use crate::{
     cache_making::CacheTask,
     engine::{
-        ahead::frames::{Verdict, WhichFrames},
+        ahead::{
+            footage::FootageJob,
+            frames::{Verdict, WhichFrames},
+        },
         cache_kind::CacheKind,
     },
     model::{
@@ -28,7 +31,7 @@ use crate::{
     },
     test_support::DirectEdits as _,
 };
-use kernel::Opened;
+use kernel::{Opened, ProjectTurn};
 use media_engine::{
     denoise::CleanPart,
     detail::DetailPart,
@@ -53,7 +56,11 @@ impl Lab {
     fn with_long_footage(asks: Asks, length: f64) -> Self {
         let lab = Self::new();
         lab.opens_footage(asks, length);
-        lab.bench.chosen.lock().unwrap().calm = Duration::from_millis(1);
+        let mut chosen = lab.bench.chosen.lock().unwrap();
+        chosen.calm = Duration::from_millis(1);
+        // Копии считают в своём потоке: успел он раньше — первым взвесят файл, а проверки здесь о самих файлах.
+        chosen.proxies.in_use = false;
+        drop(chosen);
         lab
     }
 
@@ -131,6 +138,7 @@ impl Lab {
 #[test]
 fn every_step_is_made_from_the_one_before() {
     let lab = Lab::with_footage(Asks::Everything);
+    lab.bench.chosen.lock().unwrap().proxies.in_use = true;
     let job = lab.bench.orders(lab.bench.owner, PREPARE, json!({}));
     lab.cleans(1);
     let states = |lab: &Lab| -> Vec<Value> {
@@ -249,7 +257,6 @@ fn footage_waits_for_the_export_unless_originals_are_checked() {
     {
         let mut chosen = lab.bench.chosen.lock().unwrap();
         chosen.ahead.in_background = false;
-        chosen.proxies.in_use = false;
         chosen.calm = PATIENCE * 10;
     }
     lab.shows();
@@ -268,7 +275,6 @@ fn footage_waits_for_the_export_unless_originals_are_checked() {
 #[test]
 fn a_hidden_window_does_not_stop_the_chain() {
     let lab = Lab::with_footage(Asks::Everything);
-    lab.bench.chosen.lock().unwrap().proxies.in_use = false;
     lab.wants(WhichFrames::Everything);
     lab.shows();
     lab.puts_clean(1);
@@ -308,7 +314,6 @@ fn another_format_is_taken_without_a_frame_of_the_window() {
 #[test]
 fn a_failed_piece_does_not_give_up_the_rest_of_the_file() {
     let lab = Lab::with_long_footage(Asks::CleanOnly, 16.0);
-    lab.bench.chosen.lock().unwrap().proxies.in_use = false;
     let job = lab.bench.orders(lab.bench.owner, PREPARE, json!({}));
     let first = lab.cleans(1);
     lab.fails();
@@ -342,4 +347,28 @@ fn a_failure_is_forgotten_with_the_project() {
     lab.opens_footage(Asks::CleanOnly, 2.0);
     lab.shows();
     assert_eq!(lab.cleans(3), part);
+}
+
+/// Работа прежнего проекта сорвалась, когда открыт уже другой, с тем же самым файлом. Её неудача о нём ничего не говорит: в новом проекте пробуют сами.
+#[test]
+fn a_late_failure_of_the_closed_project_is_not_believed() {
+    let lab = Lab::with_footage(Asks::CleanOnly);
+    lab.shows();
+    let part = lab.cleans(1);
+    let before = lab.bench.host.everywhere().project;
+    lab.opens_footage(Asks::CleanOnly, 2.0);
+    lab.shows();
+    fails_late(&lab, before, &FootageJob::Clean(part.clone()));
+    lab.shows();
+    let known = &lab.known().footage;
+    until("плана", || known.settled().is_some());
+    let jobs = known.plan().in_order(MediaTime::ZERO);
+    assert_eq!(jobs, [FootageJob::Clean(part)]);
+}
+
+fn fails_late(lab: &Lab, project: ProjectTurn, job: &FootageJob) {
+    let why = "The disk is full".to_owned().into();
+    lab.known().hears_of(Some(project), |known| {
+        known.footage.lost(job, FilmFormat::Hevc, &why);
+    });
 }

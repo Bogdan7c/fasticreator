@@ -180,6 +180,13 @@ impl KnownProxies {
         self.kept().loss.take()
     }
 
+    /// С полки убрали лишнее: что на ней осталось, смотрят заново. Неудачи помнят дальше.
+    pub fn look_again(&self) {
+        self.shelf().look_again();
+        self.planned
+            .asks_again(|asked| asked.edition = asked.shelf.edition());
+    }
+
     /// Кеш чистили: и копии, и неудачи забываются.
     pub fn look_at_disk(&self) {
         self.shelf().look_again();

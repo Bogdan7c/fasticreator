@@ -13,7 +13,12 @@ use crate::{
     },
     model::project::Project,
 };
-use media_engine::{detail::DetailLook, films::FilmStyle, stacks::StackOrder, timeline::PixelSize};
+use media_engine::{
+    detail::DetailLook,
+    films::{FilmCoder, FilmFormat, FilmStyle},
+    stacks::StackOrder,
+    timeline::PixelSize,
+};
 use std::path::Path;
 
 /// Плёнки, из которых рисуют готовые кадры.
@@ -122,6 +127,20 @@ impl Piece {
         match self {
             Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, *order)),
             _ => None,
+        }
+    }
+
+    /// Каким форматом видеокарты это пишут. `None` — ничего не пишут или пишет процессор.
+    pub const fn written_by(&self) -> Option<FilmFormat> {
+        match self {
+            Self::Footage(_, style) => Some(style.format),
+            Self::Proxy(ProxyJob::Make { recipe, .. }) => match recipe.coder {
+                FilmCoder::Card(format) => Some(format),
+                FilmCoder::Processor(_) => None,
+            },
+            Self::Frames(FrameJob::Render(_, order)) => Some(order.style.format),
+            Self::UnseenFrames(own) => Some(own.style.format),
+            Self::Proxy(ProxyJob::Weigh { .. }) | Self::Frames(FrameJob::Weigh { .. }) => None,
         }
     }
 
