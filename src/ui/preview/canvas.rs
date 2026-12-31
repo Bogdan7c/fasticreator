@@ -23,7 +23,7 @@ use crate::model::clip_style::{ClipStyle, CropEdge, CropInsets};
 use crate::model::ids::ClipId;
 use crate::model::mask::MaskVector;
 use crate::model::media::MediaKind;
-use crate::model::project::{Clip, LaidArea, Project, TrackKind};
+use crate::model::project::{Clip, LaidArea, Project, Track, TrackKind};
 // Импортируем точный размер кадра проекта: mapping не использует фиксированный 16:9.
 use crate::model::settings::FrameSize;
 use crate::model::time::Time;
@@ -972,10 +972,29 @@ fn editable_target_by_id(
 pub(super) fn clip_in_sight(document: &Project, clip: ClipId, playhead: Time) -> Option<&Clip> {
     let mut tracks = document.tracks().iter();
     let track = tracks.find(|track| track.clip(clip).is_some())?;
-    let draws = matches!(track.kind(), TrackKind::Video | TrackKind::Text);
     let clip = track.clip(clip)?;
-    let is_open = track.visible() && !track.locked() && draws;
-    (is_open && clip.timeline().contains(playhead)).then_some(clip)
+    (is_open(track) && clip.timeline().contains(playhead)).then_some(clip)
+}
+
+/// Все такие клипы, верхний первым. Дорожка находит их по времени сама: монтаж бывает в тысячи клипов, а под указателем это спрашивают каждый кадр.
+pub(super) fn clips_in_sight(document: &Project, playhead: Time) -> impl Iterator<Item = &Clip> {
+    let tracks = document.tracks().iter().filter(|track| is_open(track));
+    tracks.flat_map(move |track| {
+        let near = track.clip_indices_in_window(playhead, playhead);
+        let near = near.map(|place| &track.clips()[place]);
+        let mut seen: Vec<&Clip> = near
+            .filter(|clip| clip.timeline().contains(playhead))
+            .collect();
+        // На одной дорожке слоёв позже начавшийся клип лежит выше.
+        seen.reverse();
+        seen
+    })
+}
+
+/// Видна ли дорожка, не заперта ли и рисует ли картинку.
+fn is_open(track: &Track) -> bool {
+    let draws = matches!(track.kind(), TrackKind::Video | TrackKind::Text);
+    track.visible() && !track.locked() && draws
 }
 
 /// Короче этой доли половины кадра плечо от точки вращения до угла масштаб уже не меряет: малое
