@@ -352,10 +352,8 @@ fn cause_of_stumble(story: &Story, entry: &Entry, by: Option<Duration>) -> Cause
 }
 
 fn cause_of(story: &Story, entry: &Entry, late: Option<Duration>) -> Cause {
-    let Some(about) = entry.subjects().next() else {
-        return Cause::NoSingleStep;
-    };
-    let explanation: Explanation = story.explain(about);
+    // Спрашивают о самой записи, а не о её кадре: с кадром было и то, что этой беды вызвать не могло.
+    let explanation: Explanation = story.explain(entry.id);
     let needed = late.unwrap_or_default() / LEADING_SHARE;
     // Шаг бывает и из многих отрезков: десять проходов по 3 мс держали кадр дольше, чем одно чтение в 5.
     match explanation.leading(|entry| Step::of(entry.name())) {

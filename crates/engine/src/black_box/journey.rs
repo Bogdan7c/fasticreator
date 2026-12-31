@@ -3,7 +3,7 @@ use super::{
     incident::{Step, trigger_of},
     signals,
 };
-use recorder::{Fired, Kin, Signal, Story, TriggerKind};
+use recorder::{Entry, Fired, Kin, Signal, Story, TriggerKind};
 use std::{num::NonZeroUsize, time::Duration};
 use trace::Id;
 
@@ -72,8 +72,8 @@ pub struct JourneyEnd {
 impl Journey {
     pub(super) fn of(story: &Story, fired: Fired, signals: &[Signal]) -> Self {
         let trigger = trigger_of(story, fired, signals);
-        let subject = trigger.and_then(|entry| entry.subjects().next());
-        let Some(about) = subject else {
+        let subject = trigger.and_then(|entry| Some((entry, entry.subjects().next()?)));
+        let Some((harm, about)) = subject else {
             return Self {
                 // Сбережённому рукой записи-причины и не положено. У остальных она была, и её пропажа — не доказательство.
                 is_complete: trigger.is_some() || fired.kind == TriggerKind::Manual,
@@ -94,7 +94,7 @@ impl Journey {
             effects: link.effects.len(),
         });
         Self {
-            delays: delays(story, about),
+            delays: delays(story, harm),
             links: links.collect(),
             ends: chain
                 .arrivals
@@ -118,8 +118,8 @@ fn since(from: i64, until: i64) -> Duration {
 
 /// Одинаковые шаги — один ответ, а не десять: десять проходов видеокарты подряд складываются, а то, что шло одновременно, считается
 /// один раз.
-fn delays(story: &Story, about: Id) -> Vec<(Step, Duration)> {
-    let steps = story.explain(about);
+fn delays(story: &Story, harm: &Entry) -> Vec<(Step, Duration)> {
+    let steps = story.explain(harm.id);
     let steps = steps.time_by(|entry| Step::of(entry.name())).into_iter();
     let steps = steps.map(|(step, length)| (step, Duration::from_nanos(length)));
     let steps = steps.filter(|(_, length)| !length.is_zero());

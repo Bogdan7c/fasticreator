@@ -2,6 +2,9 @@
 //!
 //! Отрезки идут одновременно, поэтому их не складывают. У каждого названо своё время: без того, что он сам
 //! прождал другую причину. Ожидание работы в 40 мс, внутри которой 38 мс читался файл, указывает на чтение.
+//!
+//! За вину соперничают только те, кто мог вызвать именно эту беду: кто это, решает [`reach`].
+mod reach;
 mod waiting;
 
 use crate::{
@@ -9,8 +12,12 @@ use crate::{
     forms::by_name,
     story::Story,
 };
+use reach::{Reach, is_instant};
 use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 use trace::{EventId, Id, Level, Moment, Phase, Subsystem};
 use waiting::{Naming, Timed, Wait, is_work, wait};
 
@@ -23,7 +30,7 @@ pub struct Delay<'a> {
     #[serde(flatten)]
     pub period: Period,
     pub length_ns: u64,
-    /// Своё время внутри жизни кадра: без ожидания собственных причин.
+    /// Своё время внутри жизни кадра или самой беды: без ожидания собственных причин.
     pub own_ns: u64,
     /// На сколько края отрезка могут быть неверны.
     pub error_ns: u64,
@@ -185,23 +192,24 @@ impl<'a> Stretch<'a> {
 }
 
 impl Story {
+    /// На что ушло время у кадра или работы. Спросили о записи о вреде — кто вызвал именно этот вред: у опоздавшей видеокарты, пропавших
+    /// кадров и позднего показа одного и того же кадра виноваты бывают разные.
     pub fn explain(&self, about: impl Into<Id>) -> Explanation<'_> {
         let about = about.into();
         let graph = self.graph();
-        let origins = graph.origins(about);
-        let concerned = || std::iter::once(&about).chain(&origins);
+        let Reach {
+            ids: concerned,
+            customers,
+            during: held,
+        } = self.reach(about);
         let lived = self.lifetime(about);
         let mut points = Vec::new();
         let mut stretches = BTreeMap::<EventId, Stretch>::new();
-        let mut events: Vec<EventId> = concerned()
-            .flat_map(|id| match id {
-                Id::Event(event) => std::slice::from_ref(event),
-                id => graph.events(*id),
-            })
-            .copied()
-            .collect();
-        events.sort_unstable();
-        events.dedup();
+        let events_of = |id: &Id| graph.events(*id).iter().copied();
+        let mut events: BTreeSet<EventId> = concerned.iter().flat_map(events_of).collect();
+        // Заказчик рассказывает, откуда взялась работа, а его собственное время её не держало.
+        let of_customers = customers.iter().flat_map(events_of);
+        events.extend(of_customers.filter(|event| self.entry(*event).is_some_and(is_instant)));
         let entries = events.into_iter().filter_map(|event| self.entry(event));
         let entries: Vec<&Entry> = entries.collect();
         let mut cut = entries.clone();
@@ -274,7 +282,7 @@ impl Story {
                     Wait::Unclear => unclear.extend(cause.stretch.entry().map(|one| (one.id, one))),
                 }
             }
-            let own = own_time(waiter.period, lived, waited);
+            let own = own_time(waiter.period, held, waited);
             delays.push(Delay {
                 entry,
                 period: waiter.period,
@@ -290,9 +298,11 @@ impl Story {
             Id::Event(event) => self.entry(*event).is_none(),
             id => graph.events(**id).is_empty(),
         };
-        let mut unknown: Vec<IdText> = concerned().filter(is_silent).copied().map(IdText).collect();
+        let silent = concerned.iter().filter(is_silent).copied();
+        let mut unknown: Vec<IdText> = silent.map(IdText).collect();
         unknown.sort_unstable();
-        let during = lived.or(self.period()).unwrap_or(Period::ALWAYS);
+        let during = held.or(lived).or(self.period());
+        let during = during.unwrap_or(Period::ALWAYS);
         let blind = self.blind_below(Level::Telemetry, during);
         Explanation {
             about: IdText(about),
@@ -400,11 +410,11 @@ fn covered(mut spans: Vec<Period>) -> u64 {
     whole
 }
 
-/// Куски отрезка внутри жизни кадра без ожиданий. Ожидания пересекаются, поэтому вычитается их объединение.
-fn own_time(period: Period, lived: Option<Period>, waited: Vec<Period>) -> Vec<Period> {
+/// Куски отрезка внутри времени, когда кадр могли держать, без ожиданий. Ожидания пересекаются, поэтому вычитается их объединение.
+fn own_time(period: Period, held: Option<Period>, waited: Vec<Period>) -> Vec<Period> {
     // Кадр из одной записи о времени жизни не говорит: тогда берётся весь отрезок.
-    let window = match lived.filter(|lived| lived.from < lived.to) {
-        Some(lived) => match period.common(lived) {
+    let window = match held.filter(|held| held.from < held.to) {
+        Some(held) => match period.common(held) {
             Some(window) => window,
             None => return Vec::new(),
         },

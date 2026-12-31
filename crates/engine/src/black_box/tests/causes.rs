@@ -3,7 +3,7 @@ use super::*;
 use crate::black_box::{Cause, FragmentId, Happening, Incident, Opened, Step};
 use media_engine::journal as engine;
 use recorder::Levels;
-use trace::{FrameId, Level, Moment, PlanId, SubmissionId, Writer};
+use trace::{FrameId, JobId, Level, Moment, PlanId, SubmissionId, Writer};
 
 const LATE_BY: Duration = Duration::from_millis(130);
 /// Числа `why` из `docs/core/events.md`.
@@ -227,5 +227,52 @@ fn an_equal_share_of_two_steps_is_only_a_guess() {
             panic!("{told:?}");
         };
         assert!(!is_certain, "чтение по {piece} мс: {told:?}");
+    }
+}
+
+/// Видеокарта рисовала кадр 120 мс, и почти столько же за ним не приходило окно. Рисовать оно не мешало, поэтому в опоздании видеокарты виновата
+/// она одна. А от звука картинка отстала из-за обеих, и наверняка не скажешь.
+#[test]
+fn an_absent_window_is_no_excuse_for_a_late_card() {
+    let (frame, work, away) = (FrameId::new(7), SubmissionId::new(3), JobId::new(5));
+    for is_card_late in [true, false] {
+        let mut scene = Scene::at(Level::Telemetry);
+        let began = scene.past();
+        scene.span(&engine::PREPARE, frame, (0, 5), began);
+        let mut submit = scene.writer.event(&gpu::journal::SUBMIT);
+        let submit = submit.about(work).caused_by(frame);
+        submit.span(began + ms(5), began + ms(6));
+        let mut pass = scene.writer.event(&gpu::journal::PASS);
+        pass.about(work).span(began + ms(6), began + ms(126));
+        let mut window = scene.writer.event(&engine::WINDOW_AWAY);
+        window.about(away).span(began + ms(7), began + ms(130));
+        let mut handed = scene.writer.event(&engine::HANDED);
+        handed.about(frame).caused_by(work).caused_by(away).send();
+        let harm = if is_card_late {
+            &engine::LATE
+        } else {
+            &engine::DRIFT
+        };
+        let mut harm = scene.writer.event(harm);
+        let harm = harm.about(frame).value(Value::duration(LATE_BY));
+        if is_card_late {
+            let harm = harm.caused_by(work);
+            harm.value(Value::duration(Duration::ZERO)).send();
+        } else {
+            harm.caused_by(away).send();
+        }
+        let told = scene.told();
+        let delays = scene.delays(told.id);
+        let is_window_named = delays.iter().any(|(step, _)| *step == Step::WindowAway);
+        assert_eq!(is_window_named, !is_card_late, "{delays:?}");
+        if is_card_late {
+            assert_eq!(told.cause, surely(Step::Drawing));
+        } else {
+            let guess = Cause::Step {
+                step: Step::WindowAway,
+                is_certain: false,
+            };
+            assert_eq!(told.cause, guess);
+        }
     }
 }
