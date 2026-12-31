@@ -62,7 +62,7 @@ impl WantsNow for Hearing {
     fn want_now(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
         let files = needs.iter().map(|need| SeenFile::of(&need.source));
         let files = files.filter_map(Result::ok).collect();
-        self.want(listener, (needs, files), reach);
+        assert!(self.want(self.turn_now(), listener, (needs, files), reach));
     }
 }
 
@@ -116,7 +116,7 @@ fn transcriber() -> Transcriber {
             },
         };
         while !ends.load(Ordering::Acquire) {
-            own.listen(&means, &mut |sign| {
+            own.listen(own.turn_now(), &means, &mut |sign| {
                 assert!(
                     sign.is_alive && (0.0..=1.0).contains(&sign.share),
                     "{sign:?}"
@@ -353,14 +353,14 @@ fn listening_returns_when_everything_is_known() {
         },
     };
     let mut go_on = |_| true;
-    hearing.listen(&means, &mut go_on);
+    hearing.listen(hearing.turn_now(), &means, &mut go_on);
     assert_eq!(hearing.progress(), None, "ничего и не просили");
     let needs = |end| vec![need(source.clone(), 0.0, end, 0.0)];
     hearing.want_now(folder.listener(), needs(60.0), Reach::Everything);
-    hearing.listen(&means, &mut go_on);
+    hearing.listen(hearing.turn_now(), &means, &mut go_on);
     assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
     hearing.want_now(folder.listener(), needs(200.0), Reach::Everything);
-    hearing.listen(&means, &mut go_on);
+    hearing.listen(hearing.turn_now(), &means, &mut go_on);
     assert!(matches!(
         hearing.progress(),
         Some(SpeechProgress::Failed(_))
@@ -571,7 +571,7 @@ fn a_file_replaced_while_it_is_read_is_not_known() {
     let order = vec![need(source.clone(), 0.0, 5.0, 0.0)];
     hearing.want_now(folder.listener(), order, Reach::Everything);
     let mut looks = 0;
-    hearing.listen(&without_network(&writes), &mut |_| {
+    hearing.listen(hearing.turn_now(), &without_network(&writes), &mut |_| {
         looks += 1;
         // Сначала спрашивают, начинать ли, а дальше — уже посреди чтения.
         if looks == 2 {
@@ -598,14 +598,14 @@ fn a_replaced_file_is_heard_again() {
     let order = || vec![need(source.clone(), 0.0, 5.0, 0.0)];
     hearing.want_now(folder.listener(), order(), Reach::Everything);
     let means = without_network(&writes);
-    hearing.listen(&means, &mut |_| true);
+    hearing.listen(hearing.turn_now(), &means, &mut |_| true);
     assert_eq!(hearing.transcripts().of(&source).count(), 1);
 
     replace_file(&source, &silence());
     hearing.want_now(folder.listener(), order(), Reach::Everything);
     assert_eq!(hearing.transcripts().of(&source).count(), 0);
     assert_eq!(hearing.progress(), Some(SpeechProgress::Working(0.0)));
-    hearing.listen(&means, &mut |_| true);
+    hearing.listen(hearing.turn_now(), &means, &mut |_| true);
     assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
 }
 
@@ -623,12 +623,14 @@ fn a_text_refused_by_the_shelf_is_written_next_time() {
         is_over.set(true);
         false
     };
-    hearing.listen(&without_network(&busy), &mut |_| !is_over.get());
+    hearing.listen(hearing.turn_now(), &without_network(&busy), &mut |_| {
+        !is_over.get()
+    });
     assert!(matches!(
         hearing.progress(),
         Some(SpeechProgress::Working(_))
     ));
-    hearing.listen(&without_network(&writes), &mut |_| true);
+    hearing.listen(hearing.turn_now(), &without_network(&writes), &mut |_| true);
     assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
     let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
     assert_eq!(shelf.read(Section(0)), Some(Vec::new()));
