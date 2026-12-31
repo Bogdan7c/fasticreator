@@ -5,7 +5,7 @@ use super::{
     films::Tried,
     helper::{self, Pace},
     measure::{HAND, beside_projects, milliseconds},
-    turns::{Urgent, Waits},
+    turns::{Drops, Urgent, Waits},
 };
 use crate::{
     cache_making::CacheTask,
@@ -67,7 +67,7 @@ impl Craft for Try {
     fn order(&self, _: TryInput, asking: &Asking<'_>) -> Result<Ordered<TryErrand>, Refusal> {
         let errand = TryErrand {
             writing: asking.settings.proxies.writing.clone(),
-            waits: self.urgent.waits(),
+            waits: self.urgent.waits(Drops::LightWork),
         };
         Ok(beside_projects(errand, Priority::Interactive))
     }
@@ -84,7 +84,7 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
-        let tried = match helper::make(underway, &task, Pace::Asked, || (), &mut |_| ())? {
+        let tried = match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
             Ok(()) => recipe_check::last(&recipe).map_or_else(
                 || Tried::Fails("The result was not saved".to_owned().into()),
                 Tried::Works,

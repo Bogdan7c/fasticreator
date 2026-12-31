@@ -22,6 +22,8 @@ pub mod automation;
 pub mod black_box;
 pub mod cache_care;
 pub mod cache_folder;
+pub mod cache_gate;
+pub mod cache_kind;
 pub mod cache_making;
 pub mod coder;
 mod copies_guide;

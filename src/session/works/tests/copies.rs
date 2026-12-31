@@ -6,22 +6,14 @@ use super::{
 };
 use crate::{
     cache_making::{CacheTask, Stop},
-    engine::{
-        ahead::{proxies::ProxyRules, timeline_of},
-        file_paces::FileNote,
-    },
+    engine::file_paces::FileNote,
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Speed, TrackKind},
         time::TimeRange,
     },
-    session::services::ahead::{
-        prepare::{PREPARE, PROGRESS},
-        tries::TRY,
-        turns::Obstacles,
-    },
+    session::services::ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
     test_support::DirectEdits as _,
-    workspace::ProxySettings,
 };
 use kernel::Opened;
 use media_engine::{
@@ -60,13 +52,6 @@ impl Lab {
         lab
     }
 
-    /// Окно показывает этот монтаж, и рука в нём спокойна.
-    fn shows(&self) {
-        self.attention.watch(still());
-        let montage = Arc::new(timeline_of(&self.bench.document()).unwrap());
-        self.known().proxies.seek(Some(&montage), &rules());
-    }
-
     /// Помощник померил файл: кадр разбирают почти столько же, сколько он виден.
     fn weighs(&self, number: usize) {
         let CacheTask::WeighFile { source, .. } = self.waits_for(number) else {
@@ -93,20 +78,9 @@ impl Lab {
         self.known().proxies.shelf().keep_unmade(part).unwrap();
         self.ends(Ok(()));
     }
-
-    /// Чего быть не должно, тому дают время случиться.
-    fn stays_with(&self, started: usize) {
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(self.started(), started);
-    }
-
-    fn meets(&self, obstacles: Obstacles) {
-        assert!(self.known().preparing.meets(obstacles));
-        self.attention.stir();
-    }
 }
 
-fn seconds(at: f64) -> Time {
+pub(super) fn seconds(at: f64) -> Time {
     Time::try_from_secs_f64(at).unwrap()
 }
 
@@ -118,10 +92,6 @@ fn looking_at(second: f64) -> attention::Sight {
         },
         ..still()
     }
-}
-
-fn rules() -> ProxyRules {
-    ProxySettings::default().rules()
 }
 
 /// Программа просит приготовить монтаж и дожидается конца. Кусок, который не вышел, остальным не мешает.
@@ -143,10 +113,11 @@ fn a_program_prepares_the_montage_to_the_end() {
     let JobState::Done { result } = lab.bench.ended(job) else {
         panic!("подготовка не кончилась");
     };
-    let told = result.unwrap()["proxies"].clone();
-    let numbers = ["ready", "missing", "unmeasured"].map(|name| told[name].as_u64().unwrap());
+    let told = result.unwrap()["prepared"].as_array().unwrap().clone();
+    let proxies = told.last().unwrap();
+    let numbers = ["ready", "missing", "unmeasured"].map(|name| proxies[name].as_u64().unwrap());
     assert_eq!(numbers, [2, 0, 0]);
-    assert_eq!(lab.reads(PROGRESS), [told]);
+    assert_eq!(lab.reads(PROGRESS), told);
     let trial = CacheTask::Trial {
         format: FilmFormat::Hevc,
     };
@@ -164,7 +135,7 @@ fn without_a_window_copies_are_made_only_when_asked() {
     assert_eq!(refused.missing_right, Some(Right::Engineering));
     let told = lab.reads(PROGRESS);
     assert_eq!(
-        (&told[0]["what"], &told[0]["missing"]),
+        (&told[3]["what"], &told[3]["missing"]),
         (&json!("proxies"), &json!(0))
     );
 }

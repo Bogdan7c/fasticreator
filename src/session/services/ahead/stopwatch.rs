@@ -6,14 +6,14 @@ const TELLING: f32 = 0.05;
 
 /// Из чего складывается время работы.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Timing {
+pub struct Timing {
     /// Запуск помощника и видеокарты. От величины работы он не зависит.
-    pub(super) start: Duration,
+    pub start: Duration,
     /// Сама работа целиком.
-    pub(super) work: Duration,
+    pub work: Duration,
 }
 
-pub(super) struct Stopwatch {
+pub struct Stopwatch {
     counted: Duration,
     /// С какого момента идёт отсчёт. `None` — работа стоит.
     ticking: Option<Instant>,
@@ -22,7 +22,7 @@ pub(super) struct Stopwatch {
 }
 
 impl Stopwatch {
-    pub(super) const fn started(now: Instant) -> Self {
+    pub const fn started(now: Instant) -> Self {
         Self {
             counted: Duration::ZERO,
             ticking: Some(now),
@@ -30,7 +30,7 @@ impl Stopwatch {
         }
     }
 
-    pub(super) fn hold(&mut self, is_held: bool, now: Instant) {
+    pub fn hold(&mut self, is_held: bool, now: Instant) {
         if is_held {
             self.counted = self.worked(now);
         }
@@ -40,14 +40,14 @@ impl Stopwatch {
         };
     }
 
-    pub(super) fn note(&mut self, progress: f32, now: Instant) {
+    pub fn note(&mut self, progress: f32, now: Instant) {
         let seen = (self.worked(now), progress);
         let first = self.news.map_or(seen, |[first, _]| first);
         self.news = Some([first, seen]);
     }
 
     /// `None` — судить пока не по чему.
-    pub(super) fn timing(&self) -> Option<Timing> {
+    pub fn timing(&self) -> Option<Timing> {
         let [(first_at, first), (last_at, last)] = self.news?;
         if last - first < TELLING {
             return None;

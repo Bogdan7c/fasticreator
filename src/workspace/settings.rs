@@ -410,6 +410,7 @@ impl WorkspaceSettings {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
             proxies: self.proxies.rules(),
+            ahead: self.render_cache.rules(),
         }
     }
 

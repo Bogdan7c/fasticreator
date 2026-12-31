@@ -5,7 +5,7 @@
 use super::{
     films::{KnownFilms, Measuring},
     helper::{self, Pace},
-    turns::{Urgent, Waits},
+    turns::{Drops, Urgent, Waits},
 };
 use crate::{
     cache_making::CacheTask,
@@ -100,7 +100,7 @@ impl Craft for Measure {
         }
         let errand = MeasureErrand {
             formats,
-            waits: Some(self.urgent.waits()),
+            waits: Some(self.urgent.waits(Drops::Everything)),
         };
         Ok(beside_projects(errand, Priority::Interactive))
     }
@@ -136,7 +136,7 @@ impl Craft for Measure {
         for (place, format) in errand.formats.iter().enumerate() {
             let task = CacheTask::Trial { format: *format };
             shown.says(Some(*format), all - place);
-            match helper::make(underway, &task, Pace::Asked, || (), &mut |_| ())? {
+            match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
                 // Числа записал помощник.
                 Ok(()) => trials.refresh(*format),
                 Err(failure) => {

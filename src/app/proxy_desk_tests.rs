@@ -3,10 +3,11 @@
 use super::*;
 use crate::{
     app::{
+        cache_stand::{calm, ends},
         editing_tests::Window,
         library_media::{resolved_media_source, thumbnail_request_size},
     },
-    cache_making::{CacheEvent, CacheTask, Stop, fake::FakeState},
+    cache_making::{CacheTask, Stop, fake::FakeState},
     engine::{
         ahead::CardNotes,
         file_paces::{FileNote, FilePaces},
@@ -92,19 +93,7 @@ impl Bench {
     }
 
     fn wait(&mut self) {
-        let settings = self.window.app().workspace().settings().render_cache;
-        let pause = settings.start_after().as_secs_f64();
-        let now = |window: &Window| window.harness.ctx.input(|input| input.time);
-        let start = now(&self.window);
-        while now(&self.window) <= start + pause {
-            self.window.harness.step();
-        }
-        self.window.settle();
-        // Часы здесь свои, и спящая служба о них не знает.
-        self.window.app().engine_ports.attention().stir();
-        // Чего быть не должно, тому дают время случиться.
-        std::thread::sleep(Duration::from_millis(30));
-        self.window.settle();
+        calm(&mut self.window);
     }
 
     fn set(&mut self, change: impl FnOnce(&mut ProxySettings)) {
@@ -118,10 +107,7 @@ impl Bench {
     }
 
     fn end(&mut self, outcome: Result<(), Stop>) {
-        self.maker().events = vec![CacheEvent::Ended(outcome)];
-        self.until("помощник услышан", |bench| {
-            bench.maker().events.is_empty()
-        });
+        ends(&mut self.window, outcome);
     }
 
     /// Ждёт того, что делает не окно: пробы идут в потоке службы.

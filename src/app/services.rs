@@ -9,6 +9,8 @@ use super::{
 };
 use crate::engine::ahead::{CardNotes, KnownProxies, NotesOfCard};
 use crate::engine::detail_pace::DetailPace;
+#[cfg(test)]
+use crate::engine::file_paces::FilePaces;
 use crate::engine::format_trials::FormatTrials;
 use crate::workspace::ProxySettings;
 use crate::{
@@ -303,6 +305,20 @@ impl EngineServices {
         let models = crate::engine::models::fake::FakeModels::default();
         let cache_maker = crate::cache_making::fake::FakeMaker::default();
         let fake_maker = cache_maker.clone();
+        let nowhere = std::path::PathBuf::from("/nonexistent");
+        let format_trials = FormatTrials::within(nowhere.clone(), "test card");
+        let proxies = {
+            let scale = ProxySettings::default().scale();
+            let shelf = media_engine::proxies::ProxyShelf::open(nowhere.clone(), scale);
+            let trials = format_trials.clone();
+            let notes = move || {
+                Some(CardNotes {
+                    trials: trials.clone(),
+                    paces: FilePaces::within(nowhere.clone(), "test card"),
+                })
+            };
+            KnownProxies::new(shelf, Arc::new(notes))
+        };
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -322,7 +338,7 @@ impl EngineServices {
             solids: None,
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
-            format_trials: FormatTrials::within("/nonexistent".into(), "test card"),
+            format_trials,
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),
             frames_ahead: FrameDesk::new(
                 Surveying::Absent,
@@ -330,7 +346,7 @@ impl EngineServices {
                 FrameCosts::within("/nonexistent".into(), "test card"),
             ),
             originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
-            proxies: KnownProxies::absent(),
+            proxies,
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

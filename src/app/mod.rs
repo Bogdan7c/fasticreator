@@ -89,17 +89,19 @@ use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
 mod balance_actions;
 mod black_box_desk;
-mod copy_desk;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
 mod effect_tiles;
 mod export_desk;
+mod footage_desk;
 mod format_desk;
 pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 #[cfg(test)]
 mod black_box_tests;
+#[cfg(test)]
+mod cache_stand;
 mod file_dialogs;
 mod file_requests;
 #[cfg(test)]
@@ -117,7 +119,6 @@ mod picker;
 mod proxy_desk;
 mod record_desk;
 mod relink;
-mod smooth_desk;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -365,10 +366,8 @@ pub struct EditorApp {
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
-    clean: copy_desk::CleanDesk,
-    detail: copy_desk::DetailDesk,
-    detail_wait: cache_desk::detail_wait::DetailWait,
-    smooth: smooth_desk::SmoothDesk,
+    /// Какими полки улучшенных файлов были в прошлом кадре.
+    shelves_seen: footage_desk::ShelvesSeen,
     /// Когда открыли проект: нужное ему уборка кеша не трогает.
     project_opened: std::time::SystemTime,
     #[cfg(test)]
@@ -669,6 +668,10 @@ impl EditorApp {
         let known_proxies = engine_ports.ahead().proxies.clone();
         let window = controller.waker();
         known_proxies.calls(Arc::new(move || window.wake()));
+        let known = engine_ports.ahead();
+        let window = controller.waker();
+        known.footage.calls(Arc::new(move || window.wake()));
+        known.detail_pace.begins_with(services.detail_pace);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -785,10 +788,7 @@ impl EditorApp {
             frames_ahead: services.frames_ahead,
             originals: services.originals,
             proxies: proxy_desk::ProxyDesk::new(known_proxies),
-            clean: copy_desk::CleanDesk::default(),
-            detail: copy_desk::DetailDesk::default(),
-            detail_wait: cache_desk::detail_wait::DetailWait::new(services.detail_pace),
-            smooth: smooth_desk::SmoothDesk::default(),
+            shelves_seen: Default::default(),
             project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
@@ -877,9 +877,7 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.clean.forget();
-        self.detail.forget();
-        self.smooth.forget();
+        self.engine_ports.ahead().footage.forget_project();
         self.frames_ahead.forget_project();
         self.originals.close();
         self.proxies.forget_project();

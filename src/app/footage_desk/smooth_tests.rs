@@ -1,8 +1,11 @@
 //! Плавные кадры в настоящем окне: выбрать, дождаться, поменять мнение.
-use super::super::editing_tests::Window;
+use super::super::{
+    cache_stand::{calm, does, ends, until, working},
+    editing_tests::Window,
+};
 use crate::test_support::DirectEdits;
 use crate::{
-    cache_making::{CacheEvent, CacheTask, Stop},
+    cache_making::{CacheTask, Stop},
     editor::DocumentOrigin,
     model::{
         ids::ClipId,
@@ -64,21 +67,23 @@ pub(in crate::app) fn opened_file(
     (window, clip)
 }
 
-pub(in crate::app) fn wait(window: &mut Window) {
-    let settings = window.app().workspace().settings().render_cache;
-    let pause = settings.start_after().as_secs_f64();
-    let now = |window: &Window| window.harness.ctx.input(|input| input.time);
-    let start = now(window);
-    while now(window) <= start + pause {
-        window.harness.step();
-    }
-    window.settle();
+/// Ждёт, пока окно это скажет.
+pub(super) fn says(window: &mut Window, words: &str) {
+    until(window, words, |window| {
+        window.harness.query_by_label(words).is_some()
+    });
 }
 
-/// Последний кусок, который попросили нарисовать.
-pub(in crate::app) fn ordered(window: &mut Window) -> Option<SmoothPart> {
+/// Просили ли уже рисовать.
+pub(super) fn is_ordered(window: &mut Window) -> bool {
     let maker = window.app().fake_cache_maker.state();
-    maker.started.iter().rev().find_map(|task| match task {
+    let mut started = maker.started.iter();
+    started.any(|task| matches!(task, CacheTask::Smooth { .. }))
+}
+
+/// Ждёт, пока помощник возьмётся рисовать.
+pub(super) fn ordered(window: &mut Window) -> SmoothPart {
+    working(window, "плавных кадров", |task| match task {
         CacheTask::Smooth { part, .. } => Some(part.clone()),
         _ => None,
     })
@@ -92,30 +97,31 @@ fn smooth_frames_are_drawn_when_edits_calm_down_and_the_clip_says_so() {
     let document = window.harness.state().document();
     let rendering = document.clip(clip).unwrap().speed_rendering();
     assert_eq!(rendering.frames, FrameFill::Smooth);
-    window.harness.get_by_label("Drawing smooth frames… 0%");
-    assert!(ordered(&mut window).is_none(), "правка только что была");
-    wait(&mut window);
-    let part = ordered(&mut window).expect("рисовать пора");
+    says(&mut window, "Drawing smooth frames… 0%");
+    assert!(!is_ordered(&mut window), "правка только что была");
+    calm(&mut window);
+    let part = ordered(&mut window);
     assert_eq!(part.frames.len(), 60, "две секунды по тридцать");
 
     // Воспроизведение важнее: помощник ждёт.
     let play = TransportAction::TogglePlayback;
     window.app().apply_transport_action(play);
-    window.settle();
-    assert!(window.app().fake_cache_maker.state().is_held);
+    until(&mut window, "помощник замер", |window| {
+        window.app().fake_cache_maker.state().is_held
+    });
     window.app().apply_transport_action(play);
     window.settle();
 
-    window.app().fake_cache_maker.state().events = vec![CacheEvent::Progress(0.5)];
-    window.settle();
-    window.harness.get_by_label("Drawing smooth frames… 50%");
+    does(&mut window, 0.5);
+    says(&mut window, "Drawing smooth frames… 50%");
     let shelf = window.app().playback.shelves().smooth.clone();
     shelf.keep_unpainted(&part).unwrap();
-    window.app().fake_cache_maker.state().events = vec![CacheEvent::Ended(Ok(()))];
-    window.settle();
-    assert!(window.harness.query_by_label_contains("Drawing").is_none());
+    ends(&mut window, Ok(()));
+    until(&mut window, "готового", |window| {
+        window.harness.query_by_label_contains("Drawing").is_none()
+    });
     let count = window.app().fake_cache_maker.state().started.len();
-    wait(&mut window);
+    calm(&mut window);
     let drawn = window.app().fake_cache_maker.state();
     let again = drawn.started[count..].iter();
     let again = again.filter(|task| matches!(task, CacheTask::Smooth { .. }));
@@ -137,8 +143,8 @@ fn a_clip_with_enough_frames_has_nothing_to_choose() {
     window.settle();
     assert!(window.harness.query_by_label("Blend").is_none());
     window.click("Smooth");
-    wait(&mut window);
-    let part = ordered(&mut window).expect("рисовать пора");
+    calm(&mut window);
+    let part = ordered(&mut window);
     assert_eq!(
         part.frames.len(),
         90,
@@ -151,20 +157,17 @@ fn a_file_that_cannot_be_smoothed_is_left_alone() {
     let folder = TempDir::new("smooth-failed");
     let (mut window, _) = opened(&folder, 0.5);
     window.click("Smooth");
-    wait(&mut window);
-    assert!(ordered(&mut window).is_some());
-    let reason = "Transparent".to_owned();
-    window.app().fake_cache_maker.state().events = vec![CacheEvent::Ended(Err(Stop::from(reason)))];
-    window.settle();
-    window
-        .harness
-        .get_by_label("Smooth frames cannot be drawn for this file, so neighbors are mixed.");
+    calm(&mut window);
+    ordered(&mut window);
+    ends(&mut window, Err(Stop::from("Transparent".to_owned())));
+    says(
+        &mut window,
+        "Smooth frames cannot be drawn for this file, so neighbors are mixed.",
+    );
     // Передумали: рисовать больше нечего.
     window.click("Repeat");
-    assert!(
-        window
-            .harness
-            .query_by_label_contains("Smooth frames")
-            .is_none()
-    );
+    until(&mut window, "молчания", |window| {
+        let told = window.harness.query_by_label_contains("Smooth frames");
+        told.is_none()
+    });
 }

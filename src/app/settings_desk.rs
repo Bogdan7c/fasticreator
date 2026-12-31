@@ -409,9 +409,7 @@ impl EditorApp {
             self.originals.look_at_disk();
             self.proxies.look_at_disk();
             self.cache_desk.forget();
-            self.clean.forget();
-            self.detail.forget();
-            self.smooth.forget();
+            self.engine_ports.ahead().footage.look_at_disk();
         }
     }
 }

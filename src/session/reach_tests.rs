@@ -17,7 +17,8 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 38] = [
+const WHOLE: [&str; 39] = [
+    "cache.clips",
     "cache.formats",
     "cache.measure",
     "cache.progress",

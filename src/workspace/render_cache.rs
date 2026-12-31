@@ -1,5 +1,5 @@
 //! Как считать кадры впрок: раздел `[render_cache]` файла настроек.
-use crate::engine::format_trials::FormatTrials;
+use crate::engine::{ahead::AheadRules, format_trials::FormatTrials};
 use crate::preferences::described::described;
 use media_engine::{
     films::{FilmFormat, FilmQuality, FilmStyle},
@@ -88,12 +88,18 @@ impl RenderCacheSettings {
         Duration::from_secs(seconds.clamp(*waits.start(), *waits.end()).into())
     }
 
-    /// Чем писать следующий кусок.
-    pub fn style(&self, trials: &FormatTrials) -> FilmStyle {
-        FilmStyle {
-            format: self.video.unwrap_or_else(|| trials.best()),
+    /// Те же настройки языком движка.
+    pub const fn rules(&self) -> AheadRules {
+        AheadRules {
+            in_background: self.in_background,
+            format: self.video,
             quality: self.quality,
         }
+    }
+
+    /// Чем писать следующий кусок.
+    pub fn style(&self, trials: &FormatTrials) -> FilmStyle {
+        self.rules().style(trials)
     }
 }
 

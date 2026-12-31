@@ -5,7 +5,11 @@
 //! | [`effects`] | `effect.check`: проба незнакомых эффектов, и чтение `effect.trials` |
 //! | [`measure`] | `cache.measure`: какие форматы даются видеокарте, и чтение `cache.formats` |
 //! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
-//! | [`prepare`] | `cache.prepare`: лёгкие копии впрок и по просьбе, и чтение `cache.progress` |
+//! | [`prepare`] | `cache.prepare`: за что взяться сейчас |
+//! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
+//! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
+//! | [`told`] | Чтения `cache.progress` и `cache.clips` |
+//! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
 //! | [`films`] | Что известно о записи плёнок кеша |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
@@ -15,16 +19,24 @@
 pub mod effects;
 pub mod films;
 mod helper;
+pub mod making;
 pub mod measure;
 mod nurse;
+pub mod pace;
+pub mod pieces;
 pub mod prepare;
+pub mod stopwatch;
+pub mod told;
 pub mod tries;
 pub mod turns;
 
 use crate::{
     cache_making::{self, CacheTask, Minder, Stop},
     effect_trial::{HelperJudge, Judge, KnownEffects},
-    engine::ahead::KnownProxies,
+    engine::{
+        ahead::{KnownFootage, KnownProxies},
+        cache_gate::CacheGates,
+    },
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use media_engine::playback::Wake;
@@ -61,6 +73,10 @@ pub struct KnownAhead {
     pub films: films::KnownFilms,
     /// Каким файлам монтажа нужны лёгкие копии и чего ещё нет.
     pub proxies: KnownProxies,
+    /// Чего не хватает клипам, которые просили улучшить кадры файлов.
+    pub footage: KnownFootage,
+    /// Как быстро видеокарта прибавляет детали.
+    pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
     pub preparing: turns::Preparing,
 }
@@ -71,6 +87,8 @@ impl KnownAhead {
             effects: KnownEffects::default(),
             films: films::KnownFilms::default(),
             proxies,
+            footage: KnownFootage::default(),
+            detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
         }
     }
@@ -80,6 +98,7 @@ impl KnownAhead {
         self.effects.calls(Arc::clone(wake));
         self.films.calls(Arc::clone(wake));
         self.proxies.calls(Arc::clone(wake));
+        self.footage.calls(Arc::clone(wake));
     }
 }
 
@@ -105,6 +124,8 @@ impl Makers {
 pub struct Ahead {
     pub(super) judging: Judging,
     pub(super) making: Making,
+    /// Как запись в кеш расходится с его очисткой.
+    pub gates: CacheGates,
     pub known: KnownAhead,
 }
 
@@ -119,6 +140,7 @@ impl Ahead {
         Self {
             judging,
             making,
+            gates: CacheGates::default(),
             known,
         }
     }

@@ -99,6 +99,7 @@ impl EditorApp {
             reads_files: !self.media.is_idle(),
             window_needs_helper,
             window_cannot_wait: self.next_original(style).is_some(),
+            checks_originals: self.checks_originals(),
         };
         if self.engine_ports.ahead().preparing.meets(obstacles) {
             self.engine_ports.attention().stir();

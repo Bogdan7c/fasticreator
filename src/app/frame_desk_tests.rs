@@ -1,6 +1,6 @@
 //! Готовые кадры в настоящем окне: что считается впрок, в каком порядке и что видно на таймлайне.
 use super::{
-    super::{editing_tests::Window, originals::OriginalsDesk},
+    super::{cache_stand::calm, editing_tests::Window, originals::OriginalsDesk},
     *,
 };
 use crate::{
@@ -46,14 +46,7 @@ impl Bench {
 
     /// Правки стихли, и окно взялось за работу.
     pub(in crate::app) fn wait(&mut self) {
-        let settings = self.window.app().workspace().settings().render_cache;
-        let pause = settings.start_after().as_secs_f64();
-        let now = |window: &Window| window.harness.ctx.input(|input| input.time);
-        let start = now(&self.window);
-        while now(&self.window) <= start + pause {
-            self.window.harness.step();
-        }
-        self.window.settle();
+        calm(&mut self.window);
     }
 
     pub(in crate::app) fn set(&mut self, change: impl FnOnce(&mut RenderCacheSettings)) {

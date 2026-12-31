@@ -1,16 +1,17 @@
 //! Стенд служб, которым нужен помощник кеша: сам помощник подставной, а ряд, очередь видео, кодер под расписку и память служб настоящие.
-use super::*;
+use super::{card::still, *};
 use crate::{
     cache_making::{CacheEvent, CacheTask, Stop, fake::FakeMaker},
     engine::{
-        ahead::{CardNotes, KnownProxies},
+        ahead::{CardNotes, KnownProxies, timeline_of},
+        cache_gate::CacheGates,
         file_paces::FilePaces,
         format_trials::FormatTrials,
         ports::{ForFile, Kit, Workshop},
         shelves::Shelves,
     },
     export::ExportJobId,
-    session::services::ahead::{Ahead, KnownAhead, Makers},
+    session::services::ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
     workspace::ProxySettings,
 };
 use media_engine::proxies::ProxyShelf;
@@ -19,7 +20,10 @@ use protocol::Place;
 const CARD: &str = "test card";
 
 /// Мастерская без видеокарты, но с её записями: помощник открывает карту сам.
-struct Notes(FormatTrials);
+struct Notes {
+    trials: FormatTrials,
+    shelves: Shelves,
+}
 
 impl Workshop for Notes {
     fn kit(&self) -> Result<Kit, Refusal> {
@@ -27,14 +31,14 @@ impl Workshop for Notes {
     }
 
     fn shelves(&self) -> Result<Shelves, Refusal> {
-        Ok(Shelves::within("/nonexistent"))
+        Ok(self.shelves.clone())
     }
 
     fn for_file(&self) -> Result<ForFile, Refusal> {
         Ok(ForFile {
             shelves: self.shelves()?,
             prepared: Default::default(),
-            trials: self.0.clone(),
+            trials: self.trials.clone(),
         })
     }
 }
@@ -46,6 +50,10 @@ pub(super) struct Lab {
     pub desk: ExportDesk,
     pub exports: FakeRunner,
     pub folder: TempDir,
+    /// Полки улучшенных файлов: одни у окна и у служб.
+    pub shelves: Shelves,
+    /// Чистить кеш проверка может и сама.
+    pub gates: CacheGates,
 }
 
 impl Lab {
@@ -69,14 +77,20 @@ impl Lab {
             };
             KnownProxies::new(shelf, Arc::new(notes))
         };
+        let shelves = Shelves::within(folder.path().join("shelves"));
+        let mut gates = CacheGates::default();
         let bench = Bench::with(|tools| {
             tools.attention = attention.clone();
-            tools.workshop = Arc::new(Notes(trials));
+            tools.workshop = Arc::new(Notes {
+                trials,
+                shelves: shelves.clone(),
+            });
             let makers = Makers {
                 making: fake::making(&maker),
                 ..fake::makers()
             };
             tools.ahead = Ahead::new(makers, proxies, &attention);
+            gates = tools.ahead.gates.clone();
         });
         Self {
             bench,
@@ -85,7 +99,32 @@ impl Lab {
             desk,
             exports,
             folder,
+            shelves,
+            gates,
         }
+    }
+
+    /// Окно показывает открытый монтаж, и рука в нём спокойна.
+    pub fn shows(&self) {
+        self.attention.watch(still());
+        let montage = timeline_of(&self.bench.document(), &self.shelves);
+        let montage = Arc::new(montage.unwrap());
+        let known = self.known();
+        let rules = ProxySettings::default().rules();
+        known.proxies.seek(Some(&montage), &rules);
+        let format = self.trials_of_helper().best();
+        known.footage.seek(Some(&montage), &self.shelves, format);
+    }
+
+    /// Чего быть не должно, тому дают время случиться.
+    pub fn stays_with(&self, started: usize) {
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(self.started(), started);
+    }
+
+    pub fn meets(&self, obstacles: Obstacles) {
+        assert!(self.known().preparing.meets(obstacles));
+        self.attention.stir();
     }
 
     pub fn known(&self) -> &KnownAhead {

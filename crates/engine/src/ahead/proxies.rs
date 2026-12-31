@@ -136,6 +136,14 @@ impl ProxyPlan {
         weigh.chain(make).collect()
     }
 
+    /// Нужно ли ещё начатое.
+    pub fn still_wants(&self, job: &ProxyJob) -> bool {
+        match job {
+            ProxyJob::Weigh { source, .. } => self.unknown.iter().any(|(file, ..)| file == source),
+            ProxyJob::Make { part, .. } => self.missing.iter().any(|(one, _)| one == part),
+        }
+    }
+
     /// По чему сейчас идёт монтаж. `None` — то так, то этак: судить о скорости рано.
     pub const fn footage(&self) -> Option<Footage> {
         match (self.ready, !self.has_work()) {

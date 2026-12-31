@@ -22,7 +22,7 @@ use crate::{
     },
     session::services::ahead::{Ahead, Judging, Makers, Making},
     test_support::DirectEdits as _,
-    workspace::ProxySettings,
+    workspace::{ProxySettings, RenderCacheSettings},
 };
 use kernel::reasons;
 use media_engine::{Gpu, Neural, test_support::media};
@@ -198,6 +198,7 @@ pub fn settings() -> Choices {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
         proxies: ProxySettings::default().rules(),
+        ahead: RenderCacheSettings::default().rules(),
     })
 }
 

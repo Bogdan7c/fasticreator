@@ -7,7 +7,10 @@ use super::{
 };
 use crate::{
     engine::{
-        ahead::proxies::ProxyRules, automation::Hearing, ports::Workshop, provider::examine_until,
+        ahead::{AheadRules, proxies::ProxyRules},
+        automation::Hearing,
+        ports::Workshop,
+        provider::examine_until,
         shelves::FootageLooks,
     },
     media::{MediaPath, SourceReport},
@@ -167,6 +170,8 @@ pub struct Chosen {
     pub looks: FootageLooks,
     /// Каким файлам и как делать лёгкие копии.
     pub proxies: ProxyRules,
+    /// Готовить ли кадры, пока о них не просили, и чем писать.
+    pub ahead: AheadRules,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.

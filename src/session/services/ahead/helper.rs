@@ -17,43 +17,53 @@ use std::time::Duration;
 /// Как часто спрашивать, свободен ли кодер: прежний помощник выходит сам, и обычно это мгновение.
 const LOOKS_EVERY: Duration = Duration::from_millis(30);
 
-/// Чего ждать, прежде чем занять видеокарту.
+/// Сколько покоя ждать. Показ и экспорт ждут всегда.
 #[derive(Clone, Copy)]
-pub(super) enum Pace {
-    /// Об этом попросили сейчас: ждут только показ и экспорт.
-    Asked,
-    /// Готовят впрок: ждут ещё и покоя, а рука на ползунке посреди дела снова важнее.
-    Ahead {
-        /// Сколько рука должна не двигаться.
-        calm: Duration,
-    },
+pub(super) struct Pace {
+    /// Прежде чем занять видеокарту.
+    pub before: Duration,
+    /// Посреди дела: рука на ползунке снова важнее, пока не успокоится на столько.
+    pub during: Duration,
 }
 
 impl Pace {
-    const fn calm(self) -> Duration {
-        match self {
-            Self::Asked => Duration::ZERO,
-            Self::Ahead { calm } => calm,
-        }
-    }
+    /// Об этом попросили сейчас.
+    pub const ASKED: Self = Self {
+        before: Duration::ZERO,
+        during: Duration::ZERO,
+    };
 }
 
-/// Делает дело от начала до конца. `begin` зовут, когда кодер уже в руках и процесс вот-вот начнётся; то, что оно вернуло, держат, пока помощник жив. Внутренний ответ —
-/// чем кончил сам помощник, внешний отказ — ему и не дали: остановили работу или он не завёлся.
-pub(super) fn make<Held>(
+/// Кто следит за помощником: окно говорит человеку, чем тот занят и сколько осталось.
+pub(super) trait Watch {
+    /// Кодер в руках, и процесс вот-вот начнётся. После экспорта начинают заново.
+    fn begins(&self);
+    /// Стоит ли он сейчас. Говорят об этом много раз в секунду.
+    fn holds(&self, is_held: bool);
+}
+
+/// Следить некому.
+impl Watch for () {
+    fn begins(&self) {}
+    fn holds(&self, _: bool) {}
+}
+
+/// Делает дело от начала до конца. Внутренний ответ — чем кончил сам помощник, внешний отказ — ему и не дали: остановили работу или он не завёлся.
+pub(super) fn make(
     underway: &Underway<'_>,
     task: &CacheTask,
     pace: Pace,
-    begin: impl Fn() -> Held,
+    watch: &dyn Watch,
     say: &mut dyn FnMut(f32),
 ) -> Result<Result<(), HelperFailure>, Refusal> {
     let tools = underway.tools();
     let minder = ByTheRules {
         nurse: ByTheRow(underway),
         pace,
+        watch,
     };
     loop {
-        if !underway.wait_until_free(pace.calm()) {
+        if !underway.wait_until_free(pace.before) {
             return Err(left());
         }
         let Some(_coder) = tools.attention.borrow_coder() else {
@@ -61,7 +71,7 @@ pub(super) fn make<Held>(
             underway.wait_for_news_within(LOOKS_EVERY);
             continue;
         };
-        let _held = begin();
+        watch.begins();
         match (tools.ahead.making)(task, &minder, say) {
             Ok(()) => return Ok(Ok(())),
             Err(Stop::Failed(failure)) => return Ok(Err(failure)),
@@ -80,6 +90,7 @@ pub(super) fn make<Held>(
 struct ByTheRules<'a> {
     nurse: ByTheRow<'a>,
     pace: Pace,
+    watch: &'a dyn Watch,
 }
 
 impl Minder for ByTheRules<'_> {
@@ -91,12 +102,11 @@ impl Minder for ByTheRules<'_> {
         let underway = self.nurse.0;
         let attention = &underway.tools().attention;
         if !self.nurse.keeps_waiting() || attention.is_exporting() {
-            Wish::Leave
-        } else if attention.eyes_wait() || attention.calm_in(self.pace.calm()).is_some() {
-            Wish::Hold
-        } else {
-            Wish::Go
+            return Wish::Leave;
         }
+        let is_held = attention.eyes_wait() || attention.calm_in(self.pace.during).is_some();
+        self.watch.holds(is_held);
+        if is_held { Wish::Hold } else { Wish::Go }
     }
 
     /// Помощник уже стоит, и пока глаза ждут, стоит и работа: заказчик видит паузу. О конце показа и о начале экспорта позвонят. А покой наступает сам, и смотрят на него

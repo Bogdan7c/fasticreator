@@ -8,6 +8,7 @@ mod drafts_kept;
 mod effect_checks;
 mod endings;
 mod files;
+mod footage;
 mod formats;
 mod hands;
 mod orders;

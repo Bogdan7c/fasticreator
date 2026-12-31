@@ -1,34 +1,67 @@
 //! Чья очередь к помощнику кеша: он один, а нужен и тому, чего ждёт человек, и работе впрок.
+use super::{
+    pieces::Piece,
+    stopwatch::{Stopwatch, Timing},
+};
 use crate::session::works::attention::Attention;
-use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
 };
 
-/// Сколько просьб ждёт помощника прямо сейчас. Служба, которая готовит впрок, видит их и уступает: начатое бросает и нового не начинает.
+/// Что бросают ради просьбы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Drops {
+    /// Лёгкие копии и готовые кадры. Кусок файла без шума или с деталями доделывают: на нём бывают и минуты работы.
+    LightWork,
+    /// Всё, что начато.
+    Everything,
+}
+
+/// Сколько просьб ждёт помощника прямо сейчас. Служба, которая готовит впрок, видит их и уступает: нового не начинает, а начатое бросает.
 #[derive(Clone, Default)]
 pub(super) struct Urgent(Arc<Asked>);
 
 #[derive(Default)]
 struct Asked {
     waiting: AtomicUsize,
+    /// Сколько из них бросают всё.
+    drop_everything: AtomicUsize,
     /// Кому рассказать, что просьб прибавилось или не осталось.
     attention: OnceLock<Attention>,
 }
 
 /// Просьба, пока её не исполнили или не сняли.
-pub struct Waits(Arc<Asked>);
+pub struct Waits {
+    asked: Arc<Asked>,
+    drops: Drops,
+}
 
 impl Urgent {
     /// Помощник нужен этой просьбе. Держат ответ вместе с поручением: уйдёт оно, чем бы ни кончилось, — уйдёт и просьба.
-    pub fn waits(&self) -> Waits {
+    pub fn waits(&self, drops: Drops) -> Waits {
         self.0.waiting.fetch_add(1, Ordering::AcqRel);
+        if drops == Drops::Everything {
+            self.0.drop_everything.fetch_add(1, Ordering::AcqRel);
+        }
         self.0.stir();
-        Waits(Arc::clone(&self.0))
+        Waits {
+            asked: Arc::clone(&self.0),
+            drops,
+        }
     }
 
-    pub fn is_waited_for(&self) -> bool {
-        self.0.waiting.load(Ordering::Acquire) > 0
+    /// `None` — никто не ждёт.
+    pub fn drops(&self) -> Option<Drops> {
+        if self.0.drop_everything.load(Ordering::Acquire) > 0 {
+            Some(Drops::Everything)
+        } else {
+            let is_waited_for = self.0.waiting.load(Ordering::Acquire) > 0;
+            is_waited_for.then_some(Drops::LightWork)
+        }
     }
 
     /// Через кого звать того, кто решает, чего службам не хватает. Служба узнаёт его, когда её спрашивают впервые, а до этого уступать и некому.
@@ -47,12 +80,15 @@ impl Asked {
 
 impl Drop for Waits {
     fn drop(&mut self) {
-        self.0.waiting.fetch_sub(1, Ordering::AcqRel);
-        self.0.stir();
+        if self.drops == Drops::Everything {
+            self.asked.drop_everything.fetch_sub(1, Ordering::AcqRel);
+        }
+        self.asked.waiting.fetch_sub(1, Ordering::AcqRel);
+        self.asked.stir();
     }
 }
 
-/// Что мешает готовить впрок, кроме показа и экспорта. Знает об этом только окно.
+/// Что мешает готовить впрок или торопит, кроме показа и экспорта. Знает об этом только окно.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Obstacles {
     /// Открыты настройки, и запись копий ещё описывают: полслова в ключах кодера — не выбор.
@@ -61,17 +97,22 @@ pub struct Obstacles {
     pub is_cache_full: bool,
     /// Программа сама читает файлы: замер рядом с ней солгал бы, а верили бы ему всегда.
     pub reads_files: bool,
-    /// Помощник нужен самому окну для дела, которое важнее копий.
+    /// Помощник нужен самому окну для дела, которое важнее работы впрок.
     pub window_needs_helper: bool,
-    /// И ждать этого дела человек не должен: начатое бросают.
+    /// То, что ему нужно, человек ждёт прямо сейчас: копию ради этого бросают.
     pub window_cannot_wait: bool,
+    /// Отрезок проверяют по исходникам: улучшенные файлы нужны без ожидания покоя.
+    pub checks_originals: bool,
 }
 
-impl Obstacles {
-    /// Нельзя ли сейчас начинать новое.
-    pub const fn stop_new(self) -> bool {
-        self.is_being_set_up || self.is_cache_full || self.window_needs_helper
-    }
+/// Чем помощник занят по делу, за которое служба взялась.
+#[derive(Clone, Debug)]
+pub struct Running {
+    pub piece: Arc<Piece>,
+    /// Готовая доля дела.
+    pub progress: f32,
+    /// Сколько оно займёт. `None` — судить ещё не по чему.
+    pub timing: Option<Timing>,
 }
 
 /// За что помощник уже взялся и что ему мешает. Копия — о том же самом.
@@ -81,12 +122,14 @@ pub struct Preparing(Arc<Mutex<Now>>);
 #[derive(Default)]
 struct Now {
     obstacles: Obstacles,
-    /// Чем занят помощник: ключ дела, за которое служба взялась сама.
-    begun: Option<String>,
+    begun: Option<Begun>,
 }
 
-/// Пока помощник занят этим делом.
-pub(super) struct Begun(Preparing);
+struct Begun {
+    piece: Arc<Piece>,
+    progress: f32,
+    watch: Stopwatch,
+}
 
 impl Preparing {
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -102,18 +145,39 @@ impl Preparing {
         self.now().obstacles
     }
 
-    pub(super) fn begins(&self, key: String) -> Begun {
-        self.now().begun = Some(key);
-        Begun(self.clone())
+    /// Чем помощник занят. `None` — ничем: дело, до которого он ещё не дошёл, ждёт в ряду.
+    pub fn running(&self) -> Option<Running> {
+        let now = self.now();
+        now.begun.as_ref().map(|begun| Running {
+            piece: Arc::clone(&begun.piece),
+            progress: begun.progress,
+            timing: begun.watch.timing(),
+        })
     }
 
-    pub(super) fn begun(&self) -> Option<String> {
-        self.now().begun.clone()
+    pub(super) fn begins(&self, piece: &Arc<Piece>) {
+        self.now().begun = Some(Begun {
+            piece: Arc::clone(piece),
+            progress: 0.0,
+            watch: Stopwatch::started(Instant::now()),
+        });
     }
-}
 
-impl Drop for Begun {
-    fn drop(&mut self) {
-        self.0.now().begun = None;
+    pub(super) fn holds(&self, is_held: bool) {
+        if let Some(begun) = &mut self.now().begun {
+            begun.watch.hold(is_held, Instant::now());
+        }
+    }
+
+    pub(super) fn did(&self, share: f32) {
+        if let Some(begun) = &mut self.now().begun {
+            begun.progress = share;
+            begun.watch.note(share, Instant::now());
+        }
+    }
+
+    /// Помощник вышел. Ответ — сколько заняло дело, если об этом есть что сказать.
+    pub(super) fn ends(&self) -> Option<Timing> {
+        self.now().begun.take()?.watch.timing()
     }
 }
