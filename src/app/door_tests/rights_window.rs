@@ -477,6 +477,17 @@ fn rights_gallery() {
     shot(&mut bench.window, "rights-first-level");
     press(&mut bench.window, "Limit…");
     shot(&mut bench.window, "rights-one-connection");
+    // Урезали вместе с новыми подключениями: строка об этом и о том, что перезапуск её забудет.
+    answer(&mut bench.window, Right::EditDirectly, "No");
+    let told = words::NEWCOMERS_LIMITED;
+    settled_line(&mut bench.window, |window| {
+        let line = window.harness.get_by_label_contains(told);
+        line.scroll_to_me();
+        line.rect()
+    });
+    shot(&mut bench.window, "rights-new-connections");
+    press(&mut bench.window, words::LIFT_NEWCOMERS);
+    answer(&mut bench.window, Right::EditDirectly, "Yes");
     press(&mut bench.window, "Done limiting");
     press(&mut bench.window, ALL_RIGHTS);
     for (right, name) in [
@@ -520,6 +531,41 @@ fn rights_gallery() {
     bench.window.settle();
     line_of(&mut bench.window, "Connected now");
     shot(&mut bench.window, "rights-until-it-disconnects");
+    // Роль на программе со своими ответами: сперва что она заменит, потом срок и папки, которые остаются.
+    let (mut bench, _client, connector) = with_helper();
+    let app = bench.window.app();
+    let added = app.door.carry_out(DoorAction::Add {
+        name: "Looker".to_owned(),
+        profile: Profile::LocalProgram,
+    });
+    let Ok(DoorAnswer::Secret {
+        connector: looker, ..
+    }) = added
+    else {
+        panic!("коннектор не заведён: {added:?}");
+    };
+    let name = "Look".to_owned();
+    let from = looker;
+    app.door
+        .carry_out(DoorAction::MakeRole { name, from })
+        .unwrap();
+    bench.window.settle();
+    press(&mut bench.window, ALL_RIGHTS);
+    line_of(&mut bench.window, words::WEARING_DROPS);
+    shot(&mut bench.window, "rights-wearing-a-role");
+    let role = bench.window.app().door_view().roles[0].role.id.clone();
+    let folder = bench.folder.file("shots");
+    std::fs::create_dir(&folder).unwrap();
+    let app = bench.window.app();
+    let worn = DoorAction::Wear {
+        connector: connector.clone(),
+        role: Some(role),
+    };
+    app.door.carry_out(worn).unwrap();
+    app.open_folder_to(&connector, &folder);
+    bench.window.settle();
+    line_of(&mut bench.window, "Add folder…");
+    shot(&mut bench.window, "rights-role-time-and-folders");
 }
 
 /// Роль урезали, пока по ней писали видео: экспорт останавливается той же дорогой, что по «Стоп», и недописанное убирает
