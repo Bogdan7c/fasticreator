@@ -27,7 +27,8 @@ pub(crate) fn end_now() -> ! {
         // Не вышло — ниже есть и обычный выход.
         let _ = kill_process(getpid(), Signal::KILL);
     }
-    std::process::exit(1)
+    // Обычный выход выгружал бы библиотеки драйвера и ждал бы их.
+    std::process::abort()
 }
 
 /// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Cancelled` или `Failed`.
