@@ -8,7 +8,7 @@
 //!
 //! Где копии лежат, решает [`SafePlaces`](super::SafePlaces).
 use super::{
-    ProjectHome,
+    LeftCopy, ProjectHome,
     home::Taken,
     queue::{NewestSafe, SnapshotNumber},
 };
@@ -101,6 +101,12 @@ impl Work {
             #[cfg(test)]
             when_written: WhenWritten::default(),
         }
+    }
+
+    /// Спасённые копии, от которых эта работа пошла, самая давняя первая.
+    fn ancestors(&self) -> Vec<LeftCopy> {
+        let rescued = self.copies.iter().filter(|copy| copy.is_rescued());
+        rescued.flat_map(KeptCopy::with_ancestors).collect()
     }
 
     #[cfg(test)]
@@ -214,6 +220,9 @@ struct Note {
     is_told: bool,
     /// Что мы в копию записали.
     print: FilePrint,
+    /// Спасённые копии, от которых эта работа пошла: каждый запуск открывал прежнюю и клал новую рядом. Не нужны они станут все разом.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ancestors: Vec<LeftCopy>,
 }
 
 impl Note {
@@ -227,6 +236,12 @@ impl Note {
         let known = Self {
             // Имя, которого не записать текстом, подсказать потом не выйдет. Сама копия от этого не хуже.
             former: self.former.clone().filter(|path| path.to_str().is_some()),
+            ancestors: self
+                .ancestors
+                .iter()
+                .filter(|copy| copy.path.to_str().is_some())
+                .cloned()
+                .collect(),
             ..*self
         };
         let bytes = serde_json::to_vec(&known)?;
@@ -253,6 +268,8 @@ pub struct KeptCopy {
     held: Option<Moment>,
     /// Что в ней лежит: это же сказано в записке.
     print: FilePrint,
+    /// Спасённые копии, от которых она пошла.
+    ancestors: Vec<LeftCopy>,
 }
 
 impl KeptCopy {
@@ -265,6 +282,7 @@ impl KeptCopy {
             former: note.former,
             held: None,
             print: note.print,
+            ancestors: note.ancestors,
         })
     }
 
@@ -294,6 +312,7 @@ impl KeptCopy {
             former: work.former.clone(),
             held: Some(work.at),
             print,
+            ancestors: work.ancestors(),
         };
         copy.tell(false);
         // Держать копию незачем: открыть её может кто угодно.
@@ -373,6 +392,26 @@ impl KeptCopy {
         }
     }
 
+    /// Она сама и все, от кого она пошла.
+    fn with_ancestors(&self) -> impl Iterator<Item = LeftCopy> {
+        let own = LeftCopy {
+            path: self.path.clone(),
+            print: self.print,
+        };
+        self.ancestors.iter().cloned().chain([own])
+    }
+
+    pub(super) fn ancestors(&self) -> &[LeftCopy] {
+        &self.ancestors
+    }
+
+    /// Копия прошлого запуска, какой её запомнили. `None` — под этим именем уже ничего нет или лежит не она: обычный проект, другая работа.
+    pub(super) fn remembered(known: &LeftCopy, locks: &Locks) -> Option<Self> {
+        let (_, file) = OwnFile::read(&known.path, locks).ok()?;
+        let copy = Self::at(&known.path, &Arc::new(file));
+        copy.filter(|copy| copy.print == known.print)
+    }
+
     /// Человеку есть что открыть и поновее: копия остаётся ему, а спрашивать о ней больше не станут.
     pub(super) fn is_known(&self) {
         if self.has_our_note() {
@@ -441,6 +480,7 @@ impl KeptCopy {
             former: self.former.clone(),
             is_told,
             print: self.print,
+            ancestors: self.ancestors.clone(),
         };
         // Копия цела и без записки. Но при запуске о ней тогда не скажут.
         if let Err(error) = note.write(&self.path) {

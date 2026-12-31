@@ -45,7 +45,7 @@ pub(super) struct Home {
     /// По одному пути пишут по очереди.
     pub(super) queue: FileQueue,
     /// Файлы, которые держит эта программа: себе она не чужая.
-    locks: Locks,
+    pub(super) locks: Locks,
     pub(super) chores: Chores,
     writer: Arc<dyn ProjectWriter + Sync>,
     /// Пишет ли проект себя сам. По этому же выбору решают, трогать ли его файл в самом конце.
@@ -542,7 +542,9 @@ impl ProjectHome {
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
         if let Some(saved) = kept {
             self.has_been_at(&saving.path);
-            self.tidy(&Confirmed::in_file(saving.turn, saved, &saving.file));
+            let confirmed = Confirmed::in_file(saving.turn, saved, &saving.file);
+            self.tidy(&confirmed);
+            self.tidy_ancestors(&moved_in, &confirmed);
         }
         true
     }

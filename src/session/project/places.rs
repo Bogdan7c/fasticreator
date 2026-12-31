@@ -179,8 +179,8 @@ impl Place {
     }
 }
 
-/// Копия, которую нашли.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Копия, которую нашли или запомнили.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftCopy {
     pub path: PathBuf,
     /// Что в ней лежало тогда. Открывают именно это: пока человек думал, под её именем мог оказаться и другой проект.

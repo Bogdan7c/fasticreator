@@ -5,7 +5,8 @@
 //! никому: новая работа ложится рядом. Уборка идёт отдельным шагом, уже после подтверждения.
 //!
 //! Копии при этом не копятся: легла и сверена новая — прежняя своя уходит. А спасённую, с которой проект открыли, вторая копия не заменяет: убирает
-//! её только запись в файл проекта.
+//! её только запись в файл проекта. Открывали её запуск за запуском и каждый раз не сохраняли — в записке последней названы все прежние, и первая же
+//! запись в файл убирает всю цепочку.
 //!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
@@ -45,6 +46,8 @@ enum Kind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
     Goes,
+    /// Уходит вместе со всеми копиями прошлых запусков, от которых пошла.
+    GoesWithAncestors,
     /// Остаётся, но спрашивать о ней при запуске незачем: новее неё есть другая.
     StaysQuiet,
     Stays,
@@ -73,6 +76,7 @@ impl Confirmed {
             return Fate::Stays;
         }
         match self.kind {
+            Kind::OwnFile if copy.is_rescued() => Fate::GoesWithAncestors,
             Kind::OwnFile => Fate::Goes,
             // Ту, что лежит на диске, не заменит та, которую сотрёт перезагрузка.
             Kind::Copy(Lifetime::UntilRestart)
@@ -201,12 +205,15 @@ impl ProjectHome {
         if spare.is_empty() || !confirmed.file.is_as_we_left() {
             return Vec::new();
         }
-        let gone = spare.into_iter().filter(|(copy, fate)| {
-            if *fate == Fate::StaysQuiet {
+        let gone = spare.into_iter().filter(|(copy, fate)| match fate {
+            Fate::Goes => self.remove(copy),
+            // Сама она уходит последней: только она и помнит остальных.
+            Fate::GoesWithAncestors => self.remove_ancestors(copy) && self.remove(copy),
+            Fate::StaysQuiet => {
                 copy.is_known();
-                return false;
+                false
             }
-            self.remove(copy)
+            Fate::Stays => false,
         });
         gone.map(|(copy, _)| copy.clone()).collect()
     }
@@ -219,6 +226,30 @@ impl ProjectHome {
         };
         let is_free = whole(&self.0.place).is_free_of(copy);
         is_free && copy.remove()
+    }
+
+    /// Работа, которая от них пошла, легла в настоящий файл: копии прошлых запусков больше не нужны ни одна. Чужое на их месте, изменённое и
+    /// открытое в другом окне остаётся. `false` — какую-то диск не отдал: помнить о них ещё надо.
+    fn remove_ancestors(&self, copy: &KeptCopy) -> bool {
+        let known = copy.ancestors().iter();
+        let left = known.filter_map(|known| KeptCopy::remembered(known, &self.0.locks));
+        // Не отдал одну — остальные всё равно пробуют.
+        left.fold(true, |are_gone, left| self.remove(&left) && are_gone)
+    }
+
+    /// Проект записали прямо в копию, и она теперь его дом. А те, от которых она пошла, лежат по-прежнему.
+    pub(super) fn tidy_ancestors(&self, moved_in: &[KeptCopy], confirmed: &Confirmed) {
+        let mut heirs = moved_in
+            .iter()
+            .filter(|copy| !copy.ancestors().is_empty())
+            .peekable();
+        if heirs.peek().is_some() && confirmed.file.is_as_we_left() {
+            // Помнить о них после этого некому: копия, где они названы, стала проектом.
+            for copy in heirs.filter(|copy| !self.remove_ancestors(copy)) {
+                let path = copy.path().display();
+                say(format_args!("Older copies of {path} stay beside it"));
+            }
+        }
     }
 
     /// Проект сменили. Его файл отпускают сразу, даже если его ещё допишут: ждать его могут уже сейчас. Копии остаются человеку, а легла работа в

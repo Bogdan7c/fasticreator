@@ -105,6 +105,91 @@ fn a_rescued_copy_left_as_it_was_is_not_doubled() {
     assert_eq!(places.untold(&[]), [changed]);
 }
 
+/// Программа закрылась по просьбе системы, и её запустили снова: открыли последнюю копию и поправили ещё раз.
+fn next_launch_after(desk: &Desk, seconds: f64) -> PathBuf {
+    desk.mark(seconds);
+    let own_file = crate::ending::AtTheEnd::AskAutosaving;
+    let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
+    let Ok(crate::ending::Kept::Aside { copy, .. }) = last.keep(PATIENCE, &|| false) else {
+        panic!("файла у проекта нет");
+    };
+    desk.home.let_go();
+    let found = desk.home.safe_places().untold(&[]);
+    assert_eq!(found, std::slice::from_ref(&copy), "спрашивают об одной");
+    let next = Next::File(Box::new(desk.home.read(copy.clone()).unwrap()));
+    let parting = desk.host.parting_with_all();
+    desk.home.replace(&desk.host, next, parting).unwrap();
+    copy
+}
+
+/// Спасённую работу открывают запуск за запуском, правят и не сохраняют. До первой записи в файл лежат все, а с ней уходят тоже все. Под именем
+/// одной из них за это время лёг чужой проект — он не наш, и его не трогают.
+#[test]
+fn the_first_save_takes_the_whole_chain_of_copies() {
+    for is_one_foreign in [false, true] {
+        let desk = Desk::of_service();
+        desk.home
+            .keep_copies_in(SafePlaces::within(desk.folder.path()));
+        let chain = [1.0, 2.0, 3.0, 4.0].map(|second| next_launch_after(&desk, second));
+        let folder = chain[0].parent().unwrap();
+        assert_eq!(projects_in(folder), 4);
+        let foreign = fs::read(&chain[3]).unwrap();
+        if is_one_foreign {
+            fs::write(&chain[1], &foreign).unwrap();
+        }
+        desk.mark(5.0);
+        desk.act(SAVE_AS, json!({ "path": desk.file("film.fcreator") }))
+            .unwrap();
+        let left = chain.iter().filter(|copy| copy.exists());
+        let left: Vec<_> = left.collect();
+        if is_one_foreign {
+            assert_eq!(left, [&chain[1]]);
+            assert_eq!(fs::read(&chain[1]).unwrap(), foreign);
+        } else {
+            assert!(left.is_empty(), "{left:?}");
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 0, "и записок нет");
+        }
+    }
+}
+
+/// Записали прямо в последнюю копию: она теперь проект, а прежние уходят.
+#[test]
+fn saving_into_the_last_copy_takes_the_rest_of_the_chain() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    let [first, last] = [1.0, 2.0].map(|second| next_launch_after(&desk, second));
+    desk.mark(3.0);
+    let seen = FilePrint::on_disk(&last).unwrap().unwrap();
+    let to = Destination::replacing(&last, seen);
+    write(
+        &desk.host,
+        &desk.home,
+        to,
+        desk.host.project_turn(),
+        Cause::kernel(),
+    )
+    .unwrap();
+    assert!(!first.exists());
+    assert_eq!(markers_in(&last), desk.markers());
+}
+
+/// Запись в файл сорвалась — цепочка лежит вся.
+#[test]
+fn a_failed_save_takes_no_copy_of_the_chain() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    let chain = [1.0, 2.0].map(|second| next_launch_after(&desk, second));
+    let closed = desk.file("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+    let to = format!("{}/film.fcreator", closed.display());
+    desk.act(SAVE_AS, json!({ "path": to })).unwrap_err();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(chain.iter().all(|copy| copy.exists()));
+}
+
 /// На диске места нет, и копия ложится в память. Следующая заменяет её, а ту, что лежит на диске, — нет: перезагрузку переживёт она одна.
 #[test]
 fn a_copy_in_memory_does_not_replace_one_on_the_disk() {
