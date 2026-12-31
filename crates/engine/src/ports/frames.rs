@@ -9,7 +9,7 @@ use crate::{
     frame_look::{FrameLook, ToolInput, Unapplied},
     model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
-    timeline::to_media_time,
+    timeline::{to_media_time, to_project_time},
     whole_montage::Show,
 };
 use kernel::{Frozen, LentBytes, Offer, Supply, Wanted, reasons};
@@ -385,6 +385,8 @@ impl FrameCraft {
         let timeline = &montage.timeline;
         let shown = frame_around(timeline, order.at)?;
         let print = FramePrint::of(timeline, shown.start);
+        let physics =
+            montage.physics_over(to_project_time(shown.start)..to_project_time(shown.end));
         let mut lacking = Lacking::of(&montage, shown);
         lacking.note_prepared(&print.lacking);
         let size = size_of(timeline.canvas, order.within, order.handing)?;
@@ -410,6 +412,11 @@ impl FrameCraft {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);
         }
         lacking.note(!frame.issues.is_empty(), Lacking::SOURCE);
+        // Рисуя, кадр дождался расчёта: раньше спрашивать было не о чем.
+        if physics.has_broken() {
+            lacking.note(true, Lacking::PHYSICS);
+            self.montages.look_again(kit);
+        }
         order.if_lacking.check(&lacking)?;
         Ok(Drawn {
             frame,

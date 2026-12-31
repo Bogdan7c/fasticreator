@@ -28,6 +28,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::NoSoundOutput => "No sound output: check the audio device.",
         EngineRefusal::NoMicrophone => "No microphone: check the sound settings.",
         EngineRefusal::GraphicsCard => "The graphics card could not draw this frame.",
+        EngineRefusal::Physics => {
+            "The physics could not be calculated, so falling objects would have stood still. Try again."
+        }
         EngineRefusal::NeuralNetwork => "The graphics card could not clean this voice.",
         EngineRefusal::Filter => "An effect could not be applied.",
         EngineRefusal::NotWritten => "Export failed.",

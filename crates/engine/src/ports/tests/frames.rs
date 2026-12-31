@@ -6,7 +6,9 @@ use crate::model::{
     project::MotionEdit,
 };
 use crate::{
+    music_tests::{falling_named, opened},
     ports::frames::SharedFrame,
+    solids::on_purpose,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
@@ -297,4 +299,33 @@ fn a_closed_port_refuses() {
     let refused = program.lease("project.frame", json!({ "at": "0s" }));
     assert_eq!(refused.unwrap_err().code, RefusalCode::Unavailable);
     bench.resources.close();
+}
+
+/// Физика сорвалась на первой секунде: кадр до сбоя окончательный, а дальше предмет повис, и кадр об этом говорит. Просьбу стоит
+/// повторить: во второй раз расчёт удаётся.
+#[test]
+fn a_frame_where_things_hang_in_the_air_is_a_draft() {
+    let bench = Bench::new(opened(falling_named(&on_purpose::named(60))));
+    let program = bench.program("watcher", &TO_SEE);
+    let ask = |program: &Program, at: &str, if_lacking: &str| {
+        program.lease(
+            "project.frame",
+            json!({ "at": at, "if_lacking": if_lacking }),
+        )
+    };
+    let early = ask(&program, "0.2s", "refuse").unwrap();
+    assert!(!early.is_draft && early.lacking.is_empty(), "{early:?}");
+    let late = ask(&program, "1.5s", "show").unwrap();
+    assert!(late.is_draft, "{late:?}");
+    assert_eq!(late.lacking, ["physics"]);
+    let refused = ask(&program, "1.5s", "refuse").unwrap_err();
+    assert_eq!(refused.code, RefusalCode::NotReady);
+    assert_eq!(reason(&refused), reasons::RESOURCE_LACKING);
+
+    let bench = Bench::new(opened(falling_named(&on_purpose::once(30, "кадр"))));
+    let program = bench.program("watcher", &TO_SEE);
+    let first = ask(&program, "1.5s", "show").unwrap();
+    assert_eq!(first.lacking, ["physics"]);
+    let next = ask(&program, "1.5s", "refuse").unwrap();
+    assert!(!next.is_draft, "{next:?}");
 }

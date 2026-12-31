@@ -4,8 +4,9 @@ use super::{
     *,
 };
 use crate::{
-    music_tests::{clip_named, falling, opened, wire},
+    music_tests::{clip_named, falling, falling_named, opened, wire},
     shelves::Shelves,
+    solids::on_purpose,
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use media_engine::{audio::LoudnessMeter, timeline::AudioFormat};
@@ -312,4 +313,35 @@ fn a_silent_clip_has_no_route() {
     let told = read(&program, "sound.route", json!({ "clip": drum })).unwrap();
     assert_eq!(told["graphs"][0]["counted_by"], "processor");
     assert_eq!(told["graphs"][0]["passes"], json!([]));
+}
+
+/// Физика сорвалась посреди падения: ударов дальше нет, и это сказано, а не выдано за тишину. Просьбу стоит повторить: во второй раз
+/// расчёт удаётся.
+#[test]
+fn strikes_lost_with_the_physics_are_named_and_may_come_next_time() {
+    let project = opened(falling_named(&on_purpose::once(10, "удары")));
+    let drum = wire(clip_named(&project, "Барабан"));
+    let bench = Bench::new(project);
+    let program = bench.program("listener", &TO_HEAR);
+    let first = read(&program, "sound.events", json!({ "clip": drum })).unwrap();
+    assert_eq!(first["lacking"], json!(["strikes"]));
+    assert_eq!(first["events"], json!([]));
+    let next = read(&program, "sound.events", json!({ "clip": drum })).unwrap();
+    assert_eq!(next["lacking"], json!([]));
+    assert!(!next["events"].as_array().unwrap().is_empty());
+
+    let bench = Bench::new(opened(falling_named(&on_purpose::named(10))));
+    let program = bench.program("listener", &TO_HEAR);
+    let piece = |if_lacking: &str| {
+        let input = json!({ "from": "0s", "to": "2s", "if_lacking": if_lacking });
+        read(&program, "sound.measure", input)
+    };
+    let refused = piece("refuse").unwrap_err();
+    assert_eq!(reason(&refused), reasons::RESOURCE_LACKING);
+    assert_eq!(refused.details["lacking"], json!(["strikes"]));
+    let draft = piece("show").unwrap();
+    assert_eq!(
+        (&draft["is_draft"], &draft["lacking"]),
+        (&json!(true), &json!(["strikes"]))
+    );
 }

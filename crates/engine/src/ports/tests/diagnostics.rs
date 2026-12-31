@@ -6,9 +6,9 @@ use crate::{
         knowledge::Knowledge,
         time::{Time, TimeRange},
     },
-    music_tests::{after, clip_named, opened, wire},
+    music_tests::{after, clip_named, falling_named, opened, wire},
     plan::PlaybackPlan,
-    solids::{SolidsWorks, Stock},
+    solids::{SolidsWorks, Stock, on_purpose},
 };
 use recorder::Settings as RecorderSettings;
 use trace::{FrameId, Label, Recorder, Subsystem};
@@ -186,30 +186,9 @@ fn a_count_tells_what_it_kept_and_whose_silhouette_changed() {
     ]));
     let floor = wire(clip_named(&project, "Пол"));
     let works = SolidsWorks::new(media_engine::test_support::gpu(), Arc::new(|| {})).unwrap();
-    let bench = Bench::without_card(project.clone());
     let told = |project: &Project| {
-        let knowledge = Knowledge::default();
-        let plan = PlaybackPlan::snapshot_with(project, &knowledge, Some(works.maker(stock())));
-        let bodies = plan.unwrap().bodies().unwrap();
-        let load = clip_named(project, "Ящик");
-        let end = Time::try_from_secs_f64(1.0).unwrap();
-        // Удары ждут весь расчёт: спрашивают после него.
-        bodies.strikes_of(load, TimeRange::new(Time::ZERO, end).unwrap());
-        let mut frozen = bench
-            .host
-            .frozen(bench.host.project_turn(), VariantId(1))
-            .unwrap();
-        frozen.knowledge = knowledge.with_bodies(project, Some(bodies.unhurried()));
-        frozen.document = project.clone();
-        let told = bench.diagnostics.read(&ReadingAsked {
-            client: ClientId(1),
-            query: "engine.physics",
-            content: operations::Content::Shown,
-            input: &json!({}),
-            page: None,
-            frozen,
-        });
-        let told = told.unwrap().items;
+        let told = physics_of(&works, project);
+        assert_eq!(told["broken"], Value::Null);
         (told["basis"].clone(), told["readiness"]["ends_s"].clone())
     };
     assert_eq!(told(&project).0["because"], "first_time");
@@ -233,6 +212,42 @@ fn a_count_tells_what_it_kept_and_whose_silhouette_changed() {
             "reshaped": [floor], "edited": [floor],
         })
     );
+}
+
+/// Расчёт сорвался: в просмотре предметы стоят, и с какого мига, сказано.
+#[test]
+fn a_broken_count_says_from_when_things_stand_still() {
+    let works = SolidsWorks::new(media_engine::test_support::gpu(), Arc::new(|| {})).unwrap();
+    let told = physics_of(&works, &opened(falling_named(&on_purpose::named(30))));
+    let broken = &told["broken"];
+    // Шесть секунд падения, сбой на половине первой: шаги считают порциями, и последняя могла её перешагнуть.
+    let from = broken["from_s"].as_f64().unwrap();
+    assert!((0.5..2.0).contains(&from), "{told:#}");
+    assert_eq!(broken["to_s"], told["readiness"]["ends_s"]);
+}
+
+/// Окно досчитало физику проекта и рассказало о ней ядру, а программа спросила.
+fn physics_of(works: &SolidsWorks, project: &Project) -> Value {
+    let bench = Bench::without_card(project.clone());
+    let knowledge = Knowledge::default();
+    let plan = PlaybackPlan::snapshot_with(project, &knowledge, Some(works.maker(stock())));
+    let plan = plan.unwrap();
+    let bodies = plan.bodies().unwrap();
+    let first = project.clips_everywhere().next().unwrap().id();
+    // Удары ждут весь расчёт: спрашивают после него.
+    bodies.strikes_of(first, TimeRange::new(Time::ZERO, plan.duration()).unwrap());
+    let turn = bench.host.project_turn();
+    let mut frozen = bench.host.frozen(turn, VariantId(1)).unwrap();
+    frozen.knowledge = knowledge.with_bodies(project, Some(bodies.unhurried()));
+    let told = bench.diagnostics.read(&ReadingAsked {
+        client: ClientId(1),
+        query: "engine.physics",
+        content: operations::Content::Shown,
+        input: &json!({}),
+        page: None,
+        frozen,
+    });
+    told.unwrap().items
 }
 
 fn stock() -> Stock {

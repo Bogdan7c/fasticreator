@@ -60,9 +60,15 @@ impl From<String> for HelperFailure {
     }
 }
 
+impl From<EngineRefusal> for HelperFailure {
+    fn from(refusal: EngineRefusal) -> Self {
+        Self::Engine(refusal)
+    }
+}
+
 impl From<&EngineError> for HelperFailure {
     fn from(error: &EngineError) -> Self {
-        Self::Engine(error.into())
+        EngineRefusal::from(error).into()
     }
 }
 

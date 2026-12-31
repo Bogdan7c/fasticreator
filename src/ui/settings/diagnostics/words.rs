@@ -57,6 +57,7 @@ pub(super) fn title(happening: Happening) -> String {
         Happening::SoundCardLost { .. } => "The sound card disappeared".to_owned(),
         Happening::FrameFailed => "A frame could not be drawn".to_owned(),
         Happening::ExportFailed => "An export failed".to_owned(),
+        Happening::PhysicsFailed => "The physics could not be calculated".to_owned(),
         Happening::CardRefused => "The video card refused some work".to_owned(),
         Happening::MemoryRanOut => "The video card ran out of memory".to_owned(),
         Happening::SomethingFailed => "Something failed".to_owned(),

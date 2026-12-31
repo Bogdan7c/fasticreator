@@ -73,6 +73,11 @@ pub(super) struct Struck {
 }
 
 impl Layout {
+    /// Сколько шагов во всём мире.
+    pub(super) const fn steps(&self) -> usize {
+        (self.last - self.first) as usize
+    }
+
     pub(super) fn of(
         gpu: &Gpu,
         cast: &Cast,

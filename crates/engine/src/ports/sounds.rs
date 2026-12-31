@@ -187,6 +187,11 @@ impl SoundCraft {
         self.montages.ready(need, kit, stop)
     }
 
+    /// См. [`Montages::look_again`].
+    pub fn look_again(&mut self, kit: &Kit) {
+        self.montages.look_again(kit);
+    }
+
     /// Сводит отрезок и отдаёт его кусок за куском. Дорога одна и та же, отдают ли отсчёты или меряют.
     pub fn mix(
         &mut self,

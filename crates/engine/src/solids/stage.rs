@@ -3,6 +3,7 @@ use super::{
     Units,
     actor::{moment_of, step_at},
     answers::{Answer, Question, Topic},
+    failure,
     rig::Owner,
     track::{Course, Progress},
     works::Office,
@@ -21,6 +22,7 @@ use media_engine::timeline::{GasFlow, MatterFlow, Posture, TapeKeeper, WaveFlow}
 use physics::{Reel, ReelShape};
 use std::{
     any::Any,
+    ops::Range,
     sync::{Arc, MutexGuard},
 };
 
@@ -352,6 +354,10 @@ impl Bodies for Fallen {
 
     fn basis(&self) -> Option<Basis> {
         self.course.progress().basis().cloned()
+    }
+
+    fn broken_over(&self) -> Option<Range<Time>> {
+        failure::broken_over(&self.course)
     }
 
     fn is_ready_until(&self, at: Time) -> bool {

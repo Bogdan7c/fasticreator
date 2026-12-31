@@ -5,7 +5,7 @@ use crate::model::{
     mask::MaskVector,
     time::{Time, TimeRange},
 };
-use std::{any::Any, sync::Arc};
+use std::{any::Any, ops::Range, sync::Arc};
 
 /// Перевод точек кадра: где тело было, когда его отпустили, и где оно сейчас. Отсчёт — от середины кадра.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,6 +65,12 @@ pub trait Bodies: Send + Sync {
 
     /// Что из прежнего расчёта этому пригодилось. `None` — тела ещё собирают.
     fn basis(&self) -> Option<Basis> {
+        None
+    }
+
+    /// Сорвался ли расчёт: в какое время предметы стоят там, где их застал отказ. Ждать такой расчёт нечего, поэтому
+    /// [`is_ready_until`](Self::is_ready_until) отвечает «готов»: кому важен не показ, а готовый ролик, спрашивает ещё и об этом.
+    fn broken_over(&self) -> Option<Range<Time>> {
         None
     }
 

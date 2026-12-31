@@ -75,7 +75,7 @@ pub(super) fn settle(
 /// Расчёт прочитан из файла целиком: сравнивать нечего.
 pub(super) fn settle_read(course: &Course, layout: &Layout, causes: &Causes) {
     let basis = alone(Recount::Kept, Some(moment_of(layout.last)));
-    note(&basis, layout, steps_of(layout), causes);
+    note(&basis, layout, layout.steps(), causes);
     course.rests_on(basis);
 }
 
@@ -104,17 +104,13 @@ fn against(
         reason: match ready {
             None => Recount::Bodies,
             Some(ready) if ready.has_diverged => Recount::Steps,
-            Some(_) if kept == steps_of(layout) => Recount::Nothing,
+            Some(_) if kept == layout.steps() => Recount::Nothing,
             Some(_) => Recount::Unfinished,
         },
         kept_until: (kept > 0).then(|| moment_of(layout.first + kept as i64)),
         reshaped: reshaped.map(|(clip, _)| *clip).collect(),
         edited: course.world.edited_since(&before.world),
     })
-}
-
-fn steps_of(layout: &Layout) -> usize {
-    (layout.last - layout.first) as usize
 }
 
 fn note(basis: &Basis, layout: &Layout, kept: usize, causes: &Causes) {
@@ -124,7 +120,7 @@ fn note(basis: &Basis, layout: &Layout, kept: usize, causes: &Causes) {
         .caused_by_all(causes)
         .value(Value::code(code_of(basis.reason)))
         .value(Value::count(kept as u64))
-        .value(Value::count(steps_of(layout) as u64))
+        .value(Value::count(layout.steps() as u64))
         .value(Value::count(first))
         .send();
 }

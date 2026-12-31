@@ -30,6 +30,7 @@ mod actor;
 mod answers;
 mod basis;
 mod cast;
+mod failure;
 mod fasten;
 mod films;
 mod gas;
@@ -47,6 +48,9 @@ mod waves;
 mod weather;
 mod works;
 
+pub(crate) use failure::FAILED;
+#[cfg(any(test, feature = "test-support"))]
+pub use failure::on_purpose;
 pub(super) use films::Look;
 pub use films::Stock;
 pub use kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, folder_beside};
@@ -90,6 +94,8 @@ impl Units {
 
 #[cfg(test)]
 mod basis_tests;
+#[cfg(test)]
+mod failure_tests;
 #[cfg(test)]
 mod form_tests;
 #[cfg(test)]

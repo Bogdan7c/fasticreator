@@ -54,7 +54,7 @@ pub(super) struct Progress {
     is_over: bool,
     /// Куски ленты, которые выбросили, а теперь без них не обойтись.
     wanted: BTreeSet<usize>,
-    /// Пересчитать выброшенное не вышло: ждать его нельзя.
+    /// Расчёт сорвался: ни новых шагов, ни выброшенных кусков ждать нельзя.
     is_broken: bool,
     /// Кусок, на который смотрели последним: рядом с ним лента нужнее всего.
     looked: usize,
@@ -173,6 +173,15 @@ impl Progress {
         self.is_broken
     }
 
+    pub(super) fn next_wanted(&self) -> Option<usize> {
+        self.wanted.first().copied()
+    }
+
+    /// Первый кусок ленты, которого сейчас нет в видеопамяти.
+    pub(super) fn first_missing_reel(&self) -> Option<usize> {
+        self.tape.reels.iter().position(Option::is_none)
+    }
+
     /// Что уже посчитано, если тела те же самые. Сравнивать записи шагов долго, поэтому это копия: пока её
     /// разглядывают, прежний мир никого не задерживает. Самих мест она не копирует.
     pub(super) fn reusable(&self, layout: &Layout) -> Option<Reusable> {
@@ -250,7 +259,7 @@ impl Progress {
         let tape = match (bring, reel) {
             (Bring::Ready, reel) => track.of(reel.as_ref()?)?.clone().into(),
             // Посчитать это снова уже не вышло: предмет останется там, где его отпустили.
-            (Bring::Later(_), None) if self.is_broken => return None,
+            (Bring::Later(_), None) if self.is_broken() => return None,
             (Bring::Later(way), _) => {
                 track.is_in(self.layout()?.shape).then_some(())?;
                 TapePiece::kept(way.to(number, track))
@@ -595,7 +604,7 @@ impl Course {
 
     /// Какой кусок возвращать следующим.
     pub(super) fn next_wanted(&self) -> Option<usize> {
-        self.progress().wanted.first().copied()
+        self.progress().next_wanted()
     }
 
     pub(super) fn restore(&self, number: usize, reel: Reel) {
@@ -605,7 +614,7 @@ impl Course {
         self.advanced.notify_all();
     }
 
-    /// Вернуть выброшенное не вышло: предметы останутся там, где их отпустили.
+    /// Досчитать или вернуть выброшенное не вышло: предметы останутся там, где их застал отказ.
     pub(super) fn give_up(&self) {
         let mut progress = self.progress();
         progress.wanted.clear();
@@ -656,7 +665,7 @@ impl Course {
             let mut progress = self.wait_for(at);
             let own = matches!(progress.tape.reels.get(reel), Some(None)).then_some(reel);
             let missing: Vec<usize> = progress.missing(at).chain(own).collect();
-            if missing.is_empty() || progress.is_broken {
+            if missing.is_empty() || progress.is_broken() {
                 let (step, _) = step_at(at);
                 let looked = progress.nearest(step).unwrap_or(0) / REEL_STEPS;
                 if progress.look_at(looked) {

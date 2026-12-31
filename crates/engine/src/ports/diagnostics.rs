@@ -281,6 +281,7 @@ impl Diagnostics {
         let bodies = frozen.knowledge.bodies_of(&seen);
         let readiness = bodies.and_then(|bodies| bodies.readiness());
         let basis = bodies.and_then(|bodies| bodies.basis());
+        let broken = bodies.and_then(|bodies| bodies.broken_over());
         Ok(json!({
             "is_counted_here": bodies.is_some(),
             "readiness": readiness.map(|own| json!({
@@ -293,6 +294,11 @@ impl Diagnostics {
                 "kept_until_s": own.kept_until.map(Time::as_secs_f64),
                 "reshaped": names_of(&own.reshaped),
                 "edited": names_of(&own.edited),
+            })),
+            // Дальше предметы стоят там, где их застал отказ. Почему, говорит запись physics.failed.
+            "broken": broken.map(|lost| json!({
+                "from_s": lost.start.as_secs_f64(),
+                "to_s": lost.end.as_secs_f64(),
             })),
             "revision": frozen.revision,
         }))

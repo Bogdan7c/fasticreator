@@ -80,6 +80,10 @@ fn a_refusal_reaches_the_queue_as_a_code_or_as_the_words_of_the_helper() {
             HelperFailure::Engine(refusal),
         ),
         (
+            r#"{"failed":{"engine":"physics"}}"#,
+            HelperFailure::Engine(EngineRefusal::Physics),
+        ),
+        (
             r#"{"failed":"Missing files: intro.mov"}"#,
             HelperFailure::Told("Missing files: intro.mov".to_owned()),
         ),

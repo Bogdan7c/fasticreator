@@ -62,6 +62,8 @@ pub enum Happening {
     },
     FrameFailed,
     ExportFailed,
+    /// Физика не посчиталась: предметы в просмотре остались стоять.
+    PhysicsFailed,
     CardRefused,
     MemoryRanOut,
     SomethingFailed,
@@ -191,6 +193,7 @@ impl Told {
             }
             "playback.frame.failed" => told.happening = Happening::FrameFailed,
             "export.failed" => told.happening = Happening::ExportFailed,
+            "physics.failed" => told.happening = Happening::PhysicsFailed,
             "card.refused" => told.happening = Happening::CardRefused,
             _ => {}
         }

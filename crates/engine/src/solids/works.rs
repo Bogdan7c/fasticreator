@@ -3,6 +3,7 @@ use super::{
     answers::answer_all,
     basis,
     cast::{Cast, Films, Troupe},
+    failure::{self, WorkError},
     films::{Shooting, Stock, Studio},
     keeping::Keeping,
     kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape},
@@ -15,7 +16,7 @@ use crate::{
     model::{ids::ClipId, physics::Bodies},
     plan::{World, WorldMaker, track::PlaybackClip},
 };
-use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
+use media_engine::{Gpu, playback::Wake, render::Glance};
 use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
     collections::{HashSet, VecDeque},
@@ -152,15 +153,6 @@ impl Office {
         }
         self.shared.asked.notify_all();
     }
-}
-
-/// Почему расчёт не вышел.
-#[derive(Debug, thiserror::Error)]
-enum WorkError {
-    #[error(transparent)]
-    Physics(#[from] PhysicsError),
-    #[error(transparent)]
-    Engine(#[from] EngineError),
 }
 
 impl Drop for Office {
@@ -304,7 +296,8 @@ impl Shared {
             };
             let job = &mut running[next];
             let course = job.course.clone();
-            match job.advance(gpu, (&mut studio, &mut programs)) {
+            let outcome = failure::staged(&course);
+            match outcome.and_then(|()| job.advance(gpu, (&mut studio, &mut programs))) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
@@ -312,9 +305,8 @@ impl Shared {
                     job.is_done = true;
                 }
                 Err(error) => {
-                    // Клипы останутся там, где их отпустили: это лучше, чем плеер, который ждёт вечно.
-                    eprintln!("Физика не посчиталась: {error}");
-                    job.course.give_up();
+                    // Клипы останутся там, где их застал отказ: это лучше, чем плеер, который ждёт вечно.
+                    failure::settle(&job.course, &error, &job.causes);
                     job.course.finish();
                     running.remove(next);
                 }
@@ -383,8 +375,7 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
             continue;
         }
         if let Err(error) = job.bring_back(gpu) {
-            eprintln!("Физика не вернула выброшенное: {error}");
-            job.course.give_up();
+            failure::settle(&job.course, &error, &job.causes);
         }
     }
 }

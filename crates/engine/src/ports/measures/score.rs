@@ -191,6 +191,9 @@ impl EventsQuestion {
             montage.lacks_strikes(to_project_time(until)),
             Lacking::STRIKES,
         );
+        if !lacking.is_empty() {
+            craft.look_again(kit);
+        }
         let shown_until = events.last().map(|event| event.frame);
         let next_from = next_from.map(|next| match shown_until {
             Some(last) if last >= next => last + 1,
@@ -446,6 +449,7 @@ impl RouteQuestion {
             let until = to_project_time(timeline.duration);
             lacking.note(montage.lacks_strikes(until), Lacking::STRIKES);
             if !lacking.is_empty() {
+                craft.look_again(kit);
                 return lacking.refusal();
             }
             Refusal::new(RefusalCode::NotAllowedHere)

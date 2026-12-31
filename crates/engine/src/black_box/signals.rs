@@ -25,6 +25,7 @@ pub(super) fn table() -> Vec<Signal> {
         signal(Error, &engine::FAILED, Reading::Occurrence),
         signal(Error, &engine::EXPORT_FAILED, Reading::Occurrence),
         signal(Error, &gpu::journal::REFUSED, Reading::Occurrence),
+        signal(Error, &crate::solids::FAILED, Reading::Occurrence),
         // Память уже кончилась: порог в долях к байтам этой записи не подходит.
         signal(
             MemoryShortage,

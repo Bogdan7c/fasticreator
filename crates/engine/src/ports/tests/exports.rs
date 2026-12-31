@@ -262,6 +262,15 @@ fn a_failed_export_says_why() {
     let refusal = refusal_of(&program, job);
     assert_eq!(refusal.details["why"], "cannot_decode");
     assert!(!format!("{refusal:?}").contains("secret"));
+
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("three", "export.video", input).unwrap());
+    wait_for_start(&bench, 3);
+    let physics = crate::refusal::EngineRefusal::Physics;
+    bench.runner.send(RunEvent::Failed(physics.into()));
+    let refusal = refusal_of(&program, job);
+    assert_eq!(reason(&refusal), reasons::EXPORT_FAILED);
+    assert_eq!(refusal.details["why"], "physics");
 }
 
 /// Чем сорвалась работа.

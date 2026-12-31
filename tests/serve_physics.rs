@@ -9,6 +9,7 @@ use client::{
 };
 use serde_json::{Value, json};
 use service::*;
+use std::time::{Duration, Instant};
 
 fn main_montage() -> Place {
     Place::root(VariantId(1))
@@ -30,14 +31,19 @@ fn look(client: &Client) {
     assert!(!frame.lease.is_draft, "{:?}", frame.lease);
 }
 
-/// Сколько раз мир считали и с чем: записи журнала по порядку, числа — по именам.
+/// Сколько раз мир считали и с чем.
 fn counted(client: &Client) -> Vec<Value> {
+    entries_of(client, "physics.counted")
+}
+
+/// Записи журнала по порядку, числа — по именам.
+fn entries_of(client: &Client, name: &str) -> Vec<Value> {
     let asked = json!({ "subsystems": ["physics"], "seconds": 600 });
     let page = client.pages("diagnostics.journal", asked, main_montage());
     let items = page.last().unwrap().unwrap().items;
     let rows = items["rows"].as_array().unwrap().iter();
     let entries = rows.map(|row| &row["entry"]);
-    let entries = entries.filter(|entry| entry["name"] == "physics.counted");
+    let entries = entries.filter(|entry| entry["name"] == name);
     let told = entries.map(|entry| {
         let values = entry["values"].as_array().unwrap().iter();
         let mut told: serde_json::Map<String, Value> = values
@@ -52,6 +58,53 @@ fn counted(client: &Client) -> Vec<Value> {
         Value::Object(told)
     });
     told.collect()
+}
+
+/// Служба досчитать падение не смогла: кадр отдан черновым и назвал причину, а в журнале и среди происшествий это лежит без всяких просьб.
+#[test]
+fn a_fall_that_was_never_counted_is_told_three_ways() {
+    let machine = Machine::new("serve-broken-physics");
+    let film = machine.film_with_a_fall();
+    let helper = machine.connector(&["--level", "edit", "--diagnostics"]);
+    let service = machine.serve_on_a_card(Some(&film));
+    let client = service.connect(&helper).unwrap();
+    let revision = client.situation().unwrap().revision;
+    let edit = client.edit(main_montage(), revision);
+    let shape = json!({ "shape": { "kind": "rectangle" } });
+    let box_that_breaks = json!({ "new": {
+        "name": engine::solids::on_purpose::named(20), "content": shape,
+        "timeline": { "start": "0s", "end": "2s" },
+    } });
+    let edit = edit.command_as("box", "clip.connect", box_that_breaks);
+    let edit = edit.command(
+        "physics.add",
+        json!({ "clip": { "$created": "box" }, "physics": { "values": { "acts": "solid" } } }),
+    );
+    edit.send().unwrap();
+
+    let size = json!({ "width": 160, "height": 90 });
+    let input = json!({ "at": "1.8s", "within": size });
+    let frame = client.picture(input, main_montage()).unwrap();
+    assert!(frame.lease.is_draft);
+    assert_eq!(frame.lease.lacking, ["physics"]);
+
+    let failed = entries_of(&client, "physics.failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    // Отказала здесь не видеокарта, а подстроенный сбой: записи шагов не подошли.
+    assert_eq!(failed[0]["because"], 1);
+    assert!(failed[0]["done_steps"].as_u64() >= Some(20));
+    // Пока время после беды ещё пишут, известно лишь, что она случилась. Чем она была, скажет готовый рассказ.
+    let started = Instant::now();
+    loop {
+        let incidents = client.pages("diagnostics.incidents", json!({}), main_montage());
+        let incidents = incidents.last().unwrap().unwrap().items;
+        if incidents.to_string().contains("\"physics_failed\"") {
+            break;
+        }
+        assert!(started.elapsed() < PATIENCE, "{incidents:#}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(service.stop().status.success());
 }
 
 /// Цвет препятствия физике не виден, и всё взято готовым. Силуэт виден, и посчитано с первого шага, а клип назван.

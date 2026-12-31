@@ -148,9 +148,14 @@ impl Montages {
         Ok(montage)
     }
 
-    /// Чего-то не хватило: к следующей просьбе оно могло появиться на диске, и собирать надо заново.
+    /// Чего-то не хватило: к следующей просьбе оно могло появиться на диске, и собирать надо заново. Сорвавшийся расчёт помнили бы вместе с
+    /// его миром, и повторять просьбу было бы незачем: такую физику начинают с чистого листа.
     pub fn look_again(&mut self, kit: &Kit) {
-        self.last = None;
+        let views = self.last.take().map(|(_, views)| views);
+        let mut views = views.iter().flatten();
+        if views.any(|(_, montage)| montage.has_broken_physics()) {
+            self.solids = None;
+        }
         kit.shelves.smooth.look_again();
         kit.shelves.clean.look_again();
         kit.shelves.detail.look_again();
@@ -205,8 +210,9 @@ impl Lacking {
     pub const STEADY_PATH: &str = "steady_path";
     /// Минута голоса ещё не вычищена: она звучит с шумом.
     pub const CLEAN_VOICE: &str = "clean_voice";
-
-    /// Физика не посчиталась: ударов, на которые отвечает звук, нет.
+    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ.
+    pub const PHYSICS: &str = "physics";
+    /// По той же причине нет ударов, на которые отвечает звук.
     pub const STRIKES: &str = "strikes";
 
     /// Чего не хватает клипам этого отрезка.

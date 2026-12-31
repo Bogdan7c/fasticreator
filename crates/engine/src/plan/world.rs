@@ -14,10 +14,11 @@ use crate::{
         physics::{Bodies, ComesFrom, Physics, PhysicsRole, Pieces},
         project::{Clip, ClipContent, Joined, LaidArea, MontageView, Project, Surrounded, Track},
         settings::FrameSize,
+        time::Time,
     },
     solids::Look,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
 /// Считает миры. Отвечает сразу: сам расчёт идёт отдельно.
 pub trait WorldMaker: Send + Sync {
@@ -166,6 +167,22 @@ impl World {
             others,
             &self.companies,
         )
+    }
+
+    /// Время, в которое хоть кто-то из участников на экране. Когда их отпустят, знает только расчёт, а это — без него.
+    pub(crate) fn reach(&self) -> Range<Time> {
+        let bodies = self.members.iter().map(|member| &member.clip);
+        let all = bodies.chain(&self.matters).chain(&self.rippled);
+        let spans = all.map(PlaybackClip::timeline);
+        let whole = spans.map(|span| (span.start(), span.end()));
+        let whole = whole.reduce(|one, next| (one.0.min(next.0), one.1.max(next.1)));
+        whole.map_or(Time::ZERO..Time::ZERO, |(start, end)| start..end)
+    }
+
+    /// Имена предметов: по ним проверки узнают свой мир.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().map(|member| member.clip.clip.name())
     }
 
     /// Все, кто в мире участвует.
