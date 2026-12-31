@@ -1,9 +1,19 @@
 //! Кому и когда достаётся видеокарта и как ею считают.
 use super::*;
-use crate::engine::{
-    ports::{Kit, Workshop},
-    shelves::Shelves,
+use crate::{
+    engine::{
+        ports::{Kit, Workshop},
+        shelves::Shelves,
+    },
+    export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
+    model::time::TimeRange,
 };
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, AtomicU32},
+};
+use underway::Eyes;
 
 /// Окно, в котором ничего не происходит уже минуту.
 fn still() -> attention::Sight {
@@ -156,4 +166,152 @@ fn the_kit_improves_frames_as_it_was_ordered() {
         panic!("комплекта не дали");
     };
     assert_eq!(result.unwrap()["neighbours"], live - 1);
+}
+
+/// Служба, которая пишет плёнку и держит её под замком. Вторым в неё писать нельзя.
+struct Shooting {
+    film: PathBuf,
+    shot: Arc<AtomicU32>,
+    is_enough: Arc<AtomicBool>,
+}
+
+fn opened(film: &Path) -> File {
+    let options = File::options().create(true).append(true).open(film);
+    options.unwrap()
+}
+
+impl craft::Craft for Shooting {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "frame.shoot",
+            summary: "Пишет плёнку, пока не хватит.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let mut film: Option<File> = None;
+        while !self.is_enough.load(Ordering::SeqCst) {
+            match underway.wait_for_eyes() {
+                Eyes::Free => {
+                    film.get_or_insert_with(|| {
+                        let film = opened(&self.film);
+                        film.lock().unwrap();
+                        film
+                    });
+                    self.shot.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Eyes::Exporting => {
+                    film = None;
+                    if !underway.wait_until_free(Duration::ZERO) {
+                        break;
+                    }
+                }
+                Eyes::Stop => break,
+            }
+        }
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Экспорт начался, пока работа считала или пока спала из-за показа. И так и так плёнку ему отпускают, а пишет в неё после этого он один. Кончился экспорт — работа
+/// открывает её снова и доделывает своё. А ради одного показа плёнку не закрывают.
+#[test]
+fn a_film_is_let_go_before_an_export_opens_it() {
+    for is_asleep in [false, true] {
+        let runner = FakeRunner::default();
+        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
+        let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
+        let folder = TempDir::new("shooting");
+        let film = folder.file("film");
+        let (shot, is_enough) = (Arc::<AtomicU32>::default(), Arc::<AtomicBool>::default());
+        let shooting = Shooting {
+            film: film.clone(),
+            shot: Arc::clone(&shot),
+            is_enough: Arc::clone(&is_enough),
+        };
+        let bench = Bench::serving(Arc::new(Of(shooting)), |tools| {
+            tools.attention = attention.clone();
+        });
+        let until = |what: &str, is_so: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(Instant::now() < deadline, "не дождались: {what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let is_free = || opened(&film).try_lock().is_ok();
+        let job = bench.orders(bench.owner, "frame.shoot", json!({}));
+        until("начала съёмки", &|| {
+            shot.load(Ordering::SeqCst) > 0
+        });
+        if is_asleep {
+            attention.watch(attention::Sight {
+                is_playing: true,
+                ..still()
+            });
+            bench.wait(job, "паузы", |state| *state == JobState::Paused);
+            assert!(!is_free(), "ради показа плёнку не закрывают");
+        }
+
+        let document = bench.document();
+        let settings = document.settings();
+        let request = ExportRequest {
+            output: folder.file("film.mp4"),
+            publishing: Default::default(),
+            range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
+            frame_size: settings.frame_size(),
+            frame_rate: settings.frame_rate(),
+            format: ExportFormat::ALL[0],
+            quality: ExportQuality::Standard,
+            audio: ExportAudio::Include,
+            spare: Default::default(),
+            row: None,
+            frame: None,
+        };
+        let shelves = Shelves::within("/nonexistent");
+        let submitted = desk
+            .queue()
+            .submit(request, &document, Default::default(), &shelves);
+        submitted.unwrap();
+        desk.queue().advance();
+        // Так открывает плёнку помощник экспорта: ждёт, пока её отпустят.
+        let own = opened(&film);
+        until("плёнки", &|| own.try_lock().is_ok());
+        bench.wait(job, "паузы", |state| *state == JobState::Paused);
+        let before = shot.load(Ordering::SeqCst);
+        attention.watch(still());
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(shot.load(Ordering::SeqCst), before, "пишет один экспорт");
+
+        own.unlock().unwrap();
+        runner.send(RunEvent::Finished);
+        desk.queue().advance();
+        until("продолжения", &|| {
+            shot.load(Ordering::SeqCst) > before
+        });
+        bench.wait(job, "хода", is_running);
+        assert!(!is_free());
+        is_enough.store(true, Ordering::SeqCst);
+        assert!(matches!(bench.ended(job), JobState::Done { .. }));
+        assert!(is_free());
+    }
 }
