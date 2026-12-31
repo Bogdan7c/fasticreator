@@ -60,9 +60,17 @@ pub(super) mod turns;
 pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
+#[expect(
+    unused_imports,
+    reason = "первым понадобится окну, которое бросает клип на лицо"
+)]
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
+#[expect(
+    unused_imports,
+    reason = "первым понадобится окну, которое заменяет файл"
+)]
 pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
