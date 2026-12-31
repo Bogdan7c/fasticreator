@@ -186,6 +186,7 @@ impl Shared {
             let held = catch_unwind(working).unwrap_or_default();
             if let Some(held) = held {
                 lock(&self.held).push(held);
+                // Нести его снова могли позвать как раз между отказом и этой строкой: тот звонок уже прозвенел, и другого может не быть.
                 self.for_overseers.wake();
             }
             if !self.crew.end(hand) {
