@@ -80,19 +80,24 @@ impl Client {
         mut heard: u64,
         changed: &mut impl FnMut(&Job),
     ) -> Result<Job, Error> {
+        // Спрашивают о работе и без перемен: повторять программе то же самое незачем.
+        let mut told: Option<Job> = None;
         loop {
             let gaps = self.link.gaps();
             let jobs = self.situation_for_library()?.0.jobs;
             let known = jobs.into_iter().find(|known| known.id == job);
             let mut now = known.ok_or_else(|| forgotten(job))?;
             loop {
-                changed(&now);
+                if told.as_ref() != Some(&now) {
+                    changed(&now);
+                    told = Some(now.clone());
+                }
                 if now.state.is_over() {
                     return Ok(now);
                 }
                 match self.link.next_word_of(job, gaps, &mut heard)? {
                     Some(word) => now = word,
-                    // События рвались: спрашивают заново.
+                    // События рвались или давно тихо: спрашивают заново.
                     None => break,
                 }
             }

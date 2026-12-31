@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use client::{Client, OwnerDecides, Settings, Web, protocol::*};
+use client::{Client, Dial, Line, OwnerDecides, Settings, Web, line::Incoming, protocol::*};
 use common::*;
 use kernel::{
     Acted, Actions, Answer, Asked, JobOrder, Offer, Outcome, Prepared, Report, Resources, Supply,
@@ -10,6 +10,7 @@ use kernel::{
 };
 use serde_json::json;
 use std::{
+    io,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -227,6 +228,76 @@ fn two_wait_for_the_same_job_and_both_hear_its_end() {
         .finish_job(run, Outcome::Done(None), &InputVersions::new());
     assert_eq!(settled, kernel::Settled::Accepted);
     both_hear(|state| matches!(state, JobState::Done { .. }));
+}
+
+/// Связь, на которой вести о работах пропадают.
+struct DeafToJobs(Box<dyn Incoming>);
+
+impl Incoming for DeafToJobs {
+    fn receive(&mut self) -> io::Result<Option<ServerMessage>> {
+        loop {
+            let message = self.0.receive()?;
+            let is_about_a_job = matches!(
+                &message,
+                Some(ServerMessage::Event(event)) if matches!(event.body, EventBody::Job { .. })
+            );
+            if !is_about_a_job {
+                return Ok(message);
+            }
+        }
+    }
+}
+
+/// Весть о конце работы не дошла, и разрыва об этом не было. Ждущий спрашивает о работе сам и дожидается её конца.
+#[test]
+fn a_job_whose_news_never_arrives_is_still_waited_to_its_end() {
+    let mut bench = Bench::with(Setting {
+        actions: Arc::new(Orders),
+        ..Setting::default()
+    });
+    bench.connector("helper", allow(&[Right::ReadProject, Right::Export]));
+    let web = bench.open_web();
+    let address = web.address();
+    let dial = move || {
+        let line = Web::at(address).dial()?;
+        Ok(Line {
+            incoming: Box::new(DeafToJobs(line.incoming)),
+            ..line
+        })
+    };
+    let asks_again_soon = Settings {
+        answer_within: Duration::from_secs(2),
+        ..settings("helper")
+    };
+    let helper = Client::connect(dial, entrance("helper"), asks_again_soon).unwrap();
+    let output = helper.act("test.count", json!({})).unwrap();
+    let job = JobId(output["job"].as_u64().unwrap());
+
+    let (says, heard) = mpsc::channel();
+    let waiting = helper.clone();
+    std::thread::spawn(move || {
+        let done = waiting.wait_for_job(job, |job| {
+            let _ = says.send(job.state.clone());
+        });
+        done.map(drop)
+    });
+    let first = heard.recv_timeout(PATIENCE).unwrap();
+    assert!(matches!(first, JobState::Queued { .. }), "{first:?}");
+    let run = bench.host.start_next_job(&["test.count"]).unwrap();
+    let settled = bench
+        .host
+        .finish_job(run, Outcome::Done(None), &InputVersions::new());
+    assert_eq!(settled, kernel::Settled::Accepted);
+
+    loop {
+        let told = heard.recv_timeout(PATIENCE);
+        if matches!(
+            told.expect("конца так и не дождались"),
+            JobState::Done { .. }
+        ) {
+            break;
+        }
+    }
 }
 
 /// Работу заказали, следят за её ходом и отменяют.

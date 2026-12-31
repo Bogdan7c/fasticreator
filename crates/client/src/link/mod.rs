@@ -7,6 +7,8 @@ mod keeping;
 mod knowledge;
 mod news;
 mod state;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use asking::{Sent, request};
 pub use news::{News, Return, Subscription};
@@ -57,6 +59,9 @@ struct Shared {
     outgoing: Mutex<Option<(u64, Box<dyn Outgoing>)>>,
     /// Подписка одна на всех, и меняют её по очереди.
     subscribing: Mutex<()>,
+    /// Останавливает проверку между сбором подписки и её отправкой.
+    #[cfg(test)]
+    before_subscribing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Shared {
@@ -128,6 +133,8 @@ impl Link {
             changed: Condvar::new(),
             outgoing: Mutex::default(),
             subscribing: Mutex::default(),
+            #[cfg(test)]
+            before_subscribing: Mutex::default(),
         });
         let last = Arc::new(Last(Arc::clone(&shared)));
         let (turn, first) = shared.come_in(resume)?;

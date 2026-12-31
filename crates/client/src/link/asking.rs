@@ -10,6 +10,7 @@ use protocol::{
     Topic,
 };
 use std::{
+    sync::MutexGuard,
     sync::PoisonError,
     time::{Duration, Instant},
 };
@@ -128,16 +129,13 @@ impl Link {
 
     fn resubscribe(&self, change: impl FnOnce(&Shared)) -> Result<Subscription, Error> {
         let shared = &self.shared;
-        let _turn_to_change = shared
-            .subscribing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let turn_to_change = shared.turn_to_subscribe();
         change(shared);
         let until = Instant::now() + shared.settings.answer_within;
         loop {
             let (turn, ..) = shared.wait_for_line(until)?;
             // Связь оборвалась — подпишет уже тот, кто её возвращает, но ответ нужен и здесь.
-            if let Some(begun) = shared.subscribe_on(turn)? {
+            if let Some(begun) = shared.send_subscription(turn, &turn_to_change)? {
                 return Ok(begun);
             }
         }
@@ -228,7 +226,8 @@ impl Link {
         self.shared.state().gaps
     }
 
-    /// Ждёт известия о работе новее, чем `heard`, и передвигает его. `None` — события рвались, и о ней надо спросить заново.
+    /// Ждёт известия о работе новее, чем `heard`, и передвигает его. `None` — о ней надо спросить заново: события рвались
+    /// или вестей нет дольше, чем ждут ответа. Потерянную весть иначе ждали бы вечно.
     pub fn next_word_of(
         &self,
         job: JobId,
@@ -253,8 +252,10 @@ impl Link {
                 }
                 (None, Phase::Over(over)) => return Err(over.error()),
                 (None, _) if state.gaps != gaps => return Ok(None),
-                // Работа идёт сколько идёт.
-                (None, _) => {}
+                // Работа идёт сколько идёт: спрашивают о ней снова и снова, пока не кончится.
+                (None, Phase::Here) => return Ok(None),
+                // Спросить не по чему: связь возвращают.
+                (None, Phase::Arriving | Phase::Away) => {}
             }
         }
     }
@@ -279,6 +280,18 @@ impl Shared {
             }
             Phase::Over(over) => Err(over.error()),
             Phase::Arriving | Phase::Away => Err(Error::Disconnected),
+        }
+    }
+
+    #[cfg(test)]
+    fn stop_before_subscribing(&self) {
+        let stop = self
+            .before_subscribing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(stop) = stop {
+            stop();
         }
     }
 
@@ -342,8 +355,25 @@ impl Shared {
         }
     }
 
+    /// Очередь на подписку: собирают темы и шлют их, только держа её. Иначе собранное раньше, без новой темы, могло бы
+    /// уйти последним и заменить у ядра полную подписку.
+    fn turn_to_subscribe(&self) -> MutexGuard<'_, ()> {
+        self.subscribing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Просит подписку по нынешним темам. `None` — связь оборвалась раньше ответа.
     pub(super) fn subscribe_on(&self, turn: u64) -> Result<Option<Subscription>, Error> {
+        let own_turn = self.turn_to_subscribe();
+        self.send_subscription(turn, &own_turn)
+    }
+
+    fn send_subscription(
+        &self,
+        turn: u64,
+        _own_turn: &MutexGuard<'_, ()>,
+    ) -> Result<Option<Subscription>, Error> {
         let until = Instant::now() + self.settings.answer_within;
         let subscribe = {
             let mut state = self.state();
@@ -353,6 +383,8 @@ impl Shared {
                 after: state.listening.told_up_to(),
             }
         };
+        #[cfg(test)]
+        self.stop_before_subscribing();
         let mut message = request(Request::Subscribe(subscribe));
         match self.ask_on(turn, &mut message, until)? {
             Some(ServerMessage::Subscribed { event, closed, .. }) => {
