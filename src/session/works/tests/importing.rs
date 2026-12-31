@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     model::{
         ids::ClipId,
+        media::MediaSource,
         project::{ClipSpec, GapPolicy, LinkPolicy, Speed},
         simulation::{ParticlePicture, ParticlePreset},
         time::{TICKS_PER_SECOND, TimeRange},
@@ -262,6 +263,58 @@ fn a_picture_for_particles_comes_with_them_or_not_at_all() {
     let drawing = json!({ "paths": ["/files/sun.svg"], "for": cloud.name() });
     let state = bench.ended(bench.imports(drawing)[0]);
     assert_eq!(why(&state), reasons::MEDIA_NOT_A_PICTURE);
+}
+
+/// Просили медленную картинку, потом другую. Победила последняя, а поздний ответ прежней остался источником. То же, если за это время картинку выбрали рукой.
+#[test]
+fn the_last_wish_about_a_picture_wins() {
+    let files = FakeFiles::default();
+    // Читают разом: иначе второй файл ждал бы первого, и поздних ответов не бывало бы.
+    let limits = ClientSettings {
+        files_at_once: 3,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| tools.examine = files.examine());
+    let cloud = snow(&bench);
+    let picture = || {
+        let document = bench.document();
+        let clip = document.clip(cloud).unwrap();
+        clip.simulation().unwrap().picture().cloned()
+    };
+    let media = |name: &str| {
+        let document = bench.document();
+        let mut sources = document.media_sources().iter();
+        sources.find(|own| own.name() == name).map(MediaSource::id)
+    };
+    let asks = |path: &str| bench.imports(json!({ "paths": [path], "for": cloud.name() }))[0];
+    files.hold(Some("slow"));
+    let slow = asks("/files/slow.mp4");
+    bench.wait(slow, "чтения", is_running);
+    let told = bench.ended(asks("/files/fast.mp4"));
+    assert_eq!(result(&told)["for"], json!(cloud.name()));
+    let chosen = Some(ParticlePicture::Media(media("fast.mp4").unwrap()));
+    assert_eq!(picture(), chosen);
+    files.hold(None);
+    let told = bench.ended(slow);
+    assert!(
+        result(&told)["for"].is_null(),
+        "картинка ему уже не досталась"
+    );
+    assert!(media("slow.mp4").is_some(), "файл в проекте всё равно есть");
+    assert_eq!(picture(), chosen);
+
+    files.hold(Some("late"));
+    let late = asks("/files/late.mp4");
+    bench.wait(late, "чтения", is_running);
+    let by_hand = media("slow.mp4").unwrap();
+    bench.person(EditorCommand::EditParticles {
+        clip: cloud,
+        edit: crate::editor::ParticlesEdit::Media(by_hand),
+    });
+    files.hold(None);
+    result(&bench.ended(late));
+    assert!(media("late.mp4").is_some());
+    assert_eq!(picture(), Some(ParticlePicture::Media(by_hand)));
 }
 
 /// Пока файл читали, ушли в другую ветку или открыли другой проект. Файл ложится туда, где о нём просили, а в чужой проект не ложится.

@@ -57,6 +57,7 @@ pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 pub(super) use service::Served;
+pub use service::WARNING;
 #[cfg(test)]
 pub use tools::Examined;
 pub use tools::{Afresh, Choices, Chosen, Examine, Heard, Tools, examine_files};

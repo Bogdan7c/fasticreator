@@ -278,6 +278,7 @@ pub struct EditorApp {
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
+    voices_on_montage: voice_cleaning::VoicesOnMontage,
     /// Поиски предметов, за которыми поедут титры и маски.
     searches: search_desk::SearchDesk,
     tracking_network: tracking_network::TrackingNetwork,
@@ -354,9 +355,6 @@ pub struct EditorApp {
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
-    /// Картинка с диска, которую ждут частицы.
-    /// Файлы, которые служба знает под другим именем: человек назвал их через ссылку.
-    real_paths: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -732,6 +730,7 @@ impl EditorApp {
             sound: sound_keeper::SoundKeeper::default(),
             balance: None,
             gaps: Default::default(),
+            voices_on_montage: Default::default(),
             searches: Default::default(),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
@@ -800,7 +799,6 @@ impl EditorApp {
             controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            real_paths: Default::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports,
@@ -1134,7 +1132,7 @@ impl EditorApp {
         self.follow_objects(ui.ctx());
         self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
-        self.follow_cache();
+        self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.

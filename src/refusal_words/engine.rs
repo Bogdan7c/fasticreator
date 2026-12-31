@@ -28,6 +28,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::NoPicture { file } => return format!("No picture in {file}"),
         EngineRefusal::NoSound { file } => return format!("No sound in {file}"),
         EngineRefusal::CannotDecode { file } => return format!("Cannot decode {file}"),
+        EngineRefusal::FileChanged { file } => {
+            return format!("{file} was replaced while it was being read. Try again.");
+        }
         EngineRefusal::BrokenEffect { effect } => {
             return format!("There is a mistake in the effect {effect}.");
         }

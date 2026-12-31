@@ -48,6 +48,7 @@ pub mod versions;
 
 pub use decode::stream::DecodePath;
 /// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.
+pub use fingerprint::SeenFile;
 pub use gpu::{Gpu, Validation};
 /// Очередь нейросетей: одна на все задания редактора.
 pub use neural::Neural;

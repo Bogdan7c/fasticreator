@@ -8,9 +8,13 @@ use super::{
     EditorApp,
     needed_models::{Fetched, Fetching},
     playback_bridge::PlayedMontage,
-    window_controller::WindowController,
+    window_controller::{SeenVersion, WindowController},
 };
-use crate::engine::{automation::SoundAutomation, plan::PlaybackPlan, speech::SpokenMontage};
+use crate::engine::{
+    automation::SoundAutomation,
+    plan::PlaybackPlan,
+    speech::{SpokenMontage, speech_print},
+};
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
@@ -61,6 +65,8 @@ pub(super) struct TranscriptDesk {
     transcripts: Transcripts,
     lines: Arc<[TranscriptLine]>,
     seams: Arc<[Seam]>,
+    /// Примета речи монтажа: ею спрашивают, расслышан ли он весь. Считают её раз на версию документа.
+    print: Option<(SeenVersion, u64)>,
 }
 
 impl TranscriptDesk {
@@ -85,6 +91,7 @@ impl TranscriptDesk {
             transcripts: Transcripts::default(),
             lines: Arc::default(),
             seams: Arc::default(),
+            print: None,
         };
         desk.follow_models();
         desk
@@ -123,6 +130,7 @@ impl TranscriptDesk {
         self.transcripts = Transcripts::default();
         self.lines = Arc::default();
         self.seams = Arc::default();
+        self.print = None;
     }
 
     fn start(&mut self, window: &WindowController) {
@@ -300,6 +308,17 @@ impl TranscriptDesk {
             music: MusicOnMontage::default(),
             gaps: None,
         }
+    }
+
+    /// Расслышано ли всё, что звучит в монтаже окна, какой он сейчас. Правку служба замечает не в тот же миг, а готовое для прежнего монтажа о нынешнем не говорит. `heard` —
+    /// сколько известно о громкости файлов.
+    pub(super) fn has_heard(&mut self, window: &WindowController, heard: u64) -> bool {
+        let version = window.seen_version();
+        let known = self.print.filter(|(known, _)| *known == version);
+        let (_, print) = known.unwrap_or_else(|| (version, speech_print(window.stored_document())));
+        self.print = Some((version, print));
+        let montage = (window.variant(), print);
+        self.speech.has_heard(window.project_turn(), montage, heard)
     }
 
     /// Места, откуда из речи что-то вырезано.

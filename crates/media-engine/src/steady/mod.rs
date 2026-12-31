@@ -37,8 +37,8 @@ pub(crate) use grid::{COLUMNS, MOST_BEND, ROWS};
 pub use path::{Hold, SteadyWish};
 pub(crate) use rim::MARGIN as RIM_MARGIN;
 pub use studying::{
-    KnownPath, Measured, Records, SteadyShelf, SteadyWatch, Studied, solve_measured, steady_known,
-    steady_now, watch_camera,
+    KnownPath, Measured, Records, SeenFilmed, SteadyShelf, SteadyWatch, Studied, solve_measured,
+    steady_known, steady_now, watch_camera,
 };
 
 use crate::{

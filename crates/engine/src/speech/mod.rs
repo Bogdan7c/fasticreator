@@ -11,14 +11,15 @@ pub use media_engine::transcript::{Hearing, ListeningMeans};
 pub use montage::{SpeechMaterial, SpokenMontage, speech_print};
 use std::path::Path;
 
+use media_engine::SeenFile;
 use media_engine::transcript::{Listener, Reach, Sign, SpeechNeed, SpeechProgress, Transcripts};
 
 /// Речь открытого проекта: что заказано и что уже слышно. Слушает её не тот, кто заказывает, а тот, кто позвал [`listen`](Self::listen).
 pub trait SpeechListening: Send + Sync {
-    /// На месте ли файл: о пропавшем не просят. Ходит на диск.
-    fn is_here(&self, source: &Path) -> bool;
-    /// Говорит, что нужно теперь; прежние просьбы забываются. После неудачи пробует снова.
-    fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach);
+    /// Каков файл сейчас. `None` — его нет на месте: о пропавшем не просят. Ходит на диск.
+    fn look_at(&self, source: &Path) -> Option<SeenFile>;
+    /// Говорит, что нужно теперь и какими файлы заказа только что увидели; прежние просьбы забываются. После неудачи пробует снова. На диск не ходит.
+    fn want(&self, listener: Listener, order: (Vec<SpeechNeed>, Vec<SeenFile>), reach: Reach);
     /// Забывает и заказ, и услышанное: на диске оно остаётся.
     fn stop(&self);
     fn transcripts(&self) -> Transcripts;
@@ -30,12 +31,12 @@ pub trait SpeechListening: Send + Sync {
 
 /// Настоящее распознавание: нейросеть на видеокарте.
 impl SpeechListening for Hearing {
-    fn is_here(&self, source: &Path) -> bool {
-        source.exists()
+    fn look_at(&self, source: &Path) -> Option<SeenFile> {
+        SeenFile::of(source).ok()
     }
 
-    fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
-        Self::want(self, listener, needs, reach);
+    fn want(&self, listener: Listener, order: (Vec<SpeechNeed>, Vec<SeenFile>), reach: Reach) {
+        Self::want(self, listener, order, reach);
     }
 
     fn stop(&self) {
@@ -122,11 +123,16 @@ mod tests {
             words: Some(words),
             shelf: folder.path().join("texts"),
         };
-        speech.want(listener, montage.needs(Time::ZERO), Reach::Everything);
+        let files = speech.look_at(&source).into_iter().collect();
+        let order = (montage.needs(Time::ZERO), files);
+        speech.want(listener, order, Reach::Everything);
         let network = || Ok(neural.clone());
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         let start = Instant::now();
         speech.listen(&means, &mut |_| start.elapsed() < Duration::from_secs(60));
@@ -166,8 +172,9 @@ mod tests {
         };
         let network = || Err(EngineError::Neural("тишину слушать незачем".into()));
         let on_shelf = |write: &mut dyn FnMut()| {
-            let _writing = care.write(kind, &|| false);
+            let writing = care.write(kind, &|| false);
             write();
+            writing.is_some()
         };
         let means = ListeningMeans {
             network: &network,
@@ -180,7 +187,8 @@ mod tests {
             focus: MediaTime::ZERO,
         };
         let speech = Hearing::default();
-        speech.want(listener.clone(), vec![need(300.0)], Reach::Everything);
+        let order = || (vec![need(300.0)], vec![SeenFile::of(&source).unwrap()]);
+        speech.want(listener.clone(), order(), Reach::Everything);
         let start = Instant::now();
         let mut freed = 0;
         speech.listen(&means, &mut |_| {
@@ -194,7 +202,7 @@ mod tests {
         assert_eq!(speech.progress(), Some(SpeechProgress::Ready));
         let again = |reach| {
             let speech = Hearing::default();
-            speech.want(listener.clone(), vec![need(300.0)], reach);
+            speech.want(listener.clone(), order(), reach);
             speech.listen(&means, &mut |_| true);
             speech.progress().unwrap()
         };

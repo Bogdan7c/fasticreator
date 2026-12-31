@@ -195,6 +195,25 @@ fn an_old_text_can_get_its_words() {
     assert!(!is_shown(&window, "find words"));
 }
 
+/// Модель ещё качают, а расшифровку велели остановить из другой программы. Модель встала на место — и слушать само не начинается ничего.
+#[test]
+fn a_stop_during_the_download_is_not_forgotten() {
+    use crate::session::services::media::speech::{STOP, StopInput};
+    let (mut window, speech, models) = window(Presence::Absent);
+    window.click("Download and transcribe");
+    models.wait_for(BEST);
+    let stop = window.app().controller.order(STOP, &StopInput {});
+    window.wait_until("остановили", |window| {
+        window.app().controller.work_state(&stop).is_over()
+    });
+    models.finish(BEST, Ok(()));
+    models.finish(WORDS, Ok(()));
+    // Почему не начали, сказано, а начать снова можно.
+    waits_for(&mut window, "Try again");
+    window.settle();
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+}
+
 /// Отменённое скачивание бросают сразу, а продолжается оно с того же места.
 #[test]
 fn a_cancelled_download_can_be_resumed() {

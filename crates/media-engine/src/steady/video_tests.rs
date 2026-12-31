@@ -4,7 +4,9 @@ use super::{studying::measure, *};
 use crate::{
     error::EngineError,
     render::{FrameRenderer, RenderPace},
-    test_support::{CANVAS, clip, gpu, media, range, read_pixels, seconds, segment, timeline},
+    test_support::{
+        CANVAS, clip, gpu, media, range, read_pixels, replace_file, seconds, segment, timeline,
+    },
     timeline::{VisualContent, VisualStyle},
 };
 use projection::{Projection, Quad};
@@ -482,9 +484,10 @@ fn a_long_measurement_holds_nobody() {
                 (records.clone(), shelf.0.clone(), filmed(source.clone()));
             let (tells, heard) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let found = records.find(&shelf, &filmed);
+                let seen = SeenFilmed::of(&filmed);
+                let found = seen.map(|seen| records.find(&shelf, &seen).is_some());
                 // Проверка могла уже упасть: слушать тогда некому.
-                let _ = tells.send(found.map(|found| found.is_some()));
+                let _ = tells.send(found);
             });
             let answer = heard.recv_timeout(std::time::Duration::from_secs(20));
             assert_eq!(answer, Ok(Ok(false)), "замок держат, пока смотрят ролик");
@@ -518,4 +521,52 @@ fn both_halves_of_the_work_can_be_dropped() {
     records.measured(&gpu(), &shelf.0, filmed, watch).unwrap();
     let dropped = records.study(&gpu(), &shelf.0, &need, &mut |_| false);
     assert_eq!(dropped.err(), Some(EngineError::Cancelled));
+}
+
+/// Что под рукой, решают по приметам, которые сняли заранее: под замком памяти диска нет вовсе. Поэтому кусок находится, даже когда файла уже не достать.
+#[test]
+fn what_is_at_hand_is_found_without_the_disk() {
+    let shelf = OwnShelf::new("steady-hand");
+    std::fs::create_dir_all(&shelf.0.folder).unwrap();
+    let source = shelf.0.folder.with_extension("mkv");
+    std::fs::copy(film("steady-shake.mkv", 0.0, NOBODY), &source).unwrap();
+    let records = Records::default();
+    let need = on_tripod(&source, 1.3, [0.0, 1.0]);
+    records
+        .study(&gpu(), &shelf.0, &need, &mut |_| true)
+        .unwrap();
+    let SteadyBy::Camera(part) = on_tripod(&source, 1.3, [0.2, 0.8]).by else {
+        unreachable!("просьба о камере");
+    };
+    let seen = SeenFilmed::of(&part).unwrap();
+    std::fs::remove_file(&source).unwrap();
+    assert!(records.find(&shelf.0, &seen).is_some());
+}
+
+/// Ролик заменили, пока мерили тряску. Замер прежнего не достаётся новому: ни с диска, ни из памяти. Попросят снова — смерят новый.
+#[test]
+fn a_file_replaced_while_it_was_measured_gets_no_former_answer() {
+    let shelf = OwnShelf::new("steady-meanwhile");
+    std::fs::create_dir_all(&shelf.0.folder).unwrap();
+    let source = shelf.0.folder.with_extension("mkv");
+    std::fs::copy(film("steady-shake.mkv", 0.0, NOBODY), &source).unwrap();
+    let still = film("steady-pan.mkv", 4.0, NOBODY);
+    let need = on_tripod(&source, 1.5, [0.0, 1.0]);
+    let records = Records::default();
+    let mut is_replaced = false;
+    let told = records.study(&gpu(), &shelf.0, &need, &mut |share| {
+        if share > 0.5 && !std::mem::replace(&mut is_replaced, true) {
+            replace_file(&source, &still);
+        }
+        true
+    });
+    assert!(is_replaced);
+    assert_eq!(
+        told.unwrap_err(),
+        EngineError::SourceChanged(source.clone())
+    );
+    assert_eq!(shelf.measured(), 0, "полупрежний замер положили на диск");
+    let anew = records.study(&gpu(), &shelf.0, &need, &mut |_| true);
+    std::fs::remove_file(&source).unwrap();
+    assert!(anew.is_ok() && shelf.measured() == 1);
 }

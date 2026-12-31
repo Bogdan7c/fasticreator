@@ -72,6 +72,9 @@ pub enum EngineError {
     SourceMissing(PathBuf),
     #[error("не удалось открыть {path}: {reason}")]
     Open { path: PathBuf, reason: String },
+    /// Файл заменили, пока из него читали: посчитанное — уже не о нём.
+    #[error("файл изменился, пока его читали: {0}")]
+    SourceChanged(PathBuf),
     #[error("в файле {path} нет нужного потока: {kind:?}")]
     NoStream { path: PathBuf, kind: StreamKind },
     #[error("ошибка декодирования {path}: {reason}")]

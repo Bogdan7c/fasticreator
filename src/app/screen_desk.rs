@@ -24,9 +24,10 @@ impl ScreenTeller {
 impl EditorApp {
     /// Кладёт снимок, если его есть кому читать.
     pub(super) fn tell_screen(&mut self) {
-        let Some(place) = self.window_teller.place() else {
+        let Some(place) = self.window_teller.place().cloned() else {
             return;
         };
+        let voices = self.noisy_voices();
         let player = &self.state.player;
         let shows = match () {
             () if self.playback.trial().is_some() => Shows::WithoutGaps,
@@ -35,11 +36,10 @@ impl EditorApp {
         };
         let revision = Revision(self.controller.revision().value());
         let trail = self.playback.trail();
-        let voices = self.noisy_voices();
         let clean_voice = voices.is_awaited.then_some(WindowAwaits::CleanVoice);
         let awaits = self.playback.awaits().into_iter().chain(clean_voice);
         let told = ScreenTold {
-            place: place.clone(),
+            place,
             status: status_of(player.preview_status()),
             accepted: (revision, shows, player.playhead()),
             drawn: trail.drawn(),

@@ -9,13 +9,38 @@ use crate::{
     spoken::gaps::GapRules,
 };
 use kernel::{Frozen, ProjectTurn};
-use media_engine::transcript::{Listener, Reach, SpeechProgress, Transcripts};
+use media_engine::{
+    SeenFile,
+    transcript::{Listener, Reach, SpeechNeed, SpeechProgress, Transcripts},
+};
 use protocol::{Refusal, VariantId};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+/// Чьё это слово: какого проекта и какой по счёту просьбы. Номер растёт на всю программу, поэтому видно, что сказали раньше: слушать или перестать. По нему и решают,
+/// вправе ли работа ещё что-нибудь здесь менять, — а она бывает и из прежнего проекта, и из тех, что давно велели бросить.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Talk {
+    project: ProjectTurn,
+    number: u64,
+}
+
+impl Talk {
+    /// Новое слово: берут его в тот миг, когда просят, а не когда дошла очередь.
+    pub(super) fn begin(project: ProjectTurn) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self {
+            project,
+            number: LAST.fetch_add(1, Ordering::Relaxed) + 1,
+        }
+    }
+}
 
 /// Всё, от чего зависит, что слушать.
 #[derive(Clone)]
@@ -59,10 +84,6 @@ pub(super) struct Asked {
 }
 
 impl Asked {
-    fn project(&self) -> Option<ProjectTurn> {
-        self.view.documents.first().map(|frozen| frozen.project)
-    }
-
     fn is_same(&self, other: &Self) -> bool {
         self.reach == other.reach
             && (Arc::ptr_eq(&self.view, &other.view) || self.view.is_same(&other.view))
@@ -78,8 +99,10 @@ struct Known {
     is_read: bool,
     /// Какой моделью. Выбрали другую — о ней ещё не просили.
     model: Option<String>,
-    /// Номер захода: по нему работу узнают и помнят. Растёт вместе с решением, что всё известно.
-    run: u64,
+    /// Слово, с которым служба берётся за дело сама: по нему работу узнают и помнят. Новое — вместе с решением, что всё известно, и когда велели перестать.
+    ahead: Option<Talk>,
+    /// Все слова не позже этого велели забыть.
+    stopped: u64,
     /// Чего хотят сейчас. `None` — ничего.
     asked: Option<Asked>,
     /// Для чего всё уже известно.
@@ -87,8 +110,6 @@ struct Known {
     refusal: Option<Refusal>,
     /// Сколько просьб слушать сейчас исполняют. Пока такая идёт, сама служба за то же самое не берётся.
     in_hands: usize,
-    /// Сколько раз велели перестать.
-    stops: u64,
     files: u64,
     material: Option<SpeechMaterial>,
     lost: Arc<HashSet<MediaId>>,
@@ -110,6 +131,8 @@ struct Own {
 pub(super) enum Settled {
     /// Пока слушали, захотели другого.
     ThereIsNews,
+    /// Слово уже не в силе.
+    CalledOff,
     Done,
     Failed(Refusal),
 }
@@ -169,13 +192,29 @@ impl Speech {
         self.known().material
     }
 
+    /// Расслышано ли всё, что звучит в этой версии ветки. Готовое для прежней версии о новой не говорит: то, чего в ней ещё не слушали, выглядело бы тишиной. `print` — примета
+    /// монтажа ([`speech_print`]), `heard` — сколько известно о громкости.
+    pub fn has_heard(
+        &self,
+        project: ProjectTurn,
+        (variant, print): (VariantId, u64),
+        heard: u64,
+    ) -> bool {
+        let known = self.known();
+        let settled = known.settled.as_ref().map(|settled| &settled.view);
+        known.project == Some(project)
+            && settled
+                .is_some_and(|view| view.heard == heard && view.prints.contains(&(variant, print)))
+            && matches!(self.0.ear.progress(), Some(SpeechProgress::Ready))
+    }
+
     /// Правила пауз из настроек.
     pub(super) fn rules(&self) -> Option<GapRules> {
         self.known().rules
     }
 
     /// Файлы, которых не было на месте, когда слушали.
-    pub(super) fn lost(&self) -> Arc<HashSet<MediaId>> {
+    pub(in crate::session) fn lost(&self) -> Arc<HashSet<MediaId>> {
         Arc::clone(&self.known().lost)
     }
 
@@ -192,13 +231,13 @@ impl Speech {
         self.0.services.ask_again();
     }
 
-    /// Начинает разговор о проекте и решает, есть ли что делать. Ответ — номер захода.
+    /// Начинает разговор о проекте и решает, есть ли что делать. Ответ — слово, с которым за дело берутся.
     pub(super) fn follow(
         &self,
         project: ProjectTurn,
         view: View,
         (can_listen, rules): (bool, GapRules),
-    ) -> Option<u64> {
+    ) -> Option<Talk> {
         let mut known = self.known();
         self.turn_to(&mut known, project);
         known.rules = Some(rules);
@@ -217,7 +256,7 @@ impl Speech {
         if known.refusal.is_some() || known.in_hands > 0 || known.is_settled() {
             return None;
         }
-        Some(known.run)
+        Some(*known.ahead.get_or_insert_with(|| Talk::begin(project)))
     }
 
     fn turn_to(&self, known: &mut Known, project: ProjectTurn) {
@@ -227,17 +266,19 @@ impl Speech {
         self.0.ear.stop();
         *known = Known {
             project: Some(project),
-            run: known.run + 1,
             in_hands: known.in_hands,
-            stops: known.stops,
+            stopped: known.stopped,
             ..Known::default()
         };
     }
 
-    /// Просят слушать всё. Просьба жива, пока жив ответ.
-    pub(super) fn begin(&self, project: ProjectTurn, view: View) -> InHands<'_> {
+    /// Просят слушать всё. Просьба жива, пока жив ответ. `None` — пока она ждала очереди, велели перестать.
+    pub(super) fn begin(&self, talk: Talk, view: View) -> Option<InHands<'_>> {
         let mut known = self.known();
-        self.turn_to(&mut known, project);
+        if talk.number <= known.stopped {
+            return None;
+        }
+        self.turn_to(&mut known, talk.project);
         known.choose(&view.listener.model);
         let was_listening = std::mem::replace(&mut known.listens, true);
         known.refusal = None;
@@ -245,27 +286,27 @@ impl Speech {
         known.settled = None;
         known.wants(view, Reach::Everything);
         known.in_hands += 1;
-        let stops = known.stops;
         drop(known);
         // Пока просьба ждала очереди, монтаж мог уйти вперёд: службу спросят, что в нём сейчас.
         self.0.services.ask_again();
-        InHands {
+        Some(InHands {
             speech: self,
-            project,
+            talk,
             was_listening,
-            stops,
-        }
+        })
     }
 
-    /// Слушать новое больше не надо. Расслышанное и скачанное остаётся.
-    pub(super) fn stop(&self, project: ProjectTurn) {
+    /// Слушать новое больше не надо, кто бы ни просил об этом раньше. Расслышанное и скачанное остаётся.
+    pub(super) fn stop(&self, talk: Talk) {
         let mut known = self.known();
-        if known.project != Some(project) {
+        // Слово остаётся в силе и для просьб, до которых очередь ещё не дошла.
+        known.stopped = known.stopped.max(talk.number);
+        if known.project != Some(talk.project) {
             return;
         }
         known.listens = false;
         known.refusal = None;
-        known.stops += 1;
+        known.ahead = None;
         let is_read = known.is_read;
         known.asked = known.asked.take().filter(|_| is_read);
         if let Some(asked) = &mut known.asked {
@@ -276,49 +317,79 @@ impl Speech {
     }
 
     /// Заход кончился ничем. `why` — почему, а без причины его остановил человек: и дальше слушать никто не просит. Заход, который отозвали ради следующего, ни о чём не говорит.
-    pub(super) fn gives_up(&self, project: ProjectTurn, run: u64, why: Option<&Refusal>) {
+    pub(super) fn gives_up(&self, talk: Talk, why: Option<&Refusal>) {
         let mut known = self.known();
-        if known.project != Some(project) || known.run != run {
+        if known.ahead != Some(talk) {
             return;
         }
-        known.run += 1;
+        known.ahead = None;
         known.refusal = why.cloned();
         known.listens &= why.is_some();
     }
 
+    /// Вправе ли это слово ещё что-нибудь решать: проект тот же, и перестать с тех пор не велели.
+    pub(super) fn is_in_force(&self, talk: Talk) -> bool {
+        self.known().obeys(talk)
+    }
+
     /// Чего хотят, если с прошлого раза захотели другого.
-    pub(super) fn news(&self, seen: Option<&Asked>) -> Option<Asked> {
+    pub(super) fn news(&self, talk: Talk, seen: Option<&Asked>) -> Option<Asked> {
         let known = self.known();
-        let asked = known.asked.as_ref()?;
+        let asked = known.asked.as_ref().filter(|_| known.obeys(talk))?;
         let is_new = seen.is_none_or(|seen| !seen.is_same(asked));
         is_new.then(|| asked.clone())
     }
 
-    pub(super) fn learns(&self, material: SpeechMaterial, lost: HashSet<MediaId>) {
+    /// Говорит слуху, что ему слушать, и запоминает, что при этом увидели. `false` — слово уже не в силе, и ничего не изменилось: ни здесь, ни у слуха.
+    pub(super) fn orders(&self, talk: Talk, asked: &Asked, order: SpeechOrder) -> bool {
         let mut known = self.known();
-        known.material = Some(material);
-        known.lost = Arc::new(lost);
+        if !known.obeys(talk) {
+            return false;
+        }
+        known.material = Some(order.material);
+        known.lost = Arc::new(order.lost);
+        // Под тем же замком, под которым меняют проект: иначе между вопросом и заказом его успели бы сменить.
+        let listener = asked.view.listener.clone();
+        self.0
+            .ear
+            .want(listener, (order.needs, order.files), asked.reach);
+        true
     }
 
     /// Больше узнать нечего. Решают это под тем же замком, под которым просят о другом: иначе просьба, пришедшая в этот миг, пропала бы.
-    pub(super) fn settle(&self, seen: &Asked, why: Option<Refusal>) -> Settled {
+    pub(super) fn settle(&self, talk: Talk, seen: &Asked, why: Option<Refusal>) -> Settled {
         let mut known = self.known();
-        if known.project != seen.project() {
-            // Открыли другой проект: о нём этот ответ ничего не говорит, а ядро его всё равно не примет.
-            return Settled::Done;
+        if !known.obeys(talk) {
+            // Открыли другой проект или велели перестать: о нынешнем этот ответ ничего не говорит.
+            return Settled::CalledOff;
         }
         let is_news = known.asked.as_ref();
         if is_news.is_some_and(|asked| !seen.is_same(asked)) {
             return Settled::ThereIsNews;
         }
         known.settled = Some(seen.clone());
-        known.run += 1;
+        known.ahead = None;
         known.refusal.clone_from(&why);
         why.map_or(Settled::Done, Settled::Failed)
     }
 }
 
+/// Что слушать и что увидели, пока это выясняли.
+pub(super) struct SpeechOrder {
+    pub needs: Vec<SpeechNeed>,
+    /// Какими файлы лежали на месте.
+    pub files: Vec<SeenFile>,
+    /// Есть ли что слушать в показанной ветке.
+    pub material: SpeechMaterial,
+    /// Каких её файлов на месте не было.
+    pub lost: HashSet<MediaId>,
+}
+
 impl Known {
+    fn obeys(&self, talk: Talk) -> bool {
+        self.project == Some(talk.project) && talk.number > self.stopped
+    }
+
     fn choose(&mut self, model: &str) {
         let is_other = self.model.as_deref().is_some_and(|known| known != model);
         if is_other {
@@ -351,29 +422,23 @@ impl Known {
 /// Просьба слушать, которую исполняют прямо сейчас.
 pub(super) struct InHands<'a> {
     speech: &'a Speech,
-    project: ProjectTurn,
+    talk: Talk,
     /// Слушали ли и до неё: тогда её отмена касается только её самой.
     was_listening: bool,
-    stops: u64,
 }
 
 impl InHands<'_> {
-    /// Велели ли перестать, пока её исполняют.
-    pub fn is_called_off(&self) -> bool {
-        self.speech.known().stops != self.stops
-    }
-
-    /// Просьбу отменили.
+    /// Просьбу отменили. Тех, кто попросил после неё, это не касается.
     pub fn gives_way(self) {
         if !self.was_listening {
-            self.speech.stop(self.project);
+            self.speech.stop(self.talk);
         }
     }
 
-    /// Не вышло. В другом проекте о здешней неудаче не говорят.
+    /// Не вышло. Если с тех пор открыли другой проект или велели перестать, о здешней неудаче не говорят.
     pub fn has_failed(self, why: &Refusal) {
         let mut known = self.speech.known();
-        if known.project == Some(self.project) {
+        if known.obeys(self.talk) {
             known.refusal = Some(why.clone());
         }
     }
@@ -415,9 +480,10 @@ mod tests {
         let settings = ClientSettings::default();
         let host = crate::session::open(film.clone(), &settings, Default::default()).unwrap();
         let ear = Arc::new(FakeSpeech::default());
-        let speech = Speech::new(ear, PathBuf::new(), Afresh::default());
-        let in_hands = speech.begin(host.project_turn(), view(&host));
-        let former = speech.news(None).unwrap();
+        let speech = Speech::new(ear.clone(), PathBuf::new(), Afresh::default());
+        let talk = Talk::begin(host.project_turn());
+        let in_hands = speech.begin(talk, view(&host)).unwrap();
+        let former = speech.news(talk, None).unwrap();
 
         host.open(Opened::new(film)).unwrap();
         let rules = crate::session::works::fake::settings().now().media.gaps;
@@ -427,9 +493,17 @@ mod tests {
         speech.is_needed();
         let refusal = Refusal::new(RefusalCode::Failed);
         assert!(matches!(
-            speech.settle(&former, Some(refusal.clone())),
-            Settled::Done
+            speech.settle(talk, &former, Some(refusal.clone())),
+            Settled::CalledOff
         ));
+        let order = SpeechOrder {
+            needs: Vec::new(),
+            files: Vec::new(),
+            material: SpeechMaterial::OnlyMusic,
+            lost: HashSet::new(),
+        };
+        assert!(!speech.orders(talk, &former, order));
+        assert!(speech.material().is_none() && ear.state().wanted.is_empty());
         in_hands.has_failed(&refusal);
         assert!(speech.refusal().is_none());
         assert!(!speech.listens());

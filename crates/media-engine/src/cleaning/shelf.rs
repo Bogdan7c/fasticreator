@@ -5,7 +5,7 @@
 use super::{PIECE, Piece, SEAM};
 use crate::{
     error::{EngineError, Result},
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     timeline::{VoiceFile, VoiceNeed},
 };
 use std::{
@@ -45,12 +45,17 @@ impl VoiceNeed {
 pub(super) struct VoiceFolder(PathBuf);
 
 impl VoiceFolder {
+    /// Папка того файла, что лежит на месте сейчас. Ходит на диск.
     pub(super) fn of(voice: &VoiceFile) -> Result<Self> {
-        let mut name = Fingerprint::of_file(&voice.source)?;
+        Ok(Self::seen(&SeenFile::of(&voice.source)?, voice))
+    }
+
+    /// Папка файла, каким его видели раньше.
+    pub(super) fn seen(file: &SeenFile, voice: &VoiceFile) -> Self {
+        let mut name = file.print();
         name.add(&voice.channels.to_le_bytes());
         name.add(&neural::voice::VERSION.to_le_bytes());
-        let folder = voice.shelf.folder().join(name.name());
-        Ok(Self(folder))
+        Self(voice.shelf.folder().join(name.name()))
     }
 
     fn path(&self, piece: Piece) -> PathBuf {
