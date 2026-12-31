@@ -4,6 +4,8 @@ mod instrument_desk;
 mod instrument_sounds;
 #[cfg(test)]
 mod instrument_sounds_tests;
+/// Очередь нажатий: стирающая клавиша читается после того, как выбранное к ней показано.
+mod keys_in_turn;
 #[cfg(test)]
 mod note_tests;
 mod playback_bridge;
@@ -993,6 +995,7 @@ impl EditorApp {
         if let Some(fake) = &self.fake_playback {
             fake.advance_to(ui.input(|input| input.time));
         }
+        keys_in_turn::install(ui.ctx());
         self.state.begin_frame();
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
         self.ensure_theme(ui);
