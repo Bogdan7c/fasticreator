@@ -19,11 +19,11 @@ use crate::{
         project::{Clip, InstrumentEdit, PerformanceEdit},
         sound_nodes,
     },
-    ui::note_names::full_name,
+    ui::{note_names::full_name, notices},
     widgets::{
         control::Availability,
         menu::menu_marked_row,
-        name_field::{NameSpec, editable_name},
+        name_field::{NameEdit, NameSpec, editable_name},
     },
 };
 use egui::{Align, Id, Layout, Ui, Vec2};
@@ -103,11 +103,13 @@ fn name_row(
             label: "Instrument name",
             width: (row.available_width() - RIGHT_MARGIN).max(0.0),
         };
-        if let Some(name) = editable_name(row, &spec, availability, config, |_| {}) {
-            edits.commands.push(EditorCommand::EditInstrument {
+        match editable_name(row, &spec, availability, config, |_| {}) {
+            NameEdit::Renamed(name) => edits.commands.push(EditorCommand::EditInstrument {
                 instrument: performance.instrument(),
                 edit: InstrumentEdit::Rename(name),
-            });
+            }),
+            NameEdit::Overtaken => edits.notice = Some(notices::NAME_CHANGED_WHILE_TYPED),
+            NameEdit::Kept => {}
         }
     });
 }

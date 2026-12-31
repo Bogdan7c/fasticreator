@@ -137,6 +137,8 @@ pub(super) struct Edits {
     pub(super) mask: Option<MaskRequest>,
     /// Нажали на настройки открытой маски.
     pub(super) touches_mask: bool,
+    /// Что сказать человеку.
+    pub(super) notice: Option<&'static str>,
     pub(super) title: Option<TitleRequest>,
     pub(super) hand: Option<HandRequest>,
     pub(super) pivot: Option<PivotRequest>,

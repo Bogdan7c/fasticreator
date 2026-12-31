@@ -8,12 +8,12 @@ use crate::{
         project::{MusicEdit, NoteChange, NoteEdit, PatternEdit},
     },
     state::UiState,
-    ui::{note_names::NAMES, timeline::keyframes::paint_disclosure},
+    ui::{note_names::NAMES, notices, timeline::keyframes::paint_disclosure},
     widgets::{
         button::{quiet_list_button, toggle_button},
         control::{Availability, Selection},
         menu::menu_marked_row,
-        name_field::{NameSpec, editable_name},
+        name_field::{NameEdit, NameSpec, editable_name},
         number_field::{NumberEdit, NumberField, NumberFieldResponse, NumberSpec, NumberValue},
         overflow::overflow_bar,
         segmented::segmented,
@@ -53,7 +53,9 @@ pub(super) fn show(
     overflow_bar(&mut tools, "note-tools", place.size(), |row| {
         row.with_layout(Layout::left_to_right(Align::Center), |row| {
             row.spacing_mut().item_spacing.x = 8.0;
-            pattern_name(row, score, actions);
+            if pattern_name(row, score, actions) {
+                state.notify(notices::NAME_CHANGED_WHILE_TYPED);
+            }
             key(row, score, actions);
             tempo(row, score, actions);
             meter(row, score, actions);
@@ -105,9 +107,10 @@ fn title(ui: &mut Ui, header: Rect, state: &mut UiState, score: &Score<'_>) {
 }
 
 /// Имя узора, который открыт в сетке. Двойной щелчок переименовывает, в меню по правому щелчку ещё и длина круга.
-fn pattern_name(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
+/// `true` — набранное имя пришлось отбросить.
+fn pattern_name(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) -> bool {
     let Some(pattern) = score.document.patterns().get(score.pattern) else {
-        return;
+        return false;
     };
     let spec = NameSpec {
         id: Id::new(("pattern-name", score.pattern)),
@@ -119,8 +122,13 @@ fn pattern_name(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineActio
     let renamed = editable_name(row, &spec, availability, score.config, |menu| {
         pattern_length(menu, score, pattern.length, actions);
     });
-    if let Some(name) = renamed {
-        actions.push(command(score.edit(PatternEdit::Rename(name))));
+    match renamed {
+        NameEdit::Renamed(name) => {
+            actions.push(command(score.edit(PatternEdit::Rename(name))));
+            false
+        }
+        NameEdit::Overtaken => true,
+        NameEdit::Kept => false,
     }
 }
 
