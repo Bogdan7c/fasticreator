@@ -49,11 +49,21 @@ fn remove_leftovers(path: &Path) -> io::Result<()> {
         let entry = entry?;
         let found = entry.file_name();
         let found = found.to_string_lossy();
-        if found.starts_with(&start) && found.ends_with(".tmp") {
+        // Только точный вид своего временного имени: чужая копия рядом с похожим именем не наша.
+        if found.strip_prefix(&start).is_some_and(is_own_temporary) {
             fs::remove_file(entry.path())?;
         }
     }
     Ok(())
+}
+
+/// Хвост имени, которое даёт [`temporary_name`]: `<процесс>.<номер>.tmp`.
+fn is_own_temporary(tail: &str) -> bool {
+    let parts = tail
+        .strip_suffix(".tmp")
+        .and_then(|numbers| numbers.split_once('.'));
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|sign| sign.is_ascii_digit());
+    parts.is_some_and(|(process, number)| is_number(process) && is_number(number))
 }
 
 /// Имя нового файла держит папка: без этого после отключения питания на месте списка мог остаться прежний, с правами,
