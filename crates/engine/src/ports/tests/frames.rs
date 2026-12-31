@@ -6,12 +6,23 @@ use crate::model::{
     project::MotionEdit,
 };
 use crate::{
+    model::{
+        knowledge::{Knowledge, Told},
+        physics::Bodies,
+        test_support_bodies::TellsRide,
+    },
+    music_tests::{falling, falling_named, opened},
+    plan::{PlaybackPlan, World, WorldMaker},
     ports::frames::SharedFrame,
+    shelves::{FootageLooks, Shelves},
+    solids::on_purpose,
+    timeline::build_timeline,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::counter_gray,
+    time::MediaTime,
     timeline::PixelSize,
 };
 
@@ -99,6 +110,7 @@ fn the_frame_is_the_one_that_goes_into_the_file() {
         purpose: crate::plan::Purpose::Final,
         show: Show::Picture(crate::FrameLook::Finished),
         cancel: &Default::default(),
+        because: trace::Causes::UNKNOWN,
     })
     .unwrap();
     let size = PixelSize {
@@ -296,4 +308,59 @@ fn a_closed_port_refuses() {
     let refused = program.lease("project.frame", json!({ "at": "0s" }));
     assert_eq!(refused.unwrap_err().code, RefusalCode::Unavailable);
     bench.resources.close();
+}
+
+/// Физика сорвалась на первой секунде: кадр до сбоя окончательный, а дальше предмет повис, и кадр об этом говорит. Просьбу стоит
+/// повторить: во второй раз расчёт удаётся.
+#[test]
+fn a_frame_where_things_hang_in_the_air_is_a_draft() {
+    let bench = Bench::new(opened(falling_named(&on_purpose::named(60))));
+    let program = bench.program("watcher", &TO_SEE);
+    let ask = |program: &Program, at: &str, if_lacking: &str| {
+        program.lease(
+            "project.frame",
+            json!({ "at": at, "if_lacking": if_lacking }),
+        )
+    };
+    let early = ask(&program, "0.2s", "refuse").unwrap();
+    assert!(!early.is_draft && early.lacking.is_empty(), "{early:?}");
+    let late = ask(&program, "1.5s", "show").unwrap();
+    assert!(late.is_draft, "{late:?}");
+    assert_eq!(late.lacking, ["physics"]);
+    let refused = ask(&program, "1.5s", "refuse").unwrap_err();
+    assert_eq!(refused.code, RefusalCode::NotReady);
+    assert_eq!(reason(&refused), reasons::RESOURCE_LACKING);
+
+    let bench = Bench::new(opened(falling_named(&on_purpose::once(30, "кадр"))));
+    let program = bench.program("watcher", &TO_SEE);
+    let first = ask(&program, "1.5s", "show").unwrap();
+    assert_eq!(first.lacking, ["physics"]);
+    let next = ask(&program, "1.5s", "refuse").unwrap();
+    assert!(!next.is_draft, "{next:?}");
+}
+
+/// Физика ещё считается, а программа спросила, чего ждут. Монтаж отвечает сразу: дождаться расчёта самому значило бы встать на том, о чём
+/// спросили.
+#[test]
+fn a_montage_tells_that_its_physics_is_not_ready_without_waiting() {
+    struct StillCounting;
+    impl WorldMaker for StillCounting {
+        fn bodies_of(&self, _: World) -> Arc<dyn Bodies> {
+            Arc::new(TellsRide(Told::NotReady))
+        }
+    }
+    let project = opened(falling());
+    let timeline = |worlds: Option<Arc<dyn WorldMaker>>| {
+        let plan = PlaybackPlan::snapshot_with(&project, &Knowledge::default(), worlds).unwrap();
+        build_timeline(
+            &plan,
+            &Default::default(),
+            &Default::default(),
+            &Shelves::of_system(FootageLooks::usual()),
+            &Default::default(),
+        )
+    };
+    let at = MediaTime::from_secs_f64(1.0);
+    assert!(!timeline(Some(Arc::new(StillCounting))).is_known_until(at));
+    assert!(timeline(None).is_known_until(at));
 }

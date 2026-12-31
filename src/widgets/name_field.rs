@@ -3,11 +3,13 @@
 //! Виджет не владеет именем и не меняет документ: он отдаёт набранное, а что с ним делать, решает панель. Набираемое
 //! живёт в памяти egui по номеру виджета, как черновик числового поля, и помнит имя, с которого набор начали: чужую правку
 //! набор не затирает. Черновик живёт, пока поле рисуют и его можно править: пропал хозяин — пропал и он.
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     theme::shape::SMALL_RADIUS,
     widgets::{
         control::Availability,
+        keyboard::take_keyboard,
         menu::{MENU_WIDTH, menu_row},
         number_field::{FIELD_HEIGHT, select_all},
     },
@@ -54,8 +56,6 @@ struct Draft {
     text: String,
     /// Кадр, в котором поле было на экране последний раз.
     drawn_at: u64,
-    /// Набор только что открыт: полю нужен фокус, а всему имени — выделение.
-    asks_focus: bool,
 }
 
 /// Показывает имя и отдаёт новое, когда человек его подтвердил. `more` — что ещё лежит в меню под "Rename".
@@ -95,13 +95,17 @@ fn start_typing(ui: &Ui, spec: &NameSpec<'_>) {
         original: spec.name.to_owned(),
         text: spec.name.to_owned(),
         drawn_at: ui.ctx().cumulative_frame_nr(),
-        asks_focus: true,
     };
+    let id = typing_id(spec);
     ui.data_mut(|kept| {
         // Новый набор — с чистой историей: Ctrl+Z не вернёт набранное в прошлый раз.
-        kept.remove::<TextEditState>(typing_id(spec));
+        kept.remove::<TextEditState>(id);
         kept.insert_temp(spec.id, draft);
     });
+    // Набранное сразу заменяет прежнее имя. Клавиатуру поле забирает уже сейчас, а нарисуют его в следующем кадре: иначе первые буквы
+    // достались бы сочетаниям окна.
+    select_all(ui.ctx(), id, spec.name);
+    take_keyboard(ui.ctx(), id);
 }
 
 fn show_name(
@@ -142,7 +146,7 @@ fn show_name(
         response.on_hover_text(reason);
         return;
     }
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         start_typing(ui, spec);
     }
     // Щелчок внутри меню его не закрывает: в нём могут быть поля.
@@ -174,11 +178,6 @@ fn type_name(ui: &mut Ui, spec: &NameSpec<'_>, mut draft: Draft) -> NameEdit {
             true => NameEdit::Renamed(name.to_owned()),
             false => NameEdit::Kept,
         };
-    }
-    if std::mem::take(&mut draft.asks_focus) {
-        field.request_focus();
-        // Набранное сразу заменяет прежнее имя.
-        select_all(ui, id, &draft.text);
     }
     draft.drawn_at = ui.ctx().cumulative_frame_nr();
     ui.data_mut(|kept| kept.insert_temp(spec.id, draft));

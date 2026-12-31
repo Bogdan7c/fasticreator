@@ -1,6 +1,10 @@
 //! Диск завис, и его перестали ждать, а поток с записью жив. Проснётся он когда угодно, и к тому мигу в файле может лежать более новое.
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt as _, time::Instant};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    sync::{Mutex, mpsc},
+};
 
 /// Личная папка этого стола. Копии ложатся в неё.
 fn with_places(desk: &Desk) -> PathBuf {
@@ -55,41 +59,31 @@ fn a_late_new_copy_is_not_made_when_newer_work_is_safe() {
 }
 
 /// То же, а новее стало, пока старую копию уже писали: её убирают вместе с запиской.
+///
+/// Писавший останавливается сам, записав копию, и ждёт: ни часов, ни удачи планировщика здесь нет.
 #[test]
 fn a_new_copy_that_grew_old_while_it_was_written_is_withdrawn() {
     let desk = Desk::of_service();
     let folder = with_places(&desk);
-    fs::create_dir(&folder).unwrap();
-    // Замок копии — канал, который можно только читать: открыть его нельзя, пока никто в него не пишет, и запись висит.
-    let lock = folder.join(".Untitled.fcreator.lock");
-    let made = std::process::Command::new("mkfifo")
-        .args(["-m", "444"])
-        .arg(&lock)
-        .status();
-    assert!(made.unwrap().success());
     desk.mark(1.0);
-    let late = Work::of(&desk.host, &desk.home);
+    let (tell_written, written) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let may_go_on = Mutex::new(may_go_on);
+    let late = Work::of(&desk.host, &desk.home).pausing_when_written(move || {
+        tell_written.send(()).unwrap();
+        may_go_on.lock().unwrap().recv().unwrap();
+    });
     let kept = std::thread::scope(|scope| {
-        let keeping = scope.spawn(|| desk.home.safe_places().keep_calmly(late));
-        let until = Instant::now() + PATIENCE;
-        while !folder.join("Untitled.fcreator").exists() {
-            assert!(Instant::now() < until, "писать не начали");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let keeping = scope.spawn(|| {
+            let places = desk.home.safe_places();
+            places.keep(&Arc::new(late), Lifetime::Lasting, &|| Duration::MAX)
+        });
+        written.recv().expect("копию не записали");
+        assert!(folder.join("Untitled.fcreator").exists());
         desk.mark(2.0);
         save_as(&desk, "film.fcreator");
-        fs::set_permissions(&lock, fs::Permissions::from_mode(0o666)).unwrap();
-        // Кто ждал канала, дальше идёт с ним, а потом система видит, что замок подменили. На занятой машине он успевает и раньше: тогда канала уже нет, и
-        // держать нечего.
-        let already_gone = |error: std::io::Error| {
-            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-        };
-        let both = fs::File::options().read(true).write(true).open(&lock);
-        let both = both.map_err(already_gone);
-        fs::remove_file(&lock).unwrap_or_else(already_gone);
-        let kept = keeping.join().unwrap();
-        drop(both);
-        kept
+        go_on.send(()).unwrap();
+        keeping.join().unwrap()
     });
     assert_eq!(kept.unwrap_err(), NotKept::Outdated);
     let left: Vec<_> = fs::read_dir(&folder).unwrap().collect();

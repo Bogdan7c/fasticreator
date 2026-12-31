@@ -4,17 +4,19 @@ use super::{
     task::{FramesTask, OpenMontage, WeighTask},
 };
 use crate::{
+    broken_physics::PhysicsGuard,
     frame_costs::{Footage, FrameCosts, SeenAs},
     frame_look::FrameLook,
     model::knowledge::Knowledge,
     plan::Purpose,
+    refusal::EngineRefusal,
     shelves::proxy_shelf,
     solids::SolidsWorks,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
     Gpu,
-    stacks::{ShownAs, StackShelf, Survey, SurveyedPart, make_stack, weigh_parts},
+    stacks::{ShownAs, StackGrid, StackShelf, Survey, SurveyedPart, make_stack, weigh_parts},
     timeline::{PixelSize, Timeline},
 };
 use std::sync::{Arc, atomic::AtomicBool};
@@ -28,11 +30,12 @@ pub fn make(
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let timeline = timeline_of(gpu, &task.montage, &orders.is_cancelled)?;
+    let montage = montage_of(gpu, &task.montage, &orders.is_cancelled)?;
+    let timeline = &montage.timeline;
     let print = match task.print() {
         Some(print) => print,
         None => {
-            let part = SurveyedPart::alone(&timeline, task.part);
+            let part = SurveyedPart::alone(timeline, task.part);
             if part.is_waiting {
                 // Кадр без того, что ещё досчитывают, показали бы и потом.
                 return Err(NOT_COUNTED.to_owned().into());
@@ -48,8 +51,20 @@ pub fn make(
     let shelf = StackShelf::open(task.shelf.folder());
     // Ролик меньшего размера на полке уже может лежать: он работу не отменяет.
     shelf.accept_from_width(order.size.width);
+    let part = StackGrid::of(timeline).range(order.part, timeline.duration);
+    let physics = montage.physics_over(part);
     let cancel = &orders.is_cancelled;
-    Ok(make_stack(gpu, &shelf, &timeline, &order, cancel, report)?)
+    // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
+    let mut guard = PhysicsGuard::new(&physics, cancel);
+    let made = make_stack(gpu, &shelf, timeline, &order, cancel, &mut |done| {
+        if guard.may_go_on() {
+            report(done);
+        }
+    });
+    if guard.has_stopped() {
+        return Err(Failure::Broken(EngineRefusal::Physics.into()));
+    }
+    Ok(made?)
 }
 
 /// Кладёт цены туда, где их ждёт окно.
@@ -94,15 +109,25 @@ pub(super) fn weigh(
     Ok(())
 }
 
-/// Тот же таймлайн, что собрало окно. Чего на диске ещё нет, того нет и в кадре: тогда отпечаток не
-/// сойдётся, и работа не начнётся.
 pub(super) fn timeline_of(
     gpu: &Gpu,
     montage: &OpenMontage,
     cancel: &AtomicBool,
 ) -> Result<Timeline, Failure> {
-    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
-        .map_err(|error| format!("The physics cannot start: {error}"))?;
+    montage_of(gpu, montage, cancel).map(|whole| whole.timeline)
+}
+
+/// Тот же монтаж, что собрало окно. Чего на диске ещё нет, того нет и в кадре: тогда отпечаток не
+/// сойдётся, и работа не начнётся.
+fn montage_of(
+    gpu: &Gpu,
+    montage: &OpenMontage,
+    cancel: &AtomicBool,
+) -> Result<WholeMontage, Failure> {
+    let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).map_err(|error| {
+        eprintln!("cache: физика не завелась: {error}");
+        Failure::Broken(EngineRefusal::Physics.into())
+    })?;
     let whole = WholeMontage::assemble(Assembly {
         gpu,
         project: montage.project()?,
@@ -113,9 +138,9 @@ pub(super) fn timeline_of(
         // Звука в этих роликах нет.
         show: Show::Picture(FrameLook::Finished),
         cancel,
+        because: trace::Causes::UNKNOWN,
     });
-    let whole = whole.map_err(|error| error.to_string())?;
-    Ok(whole.timeline)
+    Ok(whole.map_err(|error| error.to_string())?)
 }
 
 #[cfg(test)]

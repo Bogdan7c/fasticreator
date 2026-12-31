@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use trace::{
-    FrameId, FrameTrace, JobId, Label, Level, Number, PlanTrace, Span, Subsystem, ThisThread, Unit,
-    Value,
+    FrameId, FrameTrace, Id, JobId, Label, Level, Number, PlanTrace, Span, Subsystem, ThisThread,
+    Unit, Value,
 };
 
 /// Проигрыватель принял монтаж. Причины приехали вместе с ним.
@@ -86,6 +86,13 @@ pub static DRIFT: Label = Label::new(
     "synchronization.drift",
 )
 .with_values(&["by"]);
+/// Часы ушли вперёд быстрее самого времени, и мгновения кадров прошли, не начавшись. Пишется, если кадры из-за этого пропали: успеть за такими
+/// часами не мог никто.
+pub static CLOCK_AHEAD: Label = Label::new(
+    Subsystem::Synchronization,
+    Level::Events,
+    "synchronization.clock_ahead",
+);
 
 pub(crate) fn planned(plan: &PlanTrace) {
     trace::event(&PLAN)
@@ -163,7 +170,10 @@ pub(crate) enum WhySkipped {
         after: Option<JobId>,
     },
     /// Часы ушли вперёд быстрее самого времени: успеть за ними не мог никто.
-    ClockLeapt,
+    ClockLeapt {
+        /// К этому мигу они уже ушли.
+        by: Instant,
+    },
 }
 
 impl WhySkipped {
@@ -174,7 +184,7 @@ impl WhySkipped {
             Self::TakenLate(_) => 2,
             Self::WindowAway(_) => 3,
             Self::ThreadAway { .. } => 4,
-            Self::ClockLeapt => 5,
+            Self::ClockLeapt { .. } => 5,
         }
     }
 }
@@ -222,18 +232,18 @@ pub(crate) fn stumbled(frame: FrameTrace, stumble: Stumble, window_away: Option<
 
 /// `frame` — сам пропавший, если его успели нарисовать, иначе первый нарисованный после пропавших.
 pub(crate) fn skipped(frame: FrameTrace, at: MediaTime, skip: Skip) {
-    let (previous, absence) = match skip.why {
-        WhySkipped::Drawing(previous) => (previous, None),
-        WhySkipped::TakenLate(away) | WhySkipped::WindowAway(away) => (None, away),
+    // Ушедшие вперёд часы тоже называют: промолчи запись о них, виноватым сочли бы её собственный кадр, а за него взялись уже потом.
+    let culprit: Option<Id> = match skip.why {
+        WhySkipped::Drawing(previous) => previous.map(Id::from),
+        WhySkipped::TakenLate(away) | WhySkipped::WindowAway(away) => away.map(Id::from),
         WhySkipped::ThreadAway { from, until, after } => {
-            (None, absence(&PICTURE_AWAY, from, until, after))
+            absence(&PICTURE_AWAY, from, until, after).map(Id::from)
         }
-        WhySkipped::ClockLeapt => (None, None),
+        WhySkipped::ClockLeapt { by } => trace::event(&CLOCK_AHEAD).at(by).send().map(Id::from),
     };
     trace::event(&SKIPPED)
         .about(frame.frame)
-        .caused_by(previous)
-        .caused_by(absence)
+        .caused_by(culprit)
         .value(Value::count(skip.frames))
         .value(Value::ticks(at.ticks()))
         .value(Value::code(skip.why.code()))

@@ -20,14 +20,25 @@ fn every_conversation_of_the_guide_is_true() {
     repeat(dialogs, &service.address, (&connector, &secret));
 }
 
-/// Кадр в описании нарисован по-настоящему: проект с белым прямоугольником, видеокарта — какая есть.
+/// Кадр и числа в описании посчитаны по-настоящему: проект с белым прямоугольником и тоном, видеокарта — какая есть.
 #[test]
-fn the_conversation_about_a_frame_is_true() {
+fn the_conversations_about_a_frame_and_its_numbers_are_true() {
     let machine = Machine::new("guide-frame");
     let (connector, secret) = machine.connector(&["--level", "edit"]);
     let dialogs = dialogs("dialog with a card");
-    assert_eq!(dialogs.len(), 1);
+    assert_eq!(dialogs.len(), 2);
     let service = machine.serve_on_a_card(Some(&machine.film_with_a_tone()));
+    repeat(dialogs, &service.address, (&connector, &secret));
+}
+
+/// Падение посчитано по-настоящему, а записи о нём открывает право глубже обычного.
+#[test]
+fn the_conversation_about_a_fall_is_true() {
+    let machine = Machine::new("guide-fall");
+    let (connector, secret) = machine.connector(&["--level", "edit", "--diagnostics"]);
+    let dialogs = dialogs("dialog with a fall");
+    assert_eq!(dialogs.len(), 1);
+    let service = machine.serve_on_a_card(Some(&machine.film_with_a_fall()));
     repeat(dialogs, &service.address, (&connector, &secret));
 }
 

@@ -71,7 +71,11 @@ fn a_film_sounds_as_the_montage_does() {
         &SoundAutomation::default(),
         &AtomicBool::new(false),
     );
-    let (montage, shelves) = montage.map_err(|_| "монтаж не собран").unwrap();
+    let Assembled {
+        timeline: montage,
+        shelves,
+        ..
+    } = montage.map_err(|_| "монтаж не собран").unwrap();
     assert!(shelves.sounds.has_workshop(), "звук считает видеокарта");
     let written = heard(&montage, SECONDS);
 

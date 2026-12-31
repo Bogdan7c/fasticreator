@@ -60,6 +60,16 @@ impl Signature {
     pub(in crate::render) fn inputs(&self) -> &[Input] {
         &self.inputs
     }
+
+    /// Вид цвета, который нужен на входе. `None` — любой.
+    pub(in crate::render) const fn takes(&self) -> Option<Space> {
+        self.takes
+    }
+
+    /// Вид цвета на выходе. `None` — прежний.
+    pub(in crate::render) const fn gives(&self) -> Option<Space> {
+        self.gives
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

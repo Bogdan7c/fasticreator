@@ -3,7 +3,10 @@ mod branches;
 mod captures;
 mod diagnostics;
 mod exports;
+mod findings;
 mod frames;
+mod hearing;
+mod measures;
 mod orders;
 mod prices;
 mod reports;
@@ -72,6 +75,31 @@ impl Workshop for TestShop {
 
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
+    }
+}
+
+/// Чтения о программе и о картинке со звуком: порт у ядра один.
+struct AllOwn(Vec<Arc<dyn Readings>>);
+
+impl AllOwn {
+    fn owner_of(&self, query: &str) -> &dyn Readings {
+        let mut owners = self.0.iter();
+        let own = owners.find(|own| own.list().iter().any(|own| own.id == query));
+        &**own.unwrap_or(&self.0[0])
+    }
+}
+
+impl Readings for AllOwn {
+    fn list(&self) -> Vec<Capability> {
+        self.0.iter().flat_map(|own| own.list()).collect()
+    }
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        self.owner_of(query).ready(query)
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        self.owner_of(asked.query).read(asked)
     }
 }
 
@@ -230,7 +258,12 @@ impl Bench {
             identities: Arc::new(Counted::default()),
             actions: both.clone(),
             resources: resources.clone(),
-            readings: both,
+            readings: Arc::new(AllOwn(vec![
+                diagnostics.clone(),
+                resources.clone(),
+                exports.clone(),
+                Arc::new(Findings),
+            ])),
         };
         let opened = Opened {
             document: project,
@@ -240,6 +273,7 @@ impl Bench {
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();
         exports.serve(&host);
+        resources.serve(&host);
         let worker = exports.carry(&host, OwnerReads::TheList, PATIENCE).unwrap();
         Self {
             host,

@@ -663,6 +663,12 @@ pub(crate) fn falling() -> Value {
     ])
 }
 
+/// То же падение, но под другим именем: по нему физику срывают нарочно, см. [`on_purpose`](crate::solids::on_purpose).
+pub(crate) fn falling_named(name: &str) -> Value {
+    let text = falling().to_string().replace("Ящик", name);
+    serde_json::from_str(&text).unwrap()
+}
+
 /// Монтаж с посчитанной физикой: удары приходят партитурой, а тела остаются на видеокарте.
 fn fallen(project: &Project) -> (Timeline, Vec<Strike>) {
     let works = SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap();

@@ -4,6 +4,7 @@ use super::{
     correcting,
     dressing::{self, Chips, Dressed, LineLook},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::hand::hand_modifiers;
 use crate::{
     config::AppConfig,
@@ -189,7 +190,8 @@ fn follow_pointer(
     if let Some(piece) = piece_of(line, word) {
         ask(TranscriptAction::Select(piece));
     }
-    if response.double_clicked() {
+    if response.was_double_clicked() {
+        correcting::open(ui.ctx());
         ask(TranscriptAction::Correct);
     }
 }

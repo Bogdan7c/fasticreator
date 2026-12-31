@@ -6,6 +6,7 @@ use super::{
     control::{Availability, ControlState, Selection, allocate_control_with_id},
     shapes::ShapeEdit,
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::{config::AppConfig, theme::AppTheme};
 use egui::{
     Color32, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
@@ -48,7 +49,7 @@ pub fn color_disc(
     let radius = diameter / 2.0;
     let name = format!("{label} color");
     report_button_accessibility(&response, availability, &name);
-    let changed = if response.double_clicked() {
+    let changed = if response.was_double_clicked() {
         Some([0.0; 2])
     } else {
         dragged_tint(ui, &response, tint, radius - RING)
@@ -156,7 +157,7 @@ pub fn brightness_slider(
         let share = (track.bottom() - (at.y - grip)) / track.height();
         limits.clamp(limits.least + share * span)
     });
-    let changed = if response.double_clicked() {
+    let changed = if response.was_double_clicked() {
         Some(0.0)
     } else {
         pointed

@@ -250,6 +250,7 @@ fn suspect(format: FilmFormat, failure: &HelperFailure, underway: &Underway<'_>)
             why,
             EngineRefusal::NotWritten | EngineRefusal::GraphicsCard | EngineRefusal::HelperSilent
         ),
+        HelperFailure::MissingFiles(_) => false,
     };
     if is_about_writing {
         underway.tools().ahead.known.films.suspect(format);
@@ -262,9 +263,9 @@ fn not_made(piece: &Piece, failure: &HelperFailure) -> Refusal {
         return not_written(failure);
     }
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::PIECE_NOT_WRITTEN);
-    match failure {
-        HelperFailure::Engine(why) => refusal.with("why", why.name()),
-        HelperFailure::Told(_) => refusal,
+    match failure.name() {
+        Some(why) => refusal.with("why", why),
+        None => refusal,
     }
 }
 

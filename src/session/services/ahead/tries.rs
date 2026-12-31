@@ -119,8 +119,8 @@ fn name_of(coder: &FilmCoder) -> &str {
 /// Слова FFmpeg остаются хозяину: в них бывают пути из его ключей. Программе — вид беды.
 pub(super) fn not_written(failure: &HelperFailure) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::PROXY_NOT_WRITTEN);
-    match failure {
-        HelperFailure::Engine(why) => refusal.with("why", why.name()),
-        HelperFailure::Told(_) => refusal,
+    match failure.name() {
+        Some(why) => refusal.with("why", why),
+        None => refusal,
     }
 }

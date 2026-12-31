@@ -307,7 +307,7 @@ fn a_ridden_cloud_still_lands_on_what_is_seen() {
     let neighbours = || DustNeighbours {
         lands_on: vec![VisualTrack {
             clips: vec![shelf.clone()],
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         }],
         ..DustNeighbours::default()
     };

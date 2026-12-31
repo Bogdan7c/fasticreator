@@ -18,6 +18,7 @@ mod keeper;
 pub mod project;
 #[cfg(test)]
 mod reach_tests;
+pub mod screen;
 pub mod services;
 mod settings;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub use settings::ClientSettings;
 use crate::model::project::Project;
 use crate::{
     editor::HistoryLimits,
+    engine::ports::Findings,
     identity::{SystemIdentities, random_count_start},
     model::identity::IdentitySource,
 };
@@ -96,6 +98,13 @@ impl ProgramPorts {
         self.readings.push(port);
         self
     }
+
+    /// И порт, который только рассказывает.
+    #[must_use]
+    pub fn and_told_by(mut self, port: Arc<dyn Readings>) -> Self {
+        self.readings.push(port);
+        self
+    }
 }
 
 /// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает, `program` — всё прочее.
@@ -126,8 +135,13 @@ pub fn start(
         works.clone(),
     ];
     all_actions.extend(program.actions);
-    let mut all_readings: Vec<Arc<dyn Readings>> =
-        vec![engine.diagnostics.clone(), engine.exports.clone(), works];
+    let mut all_readings: Vec<Arc<dyn Readings>> = vec![
+        engine.diagnostics.clone(),
+        engine.resources.clone(),
+        engine.exports.clone(),
+        Arc::new(Findings),
+        works,
+    ];
     all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),

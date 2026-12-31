@@ -65,7 +65,7 @@ fn note(mark: &mut Fingerprint, answer: &impl Debug) {
     let _ = write!(Record(mark), "{answer:?}");
 }
 
-/// То, что готовят впрок и кладут на диск. Пока его нет, картинка другая.
+/// Чего не хватило картинке. Почти всё это готовят впрок и кладут на диск: пока его нет, она другая.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Lack {
     /// Копия файла без шума или с прибавленными деталями.
@@ -75,6 +75,8 @@ pub enum Lack {
     ObjectMask,
     /// Накидка, которой закрыт предмет.
     Cover,
+    /// Расчёт физики сорвался, и ждать его незачем. Узнаёт об этом тот, кто рисует: опрос слоёв о расчётах не спрашивает.
+    Physics,
 }
 
 /// Из чего собран один кадр.
@@ -173,6 +175,8 @@ impl Printer {
             steady,
             blend,
             shutter,
+            // Посчитанное входит в отпечаток тем, каким клип от него стал.
+            reckoning: _,
         } = clip;
         let passed = at.saturating_sub(range.start);
         let above = self.above.clone();
@@ -232,8 +236,15 @@ impl Printer {
             VisualContent::Shape(shape) => note(mark, &("shape", shape.at(now))),
             VisualContent::Dust(dust) => {
                 dust_print(mark, dust, now);
-                // На кого садятся и с кого летят, записано в самих шагах.
-                for tracks in [&dust.neighbours().picture, &dust.neighbours().hides] {
+                // На кого садятся и с кого летят, записано и в самих шагах, но готовы ли маски этих клипов, по шагам не видно: без маски
+                // снег пролетел бы сквозь человека, и такой кадр остался бы на диске навсегда.
+                let around = dust.neighbours();
+                for tracks in [
+                    &around.picture,
+                    &around.hides,
+                    &around.lands_on,
+                    &around.born_on,
+                ] {
                     for track in tracks {
                         self.track(mark, track, at, 0);
                     }
@@ -513,7 +524,12 @@ fn transition_print(mark: &mut Fingerprint, transition: &Transition, at: MediaTi
 }
 
 fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
-    let MaskedEffect { effect, masks } = masked;
+    let MaskedEffect {
+        effect,
+        masks,
+        // Чья это правка, картинке безразлично.
+        origin: _,
+    } = masked;
     match effect {
         VideoEffect::Catalog {
             settings,

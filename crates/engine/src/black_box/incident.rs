@@ -66,6 +66,8 @@ pub enum Happening {
     },
     FrameFailed,
     ExportFailed,
+    /// Физика не посчиталась: предметы в просмотре остались стоять.
+    PhysicsFailed,
     CardRefused,
     MemoryRanOut,
     /// Видеопамять почти кончилась: занята такая доля дозволенной, в процентах. `None` — сама запись уже вытеснена.
@@ -205,6 +207,7 @@ impl Told {
             }
             "playback.frame.failed" => told.happening = Happening::FrameFailed,
             "export.failed" => told.happening = Happening::ExportFailed,
+            "physics.failed" => told.happening = Happening::PhysicsFailed,
             "card.refused" => told.happening = Happening::CardRefused,
             "memory.exhausted" => told.happening = Happening::MemoryRanOut,
             "memory.filled" => {

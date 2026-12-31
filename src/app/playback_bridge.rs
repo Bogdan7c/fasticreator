@@ -4,22 +4,27 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::cutout_work::CutoutWork;
+use super::shown_trail::ShownTrail;
 use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
 use crate::engine::journal::{self as engine_journal, WhyRebuilt};
-use crate::session::window::Walk;
+use crate::session::{
+    screen::{Shows, WindowAwaits},
+    window::Walk,
+};
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
-    black_box::{Screen, Shows},
+    black_box::{self, Screen},
     editor::DocumentRevision,
     effect_trial::{KnownEffects, Sought, unfamiliar_effects},
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
+        broken_physics::PhysicsWatch,
         cutout_making::CutoutMaking,
         cutouts::CutoutRecipe,
         effect_permits::EffectPermits,
@@ -71,13 +76,15 @@ use media_engine::{
     veils::VeilProgress,
 };
 use protocol::{Refusal, RefusalCode};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
-use trace::{FrameTrace, PlanTrace, RevisionId};
+use std::{cell::OnceCell, collections::HashSet, path::Path, sync::Arc, time::Instant};
+use trace::{Causes, FrameTrace, PlanTrace, RevisionId};
 
 /// Документ, каким он виден в окне, и то, что о нём посчитано.
 #[derive(Clone, Copy)]
 struct Known<'a> {
     seen: &'a Project,
+    /// Документ это или правка, которую ещё держат рукой.
+    shows: Shows,
     version: SeenVersion,
     /// Номер версии документа: по нему кадр в окне находит правку, из-за которой нарисован.
     revision: DocumentRevision,
@@ -139,6 +146,9 @@ struct Loaded {
     /// Какая посчитанная физика лежала на диске.
     kept_physics: u64,
     plan: Arc<PlaybackPlan>,
+    /// Расчёты, на которых стоит этот монтаж. Собраны по первому вопросу и уходят вместе с монтажом: пока их кто-то держит, поток физики
+    /// считает и тот мир, на который уже не смотрят.
+    physics: OnceCell<PhysicsWatch>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
 }
@@ -226,6 +236,10 @@ pub(super) struct PlaybackBridge {
     stop_at: Option<MediaTime>,
     /// Момент последнего кадра текущей версии монтажа.
     shown_at: Option<MediaTime>,
+    /// Какой кадр посчитан и какой на экране.
+    trail: ShownTrail,
+    /// Путь камеры какого-то клипа ещё ищут.
+    awaits_steady: bool,
     /// Кадр получен, но ещё не показан: команда пришла посреди рисования панелей.
     arrived: Option<DeviceFrame>,
     /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
@@ -277,6 +291,8 @@ impl PlaybackBridge {
             measured_at: None,
             stop_at: None,
             shown_at: None,
+            trail: ShownTrail::default(),
+            awaits_steady: false,
             arrived: None,
             to_carry: None,
             to_capture: None,
@@ -302,6 +318,7 @@ impl PlaybackBridge {
     /// Следующая синхронизация откроет документ как новый проект.
     pub(super) fn replace_document(&mut self) {
         self.built = None;
+        self.trail.forget();
         self.pace = PaceNews::default();
         self.loaded = None;
         self.trial = None;
@@ -346,6 +363,10 @@ impl PlaybackBridge {
         let needs = needs_of(project);
         self.steady
             .want(needs.iter().map(|(_, need)| need.clone()).collect());
+        self.awaits_steady = needs.iter().any(|(_, need)| {
+            let progress = self.steady.progress(need);
+            matches!(progress, Some(SteadyProgress::Working(_)))
+        });
         let shown = needs.into_iter();
         let told = shown.map(|(order, need)| (order, self.told_of(&need)));
         self.shelves.steadied = told.collect::<ReadyPaths>();
@@ -443,6 +464,7 @@ impl PlaybackBridge {
     ) -> Option<Knowledge> {
         let Known {
             seen,
+            shows,
             version,
             revision,
             stored,
@@ -514,7 +536,10 @@ impl PlaybackBridge {
             permits: permits.clone(),
             purpose: crate::engine::plan::Purpose::Editing,
         };
-        let worlds = self.solids.as_ref().map(|solids| solids.maker(stock()));
+        let revision_id = RevisionId::new(revision.value());
+        let because = Causes::UNKNOWN.with(revision_id);
+        let solids = self.solids.as_ref();
+        let worlds = solids.map(|solids| solids.maker_because(stock(), because));
         let plan = match PlaybackPlan::snapshot_with(project, knowledge, worlds) {
             Ok(plan) => Arc::new(plan),
             Err(error) => {
@@ -550,6 +575,7 @@ impl PlaybackBridge {
             looks: looks.clone(),
             detail,
             plan: plan.clone(),
+            physics: OnceCell::new(),
             trial: self.trial.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
@@ -619,6 +645,12 @@ impl PlaybackBridge {
             views: views.collect(),
         }
         .planned(plan_trace);
+        let shows = match (&self.trial, preview) {
+            (Some(_), _) => Shows::WithoutGaps,
+            (None, Some(_)) => Shows::Attempt,
+            (None, None) => shows,
+        };
+        self.trail.send(plan_trace.plan, revision, shows);
         self.shown_at = None;
         self.reported.clear();
         if let Some(previous) = previous {
@@ -706,6 +738,7 @@ impl PlaybackBridge {
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
             self.is_rough = frame.is_rough;
+            self.trail.arrive(&frame);
             self.arrived = Some(frame);
         }
         self.stop_at_range_end(player);
@@ -718,8 +751,9 @@ impl PlaybackBridge {
 
     /// Что на экране с прошлого вопроса сменилось и сменится ли само: по этому чёрный ящик решает, каких кадров ему ждать. Спрашивают, когда
     /// вывод принял кадр окна: до того снимки остаются здесь, и вместе с ними на экран попадёт тот же кадр или следующий.
-    pub(super) fn take_picture_to_capture(&mut self) -> (Shows, Screen) {
-        let shows = self.to_capture.take().map_or(Shows::TheSame, Shows::New);
+    pub(super) fn take_picture_to_capture(&mut self) -> (black_box::Shows, Screen) {
+        use black_box::Shows::{New, TheSame};
+        let shows = self.to_capture.take().map_or(TheSame, New);
         let screen = if self.is_empty() {
             Screen::Blank
         } else if self.is_running() {
@@ -780,6 +814,68 @@ impl PlaybackBridge {
         needs
             .map(|(_, need)| self.steady.progress(&need))
             .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
+    }
+
+    pub(super) const fn trail(&self) -> &ShownTrail {
+        &self.trail
+    }
+
+    /// Система показа приняла окно. `true` — кадр в нём новый.
+    pub(super) fn reach_screen(&mut self, now: Instant) -> bool {
+        self.trail.reach_screen(now)
+    }
+
+    /// На экране кадр последнего монтажа и нынешнего мига. На ходу это последний кадр, до которого дошёл показ.
+    pub(super) fn is_screen_current(&self) -> bool {
+        self.trail.is_latest_on_screen() && !self.awaits_frame()
+    }
+
+    /// Чего ждут, прежде чем картинка станет окончательной.
+    pub(super) fn awaits(&self) -> Vec<WindowAwaits> {
+        [
+            (self.awaits_frame(), WindowAwaits::Frame),
+            (
+                self.phase == PlaybackPhase::Buffering,
+                WindowAwaits::Playback,
+            ),
+            (self.effects.is_picture_waiting(), WindowAwaits::EffectTrial),
+            (self.awaits_steady, WindowAwaits::SteadyPath),
+            (self.awaits_physics(), WindowAwaits::Physics),
+            (self.awaits_voice(), WindowAwaits::CleanVoice),
+        ]
+        .into_iter()
+        .filter_map(|(is_so, what)| is_so.then_some(what))
+        .collect()
+    }
+
+    /// Досчитана ли физика до плейхеда. Сорвавшуюся не ждут: о ней говорит сам кадр.
+    fn awaits_physics(&self) -> bool {
+        self.built.as_ref().is_some_and(|(montage, _)| {
+            let rate = montage.frame_rate;
+            let next = rate.frame_index(self.position) + 1;
+            !montage.is_known_until(rate.frame_start(next))
+        })
+    }
+
+    /// Кончился ли расчёт физики всего монтажа, чем бы он ни кончился.
+    pub(super) fn is_physics_counted(&self) -> bool {
+        let montage = self.built.as_ref().map(|(montage, _)| montage);
+        montage.is_none_or(|own| own.is_known_until(own.duration))
+    }
+
+    /// Звучит ли под плейхедом голос, который ещё не вычистили. Спрашивают ту же очередь очистки, что и инспектор.
+    fn awaits_voice(&self) -> bool {
+        let is_noisy = |clip: &u64| {
+            let progress = self.voices.progress(ClipId::from_value(*clip));
+            progress.is_some_and(|progress| progress != CleaningProgress::Ready)
+        };
+        let montage = self.built.as_ref().map(|(montage, _)| montage);
+        montage.is_some_and(|own| own.voices_at(self.position).iter().any(is_noisy))
+    }
+
+    /// Размер кадра монтажа, по которому рисуют.
+    pub(super) fn canvas(&self) -> Option<PixelSize> {
+        self.built.as_ref().map(|(montage, _)| montage.canvas)
     }
 
     pub(super) const fn is_rough(&self) -> bool {
@@ -982,6 +1078,17 @@ impl PlaybackBridge {
         }
     }
 
+    /// Номера сбоев физики, из-за которых в этом монтаже стоят предметы.
+    pub(super) fn physics_breaks(&self) -> impl Iterator<Item = u64> {
+        self.loaded.iter().flat_map(|loaded| {
+            let shown = self.built.iter();
+            shown.flat_map(|(timeline, _)| {
+                let watch = || PhysicsWatch::of_whole(timeline);
+                loaded.physics.get_or_init(watch).breaks()
+            })
+        })
+    }
+
     fn report(&mut self, error: EngineError) {
         if !self.reported.contains(&error) {
             self.reported.push(error.clone());
@@ -1001,8 +1108,10 @@ impl PlaybackBridge {
         if self.is_empty() {
             // Пустой монтаж — это отсутствие картинки, а не чёрный кадр. Кадру, который вывод так и не принял, на экран уже не попасть.
             frames.clear();
+            self.trail.clear();
             self.to_capture = None;
         } else if let Some(frame) = arrived {
+            self.trail.present();
             self.to_carry = Some(frame.trace);
             self.to_capture = Some(frame.snaps.clone());
             frames.present(context, frame);
@@ -1204,6 +1313,7 @@ impl EditorApp {
             eprintln!("Playback: {error}");
             self.state.notify(notices::engine_error_text(&error));
         }
+        self.tell_broken_physics();
     }
 
     /// Смотрит, что с показом сейчас: доиграть он мог и без единого кадра окна. Отказ говорит, почему играть нечем.
@@ -1268,6 +1378,11 @@ impl EditorApp {
         let told = self.playback.sync(
             Known {
                 seen: self.controller.document(),
+                shows: if self.controller.gesture_active() {
+                    Shows::Attempt
+                } else {
+                    Shows::Document
+                },
                 version: self.controller.seen_version(),
                 revision: self.controller.revision(),
                 stored: self.controller.stored_document(),

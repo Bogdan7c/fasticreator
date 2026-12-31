@@ -137,6 +137,14 @@ impl PlayedScore {
         }
     }
 
+    /// Голоса каждого узла по порядку счёта.
+    pub(super) fn voices(
+        &self,
+    ) -> impl Iterator<Item = (NodeKey, Option<&HitPart>, Option<&NotePart>)> {
+        let parts = self.parts.iter();
+        parts.map(|part| (part.key, part.hits.as_ref(), part.notes.as_ref()))
+    }
+
     pub fn rate(&self) -> SampleRate {
         self.rate
     }

@@ -5,7 +5,7 @@ use super::{
     voices::{Ramp, Voice, Voices, near, seat},
 };
 use crate::{node::HitPort, wave::noise};
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 /// Удар внутри блока. Удары идут по порядку: место в списке и есть их порядок, если отсчёт совпал. Тех, что
 /// вытеснены на своём же отсчёте, здесь нет: их не слышно, и узнавать об этом узлу не нужно.
@@ -81,6 +81,11 @@ impl HitPart {
             most,
             fade,
         }
+    }
+
+    /// Удары, которые начинаются на этих отсчётах.
+    pub(super) fn began(&self, within: &Range<i64>) -> impl Iterator<Item = &Voice<u64>> {
+        self.voices.began(within)
     }
 
     /// Сколько ударов слышно на этих отсчётах.

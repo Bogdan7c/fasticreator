@@ -365,11 +365,16 @@ pub struct GraphicView {
     pub chart: Option<ChartView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<TemplateMark>,
+    /// Клипы, которые её показывают, во всех монтажах проекта. Правка содержимого видна в каждом.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<ObjectId>,
 }
 
 impl GraphicView {
-    pub(crate) fn of(graphic: &Compound) -> Self {
+    pub(crate) fn of(project: &Project, graphic: &Compound) -> Self {
         let id = graphic.id();
+        let clips = project.clips_everywhere();
+        let clips = clips.filter(|clip| clip.compound() == Some(id));
         let looks = graphic.looks().iter();
         let looks = looks.map(|look| {
             object_name(DocumentObject::Look {
@@ -395,6 +400,9 @@ impl GraphicView {
             file: graphic.file().map(DrawingFile::write),
             chart: graphic.chart().map(ChartView::of),
             template: Wire::write(&graphic.template()),
+            clips: clips
+                .map(|clip| object_name(DocumentObject::Clip(clip.id())))
+                .collect(),
         }
     }
 }

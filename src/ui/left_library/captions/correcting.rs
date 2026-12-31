@@ -1,4 +1,5 @@
 //! Поле, в котором исправляют слова прямо на их месте в тексте.
+use crate::widgets::keyboard::take_keyboard;
 use crate::{
     config::AppConfig,
     model::speech_fixes::SpeechFix,
@@ -27,6 +28,18 @@ struct Draft {
     is_selected: bool,
 }
 
+const MEMORY: &str = "speech correction";
+
+fn field_id() -> Id {
+    Id::new(MEMORY).with("field")
+}
+
+/// Отдаёт клавиатуру полю, которое нарисуют в следующем кадре: набранное до него не достанется сочетаниям окна. Зовёт тот, кто просит
+/// исправить слова.
+pub(super) fn open(context: &Context) {
+    take_keyboard(context, field_id());
+}
+
 /// `at` — верхний левый угол исправляемых слов.
 pub(super) fn show(
     ui: &Ui,
@@ -36,7 +49,7 @@ pub(super) fn show(
     actions: &mut Vec<LibraryAction>,
 ) {
     let context = ui.ctx();
-    let memory = Id::new("speech correction");
+    let memory = Id::new(MEMORY);
     let key = (words.start.ticks(), words.end.ticks());
     let known = context.data(|data| data.get_temp::<Draft>(memory));
     let known = known.filter(|draft| draft.words == key);
@@ -46,15 +59,16 @@ pub(super) fn show(
         text: words.text.to_owned(),
         is_selected: false,
     });
+    // Выделяют до того, как поле прочтёт набранное: первая же буква заменит прежние слова.
+    if !draft.is_selected {
+        select_all(context, field_id(), &draft.text);
+    }
     let response = field(ui, memory, at, &mut draft.text, config);
     if is_new {
         response.request_focus();
     }
-    // Без фокуса поле забывает выделение, а фокус приходит не в первом кадре.
-    if response.has_focus() && !draft.is_selected {
-        select_all(context, response.id, &draft.text);
-        draft.is_selected = true;
-    }
+    // Без фокуса поле забывает выделение, поэтому выделенным оно считается только с фокусом.
+    draft.is_selected |= response.has_focus();
     if is_new || !response.lost_focus() {
         context.data_mut(|data| data.insert_temp(memory, draft));
         return;
@@ -85,7 +99,7 @@ fn field(ui: &Ui, memory: Id, at: Pos2, text: &mut String, config: &AppConfig) -
     let area = area.show(ui.ctx(), |ui| {
         let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(4, 2));
         let edit = TextEdit::singleline(text)
-            .id(memory.with("field"))
+            .id(field_id())
             .font(font)
             .desired_width(width);
         frame.show(ui, |ui| ui.add(edit)).inner

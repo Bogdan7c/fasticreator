@@ -5,14 +5,20 @@
 //! Поэтому Delete и Cut получают кадр, в котором кроме них никто ничего не выбирает, и приходят после кадра, в котором выбранное к ним
 //! успели нарисовать. Нажатое позже ждёт вместе с ними, и порядок нажатий не меняется.
 //!
-//! Со щелчками то же: egui за кадр смотрит на одно место указателя, последнее, и щелчок по метке с щелчком по кнопке «Delete» разом
-//! оба достались бы кнопке. Поэтому всё, что уводит указатель от отпущенной кнопки, ждёт следующего кадра. Щелчки в одном месте идут
-//! вместе: из них складываются двойной и тройной, egui считает их по времени кадра, а цель у них одна.
+//! Со щелчками и протяжками то же: egui за кадр смотрит на одно место указателя, последнее. Что из движения руки ждёт следующего
+//! кадра, решает [`pointer`].
 //!
 //! Крючок ввода egui — единственное место, где это можно сделать: щелчки egui разбирает до того, как окно получает слово.
 use crate::ui::editor_request::erases_chosen;
-use egui::{Context, Event, Key, Pos2, RawInput};
+use egui::{Context, Event, Key, RawInput};
+use pointer::{Hand, Pass};
 use std::collections::HashSet;
+
+mod pointer;
+
+/// Дольше этого кадры с ждущим нажатием не расходятся: следующий кадр окно просит сразу, и раз его так долго не было, оно не
+/// рисовалось (свёрнуто, спрятано, погашен экран). Не настройка: это предел, за которым стирать по старому нажатию опасно.
+const STALL_SECONDS: f64 = 2.0;
 
 #[derive(Default)]
 struct KeysInTurn {
@@ -20,6 +26,10 @@ struct KeysInTurn {
     waiting: Vec<Event>,
     /// В прошлом кадре могли что-то выбрать: нарисуют это только в следующем.
     has_just_chosen: bool,
+    /// Кнопка мыши, как её оставил прошлый кадр.
+    hand: Hand,
+    /// Когда был прошлый кадр, по часам окна.
+    passed_at: Option<f64>,
 }
 
 /// Что нажатие значит для очереди.
@@ -38,58 +48,49 @@ struct Turn {
     length: usize,
     /// Выбирает ли из них что-нибудь.
     chooses: bool,
+    /// Кнопка мыши после них.
+    hand: Hand,
 }
 
 impl Turn {
-    /// `held` — клавиши, которые уже держат: повтор удерживаемой egui отмечает позже нас. `click_reach` — насколько указатель может
-    /// отойти от щелчка и остаться в том же месте; это мера самого egui.
+    /// `held` — клавиши, которые уже держат: повтор удерживаемой egui отмечает позже нас.
     fn of(
         events: &[Event],
         mut held: HashSet<Key>,
         has_just_chosen: bool,
-        click_reach: f32,
+        mut pointer: Pass,
     ) -> Self {
         let mut chooses = false;
-        // Стирающее нажатие этого кадра и место, где в нём отпустили кнопку мыши.
+        // Стирающее нажатие этого кадра.
         let mut erased: Option<&Event> = None;
-        let mut released_at = None;
-        for (length, event) in events.iter().enumerate() {
-            if leaves_the_click(event, released_at, click_reach) {
-                return Self { length, chooses };
+        let mut length = 0;
+        for event in events {
+            if pointer.must_wait(&events[length..]) {
+                break;
             }
             match weight(event, &mut held) {
                 // Удерживаемое Ctrl+X оконная система присылает одним «вырезать» за другим, без клавиши. Следом идущее — повтор.
                 Weight::Erases if matches!((erased, event), (Some(Event::Cut), Event::Cut)) => {}
-                Weight::Erases if has_just_chosen || chooses || erased.is_some() => {
-                    return Self { length, chooses };
-                }
+                Weight::Erases if has_just_chosen || chooses || erased.is_some() => break,
                 Weight::Erases => erased = Some(event),
-                Weight::Chooses if erased.is_some() => return Self { length, chooses },
+                Weight::Chooses if erased.is_some() => break,
                 Weight::Chooses => chooses = true,
                 Weight::Passes => {}
             }
-            if let Event::PointerButton {
-                pos,
-                pressed: false,
-                ..
-            } = event
-            {
-                released_at = Some(*pos);
-            }
+            pointer.take(event);
+            length += 1;
         }
-        let length = events.len();
-        Self { length, chooses }
+        Self {
+            length,
+            chooses,
+            hand: pointer.end(),
+        }
     }
 }
 
-/// Уводит ли событие указатель от щелчка этого кадра: тогда щелчок разбирают без него.
-fn leaves_the_click(event: &Event, released_at: Option<Pos2>, click_reach: f32) -> bool {
-    let (Event::PointerMoved(pos) | Event::PointerButton { pos, .. } | Event::Touch { pos, .. }) =
-        event
-    else {
-        return false;
-    };
-    released_at.is_some_and(|click| click.distance(*pos) > click_reach)
+/// Долго ли не было кадров между прошлым и этим.
+fn has_stalled(before: Option<f64>, now: Option<f64>) -> bool {
+    matches!((before, now), (Some(before), Some(now)) if now - before > STALL_SECONDS)
 }
 
 fn is_focus_loss(event: &Event) -> bool {
@@ -144,14 +145,17 @@ impl egui::Plugin for KeysInTurn {
 
     fn input_hook(&mut self, context: &Context, input: &mut RawInput) {
         let mut events = std::mem::take(&mut self.waiting);
-        // Ждавшее к уходу фокуса не исполняют, даже если его черёд как раз подошёл.
-        if input.events.iter().any(is_focus_loss) {
+        // Ждавшее к уходу фокуса или к долгой паузе без кадров не исполняют, даже если его черёд как раз подошёл.
+        if input.events.iter().any(is_focus_loss) || has_stalled(self.passed_at, input.time) {
             events.retain(|event| !erases_chosen(event));
         }
+        self.passed_at = input.time;
         events.append(&mut input.events);
         let held = context.input(|input| input.keys_down.iter().copied().collect());
         let click_reach = context.options(|options| options.input_options.max_click_dist);
-        let turn = Turn::of(&events, held, self.has_just_chosen, click_reach);
+        let pointer = Pass::new(self.hand, click_reach);
+        let turn = Turn::of(&events, held, self.has_just_chosen, pointer);
+        self.hand = turn.hand;
         self.waiting = events.split_off(turn.length);
         forget_erasing_left_behind(&mut self.waiting);
         self.has_just_chosen = turn.chooses;
@@ -165,6 +169,8 @@ impl egui::Plugin for KeysInTurn {
 
 /// Встаёт на ввод окна. Второй раз на том же окне ничего не делает.
 pub(super) fn install(context: &Context) {
+    // Щелчки считают там же, где делят по кадрам: счёт опирается на то, что в одном кадре щёлкают по одному месту.
+    crate::widgets::clicks::install(context);
     if context.with_plugin(|_: &mut KeysInTurn| ()).is_none() {
         context.add_plugin(KeysInTurn::default());
     }

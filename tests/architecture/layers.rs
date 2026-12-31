@@ -142,6 +142,7 @@ const ENGINE_ORDER: &[&str] = &[
     // Работа в отдельном процессе.
     "effect_trial",
     // Весь монтаж разом: для помощников и для клиентов ядра.
+    "broken_physics",
     "whole_montage",
     "cache_making",
     "export",

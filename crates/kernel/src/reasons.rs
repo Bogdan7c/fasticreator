@@ -125,6 +125,7 @@ operations::reasons! {
     CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Вид беды сказан в why; подробности видит владелец.";
     MOMENT_OUTSIDE = "moment.outside", "Этого места в монтаже нет: оно раньше начала или позже конца.";
     PICTURE_TOO_LARGE = "picture.too_large", "Такую большую картинку здесь не отдают. Предел стороны — в most.";
+    SOUND_NOT_PLAYED = "sound.not_played", "Этот клип сам не звучит: в нём нет ни инструмента, ни звука, или он выключен.";
     SOUND_TOO_LONG = "sound.too_long", "Столько звука за раз не отдают. Предел в отсчётах — в most.";
     EXPORT_WRONG_EXTENSION = "export.wrong_extension", "Имя видео кончается на .mp4, .mov или .mkv: по нему узнают контейнер.";
     EXPORT_CODEC = "export.codec_not_here", "Такого кодека в этот контейнер не кладут.";

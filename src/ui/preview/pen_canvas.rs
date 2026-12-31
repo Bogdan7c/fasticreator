@@ -5,6 +5,7 @@ use super::{
     path_canvas::Stage,
     shape_canvas::{Spot, show_handle, snap_point},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::hand::hand_modifiers;
 use crate::{
     editor::{
@@ -105,7 +106,7 @@ fn point_clicks(ui: &Ui, stage: &Stage<'_>, center: Pos2, index: usize) -> Optio
     let place = Rect::from_center_size(center, Vec2::splat(HANDLE_SIZE));
     let response = ui.interact(place, id, Sense::click());
     let response = response.on_hover_text(HINT);
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         return Some(PointClick::Toggle);
     }
     let is_alt = ui.input(hand_modifiers).alt;
@@ -143,7 +144,7 @@ fn add_point(
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
     }
-    if response.on_hover_text(LINE_HINT).double_clicked()
+    if response.on_hover_text(LINE_HINT).was_double_clicked()
         && let Some(path) = path.with_point_on_side(side, share)
         && let Some(command) = command(stage, stage.clip, &path)
     {

@@ -43,7 +43,7 @@ mod tests;
 pub(super) use convoy::Departure;
 pub(crate) use convoy::Tidiness;
 pub use failure::{FaultReason, GraphFailure, NodeFault};
-pub use line::{PassRoute, SoundPlace, Store};
+pub use line::{PassRole, PassRoute, SoundPlace, Store};
 pub(super) use listener::Listener;
 pub use listener::Urgency;
 pub use report::GraphReport;

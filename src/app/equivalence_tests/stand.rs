@@ -1,13 +1,14 @@
 //! Стенд: четыре исполнителя одного намерения и один наблюдатель на всех. Наблюдатель смотрит на ядро исполнителя теми же
 //! просьбами, что и любой клиент, поэтому разница в увиденном — разница в сделанном, а не в способе смотреть.
 use super::{
-    eye::{Eye, Media},
+    eye::{Eye, Media, QUIET},
+    numbers::{Requests, Senders},
     shelf::Shelved,
     speaker::*,
     start::Start,
     *,
 };
-use crate::editor::SaveState;
+use crate::editor::{DocumentOrigin, SaveState};
 use crate::session::works::fake::card;
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
@@ -29,10 +30,12 @@ use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
 use media_engine::test_support::gpu;
 use protocol::{
-    ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, Right, Scope,
+    ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, Place, Revision,
+    Right, Scope,
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -41,7 +44,7 @@ use std::{
 /// Дольше этого здесь ничего не ждут.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Кадры берут посреди каждой половины секунды стартового проекта и за его концом, где ждут отказа: правка в любом месте и
+/// Кроме кадров у границ клипов (см. [`moments`]) берут посреди каждой половины секунды стартового проекта и за его концом, где ждут отказа: правка в любом месте и
 /// перемена длины попадают под взгляд. Маленький кадр считается быстро, а надпись и фигура на нём видны.
 pub(super) const FRAMES_AT: [&str; 9] = [
     "0.25s", "0.75s", "1.25s", "1.75s", "2.25s", "2.75s", "3.25s", "3.75s", "4.25s",
@@ -105,6 +108,8 @@ pub(super) struct Stage {
     words: Option<OtherWords>,
     /// Свои файлы исполнителя: проект, который он открыл, и снимки документа наблюдателя.
     folder: TempDir,
+    /// Проект до намерения: его границы клипов смотрят и после того, как они пропали.
+    original: Project,
 }
 
 /// Открывает в окне файл тем же путём, что и человек, и ждёт, пока он откроется.
@@ -137,7 +142,13 @@ impl Stage {
         let folder = TempDir::new("stand");
         let file = folder.file("intent.fcreator");
         save_document(&start.project, &file, &AtomicProjectWriter::new()).unwrap();
-        let project = load_document(&file).unwrap().document;
+        let loaded = load_document(&file).unwrap();
+        let project = loaded.document;
+        // Голому ядру говорят, что проект из файла: тогда о вернувшейся к файлу версии оно рассказывает, как остальные.
+        let origin = DocumentOrigin::File {
+            written_at: loaded.written_at,
+            identity: loaded.identity,
+        };
         // Полки у каждого свои и на диске: без места шаблон сохранить некуда.
         let shelves = folder.file("shelves");
         let mut author = None;
@@ -173,7 +184,11 @@ impl Stage {
             }
             Way::Kernel => {
                 let shelves = ShelvesHome::in_folder(&shelves);
-                let (host, bare) = bare_kernel(project, shelves);
+                let opened = Opened {
+                    origin,
+                    ..Opened::new(project)
+                };
+                let (host, bare) = bare_kernel(opened, shelves);
                 let driver = direct(&host, "driver");
                 author = Some("driver".to_owned());
                 Actor::Kernel {
@@ -196,6 +211,7 @@ impl Stage {
             author,
             words: None,
             folder,
+            original: start.project.clone(),
         }
     }
 
@@ -216,6 +232,42 @@ impl Stage {
             }
         }
         window.settle();
+    }
+
+    /// Кто будет просить и с какой версии: спрашивают до намерения.
+    pub(super) fn senders(&mut self) -> Senders {
+        let base = self.eye.look.revision(VariantId::MAIN);
+        let watcher = self.eye.look.parts().1.client();
+        let (actor, requests) = match &mut self.actor {
+            Actor::Hand(window) => {
+                let client = window.app().controller.sign().client;
+                // Дела вне документа окно называет само, а правит местным путём без имени — имя такой правке даёт ядро.
+                let requests = Requests {
+                    prefixes: vec!["window:".to_owned(), "kernel:".to_owned()],
+                    after: None,
+                };
+                (client.expect("окно подписывается собой"), requests)
+            }
+            Actor::Program(bench, client) => {
+                let client: &Client = client;
+                let requests = bench.while_it_lives(|| counted(client, base));
+                (client.id(), requests)
+            }
+            Actor::Service(_, client) => (client.id(), counted(client, base)),
+            Actor::Kernel { driver, .. } => {
+                let requests = Requests {
+                    prefixes: vec!["stand-".to_owned()],
+                    after: Some(driver.asked()),
+                };
+                (driver.parts().1.client(), requests)
+            }
+        };
+        Senders {
+            actor,
+            watcher,
+            requests,
+            base,
+        }
     }
 
     /// С этого мига события копятся для наблюдателя.
@@ -314,19 +366,32 @@ impl Stage {
     }
 
     pub(super) fn events(&mut self, awaited: &[&str]) -> Vec<Value> {
-        self.eye.events(awaited)
+        self.eye.events(awaited, QUIET)
+    }
+
+    /// То же с другим сроком тишины.
+    pub(super) fn events_until_quiet(&mut self, awaited: &[&str], quiet: Duration) -> Vec<Value> {
+        self.eye.events(awaited, quiet)
+    }
+
+    pub(super) fn host(&self) -> Host {
+        self.eye.host.clone()
     }
 
     /// Кадры ветки точками RGBA.
-    pub(super) fn frames(&mut self, variant: VariantId) -> Vec<Media> {
-        let mut frame = |at: &&str| {
+    pub(super) fn frames(&mut self, variant: VariantId) -> Vec<(String, Media)> {
+        let (session, link) = self.eye.look.parts();
+        let now = session.view_in(link, variant).unwrap().confirmed;
+        let mut frame = |at: String| {
             let input = json!({
                 "at": at,
                 "within": { "width": FRAME_WIDTH, "height": FRAME_HEIGHT },
             });
-            self.eye.resource("project.frame", input, variant)
+            let media = self.eye.resource("project.frame", input, variant);
+            (at, media)
         };
-        FRAMES_AT.iter().map(&mut frame).collect()
+        let moments = moments(&self.original, &now);
+        moments.into_iter().map(&mut frame).collect()
     }
 
     /// Звук ветки отсчётами f32.
@@ -334,6 +399,39 @@ impl Stage {
         let input = json!({ "first_frame": 0, "frames": SOUND_FRAMES });
         self.eye.resource("project.sound", input, variant)
     }
+}
+
+/// Пробная правка ничего не меняет, а в ответе — имя операции: по нему видно, как клиент называет свои. Метку можно поставить на
+/// любом проекте.
+fn counted(client: &Client, revision: Revision) -> Requests {
+    let edit = client.edit(Place::root(VariantId::MAIN), revision);
+    let mark = json!({ "at": "1s" });
+    let receipt = edit.command("marker.add", mark).try_on().unwrap();
+    let name = receipt.operation.as_str();
+    let (launch, number) = name.rsplit_once('-').expect("клиент считает просьбы");
+    Requests {
+        prefixes: vec![format!("{launch}-")],
+        after: Some(number.parse().unwrap()),
+    }
+}
+
+/// Моменты кадров: постоянные и по кадру до, на и после каждой границы клипов, прежней и новой. Берут середины кадров:
+/// округление не уведёт в соседний.
+pub(super) fn moments(before: &Project, now: &Project) -> Vec<String> {
+    let frame = now.settings().frame_rate().frame_duration().as_secs_f64();
+    let clips = [before, now]
+        .into_iter()
+        .flat_map(|project| project.tracks())
+        .flat_map(|track| track.clips());
+    let boundaries = clips.flat_map(|clip| [clip.timeline().start(), clip.timeline().end()]);
+    let mut moments: BTreeSet<String> = FRAMES_AT.iter().map(|at| (*at).to_owned()).collect();
+    for boundary in boundaries {
+        let first = (boundary.as_secs_f64() / frame).round();
+        let around = [-0.5, 0.5, 1.5].map(|offset| (first + offset) * frame);
+        let inside = around.into_iter().filter(|at| *at >= 0.0);
+        moments.extend(inside.map(|at| format!("{at:.4}s")));
+    }
+    moments.into_iter().collect()
 }
 
 /// Ядро без окна и без службы — с теми же исполнителями кадра, звука и действий проекта.
@@ -344,7 +442,7 @@ pub(super) struct Bare {
     _keeper: SettingsKeeper,
 }
 
-fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
+fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let lent = Arc::<LentCard>::default();
     let (_, neural) = card();
     let shelves = Shelves::within("/nonexistent");
@@ -367,7 +465,7 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
         .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
         .and(Arc::new(NoWindow));
     let host = crate::session::start(
-        Opened::new(project),
+        opened,
         &limits,
         Default::default(),
         Arc::new(actions),
@@ -388,7 +486,8 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
 
 /// Голое ядро с пустым проектом: спросить, что оно умеет.
 pub(super) fn bare_kernel_of_nothing() -> (Host, Bare) {
-    bare_kernel(Project::new(Default::default()), ShelvesHome::in_memory())
+    let empty = Opened::new(Project::new(Default::default()));
+    bare_kernel(empty, ShelvesHome::in_memory())
 }
 
 /// Что сохранит окно, если намерение исполнить рукой и нажать «сохранить».
@@ -414,7 +513,7 @@ pub(super) fn saved_by_hand(intent: &Intent, start: &Start, from: &[u8]) -> Vec<
 
 /// Что станет с проектом после этих операций.
 pub(super) fn prepared(project: Project, commands: &[Op]) -> Project {
-    let (host, _bare) = bare_kernel(project, ShelvesHome::in_memory());
+    let (host, _bare) = bare_kernel(Opened::new(project), ShelvesHome::in_memory());
     let mut driver = direct(&host, "setup");
     driver.edit(VariantId::MAIN, commands).unwrap();
     let (session, link) = driver.parts();

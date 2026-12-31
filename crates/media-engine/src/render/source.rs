@@ -1,5 +1,6 @@
 //! Исходная картинка слоя: кадр декодера в виде текстур.
 use super::{
+    colour_path::{ColourGround, Development, Known, SourceColour},
     fusion::{Parameters, Step, Value},
     upload::{self, Layout, Samples, Uploaded},
 };
@@ -41,6 +42,28 @@ struct ColorEncoding {
     /// Занимал ли все коды исходный файл: у лёгкой копии коды уже свои.
     original_full_range: bool,
     recording: Recording,
+    grounds: Grounds,
+}
+
+/// Почему числа поняли именно так.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grounds {
+    matrix: ColourGround,
+    range: ColourGround,
+    curve: ColourGround,
+    primaries: ColourGround,
+}
+
+impl Grounds {
+    /// Всё решено в одном месте.
+    const fn all(because: ColourGround) -> Self {
+        Self {
+            matrix: because,
+            range: because,
+            curve: because,
+            primaries: because,
+        }
+    }
 }
 
 /// Как сигнал исходника уложен в числа ролика: `ролик = сигнал · gain + shift`.
@@ -167,6 +190,8 @@ pub(super) struct SourcePicture {
     original: Option<PixelSize>,
     /// Кадр нарисован между двумя настоящими: в файле его нет.
     is_drawn: bool,
+    /// Профиль съёмки, назначенный материалу.
+    profile: Option<Profile>,
     /// Размер текстуры вместе с невидимыми полями декодера.
     allocated: PixelSize,
 }
@@ -198,6 +223,7 @@ impl SourcePicture {
                 visible,
                 original: None,
                 is_drawn: false,
+                profile: None,
             });
         }
         // Кадр декодировал процессор: один раз загружаем его в видеопамять.
@@ -221,6 +247,7 @@ impl SourcePicture {
             visible,
             original: None,
             is_drawn: false,
+            profile: None,
             allocated: visible,
         })
     }
@@ -289,6 +316,7 @@ impl SourcePicture {
         self.encoding.recording = original.recording();
         self.encoding.packing = Packing::PROXY.inverse();
         self.encoding.original_full_range = original.full_range;
+        self.encoding.grounds = Grounds::all(ColourGround::Copy);
         self.original = Some(original.size());
         self
     }
@@ -309,8 +337,63 @@ impl SourcePicture {
     pub(super) fn recorded_as(mut self, profile: Option<Profile>) -> Self {
         if let Some(profile) = profile {
             self.encoding.recording = profile.recording();
+            self.encoding.grounds.curve = ColourGround::Profile;
+            self.encoding.grounds.primaries = ColourGround::Profile;
+            self.profile = Some(profile);
         }
         self
+    }
+
+    /// Как прочитан этот кадр.
+    fn colour(&self) -> SourceColour {
+        let encoding = &self.encoding;
+        let recording = &encoding.recording;
+        let is_rgb = matches!(self.layout, Layout::Rgba);
+        let matrix = if is_rgb {
+            Known {
+                is: "rgb",
+                because: ColourGround::NotNeeded,
+            }
+        } else {
+            Known {
+                is: matrix_name(encoding.red_weight),
+                because: encoding.grounds.matrix,
+            }
+        };
+        SourceColour {
+            matrix,
+            range: Known {
+                is: if encoding.original_full_range || is_rgb {
+                    "full"
+                } else {
+                    "limited"
+                },
+                because: if is_rgb {
+                    ColourGround::NotNeeded
+                } else {
+                    encoding.grounds.range
+                },
+            },
+            curve: Known {
+                is: match (self.profile, recording.curve) {
+                    (Some(profile), _) => profile.key(),
+                    (None, Curve::Pq) => Profile::Pq.key(),
+                    (None, Curve::Hlg) => Profile::Hlg.key(),
+                    // Кривую Log называет только профиль.
+                    (None, Curve::Screen | Curve::Log(_)) => Profile::Rec709.key(),
+                },
+                because: encoding.grounds.curve,
+            },
+            primaries: Known {
+                is: primaries_name(recording.primaries),
+                because: encoding.grounds.primaries,
+            },
+            tone: match recording.curve {
+                Curve::Screen => "screen",
+                Curve::Pq | Curve::Hlg => "hdr",
+                Curve::Log(_) => "camera",
+            },
+        }
     }
 
     pub(super) const fn from(&self) -> MediaTime {
@@ -438,13 +521,22 @@ impl SourcePicture {
             ("chroma_shift", Value::Two(chroma_shift)),
         ];
         // Соседние точки усредняются только в свете, поэтому уменьшение идёт полным путём.
-        let shader = if self.encoding.is_screen_signal() && taps == [1.0; 2] {
+        let development = if !self.encoding.is_screen_signal() {
+            Development::RecordingDiffers
+        } else if taps != [1.0; 2] {
+            Development::PictureIsResized
+        } else {
+            Development::Straight
+        };
+        let shader = if development == Development::Straight {
             DEVELOP_PLAIN
         } else {
             parameters.extend(self.light_parameters(taps));
             DEVELOP
         };
-        Step::new("Develop", shader, parameters).with_data(self.inputs(graph))
+        Step::new("Develop", shader, parameters)
+            .with_data(self.inputs(graph))
+            .developing(self.colour(), development)
     }
 
     /// Сигнал уже уложен для обычного экрана, и светов ярче белого листа в нём нет.
@@ -501,28 +593,70 @@ pub(crate) fn is_jpeg_format(format: Pixel) -> bool {
 /// Доли красного и синего в яркости по BT.709.
 const BT709_WEIGHTS: (f64, f64) = (0.2126, 0.0722);
 
+/// Доли красного и синего в яркости по BT.601 и BT.2020.
+const BT601_WEIGHTS: (f64, f64) = (0.299, 0.114);
+const BT2020_WEIGHTS: (f64, f64) = (0.2627, 0.0593);
+
+pub(super) fn matrix_name(red_weight: f64) -> &'static str {
+    if red_weight == BT2020_WEIGHTS.0 {
+        "bt2020"
+    } else if red_weight == BT601_WEIGHTS.0 {
+        "bt601"
+    } else {
+        "bt709"
+    }
+}
+
+/// Имя основных цветов. Собственные охваты камер называет профиль.
+fn primaries_name(primaries: ::color::Primaries) -> &'static str {
+    if primaries == ::color::BT709 {
+        "bt709"
+    } else if primaries == ::color::BT2020 {
+        "bt2020"
+    } else if primaries == ::color::DISPLAY_P3 {
+        "display_p3"
+    } else {
+        "camera"
+    }
+}
+
 fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
-    use color::{Primaries as Marked, Space, TransferCharacteristic as Marking};
-    let (red_weight, blue_weight) = match frame.color_space() {
-        Space::BT2020NCL | Space::BT2020CL => (0.2627, 0.0593),
-        Space::BT470BG | Space::SMPTE170M => (0.299, 0.114),
-        Space::BT709 => BT709_WEIGHTS,
+    use ColourGround::{FileTag, NoTagTakenAsBt709, TagUnknownTakenAsBt709};
+    use color::{Primaries as Marked, Range, Space, TransferCharacteristic as Marking};
+    let is_small = frame.height() < 720 && frame.width() < 1280;
+    let ((red_weight, blue_weight), matrix) = match frame.color_space() {
+        Space::BT2020NCL | Space::BT2020CL => (BT2020_WEIGHTS, FileTag),
+        Space::BT470BG | Space::SMPTE170M => (BT601_WEIGHTS, FileTag),
+        Space::BT709 => (BT709_WEIGHTS, FileTag),
         // Без пометки: HD снимают в BT.709, старое SD — в BT.601.
-        _ if frame.height() >= 720 || frame.width() >= 1280 => BT709_WEIGHTS,
-        _ => (0.299, 0.114),
+        _ if is_small => (BT601_WEIGHTS, ColourGround::NoTagSmallTakenAsBt601),
+        Space::Unspecified => (BT709_WEIGHTS, NoTagTakenAsBt709),
+        _ => (BT709_WEIGHTS, TagUnknownTakenAsBt709),
+    };
+    let (curve, curve_ground) = match frame.color_transfer_characteristic() {
+        Marking::SMPTE2084 => (Curve::Pq, FileTag),
+        Marking::ARIB_STD_B67 => (Curve::Hlg, FileTag),
+        // Кривые обычного видео и картинок различаются меньше, чем экраны: все они — готовый сигнал.
+        Marking::BT709 | Marking::SMPTE170M | Marking::IEC61966_2_1 => (Curve::Screen, FileTag),
+        Marking::Unspecified => (Curve::Screen, NoTagTakenAsBt709),
+        _ => (Curve::Screen, TagUnknownTakenAsBt709),
+    };
+    let (primaries, primaries_ground) = match frame.color_primaries() {
+        Marked::BT2020 => (::color::BT2020, FileTag),
+        Marked::SMPTE432 => (::color::DISPLAY_P3, FileTag),
+        Marked::BT709 => (::color::BT709, FileTag),
+        Marked::Unspecified => (::color::BT709, NoTagTakenAsBt709),
+        _ => (::color::BT709, TagUnknownTakenAsBt709),
     };
     let recording = Recording {
-        curve: match frame.color_transfer_characteristic() {
-            Marking::SMPTE2084 => Curve::Pq,
-            Marking::ARIB_STD_B67 => Curve::Hlg,
-            _ => Curve::Screen,
-        },
+        curve,
         levels: Levels::Signal,
-        primaries: match frame.color_primaries() {
-            Marked::BT2020 => ::color::BT2020,
-            Marked::SMPTE432 => ::color::DISPLAY_P3,
-            _ => ::color::BT709,
-        },
+        primaries,
+    };
+    let range = match frame.color_range() {
+        Range::JPEG | Range::MPEG => FileTag,
+        Range::Unspecified if full_range => ColourGround::PixelFormat,
+        Range::Unspecified => ColourGround::NoTagTakenAsLimited,
     };
     ColorEncoding {
         red_weight,
@@ -531,6 +665,12 @@ fn read_encoding(frame: &frame::Video, full_range: bool) -> ColorEncoding {
         packing: Packing::NONE,
         original_full_range: full_range,
         recording,
+        grounds: Grounds {
+            matrix,
+            range,
+            curve: curve_ground,
+            primaries: primaries_ground,
+        },
     }
 }
 
@@ -615,6 +755,7 @@ mod tests {
                 packing: Packing::NONE,
                 original_full_range: full_range,
                 recording: Profile::Rec709.recording(),
+                grounds: Grounds::all(ColourGround::FileTag),
             };
             let rows = yuv_to_rgb(encoding, samples);
             let step = (1u32 << (samples.depth - 8)) as f32;

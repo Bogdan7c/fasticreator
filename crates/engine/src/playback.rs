@@ -12,10 +12,11 @@ use media_engine::{
     },
     render::LayerIssue,
     snaps::FrameSnaps,
+    stacks::Lack,
     time::MediaTime,
     timeline::{AfterEnd, AudioFormat, MasterOutput, PixelSize, Timeline},
 };
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 use trace::FrameTrace;
 
 /// Кадр, готовый к показу.
@@ -26,6 +27,8 @@ pub struct DeviceFrame {
     pub issues: Vec<LayerIssue>,
     /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
     pub is_rough: bool,
+    /// Чего не хватило этому самому кадру. Он таким и останется, даже если недостающее уже готово.
+    pub lacking: BTreeSet<Lack>,
     /// Другие виды этого же кадра.
     pub views: Vec<(ViewTag, Texture)>,
     /// Откуда кадр: по этой метке показ в окне находит в журнале план и правку.
@@ -99,7 +102,7 @@ pub(crate) fn empty_timeline() -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
-        reckoning: None,
+        echoes: Vec::new(),
     }
 }
 
@@ -162,6 +165,7 @@ impl PlaybackDevice for EnginePlayback {
                 at: frame.at,
                 issues: frame.issues,
                 is_rough: frame.is_rough,
+                lacking: frame.lacking,
                 views: frame.views,
                 trace: frame.trace,
                 snaps: frame.snaps,

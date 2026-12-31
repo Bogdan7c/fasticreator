@@ -59,7 +59,7 @@ pub(in crate::model::project) use looks::look_knob_id;
 pub use looks::{Look, LookEdit};
 pub use stacking::FoldedPicture;
 pub use template::TemplateMark;
-pub use together::{Joined, Surrounded};
+pub use together::{Joined, KeptApart, Surrounded};
 pub use unfold::LostOnUnfold;
 
 const NO_STREAMS: MediaStreams = MediaStreams {

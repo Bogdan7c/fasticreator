@@ -14,6 +14,7 @@ use crate::{
     detail::DetailLook,
     films::tests as films,
     render::{FrameRenderer, OriginalFrame, PACKING, RenderPace},
+    stacks::FramePrint,
     test_support::*,
     timeline::{
         FrameFill, MediaSegment, PixelSize, PlaybackSpeed, Timeline, VisualContent, VisualStyle,
@@ -121,6 +122,7 @@ fn picture(timeline: &Timeline, index: i64) -> Pixels {
     let at = timeline.frame_rate.frame_start(index);
     let frame = renderer.render(timeline, at, SIZE).unwrap();
     assert_eq!(frame.issues, vec![]);
+    assert_eq!(frame.lacking, FramePrint::of(timeline, at).lacking);
     read_pixels(&frame)
 }
 

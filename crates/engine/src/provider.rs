@@ -373,8 +373,9 @@ fn single_frame(id: u64, segment: MediaSegment, size: PixelSize) -> Timeline {
                 steady: None,
                 blend: BlendMode::Normal,
                 shutter: None,
+                reckoning: None,
             }],
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         }],
         ..super::playback::empty_timeline()
     }

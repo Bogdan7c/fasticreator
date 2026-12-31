@@ -156,6 +156,17 @@ impl KnownEffects {
         all.collect()
     }
 
+    /// Ждёт ли пробы эффект, на который смотрят: до её итога в кадре его нет.
+    pub fn is_picture_waiting(&self) -> bool {
+        let seen = self.seen();
+        let shown = [Sought::Shown, Sought::Montage];
+        let mut shown = shown
+            .iter()
+            .filter_map(|why| seen.sought.get(why))
+            .flatten();
+        shown.any(|effect| seen.outcome(effect).is_none())
+    }
+
     /// Каким эффектам нужна проба, прошла она уже или нет. То, на что смотрят, стоит раньше.
     pub fn needed(&self) -> Vec<Arc<Effect>> {
         once_each(self.seen().needed().cloned())
@@ -286,6 +297,19 @@ mod tests {
         let passed = EffectStanding::Passed(EffectCost::BUILT_IN);
         assert_eq!(known.standing(&flare), Some(passed));
         assert_eq!(known.permits().cost(&flare), Some(EffectCost::BUILT_IN));
+    }
+
+    /// Картинка ждёт пробы того, что стоит в монтаже или что примеряют. Плитка библиотеки на неё не влияет.
+    #[test]
+    fn only_a_shown_effect_keeps_the_picture_waiting() {
+        let known = KnownEffects::default();
+        let [tile, flare] = ["Tile", "Flare"].map(effect);
+        known.seek(Sought::Library, vec![tile]);
+        assert!(!known.is_picture_waiting());
+        known.seek(Sought::Montage, vec![Arc::clone(&flare)]);
+        assert!(known.is_picture_waiting());
+        known.settle(&flare, Outcome::Refused(Refusal::Interrupted));
+        assert!(!known.is_picture_waiting());
     }
 
     /// Об отказе говорят один раз, а остановленную пробу человек остановил сам.

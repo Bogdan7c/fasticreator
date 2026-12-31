@@ -63,7 +63,11 @@ fn graded(file: PathBuf, effects: Vec<MaskedEffect>, masks: Vec<Mask>) -> Pixels
 }
 
 fn under(effect: VideoEffect, masks: Vec<Mask>) -> MaskedEffect {
-    MaskedEffect { effect, masks }
+    MaskedEffect {
+        effect,
+        masks,
+        origin: None,
+    }
 }
 
 /// Само место масок: белое на чёрном.

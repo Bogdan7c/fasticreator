@@ -193,6 +193,7 @@ pub(super) const CUT_WORD: Intent = Intent {
             window.app().puts_model(model, Presence::Ready);
         }
         click_leftmost(window, "Captions");
+        transcript_tests::waits_to_transcribe(window);
         window.click("Transcribe");
         let file = (start.tone_file.clone(), vec![spoken(PHRASE, 1.0, 2.0)]);
         speech.state().transcripts = Transcripts::from_iter([file]);

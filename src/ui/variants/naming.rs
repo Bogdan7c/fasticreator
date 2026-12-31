@@ -127,7 +127,7 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
         if std::mem::take(&mut naming.is_fresh) {
             field.request_focus();
             // Набранное сразу заменяет прежнее имя.
-            select_all(ui, field.id, &naming.text);
+            select_all(ui.ctx(), field.id, &naming.text);
         }
         let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         ui.add_space(14.0);

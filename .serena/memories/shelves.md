@@ -9,6 +9,7 @@ Presets, curves, title styles, own effects, LUTs, templates, fonts. Binding cont
 - `crates/free-place` (`atomic_file::settle`, `put_new`): a finished file or folder takes its place only if it is free at that very moment (`renameat2 NOREPLACE`, hard link where there is none). Export and a project written to a free place (`Over::Nothing`) use the same. Never check a place first and rename after. The project falls back to check-then-rename only where the folder can do neither.
 - `src/shelves/strict_json.rs`: JSON that refuses a key written twice. `Layout::check_shape` runs before any edit: never index a `Value` that was not checked.
 - Window: `src/app/shelf_desk.rs` shows the snapshot (`follow_shelves` each frame) and is the only place that calls `ask_as_owner` (signed with `WindowController::sign`, so `shelf_changed` names the window like any client); `Awaited` = what to do when the answer comes. `tests/architecture/bypass.rs` guards both.
+- A request is signed only for its own file (`home::Credit::Only`): whatever the reread notices along the way is published first, as its own version signed by the kernel.
 
 ## Invariants
 - Disk first, then memory; an answer means "it is on the disk". One record changes, neighbours, order and unknown fields survive. A file that cannot be parsed is never written; the shelf keeps showing the last good contents, the person is told once.

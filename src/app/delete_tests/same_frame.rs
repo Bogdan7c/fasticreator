@@ -4,6 +4,7 @@ use super::EditorApp;
 use crate::{
     app::{
         editing_tests::{PRIMARY, Window, seconds},
+        note_tests::{place, score, window_with},
         pin_tests::{places, with_a_chosen_pin},
         tests::ruler_band,
     },
@@ -14,7 +15,7 @@ use crate::{
     },
     state::last_choice::LastChoice,
 };
-use egui::{Event, Key, Modifiers, Pos2};
+use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -364,4 +365,39 @@ fn a_key_released_elsewhere_is_not_taken_for_a_held_one() {
     let second = click(desk.on_half[1]);
     at_once(&mut desk.window, &[back, second, vec![pressed]]);
     assert_eq!(desk.standing(), [true, false], "стёрт выбранный до щелчка");
+}
+
+/// Щёлкнули у самой границы ноты, рука после отпускания уехала на пару точек к соседней и нажала Delete, всё одним кадром: стирают ту,
+/// по которой щёлкнули.
+#[test]
+fn a_hand_that_drifted_after_a_click_does_not_move_the_delete_to_the_neighbor() {
+    let mut window = window_with("Bell");
+    for quarter in [1.2, 1.7] {
+        let at = place(&window, quarter, 0);
+        window.click_at(at, PRIMARY, NONE);
+    }
+    assert_eq!(score(&window), [(1.0, 1.5, 60.0), (1.5, 2.0, 60.0)]);
+    let border = place(&window, 1.5, 0);
+    let drift = Vec2::new(2.0, 0.0);
+    let mut events = click(border - drift);
+    events.push(Event::PointerMoved(border + drift));
+    at_once(&mut window, &[events, stroke(NONE, Key::Delete)]);
+    assert_eq!(score(&window), [(1.5, 2.0, 60.0)]);
+}
+
+/// Окно перестало рисоваться, пока Delete ждал своего кадра: вернувшись через минуту, оно ничего не стирает.
+#[test]
+fn a_delete_left_waiting_while_nothing_was_drawn_erases_nothing() {
+    let mut desk = Desk::new();
+    let second = click(desk.on_half[1]);
+    let harness = &mut desk.window.harness;
+    harness.input_mut().time = Some(1.0);
+    let events = [second, stroke(NONE, Key::Delete)].concat();
+    harness.input_mut().events.extend(events);
+    harness.step();
+    harness.input_mut().time = Some(60.0);
+    desk.window.settle();
+    desk.window.settle();
+    assert_eq!(desk.lit(), [false, true], "щелчок прошёл");
+    assert_eq!(desk.standing(), [true, true]);
 }

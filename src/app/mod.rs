@@ -10,6 +10,8 @@ mod keys_in_turn;
 mod music_handle_tests;
 #[cfg(test)]
 mod note_tests;
+#[cfg(test)]
+mod open_field_tests;
 mod playback_bridge;
 mod row_desk;
 mod sequences;
@@ -116,6 +118,7 @@ mod particle_meeting_tests;
 mod particle_picture;
 mod particle_silhouettes;
 mod physics_desk;
+mod physics_trouble;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -139,6 +142,8 @@ mod root_tests;
 mod sample_desk;
 mod scope_desk;
 mod scope_mask;
+mod screen_desk;
+mod shown_trail;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -235,6 +240,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    screen::ScreenPort,
     services::ahead::Ahead,
     window::WindowPort,
     works::{ModelShelf, Tools, attention::Attention},
@@ -242,7 +248,10 @@ use crate::session::{
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
 use protocol::Refusal;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -315,6 +324,8 @@ pub struct EditorApp {
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
+    /// О каких сбоях физики человеку уже сказано.
+    told_breaks: BTreeSet<u64>,
     /// Рабочие ветки проекта.
     variants: variant_desk::VariantDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
@@ -338,6 +349,8 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
+    /// Что на экране и что слышно, для чужих программ.
+    screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -638,9 +651,12 @@ impl EditorApp {
         let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let screen_teller = screen_desk::ScreenTeller::default();
+        let screen_port = ScreenPort::new(screen_teller.desk().clone());
         let program = ProgramPorts::of(settings_port)
             .and(shelves_port)
-            .and(Arc::new(window_port));
+            .and(Arc::new(window_port))
+            .and_told_by(Arc::new(screen_port));
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -682,6 +698,7 @@ impl EditorApp {
             door,
             errands,
             window_teller,
+            screen_teller,
             keeper: None,
             close: close::CloseState::Open,
             last_work: ending::LastWork::of(
@@ -763,6 +780,7 @@ impl EditorApp {
             drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
+            told_breaks: BTreeSet::new(),
             variants: variant_desk::VariantDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
@@ -1197,6 +1215,7 @@ impl EditorApp {
         }
         // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
         self.tell_window(ui.ctx());
+        self.tell_screen();
         // Только approval начинает teardown; Cancel и failed save сюда не попадают.
         self.follow_close_approval(ui.ctx());
     }

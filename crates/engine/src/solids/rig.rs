@@ -2,6 +2,7 @@
 //! дальше их читает рисование.
 use super::{
     Units,
+    basis::silhouettes,
     cast::{Cast, Strip},
     fasten::{Ending, turned},
     gas::PuffView,
@@ -21,13 +22,19 @@ use media_engine::{
     timeline::{Bearer, Breakable, Mesh, MeshPlace, SHARD_RECORDS, Skeleton, SkeletonPlan, Tear},
 };
 use physics::{Air, Basin, Pond, ReelShape};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    sync::Arc,
+};
 
 /// Чьи тела под какими номерами.
 pub(super) struct Layout {
     pub(super) units: Units,
     /// Отпечаток тел: по нему узнают, годится ли прежний расчёт.
     pub(super) print: u64,
+    /// Силуэты клипов: по ним видно, чей изменился.
+    pub(super) silhouettes: BTreeMap<ClipId, u64>,
     /// Вид полного куска ленты.
     pub(super) shape: ReelShape,
     pub(super) first: i64,
@@ -66,6 +73,11 @@ pub(super) struct Struck {
 }
 
 impl Layout {
+    /// Сколько шагов во всём мире.
+    pub(super) const fn steps(&self) -> usize {
+        (self.last - self.first) as usize
+    }
+
     pub(super) fn of(
         gpu: &Gpu,
         cast: &Cast,
@@ -160,6 +172,7 @@ impl Layout {
         Ok(Self {
             units: cast.units,
             print: cast.print(),
+            silhouettes: silhouettes(cast),
             shape: cast.shape(REEL_STEPS),
             first,
             last,

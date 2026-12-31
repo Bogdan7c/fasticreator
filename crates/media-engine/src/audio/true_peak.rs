@@ -11,16 +11,16 @@ const TAPS: usize = 2 * REACH;
 
 /// Ищет пик одного канала.
 #[derive(Clone)]
-pub(super) struct TruePeak {
+pub(crate) struct TruePeak {
     weights: [[f32; TAPS]; PHASES],
     /// Последние отсчёты, новый в конце. Пусто, пока звука ещё не было.
     recent: Option<[f32; TAPS]>,
 }
 
 impl TruePeak {
-    pub(super) const DELAY: usize = REACH;
+    pub(crate) const DELAY: usize = REACH;
 
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut weights = [[0.0; TAPS]; PHASES];
         for (phase, weights) in weights.iter_mut().enumerate() {
             let shift = phase as f64 / PHASES as f64;
@@ -39,7 +39,7 @@ impl TruePeak {
     }
 
     /// Принимает следующий отсчёт.
-    pub(super) fn push(&mut self, sample: f32) {
+    pub(crate) fn push(&mut self, sample: f32) {
         // Начали посреди звука: считаем, что и до этого места было так же. Иначе первый
         // отсчёт выглядел бы скачком из тишины, а у скачка волна выше.
         let recent = self.recent.get_or_insert([sample; TAPS]);
@@ -48,7 +48,7 @@ impl TruePeak {
     }
 
     /// Пик волны вокруг отсчёта, который был на [`TruePeak::DELAY`] раньше последнего.
-    pub(super) fn peak(&self) -> f32 {
+    pub(crate) fn peak(&self) -> f32 {
         let recent = self.recent.unwrap_or_default();
         self.weights.iter().fold(0.0, |peak: f32, weights| {
             let pairs = weights.iter().zip(&recent);

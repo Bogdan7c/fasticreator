@@ -106,6 +106,10 @@ pub fn make_stack(
         progress((number + 1) as f32 / moments.len() as f32);
     }
     writer.finish()?;
+    // Отменить могли и на последнем кадре: такой ролик на полку не кладут.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(EngineError::Cancelled);
+    }
     let about = About {
         width: order.size.width,
         height: order.size.height,
