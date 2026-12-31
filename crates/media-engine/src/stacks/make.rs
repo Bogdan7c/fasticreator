@@ -90,6 +90,7 @@ pub fn make_stack(
     let film = unfinished.0.join(FILM);
     let mut writer = FilmWriter::create(gpu.clone(), &film, order.size, order.style)?;
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+    renderer.demand_ready_masks();
     let mut eye = SolidEye::new(gpu, order.size)?;
     let mut is_solid = true;
     for (number, at) in moments.iter().enumerate() {
@@ -106,6 +107,10 @@ pub fn make_stack(
         progress((number + 1) as f32 / moments.len() as f32);
     }
     writer.finish()?;
+    // Отменить могли и на последнем кадре: такой ролик на полку не кладут.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(EngineError::Cancelled);
+    }
     let about = About {
         width: order.size.width,
         height: order.size.height,

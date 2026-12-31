@@ -14,7 +14,7 @@ use crate::{
     },
     helper_channel::HelperFailure,
     model::{
-        ids::MediaId,
+        ids::{ClipId, MediaId},
         project::{Project, SequenceId},
         time::{Time, TimeRange},
     },
@@ -34,6 +34,7 @@ use operations::{
     Access,
     wire::{
         Around,
+        ids::Numbered as _,
         media::{FrameRate, FrameSize},
         time::Span,
     },
@@ -614,8 +615,20 @@ fn not_written(reason: &HelperFailure) -> Refusal {
         HelperFailure::Engine(EngineRefusal::FolderChanged) => {
             not_startable(&ExportValidationError::FolderChanged)
         }
-        HelperFailure::Engine(refusal) => failed().with("why", refusal.name()),
-        HelperFailure::Told(_) => failed(),
+        other => {
+            let failed = match other.name() {
+                Some(why) => failed().with("why", why),
+                None => failed(),
+            };
+            match other {
+                // Имени клипа чужой программе не называют, а по номеру она его найдёт.
+                HelperFailure::Engine(EngineRefusal::NotCutOut {
+                    number: Some(number),
+                    ..
+                }) => failed.with("clip", ClipId::from_value(*number).name()),
+                _ => failed,
+            }
+        }
     }
 }
 

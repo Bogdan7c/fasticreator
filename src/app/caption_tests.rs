@@ -277,8 +277,10 @@ fn save_as(window: &mut Window, typed: Vec<PathBuf>) -> Vec<PathBuf> {
     };
     window.app().save.use_picker(Box::new(picker));
     window.app().ask_where_to_save_subtitles();
+    // После отказа человека спрашивают снова, и диалог открывается не в тот же миг.
     window.wait_until("субтитры записаны или нет", |window| {
-        window.app().asked_works.is_empty()
+        let app = window.app();
+        app.asked_works.is_empty() && !app.save.dialog_open()
     });
     let suggested = suggested.lock().unwrap();
     suggested.clone()

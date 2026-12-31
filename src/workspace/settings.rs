@@ -28,7 +28,10 @@ use crate::{
     session::{
         ClientSettings,
         door::DoorSettings,
-        services::media::{ChosenForMedia, NewDrawing, cache::CacheRules},
+        services::{
+            media::{ChosenForMedia, NewDrawing, cache::CacheRules},
+            objects::ObjectChoices,
+        },
         works::Chosen,
     },
     spoken::gaps::GapRules,
@@ -436,6 +439,11 @@ impl WorkspaceSettings {
                 },
                 speech_model: self.speech_model.as_deref().map(Into::into),
                 gaps: self.gaps.rules(),
+            },
+            objects: ObjectChoices {
+                searching: self.tracking.searching(),
+                cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
+                shelf_limit: self.storage.limit(),
             },
         }
     }

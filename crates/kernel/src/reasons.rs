@@ -125,6 +125,7 @@ operations::reasons! {
     CARD_NOT_OPENED = "card.not_opened", "Видеокарта не открылась, и считать не на чем. Вид беды сказан в why; подробности видит владелец.";
     MOMENT_OUTSIDE = "moment.outside", "Этого места в монтаже нет: оно раньше начала или позже конца.";
     PICTURE_TOO_LARGE = "picture.too_large", "Такую большую картинку здесь не отдают. Предел стороны — в most.";
+    SOUND_NOT_PLAYED = "sound.not_played", "Этот клип сам не звучит: в нём нет ни инструмента, ни звука, или он выключен.";
     SOUND_TOO_LONG = "sound.too_long", "Столько звука за раз не отдают. Предел в отсчётах — в most.";
     EXPORT_WRONG_EXTENSION = "export.wrong_extension", "Имя видео кончается на .mp4, .mov или .mkv: по нему узнают контейнер.";
     EXPORT_CODEC = "export.codec_not_here", "Такого кодека в этот контейнер не кладут.";
@@ -156,6 +157,13 @@ operations::reasons! {
     MODEL_NO_SPACE = "model.no_space", "На диске мало места. Сколько байт нужно и сколько есть, сказано в needed и free.";
     MODEL_BUSY = "model.busy", "Эту модель уже скачивает другое окно редактора.";
     MODEL_NOT_STORED = "model.not_stored", "Модель не легла на диск. Подробности видит владелец.";
+    // Службы: предметы.
+    TRACKING_REPAIRING = "tracking.repairing", "Путь этого предмета уже чинит другая работа, она названа в job. Дождитесь её или остановите.";
+    TRACKING_MODEL_ABSENT = "tracking.model_absent", "Названной нейросети на этом компьютере нет. Скачать её — models.fetch со входом из fetch, искать без неё — looks: never.";
+    TRACKING_NOT_SEARCHING = "tracking.not_searching", "Эта работа сейчас ничего не ищет: стоит в очереди, уже кончилась или занята другим. Готовый путь читают у самого предмета, tracked_object.path.";
+    TRACKING_NOTHING_TO_COVER = "tracking.nothing_to_cover", "Этот клип не ждёт, что перед ним пройдут: он не лежит на поверхности, не просит уходить за проходящих или его сейчас не показывают.";
+    MASKS_NOT_SHOWN = "masks.not_shown", "Эту маску сейчас ничто не показывает: клип или дорожка выключены либо силуэт никому не нужен. Вырезать её начнут, когда она понадобится.";
+    MASKS_MODEL_ABSENT = "masks.model_absent", "Нейросетей, которые вырезают предметы, на этом компьютере нет. Скачать их — models.fetch со входом из fetch.";
 
     // Службы: файлы и речь.
     CAPTIONS_NONE = "captions.none", "В этом монтаже нет ни одного субтитра, который видит зритель: писать в файл нечего.";

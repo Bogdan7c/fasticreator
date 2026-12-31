@@ -9,6 +9,8 @@ mod keys_in_turn;
 mod music_handle_tests;
 #[cfg(test)]
 mod note_tests;
+#[cfg(test)]
+mod open_field_tests;
 mod playback_bridge;
 mod row_desk;
 mod sequences;
@@ -111,6 +113,7 @@ mod own_effects;
 mod particle_meeting_tests;
 mod particle_silhouettes;
 mod physics_desk;
+mod physics_trouble;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -135,6 +138,9 @@ mod root_tests;
 mod sample_desk;
 mod scope_desk;
 mod scope_mask;
+mod screen_desk;
+mod search_desk;
+mod shown_trail;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -157,7 +163,7 @@ mod aim_desk;
 mod aim_effect;
 mod color_hand;
 mod color_probe;
-mod cutout_work;
+mod cutout_desk;
 mod door_desk;
 #[cfg(test)]
 mod door_tests;
@@ -182,7 +188,6 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
-mod veils;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
@@ -231,6 +236,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    screen::ScreenPort,
     services::media::{Means, Media},
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
@@ -239,7 +245,10 @@ use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
 use media_engine::export::IfTaken;
 use protocol::Refusal;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -265,9 +274,10 @@ pub struct EditorApp {
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
     /// Поиски предметов, за которыми поедут титры и маски.
-    tracking: tracking_desk::TrackingDesk,
+    searches: search_desk::SearchDesk,
     tracking_network: tracking_network::TrackingNetwork,
     objects: object_desk::ObjectDesk,
+    cutouts: cutout_desk::CutoutDesk,
     surfaces: surface_desk::SurfaceDesk,
     /// Броски на картинку.
     aim: aim_desk::AimDesk,
@@ -289,9 +299,7 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
-    fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
-    #[cfg(test)]
-    fake_cutouts: crate::engine::cutout_making::fake::FakeCutoutMaking,
+    fake_masks: crate::engine::mask_making::fake::FakeMaskMaking,
     #[cfg(test)]
     fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
@@ -312,6 +320,8 @@ pub struct EditorApp {
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
+    /// О каких сбоях физики человеку уже сказано.
+    told_breaks: BTreeSet<u64>,
     /// Рабочие ветки проекта.
     variants: variant_desk::VariantDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
@@ -335,6 +345,8 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
+    /// Что на экране и что слышно, для чужих программ.
+    screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -601,12 +613,13 @@ impl EditorApp {
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
-        let asked = as_asked(workspace.home(), lent_card.clone());
+        let models = ModelShelf::new(services.models);
+        let asked = as_asked(workspace.home(), models.known(), lent_card.clone());
         let afresh = Afresh::default();
         let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
             workshop: Arc::new(asked),
-            models: ModelShelf::new(services.models),
+            models,
             examine: services.examine,
             drafts: services.drafts,
             media: Media::new(
@@ -619,6 +632,7 @@ impl EditorApp {
                 &afresh,
             ),
             afresh,
+            objects: services.object_tools,
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());
@@ -633,9 +647,12 @@ impl EditorApp {
         let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let screen_teller = screen_desk::ScreenTeller::default();
+        let screen_port = ScreenPort::new(screen_teller.desk().clone());
         let program = ProgramPorts::of(settings_port)
             .and(shelves_port)
-            .and(Arc::new(window_port));
+            .and(Arc::new(window_port))
+            .and_told_by(Arc::new(screen_port));
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -655,11 +672,13 @@ impl EditorApp {
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
         engine_ports.pages().tells(controller.waker());
+        engine_ports.objects().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
             errands,
             window_teller,
+            screen_teller,
             keeper: None,
             close: close::CloseState::Open,
             last_work: ending::LastWork::of(
@@ -675,8 +694,7 @@ impl EditorApp {
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
-                services.veils,
-                services.cutouts,
+                cutout_desk::ReadyMasks::of(engine_ports.objects().masks(), services.mask_frames),
                 services.steady,
                 services.shelves,
                 services.trials,
@@ -685,7 +703,7 @@ impl EditorApp {
             sound: sound_keeper::SoundKeeper::default(),
             balance: None,
             gaps: Default::default(),
-            tracking: tracking_desk::TrackingDesk::new(services.tracker),
+            searches: Default::default(),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
                 &workspace.settings().tracking,
@@ -693,9 +711,9 @@ impl EditorApp {
             objects: object_desk::ObjectDesk::new(
                 services.objects,
                 engine_ports.known_models().clone(),
-                workspace.settings().tracking.model.as_deref(),
-                workspace.settings().object_masks.model.as_deref(),
+                &workspace.settings().of_works().objects.cutting,
             ),
+            cutouts: Default::default(),
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
@@ -719,9 +737,7 @@ impl EditorApp {
             #[cfg(test)]
             fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
-            fake_veils: services.fake_veils,
-            #[cfg(test)]
-            fake_cutouts: services.fake_cutouts,
+            fake_masks: services.fake_masks,
             #[cfg(test)]
             fake_objects: services.fake_objects,
             #[cfg(test)]
@@ -740,6 +756,7 @@ impl EditorApp {
             effect_tiles: services.effect_tiles,
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
+            told_breaks: BTreeSet::new(),
             variants: variant_desk::VariantDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,
@@ -863,7 +880,7 @@ impl EditorApp {
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
-        self.tracking.forget_project();
+        self.searches.forget_project();
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
@@ -1081,7 +1098,6 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning();
-        self.follow_veils(ui.ctx());
         self.follow_steadiness(ui.ctx());
         self.tell_attention(frame_time);
         self.follow_cache_making(ui.ctx());
@@ -1089,7 +1105,6 @@ impl EditorApp {
         self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
-        self.follow_tracking(ui.ctx());
         self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache();
@@ -1172,6 +1187,7 @@ impl EditorApp {
         }
         // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
         self.tell_window(ui.ctx());
+        self.tell_screen();
         // Только approval начинает teardown; Cancel и failed save сюда не попадают.
         self.follow_close_approval(ui.ctx());
     }

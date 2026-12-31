@@ -44,6 +44,7 @@ fn timeline_of(bench: &Bench, project: Project) -> Timeline {
         purpose: crate::plan::Purpose::Final,
         show: Show::Sound,
         cancel: &Default::default(),
+        because: trace::Causes::UNKNOWN,
     });
     whole.unwrap().timeline
 }

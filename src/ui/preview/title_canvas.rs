@@ -10,7 +10,9 @@ use super::{
     title_keys::{self, Intent},
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::hand::hand_modifiers;
+use crate::widgets::keyboard::take_keyboard;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -25,7 +27,7 @@ use crate::{
     state::{UiState, canvas::CanvasMode, title_tool::Writing},
 };
 use egui::{
-    CursorIcon, EventFilter, IMEPurpose, Painter, Popup, Pos2, Rect, Response, Sense, Shape,
+    CursorIcon, EventFilter, IMEPurpose, Id, Painter, Popup, Pos2, Rect, Response, Sense, Shape,
     Stroke, Ui, Vec2, WidgetInfo, WidgetType, output::IMEOutput,
 };
 use lettering::{Pick, Rect as LetterRect, Typeset};
@@ -247,8 +249,15 @@ pub(super) fn start(
         composing: false,
         touched: ui.input(|input| input.time),
     });
+    // Набранное до первого кадра набора — уже этому титру, а не сочетаниям окна.
+    take_keyboard(ui.ctx(), typing_id(ui));
     ui.ctx().request_repaint();
     true
+}
+
+/// Кому принадлежит клавиатура, пока печатают в кадре.
+fn typing_id(ui: &Ui) -> Id {
+    ui.make_persistent_id("preview_title_typing")
 }
 
 /// Ведёт набор и отдаёт правки. `None` — в кадре ничего не печатают.
@@ -276,11 +285,7 @@ pub(super) fn show(
         state.title_tool.finish_writing();
         return None;
     }
-    let response = ui.interact(
-        placement.stage,
-        ui.make_persistent_id("preview_title_typing"),
-        Sense::click_and_drag(),
-    );
+    let response = ui.interact(placement.stage, typing_id(ui), Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, "Title on the frame"));
     // Буквы могли выделить, а текст — поменять и в инспекторе: курсор остаётся внутри него.
     writing.selection = match state.title_tool.selected_elsewhere() {
@@ -373,9 +378,9 @@ impl Session<'_> {
         let picked = if pressed && !is_over {
             self.goes_on = false;
             return true;
-        } else if response.triple_clicked() {
+        } else if response.was_triple_clicked() {
             set.pick(point.x, point.y, Pick::Line)
-        } else if response.double_clicked() {
+        } else if response.was_double_clicked() {
             set.pick(point.x, point.y, Pick::Word)
         } else if pressed && !extends {
             set.pick(point.x, point.y, Pick::Place)

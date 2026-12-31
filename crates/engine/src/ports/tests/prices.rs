@@ -8,7 +8,6 @@ use crate::black_box::Witness;
 use crate::ports::{
     frames::{self, FrameCraft},
     sounds::{self, SoundCraft},
-    studio::Craft,
 };
 use kernel::{Frozen, Wanted};
 use std::sync::atomic::AtomicBool;
@@ -135,7 +134,7 @@ fn a_sound_nobody_waits_for_is_dropped_halfway() {
     let mut craft = SoundCraft::new();
     let mut whole = || {
         let begun = Instant::now();
-        let whole = craft.make(order().unwrap().1, kit(), &AtomicBool::new(false));
+        let whole = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(false));
         assert!(whole.is_ok());
         begun.elapsed()
     };
@@ -148,7 +147,7 @@ fn a_sound_nobody_waits_for_is_dropped_halfway() {
             std::thread::sleep(soon);
             stop.store(true, Ordering::Release);
         });
-        craft.make(order().unwrap().1, kit(), &stop)
+        craft.hand(order().unwrap().1, &kit(), &stop)
     });
     assert!(closing(made));
 }
@@ -167,8 +166,8 @@ fn a_frame_nobody_waits_for_is_not_drawn() {
         frames::order(&wanted, &serving(), Witness::default())
     };
     let mut craft = FrameCraft::new();
-    let drawn = craft.make(order().unwrap().1, kit(), &AtomicBool::new(false));
+    let drawn = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(false));
     assert!(drawn.is_ok());
-    let stopped = craft.make(order().unwrap().1, kit(), &AtomicBool::new(true));
+    let stopped = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(true));
     assert!(closing(stopped));
 }

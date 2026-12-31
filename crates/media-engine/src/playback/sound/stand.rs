@@ -40,6 +40,8 @@ struct CardState {
     is_deaf: AtomicBool,
     /// Один раз замолчать на столько и продолжить с того же места, как при замершей машине.
     stall: Mutex<Option<Duration>>,
+    /// На сколько дольше обычного звук идёт до динамика.
+    extra_delay: Mutex<Duration>,
     /// Ошибки, о которых карта сообщит при следующем вызове.
     troubles: Mutex<VecDeque<cpal::ErrorKind>>,
 }
@@ -100,6 +102,11 @@ impl StandCard {
         *self.0.stall.lock().unwrap() = Some(during);
     }
 
+    /// Дальше звук идёт до динамика дольше обычного на столько. Стал ближе — часы разом уходят вперёд, как у карты, выбросившей свой буфер.
+    pub fn delay_by(&self, extra: Duration) {
+        *self.0.extra_delay.lock().unwrap() = extra;
+    }
+
     /// Дальше карта открывается, но молчит.
     pub fn go_deaf(&self) {
         self.0.is_deaf.store(true, Ordering::Release);
@@ -152,7 +159,8 @@ impl CardHost for StandCard {
                 drop(troubles);
                 let is_frozen = number <= state.frozen.load(Ordering::Acquire);
                 if !is_frozen && !state.is_deaf.load(Ordering::Acquire) {
-                    sound.fill(&mut output, Duration::from_millis(5));
+                    let extra = *state.extra_delay.lock().unwrap();
+                    sound.fill(&mut output, Duration::from_millis(5) + extra);
                     let left = output.iter().step_by(2);
                     state.played.lock().unwrap().extend(left);
                 }

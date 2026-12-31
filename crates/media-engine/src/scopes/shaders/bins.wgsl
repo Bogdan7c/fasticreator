@@ -14,6 +14,9 @@ const MARKS = HISTOGRAM + LEVELS * PLANES;
 const TOTALS = MARKS + COLUMNS * 3u;
 // Где у столбца начинается и кончается след: по два числа на цвет.
 const EDGES = TOTALS + 3u;
+// Секторы векторскопа: сколько в каждом точек, сумма их насыщенностей и самая большая. За ними — точки без цвета.
+const SECTORS = EDGES + COLUMNS * PLANES * 2u;
+const NEUTRAL = SECTORS + SECTOR_COUNT * SECTOR_NUMBERS;
 // Края столбца, в который не попало ни одной точки.
 const NO_EDGE = -1.0;
 

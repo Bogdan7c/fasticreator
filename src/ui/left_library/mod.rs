@@ -12,6 +12,7 @@
 //! Тексты для пользователя живут в `ui::notices`.
 
 // Импортируем геометрию и прокрутку содержимого панели.
+use crate::widgets::clicks::Clicks as _;
 use egui::{Align, Layout, ScrollArea, Ui, Vec2};
 
 // Импортируем конфиг темы и размеров.
@@ -448,12 +449,12 @@ fn library_body(
                         // Клик по карточке выбирает её: адрес устойчив к смене фильтра.
                         let wishes = &state.library.proxy_wishes;
                         source_menu::show(&card, *key, file, document, wishes, config, actions);
-                        if card.double_clicked()
+                        if card.was_double_clicked()
                             && let Some(compound) = entry.compound()
                         {
                             actions.push(LibraryAction::OpenCompound { compound });
                         }
-                        if card.double_clicked()
+                        if card.was_double_clicked()
                             && let Some(table) = entry.table()
                         {
                             actions.push(LibraryAction::OpenTable(table));

@@ -14,7 +14,7 @@ use protocol::{
 };
 use recorder::{CaptureLayout, CapturePoint, Captured, PinRefused};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -24,23 +24,41 @@ const PICTURE: &str = "diagnostics.captured_picture";
 const SOUND: &str = "diagnostics.captured_sound";
 const NUMBERS: &str = "diagnostics.captured_numbers";
 
-#[derive(Default, Deserialize, JsonSchema)]
+/// Просьба снять. Её же готовой отдаёт стадия `color.path`, поэтому пишется и читается она одним типом.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-struct CaptureInput {
+pub(super) struct CaptureInput {
     /// Что снимать: «source», «clip», «mask», «matter», «frame», «sound». Не названо — как в настройках. Чего человек в
     /// настройках не выбрал, того просьба не снимет.
+    #[serde(skip_serializing_if = "Option::is_none")]
     points: Option<Vec<String>>,
     /// Номер клипа. Не назван — каждый клип кадра.
+    #[serde(skip_serializing_if = "Option::is_none")]
     clip: Option<u64>,
     /// Сколько кадров до просьбы и после неё, но не больше, чем в настройках. Кадры до неё есть, только если захват держали
     /// наготове.
+    #[serde(skip_serializing_if = "Option::is_none")]
     before_frames: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     after_frames: Option<u32>,
     /// Длинная сторона снимка, но не больше, чем в настройках.
+    #[serde(skip_serializing_if = "Option::is_none")]
     longest_side: Option<u32>,
-    /// Снимать не то, что на экране, а кадры, которые эта же программа попросит через `project.frame`. Без окна других кадров нет, и
-    /// снимают их.
+    /// Снимать не то, что на экране, а кадры, которые рисуют этой же программе: `project.frame`, `color.path` и `color.scopes`. Без окна
+    /// других кадров нет, и снимают их.
     own_frames: bool,
+}
+
+impl CaptureInput {
+    /// Снять эту точку в кадре, который дальше нарисуют просящему. `clip` — чья она; `None` — всего кадра.
+    pub fn of_own_frame(point: CapturePoint, clip: Option<u64>) -> Self {
+        Self {
+            points: Some(vec![point.name().to_owned()]),
+            clip,
+            own_frames: true,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]

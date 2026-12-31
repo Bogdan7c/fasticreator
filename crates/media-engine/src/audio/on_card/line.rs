@@ -510,7 +510,8 @@ impl CardLine {
         Ok(convoy.wait(&self.gpu, &oldest, patience)? == Readiness::Ready)
     }
 
-    /// Какой проход какие места читает и пишет: по этому видно, что между проходами звук никуда не едет.
+    /// Какой проход какие места читает и пишет: по этому видно, что между проходами звук никуда не едет. Перекладывания на краях графа,
+    /// если они здесь есть, стоят первым и последним.
     pub(super) fn route(&self, card: &Card) -> Vec<PassRoute> {
         let store_of = |binding: Binding, root: usize| -> Option<(Store, Range<u64>)> {
             let slot = &self.places.slots[0];
@@ -531,6 +532,7 @@ impl CardLine {
         let passes = card.passes.iter().map(|pass| {
             let root = pass.shader.nodes.last().copied().unwrap_or_default();
             let mut route = PassRoute {
+                role: PassRole::Counts,
                 label: pass.shader.label.clone(),
                 hears: Vec::new(),
                 tells: Vec::new(),
@@ -550,7 +552,31 @@ impl CardLine {
             }
             route
         });
-        passes.collect()
+        let edge = |role, label: &str, [from, to]: [(Store, Range<u64>); 2]| {
+            let place = |(store, bytes)| vec![SoundPlace { store, bytes }];
+            PassRoute {
+                role,
+                label: label.to_owned(),
+                hears: place(from),
+                tells: place(to),
+                keeps: Vec::new(),
+            }
+        };
+        let slot = &self.places.slots[0];
+        let ring = |kept: &super::places::Kept| (Store::VideoMemory, kept.bytes.clone());
+        let carried_in = self.places.entry_ring.as_ref().map(|kept| {
+            let places = [(Store::HostInput, slot.entry.clone()), ring(kept)];
+            edge(PassRole::CarriesIn, "carry in", places)
+        });
+        let carried_out = self.places.exit_ring().map(|kept| {
+            let places = [ring(kept), (Store::HostOutput, slot.told.clone())];
+            edge(PassRole::CarriesOut, "carry out", places)
+        });
+        carried_in
+            .into_iter()
+            .chain(passes)
+            .chain(carried_out)
+            .collect()
     }
 }
 
@@ -580,9 +606,21 @@ pub struct SoundPlace {
     pub bytes: Range<u64>,
 }
 
+/// Зачем проход.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassRole {
+    /// Считает узлы.
+    Counts,
+    /// Перекладывает вход в кольцо: какому-то узлу нужно его прошлое.
+    CarriesIn,
+    /// Перекладывает ответ из кольца: его слышит и кто-то внутри графа.
+    CarriesOut,
+}
+
 /// Что читает и пишет один проход.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassRoute {
+    pub role: PassRole,
     /// Имена узлов прохода.
     pub label: String,
     pub hears: Vec<SoundPlace>,

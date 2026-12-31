@@ -11,7 +11,10 @@ use crate::{
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
-    session::services::media::{ChosenForMedia, Media, MediaMemory},
+    session::services::{
+        media::{ChosenForMedia, Media, MediaMemory},
+        objects::{ObjectChoices, ObjectMemory, Objects},
+    },
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -121,6 +124,8 @@ pub struct Tools {
     pub afresh: Afresh,
     /// Файлы, звук и речь.
     pub media: Media,
+    /// Кто ищет предметы на картинке и вырезает их.
+    pub objects: Objects,
 }
 
 /// То, что службы помнят. Ни диска, ни видеокарты отсюда не достать, и это нарочно: спрашивают их об этом в общем на всех потоке, и один зависший остановил бы остальных.
@@ -134,7 +139,9 @@ pub struct Memory {
     pub attention: Attention,
     /// Службы о файлах, звуке и речи.
     pub media: MediaMemory,
-    pub(super) afresh: Afresh,
+    /// Что найдено на картинке и как идут маски.
+    pub objects: ObjectMemory,
+    pub afresh: Afresh,
 }
 
 impl Tools {
@@ -145,6 +152,7 @@ impl Tools {
             heard: self.heard.clone(),
             attention: self.attention.clone(),
             media: self.media.memory.clone(),
+            objects: self.objects.memory().clone(),
             afresh: self.afresh.clone(),
         }
     }
@@ -162,6 +170,8 @@ pub struct Chosen {
     pub looks: FootageLooks,
     /// Файлы, звук и речь.
     pub media: ChosenForMedia,
+    /// Как искать и вырезать предметы.
+    pub objects: ObjectChoices,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.
@@ -199,6 +209,11 @@ impl Afresh {
         let mut told = self.told();
         told.all += 1;
         told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Только посмотреть, чего не хватает теперь: прежнего ни одна не забывает. Нужно тому, кто сам решил, что дело стало другим.
+    pub fn look(&self) {
+        self.told().waker.iter().for_each(Waker::wake);
     }
 
     /// Одной, по имени её действия.

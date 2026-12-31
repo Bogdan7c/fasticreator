@@ -32,7 +32,7 @@ use crate::model::{
     window_view::{PreviewQuality, WindowView},
 };
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
-use crate::session::works::Clerk;
+use crate::session::works::{Clerk, PriorEdit};
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};
 use protocol::{EventBody, Job, Refusal, RefusalCode, Variant, VariantId};
@@ -99,6 +99,8 @@ pub struct WindowController {
     clerk: Clerk,
     /// Что из них ещё не кончилось.
     wanted: WantedWorks,
+    /// Последняя правка самого окна и версия, которой она кончилась.
+    last_edit: Option<(DocumentRevision, PriorEdit)>,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -136,6 +138,7 @@ impl WindowController {
             ended_works: Vec::new(),
             clerk,
             wanted: WantedWorks::default(),
+            last_edit: None,
         };
         controller.look_at_variants();
         controller.tell_the_look();
@@ -466,6 +469,7 @@ impl WindowController {
         }
         let outcome = self.session.apply(self.link, seat.place, command);
         self.follow();
+        self.remember_edit(&outcome);
         outcome
     }
 
@@ -498,7 +502,24 @@ impl WindowController {
         let taking = |batch: &mut Batch| batch.take(command.clone()).map(drop);
         let done = self.session.run(self.link, package, taking);
         self.follow();
-        done.map(|(outcome, ())| outcome)
+        let outcome = done.map(|(outcome, ())| outcome);
+        self.remember_edit(&outcome);
+        outcome
+    }
+
+    fn remember_edit(&mut self, done: &Result<CommandOutcome, Refused>) {
+        if let Ok(outcome) = done
+            && let Some(edit) = PriorEdit::of(outcome)
+        {
+            self.last_edit = Some((outcome.revision(), edit));
+        }
+    }
+
+    /// Правка окна, которой кончилась версия `since`: служба допишет к ней свой итог, и отменятся они вместе. `None` — после неё правили ещё, и у итога будет своя
+    /// отмена.
+    pub(super) fn own_edit(&self, since: DocumentRevision) -> Option<PriorEdit> {
+        let (revision, edit) = self.last_edit?;
+        (revision == since).then_some(edit)
     }
 
     /// Кадр под рукой. Руки нет — это обычная команда: число в поле набирают без нажатия.

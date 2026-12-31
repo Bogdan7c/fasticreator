@@ -178,8 +178,8 @@ pub use comparison::{Difference, Whose};
 #[cfg(any(test, feature = "test-support"))]
 pub use compound::FoldedClips;
 pub use compound::{
-    Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
-    MontageView, SequenceId, Stage, Surrounded, TemplateMark,
+    Compound, CompoundOpError, Dressing, FoldedPicture, Joined, KeptApart, Look, LookEdit,
+    LostOnUnfold, MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};
@@ -219,7 +219,7 @@ pub use tables::{CellEdit, TableEdit, TableOutcome};
 pub use title_behind::TitleBehind;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
-pub use track_repair::TrackRepair;
+pub use track_repair::{RepairSpot, Replaced, TrackRepair};
 pub use trackable::{DrawnBox, ObjectOnClip, TrackFor, TrackPlace};
 pub use tracking::{Follower, TrackingEdit, TrackingOutcome};
 pub use voice_takes::TakePlace;

@@ -74,12 +74,6 @@ pub enum PreviewPlace {
 }
 
 impl LivePreview {
-    /// Показывает ли он настоящие маски документа. Только по такому показу видно, какие из них считать: примерка
-    /// под мышью меняется каждую секунду, а показ без масок ничего о них не говорит.
-    pub const fn keeps_masks(&self) -> bool {
-        matches!(self, Self::Revealed { .. })
-    }
-
     /// Примеряют ли движение под звук.
     pub fn listens(&self) -> bool {
         matches!(self, Self::Motion(parts) if parts.iter().any(|(_, kind, _)| kind.ear().is_some()))

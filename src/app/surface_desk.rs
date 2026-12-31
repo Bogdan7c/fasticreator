@@ -3,7 +3,7 @@
 //! Кадр разглядывают, только пока открыт инструмент: рисуют рамку или ставят углы.
 use super::{
     EditorApp,
-    tracking_desk::{NewObject, OBJECT, Purpose, order_in},
+    search_desk::{NO_FILE, Quest},
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -15,6 +15,7 @@ use crate::{
         time::Time,
         tracking::{Corners, FitEdit, WhenHidden},
     },
+    session::services::objects::search::Subject,
     state::surface_search::{FoundSurface, SurfacePhase, SurfacesHere},
 };
 use media_engine::facets::{FacetOrder, FacetView, Facets, Study};
@@ -189,27 +190,24 @@ impl EditorApp {
         let document = self.controller.document();
         let outline = spot.outline_of(surface.on_picture);
         let place = outline.and_then(|outline| document.place_on(subject, spot, outline));
-        let recognition = self
-            .tracking_network
-            .recognition(&self.workspace.settings().tracking);
-        let document = self.controller.document();
-        let order = place.and_then(|place| Some((place, order_in(document, &place, recognition)?)));
-        let Some((place, order)) = order else {
-            self.state.notify(super::tracking_desk::NO_FILE);
+        let Some(place) = place else {
+            self.state.notify(NO_FILE);
             return;
         };
-        let object = NewObject {
+        let is_sought = self.search(Quest {
             subject,
             seen_from: self.controller.seat(),
             at,
             place,
-            name: self.free_name(document, OBJECT),
+            called: Subject::Object,
             surface: Some(surface.on_picture),
-            completes: None,
+            dropped_at: None,
             when_hidden: WhenHidden::default(),
             asked: self.turn_of_request(),
-        };
-        self.tracking.start(order, Purpose::New(object));
+        });
+        if !is_sought {
+            return;
+        }
         self.state.track_tool.close();
     }
 
@@ -253,13 +251,7 @@ impl EditorApp {
         clip: ClipId,
         at: Time,
     ) -> Option<LaidArea> {
-        let clip = document.clip(clip)?;
-        // В первый миг графика ещё не выросла и не выехала. Место ей нужно по тому, какой она станет.
-        let at = match clip.compound() {
-            Some(_) => Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2),
-            None => at,
-        };
-        engine::untouched_area(document, clip, at, self.controller.knowledge())
+        engine::laid_area(document, clip, at, self.controller.knowledge())
     }
 
     /// Кнопки «Fit inside» и «Fill»: клип встаёт на поверхность, за которой уже едет.

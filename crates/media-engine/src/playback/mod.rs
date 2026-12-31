@@ -34,6 +34,7 @@ use crate::{
 };
 use session::{Drawn, PictureWork, Session};
 use std::{
+    collections::BTreeSet,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -269,6 +270,7 @@ fn failed_frame(
         views: Vec::new(),
         stacked: 0,
         is_rough: false,
+        lacking: BTreeSet::new(),
         submission: None,
         trace: job.trace,
         snaps: None,

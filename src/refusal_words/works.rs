@@ -1,5 +1,5 @@
 //! Отказы служб словами: почему заказанная работа кончилась ничем.
-use super::{core_refusal_text, engine::engine_refusal_text, media};
+use super::{core_refusal_text, engine::engine_refusal_text, media, objects};
 use crate::engine::refusal::EngineRefusal;
 use kernel::reasons;
 use operations::reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_TOO_SHORT};
@@ -80,7 +80,10 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             if let Some(text) = media::told_in_full(refusal) {
                 return text;
             }
-            let own = reason.and_then(media::words_for);
+            let own = reason.and_then(|reason| {
+                let own = media::words_for(reason);
+                own.or_else(|| objects::words_for(reason))
+            });
             own.unwrap_or_else(|| core_refusal_text(refusal))
         }
     };

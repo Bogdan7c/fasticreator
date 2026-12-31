@@ -1,7 +1,7 @@
 //! Плеер глазами пользователя: команды панелей, кадр в превью и подписи.
 use super::*;
 use crate::effect_trial::{EffectTrials, fake::FakeJudge};
-use crate::engine::{fake::FakePlayback, shelves::Shelves, veil_making::fake::FakeVeilMaking};
+use crate::engine::{fake::FakePlayback, mask_making::CutoutFrames, shelves::Shelves};
 use crate::test_support::DirectEdits;
 use crate::{
     app::tests::{raw_input, run_frame},
@@ -13,6 +13,7 @@ use crate::{
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
         time::TimeRange,
     },
+    session::services::objects::Objects,
     state::player::TransportAction as Action,
 };
 use media_engine::test_support::{assert_color, counter, counter_gray, gpu, media, read_texture};
@@ -302,8 +303,7 @@ impl RealPlayback {
         let mut playback = Self {
             bridge: PlaybackBridge::new(
                 device,
-                Box::new(FakeVeilMaking::default()),
-                Box::new(crate::engine::cutout_making::fake::FakeCutoutMaking::default()),
+                ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 EffectTrials::start(Box::new(FakeJudge::default()), Arc::new(|| {})).unwrap(),
@@ -314,6 +314,7 @@ impl RealPlayback {
         playback.bridge.sync(
             Known {
                 seen: &playback.project,
+                shows: Shows::Document,
                 version: SeenVersion::default(),
                 revision: crate::editor::DocumentRevision::INITIAL,
                 stored: &playback.project,
@@ -477,3 +478,6 @@ fn write_live_project() {
 
 #[path = "client_frame_tests.rs"]
 mod client_frame_tests;
+
+#[path = "physics_trouble_tests.rs"]
+mod physics_trouble_tests;

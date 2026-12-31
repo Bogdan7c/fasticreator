@@ -32,6 +32,8 @@ pub enum EngineRefusal {
         effect: String,
     },
     GraphicsCard,
+    /// Физика не посчиталась: предметы, которые падают, остались бы стоять.
+    Physics,
     NeuralNetwork,
     Filter,
     NotWritten,
@@ -44,14 +46,26 @@ pub enum EngineRefusal {
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
+    /// Маску вырезает кто-то другой, и дождаться его не вышло.
+    FilmBusy,
+    /// Готовую маску не прочесть с диска.
+    FilmDamaged,
+    /// Предмет вырезан не на всех кадрах, и готовый файл показал бы убранный фон. `clip` — имя клипа, `number` — его номер: имён чужим программам не называют.
+    NotCutOut {
+        clip: String,
+        number: Option<u64>,
+    },
     Cancelled,
 }
+
+/// Исходника нет на месте. Так эту беду зовут, кто бы её ни заметил: движок посреди работы или помощник до неё.
+pub(crate) const FILE_MISSING: &str = "file_missing";
 
 impl EngineRefusal {
     /// Постоянное имя отказа без имён файлов: то же, под которым он идёт в сообщении помощника.
     pub const fn name(&self) -> &'static str {
         match self {
-            Self::FileMissing { .. } => "file_missing",
+            Self::FileMissing { .. } => FILE_MISSING,
             Self::CannotOpen { .. } => "cannot_open",
             Self::NoPicture { .. } => "no_picture",
             Self::NoSound { .. } => "no_sound",
@@ -60,6 +74,7 @@ impl EngineRefusal {
             Self::NoMicrophone => "no_microphone",
             Self::BrokenEffect { .. } => "broken_effect",
             Self::GraphicsCard => "graphics_card",
+            Self::Physics => "physics",
             Self::NeuralNetwork => "neural_network",
             Self::Filter => "filter",
             Self::NotWritten => "not_written",
@@ -68,18 +83,21 @@ impl EngineRefusal {
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
+            Self::FilmBusy => "film_busy",
+            Self::FilmDamaged => "film_damaged",
+            Self::NotCutOut { .. } => "not_cut_out",
             Self::Cancelled => "cancelled",
         }
     }
 }
 
 impl EngineRefusal {
-    /// Отказ по его постоянному имени. `file` — о каком файле речь: заказчику имени не называют, а окно узнаёт его само. `None` — имени
+    /// Отказ по его постоянному имени. `file` — о каком файле или клипе речь: заказчику имени не называют, а окно узнаёт его само. `None` — имени
     /// такого нет или оно о файле, а о каком, неизвестно.
     pub fn named(name: &str, file: Option<&str>) -> Option<Self> {
         let about_file = |own: fn(String) -> Self| file.map(|file| own(file.to_owned()));
         Some(match name {
-            "file_missing" => about_file(|file| Self::FileMissing { file })?,
+            FILE_MISSING => about_file(|file| Self::FileMissing { file })?,
             "cannot_open" => about_file(|file| Self::CannotOpen { file })?,
             "no_picture" => about_file(|file| Self::NoPicture { file })?,
             "no_sound" => about_file(|file| Self::NoSound { file })?,
@@ -89,6 +107,7 @@ impl EngineRefusal {
             "no_sound_output" => Self::NoSoundOutput,
             "no_microphone" => Self::NoMicrophone,
             "graphics_card" => Self::GraphicsCard,
+            "physics" => Self::Physics,
             "neural_network" => Self::NeuralNetwork,
             "filter" => Self::Filter,
             "not_written" => Self::NotWritten,
@@ -96,6 +115,9 @@ impl EngineRefusal {
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
+            "film_busy" => Self::FilmBusy,
+            "film_damaged" => Self::FilmDamaged,
+            "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -133,6 +155,12 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::InvalidRequest(_) => Self::NotPlayable,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
+            EngineError::FilmBusy(_) => Self::FilmBusy,
+            EngineError::FilmDamaged(_) => Self::FilmDamaged,
+            EngineError::NotCutOut { clip } => Self::NotCutOut {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -156,6 +184,7 @@ mod tests {
             EngineRefusal::NoMicrophone,
             EngineRefusal::BrokenEffect { effect: file() },
             EngineRefusal::GraphicsCard,
+            EngineRefusal::Physics,
             EngineRefusal::NeuralNetwork,
             EngineRefusal::Filter,
             EngineRefusal::NotWritten,
@@ -164,6 +193,12 @@ mod tests {
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,
+            EngineRefusal::FilmBusy,
+            EngineRefusal::FilmDamaged,
+            EngineRefusal::NotCutOut {
+                clip: file(),
+                number: None,
+            },
             EngineRefusal::Cancelled,
         ];
         for refusal in all {

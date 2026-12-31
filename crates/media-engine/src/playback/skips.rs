@@ -75,7 +75,7 @@ impl LastFrame {
         });
         let by_clock = Skip {
             frames: leapt,
-            why: WhySkipped::ClockLeapt,
+            why: WhySkipped::ClockLeapt { by: next.at },
         };
         let skips = skips.into_iter().chain([by_clock]);
         skips.filter(|skip| skip.frames > 0)
@@ -136,7 +136,7 @@ mod tests {
                     WhySkipped::TakenLate(_) => "забрали поздно",
                     WhySkipped::WindowAway(_) => "ждали окна",
                     WhySkipped::ThreadAway { .. } => "поток отсутствовал",
-                    WhySkipped::ClockLeapt => "часы прыгнули",
+                    WhySkipped::ClockLeapt { .. } => "часы прыгнули",
                 };
                 (skip.frames, why)
             })

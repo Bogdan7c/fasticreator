@@ -1,10 +1,12 @@
 //! Снег садится на человека глазами того, кто монтирует: выбор в инспекторе, щелчок по картинке, обводка.
 use super::{
+    cutout_desk::tests::{all_needs, cutting, finishes, makes},
     editing_tests::Window,
     object_desk::tests::{click, hover, is_shown, middle, objects, ready, wait},
 };
 use crate::{
     editor::{EditorCommand, PhysicsEdit},
+    engine::mask_making::fake::MakingProgress,
     library::WorldPiece,
     model::{
         ids::ClipId,
@@ -17,7 +19,6 @@ use crate::{
 };
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::cutouts::CutoutProgress;
 use property::{Id, KnobValue};
 
 /// Над видеоклипом насыпан снег, и он выделен.
@@ -83,13 +84,13 @@ fn snow_asks_who_it_lands_on_and_keeps_the_selection() {
     assert_eq!(objects(&window, person), vec![], "сам клип не режут");
     assert_eq!(window.app().state.selection().clips(), [snow]);
     // Маску уже считают, и её ход видно прямо у снега.
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
-    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Working(0.426));
-    window.settle();
-    assert!(is_shown(&window, "Cutting out… 42%"));
-    window.app().fake_cutouts.state().progress = Some(CutoutProgress::Ready);
-    window.settle();
-    assert!(!is_shown(&window, "Cutting out"));
+    assert_eq!(all_needs(&mut window).len(), 1);
+    makes(
+        &mut window,
+        MakingProgress::Working(0.426),
+        "Cutting out… 42%",
+    );
+    finishes(&mut window);
 
     // Больше ни на кого: предмет перестаёт и закрывать.
     choose(&mut window, "Lands on", "Nothing");
@@ -147,16 +148,16 @@ fn an_obstacle_in_the_footage_is_cut_out_once_something_falls() {
     window.app().follow_mask_request(MaskRequest::Close);
     window.settle();
     assert_eq!(clip(&window, person).silhouette().masks().len(), 1);
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 0);
+    assert_eq!(cutting(&mut window), None);
 
     window.app().create_title();
     window.settle();
     let title = window.app().state.selection().clips()[0];
     assert_ne!(title, person);
     become_body(&mut window, title, PhysicsRole::Solid);
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
+    assert!(cutting(&mut window).is_some());
     become_body(&mut window, title, PhysicsRole::Obstacle);
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 0);
+    assert_eq!(cutting(&mut window), None);
 }
 
 /// Соседей для «Collides with» выбирают щелчком по картинке. Выделение при этом стоит, а щелчок достаётся верхнему.

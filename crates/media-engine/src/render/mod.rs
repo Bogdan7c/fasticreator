@@ -4,6 +4,7 @@ mod catalog;
 mod clean_color;
 mod color_mask;
 mod colour;
+mod colour_path;
 mod copies;
 mod dust;
 mod effects;
@@ -59,6 +60,8 @@ mod catalog_tests;
 #[cfg(test)]
 mod color_mask_tests;
 #[cfg(test)]
+mod colour_path_tests;
+#[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
 mod correction_tests;
@@ -103,6 +106,7 @@ use crate::{
     journal::{self, Lookups},
     playback::ViewTag,
     snaps::{FrameSnaps, SnapPoint},
+    stacks::Lack,
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
@@ -112,6 +116,10 @@ use crate::{
     },
 };
 use colour::Picture;
+pub use colour_path::{
+    ColourDomain, ColourGround, ColourPath, ColourStage, ColourStep, Conversion, Development,
+    Known, SourceColour, WrittenColour,
+};
 use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
@@ -128,7 +136,7 @@ pub(crate) use smooth::wanted_by;
 use source::SourcePicture;
 pub(crate) use source::{OriginalFrame, PACKING, is_jpeg_format};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -165,6 +173,8 @@ pub struct RenderedFrame {
     pub stacked: usize,
     /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
     pub is_rough: bool,
+    /// Чего не хватило этому самому кадру. Что готово теперь, здесь не спрашивают: на картинке его всё равно нет.
+    pub lacking: BTreeSet<Lack>,
     /// Работа видеокарты, после которой кадр дорисован. `None` — кадр не рисовали.
     pub submission: Option<Submission>,
     /// Номера кадра в журнале. Кто показывает кадр, отдаёт их окну: [`gpu::WindowFrame::carry`].
@@ -287,6 +297,8 @@ pub struct FrameRenderer {
     detail: Detail,
     /// Облегчён ли кадр, который сейчас собирают.
     is_rough: bool,
+    /// Чего не хватило кадру, который сейчас собирают. Называет это тот, кто не нашёл и нарисовал по-другому.
+    lacking: BTreeSet<Lack>,
     /// Ради чего сейчас рисуют.
     trace: FrameTrace,
     /// Сколько раз кадр файла уже лежал в видеопамяти.
@@ -401,10 +413,17 @@ impl FrameRenderer {
             opener: opener::Opener::default(),
             detail: Detail::Exact,
             is_rough: false,
+            lacking: BTreeSet::new(),
             trace: FrameTrace::UNKNOWN,
             pictures_seen: Lookups::default(),
             snaps: snaps::Snapper::default(),
         }
+    }
+
+    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а здесь это вернуло бы фон, который
+    /// человек убрал, поэтому такой кадр — ошибка: [`EngineError::NotCutOut`](crate::error::EngineError::NotCutOut).
+    pub const fn demand_ready_masks(&mut self) {
+        self.objects.demand_ready();
     }
 
     /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
@@ -591,6 +610,9 @@ impl FrameRenderer {
     ) -> Result<(Image, Assembly<'timeline>)> {
         let mut assembly = self.begin(timeline, at, output);
         let canvas = self.draw_montage(&mut assembly)?;
+        if let Some((clip, trouble)) = self.veils.take_trouble() {
+            assembly.report(clip, trouble);
+        }
         Ok((canvas, assembly))
     }
 
@@ -604,6 +626,7 @@ impl FrameRenderer {
         self.frame_number += 1;
         self.adopt_opened();
         self.is_rough = false;
+        self.lacking.clear();
         self.snaps.begin();
         self.masks.begin_frame();
         self.objects.begin_frame();
@@ -648,7 +671,20 @@ impl FrameRenderer {
         for track in timeline.visual_tracks.iter().skip(lowest) {
             canvas = self.draw_track(assembly, canvas, track)?;
         }
+        if assembly.scene.inside.is_empty() {
+            self.look_for_broken_physics(timeline, assembly.scene.at, lowest);
+        }
         Ok(canvas)
+    }
+
+    /// Сорвался ли расчёт, по которому стоят предметы этого кадра. О вложенных монтажах отвечает внешний. Спрашивают после дорожек: рисуя,
+    /// кадр ждал своих поз, и сорваться расчёт мог как раз тогда.
+    fn look_for_broken_physics(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
+        let moment = MediaRange::new(at, at.saturating_add(MediaTime::from_ticks(1)));
+        let needed = timeline.picture_from(lowest, moment);
+        if needed.iter().any(|own| own.broken().is_some()) {
+            self.lacking.insert(Lack::Physics);
+        }
     }
 
     /// Кладёт на `canvas` то, что дорожка показывает сейчас.
@@ -664,7 +700,15 @@ impl FrameRenderer {
         }
         for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
             if matches!(clip.content, VisualContent::Adjustment) {
-                canvas = self.adjust(assembly, canvas, clip)?;
+                if let Some(notes) = &mut self.passes.notes {
+                    notes.enter(assembly.path_to(clip.id));
+                }
+                let adjusted = self.adjust(assembly, canvas, clip);
+                if let Some(notes) = &mut self.passes.notes {
+                    // Слой не ложится на холст, а правит его.
+                    notes.leave(None);
+                }
+                canvas = adjusted?;
             } else {
                 let blending = Blending::One(clip.blend);
                 canvas = self.draw_clip(assembly, canvas, clip, blending);
@@ -722,10 +766,19 @@ impl FrameRenderer {
         if let Some((_, inside)) = &laying {
             self.work_for(*inside);
         }
+        if let Some(notes) = &mut self.passes.notes {
+            notes.enter(assembly.path_to(clip.id));
+        }
         let drawn = self.try_draw_clip(assembly, canvas, clip, blending);
+        if let Some(notes) = &mut self.passes.notes {
+            notes.leave(drawn.is_ok().then_some(blending));
+        }
         if let Some((span, _)) = laying {
             span.end();
             self.work_for(outer);
+        }
+        if clip.veil.is_some() && self.veils.awaits(clip.id) {
+            self.lacking.insert(Lack::Cover);
         }
         match drawn {
             Ok(drawn) => drawn,
@@ -780,11 +833,12 @@ impl FrameRenderer {
             _ => self.exposure(&assembly.scene, clip, &source, extent),
         };
         let moments = source.moments();
+        self.passes.note_drawn(&source);
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 self.snap_source(assembly, clip.id, &source);
                 let size = placement.picture_size;
-                let rim = self.rim_picture(assembly, clip, source.from(), false);
+                let rim = self.unnoted(|own| own.rim_picture(assembly, clip, source.from(), false));
                 let chain = match &clip.steady {
                     Some(steadied) => {
                         let graph = &mut assembly.graph;
@@ -820,7 +874,7 @@ impl FrameRenderer {
                 let size = placement.picture_size;
                 let moments = pictures.iter().map(|(picture, _)| picture.from());
                 let rims: Vec<_> = moments
-                    .map(|from| self.rim_picture(assembly, clip, from, true))
+                    .map(|from| self.unnoted(|own| own.rim_picture(assembly, clip, from, true)))
                     .collect();
                 let Some(mixed) = exposure::develop(
                     &mut self.passes,
@@ -887,14 +941,21 @@ impl FrameRenderer {
                 )
             }
         };
-        let objects = self.objects.prepare(
+        let needed = object_mask::needed(clip, assembly.scene.now());
+        let mut objects = self.objects.prepare(
             &mut self.passes,
             &mut assembly.graph,
-            &object_mask::needed(clip, assembly.scene.now()),
+            &needed,
             &moments,
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
+        if objects.is_unfinished(&needed) {
+            self.lacking.insert(Lack::ObjectMask);
+        }
+        if let Some(trouble) = objects.take_trouble(clip.id) {
+            assembly.report(clip.id, trouble);
+        }
         let is_plate = matches!(clip.content, VisualContent::Plate(_));
         if is_plate && objects.awaits(&clip.masks.at(assembly.scene.now())) {
             // Снятый клип без готовой маски виден целиком, а силуэтом весь кадр быть не может.
@@ -906,6 +967,12 @@ impl FrameRenderer {
             let graph = &mut assembly.graph;
             let size = placement.picture_size;
             let clean = clean_color::clean(&mut self.passes, graph, picture, &cleaning, size)?;
+            self.passes.note(|| ColourStep::Worked {
+                label: "Clean edge".to_owned(),
+                effect: None,
+                takes: picture.space.into(),
+                gives: clean.space.into(),
+            });
             chain.start_over(graph, clean);
         }
         let ground = effects::Ground {

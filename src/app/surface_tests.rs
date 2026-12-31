@@ -1,18 +1,21 @@
 //! Титр на поверхности предмета в настоящем окне: включить, показать углы, потянуть, отменить.
 use super::{
     super::editing_tests::{Window, seconds},
-    tests::{FRAMES, NOTHING, answer, choose, drag, draw_box, objects, sightings, titled},
+    tests::{FRAMES, NOTHING, answer, choose, drag, draw_box, objects, ordered, sightings, titled},
 };
-use crate::model::{
-    ids::{ClipId, ObjectId},
-    mask::MaskVector,
-    project::TrackingEdit,
-    time::Time,
-    tracking::{Corners, FitEdit, projected},
+use crate::{
+    engine::object_tracking::fake::TrackingProgress,
+    model::{
+        ids::{ClipId, ObjectId},
+        mask::MaskVector,
+        project::TrackingEdit,
+        time::Time,
+        tracking::{Corners, FitEdit, projected},
+    },
 };
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::tracking::{Sighting, TrackingProgress};
+use media_engine::tracking::Sighting;
 use projection::{Projection, Quad};
 
 /// Предмет едет вправо и отворачивается: его правый край сжимается к середине.
@@ -37,11 +40,7 @@ fn attached() -> (Window, ClipId, ObjectId) {
     choose(&mut window, NOTHING, "Track an object…");
     draw_box(&mut window);
     window.settle();
-    let size = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values();
-        orders.next().expect("рамка стала заказом").outline.size
-    };
+    let size = ordered(&mut window).outline.size;
     let found = TrackingProgress {
         sightings: turning_away(size),
         share: 1.0,

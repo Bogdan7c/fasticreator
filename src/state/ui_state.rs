@@ -469,6 +469,19 @@ impl UiState {
         self.notice_detail = Some(detail.into());
     }
 
+    pub fn shows_notice(&self, text: &str) -> bool {
+        self.last_notice.as_deref() == Some(text)
+    }
+
+    /// Убирает сообщение `text`, если висит именно оно: то, о чём в нём сказано, прошло. Чужое остаётся.
+    pub fn withdraw_notice(&mut self, text: &str) {
+        if self.shows_notice(text) {
+            self.last_notice = None;
+            self.notice_detail = None;
+            self.notice_since = None;
+        }
+    }
+
     pub fn notice_detail(&self) -> Option<&str> {
         self.notice_detail.as_deref()
     }

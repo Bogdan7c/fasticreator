@@ -10,7 +10,7 @@ use crate::model::{
     project::{Clip, PlayedNote, Project, SequenceId},
     time::Time,
 };
-use sound::{Anchor, ProjectTime, TempoMap};
+use sound::{Anchor, Beat, ProjectTime, TempoMap};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +121,22 @@ impl TunedHits {
         self.tonic
     }
 
+    /// Самый ранний удар, нота которого в момент `at` ещё не отпущена: [`Self::let_go_after`] наоборот, по той же карте темпа. Темп по дороге
+    /// меняется, поэтому длину ноты отсюда не вычитают, а ищут место, от которого до `at` ровно столько долей.
+    pub fn held_since(&self, at: Time) -> Time {
+        let end = ProjectTime::from_ticks(at.ticks());
+        let start = match self.hits.length {
+            Anchor::Time(length) => at.ticks().saturating_sub(length.ticks()),
+            Anchor::Beat(length) => {
+                let back = Beat::from_places(length.places().saturating_neg());
+                let beat = self.map.beat_at(end).plus(back);
+                self.map.time_of(beat).ticks()
+            }
+        };
+        // Место в долях мельче тика, и округлять его надо в сторону прошлого.
+        Time::from_ticks(start.saturating_sub(1))
+    }
+
     /// Когда отпустить ноту, которой ответили на удар.
     pub fn let_go_after(&self, strike: Time) -> Time {
         let at = ProjectTime::from_ticks(strike.ticks());
@@ -137,11 +153,14 @@ impl TunedHits {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{
+        model::time::TICKS_PER_SECOND,
         music_tests::{clip_named, opened},
         plan::PlaybackPlan,
     };
     use serde_json::json;
+    use sound::{Meter, Tempo};
 
     /// По описанию клипа узнают закреплённую физику: у клипа без инструмента оно такое же, как до появления нот.
     #[test]
@@ -167,5 +186,38 @@ mod tests {
             "{plain}"
         );
         assert!(described("Ветер").contains("card: None, tune: "));
+    }
+
+    /// Ноту держат три доли, а темп по дороге меняется дважды. Удар, найденный по концу ноты, — тот самый: ни один из более ранних до этого
+    /// конца не доживает.
+    #[test]
+    fn the_earliest_held_strike_is_found_through_any_tempo() {
+        let bpm = |bpm: f64| Tempo::from_bpm(bpm).unwrap();
+        let map = TempoMap::steady(bpm(240.0), Meter::new(4, 4).unwrap());
+        let map = map.with_tempo(Beat::new(4, 0, 1), bpm(15.0)).unwrap();
+        let map = map.with_tempo(Beat::new(4, 1, 2), bpm(200.0)).unwrap();
+        for length in [
+            Anchor::Beat(Beat::new(3, 0, 1)),
+            Anchor::Time(ProjectTime::from_ticks(TICKS_PER_SECOND)),
+        ] {
+            let hits = TunedHits {
+                hits: Hits {
+                    of: Vec::new(),
+                    pitch: Some(60.0),
+                    length,
+                },
+                map: map.clone(),
+                tonic: 60.0,
+            };
+            for number in 0..200 {
+                let strike = Time::from_ticks(TICKS_PER_SECOND * number / 40);
+                let let_go = hits.let_go_after(strike);
+                let found = hits.held_since(let_go);
+                assert!(found <= strike, "{found:?} позже {strike:?}");
+                // Тысячная доля секунды: дальше округляет сама карта.
+                let earlier = Time::from_ticks(found.ticks() - TICKS_PER_SECOND / 1_000);
+                assert!(hits.let_go_after(earlier) < let_go, "{strike:?}");
+            }
+        }
     }
 }

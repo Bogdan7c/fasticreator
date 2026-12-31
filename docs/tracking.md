@@ -261,7 +261,9 @@ Microsoft закрыла для коммерции 11.12.2026.
 | Файл проекта | `crates/document/src/project_file/tracking.rs` | Запись и чтение пути |
 | Подсчёт | `crates/media-engine/src/tracking` | Чтение файла по порядку, работа в фоне, прогресс, отмена |
 | Мост к движку | `crates/engine/src/object_tracking.rs` | Заказ из рамки, путь из ответа, подставной трекер для тестов |
-| Стол трекинга | `src/app/tracking_desk.rs`, `src/state/track_tool.rs` | Рамка, идущие поиски, одна отмена на предмет вместе с привязкой |
+| Службы поиска | `src/session/services/objects/` | Работы ядра `tracking.object.search` (заводит предмет вместе с привязкой) и `tracking.object.repair` (ищет заново плохой кусок); растущий путь — чтение `tracking.path` |
+| Стол поисков | `src/app/search_desk.rs`, `src/state/track_tool.rs` | Просит найти обведённое и починить плохое, показывает ход и найденное, останавливает поиск отменённого броска |
+| Рамка на кадре | `src/app/tracking_desk.rs`, `src/app/tracking_repair.rs` | Что обводят и поправляют рукой и какой кусок пути чинят |
 | Правка привязанного | `crates/document/src/editor/follow_edit.rs` | Сдвиг на экране превращает в собственные значения клипа или маски |
 | Окно | `track_canvas.rs`, `track_fix_canvas.rs`, `tracks.rs`, `follow.rs`, `object_lanes.rs`, `repair_bar.rs` в `src/ui` | Рамка, разделы Tracks и Follow, полоска, плашка починки |
 | Сеть | `neural::follow` | Узнать предмет в кадре; порядок и память — `Lookout` |
@@ -270,7 +272,7 @@ Microsoft закрыла для коммерции 11.12.2026.
 | Бросок на картинку | `src/app/aim_desk.rs`, `src/state/aim.rs`, `src/ui/preview/aim_canvas.rs` | Что под плиткой, куда встанет брошенное, заказ пути |
 | Эффект на картинке | `src/app/aim_effect.rs` | На какой клип ложится и чем ограничен |
 | Лица | `neural::faces`, `crates/media-engine/src/faces.rs`, `crates/engine/src/face_finding.rs` | Лица в кадре файла |
-| Накидки | `crates/media-engine/src/veils`, `crates/engine/src/veil_making.rs`, `src/app/veils.rs` | Что закрывает поверхность, кеш, ход счёта |
+| Накидки | `crates/media-engine/src/veils`, `src/session/services/objects/masks/cover.rs` | Что закрывает поверхность, кеш; считает служба `tracking.surface.cover`, сама |
 | Укладка | `crates/document/src/model/project/lay.rs` | Fit inside и Fill surface |
 | Модель на диске | `src/app/tracking_network.rs`, `crates/engine/src/models.rs` | Есть ли модель, скачать, что вложить в заказ |
 | Настройки | `src/workspace/tracking.rs` | Раздел `[tracking]` |

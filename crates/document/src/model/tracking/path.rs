@@ -2,9 +2,12 @@
 use super::{Corners, Pose, SurfaceSight, WhenHidden};
 use crate::model::{
     mask::MaskVector,
-    time::{TICKS_PER_SECOND, Time},
+    time::{TICKS_PER_SECOND, Time, TimeSpan},
 };
-use std::sync::Arc;
+use std::{
+    hash::{Hash as _, Hasher},
+    sync::Arc,
+};
 
 /// Пропажа короче этой — моргание трекера: путь через неё проходит насквозь.
 pub(super) const BLINK: Time = Time::from_ticks(TICKS_PER_SECOND * 3 / 20);
@@ -42,6 +45,28 @@ pub struct PathPoint {
     /// Подтверждён ли наклон. Место и размер могут быть верны и без него.
     pub is_surface_sure: bool,
     pub trust: Trust,
+}
+
+impl PathPoint {
+    /// Отпечаток до последнего бита.
+    pub(in crate::model) fn hash_exactly(&self, print: &mut impl Hasher) {
+        let Self {
+            from,
+            pose:
+                Pose {
+                    place,
+                    scale,
+                    rotation,
+                },
+            surface: Corners(corners),
+            is_surface_sure,
+            trust,
+        } = self;
+        let pose = [place.x, place.y, *scale, *rotation];
+        let corners = corners.map(|corner| [corner.x, corner.y].map(f32::to_bits));
+        (from.ticks(), pose.map(f32::to_bits), corners).hash(print);
+        (*is_surface_sure, *trust as u8).hash(print);
+    }
 }
 
 /// Где предмет и насколько он сейчас виден: единица — виден, ноль — нет.
@@ -113,6 +138,14 @@ impl MotionPath {
 
     pub fn points(&self) -> &[PathPoint] {
         &self.0.points
+    }
+
+    /// Кадры, которые начинаются на этом отрезке.
+    pub(in crate::model) fn points_within(&self, span: TimeSpan) -> &[PathPoint] {
+        let points = self.points();
+        let first = points.partition_point(|point| point.from < span.start());
+        let next = points.partition_point(|point| point.from < span.end());
+        &points[first..next.max(first)]
     }
 
     /// Положение предмета на кадре, который виден в момент файла `at`. Между кадрами ничего не

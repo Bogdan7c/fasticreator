@@ -141,7 +141,7 @@ fn measure(shot: &Shot, file: PathBuf) -> Steadiness {
     order.span = range(0.0, SECONDS);
     let mut misses: Vec<[[f64; 2]; 4]> = Vec::new();
     let mut sure = 0_u32;
-    track(&gpu(), &neural(), &order, &mut |sighting, _| {
+    track(&gpu(), &neural(), &order, &|| true, &mut |sighting, _| {
         let frame = (sighting.from.as_secs_f64() / FRAME).round() as i32;
         let known = shot.known(frame);
         misses.push(std::array::from_fn(|index| {
@@ -153,7 +153,6 @@ fn measure(shot: &Shot, file: PathBuf) -> Steadiness {
             ]
         }));
         sure += u32::from(sighting.is_surface_sure);
-        true
     })
     .unwrap();
     assert_eq!(misses.len() as f64, SECONDS / FRAME);

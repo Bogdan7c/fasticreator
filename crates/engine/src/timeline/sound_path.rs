@@ -12,7 +12,7 @@ use crate::{
         sound_nodes,
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    sound_graphs::{SoundGraphs, key_at},
+    sound_graphs::{SoundChoices, SoundGraphs, key_at},
 };
 use media_engine::{
     audio::TrackGraph,
@@ -46,8 +46,12 @@ pub(super) struct Studio<'a> {
 impl Studio<'_> {
     /// Дольше этого хвост не звучит.
     pub(super) fn longest_tail(self) -> MediaTime {
-        MediaTime::from_secs_f64(self.graphs.choices().longest_tail.as_secs_f64())
+        longest_tail(self.graphs.choices())
     }
+}
+
+pub(super) fn longest_tail(choices: &SoundChoices) -> MediaTime {
+    MediaTime::from_secs_f64(choices.longest_tail.as_secs_f64())
 }
 
 /// Чем начинается путь, если звук создают, а не читают.

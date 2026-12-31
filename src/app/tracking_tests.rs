@@ -3,7 +3,7 @@ use super::super::editing_tests::{PRIMARY, Window, seconds};
 use crate::test_support::DirectEdits;
 use crate::{
     editor::DocumentOrigin,
-    engine::to_media_time,
+    engine::{object_tracking::fake::TrackingProgress, to_media_time},
     model::{
         self,
         ids::{ClipId, ObjectId},
@@ -12,7 +12,7 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind, TrackingEdit},
         settings::{FrameSize, ProjectSettings},
         time::{Time, TimeRange},
-        tracking::WhenHidden,
+        tracking::{MotionPath, WhenHidden},
     },
     state::last_choice::LastChoice,
     ui::inspector::{LivePreview, TrackRequest},
@@ -21,7 +21,7 @@ use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::{
     error::EngineError,
-    tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
+    tracking::{Sighting, TrackOrder, Trust},
 };
 use projection::Quad;
 
@@ -129,16 +129,53 @@ pub(in crate::app) fn sightings(count: u32) -> Vec<Sighting> {
     (0..count).map(sighting).collect()
 }
 
+/// Заказ, который дошёл до трекера. Несёт его туда служба в своём потоке, и кадрам окна об этом неизвестно.
+pub(in crate::app) fn ordered(window: &mut Window) -> TrackOrder {
+    window.wait_until("заказ сделан", |window| {
+        !window.app().fake_tracker.state().orders.is_empty()
+    });
+    let state = window.app().fake_tracker.state();
+    let order = state.orders.values().next_back();
+    order.expect("заказ сделан").clone()
+}
+
+/// Сколько предметов ищут: столько видно человеку, столько же дошло и до трекера.
+pub(in crate::app) fn order_count(window: &mut Window) -> usize {
+    window.settle();
+    let wanted = window.app().state.track_tool.searches.len();
+    window.wait_until("трекер занят ровно этим", |window| {
+        window.app().fake_tracker.state().orders.len() == wanted
+    });
+    wanted
+}
+
+/// Ждёт, пока трекер отпустит всё, что искал.
+pub(in crate::app) fn wait_for_rest(window: &mut Window) {
+    window.wait_until("поиск брошен", |window| {
+        window.app().fake_tracker.state().orders.is_empty()
+    });
+}
+
+/// Трекер ответил, и окно это показало.
 pub(in crate::app) fn answer(window: &mut Window, progress: TrackingProgress) {
+    ordered(window);
+    let (share, is_over) = (progress.share, progress.outcome.is_some());
     {
         let mut state = window.app().fake_tracker.state();
         let number = *state.orders.keys().next().expect("заказ сделан");
         state.progress.insert(number, progress);
     }
-    // Ход поиска окно спрашивает не каждый кадр.
-    for _ in 0..12 {
-        window.harness.step();
-    }
+    window.wait_until("окно увидело ответ", |window| {
+        let app = window.app();
+        let searches = &app.state.track_tool.searches;
+        if is_over {
+            searches.is_empty() && app.fake_tracker.state().orders.is_empty()
+        } else {
+            searches
+                .iter()
+                .any(|search| search.share == share && search.path.is_some())
+        }
+    });
 }
 
 pub(in crate::app) fn finish(window: &mut Window) {
@@ -168,11 +205,7 @@ fn an_object_is_boxed_searched_and_becomes_one_undo() {
     let (mut window, clip) = opened();
     window.click("Track an object");
     draw_box(&mut window);
-    let order = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values().cloned();
-        orders.next().expect("рамка стала заказом")
-    };
+    let order = ordered(&mut window);
     let [x, y] = order.outline.center;
     assert!(
         x.abs() < 1e-3 && y.abs() < 1e-3,
@@ -287,7 +320,7 @@ fn a_search_is_cancelled_and_a_failure_is_explained() {
     draw_box(&mut window);
     window.settle();
     window.click("Stop tracking");
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    wait_for_rest(&mut window);
     assert!(window.app().state.track_tool.searches.is_empty());
 
     window.click("Track an object");
@@ -409,7 +442,7 @@ fn the_strip_under_the_clip_jumps_to_a_moment_and_cancels_a_search() {
     draw_box(&mut window);
     window.settle();
     window.click("Cancel tracking");
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    wait_for_rest(&mut window);
     assert!(window.app().state.track_tool.searches.is_empty());
 
     window.click("Track an object");
@@ -481,11 +514,7 @@ fn a_bad_part_is_tracked_again_from_the_box_put_back() {
     let on_box = frame.center() + Vec2::new(20.0, 0.0);
     drag(&mut window, on_box, Vec2::new(0.0, 60.0));
     window.click("Track again");
-    let order = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values().cloned();
-        orders.next().expect("починка стала заказом")
-    };
+    let order = ordered(&mut window);
     assert!((order.outline.center[0] - 0.045).abs() < 2e-3);
     assert!(order.outline.center[1] > 0.02, "рамку опустили");
     assert_eq!(order.at, to_media_time(seconds(4.5)));
@@ -515,6 +544,82 @@ fn a_bad_part_is_tracked_again_from_the_box_put_back() {
     window.press(Modifiers::CTRL, Key::Z);
     let hidden = Some(model::tracking::Trust::Hidden);
     assert_eq!(trust_at(&window, object, 4.5), hidden, "одна отмена");
+}
+
+/// Пока чинили, путь под рамкой поправили в другом месте. Окно не повторяет просьбу за человека: говорит об этом, рамка стоит, где он её поставил, и кнопка на месте.
+#[test]
+fn a_path_changed_meanwhile_is_left_alone_and_the_button_is_back() {
+    let (mut window, object) = lost_for_a_second();
+    let frame = window.harness.get_by_label("Box to put back").rect();
+    let on_box = frame.center() + Vec2::new(20.0, 0.0);
+    drag(&mut window, on_box, Vec2::new(0.0, 60.0));
+    window.click("Track again");
+    ordered(&mut window);
+    let moved = window.app().state.track_tool.moved_box(seconds(4.5));
+    assert!(moved.is_some());
+    let document = window.app().document().clone();
+    let path = document.tracked_objects().get(object).unwrap().path();
+    let mut points = path.points().to_vec();
+    let by_hand = points.iter_mut().find(|own| own.from >= seconds(4.7));
+    by_hand.unwrap().pose.place.y = 0.2;
+    window.app().edit_tracking(TrackingEdit::Mend {
+        object,
+        path: MotionPath::new(points).unwrap(),
+        checked: None,
+    });
+    wait_for_rest(&mut window);
+    window.wait_until(
+        "окно узнало, что путь другой",
+        |window| window.app().state.track_tool.searches.is_empty(),
+    );
+    window.settle();
+    assert!(window.app().fake_tracker.state().orders.is_empty());
+    let notice = window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("changed meanwhile"), "{notice}");
+    let still = window.app().state.track_tool.moved_box(seconds(4.5));
+    assert_eq!(still, moved, "рамку не сбили");
+    window.click("Track again");
+    let order = ordered(&mut window);
+    assert!(order.outline.center[1] > 0.02, "ищут от той же рамки");
+}
+
+/// Починка идёт в одной ветке, а человек ушёл в другую и поправляет там рамку. Чужого хода здесь не видно, чинить тот же предмет можно, а конец чужой починки его рамки не
+/// касается.
+#[test]
+fn a_repair_in_another_variant_does_not_touch_the_box_in_hand() {
+    let (mut window, object) = lost_for_a_second();
+    let aside = window.app().controller.make_variant("Aside").unwrap();
+    window.click("Track again");
+    let order = ordered(&mut window);
+
+    assert!(window.app().show_variant(aside));
+    window.settle();
+    window.seek(4.5);
+    window.app().follow_track_request(TrackRequest::Fix(object));
+    window.settle();
+    assert!(window.app().state.track_tool.searches.is_empty());
+    let frame = window.harness.get_by_label("Box to put back").rect();
+    let on_box = frame.center() + Vec2::new(20.0, 0.0);
+    drag(&mut window, on_box, Vec2::new(0.0, 60.0));
+    let moved = window.app().state.track_tool.moved_box(seconds(4.5));
+    assert!(moved.is_some());
+    answer(
+        &mut window,
+        TrackingProgress {
+            sightings: found_for(&order),
+            share: 1.0,
+            outcome: Some(Ok(())),
+        },
+    );
+    wait_for_rest(&mut window);
+    let still = window.app().state.track_tool.moved_box(seconds(4.5));
+    assert_eq!(still, moved, "чужая починка рамки не касается");
+    let hidden = Some(model::tracking::Trust::Hidden);
+    assert_eq!(trust_at(&window, object, 4.5), hidden, "эта ветка прежняя");
+    assert!(window.app().show_variant(protocol::VariantId::MAIN));
+    window.settle();
+    let sure = Some(model::tracking::Trust::Sure);
+    assert_eq!(trust_at(&window, object, 4.5), sure, "а в той починено");
 }
 
 #[test]
@@ -549,16 +654,18 @@ fn a_bad_part_is_glided_across_and_a_good_one_can_be_redone_from_here() {
     assert_eq!(trust_at(&window, object, 4.5), sure);
     // Кадр стал хорошим: теперь с него можно только пересчитать остаток.
     window.click("Track from here");
-    let span = {
-        let state = window.app().fake_tracker.state();
-        state.orders.values().next().unwrap().span
-    };
+    let span = ordered(&mut window).span;
     assert_eq!(span.start, to_media_time(seconds(4.5)));
     assert_eq!(span.end, to_media_time(seconds(8.0)));
     // Предмет убрали, пока его чинили: находка молча пропадает.
     let remove = TrackingEdit::Remove { object };
     window.app().edit_tracking(remove);
-    finish(&mut window);
+    wait_for_rest(&mut window);
+    window.wait_until(
+        "окно узнало, что искать нечего",
+        |window| window.app().state.track_tool.searches.is_empty(),
+    );
+    assert!(window.app().state.last_notice.is_none());
     assert!(objects(&window).is_empty());
 }
 

@@ -13,7 +13,7 @@ use crate::{
         FrameRenderer, RenderPace,
         study::{StudyDirection, StudyFit},
     },
-    stacks::Printer,
+    stacks::{FramePrint, Printer},
     steady::{
         Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish, steady_now,
         video_tests::{NOBODY, film, filmed, moment},
@@ -77,7 +77,7 @@ fn left_half() -> Cover {
 }
 
 fn fine(cutout: &Cutout) -> FilmWriter {
-    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap()).unwrap()
+    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap(), &|| true).unwrap()
 }
 
 /// Один и тот же предмет во весь ролик.
@@ -119,6 +119,7 @@ fn renderer() -> FrameRenderer {
 fn shoot(renderer: &mut FrameRenderer, montage: &Timeline, at: MediaTime) -> Pixels {
     let frame = renderer.render(montage, at, CANVAS).unwrap();
     assert_eq!(frame.issues, vec![]);
+    assert_eq!(frame.lacking, FramePrint::of(montage, at).lacking);
     read_pixels(&frame)
 }
 
@@ -176,6 +177,7 @@ fn an_effect_waits_for_the_object_and_changes_only_it() {
         clip.effects = Effects::Constant(vec![MaskedEffect {
             effect: effect("monochrome", &[]),
             masks: vec![object(&cutout)],
+            origin: None,
         }]);
         clip
     };
@@ -282,7 +284,7 @@ fn a_rough_shape_is_shown_until_the_edge_is_ready() {
     };
     let empty = print();
     assert!(empty.1, "запас кадров ждёт маску");
-    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough).unwrap();
+    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough, &|| true).unwrap();
     rough.add(range(0.0, 100.0), &left_half()).unwrap();
     assert!(level(0.25) > 250 && level(0.75) < 5);
     // Форма — ещё не готовая маска.
@@ -383,6 +385,7 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
     clip.effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("monochrome", &[]),
         masks: vec![object(&cutout)],
+        origin: None,
     }]);
     clip.content = VisualContent::Media(MediaSegment {
         pace: steady(-1),
@@ -461,7 +464,7 @@ fn a_real_object_is_cut_out_of_real_footage() {
     super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
     if let Ok(strokes) = std::env::var("FASTICREATOR_CUTOUT_FIX") {
         let film = super::OpenFilm::open(&Films::of(&cutout).unwrap().rough).unwrap();
-        let seen = film.cover_at(cutout.at).unwrap();
+        let seen = film.cover_at(cutout.at).unwrap().unwrap();
         let mark = |stroke: &str| {
             let mut words = stroke.split_whitespace();
             let reach = words.next().unwrap().parse().unwrap();
@@ -555,10 +558,10 @@ fn a_real_object_is_cut_out_of_real_footage() {
                 .collect();
             save(share, "P5", [size.width, size.height], &shares);
         }
-        let cover = open.cover_at(moment).unwrap();
+        let cover = open.cover_at(moment).unwrap().unwrap();
         save("mask", "P5", [cover.width, cover.height], &cover.points);
         let rough = super::OpenFilm::open(&films.rough).unwrap();
-        let rough = rough.cover_at(moment).unwrap();
+        let rough = rough.cover_at(moment).unwrap().unwrap();
         save("rough", "P5", [rough.width, rough.height], &rough.points);
     }
 }
@@ -579,7 +582,7 @@ impl Short {
         let cutout = cutout(shelf, white);
         let mut film = fine(&cutout);
         let films = Films::of(&cutout).unwrap();
-        let mut moves = FilmWriter::open(&films.moves).unwrap();
+        let mut moves = FilmWriter::open(&films.moves, &|| true).unwrap();
         let seen = |number: u32| range(f64::from(number) / 10.0, f64::from(number + 1) / 10.0);
         for number in 0..6 {
             let own = cover(number);

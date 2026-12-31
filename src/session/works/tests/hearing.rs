@@ -175,10 +175,11 @@ fn a_card_scrolled_away_gives_way() {
     let first = jobs.min_by_key(|job| job.id).unwrap();
     assert_eq!(first.state, JobState::Cancelled);
     bench.shows(&[long, short]);
+    // Работа о втором файле могла ещё и не кончиться: идущей считалась бы она.
     bench.until_so("возвращения", || {
-        running(&bench.listenings()) == 1
+        let jobs = bench.listenings();
+        jobs.len() == 3 && running(&jobs) == 1
     });
-    assert_eq!(bench.listenings().len(), 3);
     bench.shows(&[]);
     bench.until_so("тишины", || running(&bench.listenings()) == 0);
 }

@@ -1,11 +1,12 @@
 //! Чем считать для клиентов ядра.
 use crate::{
+    cutouts::CutoutRecipe,
     format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use gpu::{GpuError, GpuFault};
-use kernel::reasons;
+use kernel::{Learned, reasons};
 use media_engine::{Gpu, Neural, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,6 +20,22 @@ pub struct Kit {
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+    /// Куда записать то, что пришлось прослушать по дороге.
+    pub overheard: Overheard,
+}
+
+/// Услышанное за одну просьбу. Мастер работает в своём потоке и сессии не знает: отдаёт её документу тот, кто просил.
+#[derive(Clone, Default)]
+pub struct Overheard(Arc<Mutex<Option<Learned>>>);
+
+impl Overheard {
+    pub(super) fn note(&self, learned: Learned) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(learned);
+    }
+
+    pub(super) fn take(&self) -> Option<Learned> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
 }
 
 #[cfg(test)]
@@ -32,6 +49,7 @@ impl Kit {
             gpu,
             shelves: Shelves::within(folder),
             prepared: FilmStyle::default(),
+            overheard: Overheard::default(),
         }
     }
 }
@@ -146,9 +164,11 @@ impl Card for LentCard {
 }
 
 /// Как человек просит считать прямо сейчас.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Asked {
     pub looks: FootageLooks,
+    /// Чем вырезаны предметы: с другим рецептом их масок на полке не найти.
+    pub recipe: CutoutRecipe,
     /// Чем писать недостающие кадры.
     pub prepared: FilmStyle,
 }
@@ -180,12 +200,17 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             shelves,
             trials,
         } = self.shop.on_hand()?;
-        let Asked { looks, prepared } = (self.asked)(&trials);
+        let Asked {
+            looks,
+            recipe,
+            prepared,
+        } = (self.asked)(&trials);
         Ok(Kit {
             gpu,
             neural,
-            shelves: shelves.improving(looks),
+            shelves: shelves.improving(looks).cutting_by(recipe),
             prepared,
+            overheard: Overheard::default(),
         })
     }
 
@@ -288,7 +313,7 @@ mod tests {
     }
 
     /// Графы звука собраны на той карте, что была под рукой. Окно показало другую — звук считают уже на ней и слышат то же;
-    /// забрало — граф карты не остаётся.
+    /// забрало — граф карты не остаётся. Без карты, и до неё, и после, звук считает процессор и тоже слышат то же.
     #[test]
     fn sound_graphs_follow_the_card() {
         let window = LentCard::default();
@@ -300,6 +325,17 @@ mod tests {
         // Два отдельно открытых устройства: на одном и том же перемену карты не увидеть.
         let (first, second) = (own_gpu(), own_gpu());
         assert!(!first.is_same_device(&second));
+        let without_card = || {
+            window.lend(None, &shelves, &trials);
+            assert!(lent().sounds.is_for(None));
+            let before = [given_back(&first), given_back(&second)];
+            let sound = heard(&timeline_on(&song, &lent()), 2.0);
+            let after = [given_back(&first), given_back(&second)];
+            assert_eq!(after, before, "без карты считала карта");
+            assert!(!lent().sounds.has_workshop());
+            sound
+        };
+        let before_any_card = without_card();
         let mut sounds = Vec::new();
         for card in [&first, &second] {
             window.lend(Some((card, &neural)), &shelves, &trials);
@@ -313,8 +349,12 @@ mod tests {
         }
         assert!(loudest(&sounds[0]) > 0.01);
         assert_eq!(sounds[0], sounds[1]);
-        window.lend(None, &shelves, &trials);
-        assert!(lent().sounds.is_for(None));
+        let after_the_cards = without_card();
+        assert_eq!(before_any_card, after_the_cards);
+        // Процессор и видеокарта округляют по-своему, а слышно одно и то же.
+        assert_eq!(before_any_card.len(), sounds[0].len());
+        let mut pairs = before_any_card.iter().zip(&sounds[0]);
+        assert!(pairs.all(|(own, card)| (own - card).abs() < 1e-6));
     }
 
     #[test]

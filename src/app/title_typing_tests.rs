@@ -1,7 +1,10 @@
 //! Набор титра прямо в просмотре: от двойного щелчка до текста в документе.
 use super::tests::{Window, press, seconds, title, undo, window};
 use crate::{
-    app::EditorApp,
+    app::{
+        EditorApp,
+        open_field_tests::{PACES, double_click_and_type},
+    },
     editor::EditorCommand,
     library::LibraryTab,
     model::{
@@ -386,4 +389,17 @@ fn opening_a_mask_ends_the_typing() {
     assert!(window.query_by_label("Mask on the frame").is_some());
     assert!(!is_writing(window.state()));
     assert_eq!(text(&window, clip), "Title");
+}
+
+/// Набранное сразу после двойного щелчка встаёт вместо выделенного титра, а не ставит маркер (`m`).
+#[test]
+fn a_title_takes_what_follows_the_double_click_at_once() {
+    for pace in PACES {
+        let (mut window, clip) = window("Привет");
+        let middle = frame_middle(&window);
+        double_click_and_type(&mut window, middle, pace);
+        assert_eq!(text(&window, clip), "m", "{pace:?}");
+        let markers = window.state().document().markers();
+        assert!(markers.is_empty(), "{pace:?}");
+    }
 }

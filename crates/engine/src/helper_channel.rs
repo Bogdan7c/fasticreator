@@ -2,7 +2,7 @@
 //!
 //! Помощников два: один пишет ролик, другой считает кадры впрок. Задания у них свои, а рассказывают о работе
 //! они одинаково, поэтому ни один из них не знает о другом ради общего языка.
-use crate::refusal::EngineRefusal;
+use crate::refusal::{EngineRefusal, FILE_MISSING};
 use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -50,9 +50,22 @@ pub(crate) enum HelperMessage {
 pub enum HelperFailure {
     /// Отказал движок: слова подберёт тот, кто показывает.
     Engine(EngineRefusal),
-    /// Причину назвал сам помощник: задание не разобрано, файла нет на месте, кодер не принял ключи.
+    /// Исходников нет на месте, и работу не начинали. Названы все сразу: искать их по одному человеку пришлось бы дольше.
+    MissingFiles(Vec<String>),
+    /// Причину назвал сам помощник: задание не разобрано, кодер не принял ключи.
     #[serde(untagged)]
     Told(String),
+}
+
+impl HelperFailure {
+    /// Постоянное имя беды без имён файлов. `None` — причину помощник сказал только словами.
+    pub const fn name(&self) -> Option<&'static str> {
+        match self {
+            Self::Engine(refusal) => Some(refusal.name()),
+            Self::MissingFiles(_) => Some(FILE_MISSING),
+            Self::Told(_) => None,
+        }
+    }
 }
 
 impl From<String> for HelperFailure {
@@ -61,9 +74,15 @@ impl From<String> for HelperFailure {
     }
 }
 
+impl From<EngineRefusal> for HelperFailure {
+    fn from(refusal: EngineRefusal) -> Self {
+        Self::Engine(refusal)
+    }
+}
+
 impl From<&EngineError> for HelperFailure {
     fn from(error: &EngineError) -> Self {
-        Self::Engine(error.into())
+        EngineRefusal::from(error).into()
     }
 }
 

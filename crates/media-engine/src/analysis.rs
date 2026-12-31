@@ -12,12 +12,14 @@ use std::path::Path;
 mod bands;
 mod camera;
 mod loudness;
+mod meter;
 
 use bands::BandMeter;
 use loudness::ProfileMeter;
 
-pub use bands::{SoundBands, hear_bands};
+pub use bands::{Band, SoundBands, hear_bands};
 pub use loudness::LoudnessProfile;
+pub use meter::{MeasuredSound, SoundMeter};
 
 /// Сколько значений читать за раз.
 const LISTENING_BLOCK: usize = 4096;

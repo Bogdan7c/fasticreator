@@ -3,6 +3,7 @@ use super::{
     EffectList,
     row::{DOT_WIDTH, NAME_SIZE},
 };
+use crate::widgets::keyboard::take_keyboard;
 use crate::{
     editor::EditorCommand,
     model::{
@@ -16,7 +17,7 @@ use crate::{
 use egui::{FontId, Id, Key, Rect, Response, TextEdit, Ui, WidgetInfo, WidgetType, vec2};
 
 /// Чьё имя набирают.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Named {
     Effect(EffectId),
     Folder(FolderId),
@@ -36,6 +37,16 @@ impl EffectList<'_> {
     pub(super) fn start_typing(&self, ui: &Ui, owner: Named, name: &str) {
         let text = name.to_owned();
         ui.data_mut(|kept| kept.insert_temp(self.typing_key(), TypedName { owner, text }));
+        // Клавиатуру поле забирает уже сейчас, а нарисуют его в следующем кадре: иначе первые буквы достались бы сочетаниям окна.
+        // Набранное сразу заменяет прежнее имя.
+        let id = self.typing_field(owner);
+        select_all(ui.ctx(), id, name);
+        take_keyboard(ui.ctx(), id);
+    }
+
+    /// Свой у каждого имени: строка, на месте которой поле, для этого не нужна.
+    fn typing_field(&self, owner: Named) -> Id {
+        self.typing_key().with(owner)
     }
 
     /// Поле имени вместо самой строки. `false` — эту строку не переименовывают.
@@ -51,7 +62,7 @@ impl EffectList<'_> {
         let Some(mut typed) = typed.filter(|typed| typed.owner == owner) else {
             return false;
         };
-        let id = row.id.with("name");
+        let id = self.typing_field(owner);
         let is_new = ui.ctx().memory(|memory| !memory.had_focus_last_frame(id));
         let area = Rect::from_min_max(row.rect.min + vec2(DOT_WIDTH - 4.0, 2.0), row.rect.max);
         let line = TextEdit::singleline(&mut typed.text).id(id);
@@ -72,7 +83,7 @@ impl EffectList<'_> {
         if is_new {
             field.request_focus();
             // Набранное сразу заменяет прежнее имя.
-            select_all(ui, id, &typed.text);
+            select_all(ui.ctx(), id, &typed.text);
         }
         ui.data_mut(|kept| kept.insert_temp(key, typed));
         true

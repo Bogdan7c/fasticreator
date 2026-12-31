@@ -28,7 +28,7 @@ const SUBTITLE_EXTENSION: &str = "srt";
 #[derive(Debug)]
 pub(super) struct SubtitlesOrder {
     file: PathBuf,
-    replaces: Option<FileSeen>,
+    agreed: Option<FileSeen>,
     seat: Seat,
 }
 
@@ -83,12 +83,12 @@ impl EditorApp {
         self.ask_for_file(FilePurpose::ExportSubtitles { suggested });
     }
 
-    /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить. `replaces` — файл, который лежал под этим именем, когда его
+    /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить. `agreed` — файл, который лежал под этим именем, когда его
     /// выбрали: заменить согласились его, а не любой другой.
-    pub(super) fn save_subtitles(&mut self, file: &Path, replaces: Option<FileSeen>) {
+    pub(super) fn save_subtitles(&mut self, file: &Path, agreed: Option<FileSeen>) {
         self.order_subtitles(SubtitlesOrder {
             file: file.to_owned(),
-            replaces,
+            agreed,
             seat: self.controller.seat(),
         });
     }
@@ -96,7 +96,7 @@ impl EditorApp {
     fn order_subtitles(&mut self, order: SubtitlesOrder) {
         let path = order.file.to_string_lossy().into_owned();
         let from = (order.seat.variant, order.seat.place);
-        let input = CaptionsInput::of(path, order.replaces.clone(), from);
+        let input = CaptionsInput::of(path, order.agreed.clone(), from);
         self.ask_work(EXPORT_CAPTIONS, &input, AskedFor::Subtitles(order));
     }
 

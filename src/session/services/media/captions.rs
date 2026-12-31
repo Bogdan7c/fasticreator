@@ -32,7 +32,7 @@ pub struct CaptionsInput {
     path: String,
     /// Согласие заменить файл, который там лежит: поле `lies` из отказа `works.place_taken`. Не названо — место обязано быть свободным.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    replaces: Option<FileSeen>,
+    agreed: Option<FileSeen>,
     /// Чьи субтитры. Не названо — главного монтажа той ветки, которую вы показываете.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<protocol::Place>,
@@ -42,12 +42,12 @@ impl CaptionsInput {
     /// Та же просьба от своего кода.
     pub fn of(
         path: String,
-        replaces: Option<FileSeen>,
+        agreed: Option<FileSeen>,
         (variant, place): (VariantId, Place),
     ) -> Self {
         Self {
             path,
-            replaces,
+            agreed,
             place: Some(operations::place_name(place, variant)),
         }
     }
@@ -71,7 +71,7 @@ impl Craft for ExportCaptions {
         Described {
             id: EXPORT_CAPTIONS,
             summary: "Пишет субтитры файлом SRT, какими их видит зритель. Чужого файла не заменяет: место занято — отказ works.place_taken называет вид \
-                      того, что там лежит, и с этим видом в replaces просьба становится согласием на замену.",
+                      того, что там лежит, и с этим видом в agreed просьба становится согласием на замену.",
             doing: "Saving subtitles",
             occupation: Occupation::Files,
             signs: SignsOfLife::Given,
@@ -111,7 +111,7 @@ impl Craft for ExportCaptions {
         }
         let errand = CaptionsErrand {
             path: input.path,
-            may_replace: input.replaces.is_some(),
+            may_replace: input.agreed.is_some(),
             place,
             file,
         };

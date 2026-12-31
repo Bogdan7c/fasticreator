@@ -1,10 +1,10 @@
-//! Накидки в своём потоке. Окно говорит, какие нужны, и никогда не ждёт.
+//! Накидка от первого кадра до последнего. Своего потока у неё нет: её просит служба ядра, а в готовый файл — экспорт.
 use super::{
     CELLS,
     cover::cover,
     flat::{FlatView, Gains, SAMPLES},
     optics::{Filming, FrameEdges, filming},
-    shelf::{Weaver, path_of, tidy},
+    shelf::{OpenVeil, Weaver, path_of, tidy},
 };
 use crate::{
     error::{EngineError, Result},
@@ -14,11 +14,7 @@ use crate::{
 use gpu::Gpu;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread::JoinHandle,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Крупнее кадр не нужен: распрямлённый вид всё равно меньше.
@@ -28,170 +24,20 @@ const LEAST_FRAMES: usize = 5;
 /// Поверхность, которая отличается сама от себя сильнее, меняется: на ней что-то показывают.
 const LIVELY: f32 = 0.06;
 
-/// Как идёт работа над накидкой клипа.
-#[derive(Clone, Debug, PartialEq)]
-pub enum VeilProgress {
-    /// Готовая доля, от нуля до единицы.
-    Working(f32),
-    Ready,
-    Failed(EngineError),
-}
-
-#[derive(Default)]
-struct State {
-    needs: Vec<VeilNeed>,
-    /// Чем кончилось. Помним, пока накидка нужна.
-    done: Vec<(Arc<Veil>, Result<()>)>,
-    current: Option<(Arc<Veil>, f32)>,
-    is_closed: bool,
-}
-
-impl State {
-    fn outcome(&self, veil: &Arc<Veil>) -> Option<&Result<()>> {
-        let mut done = self.done.iter();
-        done.find(|(known, _)| is_same(known, veil))
-            .map(|(_, outcome)| outcome)
-    }
-
-    fn is_wanted(&self, veil: &Arc<Veil>) -> bool {
-        !self.is_closed && self.needs.iter().any(|need| is_same(&need.veil, veil))
-    }
-}
-
-/// Сравнение кадров дорогое, а чаще всего это одна и та же накидка.
-fn is_same(a: &Arc<Veil>, b: &Arc<Veil>) -> bool {
-    Arc::ptr_eq(a, b) || a == b
-}
-
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        // Под замком только списки: паника соседа их не портит.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-pub struct VeilMaker {
-    shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl VeilMaker {
-    /// `shelf_limit` — сколько байт на диске могут занимать накидки. `on_change` зовётся с потока
-    /// работника, когда готова ещё одна или что-то не вышло.
-    pub fn start(
-        gpu: Gpu,
-        shelf_limit: u64,
-        on_change: impl Fn() + Send + 'static,
-    ) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared::default());
-        let known = shared.clone();
-        let worker = std::thread::Builder::new()
-            .name("veil-maker".into())
-            .spawn(move || {
-                while let Some(veil) = wait_for_work(&known) {
-                    fulfil(&known, &gpu, &veil, shelf_limit);
-                    on_change();
-                }
-            })?;
-        Ok(Self {
-            shared,
-            worker: Some(worker),
-        })
-    }
-
-    /// Говорит, что нужно теперь. Прежние просьбы забываются, лишняя работа бросается.
-    pub fn want(&self, needs: Vec<VeilNeed>) {
-        let mut state = self.shared.lock();
-        if state.needs != needs {
-            state
-                .done
-                .retain(|(known, _)| needs.iter().any(|need| is_same(&need.veil, known)));
-            state.needs = needs;
-            self.shared.changed.notify_all();
-        }
-    }
-
-    /// `None`: клип о накидке не просил.
-    pub fn progress(&self, clip: u64) -> Option<VeilProgress> {
-        let state = self.shared.lock();
-        let need = state.needs.iter().find(|need| need.clip == clip)?;
-        Some(match state.outcome(&need.veil) {
-            Some(Ok(())) => VeilProgress::Ready,
-            Some(Err(error)) => VeilProgress::Failed(error.clone()),
-            None => {
-                let current = state.current.as_ref();
-                let current = current.filter(|(veil, _)| is_same(veil, &need.veil));
-                VeilProgress::Working(current.map_or(0.0, |(_, share)| *share))
-            }
-        })
-    }
-
-    /// Сколько накидок уже готово: по этому числу видно, что картинку пора обновить.
-    pub fn ready_count(&self) -> usize {
-        let state = self.shared.lock();
-        state.done.iter().filter(|(_, it)| it.is_ok()).count()
-    }
-}
-
-impl Drop for VeilMaker {
-    fn drop(&mut self) {
-        self.shared.lock().is_closed = true;
-        self.shared.changed.notify_all();
-        let worker = self.worker.take();
-        if worker.is_some_and(|worker| worker.join().is_err()) {
-            eprintln!("Поток накидок закончился паникой");
-        }
-    }
-}
-
-/// Ждёт следующую накидку. `None` — пора закрываться.
-fn wait_for_work(shared: &Shared) -> Option<Arc<Veil>> {
-    let mut state = shared.lock();
-    loop {
-        if state.is_closed {
-            return None;
-        }
-        let mut waiting = state.needs.iter().map(|need| &need.veil);
-        if let Some(veil) = waiting.find(|veil| state.outcome(veil).is_none()) {
-            let veil = veil.clone();
-            state.current = Some((veil.clone(), 0.0));
-            return Some(veil);
-        }
-        state = shared
-            .changed
-            .wait(state)
-            .unwrap_or_else(PoisonError::into_inner);
-    }
-}
-
-fn fulfil(shared: &Shared, gpu: &Gpu, veil: &Arc<Veil>, shelf_limit: u64) {
-    let mut watch = |share: f32| {
-        let mut state = shared.lock();
-        state.current = Some((veil.clone(), share));
-        state.is_wanted(veil)
-    };
-    let outcome = make(gpu, veil, &mut watch);
-    if outcome.is_ok()
-        && let Err(error) = tidy(veil.shelf.folder(), shelf_limit)
-    {
+/// Готовит одну накидку, если её ещё нет, и кладёт на полку. `shelf_limit` — сколько байт им всем можно там занять: старые уходят. `watch` получает готовую долю,
+/// от нуля до единицы, и отвечает, нужна ли накидка ещё; отвечать можно и не сразу: пока он молчит, счёт стоит.
+pub fn cover_up(
+    gpu: &Gpu,
+    veil: &Veil,
+    shelf_limit: u64,
+    watch: &mut dyn FnMut(f32) -> bool,
+) -> Result<()> {
+    make(gpu, veil, watch)?;
+    if let Err(error) = tidy(veil.shelf.folder(), shelf_limit) {
         // Работе это не мешает: место освободится в следующий раз.
         eprintln!("Старые накидки не удалены: {error}");
     }
-    let mut state = shared.lock();
-    state.current = None;
-    if outcome == Err(EngineError::Cancelled) {
-        return;
-    }
-    if let Err(error) = &outcome {
-        eprintln!("Накидка для {} не вышла: {error}", veil.source.display());
-    }
-    state.done.push((veil.clone(), outcome));
+    Ok(())
 }
 
 /// Готовит всё, чего не хватает, и только потом возвращается: в готовом файле рука должна пройти
@@ -224,7 +70,8 @@ pub fn make_now(
 /// Считает одну накидку, если её ещё нет. `watch` получает готовую долю и отвечает, продолжать ли.
 fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
     let path: PathBuf = path_of(veil)?;
-    if path.is_file() {
+    // Испорченную считают заново: одного имени на полке мало.
+    if matches!(OpenVeil::open(veil), Ok(Some(_))) {
         return Ok(());
     }
     let sure: Vec<VeilFrame> = veil

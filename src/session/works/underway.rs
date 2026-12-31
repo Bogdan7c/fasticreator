@@ -1,5 +1,6 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
+    attention::LOOKS_EVERY,
     drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready, taken},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
@@ -85,9 +86,23 @@ pub struct Underway<'a> {
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
+    /// На паузу ставит одно ожидание, а снимает иногда другое.
+    is_paused: AtomicBool,
     /// Слышат только об этой работе. У каждого её потока ухо своё: с общим спящий держал бы его под замком, и второй проспал бы «Стоп».
     ears: Mutex<HashMap<ThreadId, Ear>>,
     pulse: Pulse,
+}
+
+/// Чем кончилось ожидание посреди дела.
+#[must_use = "на Exporting отпускают файлы, на Stop уходят"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Eyes {
+    /// Можно дальше.
+    Free,
+    /// Начался экспорт. Всё, что держали под замком, отпускают сейчас же.
+    Exporting,
+    /// Велели остановиться.
+    Stop,
 }
 
 /// Файлы заказчика, которые уже открывали. По ним, как и по остальному, узнают готовое после падения, поэтому первый же вопрос о нём список закрывает.
@@ -130,6 +145,7 @@ impl<'a> Underway<'a> {
                 revision: run.input().map_or(Revision(0), |input| input.revision),
             }),
             is_outdated: AtomicBool::new(false),
+            is_paused: AtomicBool::new(false),
         }
     }
 
@@ -158,10 +174,6 @@ impl<'a> Underway<'a> {
 
     /// Флаг для расчёта, который о работах ничего не знает: поднят — отменили, отобрали право, открыли другой проект, программа
     /// заканчивает или устарел вход.
-    #[expect(
-        dead_code,
-        reason = "первой понадобится службе, расчёт которой смотрит на атомик"
-    )]
     pub fn stop_flag(&self) -> StopFlag {
         self.run.stop_flag()
     }
@@ -368,14 +380,9 @@ impl<'a> Underway<'a> {
 
     /// Спит, пока видеокарту не станет можно занять надолго: показ и экспорт кончились, а рука спокойна дольше `pause`. Работа тем временем
     /// стоит на паузе, и заказчик это видит. `false` — велели остановиться.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая считает впрок")
-    )]
     pub fn wait_until_free(&self, pause: Duration) -> bool {
         let attention = &self.tools().attention;
         let _woken = attention.wakes(self.waker());
-        let mut is_paused = false;
         loop {
             // Пока спали, человек мог поправить то самое: дожидаться видеокарты ради прежнего незачем.
             self.look_at_inputs();
@@ -383,13 +390,51 @@ impl<'a> Underway<'a> {
                 return false;
             }
             let Some(asleep) = attention.ask_again_in(pause) else {
-                // Остановить могли и в этот миг: тогда об этом скажет следующий взгляд на флаг.
-                let is_ours = !is_paused || self.host.resume_job(self.run).is_ok();
-                return is_ours && !self.should_stop();
+                return self.resume();
             };
-            is_paused = is_paused || self.host.pause_job(self.run).is_ok();
+            self.pause();
             self.sleep(asleep);
         }
+    }
+
+    /// Спит, пока видеокарта нужна глазам: идёт показ или ждут кадра. Работа тем временем на паузе, а начатое у неё в руках: так ждут посреди дела, между двумя
+    /// кадрами. Начался экспорт — возвращается сразу, хотя бы глаза и ждали: файлы, в которые писать может кто-то один, к этому мигу надо отпустить, их откроет он.
+    /// Дальше ждут уже в [`wait_until_free`](Self::wait_until_free), пауза у обоих ожиданий одна.
+    pub fn wait_for_eyes(&self) -> Eyes {
+        let attention = &self.tools().attention;
+        let _woken = attention.wakes(self.waker());
+        loop {
+            self.look_at_inputs();
+            if self.should_stop() {
+                return Eyes::Stop;
+            }
+            if attention.is_exporting() {
+                return Eyes::Exporting;
+            }
+            let Some(asleep) = attention.eyes_wait_for() else {
+                return if self.resume() {
+                    Eyes::Free
+                } else {
+                    Eyes::Stop
+                };
+            };
+            self.pause();
+            // О начале экспорта никто не звонит.
+            self.sleep(asleep.min(LOOKS_EVERY));
+        }
+    }
+
+    fn pause(&self) {
+        if !self.is_paused.load(Ordering::Acquire) && self.host.pause_job(self.run).is_ok() {
+            self.is_paused.store(true, Ordering::Release);
+        }
+    }
+
+    /// `false` — велели остановиться, может быть, в этот самый миг.
+    fn resume(&self) -> bool {
+        let was_paused = self.is_paused.swap(false, Ordering::AcqRel);
+        let is_ours = !was_paused || self.host.resume_job(self.run).is_ok();
+        is_ours && !self.should_stop()
     }
 
     pub(super) fn is_outdated(&self) -> bool {

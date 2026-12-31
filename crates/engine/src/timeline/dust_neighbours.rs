@@ -78,7 +78,7 @@ impl MontagePicture<'_> {
                 .filter(is_felt)
                 .filter_map(|clip| self.form(clip))
                 .collect(),
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         });
         tracks.filter(|track| !track.clips.is_empty()).collect()
     }
@@ -90,7 +90,7 @@ impl MontagePicture<'_> {
             None => Vec::new(),
             Some(CardPicture::File(file)) => vec![VisualTrack {
                 clips: self.clip(file).into_iter().collect(),
-                transitions: Vec::new(),
+                ..VisualTrack::default()
             }],
             Some(CardPicture::Clips(pieces)) => {
                 // Без чужой маски: ею могли бы оказаться сами эти частицы.
@@ -127,7 +127,7 @@ impl MontagePicture<'_> {
                 .filter(|clip| wanted.contains(&clip.id()))
                 .filter_map(shown)
                 .collect(),
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         });
         tracks.filter(|track| !track.clips.is_empty()).collect()
     }

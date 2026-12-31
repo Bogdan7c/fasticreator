@@ -1,12 +1,15 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
-    Afresh, Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
-    tools::Memory,
+    Afresh, Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
+    attention::Attention, tools::Memory,
 };
 use crate::{
     engine::{
         cache_care::CacheCare,
-        models::fake::FakeModels,
+        cache_gate::CacheGates,
+        mask_making::fake::{FakeMaskMaking, MakingProgress},
+        models::{ModelLibrary as _, fake::FakeModels},
+        object_tracking::fake::FakeObjectTracking,
         ports::{Kit, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
@@ -20,14 +23,28 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::media::{
-        ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices,
+    session::services::{
+        media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
+        objects::{
+            ObjectChoices, Objects, Seeking,
+            masks::{MaskTools, cutting::Cutting},
+            networks::Searching,
+        },
     },
     spoken::gaps::GapRules,
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
-use media_engine::{Gpu, Neural, error::EngineError, test_support::media};
+use media_engine::{
+    Gpu, Neural,
+    cutouts::MakingOrder,
+    error::EngineError,
+    test_support::media,
+    time::MediaTime,
+    tracking::{Sighting, TrackOrder, Trust},
+};
+use model_store::Presence;
+use projection::Quad;
 use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
@@ -198,6 +215,175 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
+/// больше не нужен.
+pub fn objects(tracker: &FakeObjectTracking) -> Objects {
+    objects_beside(&CacheGates::default(), tracker)
+}
+
+/// То же, а готовое кладут на эти полки кеша: их бывает и очищают.
+pub fn objects_beside(gates: &CacheGates, tracker: &FakeObjectTracking) -> Objects {
+    let tracker = tracker.clone();
+    Objects::beside(gates).sought_by(Arc::new(move |order, seeking| {
+        let number = tracker.begin(order.clone());
+        let ended = follow_fake(&tracker, number, seeking);
+        let mut state = tracker.state();
+        state.orders.remove(&number);
+        state.progress.remove(&number);
+        ended.map_err(|error| seeking.failed(&error))
+    }))
+}
+
+fn follow_fake(
+    tracker: &FakeObjectTracking,
+    number: u64,
+    seeking: &Seeking<'_>,
+) -> Result<(), EngineError> {
+    let mut told = 0;
+    while seeking.is_wanted() {
+        let progress = tracker.state().progress.get(&number).cloned();
+        let progress = progress.ok_or(EngineError::Cancelled)?;
+        for sighting in progress.sightings.iter().skip(told) {
+            seeking.sees(sighting, progress.share);
+        }
+        told = told.max(progress.sightings.len());
+        if let Some(outcome) = progress.outcome {
+            return outcome;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Err(EngineError::Cancelled)
+}
+
+/// Маски и накидки, которые делает вот этот. Ход задаёт проверка, а служба ведёт себя с ним как с настоящим: слышит долю и спрашивает, нужно ли ещё.
+pub fn masks(making: &FakeMaskMaking) -> MaskTools {
+    let (cutting, covering) = (making.clone(), making.clone());
+    MaskTools::made_by(
+        Arc::new(move |_| {
+            let making = cutting.clone();
+            Ok(Box::new(move |need, manner, is_wanted, report| {
+                {
+                    let mut state = making.state();
+                    state.begun.push(need.clone());
+                    state.cutting.push((need.clone(), manner));
+                }
+                let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
+                    share.into_iter().for_each(report);
+                    making.state().steps += 1;
+                    is_wanted()
+                });
+                making.state().cutting.retain(|(own, _)| own != need);
+                ended
+            }))
+        }),
+        Arc::new(move |_| {
+            let making = covering.clone();
+            Ok(Box::new(move |veil, watch| {
+                let own = Arc::new(veil.clone());
+                making.state().veiling.push(own.clone());
+                let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
+                    watch(share.unwrap_or(0.0))
+                });
+                making.state().veiling.retain(|veil| *veil != own);
+                ended
+            }))
+        }),
+    )
+}
+
+/// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
+pub fn prompt_objects(gates: &CacheGates) -> Objects {
+    let making = FakeMaskMaking::default();
+    make_at_once(&making);
+    objects_beside(gates, &prompt_tracker()).masked_by(masks(&making))
+}
+
+/// То же от исполнителя, который уже есть у окна.
+pub fn make_at_once(making: &FakeMaskMaking) {
+    let mut state = making.state();
+    state.progress = Some(MakingProgress::Ready);
+    state.veil_progress = Some(MakingProgress::Ready);
+}
+
+/// `step` слышит долю, если она есть, и отвечает, нужно ли ещё.
+fn make_fake(
+    progress: impl Fn() -> Option<MakingProgress>,
+    step: &mut dyn FnMut(Option<f32>) -> bool,
+) -> Result<(), EngineError> {
+    loop {
+        let share = match progress() {
+            None => None,
+            Some(MakingProgress::Working(share)) => Some(share),
+            Some(MakingProgress::Ready) => return Ok(()),
+            Some(MakingProgress::Failed(error)) => return Err(error),
+        };
+        if !step(share) {
+            return Err(EngineError::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Трекер, который отвечает сразу: предмет на каждом кадре там же, где его обвели, только едет вправо на сотую долю картинки в секунду.
+pub fn prompt_tracker() -> FakeObjectTracking {
+    let tracker = FakeObjectTracking::default();
+    answer_at_once(&tracker);
+    tracker
+}
+
+/// То же от трекера, который уже есть у окна.
+pub fn answer_at_once(tracker: &FakeObjectTracking) {
+    tracker.state().answers = Some(sliding);
+}
+
+/// Кадров в секунду у подставного видео.
+const FRAMES_PER_SECOND: i64 = 30;
+
+fn sliding(order: &TrackOrder) -> Vec<Sighting> {
+    let step = media_engine::time::TICKS_PER_SECOND / FRAMES_PER_SECOND;
+    let frames = order.span.start.ticks() / step..order.span.end.ticks() / step;
+    let sighting = |frame| {
+        let from = MediaTime::from_ticks(frame * step);
+        let passed = from.as_secs_f64() - order.at.as_secs_f64();
+        let [x, y] = order.outline.center;
+        let center = [x + 0.01 * passed, y];
+        Sighting {
+            from,
+            center,
+            scale: 1.0,
+            rotation_degrees: 0.0,
+            surface: Quad::upright(center, order.outline.size),
+            is_surface_sure: true,
+            trust: Trust::Sure,
+        }
+    };
+    frames.map(sighting).collect()
+}
+
+/// Память о моделях, которых здесь нет.
+pub fn known_models() -> KnownModels {
+    ModelShelf::new(Arc::new(FakeModels::default()))
+        .known()
+        .clone()
+}
+
+/// Библиотека, где уже есть модели, которые вырезают предметы.
+pub fn library_for_masks() -> FakeModels {
+    let library = FakeModels::default();
+    let cutting = settings().now().objects.cutting;
+    for model in cutting.networks(library.catalogue()) {
+        library.put(&model.id, Presence::Ready);
+    }
+    library
+}
+
+/// Память о такой библиотеке: на диск уже сходили.
+pub fn models_for_masks() -> ModelShelf {
+    let shelf = ModelShelf::new(Arc::new(library_for_masks()));
+    shelf.look_at_all();
+    shelf
+}
+
 /// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     let afresh = Afresh::default();
@@ -218,6 +404,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
             &afresh,
         ),
         afresh,
+        objects: Default::default(),
     }
 }
 
@@ -251,6 +438,24 @@ pub fn settings() -> Choices {
                 leave: Time::from_ticks(TICKS_PER_SECOND / 4),
                 cuts_hums: true,
             },
+        },
+        objects: ObjectChoices {
+            searching: Searching {
+                network: None,
+                pace: None,
+            },
+            cutting: Cutting {
+                starts_at_once: true,
+                order: MakingOrder::Whole,
+                holder: None,
+                edge: None,
+                detail: 1080,
+                soft_reach: 0.03,
+                hair_reach: 0.06,
+                hardness: 0.85,
+                fix_blend: 0.3,
+            },
+            shelf_limit: u64::MAX,
         },
     })
 }

@@ -17,7 +17,7 @@ use sound::{Anchor, Beat, Meter};
 const PULL: Vec2 = Vec2::new(40.0, 0.0);
 
 /// Числовое поле подписано именем и значением: "Tempo: 120 BPM".
-fn number_place(window: &Window, field: &str) -> Pos2 {
+pub(super) fn number_place(window: &Window, field: &str) -> Pos2 {
     let start = format!("{field}: ");
     window
         .harness

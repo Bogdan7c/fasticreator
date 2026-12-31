@@ -207,8 +207,9 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
                 copies: None,
                 steady: None,
                 shutter: None,
+                reckoning: None,
             }],
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         }],
         // Звука у такого монтажа нет, а кадры выбирает тот, кто читает.
         frame_rate: FrameRate {
@@ -223,7 +224,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
-        reckoning: None,
+        echoes: Vec::new(),
     }
 }
 

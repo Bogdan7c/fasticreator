@@ -1,4 +1,5 @@
 //! Шторка сравнения: слева образец или кадр до правки, справа — этот кадр.
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     state::compare::{Against, CompareView, CompareWish, CompareWork},
@@ -110,7 +111,7 @@ fn follow_line(ui: &mut Ui, stage: CompareStage, view: &mut CompareView, config:
         .on_hover_cursor(CursorIcon::ResizeHorizontal);
     response
         .widget_info(|| egui::WidgetInfo::slider(true, f64::from(view.divider), "Compare divider"));
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         view.divider = CompareView::MIDDLE;
     } else if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()

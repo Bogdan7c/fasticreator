@@ -11,7 +11,8 @@
 //! - `service` — в окне не заводят новых служб ([`services`]);
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
 //! - `window` — у каждого состояния окна из инвентаря есть просьба чужой программы или причина, почему её нет ([`window`]);
-//! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]).
+//! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]);
+//! - `mandatory` — обязательные шаги проверки, задания CI и тесты-сторожа на месте ([`mandatory`]).
 //!
 //! Первые пять правил работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
 //! может только уменьшаться.
@@ -21,6 +22,7 @@ pub mod crates;
 pub mod ignored;
 pub mod layers;
 pub mod lexer;
+pub mod mandatory;
 pub mod paths;
 pub mod ratchet;
 pub mod services;
@@ -80,6 +82,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     window::check(root, &mut problems)?;
     ratchet::compare(root, &findings, &mut problems)?;
     ignored::check(root, &workspace, &mut problems)?;
+    mandatory::check(root, &mut problems)?;
     Ok(Report {
         problems,
         graph: workspace.graph,

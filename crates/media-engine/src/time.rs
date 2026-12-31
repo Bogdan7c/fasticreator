@@ -12,6 +12,7 @@ pub struct MediaTime(i64);
 
 impl MediaTime {
     pub const ZERO: Self = Self(0);
+    pub const MAX: Self = Self(i64::MAX);
 
     pub const fn from_ticks(ticks: i64) -> Self {
         Self(ticks)
@@ -108,6 +109,18 @@ impl MediaRange {
 
     pub fn intersects(self, other: Self) -> bool {
         self.start < other.end && other.start < self.end
+    }
+
+    /// Общая часть. `None` — её нет.
+    pub fn common_with(self, other: Self) -> Option<Self> {
+        let common = Self::new(self.start.max(other.start), self.end.min(other.end));
+        (common.start < common.end).then_some(common)
+    }
+
+    /// Самый короткий отрезок, в котором помещаются оба.
+    #[must_use]
+    pub fn joined_with(self, other: Self) -> Self {
+        Self::new(self.start.min(other.start), self.end.max(other.end))
     }
 }
 

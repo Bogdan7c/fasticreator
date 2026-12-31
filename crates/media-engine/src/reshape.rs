@@ -83,11 +83,12 @@ impl Timeline {
             steady: None,
             blend: BlendMode::Normal,
             shutter: None,
+            reckoning: None,
         };
         Self {
             visual_tracks: vec![VisualTrack {
                 clips: vec![layer],
-                transitions: Vec::new(),
+                ..VisualTrack::default()
             }],
             ..outer
         }

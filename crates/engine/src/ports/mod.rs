@@ -9,6 +9,10 @@
 //! | `studio` | Поток, который держит тяжёлое между просьбами и отпускает, когда просить перестали |
 //! | `montages` | Монтаж одной версии, собранный так, как для файла, и чего ему не хватает |
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
+//! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes`, `sound.measure`, `sound.events`, `sound.route` |
+//! | `findings` | Что в проекте не в порядке (`project.problems`) и что слышат движения (`motion.heard`) |
+//! | `noted` | Путь цвета последнего кадра: тот же вопрос второй раз не рисуют |
+//! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //! | `chains` | Путь от просьбы до показа |
@@ -17,35 +21,45 @@
 //!
 //! **Путь просмотра сюда не заходит.** Окно рисует своим проигрывателем и своим рисовальщиком, без просьб и очередей. Порт
 //! заводит второго, и делят они только видеокарту.
+mod asker;
 mod captures;
 mod chains;
 pub mod diagnostics;
 pub mod exports;
+mod findings;
 mod frames;
 pub mod input;
 mod journal;
+mod measures;
 mod montages;
+mod noted;
+mod pictures;
 mod reports;
+mod sound_works;
 mod sounds;
 mod studio;
 #[cfg(test)]
 pub(crate) mod tests;
 mod workshop;
 
+pub use findings::Findings;
 pub use frames::SharedFrame;
-pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
+pub use montages::names_of_lacks;
+pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop};
 
 use crate::black_box::{BlackBox, NoAnswer, Witness};
 use frames::FrameCraft;
-use kernel::{Prepared, Resources, Wanted, reasons};
+use kernel::{Host, Prepared, Resources, Wanted, WeakHost, reasons};
+use pictures::{PictureMade, PictureWork};
 use protocol::{Capability, Refusal, RefusalCode, Right};
+use sound_works::{SoundMade, SoundWork};
 use sounds::SoundCraft;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
-use studio::{Studio, Terms};
+use studio::{Craft, Studio, Terms};
 
 /// Сколько порт отдаёт за одну просьбу и сколько держит тяжёлое без дела.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +80,8 @@ pub struct MediaResources {
     limits: ServingLimits,
     frames: Studio<FrameCraft>,
     sounds: Studio<SoundCraft>,
+    /// Чьей сессии отдавать услышанное. Появляется она позже порта.
+    host: OnceLock<WeakHost>,
     /// Свидетель чёрного ящика: снимки берут у него, а кадры клиентов снимают для него. Появляется он позже порта.
     witness: Mutex<Option<Witness>>,
 }
@@ -82,8 +98,37 @@ impl MediaResources {
             limits,
             frames: Studio::new("client-frames", terms, FrameCraft::new),
             sounds: Studio::new("client-sound", terms, SoundCraft::new),
+            host: OnceLock::new(),
             witness: Mutex::default(),
         }
+    }
+
+    /// Сессия родилась: что порт услышит, пока рисует и сводит, узнает её документ.
+    pub fn serve(&self, host: &Host) {
+        // Второй сессии у порта не бывает.
+        let _ = self.host.set(host.weak());
+    }
+
+    /// Отдаёт дело мастеру и ждёт его. Слушают звук ради кадра один раз: услышанное тут же становится общим знанием о проекте, и другие
+    /// чтения той же версии его видят. Отдают его отсюда, из потока просившего: ядро в это время живо.
+    fn make<C: Craft>(
+        &self,
+        studio: &Studio<C>,
+        order: C::Order,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<C::Made, Refusal> {
+        let overheard = Overheard::default();
+        let kit = Kit {
+            overheard: overheard.clone(),
+            ..self.workshop.kit()?
+        };
+        let made = studio.make(order, kit, stop);
+        let host = self.host.get().and_then(WeakHost::upgrade);
+        if let (Some(learned), Some(host)) = (overheard.take(), host) {
+            // Проект успели сменить — ответ ему не нужен, и ядро его не возьмёт.
+            host.learn(&learned);
+        }
+        made
     }
 
     /// Чей чёрный ящик снимает кадры, которые здесь рисуют. Держать его порт не станет.
@@ -156,13 +201,21 @@ impl Resources for MediaResources {
                 let witness = self.known().clone().unwrap_or_default();
                 let (bytes, order) = frames::order(wanted, &self.limits, witness)?;
                 Ok(Prepared::new(bytes, move |stop| {
-                    self.frames.make(order, self.workshop.kit()?, stop)
+                    let order = PictureWork::Frame(Box::new(order));
+                    match self.make(&self.frames, order, stop)? {
+                        PictureMade::Lent(supply) => Ok(supply),
+                        PictureMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
+                    }
                 }))
             }
             sounds::SOUND => {
                 let (bytes, order) = sounds::order(wanted, &self.limits)?;
                 Ok(Prepared::new(bytes, move |stop| {
-                    self.sounds.make(order, self.workshop.kit()?, stop)
+                    let order = SoundWork::Sound(order);
+                    match self.make(&self.sounds, order, stop)? {
+                        SoundMade::Lent(supply) => Ok(supply),
+                        SoundMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
+                    }
                 }))
             }
             other => Err(Refusal::new(RefusalCode::UnknownOperation)

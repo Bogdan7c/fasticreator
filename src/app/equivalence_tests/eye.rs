@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// Столько ждут новости, которую рассказывает чужой поток.
 const NEWS_PATIENCE: Duration = Duration::from_secs(10);
+/// Столько тишины значит, что всё разосланное дошло.
+pub(super) const QUIET: Duration = Duration::from_millis(300);
 /// Страница истории нарочно мала: прочитанная не до конца история сразу видна.
 const HISTORY_PAGE: u32 = 2;
 
@@ -24,6 +26,8 @@ pub(super) struct Media {
 pub(super) struct Eye {
     pub(super) look: Direct,
     pub(super) host: Host,
+    /// Чего кадру может не хватать. Обычно ничего: сравнивают окончательные кадры.
+    pub(super) may_lack: &'static [&'static str],
 }
 
 impl Eye {
@@ -31,6 +35,7 @@ impl Eye {
         Self {
             look: direct(host, "eye"),
             host: host.clone(),
+            may_lack: &[],
         }
     }
 
@@ -43,10 +48,11 @@ impl Eye {
     }
 
     /// События целиком, без одного номера по порядку. Ждёт названные: не пришли за срок — это разница с рукой, а не повод
-    /// мигать.
-    pub(super) fn events(&mut self, awaited: &[&str]) -> Vec<Value> {
+    /// мигать. Потом ждёт тишины `quiet`: лишняя новость после нужной — тоже разница.
+    pub(super) fn events(&mut self, awaited: &[&str], quiet: Duration) -> Vec<Value> {
         let (session, link) = self.look.parts();
         let until = Instant::now() + NEWS_PATIENCE;
+        let mut last_news = Instant::now();
         let mut told = Vec::new();
         loop {
             let batch = session.read_events(link, usize::MAX).unwrap();
@@ -55,6 +61,9 @@ impl Eye {
                 "часть событий пропала: {:?}",
                 batch.gap
             );
+            if !batch.events.is_empty() {
+                last_news = Instant::now();
+            }
             told.extend(batch.events.iter().map(|event| {
                 let mut event = serde_json::to_value(&**event).unwrap();
                 event.as_object_mut().unwrap().remove("number");
@@ -63,7 +72,8 @@ impl Eye {
             let has_all = awaited
                 .iter()
                 .all(|name| told.iter().any(|event| event["event"] == *name));
-            if has_all || Instant::now() > until {
+            let is_settled = has_all && last_news.elapsed() >= quiet;
+            if is_settled || Instant::now() > until {
                 return told;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -113,7 +123,12 @@ impl Eye {
             }
             other => panic!("ждали {resource}: {other:?}"),
         };
-        assert!(!lease.is_draft, "{lease:?}");
+        let lacking = lease.lacking.iter();
+        let is_expected = lacking
+            .map(String::as_str)
+            .all(|own| self.may_lack.contains(&own));
+        let is_whole = is_expected && lease.is_draft == !lease.lacking.is_empty();
+        assert!(is_whole, "{lease:?}");
         let bytes = self.fetch(lease.id);
         let released = self.look.ask(Request::Release { resource: lease.id });
         released.unwrap();

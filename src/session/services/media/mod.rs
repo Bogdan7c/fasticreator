@@ -54,13 +54,15 @@ pub struct Media {
     pub cleaner: Cleaner,
 }
 
+/// Кто слушает речь. Окно и служба без окна только передают его сюда, а распоряжается им служба.
+pub type Ear = Arc<dyn SpeechListening>;
+
 /// Из чего это собирают. Программа даёт настоящее, а проверка подставляет своё.
 pub struct Means {
     pub fonts: SpareFonts,
     pub cache: CacheCare,
     pub cleaner: Cleaner,
-    /// Кто слушает речь.
-    pub ear: Arc<dyn SpeechListening>,
+    pub ear: Ear,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.

@@ -242,9 +242,8 @@ impl EditorApp {
         let models =
             |own: &WorkspaceSettings| (own.tracking.model.clone(), own.object_masks.model.clone());
         if models(&now) != models(before) {
-            let (holder, edge) = models(&now);
-            let chosen = [holder.as_deref(), edge.as_deref()];
-            self.objects.follow_settings(chosen, &self.controller);
+            let cutting = now.of_works().objects.cutting;
+            self.objects.follow_settings(&cutting, &self.controller);
         }
         if now.speech_model != before.speech_model {
             let model = now.speech_model.as_deref();

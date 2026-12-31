@@ -4,7 +4,10 @@ use super::{
     Mask, MaskShape, Material, MediaSegment, Plate, Timeline, VisualClip, VisualContent,
     VisualTrack,
 };
-use crate::time::{MediaRange, MediaTime};
+use crate::{
+    fingerprint::Fingerprint,
+    time::{FrameRate, MediaRange, MediaTime},
+};
 use color::Profile;
 use neural::{follow::Hint, matte::Band};
 use std::{
@@ -124,6 +127,33 @@ pub struct Cutout {
     pub shelf: CutoutShelf,
 }
 
+impl Cutout {
+    /// Всё, что меняет грубую форму, кроме самого файла.
+    pub(crate) fn add_shape(&self, print: &mut Fingerprint) {
+        print.add(format!("{:?}", self.profile).as_bytes());
+        print.add(&self.at.ticks().to_le_bytes());
+        match &self.start {
+            Start::Hint(hint) => print.add(format!("{hint:?}").as_bytes()),
+            Start::Fixed(fixed) => {
+                print.add(&fixed.side.to_le_bytes());
+                print.add(&fixed.shares);
+                print.add(format!("{:?}", fixed.marks).as_bytes());
+            }
+        }
+        print.add(self.follower.as_os_str().as_encoded_bytes());
+    }
+
+    /// Всё, что меняет мягкий край той же формы.
+    pub(crate) fn add_edge(&self, print: &mut Fingerprint) {
+        let Some(edge) = &self.edge else {
+            return;
+        };
+        print.add(edge.model.as_os_str().as_encoded_bytes());
+        print.add(format!("{:?}", edge.band).as_bytes());
+        print.add(&edge.detail.to_le_bytes());
+    }
+}
+
 /// Один и тот же предмет, показанный на разных кадрах: сначала человек его выбрал, потом местами поправил. Каждый показ
 /// виден в полную силу до середины пути к соседнему, а там одна форма быстро перетекает в другую: растянутый переход
 /// оставлял бы добавленное полупрозрачным. За соседними показами правка не трогает ничего. Копия дешёвая.
@@ -159,6 +189,38 @@ impl Takes {
     /// С переходом такой длины между соседними показами. Без него одна форма сменяет другую за один кадр.
     pub fn blended(self, blend: MediaTime) -> Self {
         Self { blend, ..self }
+    }
+
+    /// Есть ли среди них этот.
+    pub fn has(&self, cutout: &Cutout) -> bool {
+        self.takes.iter().any(|own| **own == *cutout)
+    }
+
+    /// Те же показы, у каждого поменяли одно и то же: полку или сети.
+    #[must_use]
+    pub fn each(&self, change: impl Fn(&mut Cutout)) -> Self {
+        let changed = |take: &Arc<Cutout>| {
+            let mut take = Cutout::clone(take);
+            change(&mut take);
+            Arc::new(take)
+        };
+        Self {
+            takes: self.takes.iter().map(changed).collect(),
+            first: self.first.as_ref().map(changed),
+            blend: self.blend,
+        }
+    }
+
+    /// Чем маска одного предмета отличается от другой: по нему её узнают, не ходя на диск. Полка в него не входит.
+    pub fn print(&self) -> u64 {
+        let mut print = Fingerprint::default();
+        for take in self.takes.iter().chain(&self.first) {
+            print.add(take.source.as_os_str().as_encoded_bytes());
+            take.add_shape(&mut print);
+            take.add_edge(&mut print);
+        }
+        print.add(&self.blend.ticks().to_le_bytes());
+        print.number()
     }
 
     /// Чем заменить показ, пока он считается: он же без последних мазков, соседний показ или предмет до всех правок.
@@ -238,6 +300,16 @@ impl Takes {
         )
     }
 
+    /// Чего от масок этого предмета ждёт отрезок файла. `frame_rate` — у монтажа, который его показывает.
+    pub fn needs_for(
+        &self,
+        span: MediaRange,
+        frame_rate: FrameRate,
+    ) -> impl Iterator<Item = CutoutNeed> {
+        self.parts(span, spare_around(frame_rate))
+            .map(|(cutout, span)| CutoutNeed { cutout, span })
+    }
+
     /// Какая часть отрезка файла нужна от каждого показа. `spare` — запас за место, где его сменяет соседний.
     fn parts(
         &self,
@@ -266,20 +338,73 @@ pub struct CutoutNeed {
     pub span: MediaRange,
 }
 
+/// Вырезанный предмет и всё, что монтаж показывает из его файла.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownTakes {
+    pub takes: Takes,
+    /// По отрезку на клип: у разрезанного их несколько.
+    pub spans: Vec<MediaRange>,
+    pub frame_rate: FrameRate,
+}
+
+impl ShownTakes {
+    fn note(found: &mut Vec<Self>, takes: Takes, span: MediaRange, frame_rate: FrameRate) {
+        let mut known = found.iter_mut();
+        let known = known.find(|own| own.takes == takes && own.frame_rate == frame_rate);
+        match known {
+            Some(own) if own.spans.contains(&span) => {}
+            Some(own) => own.spans.push(span),
+            None => found.push(Self {
+                takes,
+                spans: vec![span],
+                frame_rate,
+            }),
+        }
+    }
+
+    /// Чего от масок этого предмета ждёт монтаж, каждое один раз.
+    pub fn needs(&self) -> Vec<CutoutNeed> {
+        let mut needs = Vec::new();
+        for span in &self.spans {
+            for need in self.takes.needs_for(*span, self.frame_rate) {
+                if !needs.contains(&need) {
+                    needs.push(need);
+                }
+            }
+        }
+        needs
+    }
+}
+
 /// Столько кадров монтажа запаса по краям: смесь кадров на замедлении заглядывает в соседний, а край успокаивают ещё
 /// по одному с каждой стороны. У редкой съёмки кадр файла длиннее кадра монтажа.
 const SPARE_FRAMES: i64 = 4;
 
+/// На сколько раньше и позже самого клипа нужны его маски.
+pub fn spare_around(frame_rate: FrameRate) -> MediaTime {
+    frame_rate.frame_start(SPARE_FRAMES)
+}
+
 impl Timeline {
-    /// Все вырезанные предметы монтажа вместе с составными клипами. Клип с одной маской несколько раз
-    /// называет её один раз.
+    /// Все вырезанные предметы монтажа вместе с составными клипами, каждый один раз: где бы его ни показывали, маска у него одна.
+    pub fn takes_to_make(&self) -> Vec<ShownTakes> {
+        let mut found = Vec::new();
+        self.collect_takes(&mut HashSet::new(), &mut found);
+        found
+    }
+
+    /// То же по кадрам, на которых предмет показали: за каждый берутся отдельно.
     pub fn cutouts_to_make(&self) -> Vec<CutoutNeed> {
         let mut needs = Vec::new();
-        self.collect_cutouts(&mut HashSet::new(), &mut needs);
+        for need in self.takes_to_make().iter().flat_map(ShownTakes::needs) {
+            if !needs.contains(&need) {
+                needs.push(need);
+            }
+        }
         needs
     }
 
-    fn collect_cutouts(&self, seen: &mut HashSet<(u64, bool)>, needs: &mut Vec<CutoutNeed>) {
+    fn collect_takes(&self, seen: &mut HashSet<(u64, bool)>, found: &mut Vec<ShownTakes>) {
         for track in self.drawn_tracks().into_iter().chain(&self.felt_tracks) {
             for clip in &track.clips {
                 // Один составной клип бывает показан много раз. Его силуэт для частиц — отдельный показ.
@@ -293,18 +418,12 @@ impl Timeline {
                     continue;
                 };
                 if let Material::Montage(inner) = &segment.material {
-                    inner.collect_cutouts(seen, needs);
+                    inner.collect_takes(seen, found);
                     continue;
                 }
                 let span = self.span_of(track, clip, segment);
-                let spare = self.frame_rate.frame_start(SPARE_FRAMES);
                 for takes in cutouts_of(clip) {
-                    for (cutout, span) in takes.parts(span, spare) {
-                        let need = CutoutNeed { cutout, span };
-                        if !needs.contains(&need) {
-                            needs.push(need);
-                        }
-                    }
+                    ShownTakes::note(found, takes, span, self.frame_rate);
                 }
             }
         }
@@ -318,7 +437,7 @@ impl Timeline {
         segment: &MediaSegment,
     ) -> MediaRange {
         let seen = track.seen_range(clip);
-        let spare = self.frame_rate.frame_start(SPARE_FRAMES);
+        let spare = spare_around(self.frame_rate);
         let moment = |at: MediaTime| segment.source_time(at.saturating_sub(clip.range.start));
         // Скорость клипа меняется, но идёт он всегда в одну сторону.
         let ends = [

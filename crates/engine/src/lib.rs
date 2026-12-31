@@ -18,13 +18,13 @@
 //! ([`cache_folder::choose_cache_home`]).
 pub mod automation;
 pub mod black_box;
+pub mod broken_physics;
 pub mod cache_care;
 pub mod cache_folder;
 pub mod cache_gate;
 pub mod cache_kind;
 pub mod cache_making;
 mod copies_guide;
-pub mod cutout_making;
 pub mod cutouts;
 pub mod detail_pace;
 pub mod ears;
@@ -45,6 +45,8 @@ mod frame_look;
 pub mod helper_channel;
 pub mod journal;
 pub mod made_sounds;
+/// Какие маски и накидки показывает монтаж и что из них уже есть.
+pub mod mask_making;
 mod masks;
 pub mod media;
 pub mod models;
@@ -78,7 +80,6 @@ pub mod surface_finding;
 pub mod test_support;
 mod timeline;
 pub mod titles;
-pub mod veil_making;
 pub mod voice_cleaning;
 mod whole_montage;
 
@@ -87,8 +88,8 @@ use document::{atomic_file, editor, model, project_file};
 
 /// Размеры нарисованного меряет документ, а окно спрашивает их там же, где и картинку.
 pub use crate::model::ruler::{
-    area_on_frame, drawn_points, frames_when_wrapped, heart_of_wall, one_copy_area, resting_area,
-    shape_area, text_area, untouched_area, visible_area,
+    area_on_frame, drawn_points, frames_when_wrapped, heart_of_wall, laid_area, one_copy_area,
+    resting_area, shape_area, text_area, untouched_area, visible_area,
 };
 pub use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

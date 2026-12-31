@@ -107,6 +107,11 @@ impl Direct {
         }
     }
 
+    /// Номер последней отправленной просьбы: операции называются по нему.
+    pub(super) fn asked(&self) -> u64 {
+        self.asked
+    }
+
     /// Само подключение: наблюдатель читает через него то, для чего нет сообщения.
     pub(super) fn parts(&self) -> (Session, Link) {
         (self.session.clone(), self.link)

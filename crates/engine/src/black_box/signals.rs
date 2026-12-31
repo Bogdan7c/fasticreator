@@ -1,5 +1,6 @@
 //! Какие записи журнала говорят о беде: по ним рекордер сам закрепляет время вокруг неё.
 
+use crate::journal::PHYSICS_FAILED;
 use media_engine::journal as engine;
 use recorder::{Reading, Signal, TriggerKind};
 use trace::Label;
@@ -25,6 +26,7 @@ pub(super) fn table() -> Vec<Signal> {
         signal(Error, &engine::FAILED, Reading::Occurrence),
         signal(Error, &engine::EXPORT_FAILED, Reading::Occurrence),
         signal(Error, &gpu::journal::REFUSED, Reading::Occurrence),
+        signal(Error, &PHYSICS_FAILED, Reading::Occurrence),
         signal(
             MemoryShortage,
             &gpu::journal::FILLED,

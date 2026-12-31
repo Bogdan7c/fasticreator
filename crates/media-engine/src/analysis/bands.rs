@@ -9,7 +9,7 @@ use crate::{
     time::MediaTime,
     timeline::{AudioFormat, PlaybackSpeed},
 };
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 /// Полос столько, чтобы соседние расходились примерно на треть октавы.
 const BANDS: usize = 24;
@@ -53,6 +53,37 @@ impl SoundBands {
                 parts
                     .map(|(step, share)| known[usize::from(*step)] * share)
                     .sum()
+            })
+            .collect()
+    }
+}
+
+/// Полоса частот и средняя мощность звука в ней.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    pub from_hertz: f32,
+    pub to_hertz: f32,
+    pub power: f32,
+}
+
+impl SoundBands {
+    /// Каждая полоса в среднем за эти секунды, от низких к высоким.
+    pub fn averages(&self, seconds: Range<f64>) -> Vec<Band> {
+        let place = |at: f64| {
+            let step = (at * f64::from(Self::STEPS_PER_SECOND)).round().max(0.0) as usize;
+            step.min(self.steps.len())
+        };
+        let (from, to) = (place(seconds.start), place(seconds.end));
+        let steps = &self.steps[from.min(to)..to];
+        (0..BANDS)
+            .map(|band| {
+                let sum: f32 = steps.iter().map(|step| power_of(step[band])).sum();
+                let (from_hertz, to_hertz) = edges(band);
+                Band {
+                    from_hertz,
+                    to_hertz,
+                    power: sum / steps.len().max(1) as f32,
+                }
             })
             .collect()
     }

@@ -218,7 +218,11 @@ impl FrameRenderer {
         let graph = &mut assembly.graph;
         let first = source.develop(graph, size);
         let mut chain = Chain::from_source(first, size, source.tone());
-        match chain.settle_as(&mut self.passes, graph, Space::Light) {
+        // Проявка ради снимка — не стадия кадра: в путь цвета она не идёт.
+        let light = self
+            .passes
+            .unnoted(|passes| chain.settle_as(passes, graph, Space::Light));
+        match light {
             Ok(light) => self.snaps.picture(
                 (&mut self.passes, graph),
                 (SnapPoint::Source, path),

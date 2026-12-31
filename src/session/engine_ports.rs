@@ -2,9 +2,12 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::media::{
-        Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
-        speech::Speech, voice::by_network,
+    services::{
+        media::{
+            Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
+            speech::Speech, voice::by_network,
+        },
+        objects::ObjectMemory,
     },
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
@@ -84,6 +87,7 @@ impl EnginePorts {
                 &afresh,
             ),
             afresh,
+            objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -119,6 +123,16 @@ impl EnginePorts {
         &self.works.tools().media.memory.pages
     }
 
+    /// Что нашли на картинке поиски, которые ещё идут, и как идут маски.
+    pub fn objects(&self) -> &ObjectMemory {
+        self.works.tools().objects.memory()
+    }
+
+    /// Велит службам взяться за дело заново.
+    pub fn afresh(&self) -> &Afresh {
+        &self.works.tools().afresh
+    }
+
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.
     pub fn works(&self) -> &Works {
         &self.works
@@ -138,6 +152,7 @@ impl EnginePorts {
     /// Сессия появляется позже своих портов.
     pub(super) fn serve(&self, host: &Host) {
         self.exports.serve(host);
+        self.resources.serve(host);
     }
 
     /// Начинает делать то, что просят у служб.

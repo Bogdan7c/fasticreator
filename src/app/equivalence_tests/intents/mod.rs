@@ -7,6 +7,7 @@ use serde_json::Value;
 
 mod editing;
 mod files;
+mod objects;
 mod picture;
 mod project;
 mod sound;
@@ -23,6 +24,7 @@ pub(super) const CUT_WORD: &Intent = &sound::CUT_WORD;
 pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
     let areas = [
         editing::ALL,
+        objects::ALL,
         picture::ALL,
         sound::ALL,
         project::ALL,
@@ -40,6 +42,13 @@ pub(super) enum Ends {
     Kept,
     /// Сделано вне проекта и вне настроек. След — файл, например — сверяет само намерение.
     Outside,
+    /// Сделано, но документа это не касается. Что вышло, говорит чтение: его имя и вход.
+    Told {
+        by: &'static str,
+        about: fn(&Start) -> Value,
+        /// Чего кадрам не хватит и у руки: подставной исполнитель говорит «готово», а на диск ничего не кладёт.
+        lacks: &'static [&'static str],
+    },
     /// Ядро отказало этой причиной.
     Refused(&'static str),
 }
@@ -85,6 +94,24 @@ pub(super) fn retype(window: &mut Window, text: &str) {
     window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
     window.harness.event(Event::Text(text.to_owned()));
     window.settle();
+}
+
+/// Выбирает строку списка, который стоит в одном ряду с этой подписью: у самих списков имени нет, а показывают одно и то же и соседние.
+pub(super) fn choose_beside(window: &mut Window, label: &str, row: &str) {
+    {
+        let words = window.harness.get_by_label(label);
+        words.scroll_to_me();
+    }
+    window.settle();
+    {
+        let level = window.harness.get_by_label(label).rect().center().y;
+        let away = |own: &egui_kittest::Node<'_>| (own.rect().center().y - level).abs();
+        let lists = window.harness.get_all_by_role(Role::ComboBox);
+        let nearest = lists.min_by(|a, b| away(a).total_cmp(&away(b)));
+        nearest.expect("списка нет").click();
+    }
+    window.settle();
+    window.click(row);
 }
 
 /// Прокручивает панель к виджету с этой подписью и нажимает на него: ниже края окна щелчок не доходит.

@@ -22,13 +22,28 @@ pub(super) struct Seen {
     pub(super) whole: Value,
     pub(super) histories: Vec<Vec<Value>>,
     pub(super) events: Vec<Value>,
-    /// Настройки, ставшие другими: имя и новое значение. Остальное у исполнителей своё — папка канала, например.
-    pub(super) changed_settings: Vec<(String, Value)>,
+    /// Настройки, ставшие другими: имя и новое значение, `None` — настройки больше нет. Остальное у исполнителей своё — папка
+    /// канала, например.
+    pub(super) changed_settings: Vec<(String, Option<Value>)>,
     pub(super) shelves: Shelved,
-    pub(super) frames: Vec<Vec<Media>>,
+    /// Кадры каждой ветки вместе с моментами, в которые они взяты.
+    pub(super) frames: Vec<Vec<(String, Media)>>,
     pub(super) sounds: Vec<Media>,
-    /// Показанное в ветке и весь проект после одной отмены. Отказ отменять нечего.
-    pub(super) undone: Option<(Value, Value)>,
+    /// Увиденное после одной отмены. Отказ отменять нечего.
+    pub(super) undone: Option<Undone>,
+    /// Ответ чтения, если в документе сделанного не видно.
+    pub(super) told: Value,
+}
+
+/// После отмены смотрят заново всё, что она могла тронуть.
+#[derive(Clone, Debug)]
+pub(super) struct Undone {
+    /// Показанное в ветке, где отменяли.
+    pub(super) document: Value,
+    pub(super) whole: Value,
+    pub(super) histories: Vec<Vec<Value>>,
+    pub(super) events: Vec<Value>,
+    pub(super) shelves: Shelved,
 }
 
 /// Что было до намерения: по этому видно, что рука что-то сделала и что мерили не пустоту.
@@ -37,19 +52,29 @@ pub(super) struct Before {
     settings: Value,
     pub(super) frames: Vec<Media>,
     pub(super) sound: Media,
+    told: Value,
 }
 
 pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen, Before) {
     let mut stage = Stage::new(way, start);
+    if let Ends::Told { lacks, .. } = intent.ends {
+        stage.may_lack(lacks);
+    }
     stage.dress(look);
     let shelved_before = stage.shelves();
     let mut before = Before {
         document: stage.document(VariantId::MAIN),
         settings: stage.settings(),
-        frames: stage.frames(VariantId::MAIN),
+        frames: stage
+            .frames(VariantId::MAIN)
+            .into_iter()
+            .map(|(_, frame)| frame)
+            .collect(),
+        told: told(&mut stage, intent, start),
         sound: stage.sound(VariantId::MAIN),
     };
     shelved_before.name_keys(&mut before.document);
+    let senders = stage.senders();
     // Подписываются после чтений: ресурсы, которые брал наблюдатель, намерению не принадлежат.
     stage.listen();
     let refusal = stage.perform(intent, start);
@@ -79,7 +104,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
     let whole = named(stage.whole());
     let mut histories: Vec<Vec<Value>> = ids().map(|own| stage.history(own)).collect();
     // Один словарь на события и историю: кто на какую версию и операцию ссылается, так и сверяется.
-    let mut numbers = Numbers::default();
+    let mut numbers = Numbers::of(senders);
     events.iter_mut().for_each(|event| numbers.translate(event));
     let entries = histories.iter_mut().flatten();
     entries.for_each(|entry| numbers.translate(entry));
@@ -89,10 +114,29 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         // Отказанное отменять нечего: разницу в отказах назовёт сравнение.
         Ends::Done { undo_in } if refusal.is_none() => {
             stage.undo(undo_in);
-            Some((named(stage.document(undo_in)), named(stage.whole())))
+            let mut events = stage.events(&["undone"]);
+            let mut histories: Vec<Vec<Value>> = ids().map(|own| stage.history(own)).collect();
+            events.iter_mut().for_each(|event| numbers.translate(event));
+            let entries = histories.iter_mut().flatten();
+            entries.for_each(|entry| numbers.translate(entry));
+            let shelves = stage.shelves();
+            let named = |mut document: Value| {
+                shelves.name_keys(&mut document);
+                document
+            };
+            Some(Undone {
+                document: named(stage.document(undo_in)),
+                whole: named(stage.whole()),
+                histories,
+                events,
+                shelves,
+            })
         }
-        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Refused(_) => None,
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Told { .. } | Ends::Refused(_) => {
+            None
+        }
     };
+    let told = told(&mut stage, intent, start);
     let seen = Seen {
         refusal,
         variants,
@@ -105,8 +149,17 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         frames,
         sounds,
         undone,
+        told,
     };
     (seen, before)
+}
+
+/// Что о сделанном говорит чтение, если намерение его назвало.
+fn told(stage: &mut Stage, intent: &Intent, start: &Start) -> Value {
+    match intent.ends {
+        Ends::Told { by, about, .. } => stage.reading(by, about(start)),
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Refused(_) => Value::Null,
+    }
 }
 
 /// Что не так с самим звуком, с чем бы его ни сравнивали: хвост меньше отсчёта или не число на его месте.
@@ -167,11 +220,14 @@ pub(super) fn differences(way: Way, hand: &Seen, seen: &Seen) -> Vec<String> {
             let paths = apart(&one, &other, "");
             differ(format!("история ветки {variant:?}: {paths:?}"));
         }
-        for (at, (one, other)) in hand.frames[index]
-            .iter()
-            .zip(&seen.frames[index])
-            .enumerate()
-        {
+        let moments = |frames: &[(String, Media)]| -> Vec<String> {
+            frames.iter().map(|(at, _)| at.clone()).collect()
+        };
+        let (own, their) = (&hand.frames[index], &seen.frames[index]);
+        if moments(own) != moments(their) {
+            differ(format!("кадры ветки {variant:?} взяты в разные моменты"));
+        }
+        for ((at, one), (_, other)) in own.iter().zip(their) {
             if let Some(how) = unlike(one, other) {
                 differ(format!("кадр {at} ветки {variant:?}: {how}"));
             }
@@ -206,9 +262,23 @@ pub(super) fn differences(way: Way, hand: &Seen, seen: &Seen) -> Vec<String> {
         let (one, other) = (json!(hand.events), json!(seen.events));
         differ(format!("события: {:?}", apart(&one, &other, "")));
     }
-    if seen.undone != hand.undone {
-        let (one, other) = (json!(hand.undone), json!(seen.undone));
+    let undone = |seen: &Seen| {
+        seen.undone.as_ref().map_or(Value::Null, |undone| {
+            json!({
+                "document": undone.document,
+                "whole": undone.whole,
+                "histories": undone.histories,
+                "events": undone.events,
+                "shelves": undone.shelves.files,
+            })
+        })
+    };
+    let (one, other) = (undone(hand), undone(seen));
+    if one != other {
         differ(format!("после отмены: {:?}", apart(&one, &other, "")));
+    }
+    if seen.told != hand.told {
+        differ(format!("чтение: {}, у руки {}", seen.told, hand.told));
     }
     found
 }
@@ -241,8 +311,8 @@ fn apart(one: &Value, other: &Value, path: &str) -> Vec<String> {
     }
 }
 
-/// Имена берут из обоих чтений: пропавшая настройка — тоже перемена, и станет она `null`.
-pub(super) fn changed(before: &Value, now: &Value) -> Vec<(String, Value)> {
+/// Имена берут из обоих чтений: пропавшая настройка — тоже перемена, и с `null` её не путают.
+pub(super) fn changed(before: &Value, now: &Value) -> Vec<(String, Option<Value>)> {
     let by_name = |values: &Value| values.as_object().expect("настройки по именам").clone();
     let (before, now) = (by_name(before), by_name(now));
     let names: std::collections::BTreeSet<&String> = before.keys().chain(now.keys()).collect();
@@ -250,10 +320,7 @@ pub(super) fn changed(before: &Value, now: &Value) -> Vec<(String, Value)> {
         .into_iter()
         .filter(|name| before.get(name.as_str()) != now.get(name.as_str()));
     moved
-        .map(|name| {
-            let value = now.get(name).cloned().unwrap_or(Value::Null);
-            (name.clone(), value)
-        })
+        .map(|name| (name.clone(), now.get(name).cloned()))
         .collect()
 }
 
@@ -299,7 +366,7 @@ pub(super) fn all_ways_agree(intent: &Intent) {
             );
             if hand.variants.len() == 1 {
                 // Выданные номера не выдают заново и после отмены: счётчик назад не идёт. Между путями он обязан совпасть.
-                let (undone, _) = hand.undone.as_ref().unwrap();
+                let undone = &hand.undone.as_ref().unwrap().document;
                 let (mut before, mut undone) = (before.clone(), undone.clone());
                 for document in [&mut before, &mut undone] {
                     document["project"]["next_number"] = Value::Null;
@@ -323,6 +390,24 @@ pub(super) fn all_ways_agree(intent: &Intent) {
         Ends::Outside => {
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
             assert_eq!(hand.documents[0], before, "{}: тронут проект", intent.name);
+        }
+        Ends::Told { lacks, .. } => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            let frames = || hand.frames.iter().flatten();
+            for own in lacks {
+                let is_so = frames().any(|(_, frame)| frame.lacking.iter().any(|it| it == own));
+                assert!(is_so, "{}: {own} есть на всех кадрах", intent.name);
+            }
+            assert_eq!(
+                hand.documents[0], before,
+                "{}: документ не трогают",
+                intent.name
+            );
+            assert_ne!(
+                hand.told, start_of_hand.told,
+                "{}: рука ничего не сделала",
+                intent.name
+            );
         }
         Ends::Refused(reason) => {
             assert_eq!(hand.refusal.as_deref(), Some(reason), "{}", intent.name);

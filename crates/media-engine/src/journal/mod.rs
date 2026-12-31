@@ -35,8 +35,8 @@ pub use export::{
 };
 pub use files::{IMPORT, ON_PROCESSOR, OPEN, OPEN_AHEAD, READ, WAIT_OPEN};
 pub use frames::{
-    DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY, READY_FRAMES,
-    SKIPPED, STUMBLED, UNUSED, WINDOW_AWAY,
+    CLOCK_AHEAD, DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY,
+    READY_FRAMES, SKIPPED, STUMBLED, UNUSED, WINDOW_AWAY,
 };
 pub use sound::{
     BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
@@ -74,6 +74,7 @@ pub fn declare() {
         &WINDOW_AWAY,
         &PICTURE_AWAY,
         &DRIFT,
+        &CLOCK_AHEAD,
         &OPEN,
         &OPEN_AHEAD,
         &WAIT_OPEN,
@@ -147,6 +148,9 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::Cancelled => 13,
         EngineError::PlaceTaken(_) => 15,
         EngineError::FolderChanged(_) => 16,
+        EngineError::FilmBusy(_) => 17,
+        EngineError::FilmDamaged(_) => 18,
+        EngineError::NotCutOut { .. } => 19,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

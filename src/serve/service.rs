@@ -13,7 +13,7 @@ use crate::{
         cache_folder::cache_home,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, exports::Finished},
-        speech::{Hearing, SpeechListening},
+        speech::Hearing,
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -27,7 +27,11 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
-        services::media::{Means, Media, clean_voices::Cleaner, voice::by_network},
+        screen::NoScreen,
+        services::{
+            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            objects::Objects,
+        },
         window::NoWindow,
         works::{
             Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
@@ -100,7 +104,11 @@ pub(super) struct Hands {
     /// Кто чистит голоса клипов.
     pub cleaner: Cleaner,
     /// Кто слушает речь.
-    pub ear: Arc<dyn SpeechListening>,
+    pub ear: Ear,
+    /// Кеш, на полки которого службы кладут готовое.
+    pub cache: CacheCare,
+    /// Чем службы ищут предметы.
+    pub objects: Objects,
 }
 
 impl Service {
@@ -109,6 +117,7 @@ impl Service {
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let cache = CacheCare::of(cache_home().clone());
         let hands = Hands {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
@@ -116,6 +125,8 @@ impl Service {
             drafts: DraftBook::at(drafts_home()),
             cleaner: by_network(),
             ear: Arc::new(Hearing::default()),
+            objects: Objects::beside(cache.gates()),
+            cache,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -137,6 +148,8 @@ impl Service {
             drafts,
             cleaner,
             ear,
+            cache,
+            objects,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -157,12 +170,14 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
-        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let models = ModelShelf::new(models);
+        let card = as_asked(&settings_home, models.known(), Arc::new(card));
+        let card = Arc::new(card);
         let afresh = Afresh::default();
         let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
             workshop: card,
-            models: ModelShelf::new(models),
+            models,
             examine,
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
@@ -170,20 +185,22 @@ impl Service {
             media: Media::new(
                 Means {
                     fonts,
-                    cache: CacheCare::of(cache_home().clone()),
+                    cache,
                     cleaner,
                     ear,
                 },
                 &afresh,
             ),
             afresh,
+            objects,
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
             .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
-            .and(Arc::new(NoWindow));
+            .and(Arc::new(NoWindow))
+            .and_told_by(Arc::new(NoScreen));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
         black_box.watch_project(&host);

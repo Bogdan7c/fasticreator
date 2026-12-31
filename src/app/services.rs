@@ -17,29 +17,30 @@ use crate::{
     engine::{
         cache_care::CacheCare,
         cache_folder::cache_home,
-        cutout_making::{CutoutMaking, GpuCutoutMaking},
         face_finding::{FaceFinding, GpuFaceFinding},
         frame_costs::FrameCosts,
+        mask_making::CutoutFrames,
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
-        object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{FootageLooks, Shelves, steady_shelf},
         solids::SolidsWorks,
         sound_graphs::{SoundChoices, SoundGraphs},
-        speech::{Hearing, SpeechListening},
+        speech::Hearing,
         steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
-        veil_making::{GpuVeilMaking, VeilMaking},
     },
     export::{ExportRunner, HelperProcess},
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
     personal_home::{drafts_home, models_home},
     session::{
-        services::media::{clean_voices::Cleaner, voice::by_network},
+        services::{
+            media::{Ear, clean_voices::Cleaner, voice::by_network},
+            objects::Objects,
+        },
         works::{DraftBook, Examine, examine_files},
     },
     ui::left_library::TILE_RATIO,
@@ -61,8 +62,6 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
-    pub(super) veils: Box<dyn VeilMaking>,
-    pub(super) cutouts: Box<dyn CutoutMaking>,
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
@@ -75,7 +74,10 @@ pub(super) struct EngineServices {
     pub(super) frames_ahead: FrameDesk,
     pub(super) originals: OriginalsDesk,
     pub(super) proxies: ProxyDesk,
-    pub(super) tracker: Box<dyn ObjectTracking>,
+    /// Чем предметы ищут службы.
+    pub(super) object_tools: Objects,
+    /// Готовые кадры масок.
+    pub(super) mask_frames: CutoutFrames,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
     pub(super) trials: EffectTrials,
@@ -83,7 +85,7 @@ pub(super) struct EngineServices {
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
     /// Кто слушает речь.
-    pub(super) speech: Arc<dyn SpeechListening>,
+    pub(super) speech: Ear,
     /// Каталог моделей. Он один на программу: им же работают службы.
     pub(super) models: Arc<dyn ModelLibrary>,
     /// Как читают файл, который просят у служб.
@@ -107,9 +109,7 @@ pub(super) struct EngineServices {
     #[cfg(test)]
     pub(super) fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
-    pub(super) fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
-    #[cfg(test)]
-    pub(super) fake_cutouts: crate::engine::cutout_making::fake::FakeCutoutMaking,
+    pub(super) fake_masks: crate::engine::mask_making::fake::FakeMaskMaking,
     #[cfg(test)]
     pub(super) fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
@@ -150,15 +150,9 @@ impl EngineServices {
             .context("Не удалось запустить поток нейросетей")?;
         let models = StoredModels::new(models_home()).context("Не прочитан каталог моделей")?;
         let wake = gpu.wake.clone();
-        let veils = GpuVeilMaking::new(gpu.gpu.clone(), cache_limit, move || wake())
-            .context("Не удалось запустить счёт накидок")?;
-        let wake = gpu.wake.clone();
         let shelf = steady_shelf(cache_limit);
         let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
             .context("Не удалось запустить стабилизацию")?;
-        let wake = gpu.wake.clone();
-        let cutouts = GpuCutoutMaking::new(gpu.gpu.clone(), neural.clone(), move || wake())
-            .context("Не удалось запустить вырезание предметов")?;
         let wake = gpu.wake.clone();
         let objects = GpuObjectFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск предметов под мышью")?;
@@ -170,8 +164,6 @@ impl EngineServices {
         .context("Не удалось запустить поиск лиц")?;
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
-        let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural.clone())
-            .context("Не удалось запустить слежение за предметами")?;
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
         let trials = EffectTrials::start(judge, gpu.wake.clone())
             .context("Не удалось запустить проверку эффектов")?;
@@ -183,6 +175,7 @@ impl EngineServices {
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
         let cache_care = CacheCare::of(cache_home().clone());
+        let object_tools = Objects::beside(cache_care.gates());
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let detail_pace = DetailPace::of_card(&gpu.gpu.card());
         let surveyor =
@@ -210,8 +203,6 @@ impl EngineServices {
             card: Some(card),
             microphone: Box::new(microphone),
             cleaner: by_network(),
-            veils: Box::new(veils),
-            cutouts: Box::new(cutouts),
             objects: Box::new(objects),
             steady: Box::new(steady),
             shelves: Shelves {
@@ -226,7 +217,8 @@ impl EngineServices {
             frames_ahead,
             originals,
             proxies,
-            tracker: Box::new(tracker),
+            object_tools,
+            mask_frames: CutoutFrames::default(),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
             trials,
@@ -254,9 +246,7 @@ impl EngineServices {
             #[cfg(test)]
             fake_surfaces: Default::default(),
             #[cfg(test)]
-            fake_veils: Default::default(),
-            #[cfg(test)]
-            fake_cutouts: Default::default(),
+            fake_masks: Default::default(),
             #[cfg(test)]
             fake_objects: Default::default(),
             #[cfg(test)]
@@ -283,8 +273,7 @@ impl EngineServices {
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
         let faces = crate::engine::face_finding::fake::FakeFaceFinding::default();
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
-        let veils = crate::engine::veil_making::fake::FakeVeilMaking::default();
-        let cutouts = crate::engine::cutout_making::fake::FakeCutoutMaking::default();
+        let masks = crate::engine::mask_making::fake::FakeMaskMaking::default();
         let objects = crate::engine::object_finding::fake::FakeObjectFinding::default();
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
@@ -299,6 +288,7 @@ impl EngineServices {
             .expect("поток плиток обязан запуститься");
         let models = crate::engine::models::fake::FakeModels::default();
         let cache_maker = crate::cache_making::fake::FakeMaker::default();
+        let cache_care = CacheCare::of("/nonexistent".into());
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -309,8 +299,6 @@ impl EngineServices {
             card: None,
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
-            veils: Box::new(veils.clone()),
-            cutouts: Box::new(cutouts.clone()),
             objects: Box::new(objects.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
@@ -332,8 +320,10 @@ impl EngineServices {
                 ),
                 crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
             ),
-            cache_care: CacheCare::of("/nonexistent".into()),
-            tracker: Box::new(tracker.clone()),
+            object_tools: crate::session::works::fake::objects_beside(cache_care.gates(), &tracker)
+                .masked_by(crate::session::works::fake::masks(&masks)),
+            mask_frames: masks.frames(),
+            cache_care,
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),
             trials,
@@ -353,8 +343,7 @@ impl EngineServices {
             fake_tracker: tracker,
             fake_faces: faces,
             fake_surfaces: surfaces,
-            fake_veils: veils,
-            fake_cutouts: cutouts,
+            fake_masks: masks,
             fake_objects: objects,
             fake_steady: steady,
             fake_judge: judge,

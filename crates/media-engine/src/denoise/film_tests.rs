@@ -5,6 +5,7 @@ use crate::{
     films::tests::plain_film,
     render::{FrameRenderer, RenderPace},
     smooth::{SmoothLook, SmoothShelf},
+    stacks::FramePrint,
     test_support::*,
     time::MediaTime,
     timeline::{
@@ -100,6 +101,7 @@ fn picture(timeline: &Timeline, index: i64) -> Pixels {
     let at = timeline.frame_rate.frame_start(index);
     let frame = renderer.render(timeline, at, SIZE).unwrap();
     assert_eq!(frame.issues, vec![]);
+    assert_eq!(frame.lacking, FramePrint::of(timeline, at).lacking);
     read_pixels(&frame)
 }
 

@@ -7,7 +7,7 @@ use crate::model::knowledge::KnownProject;
 use crate::{
     config::AppConfig,
     model::{
-        ear::{Ear, EarParameter, EarSource, Hears, PitchBorders, PitchRange, SoundKey},
+        ear::{Ear, EarParameter, EarSource, EarTrouble, Hears, PitchBorders, PitchRange},
         project::{Clip, TrackKind},
         time::{TICKS_PER_SECOND, Time},
     },
@@ -25,10 +25,6 @@ const STRIP_HEIGHT: f32 = 34.0;
 const STRIP_SPAN: Time = Time::from_ticks(TICKS_PER_SECOND * 4);
 /// Через столько точек экрана полоска спрашивает уровень.
 const STRIP_STEP: f32 = 2.0;
-/// Как часто ищут удары по всему клипу: спад удара длиннее, мимо не пройти.
-const LOOK_STEP: Time = Time::from_ticks(TICKS_PER_SECOND / 25);
-/// Больше взглядов не нужно и на часовом клипе: панель рисуется каждый кадр.
-const MOST_LOOKS: i64 = 2_000;
 
 pub(super) struct EarRows<'a> {
     pub(super) config: &'a AppConfig,
@@ -125,9 +121,9 @@ impl EarRows<'_> {
         let theme = &self.config.theme;
         let size = Vec2::new(ui.available_width(), STRIP_HEIGHT);
         let (place, response) = ui.allocate_exact_size(size, Sense::hover());
-        let trouble = trouble(clip, ear, |file| {
-            self.document.knowledge().heard().knows(file)
-        });
+        let heard = self.document.knowledge().heard();
+        let trouble = ear.trouble(clip.duration(), |sound| heard.knows(sound));
+        let trouble = trouble.map(trouble_text);
         let told = trouble.unwrap_or("What this clip hears");
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, told));
         let painter = ui.painter().with_clip_rect(place.intersect(ui.clip_rect()));
@@ -184,28 +180,12 @@ impl EarRows<'_> {
     }
 }
 
-/// Не отвечает ли клип на звук ни разу за всю свою длину.
-fn is_silent(clip: &Clip, ear: &Ear) -> bool {
-    let length = clip.duration().ticks();
-    let step = LOOK_STEP.ticks().max(length / MOST_LOOKS);
-    let mut looks = (0..=length / step).map(|index| Time::from_ticks(index * step));
-    looks.all(|at| ear.level_at(at, 0) <= 0.0)
-}
-
-/// Почему клип пока ничего не слышит. `knows` — пробовали ли уже прослушать файл.
-fn trouble(clip: &Clip, ear: &Ear, knows: impl Fn(SoundKey) -> bool) -> Option<&'static str> {
-    let files = ear.tied().map(|tied| tied.files_within(clip.duration()));
-    let files = files.unwrap_or_default();
-    if files.is_empty() {
-        return Some("Nothing sounds here. Pick another track");
+/// Почему полоска пуста, словами для человека.
+const fn trouble_text(trouble: EarTrouble) -> &'static str {
+    match trouble {
+        EarTrouble::NothingSounds => "Nothing sounds here. Pick another track",
+        EarTrouble::TooQuiet => "Too quiet here. Try another range or Ignore below",
+        EarTrouble::StillListening => "Listening to the sound\u{2026}",
+        EarTrouble::Unreadable => "This sound cannot be read",
     }
-    if files.iter().any(|(_, is_heard)| *is_heard) {
-        // Отрезок частот бывает тихим здесь, хоть в другом месте песни он гремит.
-        return is_silent(clip, ear).then_some("Too quiet here. Try another range or Ignore below");
-    }
-    Some(if files.iter().any(|(file, _)| !knows(*file)) {
-        "Listening to the sound\u{2026}"
-    } else {
-        "This sound cannot be read"
-    })
 }

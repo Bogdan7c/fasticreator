@@ -8,7 +8,7 @@ use crate::{
         motion_blur::{ClipBlur, ShutterAngle},
     },
 };
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, TouchPhase, Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 
 const RESET: &str = "Reset Motion blur";
@@ -142,4 +142,51 @@ fn the_project_setting_is_in_the_export_window() {
     window.press(Modifiers::CTRL, Key::Z);
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(shutter(&mut window), Some(0.5));
+}
+
+/// Движение вернули повтором, и в Transform встала строка Motion blur, а в тот же кадр человек крутил колесо. Раздел под курсором едет
+/// ровно на столько, на сколько прокрутили.
+#[test]
+fn the_row_that_comes_does_not_eat_the_wheel() {
+    for points in [0.0, 5.0, -5.0] {
+        let (mut window, _) = window();
+        add(&mut window, MotionPlace::In, "Slide");
+        window.press(Modifiers::CTRL, Key::Z);
+        let held = |window: &Window| window.harness.get_by_label("Masks").rect();
+        window.harness.get_by_label("Masks").scroll_to_me();
+        window.settle();
+        // Крутить будет куда в обе стороны.
+        for _ in 0..4 {
+            window.harness.hover_at(held(&window).center());
+            window.harness.event(wheel(-7.0));
+            window.settle();
+        }
+        // Держится раздел, в котором человек нажимал сам: раскрыл и закрыл обратно.
+        for _ in 0..2 {
+            let place = held(&window).center();
+            window.harness.drag_at(place);
+            window.harness.drop_at(place);
+            window.settle();
+        }
+        window.harness.hover_at(held(&window).center());
+        window.settle();
+        let stood = held(&window);
+        assert!(window.harness.query_by_label("Motion blur").is_none());
+        window.app().apply_actions(vec![EditorAction::Redo]);
+        window.harness.event(wheel(points));
+        window.harness.step();
+        assert!(window.harness.query_by_label("Motion blur").is_some());
+        let moved = held(&window).top() - stood.top();
+        assert!((moved + points).abs() < 0.1, "{moved} вместо {}", -points);
+    }
+}
+
+/// Поворот колеса: вниз — больше нуля. Меньше восьми точек egui отдаёт сразу, в одном кадре.
+fn wheel(points: f32) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -points),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    }
 }

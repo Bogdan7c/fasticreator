@@ -42,7 +42,7 @@ fn captions_replace_only_the_file_agreed_on() {
             panic!("чужой файл затёрт: {state:?}");
         };
         assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
-        json!({ "path": target, "replaces": refusal.details["lies"] })
+        json!({ "path": target, "agreed": refusal.details["lies"] })
     };
     let first = agreed(export(asks_for(&target)));
     assert_eq!(read(), "чужие");

@@ -1,21 +1,28 @@
 //! Ресурс `project.frame`: кадр подтверждённого проекта.
 use super::{
-    ServingLimits, input, journal,
-    montages::{Lacking, Montages, Need},
-    studio::{Craft, go_on},
+    ServingLimits,
+    asker::Asker,
+    input, journal,
+    montages::{Lacking, MontageKey, Montages, Need},
+    noted::{ColourTold, NotedPath},
+    studio::go_on,
     workshop::Kit,
 };
 use crate::{
-    black_box::{FrameClient, Witness},
-    frame_look::FrameLook,
-    model::project::{FrameFormat, Place, Project, SequenceId},
+    black_box::Witness,
+    frame_look::{FrameLook, ToolInput, Unapplied},
+    model::{
+        ids::{ClipId, EffectId},
+        project::{FrameFormat, Place, Project, SequenceId},
+    },
     plan::Purpose,
     timeline::to_media_time,
     whole_montage::Show,
 };
-use kernel::{LentBytes, Offer, Supply, Wanted, reasons};
+use kernel::{Frozen, LentBytes, Offer, Supply, Wanted, reasons};
 use media_engine::{
-    render::{FrameRenderer, Handout, MostPoints, RenderPace, RenderedFrame},
+    render::{ColourPath, FrameRenderer, Handout, MostPoints, RenderPace, RenderedFrame},
+    scopes::ScopePainter,
     stacks::FramePrint,
     time::{MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
@@ -46,26 +53,27 @@ const POINT: u64 = 4;
 /// Шире этого картинок у видеокарты не бывает. Не настройка: предел железа.
 const WIDEST: u32 = 16_384;
 
+/// Какой кадр нужен. У ресурса и у чтений о кадре вход один.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct FrameInput {
+pub(super) struct FrameInput {
     /// Момент монтажа. Рисуется кадр, в который он попал.
-    at: Moment,
+    pub at: Moment,
     /// Рамка, в которую вписать кадр; пропорции остаются. Не названа — кадр проекта.
     #[serde(default)]
-    within: Option<Room>,
+    pub within: Option<Room>,
     #[serde(default)]
-    quality: Quality,
+    pub quality: Quality,
     #[serde(default)]
-    if_lacking: IfLacking,
+    pub if_lacking: IfLacking,
     #[serde(default)]
-    look: Look,
+    pub look: Look,
 }
 
 /// Рамка в точках.
-#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Room {
+pub(super) struct Room {
     #[schemars(range(min = 1, max = 16_384))]
     width: u32,
     #[schemars(range(min = 1, max = 16_384))]
@@ -75,7 +83,7 @@ struct Room {
 /// Насколько точно считать.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Quality {
+pub(super) enum Quality {
     /// Так, как кадр ляжет в файл.
     #[default]
     Final,
@@ -115,7 +123,7 @@ impl IfLacking {
 /// Какую сторону монтажа показать.
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(tag = "show", rename_all = "snake_case", deny_unknown_fields)]
-enum Look {
+pub(super) enum Look {
     /// Кадр целиком.
     #[default]
     Finished,
@@ -131,11 +139,16 @@ enum Look {
         #[serde(default)]
         effect: Option<EffectRef>,
     },
+    /// Кадр в тот миг, когда до этой правки клипа дошла очередь: прежние уже сработали, а она сама, следующие и слои коррекции
+    /// над клипом ещё нет.
+    BeforeEffect { clip: ClipRef, effect: EffectRef },
+    /// То же сразу после этой правки.
+    AfterEffect { clip: ClipRef, effect: EffectRef },
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct OwnEffect {
+pub(super) struct OwnEffect {
     clip: ClipRef,
     effect: EffectRef,
 }
@@ -151,21 +164,57 @@ impl Look {
             Self::Finished => FrameLook::Finished,
             Self::WithoutEffects { effects } => {
                 let effects = effects.into_iter().map(|own| {
-                    let clip = input::field(own.clip, around, "look.effects.clip")?;
-                    let effect = input::field(own.effect, around, "look.effects.effect")?;
-                    Ok((clip, effect))
+                    let fields = ["look.effects.clip", "look.effects.effect"];
+                    own_effect(around, (own.clip, own.effect), fields)
                 });
                 FrameLook::WithoutEffects(effects.collect::<Result<_, Refusal>>()?)
             }
             Self::Bare { clips: own } => FrameLook::Bare(clips(own)?),
             Self::WithoutLayers { clips: own } => FrameLook::WithoutLayers(clips(own)?),
-            Self::Reach { clip, effect } => {
-                let clip = input::field(clip, around, "look.clip")?;
-                let effect = effect.map(|own| input::field(own, around, "look.effect"));
-                FrameLook::Reach(vec![(clip, effect.transpose()?)])
+            Self::Reach { clip, effect } => FrameLook::Reach(vec![match effect {
+                Some(effect) => {
+                    let own = own_effect(around, (clip, effect), LOOK_FIELDS)?;
+                    (own.0, Some(own.1))
+                }
+                None => (input::field(clip, around, LOOK_FIELDS[0])?, None),
+            }]),
+            Self::BeforeEffect { clip, effect } => {
+                stage(around, (clip, effect), Unapplied::WholeEffect)?
+            }
+            Self::AfterEffect { clip, effect } => {
+                stage(around, (clip, effect), Unapplied::Nothing)?
             }
         })
     }
+}
+
+/// Как клип и его правку называют в просьбе о виде.
+const LOOK_FIELDS: [&str; 2] = ["look.clip", "look.effect"];
+
+/// Правка этого самого клипа. Правка, которая есть, но стоит на другом клипе, на дорожке или на самом файле, здесь не найдена.
+fn own_effect(
+    around: &Around<'_>,
+    (clip, effect): (ClipRef, EffectRef),
+    [clip_field, effect_field]: [&'static str; 2],
+) -> Result<(ClipId, EffectId), Refusal> {
+    let clip = input::field(clip, around, clip_field)?;
+    let effect = input::field(effect, around, effect_field)?;
+    let owner = around.project.clip(clip);
+    if owner.is_none_or(|owner| owner.effects().instance(effect).is_none()) {
+        return Err(Refusal::new(RefusalCode::NotFound).in_field(effect_field));
+    }
+    Ok((clip, effect))
+}
+
+/// Кадр посреди правок клипа.
+fn stage(
+    around: &Around<'_>,
+    own: (ClipRef, EffectRef),
+    not_yet_applied: Unapplied,
+) -> Result<FrameLook, Refusal> {
+    let (clip, effect) = own_effect(around, own, LOOK_FIELDS)?;
+    let input = ToolInput::new(around.project, clip, Some(effect), not_yet_applied);
+    Ok(FrameLook::ToolInput(input))
 }
 
 pub(super) fn described(limits: &ServingLimits) -> Capability {
@@ -198,21 +247,22 @@ pub(super) fn described(limits: &ServingLimits) -> Capability {
 
 /// Разобранная просьба.
 pub(super) struct FrameOrder {
-    need: Need,
+    pub need: Need,
     at: MediaTime,
     within: Option<Room>,
     quality: Quality,
     if_lacking: IfLacking,
     handing: Handing,
-    /// Чёрный ящик снимает такой кадр, только если об этом просил тот же клиент или у программы нет окна.
-    witness: Witness,
-    /// Кто просит: по этому снимок потом отличат от того, что видел человек.
-    asked: FrameClient,
+    asker: Asker,
 }
+
+/// Какой кадр монтажа рисуют: миг, рамка и точность. Одинаковые дают одну и ту же картинку.
+#[derive(PartialEq)]
+pub(super) struct FrameWish(MediaTime, Option<Room>, Quality);
 
 /// Каким путём отдать кадр.
 #[derive(Clone, Copy)]
-enum Handing {
+pub(super) enum Handing {
     /// Текстурой, без копии.
     Texture,
     /// Байтами, не длиннее этой стороны.
@@ -238,17 +288,28 @@ pub(super) fn order(
         });
     let handing = handing
         .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::LEASE_DELIVERY))?;
-    let (document, knowledge) = (&wanted.frozen.document, &wanted.frozen.knowledge);
+    let asker = Asker::new(witness, wanted.client, wanted.frozen.variant);
+    frame_of(input, (&wanted.frozen, wanted.place), handing, asker)
+}
+
+/// Разбирает, какой кадр нужен. `place` — монтаж, о котором просьба.
+pub(super) fn frame_of(
+    input: FrameInput,
+    (frozen, place): (&Frozen, Place),
+    handing: Handing,
+    asker: Asker,
+) -> Result<(u64, FrameOrder), Refusal> {
+    let (document, knowledge) = (&frozen.document, &frozen.knowledge);
     let names = input::no_names();
     let at = input::field(input.at, &Around::new(document, &names, knowledge), "at")?;
     // Клипы называют в том монтаже, о котором просьба, и кадр у него может быть свой.
-    let seen = standing_at(document, wanted.place)?;
+    let seen = standing_at(document, place)?;
     let look = input.look.read(&Around::new(&seen, &names, knowledge))?;
-    let bytes = price_of(&seen, wanted.place, (input.within, handing))?;
+    let bytes = price_of(&seen, place, (input.within, handing))?;
     let order = FrameOrder {
         need: Need {
-            frozen: wanted.frozen.clone(),
-            place: wanted.place,
+            frozen: frozen.clone(),
+            place,
             purpose: input.quality.purpose(),
             show: Show::Picture(look),
         },
@@ -257,11 +318,7 @@ pub(super) fn order(
         quality: input.quality,
         if_lacking: input.if_lacking,
         handing,
-        witness,
-        asked: FrameClient {
-            client: wanted.client,
-            variant: wanted.frozen.variant,
-        },
+        asker,
     };
     Ok((bytes, order))
 }
@@ -302,12 +359,49 @@ pub struct SharedFrame(pub RenderedFrame);
 pub(super) struct FrameCraft {
     montages: Montages,
     tools: Option<Tools>,
+    noted: NotedPath,
+}
+
+/// Что известно о нарисованном кадре без самой картинки.
+pub(super) struct FrameFacts {
+    /// Кадр монтажа, в который попал момент.
+    pub shown: MediaRange,
+    pub size: PixelSize,
+    pub lacking: Lacking,
+    pub is_draft: bool,
+}
+
+impl FrameFacts {
+    /// Ответ стоит на двух картинках разом: чего не хватило любой из них, того не хватило и ему.
+    pub fn along_with(mut self, other: Self) -> Self {
+        self.lacking.join(other.lacking);
+        self.is_draft |= other.is_draft;
+        self
+    }
 }
 
 struct Tools {
     renderer: FrameRenderer,
     /// Собирается первой просьбой о байтах.
     handout: Option<Handout>,
+    /// Приборы. Собираются первой просьбой о числах кадра.
+    scopes: Option<ScopePainter>,
+}
+
+/// Нарисованный кадр и чего в нём не хватило.
+pub(super) struct Drawn {
+    pub frame: RenderedFrame,
+    pub facts: FrameFacts,
+    /// Пуст, если его не просили.
+    pub path: ColourPath,
+    print: FramePrint,
+}
+
+/// Записывать ли путь цвета, пока кадр рисуют.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColourNotes {
+    Skip,
+    Write,
 }
 
 impl FrameCraft {
@@ -315,31 +409,62 @@ impl FrameCraft {
         Self {
             montages: Montages::default(),
             tools: None,
+            noted: NotedPath::default(),
         }
     }
-}
 
-impl Craft for FrameCraft {
-    type Order = FrameOrder;
+    /// Приборы того же рисовальщика.
+    pub fn scopes(&mut self, kit: &Kit) -> &mut ScopePainter {
+        let tools = self.tools.get_or_insert_with(|| Tools::new(kit));
+        let scopes = &mut tools.scopes;
+        scopes.get_or_insert_with(|| ScopePainter::new(kit.gpu.clone()))
+    }
 
-    fn make(&mut self, order: FrameOrder, kit: Kit, stop: &AtomicBool) -> Result<Supply, Refusal> {
-        let (variant, revision) = (order.need.frozen.variant, order.need.frozen.revision);
-        let montage = self.montages.ready(order.need, &kit, stop)?;
+    /// Путь цвета кадра. Тот же монтаж, миг и размер — тот же и путь: второй раз его не рисуют. Рисуют, только если кадр этого клиента
+    /// сейчас снимают: снимкам нужен сам кадр, а не память о нём.
+    pub fn colour_path(
+        &mut self,
+        order: FrameOrder,
+        kit: &Kit,
+        stop: &AtomicBool,
+    ) -> Result<Arc<ColourTold>, Refusal> {
+        let montage = MontageKey::of(&order.need, kit);
+        let wish = FrameWish(order.at, order.within, order.quality);
+        if order.asker.order().is_none()
+            && let Some(known) = self.noted.recall(&montage, &wish)
+        {
+            order.if_lacking.check(&known.about.lacking)?;
+            return Ok(Arc::clone(known));
+        }
+        let Drawn { facts, path, .. } = self.draw(order, ColourNotes::Write, kit, stop)?;
+        let told = Arc::new(ColourTold { about: facts, path });
+        self.noted.note(montage, wish, Arc::clone(&told));
+        Ok(told)
+    }
+
+    /// Рисует кадр, который просили. Дорога одна и та же, что бы с ним ни делали дальше.
+    pub fn draw(
+        &mut self,
+        order: FrameOrder,
+        notes: ColourNotes,
+        kit: &Kit,
+        stop: &AtomicBool,
+    ) -> Result<Drawn, Refusal> {
+        let revision = order.need.frozen.revision;
+        let montage = self.montages.ready(order.need, kit, stop)?;
         let timeline = &montage.timeline;
         let shown = frame_around(timeline, order.at)?;
         let print = FramePrint::of(timeline, shown.start);
+        let physics = montage.physics_over(shown);
         let mut lacking = Lacking::of(&montage, shown);
-        lacking.note_prepared(&print.lacking);
+        lacking.note_lacks(&print.lacking);
         let size = size_of(timeline.canvas, order.within, order.handing)?;
         let tools = self.tools.get_or_insert_with(|| {
-            order.witness.describe_card(&kit.gpu);
-            Tools {
-                renderer: FrameRenderer::new(kit.gpu.clone(), RenderPace::Offline),
-                handout: None,
-            }
+            order.asker.describe_card(&kit.gpu);
+            Tools::new(kit)
         });
         if !lacking.is_empty() {
-            self.montages.look_again(&kit);
+            self.montages.look_again(kit);
             // Рисовальщик помнит и то, чего на диске не нашёл.
             tools.renderer.close_sources();
         }
@@ -347,20 +472,64 @@ impl Craft for FrameCraft {
         go_on(stop)?;
         let trace = FrameTrace::ordered(None);
         let drawing = journal::drawing(trace, shown.start, revision);
-        let captures = order.witness.captures();
-        tools.renderer.work_for(trace);
-        tools.renderer.snap_next(captures.order_for(order.asked));
-        let frame = tools.renderer.render(timeline, shown.start, size);
-        let mut frame = frame.map_err(|error| input::engine_failed(&error))?;
+        let renderer = &mut tools.renderer;
+        renderer.work_for(trace);
+        renderer.snap_next(order.asker.order());
+        let drawn = match notes {
+            ColourNotes::Skip => {
+                let frame = renderer.render(timeline, shown.start, size);
+                frame.map(|frame| (frame, ColourPath::default()))
+            }
+            ColourNotes::Write => renderer.render_noting(timeline, shown.start, size),
+        };
+        let (mut frame, path) = drawn.map_err(|error| input::engine_failed(&error))?;
         drawing.end();
-        captures.client_got(frame.snaps.take(), order.asked);
+        order.asker.got(frame.snaps.take());
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);
         }
-        let is_whole = frame.issues.is_empty();
-        lacking.note(!is_whole, Lacking::SOURCE);
+        lacking.note(!frame.issues.is_empty(), Lacking::SOURCE);
+        // Рисуя, кадр дождался расчёта: раньше спрашивать было не о чем.
+        if physics.has_broken() {
+            lacking.note(true, Lacking::PHYSICS);
+            self.montages.look_again(kit);
+        }
         order.if_lacking.check(&lacking)?;
+        Ok(Drawn {
+            facts: FrameFacts {
+                shown,
+                size: frame.size,
+                is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
+                lacking,
+            },
+            frame,
+            path,
+            print,
+        })
+    }
+
+    /// Кадр ресурсом: текстурой или байтами.
+    pub fn hand(
+        &mut self,
+        order: FrameOrder,
+        kit: &Kit,
+        stop: &AtomicBool,
+    ) -> Result<Supply, Refusal> {
+        let (variant, revision) = (order.need.frozen.variant, order.need.frozen.revision);
+        let (quality, handing) = (order.quality, order.handing);
+        let Drawn {
+            frame,
+            facts,
+            print,
+            ..
+        } = self.draw(order, ColourNotes::Skip, kit, stop)?;
+        let FrameFacts {
+            size,
+            lacking,
+            is_draft,
+            ..
+        } = facts;
         let bytes = bytes_of(size);
         let offer = Offer {
             variant,
@@ -376,11 +545,11 @@ impl Craft for FrameCraft {
                 bytes,
                 ..CopyCost::default()
             },
-            is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
+            is_draft,
             // Который из клипов не нарисовался, отпечаток не знает: в другой раз это мог бы быть другой. Такому кадру
             // отпечатка не дают, и за прежний его не примут.
-            inputs: if is_whole {
-                print_of(&print, size, order.quality, &lacking)
+            inputs: if frame.issues.is_empty() {
+                print_of(&print, size, quality, &lacking)
             } else {
                 String::new()
             },
@@ -388,13 +557,14 @@ impl Craft for FrameCraft {
             // Дольше общего предела ядро всё равно не отдаст.
             keep_for: Duration::MAX,
         };
-        let Handing::Bytes { side } = order.handing else {
+        let Handing::Bytes { side } = handing else {
             return Ok(Supply {
                 offer,
                 resource: Arc::new(SharedFrame(frame)),
             });
         };
         go_on(stop)?;
+        let tools = self.tools.get_or_insert_with(|| Tools::new(kit));
         let handout = match &tools.handout {
             Some(ready) => ready,
             None => {
@@ -422,14 +592,25 @@ impl Craft for FrameCraft {
         })
     }
 
-    fn rest(&mut self) {
+    pub fn put_away(&mut self) {
         self.tools = None;
+        self.noted = NotedPath::default();
         self.montages.rest();
     }
 }
 
+impl Tools {
+    fn new(kit: &Kit) -> Self {
+        Self {
+            renderer: FrameRenderer::new(kit.gpu.clone(), RenderPace::Offline),
+            handout: None,
+            scopes: None,
+        }
+    }
+}
+
 /// Цвет готового кадра: те же числа, что идут в файл, и помечены они там так же.
-fn shown_color() -> ColorMeaning {
+pub(super) fn shown_color() -> ColorMeaning {
     ColorMeaning {
         stage: "display".to_owned(),
         primaries: "bt709".to_owned(),

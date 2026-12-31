@@ -3,6 +3,7 @@ use super::{
     canvas::{HANDLE_SIZE, ViewportTransform},
     guides::Snapped,
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -46,7 +47,7 @@ impl PenStage<'_> {
         let place = hand.plus(snapped.by);
         let tool = &mut state.draw_tool;
         // Двойной щелчок кончает путь там, где щёлкнули первый раз: второй точки он не ставит.
-        if response.double_clicked() {
+        if response.was_double_clicked() {
             return self.finish(tool, Ending::Open);
         }
         let pressed = ui.input(|input| input.pointer.button_pressed(PointerButton::Primary));

@@ -38,7 +38,6 @@ pub enum Occupation {
     Sound,
     /// Нейросети. Сами сети считаются по очереди, одной на программу ([`Kit::neural`](crate::engine::ports::Kit::neural)), а здесь — сколько
     /// работ кормят её разом.
-    #[expect(dead_code, reason = "первой понадобится слежению")]
     Networks,
     /// Помощник в отдельном процессе: его ждут и слушают.
     #[cfg_attr(
@@ -249,10 +248,6 @@ pub struct PriorEdit(Revision);
 impl PriorEdit {
     /// Та, которой кончилась эта команда: так её называет окно. `None` — записи в истории у команды нет: она ничего не изменила или была шагом жеста. Версию ей вернули
     /// прежнюю, от чужой правки, и дописывать к ней нечего.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первым понадобится броску на лицо или предмет")
-    )]
     pub fn of(outcome: &CommandOutcome) -> Option<Self> {
         let own = outcome.is_recorded().then(|| outcome.revision());
         own.map(|revision| Self(Revision(revision.value())))

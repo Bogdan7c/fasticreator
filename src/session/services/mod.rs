@@ -8,21 +8,24 @@
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
 //! | [`media`] | Файлы, звук и речь |
 //! | [`models`] | `models.fetch` и чтение `models.list` |
+//! | [`objects`] | Предметы на картинке: где они на каждом кадре |
 //! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
 pub mod balance;
 pub mod media;
 pub mod models;
+pub mod objects;
 pub mod relink;
 
 use super::works::Served;
 
 /// Все службы. Новая — модуль рядом и строка здесь.
 pub(super) fn all() -> Vec<Served> {
-    let mut own = vec![
+    let mut all = vec![
         Served::by(balance::Balance),
         Served::by(models::Fetch::default()),
         Served::by(relink::Relink),
     ];
-    own.extend(media::all());
-    own
+    all.extend(media::all());
+    all.extend(objects::all());
+    all
 }

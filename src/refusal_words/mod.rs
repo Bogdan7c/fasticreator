@@ -8,6 +8,7 @@ mod engine;
 mod files;
 mod media;
 mod montage;
+mod objects;
 mod variants;
 mod works;
 

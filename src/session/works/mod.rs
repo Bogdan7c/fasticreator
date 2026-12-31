@@ -54,10 +54,6 @@ pub(super) mod turns;
 pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
-#[expect(
-    unused_imports,
-    reason = "первым понадобится окну, которое бросает клип на лицо"
-)]
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
@@ -312,6 +308,13 @@ impl Works {
     fn is_busy(&self, occupation: Occupation) -> bool {
         let row = self.row.as_ref();
         row.is_some_and(|row| row.crew().is_busy(Post::Does(occupation)))
+    }
+
+    /// Занят ли кто-нибудь такой работой.
+    #[cfg(test)]
+    pub(crate) fn is_making(&self, action: &str) -> bool {
+        let service = self.port.service(action);
+        service.is_ok_and(|service| self.is_busy(service.occupation()))
     }
 
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.

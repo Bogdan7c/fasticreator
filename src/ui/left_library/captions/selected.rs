@@ -1,5 +1,5 @@
 //! Полоса под текстом: что сделать с выделенными словами.
-use super::music;
+use super::{correcting, music};
 use crate::{
     config::AppConfig,
     state::{UiState, speech_selection::SelectedWords},
@@ -61,6 +61,7 @@ pub(super) fn show(
         if words.correctable().is_some() {
             let hint = "Fixes the text, the video stays (double-click)";
             if button("Correct", ButtonLook::Raised, enabled, hint) {
+                correcting::open(row.ctx());
                 ask(TranscriptAction::Correct);
             }
         }
