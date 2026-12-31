@@ -107,6 +107,30 @@ struct Trouble {
     is_told: bool,
 }
 
+/// Кому приписать перемены, замеченные на полке.
+#[derive(Clone, Copy)]
+enum Credit<'a> {
+    /// Всё замеченное — одна причина: сторож смотрит сам от ядра, а файл списка читают, правят и пишут под одним замком.
+    Whole(&'a Cause),
+    /// Просьбе достаётся только то, что положила или убрала она сама. Прочее с этой и соседней полки заметили попутно: его
+    /// сделал кто-то другой, и подписывает это ядро.
+    Only(&'a Cause, ShelfName, &'a [ShelfItem]),
+}
+
+impl Credit<'_> {
+    /// Перемены полки по причинам. Чужое идёт первым: так последняя версия — та, что досталась самой просьбе.
+    fn split(self, shelf: ShelfName, changed: Vec<ShelfItem>) -> [(Cause, Vec<ShelfItem>); 2] {
+        match self {
+            Self::Whole(cause) => [(Cause::kernel(), Vec::new()), (cause.clone(), changed)],
+            Self::Only(cause, own_shelf, own) => {
+                let is_own = |item: &ShelfItem| shelf == own_shelf && own.contains(item);
+                let (own, noticed): (Vec<_>, Vec<_>) = changed.into_iter().partition(is_own);
+                [(Cause::kernel(), noticed), (cause.clone(), own)]
+            }
+        }
+    }
+}
+
 /// Снимок одной версии.
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -337,7 +361,7 @@ impl ShelvesHome {
         &self,
         shelf: ShelfName,
         index: Index,
-        cause: &Cause,
+        credit: Credit<'_>,
         show: impl FnOnce(&mut Contents),
     ) -> u64 {
         let mut known = self.known();
@@ -357,7 +381,11 @@ impl ShelvesHome {
         known.troubles.remove(&shelf);
         show(&mut known.contents);
         known.turn += 1;
-        if !is_first && !changed.is_empty() {
+        let told = if is_first { Vec::new() } else { changed };
+        for (cause, changed) in credit.split(shelf, told) {
+            if changed.is_empty() {
+                continue;
+            }
             known.version += 1;
             let version = known.version;
             let stamps = changed.iter().map(|item| ((shelf, item.clone()), version));
@@ -367,7 +395,7 @@ impl ShelvesHome {
                 shelf,
                 items: (changed.len() <= MOST_TOLD).then_some(changed),
             };
-            known.news.push_back(kernel::News::new(cause.clone(), body));
+            known.news.push_back(kernel::News::new(cause, body));
         }
         let version = known.version;
         drop(known);
