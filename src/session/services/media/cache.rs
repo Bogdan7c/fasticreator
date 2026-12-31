@@ -168,13 +168,20 @@ fn told_of(usage: &CacheUsage) -> Value {
 pub const FREED: &str = "freed";
 const KINDS: &str = "kinds";
 
+/// Полки, которые не тронули: их пишут прямо сейчас и не отпустили.
+pub const HELD: &str = "held";
+/// Полки, которые не тронули: они нужны идущему экспорту.
+pub const AFTER_EXPORT: &str = "after_export";
+/// Что можно очистить и под экспортом.
+pub const NOW: &str = "now";
+
 /// Кончает работу рассказом о том, сколько освободили и сколько теперь занято.
-fn ended(swept: Swept) -> Result<Made, Refusal> {
-    match swept.left {
-        Ok(usage) => Ok(Made::told(Map::from_iter([
-            ("bytes".to_owned(), told_of(&usage)),
+fn ended(swept: &Swept) -> Result<Map<String, Value>, Refusal> {
+    match &swept.left {
+        Ok(usage) => Ok(Map::from_iter([
+            ("bytes".to_owned(), told_of(usage)),
             (FREED.to_owned(), json!(swept.freed)),
-        ]))),
+        ])),
         Err(error) if error.kind() == io::ErrorKind::Interrupted => Err(left()),
         Err(error) => {
             eprintln!("Кеш не прибран: {error}");
@@ -186,14 +193,34 @@ fn ended(swept: Swept) -> Result<Made, Refusal> {
     }
 }
 
-/// Экспорт читает и дописывает эти полки другой программой: попросить её отпустить их нельзя, а стереть под ней — оставить видео без маски.
-fn not_in_export(kinds: &[CacheKind], tools: &Tools) -> Result<(), Refusal> {
-    let mut own = kinds.iter().filter(|kind| kind.is_used_by_export());
-    if !tools.attention.is_exporting() || own.next().is_none() {
-        return Ok(());
+/// Что из этого можно стереть прямо сейчас, а что — когда кончится экспорт. Он читает и дописывает свои полки другой программой: попросить её отпустить их нельзя, а стереть
+/// под ней — оставить видео без маски.
+fn beside_export(kinds: &[CacheKind], tools: &Tools) -> (Vec<CacheKind>, Vec<CacheKind>) {
+    if !tools.attention.is_exporting() {
+        return (kinds.to_vec(), Vec::new());
     }
-    let refusal = Refusal::new(RefusalCode::NotAllowedHere).because(reasons::CACHE_IN_EXPORT);
-    Err(refusal.in_field(KINDS))
+    kinds.iter().partition(|kind| !kind.is_used_by_export())
+}
+
+/// Не тронули ничего: всё названное занято.
+fn all_taken(after_export: &[CacheKind], held: &[CacheKind]) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::NotAllowedHere).in_field(KINDS);
+    if after_export.is_empty() {
+        let refusal = refusal.because(reasons::CACHE_HELD);
+        return refusal.with(HELD, json!(held));
+    }
+    let now = CacheKind::ALL
+        .into_iter()
+        .filter(|kind| !kind.is_used_by_export());
+    let refusal = refusal
+        .because(reasons::CACHE_IN_EXPORT)
+        .with(AFTER_EXPORT, json!(after_export))
+        .with(NOW, json!(now.collect::<Vec<_>>()));
+    if held.is_empty() {
+        refusal
+    } else {
+        refusal.with(HELD, json!(held))
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -218,7 +245,7 @@ impl Craft for Clear {
     fn described(&self) -> Described {
         Described {
             id: CLEAR,
-            summary: "Стирает из кеша готовое названных видов; сколько занимает каждый, говорит `engine.cache`. Нужное открытому проекту посчитается снова. Туда ещё пишут — ждёт, пока запись кончится, а под идущим экспортом того, что ему нужно, не трогает. Итог — `bytes`, сколько занято \
+            summary: "Стирает из кеша готовое названных видов; сколько занимает каждый, говорит `engine.cache`. Нужное открытому проекту посчитается снова. Туда ещё пишут — ждёт, пока запись кончится, а под идущим экспортом того, что ему нужно, не трогает: такое названо в `after_export`, остальное стирают. Итог — `bytes`, сколько занято \
                       каждым видом, и `freed`, сколько стёрли на самом деле.",
             doing: "Clearing the cache",
             occupation: Occupation::Files,
@@ -228,7 +255,11 @@ impl Craft for Clear {
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             answer: Map::new(),
-            refusals: &[reasons::CACHE_NOT_CLEARED, reasons::CACHE_IN_EXPORT],
+            refusals: &[
+                reasons::CACHE_NOT_CLEARED,
+                reasons::CACHE_IN_EXPORT,
+                reasons::CACHE_HELD,
+            ],
         }
     }
 
@@ -250,13 +281,22 @@ impl Craft for Clear {
 
     fn make(&self, input: &ClearInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        not_in_export(&input.kinds, tools)?;
+        let (kinds, after_export) = beside_export(&input.kinds, tools);
+        if kinds.is_empty() {
+            return Err(all_taken(&after_export, &[]));
+        }
         let steps = underway.steps();
-        let cache = &tools.media.cache;
-        let swept = cache.clear(&input.kinds, &|| steps.should_stop());
+        let swept = tools.media.cache.clear(&kinds, &|| steps.should_stop());
         // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
         tools.afresh.all();
-        ended(swept)
+        let mut told = ended(&swept)?;
+        if swept.held.len() == kinds.len() {
+            return Err(all_taken(&after_export, &swept.held));
+        }
+        let left_alone = [(AFTER_EXPORT, after_export), (HELD, swept.held)];
+        let left_alone = left_alone.into_iter().filter(|(_, own)| !own.is_empty());
+        told.extend(left_alone.map(|(name, own)| (name.to_owned(), json!(own))));
+        Ok(Made::told(told))
     }
 
     #[cfg(test)]
@@ -348,7 +388,8 @@ impl Craft for Tidy {
     fn make(&self, errand: &TidyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let care = &underway.tools().media.cache;
         let steps = underway.steps();
-        ended(care.tidy(&errand.0, &|| steps.should_stop()))
+        let swept = care.tidy(&errand.0, &|| steps.should_stop());
+        ended(&swept).map(Made::told)
     }
 
     #[cfg(test)]

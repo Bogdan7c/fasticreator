@@ -1,5 +1,6 @@
 //! Отказы служб о файлах, звуке и речи словами.
 use super::works::work_refusal_text;
+use crate::engine::cache_care::CacheKind;
 use kernel::reasons;
 use protocol::{Refusal, Value};
 use std::{io::ErrorKind, path::Path};
@@ -8,9 +9,6 @@ use std::{io::ErrorKind, path::Path};
 pub(super) fn words_for(reason: &str) -> Option<&'static str> {
     Some(match reason {
         reasons::CAPTIONS_NONE => "There are no visible subtitles here.",
-        reasons::CACHE_IN_EXPORT => {
-            "The export that is running needs this. Clear it when the export ends."
-        }
         reasons::CACHE_NOT_CLEARED => "Some of the cache could not be removed from the disk.",
         reasons::MEDIA_NO_FILE => "This was made in the editor and has no file to read again.",
         reasons::MEDIA_IS_TEMPLATE => "This is a graphic template. Import it into Templates.",
@@ -21,6 +19,27 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         }
         _ => return None,
     })
+}
+
+/// Отказ, в котором важны подробности. `None` — причина не отсюда.
+pub(super) fn told_in_full(refusal: &Refusal) -> Option<String> {
+    let shelves = |name: &str| {
+        let kinds = refusal.details.get(name).cloned().unwrap_or_default();
+        let kinds: Vec<CacheKind> = serde_json::from_value(kinds).unwrap_or_default();
+        kinds.into_iter().map(CacheKind::label).collect::<Vec<_>>()
+    };
+    match refusal.reason.as_deref()? {
+        reasons::CACHE_IN_EXPORT => Some(format!(
+            "The export that is running needs this: {}. Clear it when the export ends. You can clear these now: {}.",
+            shelves("after_export").join(", "),
+            shelves("now").join(", "),
+        )),
+        reasons::CACHE_HELD => Some(format!(
+            "Still being written to the disk: {}. Try again in a moment.",
+            shelves("held").join(", ")
+        )),
+        _ => None,
+    }
 }
 
 /// Что с файлом не так: продолжение фразы «файл не читается: …». `None` — беда не с ним.
@@ -91,11 +110,13 @@ mod tests {
     use super::*;
     use crate::refusal_words::core_refusal_text;
     use protocol::RefusalCode;
+    use serde_json::json;
 
     #[test]
     fn every_reason_of_a_media_service_has_its_own_words() {
         let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
         for reason in [
+            reasons::CACHE_HELD,
             reasons::CACHE_IN_EXPORT,
             reasons::CACHE_NOT_CLEARED,
             reasons::CAPTIONS_NONE,
@@ -140,5 +161,19 @@ mod tests {
         let silent = Refusal::new(RefusalCode::Failed).because(reasons::EXECUTORS_STUCK);
         let silent = subtitles_not_saved_text(&silent);
         assert!(silent.contains("disk that does not answer"), "{silent}");
+    }
+
+    /// Чего не очистить сейчас, названо теми же словами, что и на странице настроек, а рядом — что очистить можно.
+    #[test]
+    fn a_taken_shelf_is_named_as_in_the_settings() {
+        let refusal = Refusal::new(RefusalCode::NotAllowedHere)
+            .because(reasons::CACHE_IN_EXPORT)
+            .with("after_export", json!([CacheKind::Cutouts]))
+            .with("now", json!([CacheKind::Frames, CacheKind::Proxies]));
+        assert_eq!(
+            work_refusal_text(&refusal, None),
+            "The export that is running needs this: Object masks. Clear it when the export ends. \
+             You can clear these now: Rendered frames, Proxies."
+        );
     }
 }

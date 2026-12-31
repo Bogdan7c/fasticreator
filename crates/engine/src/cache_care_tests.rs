@@ -211,3 +211,18 @@ fn a_write_and_a_clearing_never_meet() {
         assert!(film.exists(), "написанное после очистки цело");
     });
 }
+
+/// Полку не отпускают. Её оставляют как есть и называют, а соседнюю чистят всё равно.
+#[test]
+fn a_shelf_that_is_held_too_long_is_left_alone() {
+    let home = Home::new("held");
+    let care = CacheCare::of(home.0.clone());
+    let film = home.put(CacheKind::Cutouts, "00000000000000aa", 100, 0);
+    let frames = home.put(CacheKind::Frames, "00000000000000bb", 40, 0);
+    let _writing = care.write(CacheKind::Cutouts, &|| false).unwrap();
+    let kinds = [CacheKind::Cutouts, CacheKind::Frames];
+    let swept = care.clear_within(Duration::ZERO, &kinds, &|| false);
+    assert_eq!((swept.freed, swept.held), (40, vec![CacheKind::Cutouts]));
+    assert!(film.exists() && !frames.exists());
+    assert_eq!(care.era(CacheKind::Cutouts), 0, "прежнему можно верить");
+}

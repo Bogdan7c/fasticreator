@@ -7,7 +7,9 @@ use crate::{
     },
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, fake::FakeRunner},
     model::time::{Time, TimeRange},
-    session::services::media::cache::{CLEAR, CacheRules, CacheShelf, FREED, TIDY},
+    session::services::media::cache::{
+        AFTER_EXPORT, CLEAR, CacheRules, CacheShelf, FREED, NOW, TIDY,
+    },
 };
 
 /// Кеш в своей папке и ряд, который его прибирает.
@@ -196,15 +198,29 @@ fn what_an_export_needs_is_not_cleared_under_it() {
     });
     let bench = &cache.bench;
     exports(&desk);
-    let clears = |kind| bench.ended(bench.orders(bench.owner, CLEAR, json!({ "kinds": [kind] })));
-    let JobState::Failed { refusal } = clears("cutouts") else {
+    let masks = json!({ "kinds": ["cutouts"] });
+    let ended = bench.ended(bench.orders(bench.owner, CLEAR, masks));
+    let JobState::Failed { refusal } = ended else {
         panic!("маски стёрли под экспортом");
     };
     assert_eq!(refusal.reason.as_deref(), Some(reasons::CACHE_IN_EXPORT));
+    assert_eq!(refusal.details[AFTER_EXPORT], json!(["cutouts"]));
+    let now = refusal.details[NOW].as_array().unwrap();
+    assert!(now.contains(&json!("frames")) && !now.contains(&json!("cutouts")));
     assert_eq!(bench.engine.cache().era(CacheKind::Cutouts), 0);
-    let ended = clears("frames");
-    assert!(matches!(ended, JobState::Done { .. }), "{ended:?}");
+
+    // Просят всё сразу: разрешённое стирают, а остальное называют.
+    let every = json!({ "kinds": CacheKind::ALL });
+    let ended = bench.ended(bench.orders(bench.owner, CLEAR, every));
+    let JobState::Done { result } = ended else {
+        panic!("разрешённое не стёрто: {ended:?}");
+    };
+    let result = result.unwrap();
+    assert_eq!(result[FREED], json!(1_000));
+    let left_alone = result[AFTER_EXPORT].as_array().unwrap();
+    assert_eq!(left_alone.len(), CacheKind::ALL.len() - now.len());
     assert!(!cache.is_kept());
+    assert_eq!(bench.engine.cache().era(CacheKind::Cutouts), 0);
 }
 
 /// Чистить можно только названное, и чужой программе — только с правом на устройство программы.

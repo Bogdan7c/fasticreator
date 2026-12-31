@@ -77,6 +77,9 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             "Nobody knows how this work ended. Check the result before you start it again."
         }
         reason => {
+            if let Some(text) = media::told_in_full(refusal) {
+                return text;
+            }
             let own = reason.and_then(media::words_for);
             own.unwrap_or_else(|| core_refusal_text(refusal))
         }

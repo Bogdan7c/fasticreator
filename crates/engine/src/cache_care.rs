@@ -3,7 +3,7 @@
 //! Своего потока здесь нет: на диск ходят в потоке того, кто попросил, а сколько там лежало в последний раз, помнит для остальных [`CacheFill`].
 pub use crate::cache_kind::CacheKind;
 
-use crate::cache_gate::{CacheGates, Writing};
+use crate::cache_gate::{CacheGates, NotClosed, Writing};
 use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
@@ -14,6 +14,8 @@ use std::{
 
 /// Этим пользовались только что: убирать такое ради места нельзя, его тут же посчитали бы снова.
 const RECENT: Duration = Duration::from_secs(10 * 60);
+/// Дольше этого занятую полку не ждут. Не настройка: занимают её на мгновение, и столько её держит только тот, кто завис на диске.
+const LET_GO_WITHIN: Duration = Duration::from_secs(10);
 /// Свободной держат такую долю предела.
 const ROOM_SHARE: u64 = 20;
 /// Длина имени готового расчёта: отпечаток того, из чего он сделан.
@@ -89,6 +91,8 @@ impl CacheFill {
 pub struct Swept {
     /// Сколько байт стёрли на самом деле, даже если довести дело до конца не вышло.
     pub freed: u64,
+    /// Полки, которых так и не отпустили: на них ничего не тронули.
+    pub held: Vec<CacheKind>,
     /// Сколько занято теперь. Отказ — стёрлось не всё, бросили на полпути или не сосчитали.
     pub left: io::Result<CacheUsage>,
 }
@@ -139,23 +143,38 @@ impl CacheCare {
         self.look_after(done, freed, should_stop)
     }
 
-    /// Стирает всё готовое этих видов. Кто-то ещё пишет туда — ждёт, пока он отпустит полку.
+    /// Стирает всё готовое этих видов. На полку ещё пишут — ждёт, пока её отпустят, а не дождалась — оставляет как есть: остальных это не касается.
     pub fn clear(&self, kinds: &[CacheKind], should_stop: &dyn Fn() -> bool) -> Swept {
-        let Some(closed) = self.gates.close(kinds, should_stop) else {
-            return Swept {
-                freed: 0,
-                left: Err(stopped()),
-            };
-        };
-        let mut freed = 0;
+        self.clear_within(LET_GO_WITHIN, kinds, should_stop)
+    }
+
+    /// То же, но ждать полку можно вот столько.
+    fn clear_within(
+        &self,
+        patience: Duration,
+        kinds: &[CacheKind],
+        should_stop: &dyn Fn() -> bool,
+    ) -> Swept {
+        let (mut freed, mut held) = (0, Vec::new());
         let mut done = Ok(());
         for kind in kinds {
+            let closed = match self.gates.close(*kind, patience, should_stop) {
+                Ok(closed) => closed,
+                Err(NotClosed::Held) => {
+                    held.push(*kind);
+                    continue;
+                }
+                Err(NotClosed::Stopped) => {
+                    done = Err(stopped());
+                    break;
+                }
+            };
             let cleared = clear(&self.home.join(kind.folder()), should_stop, &mut freed);
             done = done.and(cleared);
+            drop(closed);
         }
-        // Считать занятое долго, а полки нужны писателям уже сейчас.
-        drop(closed);
-        self.look_after(done, freed, should_stop)
+        let swept = self.look_after(done, freed, should_stop);
+        Swept { held, ..swept }
     }
 
     /// Сколько занято теперь, узнают, чем бы уборка ни кончилась.
@@ -169,7 +188,11 @@ impl CacheCare {
             self.fill.learn(usage);
             done.map(|()| usage)
         });
-        Swept { freed, left }
+        Swept {
+            freed,
+            held: Vec::new(),
+            left,
+        }
     }
 }
 
