@@ -93,6 +93,13 @@ impl Window {
         }
     }
 
+    /// Рисует кадры, пока все файлы, о которых просили, не лягут в проект или не кончатся отказом.
+    pub(super) fn wait_for_files(&mut self) {
+        self.wait_until("файлы прочитаны", |window| {
+            window.app().asked_works.is_empty()
+        });
+    }
+
     /// Рисует кадры, пока не сбудется: работу делает другой поток, и когда он кончит, кадрам неизвестно.
     pub(super) fn wait_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
         let deadline = Instant::now() + PATIENCE;

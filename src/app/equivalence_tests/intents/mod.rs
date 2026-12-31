@@ -6,6 +6,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
 mod editing;
+mod files;
 mod picture;
 mod project;
 mod sound;
@@ -20,7 +21,13 @@ pub(super) const ACCEPT: &Intent = &project::ACCEPT;
 pub(super) const CUT_WORD: &Intent = &sound::CUT_WORD;
 
 pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
-    let areas = [editing::ALL, picture::ALL, sound::ALL, project::ALL];
+    let areas = [
+        editing::ALL,
+        picture::ALL,
+        sound::ALL,
+        project::ALL,
+        files::ALL,
+    ];
     areas.into_iter().flatten().copied()
 }
 
@@ -31,6 +38,8 @@ pub(super) enum Ends {
     Done { undo_in: VariantId },
     /// Сделано, но истории это не касается: настройки и полки отменой не возвращают.
     Kept,
+    /// Сделано вне проекта и вне настроек. След — файл, например — сверяет само намерение.
+    Outside,
     /// Ядро отказало этой причиной.
     Refused(&'static str),
 }

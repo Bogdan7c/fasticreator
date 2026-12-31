@@ -163,6 +163,9 @@ operations::reasons! {
     MEDIA_FILE_RESTLESS = "media.file_restless", "Файл меняется чаще, чем на него смотрят, и прочесть его не выходит. Обновится он, когда успокоится.";
     MEDIA_DISK_SILENT = "media.disk_silent", "Диск, на котором лежит файл, не отвечает.";
     MEDIA_NO_FILE = "media.no_file", "Перечитывать нечего: эта вещь сделана в редакторе, а не взята из файла.";
+    MEDIA_IS_TEMPLATE = "media.is_template", "Это шаблон графики: в проект он не ложится. На полку его кладёт shelf.import, полка templates.";
+    MEDIA_ONE_PICTURE = "media.one_picture", "Картинка у частиц одна: с for называют один файл.";
+    MEDIA_NOT_A_PICTURE = "media.not_a_picture", "Картинкой частиц становится картинка или видео, а не рисунок SVG и не таблица.";
     MEDIA_NOT_WANTED = "media.not_wanted", "Пока файл читали, того, для чего его просили, не стало.";
     DRAWING_UNREADABLE = "drawing.unreadable", "Файл — не рисунок SVG, или нарисовать в нём нечего. Что с ним не так, сказано в why.";
     TABLE_UNREADABLE = "table.unreadable", "Таблица не прочиталась. Что с ней не так, сказано в why.";

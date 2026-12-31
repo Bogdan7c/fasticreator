@@ -129,20 +129,37 @@ impl Ticket {
         self.look(session, link).state
     }
 
-    /// Как дела у каждой из `count` работ заказа, в том порядке, в каком о них просили. Отказали всему заказу — так кончилась каждая.
-    pub fn each(&self, session: &Session, link: Link, count: usize) -> Vec<JobState> {
-        let placed = match *self.fate() {
-            Fate::Taken(PlacedOrder::Series { first, .. }) => Some(first),
-            _ => None,
+    /// Как дела у работы заказа с этим местом. Отказали всему заказу или его ещё составляют — так дела у каждой.
+    pub fn look_at_nth(&self, session: &Session, link: Link, at: usize) -> JobState {
+        match self.nth(at) {
+            Some(job) => {
+                let job = session.job(link, job);
+                job.map_or_else(|refusal| JobState::Failed { refusal }, |job| job.state)
+            }
+            None => self.state(session, link),
+        }
+    }
+
+    fn nth(&self, at: usize) -> Option<JobId> {
+        let first = match *self.fate() {
+            Fate::Taken(PlacedOrder::Series { first, .. }) => first,
+            _ => return None,
         };
-        let Some(first) = placed else {
-            return vec![self.state(session, link); count];
-        };
-        let state = |at: u64| {
-            let job = session.job(link, JobId(first.0 + at));
-            job.map_or_else(|refusal| JobState::Failed { refusal }, |job| job.state)
-        };
-        (0_u64..).take(count).map(state).collect()
+        Some(JobId(first.0.saturating_add(at as u64)))
+    }
+
+    /// Останавливает одну работу заказа, остальные идут дальше. `false` — просьбу ещё составляют, и останавливать пока нечего.
+    pub fn give_up_nth(&self, session: &Session, link: Link, at: usize) -> bool {
+        if matches!(*self.fate(), Fate::Underway) {
+            return false;
+        }
+        if let Some(job) = self.nth(at)
+            && let Err(refusal) = session.cancel_job(link, job)
+        {
+            // Кончилась сама раньше, чем её остановили.
+            eprintln!("Работу не остановить: {:?}", refusal.reason);
+        }
+        true
     }
 
     /// Больше не нужно, и неважно, успела ли из просьбы выйти работа. Кончилась сама — останавливать нечего.

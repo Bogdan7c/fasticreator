@@ -278,6 +278,11 @@ impl Works {
         }
     }
 
+    /// Возьмутся ли сейчас за такую работу. Отказ говорит почему.
+    pub fn ready(&self, action: &str) -> Result<(), Refusal> {
+        Actions::ready(&*self.port, action)
+    }
+
     /// Чем занята такая работа, словами для человека. `None` — это не служба: экспорт рассказывает о себе сам.
     pub fn doing(&self, action: &str) -> Option<&'static str> {
         self.port.service(action).ok().map(Service::doing)

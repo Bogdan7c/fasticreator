@@ -93,6 +93,8 @@ pub(super) struct EngineServices {
     #[cfg(test)]
     pub(super) fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
+    pub(super) fake_files: crate::session::works::fake::FakeFiles,
+    #[cfg(test)]
     pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     pub(super) fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
@@ -246,6 +248,8 @@ impl EngineServices {
             #[cfg(test)]
             fake_microphone: Default::default(),
             #[cfg(test)]
+            fake_files: Default::default(),
+            #[cfg(test)]
             fake_voices: Default::default(),
             #[cfg(test)]
             fake_tracker: Default::default(),
@@ -278,6 +282,7 @@ impl EngineServices {
         let playback = crate::engine::fake::FakePlayback::default();
         let exports = crate::export::fake::FakeRunner::default();
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
+        let files = crate::session::works::fake::FakeFiles::default();
         let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
         let faces = crate::engine::face_finding::fake::FakeFaceFinding::default();
@@ -341,12 +346,13 @@ impl EngineServices {
             samples: SampleDesk::default(),
             speech: Box::new(speech.clone()),
             models: Arc::new(models.clone()),
-            examine: crate::session::works::fake::examine_by_name(),
+            examine: files.examine(),
             // Файлы окно пишет в проверках по-настоящему, поэтому и книга настоящая. Одна на все: страница у каждого запуска своя.
             drafts: DraftBook::at(std::env::temp_dir().join("fasticreator-test-drafts")),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,
+            fake_files: files,
             fake_voices: voices,
             fake_tracker: tracker,
             fake_faces: faces,

@@ -107,6 +107,7 @@ fn everything_outside_the_document_is_in_the_guide() {
             "diagnostics.",
             "drawing.problems",
             "engine.",
+            "media.imports",
             "models.",
             "table.problems",
         ]

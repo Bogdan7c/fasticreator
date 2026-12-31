@@ -67,7 +67,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
             stage.undo(undo_in);
             Some(stage.document(undo_in))
         }
-        Ends::Done { .. } | Ends::Kept | Ends::Refused(_) => None,
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Refused(_) => None,
     };
     let seen = Seen {
         refusal,
@@ -257,6 +257,10 @@ pub(super) fn all_ways_agree(intent: &Intent) {
                 "{}: рука ничего не сделала",
                 intent.name
             );
+        }
+        Ends::Outside => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            assert_eq!(hand.documents[0], before, "{}: тронут проект", intent.name);
         }
         Ends::Refused(reason) => {
             assert_eq!(hand.refusal.as_deref(), Some(reason), "{}", intent.name);

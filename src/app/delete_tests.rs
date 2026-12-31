@@ -8,10 +8,7 @@ use super::{
 use crate::{
     editor::{CompoundEdit, CopiesEdit, EditorAction, EditorCommand, ParticlesEdit, PinEdit},
     library::{CardKey, LibraryTab},
-    media::{
-        MediaPath, MediaService, MockMediaProvider, MockScenario, capability::MediaFeature,
-        mock::MockOutcome,
-    },
+    media::MediaPath,
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
@@ -29,6 +26,7 @@ use crate::{
         time::TimeRange,
         tracking::scene,
     },
+    session::works::fake::FileAnswer,
     spoken::WordKey,
     state::{
         UiState,
@@ -535,9 +533,7 @@ impl Bench {
     }
 
     fn begin_an_import(&mut self) {
-        let silent = MockScenario::default()
-            .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever);
-        self.app().media = MediaService::new(Box::new(MockMediaProvider::new(silent)));
+        self.app().fake_files.answer(FileAnswer::Silent);
         let path = MediaPath::new("/tmp/unfinished.mp4").unwrap();
         self.app().enqueue_imports(&[path]);
         self.window.settle();

@@ -21,10 +21,8 @@ use crate::editor::{CompoundEdit, EditorAction, EditorCommand};
 use crate::library::{CardKey, CardState, resolve_card};
 // Импортируем намерения панели библиотеки: проверки идут тем же маршрутом, что кнопка.
 use crate::ui::left_library::LibraryAction;
-// Импортируем намерение и настройку мока: импорт идёт через медиасервис.
-use crate::media::capability::MediaFeature;
-use crate::media::mock::MockOutcome;
-use crate::media::{MediaService, MockMediaProvider, MockScenario};
+// Чтением файлов распоряжается тест: файлы читает служба ядра.
+use crate::session::works::fake::FileAnswer;
 // Импортируем виды материала и политику удаления источника.
 use crate::model::media::{MediaKind, MediaRemovalPolicy};
 use crate::model::project::Seating;
@@ -39,8 +37,8 @@ use egui::{Context, Event, Pos2, Rect, Vec2};
 // Импортируем владельца документа для сборки документов теста.
 use crate::model::project::Project;
 
-// Сколько кадров даётся разбору файла: задержка мока плюс запас.
-const PROBE_FRAMES: usize = 6;
+// Дольше этого чтения файла не ждут: тест обязан упасть, а не зависнуть.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 // Сколько файлов ставится в очередь в проверке длинного списка.
 const LONG_LIST: usize = 40;
 
@@ -127,19 +125,27 @@ fn app_with_media_files(project: Project, files: &[&str]) -> EditorApp {
     app
 }
 
-// Ставим приложению сценарий мока: сценарий задаёт исход и задержку разбора.
-fn attach_scenario(app: &mut EditorApp, scenario: MockScenario) {
-    // Заменяем исполнителя службы: сценарий задаёт задержки и исходы ответов.
-    app.media = MediaService::new(Box::new(MockMediaProvider::new(scenario)));
+// Рисуем кадры, пока не случится то, чего ждёт тест: файлы читает служба в своих потоках, и часы окна ей не указ.
+fn frames_until(
+    context: &Context,
+    app: &mut EditorApp,
+    start: f64,
+    is_so: impl Fn(&EditorApp) -> bool,
+) {
+    let deadline = std::time::Instant::now() + PATIENCE;
+    let mut time = start;
+    while !is_so(app) {
+        assert!(std::time::Instant::now() < deadline, "не дождались");
+        let _ = run_frame(context, app, Vec::new(), time);
+        // Часы egui идут только вперёд, но далеко за время ожидания уйти не должны.
+        time += 0.0001;
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
-// Прогоняем несколько кадров: разбор отвечает по часам, а часы двигает кадр.
-fn advance(context: &Context, app: &mut EditorApp, frames: usize, start: f64) {
-    // Первый кадр отправляет файлы на разбор, следующие забирают ответы.
-    for step in 0..frames {
-        // Кадр без ввода: время двигается, разбор идёт.
-        let _ = run_frame(context, app, Vec::new(), start + 0.05 * (step as f64 + 1.0));
-    }
+// Ждём, пока все файлы лягут в проект или кончатся отказом.
+fn read_files(context: &Context, app: &mut EditorApp, start: f64) {
+    frames_until(context, app, start, |app| app.asked_works.is_empty());
 }
 
 // Находим прямоугольники карточек библиотеки по цвету их фона.
@@ -235,13 +241,13 @@ fn import_through_the_dialog_turns_a_file_into_a_source() {
     assert_eq!(app.imports().jobs().len(), 1);
     assert!(app.document().media_sources().is_empty());
     // Разбор идёт и отвечает по часам кадра.
-    advance(&context, &mut app, PROBE_FRAMES, 0.1);
+    read_files(&context, &mut app, 0.1);
     // Источник появился в документе один.
     assert_eq!(app.document().media_sources().len(), 1);
     // Имя источника — имя файла из диалога.
     let source = &app.document().media_sources()[0];
     assert_eq!(source.name(), "Interview.mp4");
-    // Вид подтверждён разбором, а не расширением: мок объявил видеоматериал.
+    // Вид подтверждён разбором, а не расширением: прочитано видео.
     assert_eq!(source.kind(), MediaKind::Video);
     // Геометрия видеопотока из SourceReport пережила import boundary и сохранена в документе.
     assert_eq!(
@@ -288,7 +294,7 @@ fn several_files_land_with_their_own_metadata() {
     // Все три файла стоят в очереди.
     assert_eq!(app.imports().jobs().len(), 3);
     // Разбор идёт порциями и отвечает по часам кадра.
-    advance(&context, &mut app, PROBE_FRAMES, 0.1);
+    read_files(&context, &mut app, 0.1);
     // В документе три источника.
     assert_eq!(app.document().media_sources().len(), 3);
     // Собираем длительности источников.
@@ -333,14 +339,8 @@ fn several_files_land_with_their_own_metadata() {
 fn failed_analysis_is_visible_and_can_be_retried() {
     // Приложение с одним файлом в диалоге.
     let mut app = app_with_media_files(empty_project_with_track(), &["/media/broken.mp4"]);
-    // Мок отказывает разбору: причина называет нечитаемый материал.
-    attach_scenario(
-        &mut app,
-        MockScenario::default().with_outcome(
-            MediaFeature::SourceAnalysis,
-            MockOutcome::Failed(crate::media::MediaFailure::DecodeFailed),
-        ),
-    );
+    // Файл не читается: причина называет нечитаемый материал.
+    app.fake_files.answer(FileAnswer::Unreadable);
     // Контекст один на все кадры.
     let context = Context::default();
     // Первый кадр раскладывает панели.
@@ -351,7 +351,7 @@ fn failed_analysis_is_visible_and_can_be_retried() {
     run_frame(&context, &mut app, pointer_events(import, true), 0.05);
     run_frame(&context, &mut app, pointer_events(import, false), 0.08);
     // Разбор идёт и отказывает.
-    advance(&context, &mut app, PROBE_FRAMES, 0.1);
+    read_files(&context, &mut app, 0.1);
     // Источник в документ не попал: отказ не выдаётся за успех.
     assert!(app.document().media_sources().is_empty());
     // Строка импорта осталась и несёт причину отказа.
@@ -379,11 +379,11 @@ fn failed_analysis_is_visible_and_can_be_retried() {
     // Повтор допустим только у отказавшей строки.
     let import_id = job.id();
     // Исполнитель снова умеет разбирать: повтор должен пройти.
-    attach_scenario(&mut app, MockScenario::default());
+    app.fake_files.answer(FileAnswer::Read);
     // Повтор уходит тем же маршрутом, что и кнопка на карточке.
     app.apply_library_actions(vec![LibraryAction::RetryImport { import: import_id }]);
     // Разбор повторяется и отвечает.
-    advance(&context, &mut app, PROBE_FRAMES, 1.0);
+    read_files(&context, &mut app, 1.0);
     // Файл стал источником документа: повтор действительно работает.
     assert_eq!(app.document().media_sources().len(), 1);
     assert!(app.imports().jobs().is_empty());
@@ -394,12 +394,8 @@ fn failed_analysis_is_visible_and_can_be_retried() {
 fn cancelled_analysis_closes_the_row_without_a_source() {
     // Приложение с одним файлом в диалоге.
     let mut app = app_with_media_files(empty_project_with_track(), &["/media/slow.mp4"]);
-    // Мок не отвечает на разбор: строка останется в состоянии разбора до отмены.
-    attach_scenario(
-        &mut app,
-        MockScenario::default()
-            .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever),
-    );
+    // Чтение не отвечает: строка останется в состоянии разбора до отмены.
+    app.fake_files.answer(FileAnswer::Silent);
     // Контекст один на все кадры.
     let context = Context::default();
     // Первый кадр раскладывает панели.
@@ -409,8 +405,10 @@ fn cancelled_analysis_closes_the_row_without_a_source() {
     // Клик по кнопке ввоза и отпускание.
     run_frame(&context, &mut app, pointer_events(import, true), 0.05);
     run_frame(&context, &mut app, pointer_events(import, false), 0.08);
-    // Разбор отправлен и не отвечает: строка ждёт ответа.
-    advance(&context, &mut app, PROBE_FRAMES, 0.1);
+    // Файл читают, и ответа нет: строка ждёт.
+    frames_until(&context, &mut app, 0.1, |app| {
+        app.imports().jobs()[0].is_probing()
+    });
     // Источник не появился: разбор ещё идёт.
     assert!(app.document().media_sources().is_empty());
     // Одна строка ждёт ответа.
@@ -424,7 +422,7 @@ fn cancelled_analysis_closes_the_row_without_a_source() {
     // Подтверждение ещё не пришло: нажатие не равно отмене, строка на месте.
     assert_eq!(app.imports().jobs().len(), 1);
     // Исполнитель подтверждает отмену событием: кадры забирают ответ.
-    advance(&context, &mut app, PROBE_FRAMES, 1.0);
+    read_files(&context, &mut app, 1.0);
     // Строка закрылась подтверждением, источник в документ не попал.
     assert!(app.imports().jobs().is_empty());
     assert!(app.document().media_sources().is_empty());
@@ -520,12 +518,8 @@ fn a_long_import_keeps_the_window_alive() {
     let paths: Vec<&str> = names.iter().map(String::as_str).collect();
     // Приложение с подставным диалогом.
     let mut app = app_with_media_files(empty_project_with_track(), &paths);
-    // Мок не отвечает: проверяется живучесть интерфейса при висящих запросах.
-    attach_scenario(
-        &mut app,
-        MockScenario::default()
-            .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever),
-    );
+    // Чтение не отвечает: проверяется живучесть интерфейса, пока файлы читают.
+    app.fake_files.answer(FileAnswer::Silent);
     // Контекст один на все кадры.
     let context = Context::default();
     // Первый кадр раскладывает панели.
@@ -701,7 +695,7 @@ fn files_dropped_into_the_window_join_the_queue() {
     // Файл встал в очередь импорта.
     assert_eq!(app.imports().jobs().len(), 1);
     // Разбор идёт и отвечает по часам кадра.
-    advance(&context, &mut app, PROBE_FRAMES, 0.2);
+    read_files(&context, &mut app, 0.2);
     // Источник появился в документе.
     assert_eq!(app.document().media_sources().len(), 1);
     // Второй кадр с тем же файлом вторую строку не создаёт: файл уже источник.
@@ -874,7 +868,7 @@ fn a_late_picture_finds_its_particles_in_another_montage() {
     app.ask_for_file(crate::app::file_dialogs::FilePurpose::ParticlePicture(clip));
     app.open_sequence(SequenceId::Compound(graphic));
     app.state.select_clip(title);
-    advance(&context, &mut app, PROBE_FRAMES, 0.0);
+    read_files(&context, &mut app, 0.0);
     let media = app.document().media_sources()[0].id();
     let main = app.controller.confirmed_document();
     let simulation = main.clip(clip).unwrap().simulation().unwrap();
@@ -896,7 +890,7 @@ fn a_file_from_the_disk_becomes_every_particle() {
         simulation.picture().cloned()
     };
     assert_eq!(picture(&app), None, "файл ещё не разобран");
-    advance(&context, &mut app, PROBE_FRAMES, 0.0);
+    read_files(&context, &mut app, 0.0);
     let media = app.document().media_sources()[0].id();
     let expected = crate::model::simulation::ParticlePicture::Media(media);
     assert_eq!(picture(&app), Some(expected.clone()));

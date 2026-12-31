@@ -9,6 +9,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
     Some(match reason {
         reasons::CAPTIONS_NONE => "There are no visible subtitles here.",
         reasons::MEDIA_NO_FILE => "This was made in the editor and has no file to read again.",
+        reasons::MEDIA_IS_TEMPLATE => "This is a graphic template. Import it into Templates.",
+        reasons::MEDIA_ONE_PICTURE => "Particles take one picture.",
+        reasons::MEDIA_NOT_A_PICTURE => "Particles take an image or a video.",
         reasons::TABLE_IS_WORKBOOK => {
             "Workbooks cannot be read. Save it as CSV and import that file."
         }

@@ -2,7 +2,7 @@
 //! просьбами, что и любой клиент, поэтому разница в увиденном — разница в сделанном, а не в способе смотреть.
 use super::{speaker::*, start::Start, *};
 use crate::editor::SaveState;
-use crate::session::works::fake::card;
+use crate::session::works::{DraftBook, Tools, fake::card};
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
@@ -46,8 +46,13 @@ const FRAME_HEIGHT: u32 = 180;
 const SOUND_FROM: i64 = 24_000;
 const SOUND_FRAMES: u32 = 4_800;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки.
-pub(super) const SETS_UP: [Right; 2] = [Right::ChangeSettings, Right::ChangeShelves];
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы. Папка не названа: человеку в окне открыта любая.
+pub(super) const SETS_UP: [Right; 4] = [
+    Right::ChangeSettings,
+    Right::ChangeShelves,
+    Right::ReadFiles,
+    Right::WriteFiles,
+];
 
 /// Как выглядит окно у исполнителя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +307,8 @@ pub(super) struct Bare {
     _engine: EnginePorts,
     /// Тот же сторож настроек, что у окна и службы.
     _keeper: SettingsKeeper,
+    /// Здесь службы записывают, какие черновики начали.
+    _drafts: TempDir,
 }
 
 fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
@@ -315,10 +322,14 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let tools = crate::session::works::fake::tools(workshop, &desk);
+    let drafts = TempDir::new("stand-drafts");
+    let tools = Tools {
+        drafts: DraftBook::at(drafts.file("drafts")),
+        ..crate::session::works::fake::tools(workshop, &desk)
+    };
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
-    let engine = EnginePorts::new(tools, chosen, desk, &limits);
+    let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),
@@ -337,9 +348,11 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     .unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
+    engine.start_works(&host).unwrap();
     let bare = Bare {
         _engine: engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
+        _drafts: drafts,
     };
     (host, bare)
 }

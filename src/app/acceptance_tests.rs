@@ -138,6 +138,8 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     std::fs::write(&source, b"synthetic source").unwrap();
     let project_path = directory.file("acceptance.fcreator");
     let mut app = EditorApp::for_tests(AppConfig::default());
+    app.fake_files
+        .answer(crate::session::works::fake::FileAnswer::Named);
     app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
@@ -156,7 +158,9 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         .max_by(|a, b| a.x.total_cmp(&b.x))
         .expect("import action is painted to the right of the sidebar");
     input.click(&mut app, import);
-    for _ in 0..8 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !app.asked_works.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "файл не прочитан");
         input.frame(&mut app, Vec::new());
     }
     assert_eq!(app.document().media_sources().len(), 1);

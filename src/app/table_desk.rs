@@ -2,10 +2,7 @@
 //!
 //! Читают файлы, следят за ними и правят документ службы `table.import` и `table.refresh`: [`pages`](crate::session::services::media::pages). Здесь — что они нашли
 //! странного, и слова.
-use super::{
-    EditorApp, asked_files::Imported, file_dialogs::FilePurpose, file_requests::UseOf,
-    window_controller::DoneWork,
-};
+use super::{EditorApp, file_dialogs::FilePurpose, window_controller::DoneWork};
 use crate::{
     editor::{EditorAction, EditorCommand},
     library::CardKey,
@@ -31,10 +28,7 @@ use operations::wire::ids::Numbered as _;
 use protocol::{Value, VariantId};
 use serde::Deserialize as _;
 use sheets::{Oddity, ReadSheet};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::Path};
 
 #[derive(Default)]
 pub(super) struct TableDesk {
@@ -57,17 +51,6 @@ fn table_in(told: &Value) -> Option<TableId> {
 }
 
 impl EditorApp {
-    pub(super) fn import_tables(&mut self, files: Vec<PathBuf>, use_of: UseOf) {
-        // Совет о книге дают сразу: читать её незачем.
-        let (books, files): (Vec<_>, Vec<_>) = files
-            .into_iter()
-            .partition(|file| sheets::is_workbook(file));
-        self.ask_to_import(Imported::Tables, files, self.asked_here(use_of));
-        for book in books {
-            self.state.notify(notices::workbook(&book));
-        }
-    }
-
     /// Таблица `table` берётся теперь из файла `file`.
     pub(super) fn relink_table(&mut self, table: TableId, file: &Path) {
         if sheets::is_workbook(file) {

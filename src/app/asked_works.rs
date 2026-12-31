@@ -6,7 +6,7 @@ use super::{
     asked_files::{AskedFiles, OtherFile},
     caption_actions::SubtitlesOrder,
 };
-use crate::session::works::{Look, Ticket};
+use crate::session::works::Ticket;
 use kernel::ProjectTurn;
 use protocol::JobState;
 use serde::Serialize;
@@ -14,9 +14,9 @@ use serde::Serialize;
 /// Просьба, которая ещё не кончилась.
 #[derive(Debug)]
 pub(super) struct AskedWork {
-    work: Ticket,
+    pub(super) work: Ticket,
     project: ProjectTurn,
-    what: AskedFor,
+    pub(super) what: AskedFor,
 }
 
 /// Чего хотел человек. Каждому — свой стол.
@@ -46,27 +46,25 @@ impl EditorApp {
 
     /// Раз в кадр: что кончилось с прошлого раза.
     pub(super) fn follow_asked_works(&mut self) {
+        self.stop_unwanted_files();
         for mut asked in std::mem::take(&mut self.asked_works) {
-            let Look { state, counted } = self.controller.look_at_work(&asked.work);
+            let state = self.controller.work_state(&asked.work);
             let is_over = state.is_over();
             let is_same_project = asked.project == self.controller.project_turn();
             if let AskedFor::Files(files) = &mut asked.what {
-                // Заказа, который не взяли, никто не считал: кончилось в нём всё разом.
-                let over = counted.map_or(0, |own| own.over);
-                let over = if is_over { files.count() } else { over };
-                let states = |count| self.controller.each_work(&asked.work, count);
-                let ended = files.newly_over(over, states);
-                let place = files.place();
-                if !ended.is_empty() {
+                let left = files.left(is_over).into_iter();
+                let states = left.map(|at| (at, self.controller.look_at_nth_work(&asked.work, at)));
+                let states: Vec<_> = states.collect();
+                if states.iter().any(|(_, state)| state.is_over()) {
                     // Работа могла кончиться уже после того, как окно в этом кадре прочитало новости: пусть документ её догонит.
                     self.follow_others();
                 }
-                for (file, state) in ended {
+                for (at, state) in states {
                     let ending = Ending {
                         state,
                         is_same_project,
                     };
-                    self.end_file(place, &file, ending);
+                    self.follow_file(files, at, ending);
                 }
             }
             if !is_over {

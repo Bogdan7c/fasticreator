@@ -4,20 +4,22 @@
 //! | --- | --- |
 //! | [`captions`] | `captions.export`: субтитры файлом SRT |
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
+//! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod captions;
 #[cfg(test)]
 pub mod fake;
 mod files_input;
 pub mod hear;
+pub mod import;
 pub mod pages;
+mod under_import;
 
 use crate::{
     drawings::SpareFonts,
     model::time::Time,
     session::works::{Afresh, Served},
 };
-pub use files_input::FilesInput;
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
@@ -69,6 +71,7 @@ pub(super) fn all() -> Vec<Served> {
     vec![
         Served::by(captions::ExportCaptions),
         Served::by(hear::Hear::default()),
+        Served::by(import::Import::default()),
         Served::by(Importing::<Drawings>::new()),
         Served::by(Refreshing::<Drawings>::new()),
         Served::by(Importing::<Tables>::new()),

@@ -1,10 +1,7 @@
 //! Графика из файлов SVG глазами окна: что просят у служб `drawing.import` и `drawing.refresh` и что говорят, когда они кончили.
 //!
 //! Читают файлы, следят за ними и правят документ сами службы: [`pages`](crate::session::services::media::pages).
-use super::{
-    EditorApp, asked_files::Imported, file_dialogs::FilePurpose, file_requests::UseOf,
-    window_controller::DoneWork,
-};
+use super::{EditorApp, file_dialogs::FilePurpose, window_controller::DoneWork};
 use crate::{
     drawings::skipped_named,
     library::{CardKey, LibraryTab, ShelvedDrawing},
@@ -24,11 +21,6 @@ use std::{
 };
 
 impl EditorApp {
-    /// Просит прочитать рисунки. Каждый станет графикой в библиотеке.
-    pub(super) fn import_drawings(&mut self, files: Vec<PathBuf>, use_of: UseOf) {
-        self.ask_to_import(Imported::Drawings, files, self.asked_here(use_of));
-    }
-
     /// Графика `compound` берётся теперь из файла `file`.
     pub(super) fn relink_drawing(&mut self, compound: CompoundId, file: &Path) {
         self.ask_for_other_file(REFRESH, file, |path, variant| {

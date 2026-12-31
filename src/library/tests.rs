@@ -65,11 +65,10 @@ fn queue_states_follow_the_work() {
     // Файл ждёт очереди, и очередь считает это работой.
     assert!(imports.has_work());
     assert_eq!(queued(&imports), 1);
-    // Строка не ждёт отказа и не несёт запроса.
+    // Отказа на строке ещё нет.
     assert!(imports.get(id).expect("строка есть").failure().is_none());
-    assert!(imports.get(id).expect("строка есть").request().is_none());
     // Ставим строку на разбор: работа продолжается.
-    imports.mark_probing(id, crate::media::RequestId::of_test(7));
+    imports.mark_probing(id);
     assert!(imports.has_work());
     assert_eq!(queued(&imports), 0);
     // Отказ виден на строке и назван причиной.
@@ -81,7 +80,7 @@ fn queue_states_follow_the_work() {
     // Отказавшая строка работой не считается: она ждёт решения пользователя.
     assert!(!imports.has_work());
     // Повтор возвращает её в очередь.
-    assert!(imports.retry(id));
+    assert_eq!(imports.retry(id), Some(path("clip.mp4")));
     assert!(imports.has_work());
 }
 
@@ -92,31 +91,24 @@ fn retry_takes_only_failed_rows() {
     let mut imports = ImportQueue::default();
     // Строка ждёт очереди: повторять нечего.
     let id = enqueue(&mut imports, &["clip.mp4"])[0];
-    assert!(!imports.retry(id));
+    assert_eq!(imports.retry(id), None);
     // Чужой идентификатор не принимается.
-    assert!(!imports.retry(ImportId::from_value(999)));
+    assert_eq!(imports.retry(ImportId::from_value(999)), None);
 }
 
-// Проверяем, что ответ медиасервиса находит свою строку по запросу.
+// Проверяем, что рассказ о файле находит его строку, а второй раз тот же файл в очередь не встаёт.
 #[test]
-fn request_finds_its_import_row() {
+fn a_file_finds_its_import_row() {
     // Очередь с двумя файлами.
     let mut imports = ImportQueue::default();
-    // Обе строки уходят на разбор с разными запросами.
     let ids = enqueue(&mut imports, &["first.mp4", "second.mp4"]);
-    imports.mark_probing(ids[0], crate::media::RequestId::of_test(1));
-    imports.mark_probing(ids[1], crate::media::RequestId::of_test(2));
-    // Ответ на второй запрос относится ко второй строке.
-    assert_eq!(
-        imports.find_by_request(crate::media::RequestId::of_test(2)),
-        Some(ids[1])
-    );
-    // Неизвестный запрос строки не находит.
-    assert!(
-        imports
-            .find_by_request(crate::media::RequestId::of_test(9))
-            .is_none()
-    );
+    let row_of = |imports: &ImportQueue, name: &str| {
+        let row = imports.of_file(path(name).as_str());
+        row.map(ImportJob::id)
+    };
+    assert_eq!(row_of(&imports, "second.mp4"), Some(ids[1]));
+    assert_eq!(row_of(&imports, "third.mp4"), None);
+    assert!(enqueue(&mut imports, &["second.mp4"]).is_empty());
 }
 
 // Проверяем, что библиотека показывает источники документа, а не выдуманный каталог.
@@ -189,7 +181,7 @@ fn pending_import_is_a_card_without_duration() {
     // Очередь с одним файлом, который уже разбирается.
     let mut imports = ImportQueue::default();
     let id = enqueue(&mut imports, &["Voice.wav"])[0];
-    imports.mark_probing(id, crate::media::RequestId::of_test(3));
+    imports.mark_probing(id);
     // Буфер адресов карточек.
     let mut cards = Vec::new();
     // Собираем карточки вкладки медиа: незавершённый файл виден и там.

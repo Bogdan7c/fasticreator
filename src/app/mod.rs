@@ -36,11 +36,10 @@ use crate::editor::{
     CommandOutcome, DocumentChange, DocumentRevision, EditorAction, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
-use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
+use crate::media::{MediaClock, MediaEvent, MediaPath, MediaService};
 // Импортируем возможности медиасервиса: по ним интерфейс показывает доступность разбора.
-use crate::media::capability::{Capability, MediaFeature};
 // Импортируем библиотеку: очередь импорта, её строку и адрес карточки.
-use crate::library::{CardKey, ImportId, ImportQueue};
+use crate::library::{CardKey, ImportQueue};
 // Импортируем команду монтажа: импорт и удаление источника идут через владельца документа.
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
@@ -106,7 +105,6 @@ mod originals;
 mod own_effects;
 #[cfg(test)]
 mod particle_meeting_tests;
-mod particle_picture;
 mod particle_silhouettes;
 mod physics_desk;
 mod picker;
@@ -137,7 +135,6 @@ mod scope_mask;
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
 mod caption_actions;
-mod import_flow;
 mod speech_actions;
 mod speech_gaps;
 /// С чего начинает редактор.
@@ -277,6 +274,8 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
+    fake_files: crate::session::works::fake::FakeFiles,
+    #[cfg(test)]
     fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
     #[cfg(test)]
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
@@ -334,7 +333,8 @@ pub struct EditorApp {
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
-    awaited_picture: Option<particle_picture::AwaitedPicture>,
+    /// Файлы, которые служба знает под другим именем: человек назвал их через ссылку.
+    real_paths: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -388,8 +388,6 @@ pub struct EditorApp {
     offscreen_library_requests: Vec<crate::media::RequestId>,
     // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     media_events: Vec<MediaEvent>,
-    // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
-    probe_batch: Vec<(ImportId, MediaPath)>,
     /// Замены потерянных файлов, которые ещё разбираются.
     relinks: Vec<relink::AwaitedRelink>,
     asked_works: Vec<asked_works::AskedWork>,
@@ -695,6 +693,8 @@ impl EditorApp {
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
             #[cfg(test)]
+            fake_files: services.fake_files,
+            #[cfg(test)]
             fake_voices: services.fake_voices,
             #[cfg(test)]
             fake_tracker: services.fake_tracker,
@@ -738,7 +738,7 @@ impl EditorApp {
             controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            awaited_picture: None,
+            real_paths: Default::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports,
@@ -775,8 +775,6 @@ impl EditorApp {
             offscreen_library_requests: Vec::new(),
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
-            // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
-            probe_batch: Vec::new(),
             relinks: Vec::new(),
             asked_works: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
@@ -866,7 +864,6 @@ impl EditorApp {
         // Иначе ожидающие файлы встали бы в источники нового проекта, а строки в разборе
         // держали бы запросы отменённой сессии и вечно просили перерисовку.
         self.imports.clear();
-        self.awaited_picture = None;
         // Номера таблиц у каждого проекта свои: открытая таблица и подставленная строка остались бы от чужой.
         self.rows = Default::default();
         self.tables.forget_project();
@@ -1053,7 +1050,6 @@ impl EditorApp {
         self.follow_tables();
         self.follow_shelves();
         self.follow_rows(ui.ctx());
-        self.follow_particle_picture();
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -1938,8 +1934,6 @@ impl EditorApp {
     fn pump_media(&mut self, ui: &egui::Ui) {
         // Часы окна двигают сроки ответов: настоящий исполнитель пользуется своими, мок — этими.
         self.media_clock = MediaClock::from_secs(ui.input(|input| input.time));
-        // Начинаем разбор файлов, до которых дошла очередь: длинный список идёт порциями.
-        self.start_queued_probes();
         // Забираем буфер событий у приложения: так обработка событий не спорит с заимствованием.
         let mut events = core::mem::take(&mut self.media_events);
         // Прошлый кадр полностью разобрал свои события.
@@ -1948,126 +1942,11 @@ impl EditorApp {
         self.media.pump_into(self.media_clock, &mut events);
         // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
         for event in events.drain(..) {
-            // События разбора могут закрыть строку импорта и добавить источник командой.
-            if self.follow_import_event(&event) {
-                continue;
-            }
             // Применяем событие к интерфейсу.
             self.follow_media_event(ui.ctx(), event);
         }
         // Пустой буфер возвращается приложению: следующему кадру не нужна новая память.
         self.media_events = events;
-        // Пока очередь импорта работает, просим следующий кадр: ответы приходят только с кадрами.
-        if self.imports.has_work() {
-            // Без этого очередь встала бы, ожидая кадр, которого не будет.
-            ui.ctx().request_repaint();
-        }
-    }
-
-    // Начинаем разбор файлов, до которых дошла очередь импорта.
-    //
-    // Порция ограничена: длинный список не занимает очередь медиасервиса целиком и не
-    // останавливает кадр. Идентификатор запроса выдаёт служба, поэтому строка очереди узнаёт
-    // свой запрос отсюда, а не приносит его сама.
-    fn start_queued_probes(&mut self) {
-        // Пары «строка, путь» для отправки: буфер переиспользуется между кадрами.
-        let mut batch = core::mem::take(&mut self.probe_batch);
-        // Набираем порцию ожидающих файлов.
-        import_flow::next_probe_batch(&mut self.imports, &mut batch);
-        // Отправляем каждый файл на разбор.
-        for (import, path) in batch.iter() {
-            // Разбор идёт по пути: источника в документе ещё нет.
-            match self.media.submit(
-                MediaIntent::AnalyzeSource { path: path.clone() },
-                self.media_clock,
-            ) {
-                // Запрос принят: строка помнит его для отмены и сопоставления ответа.
-                Ok(request) => self.imports.mark_probing(*import, request),
-                // Очередь службы заполнена или раздел недоступен: файл вернётся в очередь
-                // следующим кадром, а причина попадёт в служебную полосу.
-                Err(error) => self.state.notify(notices::media_submit_text(error)),
-            }
-        }
-        // Возвращаем буфер приложению.
-        self.probe_batch = batch;
-    }
-
-    // Применяем событие медиасервиса к очереди импорта.
-    //
-    // Успешный разбор закрывает строку и добавляет источник документа командой: расширение
-    // файла не выдаётся за кодек, а имя — за длительность, потому что и вид, и длительность
-    // называет разбор. Отказ оставляет строку с причиной и предложением повторить.
-    // `true` — событие было про импорт и уже объяснено.
-    fn follow_import_event(&mut self, event: &MediaEvent) -> bool {
-        // Переводим событие на язык импорта: чужие события к нему не относятся.
-        let Some(outcome) = import_flow::outcome_of_event(&self.imports, event) else {
-            // Событие не про импорт: его разберут другие потребители.
-            return false;
-        };
-        // Разбираем итог разбора.
-        match outcome {
-            // Разбор подтвердил материал: файл становится источником документа.
-            import_flow::ImportOutcome::Ready {
-                import,
-                report,
-                path,
-            } => {
-                let spec = report.into_source(&path);
-                // Добавляем источник командой: документ меняется только через контроллер.
-                // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
-                // вернёт только сделанное рукой, а файл останется.
-                let command = EditorCommand::AddMediaSource { spec };
-                let seat = self.controller.seat();
-                match self.controller.apply_beside_gesture(seat, command) {
-                    // Источник появился в документе: строку импорта можно закрывать.
-                    Ok(outcome) => {
-                        // Строка больше не нужна: файл живёт как источник документа.
-                        self.imports.remove(import);
-                        // Выделение библиотеки переводится на новый источник.
-                        if let DocumentChange::MediaSourceAdded { media } = outcome.change() {
-                            // Выбрана была строка импорта — теперь выбран её материал: удалить или перетащить
-                            // его можно без лишнего клика.
-                            let row = CardKey::Import(import);
-                            self.state.card_became(row, CardKey::Source(*media));
-                        }
-                        // Обновляем признак сохранности и служебную полосу.
-                        self.follow_change(outcome.change());
-                        // Непрочитанные файлы остаются строками очереди: их причину не затираем.
-                        if self.imports.jobs().is_empty() {
-                            self.state.notify(notices::IMPORT_FINISHED);
-                        }
-                    }
-                    // Источник не добавился: строка возвращается в очередь, а причина видна словами.
-                    Err(error) => {
-                        // Возвращаем файл в очередь: разбор уже закрыт службой, повторить можно.
-                        // `false` значит, что строки уже нет (её убрал пользователь) или она не
-                        // в разборе: возвращать нечего, и это не ошибка, поэтому причина не нужна.
-                        let _row_was_requeued = self.imports.requeue_after_probe(import);
-                        // Объясняем отказ в служебной полосе.
-                        self.state.notify(notices::refused_text(&error));
-                    }
-                }
-            }
-            // Разбор отказал: причина остаётся у карточки, повтор доступен.
-            import_flow::ImportOutcome::Failed { import, reason } => {
-                // Помечаем строку отказавшей: карточка покажет причину и кнопку повтора.
-                self.imports.mark_failed(import, reason);
-                // Объясняем отказ словами и называем файл: в пачке он может быть не один.
-                let file = self.imports.get(import).map(|job| job.name().to_owned());
-                self.state.notify(notices::import_failure_notice(
-                    file.as_deref().unwrap_or_default(),
-                    reason,
-                ));
-            }
-            // Разбор отменён: строка уходит из очереди.
-            import_flow::ImportOutcome::Cancelled { import } => {
-                // Строка закрывается: файл в библиотеке больше не показан.
-                self.imports.remove(import);
-                // Выделение библиотеки проверяется: строка могла быть выбрана.
-                self.resync_library_selection();
-            }
-        }
-        true
     }
 
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
@@ -2142,39 +2021,9 @@ impl EditorApp {
                     self.ask_for_file(FilePurpose::RelinkMedia(media))
                 }
                 // Повтор разбора возвращает отказавшую строку в очередь.
-                LibraryAction::RetryImport { import } => {
-                    // Очередь сама решит, можно ли повторять именно эту строку.
-                    if !self.imports.retry(import) {
-                        // Повторять нечего: строка уже закрыта или ещё не начиналась.
-                        self.state.notify(notices::IMPORT_RETRY_UNAVAILABLE);
-                    }
-                }
+                LibraryAction::RetryImport { import } => self.retry_import(import),
                 // Отмена разбора просит исполнителя прекратить работу.
-                LibraryAction::CancelImport { import } => {
-                    // Отменять можно только строку, которая ждёт ответа.
-                    match self.imports.get(import).and_then(|job| job.request()) {
-                        // Запрос есть: просим службу отменить именно его.
-                        Some(request) => {
-                            // Отмена запрошена: подтверждение придёт событием.
-                            match self.media.cancel(request, self.media_clock) {
-                                // Строка закроется подтверждением от исполнителя.
-                                Ok(()) => self.state.notify(notices::IMPORT_CANCEL_REQUESTED),
-                                // Запрос уже закрыт: строка уходит из очереди без подтверждения.
-                                Err(_) => {
-                                    // Убираем строку: разбор уже закончился.
-                                    self.imports.remove(import);
-                                }
-                            }
-                        }
-                        // Запрос ещё не подан: строка просто уходит из очереди.
-                        None => {
-                            // Убираем строку: разбор даже не начинался.
-                            self.imports.remove(import);
-                        }
-                    }
-                    // Выделение библиотеки проверяется: строка могла быть выбрана.
-                    self.resync_library_selection();
-                }
+                LibraryAction::CancelImport { import } => self.cancel_import(import),
                 // Три текстовых provider entries создают разные document-owned виды текста.
                 LibraryAction::PlaceSource { material, edit } => {
                     self.place_material(material, edit)
@@ -2225,40 +2074,6 @@ impl EditorApp {
             self.state
                 .notify(notices::import_invalid_path_notice(rejected));
         }
-    }
-
-    // Ставим файлы в очередь импорта и сообщаем об этом словами. Отдаём строку последнего.
-    fn enqueue_imports(&mut self, paths: &[MediaPath]) -> Option<ImportId> {
-        // Идентификаторы принятых строк: повторный выбор файла их не создаёт.
-        let mut added = Vec::new();
-        // Источники документа берутся на чтение: по ним видно, что файл уже ввезён.
-        let known: Vec<MediaPath> = self
-            .controller
-            .document()
-            .media_sources()
-            .iter()
-            .filter_map(|source| source.asset_path())
-            // Сохранённый путь, который не разбирается, не может совпасть ни с каким новым
-            // файлом, поэтому для проверки «уже в проекте» его пропуск корректен и не теряет данных.
-            .filter_map(|path| MediaPath::new(path).ok())
-            .collect();
-        // Очередь принимает файлы: повторный выбор того же файла вторую строку не создаёт.
-        self.imports
-            .enqueue(paths.iter(), |path| known.contains(path), &mut added);
-        // О принятых файлах сообщаем словами: иначе выбор выглядел бы потерянным.
-        if !added.is_empty() {
-            // Подпись называет число принятых файлов.
-            self.state
-                .notify(notices::import_queued_notice(added.len()));
-        }
-        // Слова для отклонённых файлов: они уже в проекте или уже разбираются.
-        let skipped = paths.len().saturating_sub(added.len());
-        // Разбираем два случая: все приняты или часть отброшена.
-        if added.is_empty() && skipped > 0 {
-            // Ничего не приняли: объясняем, почему очередь не изменилась.
-            self.state.notify(notices::IMPORT_ALREADY_KNOWN);
-        }
-        added.last().copied()
     }
 
     // Снимаем выделение библиотеки с карточек, которых больше нет.
@@ -2557,20 +2372,17 @@ impl EditorApp {
 }
 
 // Тесты кадра интерфейса: рисуем настоящий кадр без окна и без GPU.
-/// Доступность разбора файлов: её объявляет исполнитель медиасервиса.
+/// Есть ли кому ввозить файлы. Нечем — причина уходит в подсказку кнопки.
 //
 // Свободная функция, а не метод приложения: её зовёт сборка панелей, у которой приложение
-// уже разобрано на поля. Так доступность разбора считается из одного места.
-pub(super) fn analysis_availability(media: &MediaService) -> Availability {
-    // Разбираем возможность раздела разбора.
-    match media.capabilities().of(MediaFeature::SourceAnalysis) {
-        // Раздел доступен: ввозить файлы можно.
-        Capability::Supported => Availability::enabled(),
-        // Раздел недоступен: причина названа исполнителем и уходит в подсказку кнопки.
-        Capability::Unsupported(reason) => {
-            // Причина переводится словами: интерфейс не показывает перечисление.
-            Availability::disabled(notices::media_unavailable_text(reason))
-        }
+// уже разобрано на поля.
+pub(super) fn import_availability(ports: &EnginePorts) -> Availability {
+    match ports
+        .works()
+        .ready(crate::session::services::media::import::IMPORT)
+    {
+        Ok(()) => Availability::enabled(),
+        Err(_) => Availability::disabled(notices::IMPORT_UNAVAILABLE),
     }
 }
 

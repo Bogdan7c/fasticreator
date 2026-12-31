@@ -5,7 +5,7 @@
 //! сам системный диалог headless-тестами не проверяется и помечен как ручная проверка.
 
 // Импортируем путь файла проекта.
-use crate::{drawings, template_shelf};
+use crate::drawings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -131,7 +131,7 @@ impl FilePicker for SystemFilePicker {
                     &MEDIA_EXTENSIONS[..],
                     &drawings::EXTENSIONS,
                     &sheets::EXTENSIONS,
-                    &template_shelf::EXTENSIONS,
+                    &template_file::EXTENSIONS,
                 ]
                 .concat(),
             )

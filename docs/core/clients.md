@@ -278,6 +278,7 @@ macOS отвечает «connection refused» и живому редактору
 | `captions.export` | `path`, `replaces`, `place` | `read_content`, `write_files` |
 | `drawing.import` | `paths`, `variant` | `edit_directly`, `read_files` |
 | `drawing.refresh` | `graphic`, `path`, `variant` | `edit_directly`, `read_files` |
+| `media.import` | `paths`, `for`, `variant` | `edit_directly`, `read_files` |
 | `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
 | `table.import` | `paths`, `variant` | `edit_directly`, `read_files` |
 | `table.refresh` | `table`, `path`, `variant` | `edit_directly`, `read_files` |
@@ -363,6 +364,12 @@ macOS отвечает «connection refused» и живому редактору
   обязана быть: нет её — `export.no_folder`. `place` — чьи субтитры; не назван — главного монтажа ветки, которую вы показываете. Нет ни одного видимого —
   `captions.none`. Место занято — `works.place_taken`: согласны заменить этот файл — пришлите его `lies` в `replaces`. Итог — `captions`, сколько их записано.
   Субтитры поправили, пока файл писался, — `outdated`: закажите ещё раз.
+- **`media.import`** ввозит файлы. `paths` — полные пути; на каждый файл своя работа и свой шаг отмены, поэтому битый не роняет остальных, а тем, что уже легло, можно
+  пользоваться сразу. Чем файл станет, видно по имени в итоге: видео, звук и картинка — `media`, рисунок SVG — `graphic`, таблица — `table`. Файл, который в проекте уже
+  есть, второй раз не ложится: `changed` тогда `false`, а номер назван. Шаблон графики не материал (`media.is_template`): ему место на полке, `shelf.import`. `for` — клип
+  частиц, которому картинка нужна сразу: файл тогда один, и ложатся они одним шагом. Убрали клип раньше — не ляжет и файл.
+- Что ввозят сейчас и что не прочиталось, говорит чтение **`media.imports`** (право `read_content`): путь, состояние `waiting`, `reading` или `failed` и причина. О неудаче
+  помнят, пока тот же файл не попросят снова или не откроют другой проект.
 - **`drawing.import`** и **`table.import`** ввозят рисунки SVG и таблицы CSV. `paths` — полные пути; на каждый файл своя работа и свой шаг отмены, поэтому битый
   не роняет остальных. Итог рисунка — `graphic`, номер графики в библиотеке, `skipped`, чего в неё взять не вышло, и `replaced_fonts`, шрифты, которых здесь нет.
   Итог таблицы — `table`, `rows` и `oddities`, что показалось странным: виды и номера строк с нуля. Книги Excel, OpenDocument и Numbers не читаются

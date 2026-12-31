@@ -14,14 +14,6 @@ pub struct FilesInput {
 }
 
 impl FilesInput {
-    /// Та же просьба от своего кода.
-    pub fn of(paths: Vec<String>, variant: VariantId) -> Self {
-        Self {
-            paths,
-            variant: Some(variant),
-        }
-    }
-
     pub(super) const fn variant(&self) -> Option<VariantId> {
         self.variant
     }

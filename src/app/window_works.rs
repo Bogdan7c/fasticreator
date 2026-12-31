@@ -9,7 +9,7 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::{Look, Ticket, Works},
+    session::works::{Ticket, Works},
     state::works::AwaitedWork,
     ui::notices,
 };
@@ -66,14 +66,14 @@ impl WindowController {
         work.state(&self.session, self.link)
     }
 
-    /// Сколько работ заказа уже кончилось и чем заняты остальные.
-    pub fn look_at_work(&self, work: &Ticket) -> Look {
-        work.look(&self.session, self.link)
+    /// Как дела у работы заказа с этим местом.
+    pub fn look_at_nth_work(&self, work: &Ticket, at: usize) -> JobState {
+        work.look_at_nth(&self.session, self.link, at)
     }
 
-    /// Как дела у каждой из `count` работ заказа.
-    pub fn each_work(&self, work: &Ticket, count: usize) -> Vec<JobState> {
-        work.each(&self.session, self.link, count)
+    /// Останавливает её одну. `false` — просьба ещё не стала работами.
+    pub fn stop_nth_work(&self, work: &Ticket, at: usize) -> bool {
+        work.give_up_nth(&self.session, self.link, at)
     }
 
     /// Просьбы окна, которые ещё не кончились, в том порядке, в каком их сделали. `name_of` называет чужую программу.

@@ -21,7 +21,7 @@ use crate::{
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
-use media_engine::{Gpu, Neural, test_support::media};
+use media_engine::{Gpu, Neural, error::EngineError, test_support::media};
 use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
@@ -50,6 +50,55 @@ pub fn examine_by_name() -> Examine {
             Ok(simulated_report(path))
         })
     })
+}
+
+/// Чем кончается чтение файла в проверке окна.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FileAnswer {
+    /// Настоящий файл прочитан, а о выдуманном рассказано по его имени.
+    #[default]
+    Read,
+    /// О любом рассказано по его имени, что бы в нём ни лежало.
+    Named,
+    Unreadable,
+    /// Ответа нет, пока чтение не бросят или пока проверка не передумает.
+    Silent,
+}
+
+/// Чтение файлов, которым распоряжается проверка. Копия — то же самое чтение.
+#[derive(Clone, Default)]
+pub struct FakeFiles(Arc<Mutex<FileAnswer>>);
+
+impl FakeFiles {
+    fn now(&self) -> FileAnswer {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn answer(&self, answer: FileAnswer) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+    }
+
+    pub fn examine(&self) -> Examine {
+        let (own, usual) = (self.clone(), examine_by_name());
+        Arc::new(move |path, steps| {
+            while own.now() == FileAnswer::Silent {
+                if steps.should_stop() {
+                    return Err(EngineError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if own.now() == FileAnswer::Unreadable {
+                return Err(EngineError::Decode {
+                    path: path.as_str().into(),
+                    reason: "так велела проверка".into(),
+                });
+            }
+            if own.now() == FileAnswer::Named {
+                return Examined::reading(path, || Ok(simulated_report(path)));
+            }
+            usual(path, steps)
+        })
+    }
 }
 
 /// Мастерская без видеокарты: сводить звук в ней можно, а рисовать — нет.

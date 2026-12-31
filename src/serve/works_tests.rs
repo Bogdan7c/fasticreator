@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::ids::MediaId,
-    session::services::media::fake::film_with_captions,
+    session::services::media::fake::{SUN, film_with_captions},
     session::works::fake::{short_voice, spoken_film, voice},
 };
 use client::{
@@ -215,7 +215,7 @@ fn a_program_imports_a_table_that_follows_its_file() {
     let write = |content: &str| std::fs::write(&file, content).unwrap();
     write("City;People\nKyiv;2 950 000\nLviv;717 000\n");
     let drawing = bench.folder.file("sun.svg");
-    std::fs::write(&drawing, crate::session::services::media::fake::SUN).unwrap();
+    std::fs::write(&drawing, SUN).unwrap();
     let lost = bench.folder.file("lost.csv");
     let ended = |action: &str, paths: &[&std::path::PathBuf]| -> Vec<Job> {
         let ordered = client.order_all(action, json!({ "paths": paths })).unwrap();
@@ -260,6 +260,37 @@ fn a_program_imports_a_table_that_follows_its_file() {
         })
     });
     assert_eq!(rows(), 1);
+}
+
+/// Программа ввозит разное одной просьбой: каждый файл стал тем, чем и должен, а о потерянном читают причину.
+#[test]
+fn a_program_imports_files_of_every_kind() {
+    let bench = Bench::new();
+    let client = bench.connect();
+    let sound = bench.folder.file("voice.wav");
+    std::fs::copy(voice(), &sound).unwrap();
+    let drawing = bench.folder.file("sun.svg");
+    std::fs::write(&drawing, SUN).unwrap();
+    let lost = bench.folder.file("lost.svg");
+    let input = json!({ "paths": [&lost, &sound, &drawing] });
+    let ordered = client.order_all("media.import", input).unwrap();
+    let jobs = ordered.jobs.into_iter();
+    let ends: Vec<Job> = jobs
+        .map(|job| client.wait_for_job(job, |_| ()).unwrap())
+        .collect();
+    assert_eq!(why(&ends[0]), "media.file_missing");
+    for (end, name) in ends[1..].iter().zip(["media", "graphic"]) {
+        let JobState::Done { result } = &end.state else {
+            panic!("файл не лёг: {end:?}");
+        };
+        assert!(result.as_ref().unwrap()[name].is_string(), "{result:?}");
+    }
+    let pages = client.pages("media.imports", json!({}), Place::root(VariantId::MAIN));
+    let pages: Result<Vec<_>, _> = pages.collect();
+    let failed = &pages.unwrap()[0].items;
+    assert_eq!(failed[0]["path"], json!(lost));
+    assert_eq!(failed[0]["refusal"]["reason"], "media.file_missing");
+    assert_eq!(failed.as_array().unwrap().len(), 1);
 }
 
 /// Программа ушла — её скачивание ни к чему.

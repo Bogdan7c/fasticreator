@@ -119,7 +119,6 @@ media.fix_speech	ещё не сделано
 media.relink	ещё не сделано
 media.remove	ещё не сделано
 media.set_color	ещё не сделано
-media.source.relink	ещё не сделано
 models.fetch	ещё не сделано
 motion.add	ещё не сделано
 motion.change	ещё не сделано
@@ -184,6 +183,7 @@ shelf.import	ещё не сделано
 shelf.remove	ещё не сделано
 shelf.rename	ещё не сделано
 sound.balance	ещё не сделано
+sound.hear	нет пути в окне
 table.add	ещё не сделано
 table.add_column	та же дорога, что table.write_cell
 table.insert_row	та же дорога, что table.write_cell

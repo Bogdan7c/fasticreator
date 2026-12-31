@@ -1,8 +1,8 @@
 //! Подставное для служб о файлах и звуке: окно и ряд проверяются с ними без настоящих записей.
 use super::{
-    FilesInput,
     captions::CaptionsInput,
     hear::{Ears, HearInput, path_of},
+    import::MediaImportInput,
 };
 use crate::{
     drawings::{ReadDrawing, fonts_with},
@@ -146,9 +146,13 @@ pub fn trial_of_hearing() -> Trial {
     Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks])
 }
 
-/// Монтаж с рисунком и таблицей из этих файлов.
+/// Монтаж с рисунком и таблицей из этих файлов, и больше в нём ничего.
 pub fn film_with_pages(drawing: &Path, table: &Path) -> Project {
-    let mut film = Project::new(ProjectSettings::default());
+    with_pages(Project::new(ProjectSettings::default()), drawing, table)
+}
+
+/// Тот же монтаж, а в нём ещё рисунок и таблица из этих файлов.
+pub fn with_pages(mut film: Project, drawing: &Path, table: &Path) -> Project {
     let read = ReadDrawing::read(drawing, SUN.as_bytes(), &fonts_with(None)).unwrap();
     let frame = film.settings().frame_size();
     let table = TableSpec {
@@ -241,7 +245,7 @@ fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
 fn trial_of_import(file: &str) -> Trial {
     trial_of_pages(|_, folder| {
         let path = folder.join(file).to_string_lossy().into_owned();
-        json!(FilesInput::of(vec![path], VariantId::MAIN))
+        json!({ "paths": [path] })
     })
 }
 
@@ -305,4 +309,20 @@ pub fn trial_of_captions() -> Trial {
     }
     keep(&mut trial, folder);
     trial
+}
+
+/// Ввозят картинку сразу для частиц: клип их — вход, а остального монтажа ввоз не читает.
+pub fn trial_of_media_import() -> Trial {
+    let (film, _, _) = spoken_film();
+    let cloud = json!([{"op": "clip.connect", "input": {"new": {
+        "name": "Снег", "content": {"particles": {"preset": "snow"}},
+        "timeline": {"start": "0s", "end": "4s"}}}}]);
+    let film = performed(&film, cloud).document;
+    let mut clips = film.clips_everywhere();
+    let cloud = clips.find(|clip| clip.simulation().is_some()).unwrap().id();
+    drop(clips);
+    let path = "/pictures/leaf.mp4".to_owned();
+    let input = MediaImportInput::of(vec![path], Some(cloud), VariantId::MAIN);
+    let lacks = lacks(&[], kinds::NOTES);
+    Stage::of(film, json!(input), [&*lacks])
 }
