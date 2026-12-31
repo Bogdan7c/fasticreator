@@ -5,6 +5,7 @@
 use super::{
     drafts::{Draft, Replacement},
     standing::Situation,
+    tools::Chosen,
     underway::Underway,
 };
 use crate::model::{
@@ -116,11 +117,18 @@ pub struct Asking<'a> {
     pub asked: &'a Asked,
     /// Какие бывают модели.
     pub models: &'a Catalogue,
+    /// Настройки человека в миг просьбы. Просьба называет числа сама, а отсюда берут то, чего она не назвала. Дальше их везут с работой:
+    /// [`Underway::settings`].
+    pub settings: &'a Chosen,
 }
 
 impl<'a> Asking<'a> {
-    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue) -> Self {
-        Self { asked, models }
+    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue, settings: &'a Chosen) -> Self {
+        Self {
+            asked,
+            models,
+            settings,
+        }
     }
 
     /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Служба обо всём
@@ -183,6 +191,8 @@ pub struct Wanted<'a, Errand> {
     /// Из чего и как это делают, словами, которые не меняются зря: отпечаток, рецепт, номер куска. По ключу помнят, чем кончилось, и второй раз ни готового,
     /// ни неудачного не заказывают. Ревизии документа здесь не место: одна неудача стала бы заказом после каждой правки.
     pub key: String,
+    /// Ради него бросают то, за что эта служба уже взялась.
+    pub overtakes: bool,
     /// Составляет просьбу. Зовут, только когда до дела дошла очередь.
     pub order: Box<dyn FnOnce() -> Ordered<Errand> + 'a>,
 }
@@ -195,7 +205,21 @@ impl<'a, Errand> Wanted<'a, Errand> {
     pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
         Self {
             key: key.into(),
+            overtakes: false,
             order: Box::new(order),
+        }
+    }
+
+    /// Ждать, пока кончится начатое, этому делу нельзя: человек смотрит на него прямо сейчас. Начатое бросают, а когда дойдёт очередь — берутся за него снова, и посчитанного
+    /// на полке уже не считают. Остальные дела служба называет по-прежнему: не выйдет это — возьмутся за них.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn overtaking(self) -> Self {
+        Self {
+            overtakes: true,
+            ..self
         }
     }
 }

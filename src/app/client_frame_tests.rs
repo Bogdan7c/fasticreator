@@ -96,7 +96,12 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
     let tools = crate::session::works::fake::tools(card, &desk);
-    let engine = EnginePorts::new(tools, desk, &limits);
+    let engine = EnginePorts::new(
+        tools,
+        crate::session::works::fake::settings(),
+        desk,
+        &limits,
+    );
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),

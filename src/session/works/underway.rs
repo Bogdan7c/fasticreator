@@ -3,9 +3,12 @@ use super::{
     drafts::{self, Draft, DraftFile, FileSeen, MadeBefore, OverDraft, Place, Placed},
     helpers::{Helper, Helpers},
     service::own_files,
-    tools::Tools,
+    tools::{Chosen, Tools},
 };
-use crate::model::{knowledge::Knowledge, project::Project};
+use crate::{
+    engine::ports::Kit,
+    model::{knowledge::Knowledge, project::Project},
+};
 use kernel::{
     Ear, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, StopFlag, Waker, reasons,
 };
@@ -74,6 +77,7 @@ pub struct Underway<'a> {
     desk: &'a Desk<'a>,
     /// Для какой ветки какого проекта считают. `None` — документ ни при чём.
     about: Option<(ProjectTurn, VariantId)>,
+    settings: &'a Chosen,
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
@@ -93,7 +97,7 @@ impl<'a> Underway<'a> {
     pub(super) fn new(
         (host, run): (&'a Host, &'a JobRun),
         desk: &'a Desk<'a>,
-        about: Option<(ProjectTurn, VariantId)>,
+        (about, settings): (Option<(ProjectTurn, VariantId)>, &'a Chosen),
         inputs: &'a Inputs<'a>,
     ) -> Self {
         Self {
@@ -103,6 +107,7 @@ impl<'a> Underway<'a> {
             run,
             desk,
             about,
+            settings,
             inputs,
             looked: Mutex::new(Looked {
                 told_at: None,
@@ -115,6 +120,28 @@ impl<'a> Underway<'a> {
 
     pub const fn tools(&self) -> &Tools {
         self.desk.tools
+    }
+
+    /// Настройки, какими они были в миг просьбы. Сменили их, пока работа ждала очереди или шла, — это уже для следующей.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которой мало просьбы")
+    )]
+    pub const fn settings(&self) -> &Chosen {
+        self.settings
+    }
+
+    /// Видеокарта, нейросети и полки. Кадры файлов улучшают так, как просили в миг заказа. Берут комплект один раз на работу.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с видеокартой")
+    )]
+    pub fn kit(&self) -> Result<Kit, Refusal> {
+        let kit = self.tools().workshop.kit()?;
+        Ok(Kit {
+            shelves: kit.shelves.improving(self.settings.looks),
+            ..kit
+        })
     }
 
     /// Номер этой работы.

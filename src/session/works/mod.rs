@@ -101,8 +101,8 @@ enum Shift {
 pub(super) struct WorksPort {
     services: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
-    /// Сколько работе каждого рода можно молчать.
-    silence: Silence,
+    settings: Choices,
+    staff: Staff,
     shift: Mutex<Shift>,
 }
 
@@ -156,10 +156,11 @@ impl Actions for WorksPort {
     }
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let asking = Asking::new(asked, self.tools.models.known().catalogue());
+        let settings = self.settings.now();
+        let asking = Asking::new(asked, self.tools.models.known().catalogue(), &settings);
         let service = self.service(action)?;
         let order = service.order(input, &asking)?;
-        let order = limited(service, &self.silence, order);
+        let order = limited(service, &self.staff.silence, order);
         Ok(Acted::Ordered(Box::new(order)))
     }
 }
@@ -188,18 +189,19 @@ pub struct Works {
 }
 
 impl Works {
-    pub fn new(tools: Tools, silence: Silence) -> Self {
-        Self::of(all(), tools, silence)
+    pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
+        Self::of(all(), tools, settings, staff)
     }
 
-    fn of(services: Vec<Arc<dyn Service>>, tools: Tools, silence: Silence) -> Self {
+    fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {
         let services = services.into_iter();
         Self {
             lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
                 tools,
-                silence,
+                settings,
+                staff,
                 shift: Mutex::new(Shift::NotStarted),
             }),
             standing: None,
@@ -212,14 +214,16 @@ impl Works {
     }
 
     /// Начинает работать.
-    pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
+    pub fn start(&mut self, host: &Host) -> std::io::Result<()> {
+        let staff = &self.port.staff;
         let services = self.port.services.iter();
         let services: Vec<_> = services.map(|(_, own)| Arc::clone(own)).collect();
         self.sweep();
         let row = Row::start(host, services.clone(), self.tools().clone(), staff)?;
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
-        let standing = Standing::start(host, services, self.tools().clone(), staff)?;
+        let settings = self.port.settings.clone();
+        let standing = Standing::start(host, services, (self.tools().clone(), settings), staff)?;
         self.standing = Some(standing);
         Ok(())
     }
@@ -242,6 +246,12 @@ impl Works {
     pub fn share_hands(&self, one: &str, another: &str) -> bool {
         let of = |action| self.port.service(action).ok().map(Service::occupation);
         of(one).is_some() && of(one) == of(another)
+    }
+
+    /// Сколько таких работ делают разом. `None` — это не служба.
+    pub fn hands_for(&self, action: &str) -> Option<usize> {
+        let occupation = self.port.service(action).ok()?.occupation();
+        Some(self.port.staff.at_once.of(occupation))
     }
 
     /// Занят ли хоть один поток этого рода.

@@ -154,7 +154,7 @@ fn whole_program() -> Host {
         &ClientSettings::default(),
         HistoryLimits::default(),
         Arc::new(actions),
-        &EnginePorts::absent().unwrap(),
+        &EnginePorts::absent(works::fake::settings()).unwrap(),
         program,
     );
     let host = host.unwrap();

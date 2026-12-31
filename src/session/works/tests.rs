@@ -87,6 +87,8 @@ struct Bench {
     processes: Arc<Mutex<Vec<u32>>>,
     /// Чем занята [`Stocking`].
     stock: Arc<Stock>,
+    /// Настройки, какими их видят службы.
+    chosen: Arc<Mutex<Chosen>>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -119,7 +121,12 @@ impl Bench {
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = ModelShelf::new(Arc::new(models.clone()));
         change(&mut tools);
-        let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
+        let chosen = Arc::new(Mutex::new(fake::settings().now()));
+        let settings = {
+            let chosen = Arc::clone(&chosen);
+            Choices::of(move || chosen.lock().unwrap().clone())
+        };
+        let mut engine = EnginePorts::new(tools.clone(), settings.clone(), desk, &limits);
         let mut services = all();
         services.extend(more);
         services.push(Arc::new(Of(Listening)));
@@ -159,7 +166,7 @@ impl Bench {
             gate: lingers.clone(),
             is_dead: Arc::clone(&is_dead),
         })));
-        engine.works = Works::of(services, tools, limits.staff().silence);
+        engine.works = Works::of(services, tools, settings, limits.staff());
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
         let host = crate::session::start(
@@ -171,7 +178,7 @@ impl Bench {
             ProgramPorts::default(),
         );
         let host = host.unwrap();
-        engine.start_works(&host, &limits).unwrap();
+        engine.start_works(&host).unwrap();
         let keeper = Keeper::of_dues(host.clone()).unwrap();
         Self {
             owner: connect_window(&host.session()).unwrap().link,
@@ -192,6 +199,7 @@ impl Bench {
             written,
             processes,
             stock,
+            chosen,
             asked: Default::default(),
         }
     }

@@ -405,9 +405,10 @@ impl WorkspaceSettings {
     }
 
     /// То, по чему работают службы.
-    pub(super) fn of_works(&self) -> Chosen {
+    pub(crate) fn of_works(&self) -> Chosen {
         Chosen {
             calm: self.render_cache.start_after(),
+            looks: self.footage_looks(),
         }
     }
 

@@ -3,20 +3,21 @@
 //! Никто не просил, а готовое понадобится: плёнка маски, замер тряски, слышимое в файле. Чего не хватает, знает служба ([`Craft::wanted`]), а заказывает, бросает
 //! ненужное и помнит, чем кончилось, этот поток, один на всех. Дальше это обычная работа: тот же ряд, те же входы, молчание и приём.
 //!
-//! Спрашивают после каждой перемены, но не о каждой: пока идёт круг, перемены копятся, и следующий круг у них один. Разом служба получает столько работ, сколько у
-//! её рода рук, а следующую ей выбирают, когда рука освободилась: к тому мигу человек мог смотреть уже на другое.
+//! Спрашивают после каждой перемены, но не о каждой: пока идёт круг, перемены копятся, и следующий круг у них один. Разом заказано столько работ одного рода, сколько у
+//! него рук, чьи бы они ни были, а следующую выбирают, когда рука освободилась: к тому мигу человек мог смотреть уже на другое. Служб у рода несколько — очередь
+//! у них по кругу.
 //!
 //! [`Craft::wanted`]: super::craft::Craft::wanted
 use super::{
-    craft::About,
-    row::{Silence, Staff},
-    service::{Service, limited},
-    tools::{Chosen, Tools},
+    craft::{About, Occupation},
+    row::{AtOnce, Silence, Staff},
+    service::{Service, WantedOrder, limited},
+    tools::{Choices, Chosen, Tools},
 };
-use kernel::{Ear, Everywhere, Host, ProjectTurn, Waker, WeakHost};
-use protocol::{JobId, JobState, RefusalCode};
+use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost};
+use protocol::RefusalCode;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
@@ -37,11 +38,13 @@ const RESTS_AT_MOST: Duration = Duration::from_millis(250);
 const LEAVE_WITHIN: Duration = Duration::from_secs(1);
 const LOOKS_EVERY: Duration = Duration::from_millis(2);
 
+/// Сколько неудач помнить одной службе. Не настройка: это предел памяти, и до него не доходят и на огромном монтаже, где не выходит вообще ничего.
+const FAILURES_KEPT: usize = 65_536;
+
 /// Что открыто и чего от программы хотят, на один миг. Диска здесь нет и быть не может: он держал бы все службы, а не одну.
 #[derive(Clone, Copy)]
 pub struct Situation<'a> {
     pub open: &'a Everywhere,
-    #[expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")]
     pub settings: &'a Chosen,
     /// Всё, что служба помнит и так: услышанное, скачанное, куда смотрит человек. Полки и видеокарта — дело самой работы.
     pub tools: &'a Tools,
@@ -58,7 +61,7 @@ impl Standing {
     pub fn start(
         host: &Host,
         services: impl IntoIterator<Item = Arc<dyn Service>>,
-        tools: Tools,
+        (tools, settings): (Tools, Choices),
         staff: &Staff,
     ) -> std::io::Result<Self> {
         let ear = host.ear_for_followers();
@@ -67,12 +70,11 @@ impl Standing {
         let watch = Watch {
             host: host.weak(),
             is_over: Arc::clone(&is_over),
+            at_once: staff.at_once,
             silence: staff.silence,
-            followers: services
-                .into_iter()
-                .map(|service| Follower::of(service, staff))
-                .collect(),
+            followers: services.into_iter().map(Follower::of).collect(),
             tools,
+            settings,
         };
         let thread = Builder::new().name("works-standing".to_owned());
         let thread = thread.spawn(move || watch.run(ear))?;
@@ -106,9 +108,12 @@ impl Drop for Standing {
 struct Watch {
     host: WeakHost,
     is_over: Arc<AtomicBool>,
+    at_once: AtOnce,
     silence: Silence,
+    /// Первой спрашивают ту, что дольше всех ничего не заказывала.
     followers: Vec<Follower>,
     tools: Tools,
+    settings: Choices,
 }
 
 impl Watch {
@@ -129,7 +134,7 @@ impl Watch {
     }
 
     fn ask_all(&mut self, host: &Host) {
-        let settings = self.tools.settings.now();
+        let settings = self.settings.now();
         let open = host.everywhere();
         let now = Situation {
             open: &open,
@@ -137,20 +142,76 @@ impl Watch {
             tools: &self.tools,
         };
         for follower in &mut self.followers {
-            follower.ask(host, &now, &self.silence);
+            follower.catch_up(&now);
         }
+        let mut have_ordered = Vec::new();
+        for at in 0..self.followers.len() {
+            let occupation = self.followers[at].occupation;
+            let own = self.followers.iter();
+            let busy = own.filter(|own| own.occupation == occupation);
+            let busy: usize = busy.map(|own| own.begun.len()).sum();
+            let orders = Orders {
+                host,
+                silence: &self.silence,
+                hands: self.at_once.of(occupation).saturating_sub(busy),
+            };
+            if self.followers[at].ask(&now, &orders) {
+                have_ordered.push(at);
+            }
+        }
+        // Рука у рода бывает одна на несколько служб: кто заказал, пропускает остальных.
+        for (moved, at) in have_ordered.into_iter().enumerate() {
+            let own = self.followers.remove(at - moved);
+            self.followers.push(own);
+        }
+    }
+}
+
+/// Чем заказывают и сколько ещё можно.
+pub(super) struct Orders<'a> {
+    pub host: &'a Host,
+    pub silence: &'a Silence,
+    /// Сколько рук этого рода ещё ничем не заняты.
+    pub hands: usize,
+}
+
+/// Дела, которые не вышли или которые остановил человек. Помнят их, даже когда служба о них не говорит: сейчас ей могло быть важнее другое, а вернётся она к прежнему — и
+/// неудача повторилась бы. Переполнилось — забывают самые давние.
+#[derive(Default)]
+struct Failures {
+    keys: HashSet<Arc<str>>,
+    /// Давние впереди.
+    in_order: VecDeque<Arc<str>>,
+}
+
+impl Failures {
+    fn note(&mut self, key: &str) {
+        let key = Arc::<str>::from(key);
+        if !self.keys.insert(Arc::clone(&key)) {
+            return;
+        }
+        self.in_order.push_back(key);
+        if self.in_order.len() > FAILURES_KEPT
+            && let Some(oldest) = self.in_order.pop_front()
+        {
+            self.keys.remove(&oldest);
+        }
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.keys.contains(key)
     }
 }
 
 /// Одна служба и всё, за что она взялась сама. Дело узнают по ключу.
 pub(super) struct Follower {
     service: Arc<dyn Service>,
-    /// Сколько работ её рода делают разом.
-    hands: usize,
+    occupation: Occupation,
     project: ProjectTurn,
-    begun: HashMap<String, JobId>,
-    /// Кончившееся: сделанное, неудачное и остановленное человеком. Второй раз за такое не берутся.
-    settled: HashSet<String>,
+    begun: HashMap<String, OwnJob>,
+    /// Сделанное, пока служба его ещё называет: заметить готовое она могла и не успеть. Перестала — забывают: вытеснят его с полки, и за дело возьмутся снова.
+    done: HashSet<String>,
+    failures: Failures,
     /// Какую по счёту просьбу начать заново она уже исполнила.
     afresh: u64,
     /// Упала, решая, чего ей не хватает. Спросить снова — упадёт снова, и так после каждой правки.
@@ -158,13 +219,14 @@ pub(super) struct Follower {
 }
 
 impl Follower {
-    pub fn of(service: Arc<dyn Service>, staff: &Staff) -> Self {
+    pub fn of(service: Arc<dyn Service>) -> Self {
         Self {
-            hands: staff.at_once.of(service.occupation()),
+            occupation: service.occupation(),
             service,
             project: ProjectTurn::FIRST,
             begun: HashMap::new(),
-            settled: HashSet::new(),
+            done: HashSet::new(),
+            failures: Failures::default(),
             afresh: 0,
             has_crashed: false,
         }
@@ -173,80 +235,120 @@ impl Follower {
     /// Всё это уже сделано.
     #[cfg(test)]
     pub fn has_done(&mut self, keys: impl IntoIterator<Item = String>) {
-        self.settled.extend(keys);
+        self.done.extend(keys);
     }
 
-    pub fn ask(&mut self, host: &Host, now: &Situation<'_>, silence: &Silence) {
+    /// Замечает, что с прошлого раза изменилось без неё: другой проект, концы её работ, просьба начать заново. Делают это и для упавшей: попросили попробовать
+    /// снова — спрашивают снова и её.
+    pub fn catch_up(&mut self, now: &Situation<'_>) {
         if self.project != now.open.project {
             self.project = now.open.project;
             self.has_crashed = false;
             // Номера в новом проекте свои, а прежние работы ядро остановило само. Общих на все проекты это не касается.
             if self.service.about() == About::Project {
                 self.begun.clear();
-                self.settled.clear();
+                self.forget();
             }
         }
+        self.note_ends();
+        let afresh = now.tools.afresh.told_to(&self.service.capability().id);
+        if std::mem::replace(&mut self.afresh, afresh) != afresh {
+            self.has_crashed = false;
+            self.forget();
+        }
+    }
+
+    fn forget(&mut self) {
+        self.done.clear();
+        self.failures = Failures::default();
+    }
+
+    /// Спрашивает, чего не хватает, и заказывает. Ответ — заказала ли хоть что-нибудь.
+    pub fn ask(&mut self, now: &Situation<'_>, orders: &Orders<'_>) -> bool {
         if self.has_crashed {
-            return;
+            return false;
         }
         let service = Arc::clone(&self.service);
         // Слова паники уже в потоке ошибок.
-        let asking = AssertUnwindSafe(|| self.follow(&*service, host, now, silence));
-        self.has_crashed = catch_unwind(asking).is_err();
+        let asking = AssertUnwindSafe(|| self.follow(&*service, now, orders));
+        let asked = catch_unwind(asking);
+        self.has_crashed = asked.is_err();
+        asked.unwrap_or_default()
     }
 
-    fn follow(
-        &mut self,
-        service: &dyn Service,
-        host: &Host,
-        now: &Situation<'_>,
-        silence: &Silence,
-    ) {
-        self.note_ends(host);
-        let afresh = now.tools.afresh.told_to(&service.capability().id);
-        if std::mem::replace(&mut self.afresh, afresh) != afresh {
-            self.settled.clear();
-        }
+    fn follow(&mut self, service: &dyn Service, now: &Situation<'_>, orders: &Orders<'_>) -> bool {
         let wanted = service.wanted(now);
         let keys: HashSet<&str> = wanted.iter().map(|own| own.key.as_str()).collect();
-        self.settled.retain(|key| keys.contains(key.as_str()));
+        self.done.retain(|key| keys.contains(key.as_str()));
         self.begun.retain(|key, job| {
             let is_wanted = keys.contains(key.as_str());
             if !is_wanted {
-                host.recall_job(*job);
+                orders.host.recall_job(job.id());
             }
             is_wanted
         });
         drop(keys);
+        if orders.hands == 0 {
+            self.give_way(&wanted, orders.host);
+        }
+        let mut left = orders.hands;
         for own in wanted {
-            if self.begun.len() >= self.hands {
-                return;
+            if left == 0 {
+                break;
             }
-            if self.begun.contains_key(&own.key) || self.settled.contains(&own.key) {
+            if self.is_settled(&own.key) || self.begun.contains_key(&own.key) {
                 continue;
             }
-            let order = limited(service, silence, (own.order)());
-            // Рук сейчас нет, или открыли другой проект: и о том и о другом ещё позвонят.
-            let Ok(job) = host.order_job_about(now.open.project, order) else {
-                return;
+            let order = limited(service, orders.silence, (own.order)());
+            // Рук сейчас нет, полна очередь, открыли другой проект или убрали ветку: обо всём этом ещё позвонят.
+            let Ok(job) = orders.host.order_job_about(now.open.project, order) else {
+                break;
             };
             self.begun.insert(own.key, job);
+            left -= 1;
         }
+        left < orders.hands
+    }
+
+    fn is_settled(&self, key: &str) -> bool {
+        self.done.contains(key) || self.failures.has(key)
+    }
+
+    /// Рук нет, а какое-то дело ждать не может: ему уступает начатое этой же службой. Закажут его, когда рука освободится.
+    fn give_way(&mut self, wanted: &[WantedOrder<'_>], host: &Host) {
+        let overtaking = wanted.iter().filter(|own| own.overtakes);
+        let overtaking: HashSet<&str> = overtaking.map(|own| own.key.as_str()).collect();
+        let mut waiting = overtaking.iter();
+        if !waiting.any(|key| !self.is_settled(key) && !self.begun.contains_key(*key)) {
+            return;
+        }
+        self.begun.retain(|key, job| {
+            let stays = overtaking.contains(key.as_str());
+            if !stays {
+                host.recall_job(job.id());
+            }
+            stays
+        });
     }
 
     /// Чем кончилось начатое.
-    fn note_ends(&mut self, host: &Host) {
-        let settled = &mut self.settled;
-        self.begun.retain(|key, job| match host.job_state(*job) {
-            Some(state) if !state.is_over() => true,
-            // Считали по прежнему, или чем кончилось, уже забыли: нужно ли это ещё, решат заново.
-            Some(JobState::Outdated) | None => false,
-            // Делать было некому, и дело тут ни при чём.
-            Some(JobState::Failed { refusal }) if refusal.code == RefusalCode::Busy => false,
-            Some(_) => {
-                settled.insert(key.clone());
-                false
+    fn note_ends(&mut self) {
+        let (done, failures) = (&mut self.done, &mut self.failures);
+        self.begun.retain(|key, job| {
+            let Some(ending) = job.ending() else {
+                return true;
+            };
+            match ending {
+                // Считали по прежнему: нужно ли это ещё, решат заново.
+                Ending::Outdated => {}
+                // Делать было некому, и дело тут ни при чём.
+                Ending::Failed(refusal) if refusal.code == RefusalCode::Busy => {}
+                Ending::Done => {
+                    done.insert(key.clone());
+                }
+                Ending::Failed(_) | Ending::Cancelled => failures.note(key),
             }
+            false
         });
     }
 }

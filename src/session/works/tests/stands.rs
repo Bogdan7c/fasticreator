@@ -675,12 +675,16 @@ pub struct Stock {
     pub spoiled: Mutex<Vec<&'static str>>,
     /// Эти дела важнее остальных: называет только их.
     pub urgent: Mutex<Vec<&'static str>>,
+    /// Эти дела называет первыми, и начатое ради них бросают.
+    pub overtaking: Mutex<Vec<&'static str>>,
     /// Начатое стоит, пока не отпустят или не велят остановиться.
     pub holds: AtomicBool,
     /// Упадёт, решая, чего ей не хватает.
     pub is_cursed: AtomicBool,
     /// Кладёт в ключ ревизию: так делать нельзя.
     pub is_fickle: AtomicBool,
+    /// Другая служба того же рода.
+    pub is_second: AtomicBool,
     pub asked: AtomicUsize,
     /// О какой версии документа её спрашивали в последний раз.
     pub seen: AtomicU64,
@@ -696,6 +700,8 @@ pub struct StockErrand {
 }
 
 pub const STOCK: &str = "film.stock";
+/// Её соседка.
+pub const SECOND_STOCK: &str = "film.stock.second";
 
 impl craft::Craft for Stocking {
     type Input = serde_json::Map<String, Value>;
@@ -703,7 +709,11 @@ impl craft::Craft for Stocking {
 
     fn described(&self) -> craft::Described {
         craft::Described {
-            id: STOCK,
+            id: if self.0.is_second.load(Ordering::SeqCst) {
+                SECOND_STOCK
+            } else {
+                STOCK
+            },
             summary: "Заготавливает по куску на клип.",
             doing: "Stocking",
             occupation: craft::Occupation::Ahead("stock"),
@@ -735,6 +745,7 @@ impl craft::Craft for Stocking {
         stock.seen.store(film.revision.0, Ordering::SeqCst);
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
         let urgent = stock.urgent.lock().unwrap().clone();
+        let overtaking = stock.overtaking.lock().unwrap().clone();
         let clips = film.document.tracks().iter().flat_map(|own| own.clips());
         let clips = clips.filter(|clip| urgent.is_empty() || urgent.contains(&clip.name()));
         let wanted = clips.map(|clip| {
@@ -742,12 +753,19 @@ impl craft::Craft for Stocking {
             if stock.is_fickle.load(Ordering::SeqCst) {
                 key = format!("{key}@{}", film.revision.0);
             }
-            craft::Wanted::new(key, || {
+            let wanted = craft::Wanted::new(key, || {
                 let (name, clip) = (clip.name().to_owned(), clip.id());
                 craft::Ordered::ahead(film.clone(), StockErrand { name, clip })
-            })
+            });
+            if overtaking.contains(&clip.name()) {
+                wanted.overtaking()
+            } else {
+                wanted
+            }
         });
-        wanted.collect()
+        let mut wanted: Vec<_> = wanted.collect();
+        wanted.sort_by_key(|own| !own.overtakes);
+        wanted
     }
 
     fn inputs(&self, errand: &StockErrand, document: &Project, _: &Knowledge) -> craft::Inputs {

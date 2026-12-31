@@ -3,7 +3,9 @@ use super::{
     attention::Attention, draft_book::DraftBook, known_models::ModelShelf, underway::Steps,
 };
 use crate::{
-    engine::{automation::Hearing, ports::Workshop, provider::examine_until},
+    engine::{
+        automation::Hearing, ports::Workshop, provider::examine_until, shelves::FootageLooks,
+    },
     media::{MediaPath, SourceReport},
     model::time::Time,
 };
@@ -99,34 +101,29 @@ pub struct Tools {
     pub attention: Attention,
     /// Черновики файлов, которые службы пишут.
     pub drafts: DraftBook,
-    /// Настройки человека. Просьба называет числа сама, а отсюда берут то, чего она не назвала, и всё для работ, о которых никто не просил.
-    pub settings: Choices,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
 }
 
 /// Настройки, по которым службы работают. Файл настроек стоит выше служб: он о них знает, а они о нём нет. Поэтому набор здесь свой, а заполняет его хозяин
 /// настроек, `WorkspaceSettings::of_works`. Понадобилось службе новое — новое поле здесь и строка там.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Это снимок. Его берут в миг просьбы, и работа до конца считает по нему, сколько бы ни простояла в очереди: сменили настройку — новая просьба уже по новой.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Chosen {
     /// Сколько рука должна быть спокойна, прежде чем готовить впрок.
     pub calm: Duration,
+    /// Как улучшают кадры файлов.
+    pub looks: FootageLooks,
 }
 
-/// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же.
+/// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.
 #[derive(Clone)]
 pub struct Choices(Arc<dyn Fn() -> Chosen + Send + Sync>);
 
 impl Choices {
     pub fn of(read: impl Fn() -> Chosen + Send + Sync + 'static) -> Self {
         Self(Arc::new(read))
-    }
-
-    /// Там, где ни одна служба не работает.
-    pub fn idle() -> Self {
-        Self::of(|| Chosen {
-            calm: Duration::ZERO,
-        })
     }
 
     pub fn now(&self) -> Chosen {

@@ -12,7 +12,7 @@ use super::{
     fake::{self, NoCard},
     helpers::Helpers,
     standing::Situation,
-    tools::Tools,
+    tools::{Chosen, Tools},
     underway::{Desk, Underway},
 };
 use crate::{
@@ -44,6 +44,8 @@ pub struct Stage {
     pub film: Project,
     pub input: Value,
     pub tools: Tools,
+    /// Настройки, при которых просят.
+    pub settings: Chosen,
     /// Другие ответы служб о том же монтаже: по полям их не разобрать.
     pub answers: Vec<Knowledge>,
 }
@@ -55,6 +57,7 @@ impl Stage {
             film,
             input,
             tools: fake::tools(Arc::new(NoCard::default()), &desk),
+            settings: fake::settings().now(),
             answers: Vec::new(),
         }))
     }
@@ -140,11 +143,10 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         }],
         awaited: Vec::new(),
     };
-    let settings = stage.tools.settings.now();
     let first = open(original.document().unwrap(), 1);
     let now = Situation {
         open: &first,
-        settings: &settings,
+        settings: &stage.settings,
         tools: &stage.tools,
     };
     let inputs = |errand: &Own::Errand, document: &Project| {
@@ -199,7 +201,7 @@ impl<'a> Lab<'a> {
     fn of(stage: &'a Stage) -> Self {
         let limits = ClientSettings::default();
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
-        let engine = EnginePorts::new(stage.tools.clone(), desk, &limits);
+        let engine = EnginePorts::new(stage.tools.clone(), fake::settings(), desk, &limits);
         let host = crate::session::start(
             Opened::new(stage.film.clone()),
             &limits,
@@ -237,7 +239,8 @@ impl<'a> Lab<'a> {
             files: Vec::new(),
         };
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
-        let asking = Asking::new(&asked, self.stage.tools.models.known().catalogue());
+        let models = self.stage.tools.models.known().catalogue();
+        let asking = Asking::new(&asked, models, &self.stage.settings);
         let errand = match service.order(input, &asking) {
             Ok(ordered) => ordered.errand,
             Err(refusal) => {
@@ -261,7 +264,12 @@ impl<'a> Lab<'a> {
         let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
         let made = service.make(
             &errand,
-            &Underway::new((&self.host, &run), &desk, None, &nothing),
+            &Underway::new(
+                (&self.host, &run),
+                &desk,
+                (None, &self.stage.settings),
+                &nothing,
+            ),
         );
         let _ = self
             .host

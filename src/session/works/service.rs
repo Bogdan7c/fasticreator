@@ -1,11 +1,12 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
     craft::{
-        About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife, Wanted,
+        About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife,
     },
     drafts::{self, Draft, Placed},
     row::Silence,
     standing::Situation,
+    tools::Chosen,
     underway::{Desk, Underway},
 };
 use crate::{
@@ -46,6 +47,7 @@ pub(super) trait Service: Send + Sync {
 /// То же, что [`Wanted`], но без типов службы.
 pub(super) struct WantedOrder<'a> {
     pub key: String,
+    pub overtakes: bool,
     pub order: Box<dyn FnOnce() -> JobOrder + 'a>,
 }
 
@@ -124,6 +126,8 @@ pub(super) struct Of<Own>(pub Own);
 struct Parcel<Own> {
     errand: Own,
     about: Option<(ProjectTurn, VariantId)>,
+    /// Настройки в миг просьбы.
+    settings: Chosen,
 }
 
 impl<Own: Craft> Service for Of<Own> {
@@ -186,14 +190,16 @@ impl<Own: Craft> Service for Of<Own> {
 
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal> {
         let ordered = self.0.order(input::read(input)?, asking)?;
-        Ok(self.job_of(ordered))
+        Ok(self.job_of(ordered, asking.settings))
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {
+        let settings = now.settings;
         let wanted = self.0.wanted(now).into_iter();
-        let wanted = wanted.map(|Wanted { key, order }| WantedOrder {
-            key,
-            order: Box::new(move || self.job_of(order())),
+        let wanted = wanted.map(|own| WantedOrder {
+            key: own.key,
+            overtakes: own.overtakes,
+            order: Box::new(move || self.job_of((own.order)(), settings)),
         });
         wanted.collect()
     }
@@ -213,7 +219,8 @@ impl<Own: Craft> Service for Of<Own> {
                 .versions()
         };
         let (made, is_outdated) = {
-            let underway = Underway::new((host, &run), desk, parcel.about, &inputs);
+            let order = (parcel.about, &parcel.settings);
+            let underway = Underway::new((host, &run), desk, order, &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -329,7 +336,7 @@ fn finish_outdated(host: &Host, run: JobRun) {
 
 impl<Own: Craft> Of<Own> {
     /// Работа ядра из просьбы, которую служба поняла.
-    fn job_of(&self, ordered: Ordered<Own::Errand>) -> JobOrder {
+    fn job_of(&self, ordered: Ordered<Own::Errand>, settings: &Chosen) -> JobOrder {
         let Ordered {
             errand,
             about,
@@ -352,6 +359,7 @@ impl<Own: Craft> Of<Own> {
                 ResultIs::OnItsOwn
             },
             errand: Some(Errand::new(Parcel {
+                settings: settings.clone(),
                 errand,
                 about: about.map(|frozen| (frozen.project, frozen.variant)),
             })),

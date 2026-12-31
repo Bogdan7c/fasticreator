@@ -1,5 +1,9 @@
-//! Кому и когда достаётся видеокарта.
+//! Кому и когда достаётся видеокарта и как ею считают.
 use super::*;
+use crate::engine::{
+    ports::{Kit, Workshop},
+    shelves::Shelves,
+};
 
 /// Окно, в котором ничего не происходит уже минуту.
 fn still() -> attention::Sight {
@@ -81,4 +85,74 @@ fn what_is_waited_for_goes_before_work_ahead() {
     assert!(matches!(bench.ended(awaited), JobState::Done { .. }));
     bench.draws.open();
     assert!(matches!(bench.ended(ahead), JobState::Done { .. }));
+}
+
+/// Мастерская с видеокартой. Как улучшать кадры, она узнаёт сама и по-нынешнему.
+struct LiveShop(Kit);
+
+impl Workshop for LiveShop {
+    fn kit(&self) -> Result<Kit, Refusal> {
+        Ok(self.0.clone())
+    }
+
+    fn shelves(&self) -> Result<Shelves, Refusal> {
+        Ok(self.0.shelves.clone())
+    }
+}
+
+/// Служба, которая рассказывает, как её попросили чистить кадры.
+struct Cleaning;
+
+impl craft::Craft for Cleaning {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "frame.clean",
+            summary: "Рассказывает, как чистят кадры.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let look = underway.kit()?.shelves.clean.look();
+        let told = [("neighbours".to_owned(), json!(look.neighbours))];
+        Ok(craft::Made::told(serde_json::Map::from_iter(told)))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Полки работа получает такими, какими их просили в миг заказа, а не такими, какие они у мастерской сейчас.
+#[test]
+fn the_kit_improves_frames_as_it_was_ordered() {
+    let (gpu, neural) = fake::card();
+    let folder = TempDir::new("kit-looks");
+    let kit = Kit {
+        gpu,
+        neural,
+        shelves: Shelves::within(folder.file("shelves")),
+        prepared: Default::default(),
+    };
+    let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
+        tools.workshop = Arc::new(LiveShop(kit));
+    });
+    bench.chosen.lock().unwrap().looks.noise.neighbours = 5;
+    let job = bench.orders(bench.owner, "frame.clean", json!({}));
+    let JobState::Done { result } = bench.ended(job) else {
+        panic!("комплекта не дали");
+    };
+    assert_eq!(result.unwrap()["neighbours"], 5);
 }

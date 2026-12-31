@@ -1,5 +1,8 @@
 //! Службы, которые берутся за дело сами: что им заказывают, что бросают и за что второй раз не берутся.
-use super::{stands::STOCK, *};
+use super::{
+    stands::{SECOND_STOCK, STOCK},
+    *,
+};
 use crate::{
     model::{
         media::MediaKind,
@@ -112,6 +115,102 @@ fn what_ended_is_not_begun_again_after_every_edit() {
     assert_eq!(bench.begun(), named(&all.repeat(3)));
 }
 
+/// Одно не вышло, и тут важнее стало другое: называют только его. Вернулись к прежнему — неудачу помнят. А сделанное, о котором перестали говорить, забыто: понадобилось
+/// снова — значит, готового больше нет.
+#[test]
+fn a_failure_is_remembered_while_something_else_is_urgent() {
+    let bench = Bench::stocking(3);
+    bench.stock().spoiled.lock().unwrap().push("clip-0");
+    let urgent = |names: &[&'static str]| {
+        *bench.stock().urgent.lock().unwrap() = names.to_vec();
+    };
+    urgent(&["clip-0", "clip-1"]);
+    bench.opens_stock();
+    bench.until("двух дел", |stock| {
+        stock.begun.lock().unwrap().len() == 2
+    });
+    for (number, name) in (1..).zip(["clip-2", "clip-0", "clip-2", "clip-0"]) {
+        urgent(&[name]);
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+        // Кончившееся замечают в следующий раз.
+        bench.edits_beside(number + 5);
+        bench.is_asked_about_now();
+    }
+    let begun = bench.begun();
+    let tries = |name: &str| begun.iter().filter(|own| *own == name).count();
+    assert_eq!(tries("clip-0"), 1, "неудачу повторили: {begun:?}");
+    assert_eq!(tries("clip-1"), 1);
+    assert_eq!(tries("clip-2"), 2, "сделанное с полки могли и убрать");
+}
+
+/// Начатое бросают ради дела, которого ждут глаза человека, а потом берутся за него снова. Дело это не вышло — остальных оно не держит.
+#[test]
+fn what_the_eyes_wait_for_overtakes() {
+    let bench = Bench::stocking(2);
+    let stock = bench.stock();
+    stock.holds.store(true, Ordering::SeqCst);
+    stock.spoiled.lock().unwrap().push("clip-1");
+    bench.opens_stock();
+    let begun = |count: usize| {
+        bench.until("дел", |stock| stock.begun.lock().unwrap().len() == count);
+        bench.begun()
+    };
+    assert_eq!(begun(1), named(&["voice"]));
+    stock.overtaking.lock().unwrap().push("clip-1");
+    bench.edits_beside(1);
+    assert_eq!(begun(2), named(&["voice", "clip-1"]));
+    assert_eq!(*stock.left.lock().unwrap(), named(&["voice"]));
+    // Обогнавшее само себя не бросает.
+    for number in 2..6 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun().len(), 2);
+    stock.holds.store(false, Ordering::SeqCst);
+    let all = ["voice", "clip-1", "voice", "clip-0"];
+    assert_eq!(begun(4), named(&all));
+    bench.edits_beside(6);
+    bench.is_asked_about_now();
+    assert_eq!(bench.begun().len(), 4);
+    assert_eq!(stock.left.lock().unwrap().len(), 1);
+}
+
+/// Рука у рода одна, а служб две. Разом заказана одна работа на обеих, и берут руку они по очереди: первая не заслоняет вторую, сколько бы ей ни было нужно.
+#[test]
+fn services_of_one_kind_share_the_hand() {
+    let second = Arc::<Stock>::default();
+    second.is_second.store(true, Ordering::SeqCst);
+    let bench = Bench::serving(Arc::new(Of(Stocking(Arc::clone(&second)))), |_| ());
+    bench.host.open(Opened::new(film_of(5))).unwrap();
+    for stock in [&*second, bench.stock()] {
+        stock.holds.store(true, Ordering::SeqCst);
+        stock.is_open.store(true, Ordering::SeqCst);
+    }
+    let begun = |stock: &Stock| stock.begun.lock().unwrap().len();
+    bench.edits_beside(0);
+    bench.until("чьего-нибудь дела", |stock| {
+        begun(stock) + begun(&second) > 0
+    });
+    for number in 1..10 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(begun(bench.stock()) + begun(&second), 1, "рука одна");
+    for kind in [STOCK, SECOND_STOCK] {
+        let extra = bench.host.start_next_job(&[kind]);
+        assert!(extra.is_none(), "в очереди стоит лишнее: {kind}");
+    }
+    let (first, next) = if begun(&second) == 1 {
+        (&*second, bench.stock())
+    } else {
+        (bench.stock(), &*second)
+    };
+    first.holds.store(false, Ordering::SeqCst);
+    bench.until("дела соседки", |_| begun(next) == 1);
+    assert_eq!(begun(first), 1, "первая взяла руку дважды подряд");
+}
+
 /// Клипов сто, а работа одна: остальных нет даже в очереди. Кончилась — следующую выбирают заново, и человек к тому мигу мог смотреть уже на другое.
 #[test]
 fn a_hundred_things_are_not_a_hundred_orders() {
@@ -180,7 +279,8 @@ fn another_project_begins_from_nothing() {
     assert_eq!(bench.begun().len(), 5);
 }
 
-/// Служба падает, решая, чего ей не хватает. Остальных это не касается, а её до следующего проекта не спрашивают: упала бы после каждой правки.
+/// Служба падает, решая, чего ей не хватает. Остальных это не касается, а её не спрашивают до следующего проекта или пока не попросят попробовать снова: упала бы после каждой
+/// правки.
 #[test]
 fn a_service_that_cannot_decide_is_left_alone() {
     let bench = Bench::stocking(1);
@@ -197,10 +297,20 @@ fn a_service_that_cannot_decide_is_left_alone() {
     assert!(matches!(bench.ended(usual), JobState::Done { .. }));
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(bench.stock().asked.load(Ordering::SeqCst), 1);
+    // Просят попробовать снова — пробует, хотя бы и зря.
+    let afresh = &bench.engine.works.tools().afresh;
+    afresh.service(STOCK);
+    bench.until("второго вопроса", |stock| {
+        stock.asked.load(Ordering::SeqCst) == 2
+    });
     bench.stock().is_cursed.store(false, Ordering::SeqCst);
-    bench.host.open(Opened::new(film_of(1))).unwrap();
+    afresh.service(STOCK);
     bench.until("двух дел", |stock| {
         stock.begun.lock().unwrap().len() == 2
+    });
+    bench.host.open(Opened::new(film_of(1))).unwrap();
+    bench.until("ещё двух", |stock| {
+        stock.begun.lock().unwrap().len() == 4
     });
 }
 
@@ -244,11 +354,12 @@ fn a_round_over_three_thousand_clips_is_cheap() {
     stock.is_open.store(true, Ordering::SeqCst);
     let staff = ClientSettings::default().staff();
     let service = Arc::new(Of(Stocking(Arc::clone(&stock))));
-    let mut follower = standing::Follower::of(service, &staff);
+    let mut follower = standing::Follower::of(service);
     // Делать нечего — самый дорогой круг: пройти надо по всем.
     let names = (0..clips).map(|number| format!("clip-{number}"));
     follower.has_done(names.chain(["voice".to_owned()]));
     let tools = bench.engine.works.tools();
+    let settings = fake::settings().now();
     let mut rounds: Vec<Duration> = Vec::new();
     for number in 0..40 {
         bench.edits_beside(number);
@@ -256,10 +367,16 @@ fn a_round_over_three_thousand_clips_is_cheap() {
         let open = bench.host.everywhere();
         let now = standing::Situation {
             open: &open,
-            settings: &tools.settings.now(),
+            settings: &settings,
             tools,
         };
-        follower.ask(&bench.host, &now, &staff.silence);
+        let orders = standing::Orders {
+            host: &bench.host,
+            silence: &staff.silence,
+            hands: 1,
+        };
+        follower.catch_up(&now);
+        follower.ask(&now, &orders);
         rounds.push(began.elapsed());
     }
     rounds.sort();

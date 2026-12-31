@@ -147,10 +147,10 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            settings: chosen_in(&settings_home),
             afresh: Default::default(),
         };
-        let mut engine = EnginePorts::new(tools, desk, &settings.clients);
+        let chosen = chosen_in(&settings_home);
+        let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
             .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
@@ -167,7 +167,7 @@ impl Service {
         });
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
-        engine.start_works(&host, clients)?;
+        engine.start_works(&host)?;
         home.tell_trouble(&host);
         match home.trouble() {
             Some(FileTrouble::OpenElsewhere) => eprintln!(

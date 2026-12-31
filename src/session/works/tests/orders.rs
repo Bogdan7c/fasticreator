@@ -303,3 +303,72 @@ fn a_service_about_the_whole_project_sees_every_variant() {
     // До документа правка дошла: отказал уже он, на этом кадре метка есть.
     assert_eq!(why(&state), "marker.frame_taken");
 }
+
+/// Служба, которая рассказывает, при каких настройках её просили.
+struct Choosing(Gate);
+
+impl craft::Craft for Choosing {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = Duration;
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "settings.tell",
+            summary: "Рассказывает о настройках.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(
+        &self,
+        _: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<Duration>, Refusal> {
+        Ok(craft::Ordered::about(
+            asking.frozen()?,
+            asking.settings.calm,
+        ))
+    }
+
+    fn inputs(&self, _: &Duration, _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(
+        &self,
+        asked: &Duration,
+        underway: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        self.0.pass();
+        let own = [asked.as_secs(), underway.settings().calm.as_secs()];
+        let told = [("calm".to_owned(), json!(own))];
+        Ok(craft::Made::told(serde_json::Map::from_iter(told)))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Настройку сменили, пока работа ждала или шла. Считает она по той, при которой просили, а следующая — уже по новой.
+#[test]
+fn a_work_keeps_the_settings_it_was_ordered_with() {
+    let gate = Gate::default();
+    let service = Arc::new(Of(Choosing(gate.clone())));
+    let bench = Bench::serving(service, |_| ());
+    let choose = |seconds| bench.chosen.lock().unwrap().calm = Duration::from_secs(seconds);
+    let told = |job| match bench.ended(job) {
+        JobState::Done { result } => result.unwrap()["calm"].clone(),
+        other => panic!("ждали рассказа: {other:?}"),
+    };
+    choose(1);
+    let first = bench.orders(bench.owner, "settings.tell", json!({}));
+    gate.wait_for_work();
+    choose(2);
+    let second = bench.orders(bench.owner, "settings.tell", json!({}));
+    choose(3);
+    gate.open();
+    assert_eq!(told(first), json!([1, 1]));
+    assert_eq!(told(second), json!([2, 2]));
+}
