@@ -414,6 +414,8 @@ pub struct EditorApp {
     workspace: Workspace,
     /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
     settings_keeper: Option<SettingsKeeper>,
+    /// Подпись настроек, которую держит начатое движение руки.
+    settings_hand: Option<kernel::Cause>,
     /// Какая палитра уже отдана egui.
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
@@ -791,6 +793,7 @@ impl EditorApp {
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             settings_keeper: None,
+            settings_hand: None,
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
             actions_after_typing: Vec::new(),
@@ -1001,6 +1004,7 @@ impl EditorApp {
             fake.advance_to(ui.input(|input| input.time));
         }
         self.state.begin_frame();
+        self.follow_settings_hand(ui.ctx());
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
         self.ensure_theme(ui);
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.

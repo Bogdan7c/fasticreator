@@ -90,7 +90,7 @@ struct Known {
     /// Когда каждую вещь меняли в последний раз, в том числе убранные.
     changed_at: BTreeMap<(ShelfName, ShelfItem), u64>,
     troubles: BTreeMap<ShelfName, Trouble>,
-    asked: VecDeque<(Ticket, Order)>,
+    asked: VecDeque<(Ticket, Cause, Order)>,
     answers: VecDeque<(Ticket, Result<Done, NotDone>)>,
     last_ticket: u64,
     /// Сколько просьб исполняют прямо сейчас.
@@ -224,11 +224,12 @@ impl ShelvesHome {
     }
 
     /// Просьба окна. Исполнят её руки хозяина, а ответ с этим номером отдаст [`take_answer`](Self::take_answer).
-    pub fn ask_as_owner(&self, order: impl Into<Order>) -> Ticket {
+    /// `cause` — подпись окна: о перемене на полке клиенты услышат с ней, как о просьбе чужой программы.
+    pub fn ask_as_owner(&self, cause: Cause, order: impl Into<Order>) -> Ticket {
         let mut known = self.known();
         known.last_ticket += 1;
         let ticket = Ticket(known.last_ticket);
-        known.asked.push_back((ticket, order.into()));
+        known.asked.push_back((ticket, cause, order.into()));
         self.0.bell.notify_all();
         ticket
     }
@@ -280,17 +281,16 @@ impl ShelvesHome {
     pub fn do_asked(&self) -> bool {
         let mut has_worked = false;
         loop {
-            let (ticket, order, _work) = {
+            let (ticket, cause, order, _work) = {
                 let mut known = self.known();
-                let Some((ticket, order)) = known.asked.pop_front() else {
+                let Some((ticket, cause, order)) = known.asked.pop_front() else {
                     return has_worked;
                 };
                 known.at_work += 1;
-                (ticket, order, AtWork(self))
+                (ticket, cause, order, AtWork(self))
             };
-            // Для клиентов владелец полок — само ядро: чьей рукой он их меняет, им знать незачем.
             // Сорвалась одна просьба — остальные ждать из-за неё вечно не должны, а просивший обязан об этом узнать.
-            let done = survived(|| self.carry_out(order, Cause::kernel()));
+            let done = survived(|| self.carry_out(order, cause));
             let done = done.unwrap_or(Err(NotDone::Broken));
             self.known().answers.push_back((ticket, done));
             self.call();

@@ -65,7 +65,6 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         awaited.push("shelf_changed");
     }
     let mut events = stage.events(&awaited);
-    forget_who_changed_outside(way, &mut events);
     let known = stage.variants();
     let variants: Vec<_> = known
         .into_iter()
@@ -108,25 +107,6 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         undone,
     };
     (seen, before)
-}
-
-/// Объявленное различие: настройки и полки окно пишет само, не действием ядра, и об их перемене рука рассказывает без
-/// клиента и операции. У программы они обязаны быть названы — это проверяют, и только потом убирают у всех.
-pub(super) fn forget_who_changed_outside(way: Way, events: &mut [Value]) {
-    const OUTSIDE: [&str; 2] = ["settings_changed", "shelf_changed"];
-    let outside = events
-        .iter_mut()
-        .filter(|event| OUTSIDE.iter().any(|name| event["event"] == *name));
-    for event in outside {
-        let fields = event.as_object_mut().expect("событие");
-        for name in ["client", "operation"] {
-            let named = fields.remove(name);
-            assert!(
-                way == Way::Hand || named.is_some(),
-                "{way:?}: в событии не назван {name}: {fields:?}"
-            );
-        }
-    }
 }
 
 /// Что не так с самим звуком, с чем бы его ни сравнивали: хвост меньше отсчёта или не число на его месте.

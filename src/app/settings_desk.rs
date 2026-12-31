@@ -22,6 +22,7 @@ use crate::{
         storage::corner_in,
     },
 };
+use kernel::Cause;
 use property::Id;
 use std::{
     path::{Path, PathBuf},
@@ -173,8 +174,9 @@ impl EditorApp {
     /// Меняет настройки от имени человека за этим окном. Другой дороги у окна нет: чужие программы идут той же, только со своими
     /// правами.
     pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
+        let cause = self.settings_signature();
         let home = self.workspace.home();
-        home.change_as_owner(self.controller.person(), self.workspace.settings(), edit);
+        home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
     }
 
@@ -187,11 +189,30 @@ impl EditorApp {
     ) {
         let mut shown = WorkspaceSettings::clone(self.workspace.settings());
         *section(&mut shown) = touched.shown;
+        let cause = self.settings_signature();
         let home = self.workspace.home();
-        home.change_as_owner(self.controller.person(), &shown, |own| {
+        home.change_as_owner(cause, &shown, |own| {
             *section(own) = touched.wanted;
         });
         self.follow_settings();
+    }
+
+    /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.
+    fn settings_signature(&mut self) -> Cause {
+        let hand = &mut self.settings_hand;
+        hand.get_or_insert_with(|| self.controller.sign()).clone()
+    }
+
+    /// Движение кончилось, когда кнопку мыши отпустили; новое нажатие начинает новое. Клавиша — каждый раз своё.
+    pub(super) fn follow_settings_hand(&mut self, context: &egui::Context) {
+        let goes_on = context.input(|input| {
+            let pointer = &input.pointer;
+            // В кадре, где кнопку отпустили, приходит последнее значение того же движения.
+            !pointer.any_pressed() && (pointer.any_down() || pointer.any_released())
+        });
+        if !goes_on {
+            self.settings_hand = None;
+        }
     }
 
     /// С этого мига настройки сами доходят до файла и до других программ, рисует окно кадры или нет.

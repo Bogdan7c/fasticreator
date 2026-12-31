@@ -179,3 +179,37 @@ fn a_chosen_folder_gets_its_own_corner_and_waits_for_a_restart() {
     assert_eq!(window.app().workspace().settings().storage.folder, None);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+/// Одно движение руки по ползунку — одна операция настроек, а следующее нажатие начинает новую.
+#[test]
+fn one_drag_signs_settings_with_one_operation() {
+    let mut window = opened();
+    let from = window.harness.get_by_label("Light").rect().center();
+    let to = from + egui::Vec2::new(30.0, 0.0);
+    let signed = |window: &mut Window| window.app().settings_signature();
+    window.harness.hover_at(from);
+    window.settle();
+    window.harness.drag_at(from);
+    window.harness.step();
+    let pressed = signed(&mut window);
+    assert!(pressed.client.is_some() && pressed.operation.is_some());
+    window.harness.hover_at(to);
+    window.harness.step();
+    assert_eq!(signed(&mut window), pressed, "то же движение");
+    // Только отпускание: `drop_at` проверок тут же уводит и курсор, отдельным кадром.
+    window.harness.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    window.harness.step();
+    assert_eq!(signed(&mut window), pressed, "последнее значение движения");
+    window.harness.drag_at(from);
+    window.harness.step();
+    let next = signed(&mut window);
+    assert_eq!(next.client, pressed.client);
+    assert_ne!(next.operation, pressed.operation, "новое нажатие");
+    window.harness.drop_at(from);
+    window.settle();
+}

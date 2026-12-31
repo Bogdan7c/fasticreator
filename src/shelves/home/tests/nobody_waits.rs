@@ -54,7 +54,10 @@ fn an_answer_nobody_took_is_not_forgotten_at_the_end() {
     let home = ShelvesHome::in_folder(folder.path());
     let file = curve_file(&folder);
     std::os::unix::fs::symlink(folder.file("away/curves.json"), &file).unwrap();
-    home.ask_as_owner(curve("Lost", Easing::Hold, IfTaken::Refuse));
+    home.ask_as_owner(
+        Cause::kernel(),
+        curve("Lost", Easing::Hold, IfTaken::Refuse),
+    );
     assert!(home.do_asked());
     home.stop_accepting();
     assert!(
@@ -77,7 +80,10 @@ fn a_font_that_was_not_kept_is_told_at_the_end() {
     fs::write(folder.file("data/fonts"), "not a folder").unwrap();
     // И когда просьбу уже исполнили, и когда её застал сам конец.
     for is_done_before in [true, false] {
-        home.ask_as_owner(import(ShelfName::Fonts, file.clone(), IfTaken::AddNumber));
+        home.ask_as_owner(
+            Cause::kernel(),
+            import(ShelfName::Fonts, file.clone(), IfTaken::AddNumber),
+        );
         assert_eq!(is_done_before && home.do_asked(), is_done_before);
         assert!(
             !home.finish(&|| false),
@@ -108,9 +114,12 @@ fn the_owner_survives_a_panic() {
             std::thread::sleep(Duration::from_millis(2));
         }
     };
-    home.ask_as_owner(Deed::Panic);
+    home.ask_as_owner(Cause::kernel(), Deed::Panic);
     assert_eq!(answer(), Err(NotDone::Broken));
-    home.ask_as_owner(curve("After", Easing::Hold, IfTaken::Refuse));
+    home.ask_as_owner(
+        Cause::kernel(),
+        curve("After", Easing::Hold, IfTaken::Refuse),
+    );
     assert!(answer().is_ok());
     assert_eq!(curves(&home).len(), 1);
 }
