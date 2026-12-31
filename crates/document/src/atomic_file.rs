@@ -61,6 +61,10 @@ pub fn replace_if<Why>(
 /// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
 pub use free_place::{Settled, settle};
 
+/// Щель перед самым переездом: проверкам.
+#[cfg(feature = "test-support")]
+pub use free_place::test_support;
+
 /// Заводит в папке черновик: файл, которого там ещё не было. В уже лежащий не пишут никогда, даже в похожий на свой: он мог остаться вторым
 /// именем готового файла.
 pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
