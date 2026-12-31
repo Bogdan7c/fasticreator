@@ -60,8 +60,10 @@ pub(super) mod turns;
 pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
+pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
+pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 pub(super) use service::Served;
