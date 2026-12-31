@@ -6,9 +6,11 @@
 //! | [`captions`] | `captions.export`: субтитры файлом SRT |
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
+//! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
+pub mod clean_voices;
 #[cfg(test)]
 pub mod fake;
 mod files_input;
@@ -16,6 +18,7 @@ pub mod hear;
 pub mod import;
 pub mod pages;
 mod under_import;
+pub mod voice;
 
 use crate::{
     drawings::SpareFonts,
@@ -24,6 +27,7 @@ use crate::{
     session::works::{Afresh, Served},
 };
 use cache::{CacheRules, CacheShelf};
+use clean_voices::{CleanVoices, Cleaner};
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
@@ -39,6 +43,15 @@ pub struct Media {
     pub fonts: SpareFonts,
     /// Кеш на диске.
     pub cache: CacheCare,
+    /// Кто чистит голоса.
+    pub cleaner: Cleaner,
+}
+
+/// Из чего это собирают. Программа даёт настоящее, а проверка подставляет своё.
+pub struct Means {
+    pub fonts: SpareFonts,
+    pub cache: CacheCare,
+    pub cleaner: Cleaner,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
@@ -48,18 +61,28 @@ pub struct MediaMemory {
     pub pages: Followed,
     /// Сколько занято в кеше и не пора ли его прибрать.
     pub cache: CacheShelf,
+    /// Какие голоса уже чистые.
+    pub voices: CleanVoices,
 }
 
 impl Media {
     /// `afresh` — тот же, что у всех служб: через него будят их, когда на диске что-то сменилось.
-    pub fn new(fonts: SpareFonts, cache: CacheCare, afresh: &Afresh) -> Self {
+    pub fn new(means: Means, afresh: &Afresh) -> Self {
+        let Means {
+            fonts,
+            cache,
+            cleaner,
+        } = means;
+        let shelf = CacheShelf::new(&cache, afresh.clone());
         Self {
             memory: MediaMemory {
                 pages: Followed::new(afresh.clone()),
-                cache: CacheShelf::new(&cache, afresh.clone()),
+                voices: CleanVoices::new(shelf.clone()),
+                cache: shelf,
             },
             fonts,
             cache,
+            cleaner,
         }
     }
 }
@@ -98,5 +121,6 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(Refreshing::<Drawings>::new()),
         Served::by(Importing::<Tables>::new()),
         Served::by(Refreshing::<Tables>::new()),
+        Served::by(voice::CleanVoice),
     ]
 }

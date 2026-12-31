@@ -14,6 +14,7 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::MEDIA_IS_TEMPLATE => "This is a graphic template. Import it into Templates.",
         reasons::MEDIA_ONE_PICTURE => "Particles take one picture.",
         reasons::MEDIA_NOT_A_PICTURE => "Particles take an image or a video.",
+        reasons::VOICE_NOT_CLEANED => "Turn on Clean voice for this clip first.",
         reasons::TABLE_IS_WORKBOOK => {
             "Workbooks cannot be read. Save it as CSV and import that file."
         }
@@ -120,6 +121,7 @@ mod tests {
             reasons::CACHE_IN_EXPORT,
             reasons::CACHE_NOT_CLEARED,
             reasons::CAPTIONS_NONE,
+            reasons::VOICE_NOT_CLEANED,
             reasons::MEDIA_NO_FILE,
             reasons::TABLE_IS_WORKBOOK,
         ] {

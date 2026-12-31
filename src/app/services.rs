@@ -33,13 +33,15 @@ use crate::{
         steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
         veil_making::{GpuVeilMaking, VeilMaking},
-        voice_cleaning::{GpuVoiceCleaning, VoiceCleaning},
     },
     export::{ExportRunner, HelperProcess},
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
     personal_home::{drafts_home, models_home},
-    session::works::{DraftBook, Examine, examine_files},
+    session::{
+        services::media::{clean_voices::Cleaner, voice::by_network},
+        works::{DraftBook, Examine, examine_files},
+    },
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
@@ -57,7 +59,8 @@ pub(super) struct EngineServices {
     /// Видеокарта окна и очередь её нейросетей для клиентов ядра и служб. `None` — считать не на чем.
     pub(super) card: Option<(media_engine::Gpu, media_engine::Neural)>,
     pub(super) microphone: Box<dyn VoiceInput>,
-    pub(super) voices: Box<dyn VoiceCleaning>,
+    /// Кто чистит голоса клипов.
+    pub(super) cleaner: Cleaner,
     pub(super) veils: Box<dyn VeilMaking>,
     pub(super) cutouts: Box<dyn CutoutMaking>,
     pub(super) objects: Box<dyn ObjectFinding>,
@@ -95,7 +98,7 @@ pub(super) struct EngineServices {
     #[cfg(test)]
     pub(super) fake_files: crate::session::works::fake::FakeFiles,
     #[cfg(test)]
-    pub(super) fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    pub(super) fake_voices: crate::session::services::media::fake::FakeVoices,
     #[cfg(test)]
     pub(super) fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
     #[cfg(test)]
@@ -144,9 +147,6 @@ impl EngineServices {
         // готовый кусок работы.
         let neural = media_engine::Neural::start(gpu.gpu.clone(), || {})
             .context("Не удалось запустить поток нейросетей")?;
-        let wake = gpu.wake.clone();
-        let voices = GpuVoiceCleaning::new(neural.clone(), cache_limit, move || wake())
-            .context("Не удалось запустить очистку голоса")?;
         let wake = gpu.wake.clone();
         let speech = GpuSpeech::new(neural.clone(), move || wake())
             .context("Не удалось запустить распознавание речи")?;
@@ -211,7 +211,7 @@ impl EngineServices {
             exports: Box::new(exports),
             card: Some(card),
             microphone: Box::new(microphone),
-            voices: Box::new(voices),
+            cleaner: by_network(),
             veils: Box::new(veils),
             cutouts: Box::new(cutouts),
             objects: Box::new(objects),
@@ -281,7 +281,7 @@ impl EngineServices {
         let exports = crate::export::fake::FakeRunner::default();
         let microphone = crate::engine::recorder::fake::FakeMicrophone::default();
         let files = crate::session::works::fake::FakeFiles::default();
-        let voices = crate::engine::voice_cleaning::fake::FakeVoiceCleaning::default();
+        let voices = crate::session::services::media::fake::FakeVoices::default();
         let tracker = crate::engine::object_tracking::fake::FakeObjectTracking::default();
         let faces = crate::engine::face_finding::fake::FakeFaceFinding::default();
         let surfaces = crate::engine::surface_finding::fake::FakeSurfaceFinding::default();
@@ -310,7 +310,7 @@ impl EngineServices {
             exports: Box::new(exports.clone()),
             card: None,
             microphone: Box::new(microphone.clone()),
-            voices: Box::new(voices.clone()),
+            cleaner: voices.cleaner(),
             veils: Box::new(veils.clone()),
             cutouts: Box::new(cutouts.clone()),
             objects: Box::new(objects.clone()),

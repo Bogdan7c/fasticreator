@@ -13,10 +13,12 @@ use crate::model::project::{TrackEffectChange, TrackKind, TrackState, VolumeLine
 use crate::model::sound_care::{Ducking, VoiceCare};
 use crate::model::sound_mix::{Balance, Volume};
 use crate::model::time::Time;
+use crate::session::services::media::fake::VoiceAnswer;
+use crate::state::voice::VoiceCleaningView;
 use egui::Vec2;
 use egui_kittest::{Harness, kittest::Queryable as _};
 use media_engine::audio::{Loudness, SoundLevels, TrackLevel};
-use media_engine::cleaning::CleaningProgress;
+use std::time::{Duration, Instant};
 
 pub(super) fn gallery(mode: Evidence) {
     let mut ui = mixed_window("version = 2\ntheme = \"dark\"\n");
@@ -41,11 +43,19 @@ fn cleaned_window() -> Harness<'static, EditorApp> {
         .with_cleaning(80.0)
         .with_evenness(100.0);
     let command = EditorCommand::SetClipVoiceCare { clip, care };
+    app.fake_voices.answer(VoiceAnswer::Stuck(0.42));
     app.controller.apply(command).unwrap();
-    let progress = CleaningProgress::Working(0.42);
-    app.fake_voices.state().progress.insert(clip, progress);
     app.state.select_clip(clip);
     settle(&mut ui);
+    let until = Instant::now() + Duration::from_secs(20);
+    let is_told = |ui: &Harness<'static, EditorApp>| {
+        let told = ui.state().state.voice_cleaning.get(&clip);
+        told == Some(&VoiceCleaningView::Working(0.42))
+    };
+    while !is_told(&ui) {
+        assert!(Instant::now() < until, "доля так и не показана");
+        settle(&mut ui);
+    }
     ui
 }
 

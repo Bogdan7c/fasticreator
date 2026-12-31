@@ -25,7 +25,6 @@ clip.set_place_axes	ещё не сделано
 clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.set_steadiness	ещё не сделано
-clip.set_voice_care	ещё не сделано
 clip.stand_beside	ещё не сделано
 clip.trim	ещё не сделано
 clip.trim_to	ещё не сделано
@@ -243,3 +242,4 @@ variant.choose	ещё не сделано
 variant.remove	ещё не сделано
 variant.rename	ещё не сделано
 voice.add_take	ещё не сделано
+voice.clean	нет пути в окне

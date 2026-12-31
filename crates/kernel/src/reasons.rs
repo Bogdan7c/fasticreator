@@ -174,6 +174,7 @@ operations::reasons! {
     MEDIA_NOT_WANTED = "media.not_wanted", "Пока файл читали, того, для чего его просили, не стало.";
     DRAWING_UNREADABLE = "drawing.unreadable", "Файл — не рисунок SVG, или нарисовать в нём нечего. Что с ним не так, сказано в why.";
     TABLE_UNREADABLE = "table.unreadable", "Таблица не прочиталась. Что с ней не так, сказано в why.";
+    VOICE_NOT_CLEANED = "voice.not_cleaned", "У этого клипа очистка голоса выключена или голоса из файла у него нет. Включает её clip.set_voice_care.";
     TABLE_IS_WORKBOOK = "table.is_workbook", "Книги электронных таблиц не читаются. Сохраните её как CSV и ввезите этот файл.";
 
     // Чёрный ящик.

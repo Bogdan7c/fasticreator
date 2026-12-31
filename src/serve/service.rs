@@ -26,7 +26,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
-        services::media::Media,
+        services::media::{Means, Media, clean_voices::Cleaner, voice::by_network},
         window::NoWindow,
         works::{
             Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
@@ -96,6 +96,8 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
+    /// Кто чистит голоса клипов.
+    pub cleaner: Cleaner,
 }
 
 impl Service {
@@ -109,6 +111,7 @@ impl Service {
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
+            cleaner: by_network(),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -128,6 +131,7 @@ impl Service {
             models,
             examine,
             drafts,
+            cleaner,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -158,7 +162,14 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            media: Media::new(fonts, CacheCare::of(cache_home().clone()), &afresh),
+            media: Media::new(
+                Means {
+                    fonts,
+                    cache: CacheCare::of(cache_home().clone()),
+                    cleaner,
+                },
+                &afresh,
+            ),
             afresh,
         };
         let chosen = chosen_in(&settings_home);

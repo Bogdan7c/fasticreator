@@ -21,6 +21,7 @@ mod series;
 mod silence;
 mod sound;
 mod stands;
+mod voices;
 
 use super::{
     fake::{Gate, NoCard, examine_by_name, spoken_film},

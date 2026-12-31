@@ -2,7 +2,7 @@
 //! неё нужны. Самих вычислений здесь нет, ими занят [`crate::cleaning`].
 use super::{AudioClip, Material, Timeline};
 use crate::{
-    cleaning::{Piece, pieces_between},
+    cleaning::{Piece, minutes_heard},
     time::MediaTime,
 };
 use std::{
@@ -52,8 +52,12 @@ pub struct VoiceNeed {
     pub(crate) pieces: Vec<Piece>,
 }
 
-/// Скорость и склейки заглядывают чуть дальше краёв клипа.
-const MARGIN: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND / 2);
+impl VoiceNeed {
+    /// Нужные минуты файла: сначала те, что ближе к курсору.
+    pub fn minutes(&self) -> Vec<u64> {
+        self.pieces.iter().map(|piece| piece.0).collect()
+    }
+}
 
 impl Timeline {
     /// Всё, что надо очистить для этого монтажа, вместе с составными клипами. Первым идёт то,
@@ -102,12 +106,7 @@ fn pieces_of(clip: &AudioClip, focus: MediaTime) -> Vec<Piece> {
     // В хвосте материал молчит: чистить там нечего.
     let heard = clip.range.duration().saturating_sub(clip.tail);
     let ends = [MediaTime::ZERO, heard].map(|at| clip.segment.source_time(at));
-    let first = ends[0].min(ends[1]).saturating_sub(MARGIN);
-    let last = ends[0].max(ends[1]).saturating_add(MARGIN);
-    let mut pieces: Vec<_> = pieces_between(first, last).collect();
-    let nearest = Piece::at(focus);
-    pieces.sort_by_key(|piece| (piece.0.abs_diff(nearest.0), piece.0));
-    pieces
+    minutes_heard(ends, focus).into_iter().map(Piece).collect()
 }
 
 #[cfg(test)]

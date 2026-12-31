@@ -5,13 +5,14 @@ use super::sound_tests::{add_sound, undo, window};
 use crate::engine::shelves::Shelves;
 use crate::engine::{
     automation::SoundAutomation, build_timeline, plan::PlaybackPlan,
-    voice_cleaning::fake::FakeVoiceCleaning,
+    voice_cleaning::voices_to_clean,
 };
 use crate::model::ids::ClipId;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
 use crate::model::project::{ClipSpec, LinkPolicy, Project, Speed, TrackKind};
 use crate::model::sound_care::VoiceCare;
 use crate::model::time::{Time, TimeRange};
+use crate::session::services::media::fake::{FakeVoices, VoiceAnswer};
 use crate::test_support::DirectEdits;
 use crate::test_support::TempDir;
 use egui::{Modifiers, Vec2, accesskit::Role};
@@ -19,13 +20,17 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::{
     Neural,
     audio::AudioMixer,
-    cleaning::{CleaningProgress, clean_now},
+    cleaning::clean_now,
     error::EngineError,
     test_support::{gpu, media},
     time::MediaTime,
     timeline::Timeline,
 };
-use std::{collections::HashSet, sync::atomic::AtomicBool};
+use std::{
+    collections::HashSet,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 
 /// Окно, где выделен звуковой клип с голосом.
 fn window_with_voice() -> (Window, ClipId) {
@@ -38,8 +43,24 @@ fn window_with_voice() -> (Window, ClipId) {
     (window, clip)
 }
 
-fn voices(window: &mut Window) -> FakeVoiceCleaning {
+fn voices(window: &mut Window) -> FakeVoices {
     window.app().fake_voices.clone()
+}
+
+/// Чьи голоса велено чистить.
+fn wanted(window: &mut Window) -> Vec<ClipId> {
+    let needs = voices_to_clean(window.app().document(), Time::ZERO);
+    needs.into_iter().map(|need| need.clip).collect()
+}
+
+/// Ждёт, пока служба дойдёт до дела, а окно это покажет.
+fn wait(window: &mut Window, what: &str, is_so: impl Fn(&Window) -> bool) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !is_so(window) {
+        assert!(Instant::now() < until, "не дождались: {what}");
+        std::thread::sleep(Duration::from_millis(2));
+        window.settle();
+    }
 }
 
 /// Сила очистки, с которой клип играет движок.
@@ -70,14 +91,17 @@ fn one_click_cleans_the_voice_and_the_slider_only_mixes() {
     let (mut window, clip) = window_with_voice();
     let voices = voices(&mut window);
     assert_eq!(strength(&mut window, clip), None);
-    assert!(voices.state().wanted.is_empty());
+    assert!(wanted(&mut window).is_empty());
     assert!(!is_shown(&window, "Clean strength"));
     switch(&mut window);
     assert_eq!(strength(&mut window, clip), Some(1.0));
-    let wanted = voices.state().wanted.clone();
-    assert_eq!(wanted.len(), 1);
-    assert_eq!(wanted[0].clip, clip.value());
-    assert_eq!(wanted[0].voice.source.to_str(), Some("/media/voice.wav"));
+    assert_eq!(wanted(&mut window), [clip]);
+    let seen = voices.clone();
+    wait(&mut window, "голос вычищен", move |_| {
+        !seen.asked().is_empty()
+    });
+    let asked = voices.asked();
+    assert_eq!(asked, [("/media/voice.wav".into(), 0)]);
 
     let slider = window
         .harness
@@ -87,7 +111,6 @@ fn one_click_cleans_the_voice_and_the_slider_only_mixes() {
     drag(&mut window, start, &[slider.center()], Modifiers::NONE);
     let half = strength(&mut window, clip).unwrap();
     assert!((0.3..0.7).contains(&half), "{half}");
-    assert_eq!(voices.state().wanted, wanted);
     undo(&mut window);
     assert_eq!(strength(&mut window, clip), Some(1.0));
     // До самого края: сила малая, но очистка не выключилась и ползунок на месте.
@@ -95,26 +118,39 @@ fn one_click_cleans_the_voice_and_the_slider_only_mixes() {
     let beyond = slider.left_center() - Vec2::X * 40.0;
     drag(&mut window, start, &[beyond], Modifiers::NONE);
     assert_eq!(strength(&mut window, clip), Some(0.01));
+    assert_eq!(wanted(&mut window), [clip]);
     switch(&mut window);
     assert_eq!(strength(&mut window, clip), None);
-    assert!(voices.state().wanted.is_empty());
+    assert!(wanted(&mut window).is_empty());
+    assert_eq!(voices.asked(), asked, "сила только смешивает");
 }
 
 /// Пока чистого звука нет, под переключателем видно, сколько готово, а о неудаче сказано словами.
 #[test]
 fn progress_and_failure_are_told_next_to_the_switch() {
-    let (mut window, clip) = window_with_voice();
+    let (mut window, _) = window_with_voice();
     let voices = voices(&mut window);
-    switch(&mut window);
-    let mut tell = |progress| {
-        voices.state().progress.insert(clip, progress);
-        window.settle();
-        ["Cleaning the voice: 42%", "File not found: voice.wav"].map(|text| is_shown(&window, text))
+    let told = |window: &Window| {
+        ["Cleaning the voice: 42%", "File not found: voice.wav"].map(|text| is_shown(window, text))
     };
-    assert_eq!(tell(CleaningProgress::Working(0.429)), [true, false]);
+    voices.answer(VoiceAnswer::Stuck(0.429));
+    switch(&mut window);
+    wait(&mut window, "доля", move |window| {
+        told(window) == [true, false]
+    });
     let missing = EngineError::SourceMissing("/media/voice.wav".into());
-    assert_eq!(tell(CleaningProgress::Failed(missing)), [false, true]);
-    assert_eq!(tell(CleaningProgress::Ready), [false, false]);
+    voices.answer(VoiceAnswer::Failed(missing));
+    wait(&mut window, "причина", move |window| {
+        told(window) == [false, true]
+    });
+    // Попробовать снова: выключить и включить.
+    voices.answer(VoiceAnswer::Cleaned);
+    switch(&mut window);
+    switch(&mut window);
+    wait(&mut window, "готово", move |window| {
+        told(window) == [false, false] && !is_shown(window, "Cleaning the voice")
+    });
+    assert_eq!(voices.asked().len(), 2);
 }
 
 /// Голос внутри составного клипа чистится, даже когда открыт внешний монтаж.

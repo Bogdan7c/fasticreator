@@ -1,8 +1,10 @@
 //! Подставное для служб о файлах и звуке: окно и ряд проверяются с ними без настоящих записей.
 use super::{
     captions::CaptionsInput,
+    clean_voices::{Cleaner, NotCleaned},
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
+    voice::VoiceInput,
 };
 use crate::{
     drawings::{ReadDrawing, fonts_with},
@@ -14,6 +16,7 @@ use crate::{
         media::MediaSource,
         project::{Place, Project, TableEdit},
         settings::ProjectSettings,
+        sound_care::VoiceCare,
         table::{TableFile, TableSpec},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
@@ -23,14 +26,18 @@ use crate::{
         proof::{Stage, Trial},
         proof_kinds as kinds,
     },
-    test_support::{TempDir, performed},
+    test_support::{DirectEdits as _, TempDir, performed},
 };
 use document::editor::Rehearsal;
 use media_engine::error::EngineError;
 use operations::wire::ids::Numbered as _;
 use protocol::{Value, VariantId};
 use serde_json::json;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// Настоящий файл слушают по-настоящему, а выдуманный звучит так, как велит его имя.
 pub(super) fn ears_by_name() -> Ears {
@@ -325,4 +332,79 @@ pub fn trial_of_media_import() -> Trial {
     let input = MediaImportInput::of(vec![path], Some(cloud), VariantId::MAIN);
     let lacks = lacks(&[], kinds::NOTES);
     Stage::of(film, json!(input), [&*lacks])
+}
+
+/// Чем кончится чистка голоса.
+#[derive(Clone, Debug)]
+pub enum VoiceAnswer {
+    Cleaned,
+    /// Дошла до этой доли и стоит, пока её не бросят или проверка не передумает.
+    Stuck(f32),
+    Failed(EngineError),
+}
+
+/// Чистка голосов, которой распоряжается проверка: на диск ничего не ложится. Копия — та же самая чистка.
+#[derive(Clone)]
+pub struct FakeVoices(Arc<Mutex<Cleaning>>);
+
+struct Cleaning {
+    answer: VoiceAnswer,
+    asked: Vec<(PathBuf, u64)>,
+}
+
+impl Default for FakeVoices {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Cleaning {
+            answer: VoiceAnswer::Cleaned,
+            asked: Vec::new(),
+        })))
+    }
+}
+
+impl FakeVoices {
+    fn now(&self) -> MutexGuard<'_, Cleaning> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn answer(&self, answer: VoiceAnswer) {
+        self.now().answer = answer;
+    }
+
+    /// Какие минуты каких файлов брались чистить, по порядку.
+    pub fn asked(&self) -> Vec<(PathBuf, u64)> {
+        self.now().asked.clone()
+    }
+
+    pub fn cleaner(&self) -> Cleaner {
+        let own = self.clone();
+        Arc::new(move |_, voice, minute, watch| {
+            own.now().asked.push((voice.source.clone(), minute));
+            loop {
+                let answer = own.now().answer.clone();
+                match answer {
+                    VoiceAnswer::Cleaned => return Ok(Box::new(|| Ok(()))),
+                    VoiceAnswer::Failed(error) => return Err(NotCleaned::Engine(error)),
+                    VoiceAnswer::Stuck(share) => {
+                        if !watch(share) {
+                            return Err(NotCleaned::Engine(EngineError::Cancelled));
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// Голос, который велено чистить: клип целиком слышен в первой минуте файла.
+pub fn trial_of_voice() -> Trial {
+    let (mut film, ..) = spoken_film();
+    let clip = film.clips_everywhere().next().unwrap().id();
+    let care = VoiceCare::default().with_cleaning(100.0);
+    film.set_clip_voice_care(clip, care).unwrap();
+    Stage::of(
+        film,
+        json!(VoiceInput::of(clip)),
+        [&*lacks(&[], kinds::NOTES)],
+    )
 }

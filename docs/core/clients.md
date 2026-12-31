@@ -284,6 +284,7 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
 | `table.import` | `paths`, `variant` | `edit_directly`, `read_files` |
 | `table.refresh` | `table`, `path`, `variant` | `edit_directly`, `read_files` |
+| `voice.clean` | `clip`, `variant` | `read_content` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -400,6 +401,9 @@ macOS отвечает «connection refused» и живому редактору
 - **`sound.hear`** слушает файл или клип с инструментом. Редактор делает это сам, как только под звук что-нибудь движется, поэтому просить нужно редко: например,
   чтобы звук был готов раньше правки. Итог — `heard`: файла не прочитать, и движения под него стоят — тоже ответ, `false`, а не отказ. У файла без звука отказ
   `media.has_no_sound`, у клипа, в котором нечему играть, — `sound.silent`.
+- **`voice.clean`** чистит от шума голос клипа, у которого включена очистка (`clip.set_voice_care`). Редактор делает это сам, во всех ветках и минуту за минутой от плейхеда, поэтому
+  просить нужно, только чтобы дождаться одного клипа или попробовать снова после неудачи. Монтажа готовое не меняет: до него звучит исходный звук, а экспорт дочистит недостающее сам.
+  Очистка не включена — `voice.not_cleaned`. Как она идёт, говорит чтение **`voice.status`** (право `read_content`): клип, `working`, `ready` или `failed`, доля и причина.
 
 ### Окно и показ
 

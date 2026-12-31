@@ -101,13 +101,6 @@ impl CacheShelf {
     }
 
     /// То же об одной полке. С этим номером помнят готовое: у стёртого он уже другой.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "первой понадобится службе, которая помнит о готовом"
-        )
-    )]
     pub fn era(&self, kind: CacheKind) -> u64 {
         self.0.gates.era(kind)
     }

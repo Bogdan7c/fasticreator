@@ -19,7 +19,9 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::media::{ChosenForMedia, Media, NewDrawing, cache::CacheRules},
+    session::services::media::{
+        ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices,
+    },
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
@@ -205,8 +207,11 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         media: Media::new(
-            crate::drawings::fonts_with(None),
-            CacheCare::of("/nonexistent".into()),
+            Means {
+                fonts: crate::drawings::fonts_with(None),
+                cache: CacheCare::of("/nonexistent".into()),
+                cleaner: FakeVoices::default().cleaner(),
+            },
             &afresh,
         ),
         afresh,

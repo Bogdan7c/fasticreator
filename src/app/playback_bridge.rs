@@ -33,7 +33,6 @@ use crate::{
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
         to_media_time, to_project_time,
         veil_making::VeilMaking,
-        voice_cleaning::VoiceCleaning,
     },
     model::{
         ear::HeardSounds,
@@ -56,7 +55,6 @@ use crate::{
 use effect_catalog::Effect;
 use kernel::reasons;
 use media_engine::{
-    cleaning::CleaningProgress,
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
     error::EngineError,
@@ -202,7 +200,6 @@ pub(super) struct PlaybackBridge {
     /// вернуться к документу.
     trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
-    voices: Box<dyn VoiceCleaning>,
     /// Что проходит перед поверхностями и закрывает лежащее на них.
     veils: Box<dyn VeilMaking>,
     /// Вырезанные предметы.
@@ -247,7 +244,6 @@ impl PlaybackBridge {
 
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
-        voices: Box<dyn VoiceCleaning>,
         veils: Box<dyn VeilMaking>,
         cutouts: Box<dyn CutoutMaking>,
         steady: Box<dyn SteadyMaking>,
@@ -263,7 +259,6 @@ impl PlaybackBridge {
             pace: PaceNews::default(),
             trial: None,
             builder: TimelineBuilder::default(),
-            voices,
             veils,
             cutouts: CutoutWork::new(cutouts),
             steady,
@@ -289,8 +284,6 @@ impl PlaybackBridge {
     /// Останавливает потоки проигрывателя и возвращает видеокарте все кадры.
     pub(super) fn shutdown(&mut self) {
         self.device = None;
-        // Начатая минута бросается на полпути: закрытие её не ждёт.
-        self.voices.want(Vec::new());
         self.veils.want(Vec::new());
         self.cutouts.allow(None);
         self.steady.want(Vec::new());
@@ -319,7 +312,6 @@ impl PlaybackBridge {
 
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.
     pub(super) fn forget_ready_work(&mut self) {
-        self.voices.want(Vec::new());
         self.veils.want(Vec::new());
         self.cutouts.allow(None);
         self.steady.want(Vec::new());
@@ -593,7 +585,6 @@ impl PlaybackBridge {
             self.trials.permits(),
         ));
         self.built = Some((timeline.clone(), output));
-        self.voices.want(timeline.voices_to_clean(self.position));
         self.veils.want(timeline.veils_to_make());
         // Показ без масок — на минуту: из-за него начатое бросать незачем.
         if preview.is_none_or(LivePreview::keeps_masks) {
@@ -803,11 +794,6 @@ impl PlaybackBridge {
             }
             self.sources = sources;
         }
-    }
-
-    /// Как идёт очистка голоса клипа. `None`: клип о ней не просил.
-    pub(super) fn cleaning_progress(&self, clip: ClipId) -> Option<CleaningProgress> {
-        self.voices.progress(clip)
     }
 
     /// Забирает итоги проб и отдаёт отказы. Разрешённые эффекты появятся в кадре при ближайшей

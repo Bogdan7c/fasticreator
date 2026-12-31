@@ -231,7 +231,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
-    services::media::Media,
+    services::media::{Means, Media},
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
@@ -281,7 +281,7 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_files: crate::session::works::fake::FakeFiles,
     #[cfg(test)]
-    fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    fake_voices: crate::session::services::media::fake::FakeVoices,
     #[cfg(test)]
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
     #[cfg(test)]
@@ -610,8 +610,11 @@ impl EditorApp {
             examine: services.examine,
             drafts: services.drafts,
             media: Media::new(
-                crate::drawings::fonts_with(fonts),
-                services.cache_care,
+                Means {
+                    fonts: crate::drawings::fonts_with(fonts),
+                    cache: services.cache_care,
+                    cleaner: services.cleaner,
+                },
                 &afresh,
             ),
             afresh,
@@ -671,7 +674,6 @@ impl EditorApp {
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
-                services.voices,
                 services.veils,
                 services.cutouts,
                 services.steady,
@@ -1077,7 +1079,7 @@ impl EditorApp {
         self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
-        self.follow_voice_cleaning(ui.ctx());
+        self.follow_voice_cleaning();
         self.follow_veils(ui.ctx());
         self.follow_steadiness(ui.ctx());
         self.tell_attention(frame_time);

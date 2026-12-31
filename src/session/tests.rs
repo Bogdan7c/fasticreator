@@ -110,6 +110,7 @@ fn everything_outside_the_document_is_in_the_guide() {
             "media.imports",
             "models.",
             "table.problems",
+            "voice.status",
         ]
         .into_iter();
         owners.any(|owner| one.id.starts_with(owner))

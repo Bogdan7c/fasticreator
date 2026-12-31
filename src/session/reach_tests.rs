@@ -54,7 +54,7 @@ const WHOLE: [&str; 33] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 27] = [
+const ONE_VARIANT: [&str; 29] = [
     "captions.export",
     "drawing.import",
     "drawing.problems",
@@ -82,6 +82,8 @@ const ONE_VARIANT: [&str; 27] = [
     "variant.make",
     "variant.remove",
     "variant.rename",
+    "voice.clean",
+    "voice.status",
 ];
 /// Новой ветки ещё нет, и назвать её в выдаче нельзя: завести её можно только по праву без ограничения по веткам.
 const NOT_BORN_YET: &str = "variant.make";

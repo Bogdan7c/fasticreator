@@ -2,7 +2,10 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::media::{Media, cache::CacheShelf, pages::followed::Followed},
+    services::media::{
+        Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
+        voice::by_network,
+    },
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
         attention::Attention, examine_files,
@@ -71,8 +74,11 @@ impl EnginePorts {
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
             media: Media::new(
-                fonts_with(None),
-                CacheCare::of("/nonexistent".into()),
+                Means {
+                    fonts: fonts_with(None),
+                    cache: CacheCare::of("/nonexistent".into()),
+                    cleaner: by_network(),
+                },
                 &afresh,
             ),
             afresh,
@@ -94,6 +100,11 @@ impl EnginePorts {
     /// Сколько занято в кеше и не пора ли его прибрать.
     pub fn cache(&self) -> &CacheShelf {
         &self.works.tools().media.memory.cache
+    }
+
+    /// Какие голоса клипов уже чистые.
+    pub fn voices(&self) -> &CleanVoices {
+        &self.works.tools().media.memory.voices
     }
 
     /// Почему не читаются файлы, за которыми идут вещи проекта.
