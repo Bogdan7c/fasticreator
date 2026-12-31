@@ -5,6 +5,7 @@
 //! командами, сам документ здесь не меняется.
 use super::canvas::{ViewportTransform, overlay_name};
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -310,7 +311,7 @@ fn line(
         let menu = menu.with_curves(Some(&state.curves));
         menu.show(&response, MenuButton::Secondary, stage.config, actions);
     }
-    if let Some(at) = hovered.filter(|_| response.double_clicked_by(PointerButton::Primary)) {
+    if let Some(at) = hovered.filter(|_| response.was_double_clicked_by(PointerButton::Primary)) {
         let rate = stage.document.settings().frame_rate();
         let whole = rate.nearest_frame_start(stage.clip.key_on_timeline(at));
         let at = stage.clip.local_time(whole);

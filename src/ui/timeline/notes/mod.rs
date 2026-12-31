@@ -17,6 +17,7 @@ mod plot;
 mod rows;
 
 use super::TimelineAction;
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -218,7 +219,7 @@ fn grip(ui: &Ui, area: Rect, state: &mut UiState, config: &AppConfig) {
         ui.painter().hline(area.x_range(), area.top(), line);
     }
     let choices = &mut state.timeline.notes.choices;
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         choices.height = None;
     } else if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()

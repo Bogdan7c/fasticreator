@@ -14,6 +14,7 @@ use crate::model::{
 use crate::state::sound_drag::{FaderTarget, SoundDrag, SoundHand};
 use crate::theme::{fonts, shape::SMALL_RADIUS};
 use crate::ui::timeline::toolbar::report_control_accessibility;
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::control::{Availability, ControlState, Selection, focus_stroke};
 use crate::widgets::fader::{FaderAxis, FaderSpec, arrow_steps, fader};
 use crate::widgets::level_meter::MeterReading;
@@ -104,7 +105,7 @@ pub(super) fn show_volume(
     };
     let response = fader(ui, &spec, config);
     let command = |volume| volume_command(target, volume);
-    if response.double_clicked() && shown != Volume::UNITY {
+    if response.was_double_clicked() && shown != Volume::UNITY {
         actions.extend(command(Volume::UNITY).map(|command| EditorAction::Command(command).into()));
     }
     let steps = arrow_steps(ui, &response);
@@ -166,7 +167,7 @@ pub(super) fn show_balance(
         track: track.id(),
         state: TrackState::Balance(balance),
     };
-    if response.double_clicked() && shown != Balance::CENTER {
+    if response.was_double_clicked() && shown != Balance::CENTER {
         actions.push(EditorAction::Command(command(Balance::CENTER)).into());
     }
     let steps = arrow_steps(ui, &response);

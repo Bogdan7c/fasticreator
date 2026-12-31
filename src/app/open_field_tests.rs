@@ -251,3 +251,23 @@ fn a_number_keeps_what_was_typed_just_before_a_click_on_another_field() {
         assert_eq!(beats, 3, "{typed:?}");
     }
 }
+
+/// Щёлкнули по числу, набрали своё и тут же дважды щёлкнули по имени узора. Щелчок в другом месте в двойной не входит, и поле имени открывается.
+#[test]
+fn a_double_click_opens_the_name_right_after_a_click_elsewhere() {
+    let mut window = window_with("Bell");
+    let name = window
+        .harness
+        .get_by_role_and_label(Role::Button, "Pattern name");
+    let name = name.rect().center();
+    let beats = number_place(&window, "Beats in a bar");
+    pause(&mut window.harness);
+    at_once(&mut window.harness, click(beats));
+    let mut typed = letter(Key::Num3, "3");
+    typed.extend(letter(Key::Enter, ""));
+    at_once(&mut window.harness, typed);
+    at_once(&mut window.harness, [click(name), click(name)].concat());
+    window.settle();
+    assert!(typed_into(&window, "Pattern name").is_some());
+    assert_eq!(window.app().document().music().meter().beats(), 3);
+}

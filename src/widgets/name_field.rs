@@ -3,6 +3,7 @@
 //! Виджет не владеет именем и не меняет документ: он отдаёт набранное, а что с ним делать, решает панель. Набираемое
 //! живёт в памяти egui по номеру виджета, как черновик числового поля, и помнит имя, с которого набор начали: чужую правку
 //! набор не затирает. Черновик живёт, пока поле рисуют и его можно править: пропал хозяин — пропал и он.
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     theme::shape::SMALL_RADIUS,
@@ -145,7 +146,7 @@ fn show_name(
         response.on_hover_text(reason);
         return;
     }
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         start_typing(ui, spec);
     }
     // Щелчок внутри меню его не закрывает: в нём могут быть поля.
