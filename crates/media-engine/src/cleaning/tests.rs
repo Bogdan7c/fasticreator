@@ -153,6 +153,22 @@ fn neighbouring_minutes_are_joined_smoothly() {
     assert!(roughest(&heard) < 0.001);
 }
 
+/// Минута готова, а следующей ещё нет. Чистый звук уходит в исходный плавно, а не обрывается на границе; там, где с этой минуты начинают слушать, звучит сразу исходный.
+#[test]
+fn a_ready_minute_gives_way_to_a_missing_one_without_a_click() {
+    let shelf = shelf("cleaning-last");
+    let clip = cleaned(level(), &shelf, 1.0);
+    put(&clip, 0, 0.1);
+    let timeline = montage(clip);
+    let mut mixer = AudioMixer::new();
+    let heard = hear(&mut mixer, &timeline, PIECE - 1000, 3000);
+    assert_level(&heard[..1000], 0.1);
+    assert!(roughest(&heard) < 0.001, "щелчок {}", roughest(&heard));
+    assert_level(&heard[1000 + SEAM as usize..], 0.4);
+    let mut mixer = AudioMixer::new();
+    assert_level(&hear(&mut mixer, &timeline, PIECE + 100, 1000), 0.4);
+}
+
 /// Скорость и обратный ход берут уже очищенный звук.
 #[test]
 fn speed_and_reverse_play_the_clean_sound() {
