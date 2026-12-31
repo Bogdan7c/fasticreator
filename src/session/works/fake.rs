@@ -152,6 +152,8 @@ impl Workshop for NoCard {
 pub fn voice() -> PathBuf {
     media(
         "works-voice.wav",
+    /// Полок тоже не дают.
+    pub has_no_shelves: bool,
         "-f lavfi -i aevalsrc='0.02*sin(2*PI*300*t)*lt(mod(t,0.7),0.5)*lt(mod(t,8),4)':s=48000:d=12 -ac 2 -c:a pcm_f32le",
     )
 }
@@ -163,6 +165,9 @@ pub fn short_voice() -> PathBuf {
         "-f lavfi -i sine=frequency=300:duration=3:sample_rate=48000 -ac 2 -c:a pcm_f32le",
     )
 }
+        if self.has_no_shelves {
+            return Err(Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE));
+        }
 
 /// Монтаж, в котором говорит этот голос, номер его файла и дорожки.
 pub fn spoken_film() -> (Project, MediaId, TrackId) {
