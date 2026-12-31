@@ -203,9 +203,20 @@ fn one_connection_is_limited_on_the_page() {
         Right::EditDirectly,
         words::NEW_CONNECTIONS_TOO
     ));
-    assert!(is_shown(window, words::NEWCOMERS_LIMITED));
+    let stays = |window: &Window| {
+        let lines = window
+            .harness
+            .query_all_by_label_contains(words::NEWCOMERS_LIMITED);
+        // Что именно урезано и что перезапуск это забудет, сказано той же строкой.
+        lines
+            .map(|line| line.accesskit_node().value().unwrap_or_default())
+            .next()
+    };
+    let told = stays(window).expect("строка о новых подключениях");
+    assert!(told.contains("Your variants denied"), "{told}");
+    assert!(told.contains(words::NEWCOMERS_FORGOTTEN), "{told}");
     press(window, words::LIFT_NEWCOMERS);
-    assert!(!is_shown(window, words::NEWCOMERS_LIMITED));
+    assert_eq!(stays(window), None);
     // То же, что у программы, снимает отдельное решение.
     answer(window, Right::EditDirectly, "Yes");
     assert_eq!(view(window).clients[0].rules, []);
@@ -224,6 +235,62 @@ fn own_field(window: &Window) -> egui_kittest::Node<'_> {
         right_row(window, Right::ReadFrames).query_all_by_label_contains("Own limit in MB");
     let mut fields: Vec<_> = fields.collect();
     fields.pop().expect("поле своего предела")
+}
+
+/// Срок и папки принадлежат программе и при роли: что роль заменит, сказано до нажатия, а папку ей добавляют отсюда же.
+#[test]
+fn a_program_with_a_role_keeps_its_time_and_folders_on_the_page() {
+    let (mut bench, _client, connector) = with_helper();
+    let folder = bench.folder.file("shots");
+    std::fs::create_dir(&folder).unwrap();
+    let app = bench.window.app();
+    // Роль заводят с другой программы: у этой есть свои ответы, и роль их заменит.
+    let added = app.door.carry_out(DoorAction::Add {
+        name: "Looker".to_owned(),
+        profile: Profile::LocalProgram,
+    });
+    let Ok(DoorAnswer::Secret {
+        connector: looker, ..
+    }) = added
+    else {
+        panic!("коннектор не заведён: {added:?}");
+    };
+    app.door
+        .carry_out(DoorAction::MakeRole {
+            name: "Look".to_owned(),
+            from: looker,
+        })
+        .unwrap();
+    bench.window.settle();
+    let window = &mut bench.window;
+    press(window, ALL_RIGHTS);
+    assert!(is_shown(window, words::WEARING_DROPS));
+    let role = window.app().door_view().roles[0].role.id.clone();
+    window
+        .app()
+        .door
+        .carry_out(DoorAction::Wear {
+            connector: connector.clone(),
+            role: Some(role),
+        })
+        .unwrap();
+    window.settle();
+    assert!(is_shown(window, "What role “Look” allows"));
+    assert!(is_shown(window, "Works"), "срок виден и при роли");
+    assert!(is_shown(window, "Add folder…"), "папки видны и при роли");
+    let had = window.app().door_view().connectors[0]
+        .connector
+        .folders
+        .clone();
+    window.app().open_folder_to(&connector, &folder);
+    window.settle();
+    let now = window.app().door_view().connectors[0]
+        .connector
+        .folders
+        .clone();
+    let mut wanted = had;
+    wanted.push(folder.display().to_string());
+    assert_eq!(now, wanted);
 }
 
 /// Предел отданного называют своим числом; нелепое прижимается к границе поля.

@@ -1,4 +1,5 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
+mod bounds;
 mod clients;
 mod question;
 mod rights;
@@ -346,6 +347,25 @@ fn worn_role(
             &format!("Its own changes on top: {own}. See all rights."),
         );
     }
+    // Срок и папки принадлежат программе и при роли: без них роль с файлами не открывает ничего.
+    let mut until = view.connector.until;
+    bounds::works(ui, config, &mut until);
+    if until != view.connector.until {
+        let connector = view.connector.id.clone();
+        asked.push(ConnectionsAction::Ask(DoorAction::SetUntil {
+            connector,
+            until,
+        }));
+    }
+    let mut folders = view.connector.folders.clone();
+    bounds::files(ui, config, view, &mut folders, asked);
+    if folders != view.connector.folders {
+        let connector = view.connector.id.clone();
+        asked.push(ConnectionsAction::Ask(DoorAction::SetFolders {
+            connector,
+            folders,
+        }));
+    }
     if is_taken_off {
         asked.push(ConnectionsAction::Ask(DoorAction::Wear {
             connector: view.connector.id.clone(),
@@ -432,32 +452,7 @@ fn limits(
             segmented(knob, &choices, &mut access.export, config);
         });
     });
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    row(ui, config, "Works", |knob| {
-        aligned(knob);
-        let chosen = access.until.map_or_else(
-            || "Until I turn it off".to_owned(),
-            |until| words::left(until, now),
-        );
-        let list = ComboBox::from_id_salt("works_until")
-            .selected_text(chosen)
-            .width(FIELD_WIDTH);
-        list.show_ui(knob, |list| {
-            for (label, length) in [
-                ("Until I turn it off", None),
-                ("1 hour", Some(HOUR)),
-                ("1 day", Some(24 * HOUR)),
-                ("7 days", Some(7 * 24 * HOUR)),
-            ] {
-                if list.selectable_label(false, label).clicked() {
-                    access.until = length.map(|length| now + length);
-                }
-            }
-        });
-    });
+    bounds::works(ui, config, &mut access.until);
     let settings = access.settings;
     if switch(ui, config, words::SEE_SETTINGS, settings.sees()) {
         access.settings = match settings.sees() {
@@ -484,35 +479,7 @@ fn limits(
         access.models = access.models.reversed();
     }
     hint(ui, config, words::ABOUT_MODELS);
-    row(ui, config, "Files", |knob| {
-        if button(knob, config, "Add folder…") {
-            asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));
-        }
-    });
-    if access.folders.is_empty() {
-        hint(ui, config, words::NO_FOLDERS);
-    }
-    let mut dropped = None;
-    for (number, folder) in access.folders.iter().enumerate() {
-        ui.push_id(number, |ui| {
-            wrapped_row(ui, config, "", |line| {
-                if button(line, config, "Remove") {
-                    dropped = Some(number);
-                }
-                line.colored_label(config.theme.text_secondary, folder);
-            });
-        });
-    }
-    if let Some(number) = dropped {
-        access.folders.remove(number);
-    }
-    for problem in &view.problems {
-        hint(
-            ui,
-            config,
-            &format!("{} is not allowed: {}", problem.folder, problem.problem),
-        );
-    }
+    bounds::files(ui, config, view, &mut access.folders, asked);
 }
 
 /// Адреса страниц. Программе вне браузера они не нужны, поэтому поле есть только у сетевых заготовок или когда адрес уже назван.

@@ -5,7 +5,7 @@
 use super::{
     private_file,
     profiles::Profile,
-    roles::{self, RightChoice, Role, RoleId},
+    roles::{self, Places, RightChoice, Role, RoleId},
 };
 use channel::{Origin, Pass, SecretPrint};
 use protocol::{ConnectorId, Decision, Grant, Right, Secret};
@@ -30,8 +30,14 @@ pub struct Connector {
     pub profile: Profile,
     /// Отключённого не пускают, но права и секрет его целы.
     pub is_on: bool,
-    /// Свои выдачи, в порядке, в котором их сверяет ядро. За ними идут выдачи роли.
+    /// Свои выдачи, в порядке, в котором их сверяет ядро. За ними идут выдачи роли о том, о чём своих нет.
     pub grants: Vec<Grant>,
+    /// Когда кончаются права коннектора: секунды от начала 1970 года. Принадлежит ему, а не выдачам: роль кончается с ним.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+    /// Папки этой программы: в них действуют права на файлы, не назвавшие своих папок, — и свои, и из роли.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleId>,
     #[serde(default, skip_serializing_if = "EngineeringLine::is_settled")]
@@ -46,7 +52,8 @@ pub struct Connector {
 }
 
 /// Ждёт ли коннектор из прежней версии решения об инженерном праве. Настройки скорости и памяти он менял одним правом
-/// на настройки; теперь для них нужно ещё инженерное, и само оно не прибавляется. Пока владелец не решил, окно это говорит.
+/// на настройки, а съёмку нутра заказывал одним правом читать его; теперь для этого нужно ещё инженерное, и само оно не
+/// прибавляется. Пока владелец не решил, окно это говорит.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineeringLine {
@@ -62,13 +69,14 @@ impl EngineeringLine {
         *self == Self::Settled
     }
 
-    /// Что сказать о коннекторе из файла без ролей: спрашивать есть о чём, только если настройки он менять мог.
+    /// Что сказать о коннекторе из файла без ролей: спрашивать есть о чём, только если он мог то, что теперь инженерное.
     fn after_upgrade(grants: &[Grant]) -> Self {
-        let may_change = grants
+        let loses_without = [Right::ChangeSettings, Right::ReadDeep];
+        let did_engineer = grants
             .iter()
-            .any(|grant| grant.right == Right::ChangeSettings && grant.decision != Decision::Deny);
+            .any(|grant| loses_without.contains(&grant.right) && grant.decision != Decision::Deny);
         let is_named = grants.iter().any(|grant| grant.right == Right::Engineering);
-        if may_change && !is_named {
+        if did_engineer && !is_named {
             Self::Undecided
         } else {
             Self::Settled
@@ -263,18 +271,21 @@ impl Connectors {
         let name = plain_name(name)?;
         let secret = new_secret()?;
         let id = new_id(&name)?;
-        let connector = Connector {
+        let mut connector = Connector {
             id: id.clone(),
             name,
             profile,
             is_on: true,
             grants,
+            until: None,
+            folders: Vec::new(),
             role: None,
             engineering: EngineeringLine::Settled,
             pages: Vec::new(),
             last_seen: None,
             secret_sha256: Print::of(&secret),
         };
+        roles::remember_bounds(&mut connector);
         self.change(|listing| {
             listing.connectors.push(connector);
             Ok(())
@@ -347,8 +358,26 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
             connector.grants = grants;
+            roles::remember_bounds(connector);
             connector.decide_engineering_if_named();
         })
+    }
+
+    /// Папки программы, когда её права идут из роли: ступени, вместе с которой их называют, у неё нет.
+    pub fn set_folders(
+        &mut self,
+        id: &ConnectorId,
+        folders: Vec<String>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| roles::move_to(connector, folders))
+    }
+
+    pub fn set_until(
+        &mut self,
+        id: &ConnectorId,
+        until: Option<u64>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| connector.until = until)
     }
 
     /// Своё слово коннектора об одном праве.
@@ -360,9 +389,8 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.change(|listing| {
             let connector = listing.connector(id)?;
-            // Новая выдача живёт столько же, сколько остальные: срок «на час» относится ко всему коннектору.
-            let until = connector.grants.iter().find_map(|grant| grant.scope.until);
-            if !roles::choose(&mut connector.grants, right, choice, until) {
+            let places = Places::Folders(&connector.folders);
+            if !roles::choose(&mut connector.grants, right, choice, places) {
                 return Err(ConnectorsError::NoFolder);
             }
             connector.decide_engineering_if_named();
@@ -400,9 +428,10 @@ impl Connectors {
         self.change(|listing| {
             let connector = listing.connector(id)?;
             if answer == EngineeringAnswer::Allow {
-                let until = connector.grants.iter().find_map(|grant| grant.scope.until);
                 let right = Right::Engineering;
-                roles::choose(&mut connector.grants, right, RightChoice::Allow, until);
+                // Папки этому праву не нужны, поэтому отказать тут нечему.
+                let allow = RightChoice::Allow;
+                roles::choose(&mut connector.grants, right, allow, Places::NotNamed);
             }
             connector.engineering = EngineeringLine::Settled;
             Ok(())
@@ -416,9 +445,12 @@ impl Connectors {
                 listing.role(role)?;
             }
             let connector = listing.connector(id)?;
-            // Свои выдачи перекрыли бы роль, а человек только что выбрал её.
+            // Свои «да» и «спрашивай» перекрыли бы роль, а человек только что выбрал её. Запреты, срок и папки — его
+            // ограничения именно для этой программы, и роль их не снимает. Окно говорит об этом до нажатия.
             if role.is_some() && connector.role != role {
-                connector.grants.clear();
+                connector
+                    .grants
+                    .retain(|grant| grant.decision == Decision::Deny);
             }
             connector.role = role;
             Ok(())
@@ -434,7 +466,15 @@ impl Connectors {
             listing.name_is_free(&name, &id)?;
             let connector = listing.connectors.iter().find(|one| one.id == *from);
             let connector = connector.ok_or(ConnectorsError::NotFound)?;
-            let grants = roles::effective(connector, &listing.roles);
+            // Срок и папки остаются у программы: роль, списанная с неё, не должна гаснуть у всех вместе с ней.
+            let allowed = roles::effective(connector, &listing.roles).into_iter();
+            let allowed = allowed.filter(|grant| grant.decision != Decision::Deny);
+            let grants = allowed.map(|mut grant| {
+                grant.scope.until = None;
+                grant.scope.folders.clear();
+                grant
+            });
+            let grants = grants.collect();
             listing.roles.push(Role {
                 id: id.clone(),
                 name,
@@ -442,7 +482,9 @@ impl Connectors {
             });
             let connector = listing.connector(from)?;
             connector.role = Some(id);
-            connector.grants.clear();
+            connector
+                .grants
+                .retain(|grant| grant.decision == Decision::Deny);
             Ok(())
         })?;
         Ok(made)
@@ -465,7 +507,8 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.change(|listing| {
             let role = listing.role(id)?;
-            if !roles::choose(&mut role.grants, right, choice, None) {
+            // Папки роли не нужны: файлы по ней открыты в папках того, кто её носит.
+            if !roles::choose(&mut role.grants, right, choice, Places::NotNamed) {
                 return Err(ConnectorsError::NoFolder);
             }
             Ok(())
@@ -515,10 +558,10 @@ impl Listing {
         known.ok_or(ConnectorsError::NoSuchRole)
     }
 
-    /// Две роли под одним именем человек не различил бы.
+    /// Две роли под одним именем человек не различил бы, и регистр букв тут не в счёт.
     fn name_is_free(&self, name: &str, but: &RoleId) -> Result<(), ConnectorsError> {
         let mut others = self.roles.iter().filter(|role| role.id != *but);
-        if others.any(|role| role.name == name) {
+        if others.any(|role| same_name(&role.name, name)) {
             return Err(ConnectorsError::RoleName);
         }
         Ok(())
@@ -528,6 +571,7 @@ impl Listing {
 fn read_list(bytes: &[u8]) -> Result<Listing, String> {
     let file: File = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let mut connectors = file.connectors;
+    check_roles(&file.roles)?;
     match file.version {
         VERSION => {}
         WITHOUT_ROLES => {
@@ -541,10 +585,34 @@ fn read_list(bytes: &[u8]) -> Result<Listing, String> {
             ));
         }
     }
+    // Прежний вид записи держал срок и папки на выдачах. Уже названные у самого коннектора главнее.
+    let of_former = connectors
+        .iter_mut()
+        .filter(|one| one.until.is_none() && one.folders.is_empty());
+    of_former.for_each(roles::remember_bounds);
     Ok(Listing {
         connectors,
         roles: file.roles,
     })
+}
+
+fn same_name(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
+}
+
+/// Файл правят и руками: роль, которую не отличить от другой по номеру или имени, не берут наугад.
+fn check_roles(roles: &[Role]) -> Result<(), String> {
+    for (index, role) in roles.iter().enumerate() {
+        let mut others = roles.iter().skip(index + 1);
+        let twin = others.find(|other| other.id == role.id || same_name(&other.name, &role.name));
+        if let Some(twin) = twin {
+            return Err(format!(
+                "two roles cannot be told apart: \"{}\" and \"{}\"",
+                role.name, twin.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Длиннее в списке не прочитать.

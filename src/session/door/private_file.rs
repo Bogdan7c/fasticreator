@@ -22,18 +22,52 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Заменяет файл целиком: читатель видит либо прежний, либо новый.
+/// Заменяет файл целиком: читатель видит либо прежний, либо новый. Зовётся только со своей очередью ([`Turn`]).
 pub(super) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
+    remove_leftovers(path)?;
     let temporary = temporary_name(path);
     let written = write_private(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
     if written.is_err() {
         // Главная причина уже есть; остатка могло и не быть.
         let _ = fs::remove_file(&temporary);
     }
-    written
+    written?;
+    sync_folder(path)
+}
+
+/// Убирает временные файлы оборванных записей этого списка. Очередь держит пишущий, поэтому чужой недописанный среди них
+/// быть не может.
+fn remove_leftovers(path: &Path) -> io::Result<()> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let start = format!("{}.", name.to_string_lossy());
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let found = entry.file_name();
+        let found = found.to_string_lossy();
+        if found.starts_with(&start) && found.ends_with(".tmp") {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Имя нового файла держит папка: без этого после отключения питания на месте списка мог остаться прежний, с правами,
+/// которые владелец уже отобрал.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> io::Result<()> {
+    path.parent()
+        .map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+}
+
+/// На Windows папку так не открыть; там переименование записывает в журнал сама файловая система.
+#[cfg(not(unix))]
+fn sync_folder(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Сколько ждать другую программу. Не настройка: замок держат, пока пишут один маленький файл, а дольше человек решил бы, что

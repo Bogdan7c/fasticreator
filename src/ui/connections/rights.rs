@@ -3,7 +3,7 @@ use super::{ConnectionsAction, SEGMENTS_WIDTH, aligned, words};
 use crate::{
     config::AppConfig,
     session::door::{
-        ConnectorView, DoorAction, RightChoice, RightStanding, RoleView, counts_bytes,
+        ConnectorView, DoorAction, RightChoice, RightStanding, RoleView, Source, counts_bytes,
         needs_folders,
     },
     theme::fonts,
@@ -35,8 +35,6 @@ const OWN_LIMIT: u64 = 500 * MEGABYTE;
 /// Границы поля своего предела в мегабайтах: от одного до терабайта. Число вне их — опечатка, поле прижимает его к краю.
 const OWN_LIMITS_MB: RangeInclusive<f64> = 1.0..=1_048_576.0;
 
-const NO_FOLDER_YET: &str = "Add a folder first: files are allowed only inside folders.";
-
 /// Права одной программы: своё слово владельца о ней поверх роли.
 pub(super) fn of_connector(
     ui: &mut Ui,
@@ -64,7 +62,8 @@ pub(super) fn of_connector(
                 None if worn.is_some() => RightChoice::Usual,
                 None => RightChoice::Deny,
             };
-            let has_folders = own.is_some_and(|grant| !grant.scope.folders.is_empty());
+            let has_folders = !view.connector.folders.is_empty()
+                || own.is_some_and(|grant| !grant.scope.folders.is_empty());
             if let Some(choice) = picker(ui, config, right, chosen, worn.is_some()) {
                 asked.push(ConnectionsAction::Ask(DoorAction::SetRight {
                     connector: view.connector.id.clone(),
@@ -73,8 +72,10 @@ pub(super) fn of_connector(
                 }));
             }
             explain(ui, config, standing, worn);
-            if needs_folders(right) && !has_folders && standing.decision == Decision::Deny {
-                hint(ui, config, NO_FOLDER_YET);
+            // Заранее, пока не нажали «Yes»; если разрешение уже упёрлось в это, так сказано причиной выше.
+            let is_told = standing.source == Source::NeedsFolder;
+            if needs_folders(right) && !has_folders && !is_told {
+                hint(ui, config, words::NO_FOLDER_YET);
             }
             let is_counted = own.is_some_and(|grant| grant.decision != Decision::Deny);
             if counts_bytes(right) && is_counted {
@@ -210,6 +211,8 @@ pub(super) fn switch_row(
 /// Почему выходит так, если переключатель этого не говорит, пределы и что станет видно.
 fn explain(ui: &mut Ui, config: &AppConfig, standing: &RightStanding, worn: Option<&str>) {
     let limits = standing.grant.as_ref();
+    // О пределах того, что не действует, говорить нечего.
+    let limits = limits.filter(|_| standing.decision != Decision::Deny);
     let limits = limits.and_then(|grant| words::limits(grant, now()));
     let why = words::shown_reason(standing, worn);
     let told: Vec<String> = why.into_iter().chain(limits).collect();

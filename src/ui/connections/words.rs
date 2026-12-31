@@ -1,10 +1,10 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
-    session::door::{Deed, GateView, RightStanding, Source, What},
+    session::door::{Deed, GateView, RightStanding, Source, What, needs_folders},
     state::connections::StandingEdit,
 };
 use channel::Why;
-use protocol::{ClientRule, Decision, Grant, Question, Right, ShelfName};
+use protocol::{ClientRule, Decision, Grant, Question, Right, RuledRight, ShelfName};
 use std::time::{Duration, SystemTime};
 
 pub const ABOUT: &str =
@@ -29,10 +29,17 @@ pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs 
 pub const DOWNLOAD_MODELS: &str = "Download models";
 pub const ABOUT_MODELS: &str = "Neural networks from the editor’s own list. The editor goes online for them, and some take gigabytes of your disk.";
 pub const NOBODY: &str = "Nothing is connected yet.";
-pub const ENGINEERING_NOW: &str = "Speed and memory settings now need “Engineering”";
+pub const ENGINEERING_NOW: &str = "Captures, speed and memory settings now need “Engineering”";
 pub const ALL_RIGHTS: &str = "All rights…";
 pub const HIDE_RIGHTS: &str = "Hide rights";
-pub const NEWCOMERS_LIMITED: &str = "New connections of this program are limited the same way.";
+pub const NEWCOMERS_LIMITED: &str = "New connections of this program stay limited";
+/// Потолок живёт в памяти ядра: перезапуск редактора начинает без него.
+pub const NEWCOMERS_FORGOTTEN: &str = "Restarting the editor forgets this.";
+pub const WEARING_DROPS: &str =
+    "A role replaces this program’s own “Yes” and “Ask”. Its “No”, time and folders stay.";
+pub const NO_FOLDER_YET: &str = "Add a folder first: files are allowed only inside folders.";
+pub const TIME_IS_OVER: &str = "Its time is over";
+pub const STILL_KEPT_OUT: &str = "Its time or folders still keep it out";
 pub const LIFT_NEWCOMERS: &str = "Lift for new ones";
 pub const TAKE_OFF_ROLE: &str = "Take off the role";
 pub const MAKE_ROLE: &str = "Make a role from these rights";
@@ -138,6 +145,7 @@ pub fn reason(decision: Decision, source: &Source) -> String {
         (Decision::Ask, Source::Role(name)) => format!("Role “{name}” asks you each time"),
         (Decision::Allow, Source::Role(name)) => format!("Allowed by role “{name}”"),
         (Decision::Deny, Source::Role(name)) => format!("Denied by role “{name}”"),
+        (_, Source::NeedsFolder) => NO_FOLDER_YET.to_owned(),
         (Decision::Ask, _) => "You are asked each time".to_owned(),
         (_, Source::NotGiven) => "Not given".to_owned(),
         (Decision::Allow, Source::Own) => "Allowed by you".to_owned(),
@@ -149,8 +157,11 @@ pub fn reason(decision: Decision, source: &Source) -> String {
 /// при ней переключатель может стоять на «Role» и ничего не говорить о том, что из роли выходит.
 pub fn shown_reason(standing: &RightStanding, worn: Option<&str>) -> Option<String> {
     let told = || reason(standing.decision, &standing.source);
+    if is_over(standing) {
+        return Some(TIME_IS_OVER.to_owned());
+    }
     match (&standing.source, standing.decision, worn) {
-        (Source::Role(_), _, _) | (_, Decision::Ask, _) => Some(told()),
+        (Source::Role(_) | Source::NeedsFolder, _, _) | (_, Decision::Ask, _) => Some(told()),
         // Свой запрет поверх роли: роль могла это разрешать.
         (Source::Own, Decision::Deny, Some(role)) => {
             Some(format!("{}, over role “{role}”", told()))
@@ -158,6 +169,19 @@ pub fn shown_reason(standing: &RightStanding, worn: Option<&str>) -> Option<Stri
         (Source::NotGiven, _, Some(role)) => Some(format!("Role “{role}” does not give it")),
         _ => None,
     }
+}
+
+/// Выдача разрешает, а выходит «нет» — её срок кончился.
+fn is_over(standing: &RightStanding) -> bool {
+    let grant = standing.grant.as_ref();
+    standing.decision == Decision::Deny
+        && grant.is_some_and(|grant| grant.decision != Decision::Deny)
+}
+
+/// Поднимет ли ядро разрешение одному подключению: то, чего не давали или запретили, и вопрос — да, срок и папки — нет.
+/// Права на файлы без папки не бывает вовсе.
+pub fn can_be_lifted(standing: &RightStanding) -> bool {
+    standing.decision == Decision::Ask || !(needs_folders(standing.right) || is_over(standing))
 }
 
 /// Пределы выдачи словами. `None` — их нет.
@@ -202,7 +226,11 @@ pub fn ruled(right: Right, decided: ClientRule, program: Option<&RightStanding>)
     let name = title(right);
     let is_denied =
         program.is_some_and(|own| own.decision == Decision::Deny && own.source != Source::NotGiven);
+    let is_kept_out = program.is_some_and(|own| !can_be_lifted(own));
     match decided {
+        ClientRule::AllowWhileHere if is_kept_out => {
+            format!("{name}: you allowed it, but its time or folders still keep it out")
+        }
         ClientRule::AllowWhileHere if is_denied => {
             format!("{name}: denied for the program, but you allowed it until it disconnects")
         }
@@ -211,6 +239,19 @@ pub fn ruled(right: Right, decided: ClientRule, program: Option<&RightStanding>)
         ClientRule::Ask => format!("{name}: this connection asks you"),
         _ => format!("{name}: as the program"),
     }
+}
+
+/// Чем урезаны новые подключения программы и сколько это держится.
+pub fn newcomers(rules: &[RuledRight]) -> String {
+    let told = rules.iter().map(|own| {
+        let answer = match own.rule {
+            ClientRule::Ask => "asks you",
+            _ => "denied",
+        };
+        format!("{} {answer}", title(own.right))
+    });
+    let told = told.collect::<Vec<_>>().join(", ");
+    format!("{NEWCOMERS_LIMITED}: {told}. {NEWCOMERS_FORGOTTEN}")
 }
 
 pub fn worn_by(names: &[String]) -> String {
@@ -480,6 +521,13 @@ mod tests {
             ),
             (Ask, Source::NotGiven, asked, Some(asked), Some(asked)),
             (Deny, Source::NotGiven, "Not given", None, Some(not_in_role)),
+            (
+                Deny,
+                Source::NeedsFolder,
+                NO_FOLDER_YET,
+                Some(NO_FOLDER_YET),
+                Some(NO_FOLDER_YET),
+            ),
         ];
         for (decision, source, whole, alone, worn) in table {
             assert_eq!(reason(decision, &source), whole, "{decision:?} {source:?}");
@@ -494,6 +542,32 @@ mod tests {
             let told = shown_reason(&standing, Some("Colorist"));
             assert_eq!(told.as_deref(), worn, "{standing:?} при роли");
         }
+    }
+
+    /// Вышедший срок ни причиной «вы запретили», ни обещанием разрешить «пока здесь» не называют.
+    #[test]
+    fn an_ended_right_is_called_ended_and_is_not_offered_to_a_connection() {
+        let ended = RightStanding {
+            right: Right::Export,
+            decision: Decision::Deny,
+            source: Source::Own,
+            grant: Some(Grant {
+                right: Right::Export,
+                decision: Decision::Allow,
+                scope: protocol::Scope {
+                    until: Some(1),
+                    ..protocol::Scope::default()
+                },
+            }),
+        };
+        assert_eq!(shown_reason(&ended, None).as_deref(), Some(TIME_IS_OVER));
+        assert_eq!(
+            shown_reason(&ended, Some("Colorist")).as_deref(),
+            Some(TIME_IS_OVER)
+        );
+        assert!(!can_be_lifted(&ended));
+        let told = ruled(Right::Export, ClientRule::AllowWhileHere, Some(&ended));
+        assert!(told.contains("still keep it out"), "{told}");
     }
 
     #[test]

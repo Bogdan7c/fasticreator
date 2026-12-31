@@ -65,6 +65,16 @@ pub enum DoorAction {
         connector: ConnectorId,
         grants: Vec<Grant>,
     },
+    /// Папки программы, когда она носит роль: ступени, с которой их называют, у неё нет.
+    SetFolders {
+        connector: ConnectorId,
+        folders: Vec<String>,
+    },
+    /// Когда кончаются права программы, носящей роль. `None` — пока не отключат.
+    SetUntil {
+        connector: ConnectorId,
+        until: Option<u64>,
+    },
     /// Своё слово коннектора об одном праве.
     SetRight {
         connector: ConnectorId,
@@ -276,6 +286,12 @@ impl DoorDesk {
             DoorAction::SetGrants { connector, grants } => {
                 let grants = self.host.signed(grants);
                 list.change(|known| known.set_grants(&connector, grants))?;
+            }
+            DoorAction::SetFolders { connector, folders } => {
+                list.change(|known| known.set_folders(&connector, folders))?;
+            }
+            DoorAction::SetUntil { connector, until } => {
+                list.change(|known| known.set_until(&connector, until))?;
             }
             DoorAction::SetRight {
                 connector,

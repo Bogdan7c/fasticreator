@@ -262,15 +262,30 @@ impl EditorApp {
     /// Добавляет папку к правам программы. Права, составленные по-своему, не трогает: ступенью их не выразить.
     pub(super) fn open_folder_to(&mut self, connector: &ConnectorId, folder: &Path) {
         let view = self.door.view();
-        let known = view.connectors.into_iter();
-        let mut known = known.filter(|known| known.connector.id == *connector);
-        let Some(mut access) = known.next().and_then(|known| known.access) else {
+        let mut known = view.connectors.into_iter();
+        let Some(known) = known.find(|known| known.connector.id == *connector) else {
             return;
         };
         let folder = folder.display().to_string();
-        if !access.folders.contains(&folder) {
-            access.folders.push(folder);
+        let with_folder = |mut folders: Vec<String>| {
+            if !folders.contains(&folder) {
+                folders.push(folder.clone());
+            }
+            folders
+        };
+        // У программы с ролью ступени нет: папку записывают на неё саму.
+        if known.connector.role.is_some() {
+            let folders = with_folder(known.connector.folders);
+            self.ask_door(DoorAction::SetFolders {
+                connector: connector.clone(),
+                folders,
+            });
+            return;
         }
+        let Some(mut access) = known.access else {
+            return;
+        };
+        access.folders = with_folder(std::mem::take(&mut access.folders));
         self.ask_door(DoorAction::SetGrants {
             connector: connector.clone(),
             grants: access.grants(),

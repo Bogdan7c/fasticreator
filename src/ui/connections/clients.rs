@@ -22,7 +22,10 @@ pub(super) fn show(
     }
     if !view.newcomers.is_empty() {
         ui.horizontal_wrapped(|line| {
-            line.colored_label(config.theme.text_secondary, words::NEWCOMERS_LIMITED);
+            line.colored_label(
+                config.theme.text_secondary,
+                words::newcomers(&view.newcomers),
+            );
             if button(line, config, words::LIFT_NEWCOMERS) {
                 let connector = view.connector.id.clone();
                 asked.push(ConnectionsAction::Ask(DoorAction::LiftNewcomers(connector)));
@@ -109,7 +112,10 @@ fn narrowing(
             .newcomers
             .iter()
             .any(|new| new.right == right && new.rule == rule);
+        let standing = view.standing.iter().find(|own| own.right == right);
+        let is_kept_out = standing.is_some_and(|own| !words::can_be_lifted(own));
         let why = match rule {
+            ClientRule::AllowWhileHere if is_kept_out => Some(words::STILL_KEPT_OUT),
             ClientRule::AllowWhileHere if own == Decision::Deny => Some(words::DENIED_BUT_HERE),
             ClientRule::AllowWhileHere => Some(words::UNTIL_DISCONNECT),
             ClientRule::Deny | ClientRule::Ask if is_newcomers_too => {

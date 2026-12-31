@@ -118,7 +118,7 @@ impl DoorDesk {
             });
             let seen_now = seen.get(id).copied().map(seconds_since_1970);
             ConnectorView {
-                access: Access::read(&connector.grants),
+                access: Access::read(&roles::own(&connector)),
                 role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
                 standing: roles::standing(&connector, &roles, now),
                 newcomers: newcomers.unwrap_or_default(),

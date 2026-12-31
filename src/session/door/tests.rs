@@ -1,6 +1,7 @@
 //! Дверь программы целиком: настоящая сессия, настоящие каналы, файл коннекторов во временной папке и клиент из библиотеки
 //! для чужих программ.
 mod rights;
+mod roles;
 
 use super::{profiles::Proven, settings::WebAddress, view::ClientView, *};
 use crate::{

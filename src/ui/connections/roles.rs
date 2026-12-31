@@ -10,6 +10,7 @@ use crate::{
     ui::settings::rows::{hint, line, row},
 };
 use egui::{ComboBox, Ui};
+use protocol::Decision;
 
 const ROLE_WIDTH: f32 = 250.0;
 
@@ -119,6 +120,11 @@ pub(super) fn of_connector(
                 }
             });
         });
+        // Что пропадёт, говорят до нажатия.
+        let mut own = view.connector.grants.iter();
+        if own.any(|grant| grant.decision != Decision::Deny) {
+            hint(ui, config, words::WEARING_DROPS);
+        }
     }
     wrapped_row(ui, config, "New role", |line| {
         text_field(
