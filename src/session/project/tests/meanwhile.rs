@@ -69,7 +69,7 @@ fn a_late_save_as_does_not_write_another_project() {
     assert_eq!(desk.host.file_state(), FileState::NeverSaved);
 }
 
-/// `unsaved: discard` — согласие потерять то, что уже было, когда просили. Пока файл читали, человек сделал ещё что-то: этого не бросают.
+/// `unsaved: discard` — согласие потерять то, что видели. Пока файл читали, человек сделал ещё что-то: этого не бросают.
 #[test]
 fn a_late_open_does_not_discard_what_was_done_since() {
     // Что человек успел и чем это кончилось.
@@ -94,8 +94,9 @@ fn a_late_open_does_not_discard_what_was_done_since() {
         let film = SlowFile::at(desk.file("film.fcreator"), fs::read(&ready).unwrap());
         desk.mark(1.0);
         let left = Mutex::new(0);
+        let seen = desk.work();
         let done = std::thread::scope(|scope| {
-            let open = json!({ "path": film.path, "unsaved": "discard" });
+            let open = json!({ "path": film.path, "unsaved": "discard", "work": seen });
             let asking = scope.spawn(|| desk.act(OPEN, open));
             film.while_it_is_read(|| {
                 meanwhile(&desk);
@@ -124,7 +125,8 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
     desk.mark(1.0);
     for is_edited in [true, false] {
         let marks = std::thread::scope(|scope| {
-            let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
+            let discard = json!({ "unsaved": "discard", "work": desk.work() });
+            let asking = scope.spawn(|| desk.act(NEW, discard));
             wakes.recv_timeout(PATIENCE).unwrap();
             if is_edited {
                 desk.mark(7.0);
@@ -145,6 +147,73 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
     }
 }
 
+/// Служба, которая в первый раз отвечает «занято», а пока клиент повторяет, человек успевает поправить проект.
+struct BusyOnce {
+    next: Arc<ReplacesItself>,
+    asked: AtomicBool,
+}
+
+impl ReplacesProject for BusyOnce {
+    fn replace(&self, next: Next, parting: kernel::Parting) -> Result<(), Refusal> {
+        if !self.asked.swap(true, Ordering::SeqCst) {
+            return Err(Refusal::new(RefusalCode::Busy));
+        }
+        self.next.replace(next, parting)
+    }
+}
+
+/// Согласие называет версию, которую программа видела. Пока она решала — или пока просьба ждала повтора после «занято», —
+/// поправили другие: этого не бросают, а отказ называет новую версию. Без версии согласия нет вовсе.
+#[test]
+fn consent_to_discard_is_about_the_work_the_program_saw() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.mark(1.0);
+    let seen = desk.work();
+    desk.mark(2.0);
+    let (marks, now) = (desk.markers(), desk.work());
+    for (action, input) in [
+        (NEW, json!({ "unsaved": "discard", "work": seen })),
+        (
+            OPEN,
+            json!({ "path": film, "unsaved": "discard", "work": seen }),
+        ),
+        (NEW, json!({ "unsaved": "discard" })),
+    ] {
+        let refusal = desk.act(action, input).unwrap_err();
+        assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
+        assert_eq!(refusal.details.get("work"), Some(&json!(now)), "{action}");
+        assert_eq!(desk.markers(), marks, "{action}");
+    }
+    desk.act(NEW, json!({ "unsaved": "discard", "work": now }))
+        .unwrap();
+    assert_eq!(desk.markers(), 0);
+}
+
+#[test]
+fn a_retry_after_busy_carries_the_same_consent() {
+    let home = ProjectHome::default();
+    let itself = Arc::new(ReplacesItself::new(home.clone()));
+    let busy = BusyOnce {
+        next: Arc::clone(&itself),
+        asked: AtomicBool::new(false),
+    };
+    let desk = Desk::with(home, Arc::new(busy));
+    itself.serve(&desk.host);
+    desk.mark(1.0);
+    let discard = json!({ "unsaved": "discard", "work": desk.work() });
+
+    let first = desk.act(NEW, discard.clone()).unwrap_err();
+    assert_eq!(first.code, RefusalCode::Busy);
+    desk.mark(2.0);
+    let marks = desk.markers();
+    let again = desk.act(NEW, discard).unwrap_err();
+
+    assert_eq!(again.reason.as_deref(), Some(reasons::PROJECT_UNSAVED));
+    assert_eq!(desk.markers(), marks);
+}
+
 /// Записать, записать в другой файл, открыть, начать новый: просьба, которую дали в прежнем проекте, в следующем не делает ничего.
 #[test]
 fn a_request_of_the_former_project_does_nothing_in_the_next() {
@@ -156,14 +225,10 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
     let film = desk.file("film.fcreator");
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     let parting = desk.host.parting_with_all();
-    let kernel::MayLose::Version(work) = parting.may_lose else {
-        panic!("согласились на всё, что есть");
-    };
     let asked = Asked {
         client: desk.guest.client(),
         operation: OperationId::new("late").unwrap(),
         project: parting.project,
-        work,
         variant: protocol::VariantId::MAIN,
         files: Vec::new(),
     };

@@ -40,6 +40,7 @@ use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, t
 const SAVE_WAIT_STEPS: usize = 2_000;
 
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
+mod asked;
 mod branding;
 mod close;
 mod consent;

@@ -3,7 +3,7 @@ use crate::{
     Availability, Bytes, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber,
     GestureId, Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview,
     ProjectId, Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId,
-    Topic, VariantId, VariantVersion,
+    Topic, VariantId, VariantVersion, WorkVersion,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-pub const VERSION: Version = Version { major: 0, minor: 6 };
+pub const VERSION: Version = Version { major: 0, minor: 7 };
 
 impl Version {
     /// Поймут ли друг друга две стороны. До первой заморозки язык меняется и в младшем числе.
@@ -68,6 +68,9 @@ pub struct Welcome {
     /// пришёл ответ, неизвестно, и состояние надо перечитать.
     pub client: ClientId,
     pub project: ProjectId,
+    /// Последнее событие на тот же миг, что и `project`: проект открыт к этому событию. С него подписываются, и смену,
+    /// случившуюся позже, клиент услышит, а не примет за увиденную. Номера каждого запуска ядра свои.
+    pub event: EventNumber,
     pub grants: Vec<Grant>,
     /// Пути, которые есть и у клиента, и у этого подключения.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -174,6 +177,8 @@ pub struct Situation {
     pub revision: Revision,
     /// Событие, после которого подписка ничего не упустит.
     pub event: EventNumber,
+    /// Версия всей работы. Её называют, соглашаясь потерять несохранённое (`project.open`, `project.new`).
+    pub work: WorkVersion,
     pub file: FileState,
     /// Почему в файл сейчас не записать: имя из общего словаря, как в событии `file_trouble`. `None` — ничто не мешает.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +227,23 @@ pub struct Action {
     pub action: String,
     #[serde(default)]
     pub input: Value,
+}
+
+/// Ответ на `project.open` и `project.new`: что открылось и каким событием стала смена.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectOpened {
+    /// Событие самой смены. Годится в `seen` следующего действия: сменят проект ещё раз — с этим числом откажут.
+    pub event: EventNumber,
+    pub project: ProjectId,
+}
+
+/// Ответ на `project.save` и `project.save_as`: как теперь называется открытый проект. Записанный отдельной копией меняет
+/// личность.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectSaved {
+    /// Событие, к которому это так.
+    pub event: EventNumber,
+    pub project: ProjectId,
 }
 
 /// Живая правка: ползунок под рукой, клип в движении. В истории она станет одной записью.
@@ -330,6 +352,23 @@ pub struct Gap {
     /// Открыт другой проект: всё, что клиент знал о прежнем, к нему не относится. `None` — проект тот же.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
+    /// Открытый проект записали отдельной копией, и об этом могло быть не рассказано: личность у него теперь такая. `None` —
+    /// прежняя.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed: Option<ProjectId>,
+    /// Только вместе с `project`: как за этот запуск переименовывали прежние проекты, по порядку. Смена проекта выбрасывает
+    /// вести о записи копией, а клиенту важно, чем стал тот проект, о котором он знал.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamings: Vec<Renaming>,
+}
+
+/// Проект записали отдельной копией, и его личность сменилась с `from` на `to`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Renaming {
+    /// Номер события `project_renamed` об этой записи.
+    pub at: EventNumber,
+    pub from: ProjectId,
+    pub to: ProjectId,
 }
 
 /// До этого места клиенту рассказано всё, что ему положено. Приходит вслед за событиями; с этим номером

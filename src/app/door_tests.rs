@@ -162,15 +162,22 @@ impl Bench {
 
     /// Что бы программа ни просила, окно тем временем живёт своей жизнью и рисует кадр за кадром.
     pub(super) fn while_it_lives<T: Send>(&mut self, ask: impl FnOnce() -> T + Send) -> T {
+        /// Кадр ожидания двигает время окна не больше, чем проспали на самом деле. Обычный шаг проверки — четверть секунды, и
+        /// на занятой машине, пока ждали ответа, показ доигрывал монтаж до конца.
+        const NAP: Duration = Duration::from_millis(1);
         let window = &mut self.window;
         std::thread::scope(|scope| {
             let asking = scope.spawn(ask);
             let until = Instant::now() + PATIENCE;
             while !asking.is_finished() {
                 assert!(Instant::now() < until, "просьба так и не исполнилась");
+                let now = window.harness.ctx.input(|input| input.time);
+                window.harness.input_mut().time = Some(now + NAP.as_secs_f64());
                 window.harness.step();
-                std::thread::sleep(Duration::from_millis(1));
+                std::thread::sleep(NAP);
             }
+            // Дальше время снова идёт обычным шагом.
+            window.harness.input_mut().time = None;
             asking.join().unwrap()
         })
     }
@@ -314,7 +321,8 @@ fn a_guest_and_the_window_hear_the_same_about_a_foreign_change() {
     }
     assert_eq!(std::fs::read(&path).unwrap(), b"someone's work");
     // Пока человек решает, чужая просьба открыть другой проект ждать не заставит.
-    let busy = bench.act(&helper, "project.new", json!({ "unsaved": "discard" }));
+    let discard = json!({ "unsaved": "discard", "work": helper.situation().unwrap().work });
+    let busy = bench.act(&helper, "project.new", discard);
     assert_eq!(busy.unwrap_err().reason(), Some(reasons::WINDOW_BUSY));
     let replace = json!({ "path": path, "if_exists": "replace" });
     bench.act(&helper, "project.save_as", replace).unwrap();
@@ -338,7 +346,7 @@ fn a_program_opens_another_project_in_the_window() {
     mark(&helper, "1s").unwrap();
     let refused = bench.act(&helper, "project.new", json!({})).unwrap_err();
     assert_eq!(refused.reason(), Some("project.unsaved"));
-    let discard = json!({ "unsaved": "discard" });
+    let discard = json!({ "unsaved": "discard", "work": helper.situation().unwrap().work });
     bench.act(&helper, "project.new", discard).unwrap();
     assert_eq!(bench.markers(), 0);
     assert_eq!(bench.window.app().document().media_sources(), []);

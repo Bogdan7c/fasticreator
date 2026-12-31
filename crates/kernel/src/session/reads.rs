@@ -239,7 +239,9 @@ impl Inside {
         });
         let playback = snapshot.playback.into_iter();
         let branch = self.branch(variant)?;
+        let work = self.branches.work_version();
         Ok(Situation {
+            work,
             project: self.world.project.clone(),
             variant,
             revision: branch.revision(),

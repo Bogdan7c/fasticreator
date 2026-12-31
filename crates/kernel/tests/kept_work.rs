@@ -44,7 +44,7 @@ fn every_change_of_what_is_saved_moves_the_work_on() {
     moved("завели ветку");
     ann.send_in(made, "fade", vec![fade(&clip, 40.0)]).unwrap();
     moved("поправили ветку");
-    let name = json!({ "variant": made, "name": "Dark" });
+    let name = json!({ "variant": made, "name": "Dark", "at": ann.revision_of(made) });
     ann.act("rename", "variant.rename", name).unwrap();
     moved("переименовали");
     ann.undo_in(made, "undo").unwrap();

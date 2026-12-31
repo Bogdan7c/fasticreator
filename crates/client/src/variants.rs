@@ -5,8 +5,8 @@
 use crate::{Client, Error, reading::read_whole};
 use protocol::{
     AcceptWork, AcceptedWork, CompareVariants, Comparison, Difference, MakeVariant, NoInput,
-    OneVariant, PastEdit, Place, RenameVariant, RevertWork, RevertedWork, Value, Variant,
-    VariantId, VariantVersion,
+    OneVariant, PastEdit, Place, RemoveVariant, RenameVariant, RevertWork, RevertedWork, Revision,
+    Value, Variant, VariantId, VariantVersion,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -21,14 +21,22 @@ impl Client {
         self.act_on("variant.make", wanted)
     }
 
-    pub fn rename_variant(&self, variant: VariantId, name: &str) -> Result<(), Error> {
+    /// Называет ветку иначе. `at` — версия, в которой ветку видели ([`Variant::revision`]): номера веток в каждом проекте
+    /// начинаются заново. Появилось в ней с тех пор новое — имя остаётся прежним.
+    pub fn rename_variant(
+        &self,
+        variant: VariantId,
+        name: &str,
+        at: Revision,
+    ) -> Result<(), Error> {
         let name = name.to_owned();
-        self.act_on("variant.rename", &RenameVariant { variant, name })
+        self.act_on("variant.rename", &RenameVariant { variant, name, at })
     }
 
-    /// Убирает ветку вместе со всем, чего из неё не приняли. Вернуть её нельзя.
-    pub fn remove_variant(&self, variant: VariantId) -> Result<(), Error> {
-        self.act_on("variant.remove", &OneVariant { variant })
+    /// Убирает ветку вместе со всем, чего из неё не приняли. Вернуть её нельзя. `at` — версия, в которой ветку видели
+    /// ([`Variant::revision`] из [`variants`](Self::variants)): появилось в ней с тех пор новое — она останется.
+    pub fn remove_variant(&self, variant: VariantId, at: Revision) -> Result<(), Error> {
+        self.act_on("variant.remove", &RemoveVariant { variant, at })
     }
 
     /// О какой ветке дальше рассказывает [`situation`](Self::situation). Правок это не касается: они называют ветку сами.

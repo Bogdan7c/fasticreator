@@ -8,10 +8,18 @@ use client::{
     Client,
     protocol::{MakeVariant, Place, VariantId},
 };
-use document::project_file::load_document;
+use document::{
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
+        time::{Time, TimeRange},
+    },
+    project_file::{AtomicProjectWriter, load_document, save_document},
+    test_support::DirectEdits as _,
+};
 use serde_json::json;
 use service::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Машина, где в файл пишут только по просьбе и в самом конце, и программа с правом сохранять куда угодно в её папке.
 fn machine(name: &str) -> (Machine, (String, String)) {
@@ -153,4 +161,78 @@ fn the_second_process_saves_its_branch_when_the_first_leaves() {
     assert!(second.stop().status.success());
     let wanted = named(&[("Bright", before + 1)]);
     assert_eq!(marks_in(&film), (before, wanted));
+}
+
+/// Сколько весит «видео» из этой проверки. Настоящее не нужно: веткам незачем его даже читать.
+const VIDEO_BYTES: usize = 32 << 20;
+
+/// Проект с одним большим файлом, клип которого стоит на дорожке.
+fn film_with_a_video(machine: &Machine) -> (PathBuf, PathBuf) {
+    let video = machine.0.file("video.mp4");
+    let bytes: Vec<u8> = (0..VIDEO_BYTES).map(|at| (at % 251) as u8).collect();
+    std::fs::write(&video, bytes).unwrap();
+    let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let source =
+        MediaSourceSpec::new("video.mp4", streams, range.end()).with_path(video.to_str().unwrap());
+    let source = project.add_source(source).unwrap();
+    let clip = ClipSpec::media("video.mp4", source, range, Time::ZERO, Speed::NORMAL)
+        .with_stream(MediaKind::Audio);
+    let below = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    project.insert_media(clip, below).unwrap();
+    let path = machine.0.file("film.fcreator");
+    save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
+    (path, video)
+}
+
+/// Все файлы под домом проверки и их размеры, кроме самого видео.
+fn sizes(machine: &Machine, video: &Path) -> Vec<(PathBuf, usize)> {
+    let kept = machine.everything_kept().into_iter();
+    let kept = kept.filter(|(path, _)| path != video);
+    kept.map(|(path, bytes)| (path, bytes.len())).collect()
+}
+
+/// Три ветки и правки в них ничего не копируют из видео: файл не меняется и не появляется вторым, на диске прибавляются только
+/// строки проекта, а каждая ветка называет тот же самый файл.
+#[test]
+fn variants_do_not_copy_the_video() {
+    let (machine, helper) = machine("variants-video");
+    let (film, video) = film_with_a_video(&machine);
+    let written = std::fs::metadata(&video).unwrap().modified().unwrap();
+    let service = machine.serve(Some(&film));
+    let client = service.connect(&helper).unwrap();
+    let before: usize = sizes(&machine, &video).iter().map(|(_, size)| size).sum();
+    for name in ["one", "two", "three"] {
+        let variant = branch(&client, name);
+        mark_in(&client, variant, "1s");
+    }
+    client.act("project.save", json!({})).unwrap();
+    drop(client);
+    let output = service.stop();
+    assert!(output.status.success(), "{output:?}");
+
+    let after = sizes(&machine, &video);
+    let grown = after.iter().map(|(_, size)| size).sum::<usize>() - before;
+    assert!(
+        grown < 256 << 10,
+        "на диске прибавилось {grown} байт: {after:?}"
+    );
+    assert!(
+        after.iter().all(|(_, size)| *size < 1 << 20),
+        "копия видео: {after:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(&video).unwrap().modified().unwrap(),
+        written
+    );
+    let loaded = load_document(&film).unwrap();
+    let branches = loaded.variants.list.iter().map(|own| &own.document);
+    for document in branches.chain([&loaded.document]) {
+        let [source] = document.media_sources() else {
+            panic!("источник один: {:?}", document.media_sources());
+        };
+        assert_eq!(source.asset_path().map(Path::new), Some(video.as_path()));
+    }
+    assert_eq!(loaded.variants.list.len(), 3);
 }

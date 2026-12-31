@@ -192,6 +192,11 @@ impl WindowController {
         }
     }
 
+    /// Номер версии всей работы, какой окно видит её сейчас: по нему вопрос о потере замечает, что работа ушла вперёд.
+    pub(super) const fn seen_work(&self) -> u64 {
+        self.sight.work.0
+    }
+
     /// До какого места дошла работа во всех ветках, каким его видел человек. Чужая программа могла тем временем уйти дальше.
     pub(super) const fn known_work(&self) -> Parting {
         Parting::losing(self.sight.project, self.sight.work)

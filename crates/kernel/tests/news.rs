@@ -448,3 +448,85 @@ fn a_waiting_client_is_woken() {
     let heard = hear(&mut hub.lock().unwrap(), connected.link, at(0));
     assert_eq!(heard.events.len(), 1);
 }
+
+/// Счёт запуска начинается не с нуля. Номер другого запуска — раньше начала счёта или дальше последнего — получает разрыв:
+/// что после него случилось, здесь не знают.
+#[test]
+fn a_number_from_another_run_is_answered_with_a_gap() {
+    let mut hub = hub();
+    hub.count_events_from(EventNumber(100));
+    let grants = [Right::ReadProject].map(allow);
+    let link = join_guest(&mut hub, "reader", grants.to_vec(), at(0));
+    hub.publish(from_kernel(edited(1, 1)), at(0));
+    let last = hub.last_event();
+    assert!(hub.is_before_counting(EventNumber(99)));
+    assert!(!hub.is_before_counting(EventNumber(100)));
+    for foreign in [EventNumber(0), EventNumber(99), EventNumber(last.0 + 1)] {
+        listen_after(&mut hub, link, &[Topic::Document], foreign, at(1));
+        let gap = hear(&mut hub, link, at(1)).gap;
+        assert_eq!(gap.map(|gap| gap.resume_after), Some(last), "{foreign:?}");
+    }
+    // Начало счёта — свой номер: с него досказывают всё по порядку.
+    listen_after(&mut hub, link, &[Topic::Document], EventNumber(100), at(1));
+    let heard = hear(&mut hub, link, at(1));
+    assert_eq!(heard.gap, None);
+    let numbers: Vec<_> = heard.events.iter().map(|event| event.number).collect();
+    assert!(last.0 > 101, "{last:?}");
+    assert_eq!(numbers.last(), Some(&last), "{numbers:?}");
+}
+
+/// Весть о новой личности проекта не пропадает вместе с очередью и с памятью ядра: её называет сам разрыв. После другого
+/// проекта прежнее переименование уже ни о чём.
+#[test]
+fn a_gap_names_the_identity_the_news_it_dropped_told_of() {
+    let mut hub = few_events(3, 3);
+    let link = reader(&mut hub, &[Topic::Document]);
+    let renamed = ProjectId::new("copy").unwrap();
+    let seen = hub.publish(from_kernel(edited(1, 1)), at(0));
+    hear(&mut hub, link, at(0));
+    let body = EventBody::ProjectRenamed {
+        project: renamed.clone(),
+    };
+    hub.publish(from_kernel(body), at(0));
+    for revision in 2..=8 {
+        hub.publish(from_kernel(edited(1, revision)), at(0));
+    }
+    // Не успевающему.
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.renamed.as_ref(), Some(&renamed));
+    // Вернувшемуся за забытым.
+    listen_after(&mut hub, link, &[Topic::Document], seen, at(0));
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.renamed, Some(renamed));
+}
+
+/// Проект записали копией и тут же открыли другой. Весть о копии смена выбрасывает вместе со всем прежним, и чем прежний
+/// проект стал, называет сам разрыв: и тому, кто не дочитал, и тому, кто вернулся за пропущенным.
+#[test]
+fn a_gap_about_a_switch_names_what_the_former_project_had_become() {
+    let mut hub = hub();
+    let link = reader(&mut hub, &[Topic::Document]);
+    let seen = hub.publish(from_kernel(edited(1, 1)), at(0));
+    hear(&mut hub, link, at(0));
+    let [film, copy, again, other] =
+        ["film", "copy", "again", "other"].map(|name| ProjectId::new(name).unwrap());
+    hub.rename_project(film.clone(), copy.clone(), Cause::kernel(), at(0));
+    hub.rename_project(copy.clone(), again.clone(), Cause::kernel(), at(0));
+    hub.replace_project(&other, at(0));
+    let renamings = |gap: &Gap| -> Vec<(ProjectId, ProjectId)> {
+        let pairs = gap.renamings.iter();
+        pairs
+            .map(|own| (own.from.clone(), own.to.clone()))
+            .collect()
+    };
+    let whole = [(film, copy.clone()), (copy, again)];
+    // Не дочитавшему.
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(gap.project.as_ref(), Some(&other));
+    assert_eq!(renamings(&gap), whole);
+    assert!(gap.renamings.iter().all(|own| own.at > seen));
+    // Вернувшемуся за пропущенным.
+    listen_after(&mut hub, link, &[Topic::Document], seen, at(0));
+    let gap = hear(&mut hub, link, at(0)).gap.unwrap();
+    assert_eq!(renamings(&gap), whole);
+}

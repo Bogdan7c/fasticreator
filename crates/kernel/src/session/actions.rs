@@ -281,7 +281,7 @@ impl Session {
             }
             _ => None,
         };
-        let (ground, project, work) = self.within(|inside, now| {
+        let (ground, project) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -297,7 +297,7 @@ impl Session {
                 inside.check_event(seen)?;
             }
             let project = ProjectTurn(inside.world.number);
-            Ok::<_, Halted>((ground, project, inside.branches.work_version()))
+            Ok::<_, Halted>((ground, project))
         })?;
         if id == CANCEL_JOB {
             return self.cancel_by_action(case, action);
@@ -330,7 +330,6 @@ impl Session {
             self.within(|inside, now| inside.begin_action(case, &demands, about, now))?;
         let asked = Asked {
             project,
-            work,
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),

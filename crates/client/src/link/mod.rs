@@ -4,8 +4,11 @@
 //! оборвавшуюся. Все трое встречаются в [`State`] под одним замком, а ждут друг друга на одном звонке.
 mod asking;
 mod keeping;
+mod knowledge;
 mod news;
 mod state;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use asking::{Sent, request};
 pub use news::{News, Return, Subscription};
@@ -15,9 +18,10 @@ use crate::{
     Entrance, Error, Settings,
     line::{Dial, Incoming, NotSent, Outgoing},
 };
+pub(crate) use knowledge::Basis;
 use protocol::{
-    ClientMessage, EventNumber, Greeting, Refusal, RefusalCode, Resume, ServerMessage, Topic,
-    VERSION, Welcome,
+    ClientMessage, EventNumber, Greeting, ProjectId, Refusal, RefusalCode, Resume, ServerMessage,
+    SessionId, Topic, VERSION, Welcome,
 };
 use state::{Over, Phase, State};
 use std::{
@@ -55,6 +59,9 @@ struct Shared {
     outgoing: Mutex<Option<(u64, Box<dyn Outgoing>)>>,
     /// Подписка одна на всех, и меняют её по очереди.
     subscribing: Mutex<()>,
+    /// Останавливает проверку между сбором подписки и её отправкой.
+    #[cfg(test)]
+    before_subscribing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Shared {
@@ -126,6 +133,8 @@ impl Link {
             changed: Condvar::new(),
             outgoing: Mutex::default(),
             subscribing: Mutex::default(),
+            #[cfg(test)]
+            before_subscribing: Mutex::default(),
         });
         let last = Arc::new(Last(Arc::clone(&shared)));
         let (turn, first) = shared.come_in(resume)?;
@@ -149,10 +158,22 @@ impl Link {
         known.unwrap_or_else(|| Welcome::clone(&self.first))
     }
 
-    /// Последнее событие, о котором клиент знает. Подписан он всегда, поэтому ноль бывает только у ядра без событий.
-    pub fn told_up_to(&self) -> EventNumber {
-        let told = self.shared.state().listening.told_up_to();
-        told.unwrap_or(EventNumber(0))
+    /// Основание дела, которое программа готовит сейчас.
+    pub fn basis(&self) -> Basis {
+        self.shared.state().listening.basis()
+    }
+
+    pub fn program_knows(&self, kernel: &SessionId, up_to: EventNumber, project: ProjectId) {
+        let mut state = self.shared.state();
+        let knowledge = &mut state.listening.knowledge;
+        knowledge.program_knows(kernel, up_to, project);
+    }
+
+    /// Свою запись программа видит по ответу: открытый проект теперь называется так.
+    pub fn project_named(&self, kernel: &SessionId, as_of: EventNumber, project: ProjectId) {
+        let mut state = self.shared.state();
+        let knowledge = &mut state.listening.knowledge;
+        knowledge.named_by_reply(kernel, as_of, project);
     }
 
     pub fn close(&self) {
@@ -186,7 +207,7 @@ impl Shared {
                     outgoing.set_largest_message(welcome.limits.largest_message_bytes);
                 }
                 let mut state = self.state();
-                state.welcome = Some(welcome.clone());
+                state.welcomed(welcome.clone());
                 if matches!(state.phase, Phase::Arriving) {
                     state.phase = Phase::Here;
                 }

@@ -216,7 +216,7 @@ fn a_preset_from_the_shelf_reaches_the_picture() {
     let machine = Machine::new("shelves-picture");
     let film = machine.film_with_a_tone();
     let helper = machine.connector(KEEPER);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let [giver, taker] = [(); 2].map(|()| service.connect(&helper).unwrap());
     let shapes = json!({ "kind": "shape" });
     let page = taker.pages("clip.list", shapes, main_montage()).next();
@@ -320,7 +320,7 @@ fn what_the_service_confirmed_at_its_end_is_on_the_shelf() {
     let (connector, secret) = &helper;
     let mut lines = vec![
         json!({ "type": "knock", "connector": connector, "secret": secret }),
-        json!({ "type": "hello", "version": { "major": 0, "minor": 6 }, "name": "In a hurry" }),
+        json!({ "type": "hello", "version": { "major": 0, "minor": 7 }, "name": "In a hurry" }),
     ];
     // Просьбы идут, не дожидаясь ответов: конец застанет службу посреди них.
     lines.extend((1..=ASKED).map(|number| {

@@ -28,6 +28,10 @@ pub(super) fn variant_reason_text(reason: &str) -> Option<&'static str> {
         reasons::VARIANT_WORK_MOVED_ON => {
             "Some of these changes have been taken already. Look at the list again."
         }
+        reasons::VARIANT_UNSEEN => "Say which version of the variant you have seen.",
+        reasons::VARIANT_CHANGED_SINCE => {
+            "This variant has changed since you decided. Look at it again."
+        }
         reasons::VARIANT_DECIDED_UNSEEN => {
             "The versions have changed since you chose between them. Look at the list again."
         }

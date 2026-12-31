@@ -104,7 +104,8 @@ fn a_helper_is_at_home_only_in_its_own_branch() {
         });
         assert_eq!(missing(begin), Some(Right::EditDirectly));
     }
-    let input = json!({ "variant": foreign, "name": "Mine now" });
+    let at = helper.revision_of(foreign);
+    let input = json!({ "variant": foreign, "name": "Mine now", "at": at });
     let rename = helper.act("rename", "variant.rename", input);
     assert_eq!(missing(rename), Some(Right::EditDirectly));
     let accept = helper.accept("accept", &everything_of(own));
@@ -419,10 +420,12 @@ fn neither_the_list_nor_a_refusal_names_a_closed_branch() {
     let told: Vec<_> = list.iter().map(|own| (own.id, own.parent)).collect();
     assert_eq!(told, [(MAIN, None), (seen, None)]);
     let mine = json!({ "name": "mine", "parent": seen });
-    let mine = guest.make_as("mine", mine).unwrap().id;
+    // Своей ветки гость в списке не видит: версию ему называет ответ на «завести».
+    let mine = guest.make_as("mine", mine).unwrap();
+    let (mine, seen_mine) = (mine.id, mine.revision);
     let below = json!({ "name": "below", "parent": mine });
     let below = window.make_as("below", below).unwrap().id;
-    let refusal = guest.drop_branch("drop", mine).unwrap_err();
+    let refusal = guest.drop_branch_at("drop", mine, seen_mine).unwrap_err();
     assert_eq!(
         refusal.reason.as_deref(),
         Some(reasons::VARIANT_HAS_CHILDREN)
@@ -449,17 +452,19 @@ fn a_kept_refusal_forgets_the_branch_that_was_closed() {
     };
     let guest = desk.join("guest", rights(&[MAIN, VariantId(2), VariantId(3)]));
     guest.listen(&common::EVERY_TOPIC);
-    let mine = guest.branch("mine");
+    let made = guest.make("mine", "mine").unwrap();
+    let (mine, seen_mine) = (made.id, made.revision);
     let below = json!({ "name": "below", "parent": mine });
     let below = window.make_as("below", below).unwrap().id;
     assert_eq!((mine, below), (VariantId(2), VariantId(3)));
-    let refusal = guest.drop_branch("drop", mine).unwrap_err();
+    let refusal = guest.drop_branch_at("drop", mine, seen_mine).unwrap_err();
     assert_eq!(refusal.details["variant"], json!(below));
     desk.host.set_rights(
         &common::connector("guest"),
         common::rights(rights(&[MAIN, mine])),
     );
-    let mut told = vec![guest.drop_branch("drop", mine).unwrap_err()];
+    let again = guest.drop_branch_at("drop", mine, seen_mine);
+    let mut told = vec![again.unwrap_err()];
     let listed = guest.situation().refusals.into_iter();
     told.extend(listed.map(|own| (*own.refusal).clone()));
     told.extend(guest.news().into_iter().filter_map(|body| match body {
@@ -536,8 +541,9 @@ fn a_withdrawn_right_stops_the_acceptance_and_its_repeat() {
     let refused = std::thread::scope(|threads| {
         let (clock, client) = (desk.clock.clone(), helper.clone());
         let running = threads.spawn(move || {
+            let work = client.looked(everything_of(own));
             clock.stop_me_before_entry(3);
-            client.accept("accept", &everything_of(own))
+            client.accept("accept", &work)
         });
         let stopped = desk.clock.wait_until_stopped();
         desk.host

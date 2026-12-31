@@ -384,7 +384,7 @@ impl Walk {
         };
         let work = if who == 0 && self.roll(2) == 0 {
             AcceptWork {
-                at: Some(at),
+                at,
                 into_at: Some(into_at),
                 prevails,
                 ..work

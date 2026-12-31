@@ -28,6 +28,7 @@ mod by_parts;
 pub(crate) mod choosing;
 mod circles;
 mod compounds;
+mod counting;
 pub(crate) mod dice;
 mod formats;
 mod heavy;

@@ -1,6 +1,6 @@
 //! Очередь одного клиента. Она ограничена, а клиента никто не ждёт.
 use super::{Eyes, Posted, Subject, sight::Seen};
-use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
+use protocol::{Event, EventBody, EventNumber, Gap, ProjectId, Renaming, Topic};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
@@ -37,7 +37,8 @@ pub struct Batch {
 
 /// Нужное не поместилось. Вместо него клиент получит разрыв, а само оно больше ни к чему.
 pub(crate) struct Overflow {
-    pub gap: Gap,
+    /// Копия того, что получит клиент, — для записи о потере. В куче: разрыв велик для ответа об ошибке.
+    pub gap: Box<Gap>,
     pub lost: Vec<Posted>,
 }
 
@@ -88,7 +89,12 @@ impl Mailbox {
 
     /// Открыт другой проект: непрочитанное о прежнем клиенту уже не нужно. Прежнюю очередь отдаёт, чтобы её освободили вне
     /// замка.
-    pub fn replace_project(&mut self, project: ProjectId, number: EventNumber) -> Self {
+    pub fn replace_project(
+        &mut self,
+        project: ProjectId,
+        number: EventNumber,
+        renamings: Vec<Renaming>,
+    ) -> Self {
         let topics = self.topics.clone();
         let next = Self {
             gap: Some(Gap {
@@ -96,6 +102,8 @@ impl Mailbox {
                 topics: topics.clone(),
                 resume_after: number,
                 project: Some(project),
+                renamed: None,
+                renamings,
             }),
             ..Self::new(topics)
         };
@@ -145,23 +153,37 @@ impl Mailbox {
         let mut topics: Vec<Topic> = topics.collect();
         let mut is_counted = true;
         let mut project = None;
+        let mut renamed = None;
+        let mut renamings = Vec::new();
         if let Some(former) = self.gap.take() {
             is_counted = former.lost.is_some();
             lost += former.lost.unwrap_or(0);
             topics.extend(former.topics);
             project = former.project;
+            renamed = former.renamed;
+            renamings = former.renamings;
         }
+        // Выброшенная весть о новой личности проекта не теряется: её назовёт сам разрыв.
+        let mut latest_name = given_up
+            .iter()
+            .filter_map(|posted| match &posted.event.body {
+                EventBody::ProjectRenamed { project } => Some(project.clone()),
+                _ => None,
+            });
+        renamed = latest_name.next_back().or(renamed);
         topics.sort();
         topics.dedup();
         let gap = Gap {
             project,
+            renamed,
+            renamings,
             lost: is_counted.then_some(lost),
             topics,
             resume_after,
         };
         self.gap = Some(gap.clone());
         Overflow {
-            gap,
+            gap: Box::new(gap),
             lost: given_up,
         }
     }

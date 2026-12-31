@@ -28,6 +28,9 @@ use std::{
 
 /// Чем кончаются имена записок.
 pub(super) const NOTE: &str = ".note";
+/// На сколько имя соседа копии — записки или замка — длиннее её собственного. Копию называют так, чтобы сосед влез целиком:
+/// по имени записки находят саму копию, и укорачивать его нельзя.
+pub(super) const BESIDE_ROOM: usize = ".".len() + NOTE.len();
 
 /// Работа, которую пора сберечь: все ветки проекта.
 #[derive(Debug, Clone)]
@@ -96,6 +99,15 @@ impl Work {
             copies: Vec::new(),
             file: OnceLock::new(),
         }
+    }
+
+    /// Работа, из которой файл не собрать: запись копии сорвётся посередине, уже заняв место.
+    #[cfg(test)]
+    pub(super) fn that_cannot_be_written(self) -> Self {
+        let message = "asked for by the test".to_owned();
+        let set = self.file.set(Err(WriteError::NotSerializable { message }));
+        assert!(set.is_ok(), "копию уже собрали");
+        self
     }
 
     pub fn name(&self) -> &str {

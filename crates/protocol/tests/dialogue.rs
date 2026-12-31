@@ -11,7 +11,7 @@ fn heard(message: Value) -> ClientMessage {
 #[test]
 fn a_client_written_by_hand_is_understood() {
     let hello = heard(json!({
-        "type": "hello", "version": {"major": 0, "minor": 6}, "name": "Caption helper",
+        "type": "hello", "version": {"major": 0, "minor": 7}, "name": "Caption helper",
         "resume": {"session": "run-3", "client": 5}, "deliveries": ["encoded"]
     }));
     let ClientMessage::Hello(greeting) = hello else {
@@ -230,6 +230,12 @@ fn every_answer_survives_the_wire() {
             topics: vec![Topic::Document, Topic::Jobs],
             resume_after: EventNumber(40),
             project: Some(ProjectId::new("film").unwrap()),
+            renamed: Some(ProjectId::new("copy").unwrap()),
+            renamings: vec![Renaming {
+                at: EventNumber(38),
+                from: ProjectId::new("draft").unwrap(),
+                to: ProjectId::new("copy").unwrap(),
+            }],
         }),
         ServerMessage::Preview {
             id,
@@ -273,6 +279,7 @@ fn every_answer_survives_the_wire() {
                 variant: VariantId(1),
                 revision: Revision(14),
                 event: EventNumber(40),
+                work: WorkVersion(17),
                 file: FileState::Unsaved,
                 file_trouble: Some("file.changed_outside".to_owned()),
                 can_undo: true,
