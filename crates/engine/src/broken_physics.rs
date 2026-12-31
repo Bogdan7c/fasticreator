@@ -3,7 +3,10 @@
 //! Расчёт, который сорвался, плеер не останавливает: предметы просто стоят. Ролику, готовому кадру и ответу программе этого мало: они
 //! выдали бы стоящее за упавшее. Здесь собрано, на чьи расчёты отрезок опирается, и не сорвался ли какой-нибудь из них.
 use crate::{
-    model::{physics::Bodies, time::Time},
+    model::{
+        physics::{Bodies, Broken},
+        time::Time,
+    },
     plan::{MontagePlan, PlaybackPlan, track::PlaybackTrack},
 };
 use std::{
@@ -48,7 +51,7 @@ impl<'a> PhysicsGuard<'a> {
 }
 
 /// Расчёты, на которые опирается отрезок. Спрашивать о них можно сколько угодно: монтаж для этого заново не обходят.
-pub(crate) struct PhysicsWatch {
+pub struct PhysicsWatch {
     /// Расчёт и время, в которое он нужен. У содержимого составного клипа оно своё.
     needed: Vec<(Arc<dyn Bodies>, Range<Time>)>,
 }
@@ -61,12 +64,22 @@ impl PhysicsWatch {
         watch
     }
 
-    /// Сорвался ли расчёт в то самое время, которое нужно. Отвечает сразу и сам расчёта не ждёт.
-    pub(crate) fn has_broken(&self) -> bool {
-        self.needed.iter().any(|(bodies, within)| {
-            let lost = bodies.broken_over();
-            lost.is_some_and(|lost| lost.start < within.end && within.start < lost.end)
+    /// За расчётами всего монтажа.
+    pub fn of_whole(plan: &PlaybackPlan) -> Self {
+        Self::over(plan, Time::ZERO..plan.duration())
+    }
+
+    /// Номера сбоев, из-за которых предметы стоят в то самое время, которое нужно. Отвечает сразу и сам расчёта не ждёт.
+    pub fn breaks(&self) -> impl Iterator<Item = u64> {
+        self.needed.iter().filter_map(|(bodies, within)| {
+            let Broken { over, number } = bodies.broken()?;
+            (over.start < within.end && within.start < over.end).then_some(number)
         })
+    }
+
+    /// Сорвался ли расчёт в то самое время, которое нужно.
+    pub(crate) fn has_broken(&self) -> bool {
+        self.breaks().next().is_some()
     }
 
     /// `seen` — содержимое, куда уже заглядывали: одна графика бывает в монтаже сотню раз.

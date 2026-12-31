@@ -482,3 +482,6 @@ fn write_live_project() {
 
 #[path = "client_frame_tests.rs"]
 mod client_frame_tests;
+
+#[path = "physics_trouble_tests.rs"]
+mod physics_trouble_tests;

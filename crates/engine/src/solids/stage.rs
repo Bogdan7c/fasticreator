@@ -12,7 +12,7 @@ use crate::model::{
     ids::{ClipId, EffectId},
     knowledge::Told,
     mask::MaskVector,
-    physics::{Basis, Bodies, Readiness, Ride, Rings, Strike},
+    physics::{Basis, Bodies, Broken, Readiness, Ride, Rings, Strike},
     project::{Clip, ClipSights},
     ruler::is_led_line,
     time::{Time, TimeRange},
@@ -22,7 +22,6 @@ use media_engine::timeline::{GasFlow, MatterFlow, Posture, TapeKeeper, WaveFlow}
 use physics::{Reel, ReelShape};
 use std::{
     any::Any,
-    ops::Range,
     sync::{Arc, MutexGuard},
 };
 
@@ -356,8 +355,8 @@ impl Bodies for Fallen {
         self.course.progress().basis().cloned()
     }
 
-    fn broken_over(&self) -> Option<Range<Time>> {
-        failure::broken_over(&self.course)
+    fn broken(&self) -> Option<Broken> {
+        failure::broken(&self.course)
     }
 
     fn is_ready_until(&self, at: Time) -> bool {

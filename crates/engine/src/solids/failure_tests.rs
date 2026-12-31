@@ -38,14 +38,18 @@ fn works(room: u64) -> SolidsWorks {
     SolidsWorks::within(room, gpu(), Arc::new(|| {})).unwrap()
 }
 
+fn lost_by(bodies: &Arc<dyn Bodies>) -> Option<Range<Time>> {
+    bodies.broken().map(|broken| broken.over)
+}
+
 /// Ждёт, пока потерянное время станет таким: ленту прибирает поток расчёта.
 fn wait_for(bodies: &Arc<dyn Bodies>, is_it: impl Fn(&Range<Time>) -> bool) -> Range<Time> {
     let started = Instant::now();
     loop {
-        if let Some(lost) = bodies.broken_over().filter(&is_it) {
+        if let Some(lost) = lost_by(bodies).filter(&is_it) {
             return lost;
         }
-        assert!(started.elapsed() < PATIENCE, "{:?}", bodies.broken_over());
+        assert!(started.elapsed() < PATIENCE, "{:?}", lost_by(bodies));
         std::thread::sleep(Duration::from_millis(1));
     }
 }

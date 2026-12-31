@@ -69,6 +69,12 @@ pub(super) fn settle(
         .and_then(|before| against((course, before), layout, ready))
         .unwrap_or_else(|| alone(Recount::First, None));
     note(&basis, layout, ready.map_or(0, Reusable::length), causes);
+    // Правка до физики не дошла: клип стал прозрачнее, а падает так же. Прежний сбой от неё новым не станет.
+    if matches!(basis.reason, Recount::Unfinished | Recount::Nothing)
+        && let Some(before) = before
+    {
+        course.may_repeat(before.progress().break_number());
+    }
     course.rests_on(basis);
 }
 

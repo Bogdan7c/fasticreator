@@ -6,11 +6,14 @@ use super::{
     actor::moment_of,
     track::{Course, REEL_STEPS},
 };
-use crate::{journal::PHYSICS_FAILED, model::time::Time};
+use crate::{journal::PHYSICS_FAILED, model::physics::Broken};
 use media_engine::error::EngineError;
 use physics::PhysicsError;
-use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use trace::{Causes, Value};
+
+/// Сколько расчётов сорвалось с запуска программы: по номеру один сбой отличают от другого.
+static BREAKS: AtomicU64 = AtomicU64::new(1);
 
 /// Почему расчёт не вышел.
 #[derive(Debug, thiserror::Error)]
@@ -97,7 +100,7 @@ pub(super) fn settle(course: &Course, error: &WorkError, causes: &Causes) {
     let done = progress.steps().len();
     let all = progress.layout().map_or(0, |layout| layout.steps());
     drop(progress);
-    course.give_up();
+    course.give_up(BREAKS.fetch_add(1, Ordering::Relaxed));
     trace::event(&PHYSICS_FAILED)
         .caused_by_all(causes)
         .value(Value::code(error.code()))
@@ -106,22 +109,23 @@ pub(super) fn settle(course: &Course, error: &WorkError, causes: &Causes) {
         .send();
 }
 
-/// Когда телам нельзя верить: с первого шага, которого на ленте нет и уже не будет, и до конца мира. `None` — всё на месте.
+/// Сорвался ли расчёт и когда телам нельзя верить: с первого шага, которого на ленте нет и уже не будет, и до конца мира. `None` — всё
+/// на месте.
 ///
 /// Считают это в миг вопроса, а не в миг сбоя: сорвавшийся расчёт не вернёт и того куска, который выбросят позже.
-pub(super) fn broken_over(course: &Course) -> Option<Range<Time>> {
+pub(super) fn broken(course: &Course) -> Option<Broken> {
     let progress = course.progress();
-    if !progress.is_broken() {
-        return None;
-    }
+    let number = progress.break_number()?;
     let Some(layout) = progress.layout() else {
         // Тела не собрались вовсе.
-        return Some(course.world.reach());
+        let over = course.world.reach();
+        return Some(Broken { over, number });
     };
     let done = progress.steps().len();
     // Пока расчёт идёт, новых шагов ещё ждут: не вернулось только выброшенное.
     let uncounted = (progress.is_over() && done < layout.steps()).then_some(done);
     let missing = progress.first_missing_reel().map(|reel| reel * REEL_STEPS);
     let first = uncounted.into_iter().chain(missing).min()?;
-    Some(moment_of(layout.first + first as i64)..moment_of(layout.last))
+    let over = moment_of(layout.first + first as i64)..moment_of(layout.last);
+    Some(Broken { over, number })
 }

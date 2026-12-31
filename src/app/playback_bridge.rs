@@ -24,6 +24,7 @@ use crate::{
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
+        broken_physics::PhysicsWatch,
         cutout_making::CutoutMaking,
         cutouts::CutoutRecipe,
         effect_permits::EffectPermits,
@@ -76,7 +77,7 @@ use media_engine::{
     veils::VeilProgress,
 };
 use protocol::{Refusal, RefusalCode};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
+use std::{cell::OnceCell, collections::HashSet, path::Path, sync::Arc, time::Instant};
 use trace::{Causes, FrameTrace, PlanTrace, RevisionId};
 
 /// Документ, каким он виден в окне, и то, что о нём посчитано.
@@ -146,6 +147,9 @@ struct Loaded {
     /// Какая посчитанная физика лежала на диске.
     kept_physics: u64,
     plan: Arc<PlaybackPlan>,
+    /// Расчёты, на которых стоит этот монтаж. Собраны по первому вопросу и уходят вместе с монтажом: пока их кто-то держит, поток физики
+    /// считает и тот мир, на который уже не смотрят.
+    physics: OnceCell<PhysicsWatch>,
     /// Вместо документа звучит он же без вырезанных мест.
     trial: Option<Arc<ShortenedMontage>>,
 }
@@ -568,6 +572,7 @@ impl PlaybackBridge {
             looks: looks.clone(),
             detail,
             plan: plan.clone(),
+            physics: OnceCell::new(),
             trial: self.trial.clone(),
         });
         // Маркеры, выделение и блокировка дорожек на картинку не влияют.
@@ -1073,6 +1078,14 @@ impl PlaybackBridge {
         }
     }
 
+    /// Номера сбоев физики, из-за которых в этом монтаже стоят предметы.
+    pub(super) fn physics_breaks(&self) -> impl Iterator<Item = u64> {
+        self.loaded.iter().flat_map(|loaded| {
+            let watch = || PhysicsWatch::of_whole(&loaded.plan);
+            loaded.physics.get_or_init(watch).breaks()
+        })
+    }
+
     fn report(&mut self, error: EngineError) {
         if !self.reported.contains(&error) {
             self.reported.push(error.clone());
@@ -1297,6 +1310,7 @@ impl EditorApp {
             eprintln!("Playback: {error}");
             self.state.notify(notices::engine_error_text(&error));
         }
+        self.tell_broken_physics();
     }
 
     /// Смотрит, что с показом сейчас: доиграть он мог и без единого кадра окна. Отказ говорит, почему играть нечем.

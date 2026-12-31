@@ -112,6 +112,7 @@ mod particle_meeting_tests;
 mod particle_picture;
 mod particle_silhouettes;
 mod physics_desk;
+mod physics_trouble;
 mod picker;
 mod proxy_desk;
 mod record_desk;
@@ -243,7 +244,10 @@ use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
 use media_engine::export::IfTaken;
 use protocol::Refusal;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 pub struct EditorApp {
     close: close::CloseState,
@@ -316,6 +320,8 @@ pub struct EditorApp {
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
+    /// О каких сбоях физики человеку уже сказано.
+    told_breaks: BTreeSet<u64>,
     /// Рабочие ветки проекта.
     variants: variant_desk::VariantDesk,
     /// Открыт ли в инспекторе список, где видны плитки эффектов.
@@ -748,6 +754,7 @@ impl EditorApp {
             drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
+            told_breaks: BTreeSet::new(),
             variants: variant_desk::VariantDesk::default(),
             inspector_shows_tiles: false,
             scopes: services.scopes,

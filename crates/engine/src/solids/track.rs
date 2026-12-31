@@ -54,8 +54,10 @@ pub(super) struct Progress {
     is_over: bool,
     /// Куски ленты, которые выбросили, а теперь без них не обойтись.
     wanted: BTreeSet<usize>,
-    /// Расчёт сорвался: ни новых шагов, ни выброшенных кусков ждать нельзя.
-    is_broken: bool,
+    /// Расчёт сорвался: ни новых шагов, ни выброшенных кусков ждать нельзя. Здесь номер сбоя.
+    broken: Option<u64>,
+    /// Сбой прежнего расчёта, в котором для физики всё было так же. Сорвётся и этот — сбой не новый.
+    repeats: Option<u64>,
     /// Кусок, на который смотрели последним: рядом с ним лента нужнее всего.
     looked: usize,
     /// Файл, где лежит вся лента: выброшенное берут из него, а не считают.
@@ -170,7 +172,11 @@ impl Progress {
     }
 
     pub(super) const fn is_broken(&self) -> bool {
-        self.is_broken
+        self.broken.is_some()
+    }
+
+    pub(super) const fn break_number(&self) -> Option<u64> {
+        self.broken
     }
 
     pub(super) fn next_wanted(&self) -> Option<usize> {
@@ -561,6 +567,11 @@ impl Course {
         self.progress().basis = Some(basis);
     }
 
+    /// Прежний расчёт того же самого сорвался вот так.
+    pub(super) fn may_repeat(&self, number: Option<u64>) {
+        self.progress().repeats = number;
+    }
+
     /// Готовый расчёт записали: теперь и он вернётся с диска.
     pub(super) fn keep(&self, kept: Arc<KeptTape>) {
         self.progress().kept = Some(kept);
@@ -615,10 +626,12 @@ impl Course {
     }
 
     /// Досчитать или вернуть выброшенное не вышло: предметы останутся там, где их застал отказ.
-    pub(super) fn give_up(&self) {
+    /// `number` — который это сбой, если он новый. Сорвавшееся уже однажды остаётся при своём номере.
+    pub(super) fn give_up(&self, number: u64) {
         let mut progress = self.progress();
         progress.wanted.clear();
-        progress.is_broken = true;
+        let number = progress.repeats.unwrap_or(number);
+        progress.broken.get_or_insert(number);
         self.advanced.notify_all();
     }
 
