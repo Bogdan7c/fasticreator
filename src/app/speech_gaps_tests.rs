@@ -264,7 +264,7 @@ fn unheard_speech_is_not_a_pause() {
     window.settle();
     window.click("Pauses");
     assert_eq!(reach(&speech), Reach::Stored);
-    assert!(absent.download().is_none() && models.download().is_none());
+    assert!(absent.started().is_empty() && models.started().is_empty());
 }
 
 #[test]

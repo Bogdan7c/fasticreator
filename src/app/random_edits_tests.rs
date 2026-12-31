@@ -1279,7 +1279,7 @@ fn a_keyframe_follows_the_hand() {
     });
     window.app().apply_actions(keys.to_vec());
     window.app().state.select_clip(clip);
-    window.app().state.timeline.keys.toggle();
+    window.app().state.toggle_key_panel();
     window.settle();
     let before = window.app().document().clone();
     let place = |window: &Window, at: &str| {

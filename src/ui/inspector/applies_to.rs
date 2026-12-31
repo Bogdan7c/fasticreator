@@ -9,7 +9,7 @@ use crate::{
     model::{
         creative::{EffectInstance, EffectKind, EffectPlacement, ShareScope},
         effects::BuiltInEffect,
-        ids::ClipId,
+        ids::{ClipId, EffectId},
         project::{Clip, Project, ShareTarget},
     },
     state::effect_choice::is_correction,
@@ -44,6 +44,25 @@ pub(super) struct EditedClips<'a> {
     pub(super) clip: &'a Clip,
     /// Остальные выделенные. Пусто — правят один клип.
     others: Vec<&'a Clip>,
+}
+
+/// Убирает правку `effect` клипа `clip` и её же с остальных выделенных. `None` — такой правки на клипе нет.
+pub(crate) fn effect_removal(
+    document: &Project,
+    clip: ClipId,
+    effect: EffectId,
+    selected: &[ClipId],
+) -> Option<EditorCommand> {
+    let shared = document.clip(clip)?.effects().instance(effect)?.shared();
+    let others = selected.iter().filter(|other| **other != clip);
+    let copies = others.filter_map(|other| {
+        let copy = document.clip(*other)?.effects().sharing(shared?.id)?;
+        Some((*other, copy.id()))
+    });
+    let removals = std::iter::once((clip, effect))
+        .chain(copies)
+        .map(|(clip, effect)| EditorCommand::RemoveClipEffect { clip, effect });
+    pack_commands(removals.collect())
 }
 
 impl<'a> EditedClips<'a> {
@@ -113,16 +132,7 @@ impl<'a> EditedClips<'a> {
 
     /// Убирает правку со всех выделенных клипов. У остальных клипов группы она остаётся.
     pub(super) fn remove(&self, instance: &EffectInstance) -> Option<EditorCommand> {
-        let own = (self.clip.id(), instance.id());
-        let shared = instance.shared();
-        let copies = self.others.iter().filter_map(|other| {
-            let copy = other.effects().sharing(shared?.id)?;
-            Some((other.id(), copy.id()))
-        });
-        let removals = std::iter::once(own)
-            .chain(copies)
-            .map(|(clip, effect)| EditorCommand::RemoveClipEffect { clip, effect });
-        pack_commands(removals.collect())
+        effect_removal(self.document, self.clip.id(), instance.id(), &self.ids())
     }
 
     /// С кем клип делит правку. `None` — она у него своя.

@@ -19,6 +19,7 @@ use crate::{
         UiState,
         canvas::{PathGrip, PathHold, ProjectPoint},
         key_desk::KeyframeSelection,
+        last_choice::{LastChoice, Placed},
     },
     ui::key_menu::{KeyMenu, MenuButton},
     widgets::diamond::{DiamondFill, paint_diamond},
@@ -103,6 +104,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     line(ui, stage, path, state, &mut actions);
     points(ui, stage, path, selected, state, &mut actions);
     if let Some(at) = selected {
+        // Подсвечена одна точка: стереть вместе с ней другие ключи нельзя.
+        if state.timeline.keys.selected().len() == 1 {
+            state.see(LastChoice::Keys);
+        }
         whiskers(ui, stage, path, at, state, &mut actions);
     }
     actions
@@ -310,7 +315,7 @@ fn line(
         let whole = rate.nearest_frame_start(stage.clip.key_on_timeline(at));
         let at = stage.clip.local_time(whole);
         actions.push(stage.edit(PathEdit::Mark { at }));
-        select(stage, state, at);
+        state.place(Placed::Key(key_of(stage, at)));
         return;
     }
     drag(ui, stage, state, &response, PathHold::Line, actions);
@@ -457,11 +462,15 @@ fn shown_whisker(point: &PathPoint, neighbour: &PathPoint, side: Whisker) -> Mas
 }
 
 fn select(stage: &Stage<'_>, state: &mut UiState, at: Time) {
-    state.timeline.keys.select(KeyframeSelection {
+    state.choose_keys(vec![key_of(stage, at)]);
+}
+
+fn key_of(stage: &Stage<'_>, at: Time) -> KeyframeSelection {
+    KeyframeSelection {
         clip: stage.clip.id(),
         parameter: KeyframeParameter::Position,
         at,
-    });
+    }
 }
 
 fn held(stage: &Stage<'_>, state: &UiState, hold: PathHold) -> Option<PathGrip> {

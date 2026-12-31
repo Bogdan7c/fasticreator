@@ -535,7 +535,11 @@ impl Inside {
 }
 
 /// Отказ словами языка: такой же получил бы за эти команды чужой клиент.
-fn refusal_of_own(cause: Option<CommandError>, ran: &[EditorCommand], unborn: &Unborn) -> Refusal {
+pub(super) fn refusal_of_own(
+    cause: Option<CommandError>,
+    ran: &[EditorCommand],
+    unborn: &Unborn,
+) -> Refusal {
     let Some(cause) = cause else {
         return Refusal::new(RefusalCode::NotAllowedHere).because(reasons::REFUSED_BY_AUTHOR);
     };

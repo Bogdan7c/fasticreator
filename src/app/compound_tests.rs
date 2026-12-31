@@ -5,7 +5,6 @@ use crate::editor::DocumentOrigin;
 use crate::library::CardKey;
 use crate::model::ids::{ClipId, CompoundId};
 use crate::model::project::{SequenceId, TrackKind};
-use crate::state::EditorInputZone;
 use crate::ui::editor_request::EditorActionRequest;
 use egui::{Key, Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -230,11 +229,7 @@ fn a_library_card_is_dragged_and_a_copy_is_made_independent() {
 fn a_card_opens_its_compound_and_can_be_removed_when_unused() {
     let (mut window, clip, compound) = with_compound();
     let select = CardKey::Compound(compound);
-    window.app().state.library.select_card(select);
-    window
-        .app()
-        .state
-        .activate_input_zone(EditorInputZone::Library);
+    window.app().state.choose_card(select);
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(
         window.app().document().compounds().len(),
@@ -242,10 +237,6 @@ fn a_card_opens_its_compound_and_can_be_removed_when_unused() {
         "удалили занятый составной клип"
     );
     window.app().state.select_clip(clip);
-    window
-        .app()
-        .state
-        .activate_input_zone(EditorInputZone::Timeline);
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(window.clips(TrackKind::Video).len(), 1);
 
@@ -254,11 +245,7 @@ fn a_card_opens_its_compound_and_can_be_removed_when_unused() {
     assert_eq!(open(&mut window), SequenceId::Compound(compound));
     window.press(Modifiers::ALT, Key::ArrowUp);
 
-    window.app().state.library.select_card(select);
-    window
-        .app()
-        .state
-        .activate_input_zone(EditorInputZone::Library);
+    window.app().state.choose_card(select);
     window.press(Modifiers::NONE, Key::Delete);
     assert!(window.app().document().compounds().is_empty());
     assert!(!window.app().state.library.is_card_selected(select));
@@ -269,11 +256,7 @@ fn a_card_opens_its_compound_and_can_be_removed_when_unused() {
 fn the_open_compound_is_refused_by_its_own_timeline() {
     let (mut window, _, compound) = with_compound();
     window.press(Modifiers::ALT, Key::ArrowDown);
-    window
-        .app()
-        .state
-        .library
-        .select_card(CardKey::Compound(compound));
+    window.app().state.choose_card(CardKey::Compound(compound));
     window.app().state.last_notice = None;
     window.press(Modifiers::NONE, Key::E);
     window.assert_pairs(&[(0.0, 4.0)]);

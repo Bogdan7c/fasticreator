@@ -148,7 +148,7 @@ fn entry(
                 return;
             }
             if deed(deeds, config, "Rename…") {
-                view.naming = Some(Naming::known(variant.id, name));
+                view.naming = Some(Naming::known(variant.id, variant.revision, name));
             }
             if deed(deeds, config, "Remove…") {
                 view.removing = Some(Removing::of(variant.id));

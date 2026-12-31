@@ -2,13 +2,12 @@
 use super::*;
 use crate::{
     app::scope_desk::tests::{show_pictures, wait, window as window_on_gpu},
-    engine::{format_trials::FormatTrials, to_media_time},
+    engine::to_media_time,
 };
 use egui::{Event, Modifiers, PointerButton};
 use media_engine::{
     audio::{Loudness, SoundLevels, TrackLevel},
     render::{FrameRenderer, RenderPace},
-    test_support::gpu,
 };
 use protocol::{DocumentState, Place, Read, Revision, VariantId};
 
@@ -209,9 +208,10 @@ fn a_program_hears_what_the_meters_show() {
 #[test]
 fn a_program_counts_what_the_scopes_show() {
     let mut window = window_on_gpu();
-    let app = window.app();
-    let trials = FormatTrials::within("/nonexistent".into(), "test card");
-    app.lent_card.lend(&gpu(), app.playback.shelves(), &trials);
+    let card = crate::session::works::fake::card();
+    let gpu = card.0.clone();
+    // Дальше окно делится видеокартой само, как делится ею с каждой программой.
+    window.app().card = Some(card);
     let mut desk = Desk::around(window);
     let revision = desk.client.situation().unwrap().revision;
     let place = Place::root(VariantId::MAIN);
@@ -230,7 +230,7 @@ fn a_program_counts_what_the_scopes_show() {
     // Тот же монтаж и тот же рисовальщик, что у проигрывателя окна.
     let (montage, size) = desk.app().playback.document_montage().unwrap();
     let montage = montage.clone();
-    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     let shown = renderer.render(&montage, to_media_time(seconds(1.0)), size);
     show_pictures(desk.window(), shown.unwrap().texture, Vec::new());
     desk.window().click("Scopes");

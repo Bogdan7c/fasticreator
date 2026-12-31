@@ -88,6 +88,15 @@ impl SoundGraphs {
         Self::new(choices, None)
     }
 
+    /// Собраны ли графы для этой карты. `None` — для процессора.
+    pub fn is_for(&self, card: Option<&Gpu>) -> bool {
+        match (&self.0.card, card) {
+            (Some(own), Some(card)) => own.gpu.is_same_device(card),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Полка окна. `wake` зовут, когда доспела новая сборка: монтаж пора показать проигрывателю заново.
     pub fn of_window(gpu: Gpu, wake: Wake, choices: SoundChoices) -> Self {
         let orders = Mutex::new(None);

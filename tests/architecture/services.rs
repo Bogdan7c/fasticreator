@@ -1,0 +1,186 @@
+//! Службы, которыми до сих пор распоряжается окно. Новая служба живёт в `src/session/works`: её заказывают действием, двигают свои потоки, а ход и
+//! итог видят все (`docs/core/contracts.md`, «Службы»). В `src/app` остаётся рисунок, рука и слова.
+//!
+//! Службу в окне выдаёт одно из трёх:
+//! - свой поток (`thread::Builder`, `thread::spawn`);
+//! - опрос по таймеру кадра: срок из `config.background` в просьбе перерисовать окно;
+//! - исполнитель, которого окно держит у себя: `dyn` в `src/app/services.rs`;
+//! - просьба, ответа на которую ждут в кадре: `Request::Act`. Просят через `WindowController::order`.
+//!
+//! И на диск окно не ходит: он умеет зависнуть, а вместе с ним завис бы кадр. Это два запрета. Сам поход виден по имени (`fs`, `is_file`,
+//! `metadata`), в `src/app` и в `src/ui`. А поход через чужой крейт виден по типу, у которого каждый вопрос — это диск ([`DISK_TYPES`]): таких у столов
+//! окна нет вовсе, им достаётся память о том же, например `KnownModels`.
+//!
+//! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
+//! поток работ. Поэтому `fs`, `File` и `canonicalize` в `src/session/works` не пишут. Файлы, где живут сами инструменты, названы здесь.
+//!
+//! И процессы служба заводит только через `underway.help`: такого помощника ряд знает и убьёт, если тот завис. Процесс, заведённый мимо, держал бы поток
+//! до конца программы. Поэтому `spawn()`, `output()` и `status()` стоят в одном файле ([`HELPERS`]).
+//!
+//! Нынешние нарушения в окне перечислены в `exceptions.txt`, и список только убывает. Чего здесь не поймать: чтения готового без таймера и без
+//! потока. Такая служба остановилась бы вместе с кадрами, и это видно сразу.
+
+use super::{lexer::Tree, ratchet::Finding, source::SourceFile};
+
+const WINDOW: &str = "src/app/";
+const WORKS: &str = "src/session/works/";
+/// Где окну собирают его исполнителей.
+const EXECUTORS: &str = "src/app/services.rs";
+
+/// Чем ходят на диск мимо [`Tools`].
+const DISK: &[&str] = &["fs", "File", "OpenOptions", "canonicalize", "read_dir"];
+/// То же для окна. Слово `File` здесь ещё и имя вариантов, а настоящий `File` без `fs` не назвать.
+const LOOKS: &[&str] = &[
+    "fs",
+    "OpenOptions",
+    "canonicalize",
+    "read_dir",
+    "metadata",
+    "symlink_metadata",
+    "is_file",
+    "is_dir",
+    "try_exists",
+];
+/// Типы, у которых любой вопрос — поход на диск. В окне им места нет: диском занята служба, а окно спрашивает то, что она запомнила.
+const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "FileStamp"];
+/// Где окну собирают его исполнителей и отдают их службам.
+const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
+/// Инструменты служб: здесь диску и место.
+const TOOLS: &[&str] = &[
+    "src/session/works/tools.rs",
+    "src/session/works/drafts.rs",
+    "src/session/works/draft_book.rs",
+];
+/// Где службам заводят процессы.
+const HELPERS: &str = "src/session/works/helpers.rs";
+/// Чем запускают команду. У потока `spawn` всегда с телом, а у команды скобки пусты.
+const STARTS: &[&str] = &["spawn", "output", "status"];
+const PANELS: &str = "src/ui/";
+
+/// Потоки, которые службами не бывают: без них окно не ответит человеку или системе.
+const OWN_THREADS: &[(&str, &str)] = &[
+    ("src/app/effect_tiles/mod.rs", "рисует картинки плиток"),
+    ("src/app/ending.rs", "ждёт просьбы системы закончить"),
+    ("src/app/file_dialogs.rs", "держит системный диалог"),
+];
+
+/// Сроки, по которым окно меняет только то, что рисует.
+const OWN_TIMERS: &[(&str, &str)] = &[
+    (
+        "diagnostics_interval",
+        "страница диагностики обновляет числа",
+    ),
+    ("surface_settle", "курсор остановился"),
+];
+
+/// Чем окно и должно распоряжаться само или что уже общее у всех клиентов.
+const OWN_EXECUTORS: &[(&str, &str)] = &[
+    ("PlaybackDevice", "показ в этом окне"),
+    ("VoiceInput", "микрофон открыт, только пока запись видна"),
+    ("ExportRunner", "очередь экспорта общая с клиентами"),
+    ("ModelLibrary", "каталог моделей общий со службами"),
+];
+
+fn is_named(list: &[(&str, &str)], name: &str) -> bool {
+    list.iter().any(|(own, _)| *own == name)
+}
+
+pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
+    for file in code {
+        let mut found = Vec::new();
+        if file.path.starts_with(WINDOW) {
+            scan(&file.trees, &file.path, &mut found);
+            scan_for_disk(&file.trees, &[LOOKS], &mut found);
+            if !ASSEMBLY.contains(&file.path.as_str()) {
+                scan_for_disk(&file.trees, &[DISK_TYPES], &mut found);
+            }
+        } else if file.path.starts_with(PANELS) {
+            scan_for_disk(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
+        } else if file.path.starts_with(WORKS) {
+            if !TOOLS.contains(&file.path.as_str()) {
+                scan_for_disk(&file.trees, &[DISK], &mut found);
+            }
+            if file.path != HELPERS {
+                scan_for_processes(&file.trees, &mut found);
+            }
+        }
+        findings.extend(found.into_iter().map(|(target, line)| Finding {
+            rule: "service",
+            file: file.path.clone(),
+            target,
+            line,
+        }));
+    }
+}
+
+fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
+    for (at, tree) in trees.iter().enumerate() {
+        if let Tree::Group { trees, .. } = tree {
+            scan(trees, file, found);
+            continue;
+        }
+        let Tree::Ident { name, line } = tree else {
+            continue;
+        };
+        // Имя, которое стоит через знак после этого: `thread::Builder`, `background.poll_interval`.
+        let after = |sign: &str| {
+            let is_joined = trees.get(at + 1).is_some_and(|next| next.is_punct(sign));
+            let next = trees.get(at + 2).filter(|_| is_joined);
+            next.and_then(Tree::ident)
+        };
+        match name.as_str() {
+            "thread" if !is_named(OWN_THREADS, file) => {
+                if let Some("Builder" | "spawn" | "scope") = after("::") {
+                    found.push(("thread".to_owned(), *line));
+                }
+            }
+            "Request" if after("::") == Some("Act") => {
+                found.push(("Request::Act".to_owned(), *line));
+            }
+            "background" => {
+                if let Some(timer) = after(".").filter(|timer| !is_named(OWN_TIMERS, timer)) {
+                    found.push((format!("background.{timer}"), *line));
+                }
+            }
+            "dyn" if file == EXECUTORS => {
+                let executor = trees.get(at + 1).and_then(Tree::ident);
+                if let Some(executor) = executor.filter(|own| !is_named(OWN_EXECUTORS, own)) {
+                    found.push((format!("dyn {executor}"), *line));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `command.spawn()` и ему подобное: точка, имя и пустые скобки.
+fn scan_for_processes(trees: &[Tree], found: &mut Vec<(String, u32)>) {
+    for (at, tree) in trees.iter().enumerate() {
+        match tree {
+            Tree::Group { trees, .. } => scan_for_processes(trees, found),
+            Tree::Ident { name, line } if STARTS.contains(&name.as_str()) => {
+                let is_method = at
+                    .checked_sub(1)
+                    .is_some_and(|dot| trees[dot].is_punct("."));
+                let is_bare = matches!(trees.get(at + 1), Some(Tree::Group { trees, .. }) if trees.is_empty());
+                if is_method && is_bare {
+                    found.push((format!("process.{name}"), *line));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn scan_for_disk(trees: &[Tree], names: &[&[&str]], found: &mut Vec<(String, u32)>) {
+    let is_disk = |name: &str| names.iter().any(|names| names.contains(&name));
+    for tree in trees {
+        match tree {
+            Tree::Group { trees, .. } => scan_for_disk(trees, names, found),
+            Tree::Ident { name, line } if is_disk(name) => {
+                found.push((name.clone(), *line));
+            }
+            _ => {}
+        }
+    }
+}

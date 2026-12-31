@@ -189,7 +189,11 @@ fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
     let known = session.variants(link).unwrap().into_iter();
     let mut found = known.filter(|own| own.id == variant);
     let at = found.next().expect("ветка на месте").revision;
-    RemoveVariant { variant, at }
+    RemoveVariant {
+        variant,
+        at,
+        into_at: None,
+    }
 }
 
 fn grown_by(session: &Session, link: Link) -> VariantId {

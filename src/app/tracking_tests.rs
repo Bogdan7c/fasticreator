@@ -14,6 +14,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::WhenHidden,
     },
+    state::last_choice::LastChoice,
     ui::inspector::{LivePreview, TrackRequest},
 };
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
@@ -610,4 +611,35 @@ fn the_box_on_the_frame_belongs_to_what_is_selected() {
     };
     assert_eq!(fix_with_title(followed), Some(followed), "титр едет за ним");
     assert_eq!(fix_with_title(other), None, "титр о нём не знает");
+}
+
+/// Пока искали второй предмет, снова взялись за первый: на кадре и под Delete остаётся он. Не выбирали ничего — виден найденный.
+#[test]
+fn an_object_found_late_does_not_replace_the_one_chosen_since() {
+    for chooses in [false, true] {
+        let (mut window, _) = opened();
+        window.click("Track an object");
+        draw_box(&mut window);
+        finish(&mut window);
+        let first = objects(&window)[0].0;
+        let choose = |window: &mut Window| {
+            window.app().follow_track_request(TrackRequest::Open(first));
+        };
+        choose(&mut window);
+        window.click("Track an object");
+        draw_box(&mut window);
+        if chooses {
+            choose(&mut window);
+        }
+        finish(&mut window);
+        let second = objects(&window)[1].0;
+        let state = &window.app().state;
+        let seen = (state.track_tool.open_object(), state.last_choice());
+        let expected = if chooses {
+            (Some(first), LastChoice::Tracked(first))
+        } else {
+            (Some(second), LastChoice::Nothing)
+        };
+        assert_eq!(seen, expected);
+    }
 }

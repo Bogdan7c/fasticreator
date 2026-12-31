@@ -209,7 +209,7 @@ fn on_an_object_the_title_stays_under_the_hand() {
 #[test]
 fn shift_lays_the_title_on_a_surface() {
     let mut window = stage();
-    window.app().fake_models.put("da3-base", Presence::Ready);
+    window.app().puts_model("da3-base", Presence::Ready);
     window.app().fake_surfaces.will_find(&[LABEL], 0);
     let to = carry(&mut window, "Title", [0.0, 0.0], Modifiers::SHIFT);
     assert!(matches!(
@@ -370,7 +370,7 @@ fn settings_choose_the_place_at_a_face_and_what_shift_means() {
     assert!(letters(&window, &title).y > 108.0);
 
     let mut window = stage();
-    window.app().fake_models.put("da3-base", Presence::Ready);
+    window.app().puts_model("da3-base", Presence::Ready);
     window.app().fake_surfaces.will_find(&[LABEL], 0);
     let settings = TrackingSettings {
         prefers_surfaces: true,

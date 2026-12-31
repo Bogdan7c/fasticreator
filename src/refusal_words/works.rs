@@ -1,0 +1,184 @@
+//! Отказы служб словами: почему заказанная работа кончилась ничем.
+use super::{core_refusal_text, engine::engine_refusal_text};
+use crate::engine::refusal::EngineRefusal;
+use kernel::reasons;
+use operations::reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_TOO_SHORT};
+use protocol::{Refusal, Value};
+
+/// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.
+pub(crate) fn size_text(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1e6;
+    // Граница ниже тысячи: иначе 999,6 показалось бы как «1000 MB».
+    if megabytes >= 999.5 {
+        format!("{:.1} GB", megabytes / 1e3)
+    } else {
+        format!("{megabytes:.0} MB")
+    }
+}
+
+/// `subject` — имя файла или клипа, о котором отказ. В самом отказе только номер, а имя по нему находит тот, у кого открыт проект.
+pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> String {
+    let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
+    // Подробность системы или движка: она без путей и имён файлов.
+    let told = refusal.details.get("why").and_then(Value::as_str);
+    let why = told.map(|why| format!(": {}", why.replace('_', " ")));
+    let why = why.unwrap_or_default();
+    let words = match refusal.reason.as_deref() {
+        Some(reasons::SOUND_SILENT) => "There is nothing to hear yet.",
+        Some(reasons::ENGINE_FAILED) => {
+            let known = told.and_then(|name| EngineRefusal::named(name, subject));
+            return known.map_or_else(
+                || format!("The engine could not do this{why}."),
+                |known| engine_refusal_text(&known),
+            );
+        }
+        Some(reasons::EXECUTORS_STUCK) => {
+            "The editor is still waiting for a disk that does not answer. Check it and try again."
+        }
+        Some(reasons::JOB_SILENT) => {
+            let seconds = number("seconds").unwrap_or_default();
+            return format!(
+                "The disk or the network gave no answer for {seconds} seconds, and this was stopped. Check it and try again."
+            );
+        }
+        Some(reasons::TOO_MANY_ORDERS) => {
+            "Too many requests are waiting for a disk. Try again when they finish."
+        }
+        Some(reasons::PLACE_TAKEN) => {
+            "Another file is already there. It was left as it is, and nothing was saved."
+        }
+        Some(reasons::HELPER_NOT_STARTED) => {
+            return format!("A helper program could not start{why}.");
+        }
+        Some(reasons::CRASHED) => "This work has failed inside the editor. The project is intact.",
+        Some(reasons::MODEL_NETWORK) => {
+            "The download stopped: check the internet connection. It continues from the same place."
+        }
+        Some(reasons::MODEL_DAMAGED) => {
+            "The downloaded model was damaged and has been deleted. Download it again."
+        }
+        Some(reasons::MODEL_NO_SPACE) => {
+            let [needed, free] = ["needed", "free"].map(|name| number(name).unwrap_or_default());
+            let (needed, free) = (size_text(needed), size_text(free));
+            return format!("Not enough disk space: {needed} needed, {free} free.");
+        }
+        Some(reasons::MODEL_BUSY) => {
+            "Another Fasticreator window is already downloading this model."
+        }
+        Some(reasons::MODEL_NOT_STORED) => return format!("The model could not be saved{why}."),
+        Some(reasons::RESULT_NOT_STORED) => return format!("The result could not be saved{why}."),
+        Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
+            "Nobody knows how this work ended. Check the result before you start it again."
+        }
+        _ => core_refusal_text(refusal),
+    };
+    words.to_owned()
+}
+
+/// Почему файл `file` не встал на место потерянного.
+pub(crate) fn not_relinked_text(file: &str, refusal: &Refusal) -> String {
+    let why = match refusal.reason.as_deref() {
+        Some(MEDIA_HAS_NO_PICTURE) => "it has no picture.",
+        Some(reasons::MEDIA_HAS_NO_SOUND) => "it has no sound.",
+        Some(reasons::MEDIA_OTHER_KIND) => "a still image and a video cannot replace each other.",
+        Some(MEDIA_TOO_SHORT) => "it is shorter than the part used in the project.",
+        Some(reasons::MEDIA_FILE_CHANGED) => "it changed while it was being read. Try again.",
+        Some(reasons::MEDIA_FILE_MISSING) => {
+            return format!("{file}: The media source is missing.");
+        }
+        Some(reasons::MEDIA_FILE_UNREADABLE) => {
+            return format!("{file}: The media data could not be read.");
+        }
+        _ => return format!("{file}: {}", work_refusal_text(refusal, Some(file))),
+    };
+    format!("{file} cannot replace this media: {why}")
+}
+
+/// Пока файл проверяли, источник убрали или ему нашли другой файл.
+pub(crate) fn relinked_meanwhile_text(file: &str) -> String {
+    format!("{file} was not used: this media has changed meanwhile.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::RefusalCode;
+
+    #[test]
+    fn sizes_are_short_and_never_say_a_thousand_megabytes() {
+        let sizes = [3_100_000_000, 1_617_824_864, 999_600_000, 431_200_000, 0];
+        let texts = ["3.1 GB", "1.6 GB", "1.0 GB", "431 MB", "0 MB"];
+        assert_eq!(sizes.map(size_text), texts);
+    }
+
+    #[test]
+    fn every_reason_of_a_service_has_its_own_words() {
+        let told = |reason| {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reason);
+            let refusal = refusal.with("why", "permission denied");
+            refusal
+                .with("seconds", 30)
+                .with("needed", 2_000_000_000_u64)
+                .with("free", 5_000_000)
+        };
+        let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
+        let mut texts = Vec::new();
+        for reason in [
+            reasons::SOUND_SILENT,
+            reasons::ENGINE_FAILED,
+            reasons::EXECUTORS_STUCK,
+            reasons::JOB_SILENT,
+            reasons::TOO_MANY_ORDERS,
+            reasons::PLACE_TAKEN,
+            reasons::HELPER_NOT_STARTED,
+            reasons::CRASHED,
+            reasons::MODEL_NETWORK,
+            reasons::MODEL_DAMAGED,
+            reasons::MODEL_NO_SPACE,
+            reasons::MODEL_BUSY,
+            reasons::MODEL_NOT_STORED,
+            reasons::RESULT_NOT_STORED,
+            reasons::JOB_FORGOTTEN,
+        ] {
+            texts.push(work_refusal_text(&told(reason), None));
+        }
+        for reason in [
+            MEDIA_HAS_NO_PICTURE,
+            reasons::MEDIA_HAS_NO_SOUND,
+            reasons::MEDIA_OTHER_KIND,
+            MEDIA_TOO_SHORT,
+            reasons::MEDIA_FILE_MISSING,
+            reasons::MEDIA_FILE_UNREADABLE,
+            reasons::MEDIA_FILE_CHANGED,
+        ] {
+            texts.push(not_relinked_text("a.mp4", &told(reason)));
+        }
+        for (place, text) in texts.iter().enumerate() {
+            assert!(!text.contains(common), "{text}");
+            assert!(!texts[..place].contains(text), "{text}");
+        }
+        assert!(texts.contains(&"Not enough disk space: 2.0 GB needed, 5 MB free.".to_owned()));
+        assert!(texts.contains(&"The model could not be saved: permission denied.".to_owned()));
+        assert!(texts.iter().any(|text| text.contains("for 30 seconds")));
+    }
+
+    /// Отказ движка звучит теми же словами, что и у показа: файл назван, если его узнали.
+    #[test]
+    fn a_failure_of_the_engine_names_its_file() {
+        let told = |why: &str, subject| {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
+            work_refusal_text(&refusal.with("why", why), subject)
+        };
+        let file = Some("interview.mp4");
+        assert_eq!(told("no_sound", file), "No sound in interview.mp4");
+        assert_eq!(told("file_missing", file), "File not found: interview.mp4");
+        assert_eq!(
+            told("cannot_open", None),
+            "The engine could not do this: cannot open."
+        );
+        assert_eq!(
+            told("graphics_card", None),
+            "The graphics card could not draw this frame."
+        );
+    }
+}

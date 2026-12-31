@@ -11,7 +11,7 @@ use crate::model::{
     mask::MaskVector,
     project::Clip,
 };
-use egui::{Event, Modifiers, PointerButton, Pos2, Vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
 
 fn v(x: f32, y: f32) -> MaskVector {
@@ -125,6 +125,21 @@ fn a_point_moves_under_the_hand_without_moving_the_playhead() {
         before,
         "весь жест — одна запись истории"
     );
+}
+
+/// Точку пути выбирают и на кадре, когда ряды ключей свёрнуты: Delete стирает её, а не клип.
+#[test]
+fn delete_takes_the_point_chosen_on_the_picture() {
+    let (mut window, clip) = travelled();
+    assert!(!window.app().state.timeline.keys.is_open());
+    let point = center(&window, "Path point 2 at 2.00 s");
+    window.click_at(point, PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(places(&window, clip).len(), 2);
+    let middle = body(&window, clip, 4.0) + Vec2::new(30.0, 30.0);
+    window.click_at(middle, PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert!(window.app().document().clip(clip).is_none());
 }
 
 #[test]
@@ -473,4 +488,16 @@ fn the_setting_chooses_how_new_points_are_passed() {
     assert_eq!(bend(&window), Bend::Corner);
     let parameter = KeyframeParameter::Position;
     assert!(clip_of(&window, clip).keyframe_track(parameter).is_some());
+}
+
+/// Точка, которую поставили двойным щелчком по линии, выбрана: Delete убирает её, а не клип.
+#[test]
+fn delete_takes_the_point_just_placed_on_the_line() {
+    let (mut window, clip) = travelled();
+    let before = places(&window, clip);
+    let at = on_line(&window, clip, 1.2);
+    double_click(&mut window, at);
+    assert_eq!(places(&window, clip).len(), 4);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(places(&window, clip), before);
 }

@@ -1,10 +1,6 @@
 //! Булавки и клавиатура, их инструмент и просьбы инспектора.
 use super::EditorApp;
-use crate::{
-    editor::{EditorAction, EditorCommand, PinEdit},
-    model::ids::ClipId,
-    ui::inspector::PinRequest,
-};
+use crate::{model::ids::ClipId, ui::inspector::PinRequest};
 use egui::{Key, Modifiers};
 
 const OUT_OF_SIGHT: &str = "Move the playhead over the clip to pin its picture.";
@@ -15,7 +11,7 @@ impl EditorApp {
             PinRequest::Open(clip) => self.open_pins(clip),
             PinRequest::Choose { clip, pin } => {
                 self.open_pins(clip);
-                self.state.pin_tool.choose(pin);
+                self.state.choose_pin(clip, pin);
             }
         }
     }
@@ -33,26 +29,11 @@ impl EditorApp {
         self.state.pin_tool.open(clip);
     }
 
-    /// Клавиши открытого инструмента. Вызывается раньше сочетаний редактора: Delete вынимает булавку, а не
-    /// удаляет клип.
+    /// Escape закрывает инструмент. Вызывается раньше сочетаний редактора.
     pub(super) fn follow_pin_keys(&mut self, ui: &egui::Ui) {
-        let Some(clip) = self.state.pin_tool.clip() else {
-            return;
-        };
-        let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-        if pressed(Key::Escape) {
-            self.state.pin_tool.close();
-            return;
-        }
-        let Some(pin) = self.state.pin_tool.chosen() else {
-            return;
-        };
-        if (pressed(Key::Backspace) || pressed(Key::Delete)) && self.state.pin_tool.grip().is_none()
-        {
-            self.state.pin_tool.choose(None);
-            let edit = PinEdit::Remove(pin);
-            let command = EditorCommand::EditPins { clip, edit };
-            self.apply_actions(vec![EditorAction::Command(command)]);
+        let is_open = self.state.pin_tool.clip().is_some();
+        if is_open && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.state.leave_pins();
         }
     }
 }

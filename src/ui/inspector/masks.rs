@@ -27,6 +27,7 @@ use crate::model::mask::{
 };
 use crate::model::project::{Clip, Follower, MaskEdit};
 use crate::model::settings::FrameSize;
+use crate::state::last_choice::LastChoice;
 use crate::state::object_search::CutoutsView;
 use crate::state::track_tool::NetworkView;
 use crate::state::{
@@ -247,9 +248,13 @@ fn show_masks(
     }
     for mask in stack.masks() {
         let is_open = panel.tool.edited() == Some(mask.id());
+        if is_open {
+            edits.in_sight.push(LastChoice::Mask(mask.id()));
+        }
         let shown = ui.push_id(("mask", mask.id().value()), |ui| {
             mask_header(ui, config, clip, mask, is_open, availability, edits);
             if is_open {
+                let top = ui.next_widget_position().y;
                 mask_settings(ui, config, selection, stack, mask, availability, edits);
                 mask_follow(
                     ui,
@@ -299,6 +304,9 @@ fn show_masks(
                     availability,
                     edits,
                 );
+                let settings = ui.min_rect().with_min_y(top);
+                let is_pressed = ui.input(|input| input.pointer.any_pressed());
+                edits.touches_mask |= is_pressed && ui.rect_contains_pointer(settings);
                 ui.add_space(6.0);
             }
         });

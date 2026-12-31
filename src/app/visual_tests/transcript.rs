@@ -23,8 +23,12 @@ pub(super) fn gallery(mode: Evidence) {
     evidence(&mut ui, "transcript-invitation", mode);
     ui.get_by_label("Download and transcribe").click();
     settle(&mut ui);
-    let download = ui.state().fake_models.download().unwrap();
-    download.lock().unwrap().progress.0 = 1_240_000_000;
+    let models = ui.state().fake_models.clone();
+    models.bring("whisper-large-v3", 1_240_000_000);
+    let is_told = |ui: &Harness<'_, EditorApp>| ui.query_by_label_contains("1.2 GB of").is_some();
+    while !is_told(&ui) {
+        settle(&mut ui);
+    }
     settle(&mut ui);
     evidence(&mut ui, "transcript-download", mode);
     let mut ui = heard_window("dark");
@@ -87,7 +91,7 @@ fn by_text(theme: &str, name: &str, mode: Evidence) {
         let state = &mut ui.state_mut().state;
         let line = &state.transcript.lines[1];
         let [anchor, head] = words.map(|word| WordKey::of(&line.words[word]));
-        state.speech_selection.select(WordSpan { anchor, head });
+        state.choose_words(WordSpan { anchor, head });
         settle(ui);
     };
     select(&mut ui, [2, 3]);
@@ -132,7 +136,7 @@ fn window(theme: &str, presence: Presence) -> Harness<'static, EditorApp> {
     let app = ui.state_mut();
     app.replace_document(talk(), DocumentOrigin::New);
     for model in ["whisper-large-v3", "omniasr-ctc-300m"] {
-        app.fake_models.put(model, presence);
+        app.puts_model(model, presence);
     }
     app.state.library.select_tab(LibraryTab::Subtitles);
     settle(&mut ui);

@@ -1,20 +1,38 @@
 //! Реестр работ. Он помнит, что заказано и чем кончилось; считают исполнители — столы, помощники, нейросети.
+mod calls;
 mod customer;
 mod entry;
 mod errand;
+mod order;
+mod overdue;
+mod own;
+mod publishing;
 mod run;
 
 pub use errand::Errand;
-pub use run::{JobRun, StopFlag};
+pub use order::{JobOrder, ResultIs, WhenClientLeaves};
+pub use overdue::{Overdue, Unawaited};
+pub use own::{Ending, OwnJob};
+pub use publishing::NotPublished;
+pub use run::{JobRun, Moving, Pulse, StopFlag};
 
 pub(crate) use customer::Customer;
+pub(crate) use order::{Inputs, PROJECT_INPUT};
+pub(crate) use publishing::Expected;
 
-use crate::{bell::Bell, clients::Standing, limits::QueueLimits, reasons, rights::Permit};
+use crate::{
+    bell::{Bell, Ear},
+    clients::Standing,
+    limits::QueueLimits,
+    reasons,
+    rights::Permit,
+};
+use calls::Calls;
 use customer::Load;
 use entry::{Entry, Stage, WrongStep};
+use overdue::over_limit;
 use protocol::{
-    ClientId, InputVersions, Job, JobId, JobInput, JobLimits, JobState, OperationId, Priority,
-    Refusal, RefusalCode, Value,
+    ClientId, InputVersions, Job, JobId, JobInput, JobState, Priority, Refusal, RefusalCode, Value,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -22,79 +40,21 @@ use std::{
     time::Duration,
 };
 
-/// Что делать с работой, когда заказчик отключился.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WhenClientLeaves {
-    #[default]
-    Stop,
-    /// Доделать: экспорт, поставленный на ночь. Отзыв права остановит и её.
-    Finish,
+/// Почему работу такого вида не берут.
+enum Unserved {
+    /// Программа заканчивает.
+    ForGood,
+    /// Исполнители кончились, но могут и вернуться.
+    ForNow(Refusal),
 }
 
-/// Входы работы к её концу.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Inputs<'a> {
-    Now(&'a InputVersions),
-    /// Документа, для которого считали, больше нет.
-    Gone,
-}
-
-impl Inputs<'_> {
-    fn are_still(self, ordered: &InputVersions) -> bool {
-        let Self::Now(current) = self else {
-            return false;
-        };
-        let mut ordered = ordered.iter();
-        ordered.all(|(name, version)| current.get(name) == Some(version))
-    }
-}
-
-/// Чьим остаётся результат, когда проект меняют на другой.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ResultIs {
-    /// Проекта, для которого считали: другому он не нужен.
-    #[default]
-    ForItsProject,
-    /// Сам по себе: видео записано в файл, какой бы проект ни был открыт теперь. Это уже случилось, и просьба остановиться,
-    /// которая пришла следом, случившегося не отменяет.
-    OnItsOwn,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct JobOrder {
-    /// Семантическое имя: «media.probe», «export.video».
-    pub kind: String,
-    pub priority: Priority,
-    /// Для какой версии документа считают.
-    pub input: Option<JobInput>,
-    /// Всё, от чего зависит результат. К концу работы хоть что-то стало другим — результат не принимается.
-    pub versions: InputVersions,
-    /// Без чего эту работу не начинать.
-    pub after: Vec<JobId>,
-    pub limits: JobLimits,
-    pub can_cancel: bool,
-    pub when_client_leaves: WhenClientLeaves,
-    pub operation: Option<OperationId>,
-    pub result: ResultIs,
-    /// Всё, что нужно исполнителю сверх имени работы. Ядро не смотрит, что это.
-    pub errand: Option<Errand>,
-}
-
-impl JobOrder {
-    /// Работа без пределов и зависимостей, которую можно отменить.
-    pub fn new(kind: impl Into<String>, priority: Priority) -> Self {
-        Self {
-            kind: kind.into(),
-            priority,
-            input: None,
-            versions: InputVersions::new(),
-            after: Vec::new(),
-            limits: JobLimits::default(),
-            can_cancel: true,
-            when_client_leaves: WhenClientLeaves::default(),
-            operation: None,
-            result: ResultIs::default(),
-            errand: None,
+impl Unserved {
+    fn refusal(&self) -> Refusal {
+        match self {
+            Self::ForGood => {
+                Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING)
+            }
+            Self::ForNow(why) => why.clone(),
         }
     }
 }
@@ -150,13 +110,18 @@ pub(crate) struct Jobs {
     changes: Vec<JobView>,
     /// Поручения работ, до которых исполнитель так и не дошёл.
     unstarted: Vec<Errand>,
-    for_executors: Bell,
+    /// Виды работ, исполнять которые некому.
+    unserved: BTreeMap<String, Unserved>,
+    /// Кого звать за работой.
+    executors: Calls,
+    /// Будит тех, кто смотрит за исполнителями и сдаёт отложенное: работе велено остановиться, или готовое поехало на место.
+    for_overseers: Bell,
     for_tick: Bell,
 }
 
 impl Jobs {
     /// `for_tick` будит сессию, когда исполнитель пропал: сам он об этом уже не скажет.
-    pub fn new(for_executors: Bell, for_tick: Bell) -> Self {
+    pub fn new(for_overseers: Bell, for_tick: Bell) -> Self {
         Self {
             active: BTreeMap::new(),
             finished: VecDeque::new(),
@@ -168,9 +133,16 @@ impl Jobs {
             loads: BTreeMap::new(),
             changes: Vec::new(),
             unstarted: Vec::new(),
-            for_executors,
+            unserved: BTreeMap::new(),
+            executors: Calls::default(),
+            for_overseers,
             for_tick,
         }
+    }
+
+    /// Слышит о работах этих видов: появилась готовая, или начатой велено остановиться.
+    pub fn ear_for(&mut self, kinds: &[&str]) -> Ear {
+        self.executors.ear(kinds)
     }
 
     /// Поручения, которые больше никому не нужны. Освобождают их вне замка: внутри бывает целый проект.
@@ -189,6 +161,10 @@ impl Jobs {
             .values()
             .map(move |job| job.view(job.state(), now));
         active.chain(self.finished.iter().cloned())
+    }
+
+    pub fn is_active(&self, id: JobId) -> bool {
+        self.active.contains_key(&id)
     }
 
     pub fn find(&self, id: JobId, now: Duration) -> Result<JobView, Refusal> {
@@ -218,9 +194,54 @@ impl Jobs {
         }
     }
 
+    /// Берут ли ещё такую работу. Программа могла начать заканчивать, пока заказ составляли: принятое тогда не сделал бы никто.
+    pub fn admits(
+        &self,
+        order: &JobOrder,
+        of: Option<&Standing>,
+        limits: &QueueLimits,
+    ) -> Result<(), Refusal> {
+        if let Some(why) = self.unserved.get(&order.kind) {
+            return Err(why.refusal());
+        }
+        self.has_room(of, limits)
+    }
+
+    /// Делать такое сейчас некому: стоящее в очереди кончается этим отказом, и новому отвечают им же. Начатое не трогают.
+    pub fn turn_away(&mut self, kinds: &[&str], why: &Refusal, now: Duration) {
+        for kind in kinds {
+            let known = self.unserved.entry((*kind).to_owned());
+            known.or_insert_with(|| Unserved::ForNow(why.clone()));
+        }
+        let waiting = self.active.values().filter(|job| job.is_queued());
+        let waiting = waiting.filter(|job| kinds.contains(&job.order.kind.as_str()));
+        let waiting: Vec<JobId> = waiting.map(|job| job.id).collect();
+        for id in waiting {
+            let refusal = why.clone();
+            self.settle(id, JobState::Failed { refusal }, now);
+        }
+    }
+
+    /// Исполнители вернулись. Программе, которая заканчивает, это уже не поможет.
+    pub fn take_again(&mut self, kinds: &[&str]) {
+        self.unserved.retain(|kind, why| {
+            matches!(why, Unserved::ForGood) || !kinds.contains(&kind.as_str())
+        });
+    }
+
+    /// Исполнителей этих видов больше не будет.
+    pub fn close(&mut self, kinds: &[&str], now: Duration) {
+        let closed = kinds.iter().map(|kind| (*kind).to_owned());
+        self.unserved
+            .extend(closed.map(|kind| (kind, Unserved::ForGood)));
+        self.stop_where(now, |job| {
+            kinds.contains(&job.kind).then_some(JobState::Cancelled)
+        });
+    }
+
     /// Поместится ли ещё одна работа этого коннектора; `None` — самого ядра. Общего предела нет: иначе чужие
     /// работы вытеснили бы из очереди работы окна.
-    pub fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
+    fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
         let most = match of {
             Some(_) => limits.waiting_per_connector,
             None => limits.waiting_from_kernel,
@@ -261,9 +282,10 @@ impl Jobs {
         self.counted_from = number;
     }
 
+    /// `stop` — знак остановки: заказчик, который может передумать раньше, чем узнает номер, завёл его сам.
     pub fn add(
         &mut self,
-        order: JobOrder,
+        (order, stop): (JobOrder, StopFlag),
         customer: Option<Customer>,
         permit: Option<Permit>,
         waits_for: BTreeSet<JobId>,
@@ -275,11 +297,33 @@ impl Jobs {
         if let Some(customer) = &customer {
             self.loads.entry(customer.client).or_default().unfinished += 1;
         }
-        let entry = Entry::new(id, order, customer, permit, waits_for);
+        let entry = Entry::new(id, (order, stop.0), customer, permit, waits_for);
         self.changes.push(entry.view(entry.state(), now));
+        let is_recalled = entry.signal.is_stopped();
+        if !is_recalled && entry.is_ready() {
+            self.executors.ring(&entry.order.kind);
+        }
         self.active.insert(id, entry);
-        self.for_executors.ring();
+        if is_recalled {
+            // Передумали, пока просьбу составляли: такой работы не увидит ни один исполнитель.
+            self.settle(id, JobState::Cancelled, now);
+        }
         id
+    }
+
+    /// Работа, которая вышла из просьбы с этим знаком.
+    pub fn signed(&self, stop: &StopFlag) -> Option<JobId> {
+        let mut active = self.active.values();
+        let own = active.find(|job| Arc::ptr_eq(&job.signal, &stop.0));
+        own.map(|job| job.id)
+    }
+
+    /// К праву, по которому работу заказали, прибавилось ещё: она дошла до файла, и её туда пустили.
+    pub fn add_permits(&mut self, run: &JobRun, permits: Vec<Permit>) {
+        if let Some(entry) = self.entry_of(run) {
+            let own = entry.permit.take().into_iter();
+            entry.permit = Permit::of_all(own.chain(permits).collect());
+        }
     }
 
     /// Срочная работа не должна ждать, пока до её основы дойдёт очередь фоновых. Чужую основу гость не торопит:
@@ -380,7 +424,7 @@ impl Jobs {
             limits: entry.order.limits,
             errand: entry.order.errand.take(),
             signal: Arc::clone(&entry.signal),
-            for_executors: self.for_executors.clone(),
+            for_overseers: self.for_overseers.clone(),
             for_tick: self.for_tick.clone(),
             is_settled: false,
         })
@@ -408,11 +452,11 @@ impl Jobs {
         // На паузе и при остановке доля уже ни о чём не говорит.
         if matches!(entry.stage, Stage::Running { .. })
             && entry.shift(Stage::Running { progress }, now).is_ok()
-            && now >= entry.told_at.saturating_add(limits.progress_every)
         {
-            entry.told_at = now;
-            let told = entry.view(entry.state(), now);
-            self.changes.push(told);
+            let tell_at = entry.told_at.saturating_add(limits.progress_every);
+            entry.tell_at = Some(tell_at);
+            let word = entry.word_due(now);
+            self.changes.extend(word);
         }
         if most.is_some_and(|most| report.memory_bytes > most) {
             let refusal = over_limit(reasons::JOB_MEMORY_LIMIT, most);
@@ -464,6 +508,11 @@ impl Jobs {
         Ok(())
     }
 
+    /// Программа передумала о своей работе: спрашивать, можно ли её отменять, незачем.
+    pub fn recall(&mut self, id: JobId, now: Duration) {
+        self.stop(id, JobState::Cancelled, now);
+    }
+
     /// Останавливает всё, что подошло под `which`. `then` — чем такая работа кончится.
     pub fn stop_where(
         &mut self,
@@ -472,10 +521,12 @@ impl Jobs {
     ) {
         let ending = |entry: &Entry| {
             let stoppable = Stoppable {
+                kind: &entry.order.kind,
                 owner: entry.owner(),
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
                 input: entry.order.input,
+                versions: &entry.order.versions,
                 result: entry.order.result,
             };
             which(&stoppable).map(|then| (entry.id, then))
@@ -486,17 +537,22 @@ impl Jobs {
         }
     }
 
-    /// Стоящая в очереди кончается сразу, идущая — когда исполнитель подтвердит. Первая причина остаётся.
+    /// Стоящая в очереди кончается сразу, идущая — когда исполнитель подтвердит, а та, что ставит готовое на место, — когда поставит. Первая
+    /// причина остаётся.
     fn stop(&mut self, id: JobId, then: JobState, now: Duration) {
         let Some(entry) = self.active.get_mut(&id) else {
             return;
         };
         if entry.is_queued() {
             self.settle(id, then, now);
-        } else if entry.shift(Stage::Stopping { then }, now).is_ok() {
+            return;
+        }
+        let is_later = entry.stop_after_publishing(then.clone());
+        if is_later || entry.shift(Stage::Stopping { then }, now).is_ok() {
             self.changes.push(entry.view(entry.state(), now));
             // Исполнитель узнаёт сразу: иначе он успел бы записать файл, право на который уже отозвали.
-            self.for_executors.ring();
+            self.executors.ring(&entry.order.kind);
+            self.for_overseers.ring();
         }
     }
 
@@ -520,7 +576,24 @@ impl Jobs {
             (_, Outcome::Done(result), _) if is_fact => {
                 (JobState::Done { result }, Settled::Accepted)
             }
-            (Stage::Stopping { then }, ..) => (then.clone(), Settled::Stopped),
+            // Всё сверили раньше, чем ставить на место, и обратно этого не взять.
+            (Stage::Publishing { .. }, Outcome::Done(result), _) => {
+                (JobState::Done { result }, Settled::Accepted)
+            }
+            (
+                Stage::Stopping { then }
+                | Stage::Publishing {
+                    then: Some(then), ..
+                },
+                ..,
+            ) => {
+                let settled = match then {
+                    // Остановили её как раз потому, что считать стало не о чем.
+                    JobState::Outdated => Settled::Outdated,
+                    _ => Settled::Stopped,
+                };
+                (then.clone(), settled)
+            }
             (_, Outcome::Stopped, _) => (JobState::Cancelled, Settled::Stopped),
             (_, Outcome::Failed(refusal), _) | (_, Outcome::Done(_), Err(refusal)) => {
                 (JobState::Failed { refusal }, Settled::Failed)
@@ -546,40 +619,23 @@ impl Jobs {
                 load.last_ended = now;
             }
             let is_done = matches!(state, JobState::Done { .. });
+            if let Some(ending) = Ending::of(&state) {
+                entry.signal.end(ending);
+            }
             let told = entry.view(state, now);
             self.changes.push(told.clone());
             self.finished.push_back(told);
             for waiting in self.active.values_mut() {
-                if waiting.waits_for.remove(&id) && !is_done {
+                if !waiting.waits_for.remove(&id) {
+                    continue;
+                }
+                if !is_done {
                     let refusal = dependency_failed(id);
                     ended.push((waiting.id, JobState::Failed { refusal }));
+                } else if waiting.is_ready() {
+                    self.executors.ring(&waiting.order.kind);
                 }
             }
-        }
-        self.for_executors.ring();
-    }
-
-    /// Останавливает просрочивших и закрывает брошенные.
-    pub fn check_on_executors(&mut self, now: Duration) {
-        let mut overdue = Vec::new();
-        let mut lost = Vec::new();
-        for entry in self.active.values() {
-            if entry.signal.is_lost() {
-                let refusal = Refusal::new(RefusalCode::Failed).because(reasons::JOB_EXECUTOR_LOST);
-                lost.push(match &entry.stage {
-                    Stage::Stopping { then } => (entry.id, then.clone()),
-                    _ => (entry.id, JobState::Failed { refusal }),
-                });
-            } else if entry.deadline(now).is_some_and(|deadline| deadline <= now) {
-                overdue.push((entry.id, entry.order.limits.run_ms));
-            }
-        }
-        for (id, state) in lost {
-            self.settle(id, state, now);
-        }
-        for (id, most) in overdue {
-            let refusal = over_limit(reasons::JOB_TIME_LIMIT, most);
-            self.stop(id, JobState::Failed { refusal }, now);
         }
     }
 
@@ -591,18 +647,6 @@ impl Jobs {
 
     pub fn forget_client(&mut self, client: ClientId) {
         self.loads.remove(&client);
-    }
-
-    /// Пропавшего исполнителя ждать нечего: его работу пора закрыть сейчас же.
-    pub fn next_deadline(&self, now: Duration) -> Option<Duration> {
-        let deadlines = self.active.values().filter_map(|entry| {
-            if entry.signal.is_lost() {
-                Some(now)
-            } else {
-                entry.deadline(now)
-            }
-        });
-        deadlines.min()
     }
 }
 
@@ -617,11 +661,13 @@ impl Drop for Jobs {
 
 /// Работа глазами того, кто решает, останавливать ли её.
 pub(crate) struct Stoppable<'a> {
+    pub kind: &'a str,
     pub owner: Option<ClientId>,
     pub when_client_leaves: WhenClientLeaves,
     pub permit: Option<&'a Permit>,
     /// Документ, для которого она считает.
     pub input: Option<JobInput>,
+    pub versions: &'a InputVersions,
     pub result: ResultIs,
 }
 
@@ -635,10 +681,4 @@ fn dependency_failed(id: JobId) -> Refusal {
     Refusal::new(RefusalCode::Failed)
         .because(reasons::JOB_DEPENDENCY_FAILED)
         .with("job", id.0)
-}
-
-fn over_limit(reason: &str, most: Option<u64>) -> Refusal {
-    Refusal::new(RefusalCode::Failed)
-        .because(reason)
-        .with("most", most)
 }

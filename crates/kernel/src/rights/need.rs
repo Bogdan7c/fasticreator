@@ -2,6 +2,7 @@
 use super::{RealPath, names::Names};
 use crate::{events::Cause, reasons};
 use protocol::{ClientId, Decision, OperationId, Refusal, RefusalCode, Right, VariantId};
+use std::path::Path;
 
 /// Право вместе с местом, где оно нужно. Неназванное место на ограниченное право не проходит.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +176,14 @@ impl Permit {
     pub(crate) fn needs(&self) -> Vec<Need> {
         let also = self.also.iter().flat_map(Self::needs);
         std::iter::once(self.need.clone()).chain(also).collect()
+    }
+
+    /// Выдано ли оно на этот самый файл. Сравнивают буквы: куда путь ведёт, узнали, когда разрешение выдавали.
+    pub(crate) fn is_for_file(&self, right: Right, path: &Path) -> bool {
+        let own = &self.need;
+        let is_own =
+            own.right == right && own.path.as_ref().is_some_and(|own| own.as_path() == path);
+        is_own || self.also.iter().any(|also| also.is_for_file(right, path))
     }
 
     /// То ли это право, какая бы операция его ни просила.

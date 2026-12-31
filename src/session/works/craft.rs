@@ -1,0 +1,390 @@
+//! Что такое служба: одно действие, один вид работы и расчёт под ним.
+//!
+//! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
+//! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
+use super::{
+    drafts::{Draft, Replacement},
+    standing::Situation,
+    tools::Chosen,
+    underway::Underway,
+};
+use crate::model::{
+    knowledge::Knowledge,
+    project::{Place, Project},
+};
+use document::editor::Batch;
+use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
+use model_store::Catalogue;
+use protocol::{
+    ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
+    VariantId,
+};
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use serde_json::Map;
+
+/// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
+/// не должно держать разбор файла.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Occupation {
+    /// Короткая работа с файлом: прочитать, проверить, переложить.
+    Files,
+    /// Долгий разговор с сетью.
+    Downloads,
+    /// Сведение и разбор звука процессором.
+    Sound,
+    /// Нейросети. Сами сети считаются по очереди, одной на программу ([`Kit::neural`](crate::engine::ports::Kit::neural)), а здесь — сколько
+    /// работ кормят её разом.
+    #[expect(dead_code, reason = "первой понадобится слежению")]
+    Networks,
+    /// Помощник в отдельном процессе: его ждут и слушают.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с помощником")
+    )]
+    Helpers,
+    /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
+    /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    Ahead(&'static str),
+}
+
+impl Occupation {
+    /// Имя потока.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Files => "works-files",
+            Self::Downloads => "works-downloads",
+            Self::Sound => "works-sound",
+            Self::Networks => "works-networks",
+            Self::Helpers => "works-helpers",
+            Self::Ahead(_) => "works-ahead",
+        }
+    }
+}
+
+/// Подаёт ли работа признаки жизни. Замолчавшую дольше настройки её рода останавливают, а долгой и живой это не мешает.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignsOfLife {
+    /// Доля ([`Underway::report`]), шаг ([`Underway::step`]) или вопрос, не пора ли бросить ([`Underway::steps`]).
+    Given,
+    /// Взять их неоткуда. Причину называют вслух: зависшую такую работу остановит только человек.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "такой службы пока нет, и хорошо бы не было")
+    )]
+    Unknowable(&'static str),
+}
+
+/// О чём служба.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// Об открытом проекте. Открыли другой — просьба и работа к нему не относятся.
+    Project,
+    /// Проект ни при чём: модель одна на все. Просить о таком можно, какой бы ни был открыт.
+    Beside,
+}
+
+/// Как служба описана клиентам, ядру и человеку.
+pub struct Described {
+    /// Имя действия, оно же вид работы: «sound.balance».
+    pub id: &'static str,
+    pub summary: &'static str,
+    /// Чем она занята, для человека, пока он ждёт: «Balancing sound». Больше служба о своей работе в окне не говорит ничего: место, долю, очередь и
+    /// «Stop» рисует образец.
+    pub doing: &'static str,
+    pub occupation: Occupation,
+    pub signs: SignsOfLife,
+    pub about: About,
+    /// Права, без которых действие не начать. Той, что правит документ, нужно [`Right::EditDirectly`]: в своей ветке клиента его заменит
+    /// меньшее. Той, что откроет названный заказчиком файл, — [`Right::ReadFiles`]: на который именно, сверят, когда она до него дойдёт
+    /// ([`Underway::enter`]).
+    pub rights: &'static [Right],
+    pub acts_on: ActsOn,
+    pub history: HistoryEffect,
+    /// Что приходит в ответе вместе с номером работы: схемы полей.
+    pub answer: Map<String, Value>,
+    /// Свои причины отказа. Общие для всех работ ряд допишет сам.
+    pub refusals: &'static [&'static str],
+}
+
+/// Кто просит и что для этого под рукой. Ни диска, ни видеокарты, ни готового с полок здесь нет, и это нарочно: заказчик ждёт номера
+/// работы, а всё небыстрое делает [`Craft::make`], у которого есть [`Tools`](super::Tools).
+pub struct Asking<'a> {
+    pub asked: &'a Asked,
+    /// Какие бывают модели.
+    pub models: &'a Catalogue,
+    /// Настройки человека в миг просьбы. Просьба называет числа сама, а отсюда берут то, чего она не назвала. Дальше их везут с работой:
+    /// [`Underway::settings`].
+    pub settings: &'a Chosen,
+}
+
+impl<'a> Asking<'a> {
+    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue, settings: &'a Chosen) -> Self {
+        Self {
+            asked,
+            models,
+            settings,
+        }
+    }
+
+    /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Служба обо всём
+    /// проекте ([`ActsOn::Whole`]) получает здесь главную ветку, а остальные — в [`everywhere`](Self::everywhere). Нет его только у той, которой до
+    /// проекта нет дела ([`About::Beside`]).
+    pub fn frozen(&self) -> Result<Frozen, Refusal> {
+        let frozen = self.asked.frozen.first().cloned();
+        frozen.ok_or_else(|| Refusal::new(RefusalCode::Failed).because(reasons::CRASHED))
+    }
+
+    /// Все ветки, о которых просили, главная первой, все одного мига.
+    ///
+    /// Входы и правка у работы всё равно одной ветки. Служба, которая правит сразу несколько, — отдельное решение: пока такой нет.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе обо всём проекте")
+    )]
+    pub fn everywhere(&self) -> &[Frozen] {
+        &self.asked.frozen
+    }
+}
+
+/// Просьба, которую служба поняла. Долгого в ней ещё ничего не делали.
+pub struct Ordered<Errand> {
+    pub errand: Errand,
+    /// Документ, для которого считают. `None` — ни документа, ни проекта результат не касается ([`About::Beside`]).
+    pub about: Option<Frozen>,
+    /// Что заказчику надо знать сразу.
+    pub answer: Map<String, Value>,
+    /// Ждут ли её. Готовое впрок уступает очередь тому, чего ждут.
+    pub priority: Priority,
+}
+
+impl<Errand> Ordered<Errand> {
+    /// Работа для этого документа, которой ждут.
+    pub fn about(frozen: Frozen, errand: Errand) -> Self {
+        Self {
+            errand,
+            about: Some(frozen),
+            answer: Map::new(),
+            priority: Priority::Interactive,
+        }
+    }
+
+    /// То же, когда никто не ждёт: готовят впрок.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn ahead(frozen: Frozen, errand: Errand) -> Self {
+        Self {
+            priority: Priority::Background,
+            ..Self::about(frozen, errand)
+        }
+    }
+}
+
+/// Дело, за которое служба взялась бы сама.
+pub struct Wanted<'a, Errand> {
+    /// Из чего и как это делают, словами, которые не меняются зря: отпечаток, рецепт, номер куска. По ключу помнят, чем кончилось, и второй раз ни готового,
+    /// ни неудачного не заказывают. Ревизии документа здесь не место: одна неудача стала бы заказом после каждой правки.
+    pub key: String,
+    /// Ради него бросают то, за что эта служба уже взялась.
+    pub overtakes: bool,
+    /// Составляет просьбу. Зовут, только когда до дела дошла очередь.
+    pub order: Box<dyn FnOnce() -> Ordered<Errand> + 'a>,
+}
+
+impl<'a, Errand> Wanted<'a, Errand> {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
+        Self {
+            key: key.into(),
+            overtakes: false,
+            order: Box::new(order),
+        }
+    }
+
+    /// Ждать, пока кончится начатое, этому делу нельзя: человек смотрит на него прямо сейчас. Начатое бросают, а когда дойдёт очередь — берутся за него снова, и посчитанного
+    /// на полке уже не считают. Остальные дела служба называет по-прежнему: не выйдет это — возьмутся за них.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn overtaking(self) -> Self {
+        Self {
+            overtakes: true,
+            ..self
+        }
+    }
+}
+
+/// Собирает пакет готовой правки. Зовут её не один раз, поэтому собирать надо по документу из самого пакета.
+pub type Commands = Box<dyn Fn(&mut Batch) -> Result<(), NotMade> + Send>;
+
+/// Рассказывает о документе, каким он выйдет: числа и номера, а не слова.
+pub type Told = Box<dyn Fn(&Project) -> Map<String, Value> + Send>;
+
+/// Последний взгляд перед тем, как правка выйдет. Здесь ещё можно сходить на диск: под замком ядра и рядом с ним уже нельзя.
+pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
+
+/// Готовая правка: пакет, который выйдет одной записью истории от имени заказчика.
+pub struct Edit {
+    pub place: Place,
+    pub while_in_hand: WhileInHand,
+    /// Правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Здесь версия, которой та кончилась, и отменятся они вместе, если
+    /// в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
+    pub completes: Option<Revision>,
+    /// Что ответить вместе с итогом. Версию ядро допишет само.
+    pub told: Told,
+    /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
+    pub last_look: LastLook,
+    pub commands: Commands,
+}
+
+/// Ответы для всех служб: что документ теперь знает о своих файлах.
+pub struct Answers {
+    /// Что было известно, когда за дело взялись: [`Frozen::knowledge`].
+    pub seen: Knowledge,
+    /// Тот же набор вместе с новым.
+    pub known: Knowledge,
+    pub told: Map<String, Value>,
+}
+
+/// Чем кончился расчёт.
+pub enum End {
+    /// Посчитанное целиком в ответе.
+    Told(Map<String, Value>),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится разбору звука и физике")
+    )]
+    Learned(Answers),
+    Edit(Edit),
+}
+
+/// Готовое: конец и файлы к нему. Конец один на всех: не приняли его — нет и файлов.
+///
+/// Место файлам даёт образец, а не служба: под замком сверит входы и отмену, поставит и только тогда сдаст остальное. Файлы, которые нужны и без конца,
+/// ставят по дороге: [`Underway::publish`].
+pub struct Made {
+    pub files: Vec<Box<dyn Draft>>,
+    pub end: End,
+}
+
+impl Made {
+    pub fn told(told: Map<String, Value>) -> Self {
+        Self::of(End::Told(told))
+    }
+
+    pub fn edit(edit: Edit) -> Self {
+        Self::of(End::Edit(edit))
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится разбору звука и физике")
+    )]
+    pub fn learned(answers: Answers) -> Self {
+        Self::of(End::Learned(answers))
+    }
+
+    /// Файл поверх прежнего, и больше ничего: ни правки, ни других файлов рядом. Прежнего не вернуть, поэтому после такого переезда отказывать уже некому.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
+    )]
+    pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
+        Self {
+            files: vec![file.into_draft()],
+            end: End::Told(told),
+        }
+    }
+
+    fn of(end: End) -> Self {
+        let files = Vec::new();
+        Self { files, end }
+    }
+
+    #[must_use]
+    pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
+        assert!(self.files.is_empty(), "рядом с заменой файлов не ставят");
+        Self {
+            files: files.into_iter().collect(),
+            ..self
+        }
+    }
+}
+
+/// От чего зависит результат: имена и версии, «media:7» и 4.
+pub struct Inputs(InputVersions);
+
+impl Inputs {
+    pub fn of(versions: impl IntoIterator<Item = (String, u64)>) -> Self {
+        Self(versions.into_iter().collect())
+    }
+
+    /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
+    /// кладёт на монтаж посчитанное по прежнему.
+    pub fn none(why: &'static str) -> Self {
+        let _ = why;
+        Self(InputVersions::new())
+    }
+
+    pub(super) fn versions(self) -> InputVersions {
+        self.0
+    }
+}
+
+pub trait Craft: Send + Sync + 'static {
+    /// Вход действия. Из этого же типа выводится схема, которую видят клиенты.
+    type Input: DeserializeOwned + JsonSchema;
+    /// Всё, что нужно расчёту, одним значением.
+    type Errand: Send + Sync + 'static;
+
+    fn described(&self) -> Described;
+
+    /// Ветка, которую называет вход. `None` — та, которую показывает клиент.
+    fn variant_of(&self, input: &Self::Input) -> Option<VariantId> {
+        let _ = input;
+        None
+    }
+
+    /// Разбирает просьбу, находит в документе то, о чём она, и снимает всё, что понадобится расчёту. Отказывают здесь только в том, что видно
+    /// сразу. Заказчик ждёт ответа, поэтому считать нельзя, а инструментов для этого [`Asking`] и не даёт. Путь к файлу кладут в поручение, каким его
+    /// прислали: куда он ведёт, узнают в [`make`](Self::make). Окно не ждёт и этого: его просьбы составляют в стороне ([`super::Clerk`]).
+    fn order(
+        &self,
+        input: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<Ordered<Self::Errand>, Refusal>;
+
+    /// Чего не хватает прямо сейчас, от нужного к менее нужному, для службы, которую никто не просит. Чего здесь не назвали, то бросают, даже если уже
+    /// считают; что назвали, а ещё не заказывали, заказывают, но не больше, чем у службы рук. Обгоняет одно дело другое — называют только его.
+    ///
+    /// Зовут после каждой перемены, в общем на всех потоке: ни диска, ни видеокарты, ни плана монтажа заново. Лежит ли готовое на полке, узнаёт
+    /// [`make`](Self::make) и сразу кончает.
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, Self::Errand>> {
+        let _ = now;
+        Vec::new()
+    }
+
+    /// Всё, от чего зависит результат: и в документе, и среди ответов других служб (`knowledge`). Зовут при заказе, по ходу дела и ещё раз
+    /// перед приёмом. Хоть один вход стал другим, пропал или прибавился — работа кончается `outdated`, и не применяется ничего. Чего здесь
+    /// нет, то менять можно, пока идёт расчёт. Умолчания у этого метода нет нарочно: [`Inputs::none`].
+    fn inputs(&self, errand: &Self::Errand, document: &Project, knowledge: &Knowledge) -> Inputs;
+
+    /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
+    /// вернуть после этого, неважно.
+    fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
+
+    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из [`super::all`], а без этого
+    /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial;
+}

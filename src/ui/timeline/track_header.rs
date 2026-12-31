@@ -224,6 +224,8 @@ fn header_button(
 ) -> bool {
     let theme = &config.theme;
     let (rect, response) = ui.allocate_exact_size(BUTTON_SIZE, Sense::click());
+    // Кнопка нарисована значком: без имени её не найдут ни экранный диктор, ни проверка щелчком.
+    report_control_accessibility(&response, Availability::enabled(), tooltip);
     let state = ControlState::of(&response, selection, Availability::enabled());
     let painter = ui.painter_at(rect);
     let ink = if state.is_selected() || state.is_engaged() {

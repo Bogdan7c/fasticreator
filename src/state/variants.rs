@@ -436,7 +436,8 @@ impl Taking {
 pub enum NamingOf {
     /// Ветку, которой ещё нет: она вырастет из показанной.
     New,
-    Known(VariantId),
+    /// Знакомую ветку, в той версии, какой она была, когда поле открыли: набирают, глядя на неё.
+    Known(VariantId, Revision),
 }
 
 /// Окно, в котором ветке дают имя.
@@ -457,9 +458,9 @@ impl Naming {
         }
     }
 
-    pub fn known(variant: VariantId, name: &str) -> Self {
+    pub fn known(variant: VariantId, at: Revision, name: &str) -> Self {
         Self {
-            of: NamingOf::Known(variant),
+            of: NamingOf::Known(variant, at),
             text: name.to_owned(),
             is_fresh: true,
         }
@@ -474,12 +475,21 @@ pub struct Ahead {
     pub is_current: bool,
 }
 
+/// На чём стоит ответ о ветке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stood {
+    /// Версия самой ветки.
+    pub at: Revision,
+    /// Версия той, из которой выросла: принятое туда могут отменить. `None` — её не видно.
+    pub into_at: Option<Revision>,
+}
+
 /// Открытый вопрос «убрать ветку?».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Removing {
     pub variant: VariantId,
-    /// Версия ветки и число пропадающих перемен, какими их показали впервые. `None` — вопрос ещё не рисовали.
-    asked: Option<(Revision, Option<usize>)>,
+    /// Версии и число пропадающих перемен, какими их показали впервые. `None` — вопрос ещё не рисовали.
+    asked: Option<(Stood, Option<usize>)>,
 }
 
 impl Removing {
@@ -490,15 +500,15 @@ impl Removing {
         }
     }
 
-    /// Вопрос показывают с версией `now` и числом `count` (`None` — ещё не посчитано). Отвечает, разошлось ли это с тем,
+    /// Вопрос показывают о версиях `now` и с числом `count` (`None` — ещё не посчитано). Отвечает, разошлось ли это с тем,
     /// что человек читал вначале.
-    pub fn has_changed(&mut self, now: Revision, count: Option<usize>) -> bool {
-        let (version, known) = self.asked.get_or_insert((now, count));
-        // Число могли не успеть посчитать к первому кадру: пока ветка та же, его просто запоминают.
-        if known.is_none() && *version == now {
+    pub fn has_changed(&mut self, now: Stood, count: Option<usize>) -> bool {
+        let (stood, known) = self.asked.get_or_insert((now, count));
+        // Число могли не успеть посчитать к первому кадру: пока ветки те же, его просто запоминают.
+        if known.is_none() && *stood == now {
             *known = count;
         }
-        *version != now
+        *stood != now
             || known
                 .zip(count)
                 .is_some_and(|(known, count)| known != count)
@@ -545,15 +555,21 @@ mod tests {
     const MAIN: VariantId = VariantId::MAIN;
     const HELPER: VariantId = VariantId(2);
 
-    /// Ветку не трогали, а пропадающих перемен стало больше: в главной отменили то, что уже было взято.
+    /// Ветку не трогали, а пропадающих перемен стало больше или та, куда принимали, ушла дальше: в главной могли отменить
+    /// то, что уже было взято.
     #[test]
     fn a_removal_question_notices_a_new_count_of_the_same_branch() {
         let mut removing = Removing::of(HELPER);
-        assert!(!removing.has_changed(Revision(7), None), "ещё считают");
-        assert!(!removing.has_changed(Revision(7), Some(0)));
-        assert!(!removing.has_changed(Revision(7), None), "пересчитывают");
-        assert!(removing.has_changed(Revision(7), Some(1)));
-        assert!(removing.has_changed(Revision(8), Some(0)));
+        let stood = |at, into| Stood {
+            at: Revision(at),
+            into_at: Some(Revision(into)),
+        };
+        assert!(!removing.has_changed(stood(7, 3), None), "ещё считают");
+        assert!(!removing.has_changed(stood(7, 3), Some(0)));
+        assert!(!removing.has_changed(stood(7, 3), None), "пересчитывают");
+        assert!(removing.has_changed(stood(7, 3), Some(1)));
+        assert!(removing.has_changed(stood(8, 3), Some(0)));
+        assert!(removing.has_changed(stood(7, 4), Some(0)), "главная ушла");
     }
 
     fn part(clip: u64, part: &str) -> Unit {

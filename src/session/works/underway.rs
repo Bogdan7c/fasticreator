@@ -1,0 +1,395 @@
+//! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
+use super::{
+    drafts::{self, Draft, DraftFile, FileSeen, MadeBefore, OverDraft, Place, Placed},
+    helpers::{Helper, Helpers},
+    service::own_files,
+    tools::{Chosen, Tools},
+};
+use crate::{
+    engine::ports::Kit,
+    model::{knowledge::Knowledge, project::Project},
+};
+use kernel::{
+    Ear, Host, JobRun, NotPublished, ProjectTurn, Pulse, RealPath, Report, StopFlag, Waker, reasons,
+};
+use protocol::{InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, ThreadId},
+    time::{Duration, Instant},
+};
+
+/// Чаще этого из тесного цикла не рассказывают. Не настройка: как часто долю слышат клиенты, решает `progress_milliseconds` раздела
+/// `[clients]`, а здесь лишь не толкутся у замка ядра.
+const LOOP_TELLS_EVERY: Duration = Duration::from_millis(50);
+/// Сон конечен, хотя разбудят раньше: новостью или просьбой остановиться.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "первой понадобится службе с чужим потоком")
+)]
+const ASLEEP: Duration = Duration::from_secs(3_600);
+
+/// Считает нынешние версии входов.
+type Inputs<'a> = dyn Fn(&Project, &Knowledge) -> InputVersions + Sync + 'a;
+
+/// Рабочее место, которое ряд даёт работе.
+#[derive(Clone, Copy)]
+pub(super) struct Desk<'a> {
+    pub tools: &'a Tools,
+    pub helpers: &'a Helpers,
+    /// Сколько ждать того, кто не отвечает.
+    pub patience: Duration,
+}
+
+/// Шаги расчёта, который о работах ничего не знает: на каждом он спрашивает, не пора ли бросить. Спрашивает — значит, не завис: это и признак жизни.
+/// Копии можно раздать потокам одной работы и обратным вызовам.
+#[derive(Clone, Debug)]
+pub struct Steps {
+    stop: StopFlag,
+    pulse: Pulse,
+}
+
+impl Steps {
+    pub(super) fn of(run: &JobRun) -> Self {
+        Self {
+            stop: run.stop_flag(),
+            pulse: run.pulse(),
+        }
+    }
+
+    /// Стоит двух атомиков: спрашивать можно хоть тысячу раз в секунду.
+    pub fn should_stop(&self) -> bool {
+        self.pulse.beat();
+        self.stop.is_raised()
+    }
+}
+
+/// Работа в руках у службы. Делиться ею между потоками одной работы можно.
+pub struct Underway<'a> {
+    host: &'a Host,
+    run: &'a JobRun,
+    desk: &'a Desk<'a>,
+    /// Для какой ветки какого проекта считают. `None` — документ ни при чём.
+    about: Option<(ProjectTurn, VariantId)>,
+    settings: &'a Chosen,
+    inputs: &'a Inputs<'a>,
+    looked: Mutex<Looked>,
+    is_outdated: AtomicBool,
+    /// Слышат только об этой работе. У каждого её потока ухо своё: с общим спящий держал бы его под замком, и второй проспал бы «Стоп».
+    ears: Mutex<HashMap<ThreadId, Ear>>,
+    pulse: Pulse,
+}
+
+/// Когда в последний раз смотрели по сторонам.
+struct Looked {
+    told_at: Option<Instant>,
+    /// Последняя версия проекта, для которой входы сверены.
+    revision: Revision,
+}
+
+impl<'a> Underway<'a> {
+    pub(super) fn new(
+        (host, run): (&'a Host, &'a JobRun),
+        desk: &'a Desk<'a>,
+        (about, settings): (Option<(ProjectTurn, VariantId)>, &'a Chosen),
+        inputs: &'a Inputs<'a>,
+    ) -> Self {
+        Self {
+            ears: Mutex::new(HashMap::from([(thread::current().id(), run.ear())])),
+            pulse: run.pulse(),
+            host,
+            run,
+            desk,
+            about,
+            settings,
+            inputs,
+            looked: Mutex::new(Looked {
+                told_at: None,
+                // Документ мог уйти вперёд, пока работа стояла в очереди: первый же взгляд это заметит.
+                revision: run.input().map_or(Revision(0), |input| input.revision),
+            }),
+            is_outdated: AtomicBool::new(false),
+        }
+    }
+
+    pub const fn tools(&self) -> &Tools {
+        self.desk.tools
+    }
+
+    /// Настройки, какими они были в миг просьбы. Сменили их, пока работа ждала очереди или шла, — это уже для следующей.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которой мало просьбы")
+    )]
+    pub const fn settings(&self) -> &Chosen {
+        self.settings
+    }
+
+    /// Видеокарта, нейросети и полки. Кадры файлов улучшают так, как просили в миг заказа. Берут комплект один раз на работу.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с видеокартой")
+    )]
+    pub fn kit(&self) -> Result<Kit, Refusal> {
+        let kit = self.tools().workshop.kit()?;
+        Ok(Kit {
+            shelves: kit.shelves.improving(self.settings.looks),
+            ..kit
+        })
+    }
+
+    /// Номер этой работы.
+    pub fn job(&self) -> JobId {
+        self.run.id()
+    }
+
+    /// Флаг для расчёта, который о работах ничего не знает: поднят — отменили, отобрали право, открыли другой проект, программа
+    /// заканчивает или устарел вход.
+    #[expect(
+        dead_code,
+        reason = "первой понадобится службе, расчёт которой смотрит на атомик"
+    )]
+    pub fn stop_flag(&self) -> StopFlag {
+        self.run.stop_flag()
+    }
+
+    pub fn should_stop(&self) -> bool {
+        self.run.should_stop()
+    }
+
+    /// Расчёт сделал ещё один шаг, хотя доли от этого не прибавилось. Замка ядра здесь нет.
+    pub fn step(&self) {
+        self.pulse.beat();
+    }
+
+    /// То же для расчёта, который о работах не знает, и для обратных вызовов: [`Steps`].
+    pub fn steps(&self) -> Steps {
+        Steps::of(self.run)
+    }
+
+    /// Файл, который назвал заказчик: куда на самом деле ведёт путь и пускают ли его туда. Открывать и называть в правке дальше надо ответ, а не
+    /// присланное: ссылку могли и перевести. Диск может зависнуть здесь, но держит он только этот поток.
+    pub fn enter(&self, right: Right, path: &str) -> Result<RealPath, Refusal> {
+        self.host.enter_file(self.run, right, path)
+    }
+
+    /// Заводит черновик файла рядом с местом, где он будет. `made_for` — из чего и как его делают: имя и приметы исходника, настройки. По этим словам
+    /// повтор того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
+    )]
+    pub fn draft(&self, place: Place, made_for: &str) -> Result<DraftFile, Refusal> {
+        let steps = Some(self.steps());
+        self.tools().drafts.draft(place, made_for, steps)
+    }
+
+    /// Черновик файла, который встанет поверх лежащего. `agreed` — вид, на который согласился заказчик: он пришёл во входе, и на диск за ним не ходят. Не было там
+    /// ничего — это обычный [`draft`](Self::draft) на [`Place::Exactly`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
+    )]
+    pub fn draft_over(&self, place: PathBuf, agreed: FileSeen) -> Result<OverDraft, Refusal> {
+        let steps = Some(self.steps());
+        self.tools().drafts.draft_over(place, agreed, steps)
+    }
+
+    /// Файл, который для того же самого уже сделали. Спрашивают раньше, чем браться за долгое.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
+    )]
+    pub fn made_before(&self, made_for: &str) -> Option<MadeBefore> {
+        let steps = self.steps();
+        self.tools().drafts.made_before(made_for, Some(&steps))
+    }
+
+    /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с помощником")
+    )]
+    pub fn help(&self, command: &mut Command) -> Result<Helper, Refusal> {
+        self.desk.helpers.start(command).map_err(|error| {
+            eprintln!("Помощник не запустился: {error}");
+            Refusal::new(RefusalCode::Failed)
+                .because(reasons::HELPER_NOT_STARTED)
+                .with("why", error.kind().to_string())
+        })
+    }
+
+    /// Ставит часть готового на место, не дожидаясь конца: одну модель из двух, минуту из часа. Входы и отмену сверяют здесь же, и если готовое уже
+    /// не нужно, черновики исчезают, а ответ — отказ, с которым остаётся уйти. Поставленное остаётся, чем бы работа ни кончилась. Велели остановиться,
+    /// пока оно вставало, — об этом скажет следующий вопрос.
+    pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
+        own_files(self.host, self.run, &drafts);
+        let begin = || self.host.begin_publishing(self.run, self.inputs);
+        let should_stop = || self.should_stop();
+        let done = drafts::publish(drafts, begin, || self.run.placed_one(), should_stop);
+        match done {
+            Err(NotPublished::Outdated) => {
+                self.leave_outdated();
+                Err(left())
+            }
+            Err(NotPublished::Stopped) => {
+                // Остановить могли и посреди переезда.
+                self.host.end_publishing(self.run);
+                Err(left())
+            }
+            Err(NotPublished::Refused(why)) => {
+                self.host.end_publishing(self.run);
+                Err(why)
+            }
+            Ok(placed) => {
+                Placed::keep_all(placed);
+                self.host.end_publishing(self.run);
+                Ok(())
+            }
+        }
+    }
+
+    /// Сделана такая доля, от нуля до единицы. Заодно смотрит, не устарел ли вход: досчитывать ненужное незачем.
+    pub fn report(&self, share: f32) {
+        let report = Report {
+            progress: Some(share),
+            memory_bytes: 0,
+        };
+        self.host.report_job(self.run, report);
+        self.look_at_inputs();
+    }
+
+    /// То же из тесного цикла: лишнее пропускает, но признаком жизни остаётся каждый вызов.
+    pub fn report_in_loop(&self, share: f32) {
+        self.step();
+        let now = Instant::now();
+        let is_soon = {
+            let mut looked = lock(&self.looked);
+            let is_soon = looked
+                .told_at
+                .is_some_and(|told| now.duration_since(told) < LOOP_TELLS_EVERY);
+            if !is_soon {
+                looked.told_at = Some(now);
+            }
+            is_soon
+        };
+        if !is_soon {
+            self.report(share);
+        }
+    }
+
+    /// Будит эту работу из чужого потока: у расчёта, который идёт в стороне, есть новости.
+    pub fn waker(&self) -> Waker {
+        self.run.waker()
+    }
+
+    /// Кончилась ли та работа. Её исполнитель при этом мог и не уйти: завис вместе с диском.
+    pub(super) fn is_over(&self, job: JobId) -> bool {
+        self.host.is_job_over(job)
+    }
+
+    /// Сколько ждать того, кто не отвечает.
+    pub(super) const fn patience(&self) -> Duration {
+        self.desk.patience
+    }
+
+    /// Спит, пока не разбудит [`waker`](Self::waker) или не велят остановиться. Проснуться может и зря. Сон — это молчание: тот, кого ждут, обязан хоть
+    /// изредка рассказывать о себе, иначе работу сочтут зависшей.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с чужим потоком")
+    )]
+    pub fn wait_for_news(&self) {
+        self.wait_for_news_within(ASLEEP);
+    }
+
+    /// То же, но не дольше. `false` — вышел срок, и никто не звонил.
+    pub(super) fn wait_for_news_within(&self, at_most: Duration) -> bool {
+        self.should_stop() || self.sleep(at_most)
+    }
+
+    fn sleep(&self, at_most: Duration) -> bool {
+        let here = thread::current().id();
+        let ear = lock(&self.ears).remove(&here);
+        let (ear, has_news) = match ear {
+            Some(mut ear) => {
+                let has_news = ear.wait_for_news(at_most);
+                (ear, has_news)
+            }
+            // Здесь этот поток ещё не спал, и звонил ли кто-нибудь до сих пор, ему не узнать: пусть сперва посмотрит на дело.
+            None => (self.run.ear(), true),
+        };
+        lock(&self.ears).insert(here, ear);
+        has_news
+    }
+
+    /// Спит, пока видеокарту не станет можно занять надолго: показ и экспорт кончились, а рука спокойна дольше `pause`. Работа тем временем
+    /// стоит на паузе, и заказчик это видит. `false` — велели остановиться.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая считает впрок")
+    )]
+    pub fn wait_until_free(&self, pause: Duration) -> bool {
+        let attention = &self.tools().attention;
+        let _woken = attention.wakes(self.waker());
+        let mut is_paused = false;
+        loop {
+            // Пока спали, человек мог поправить то самое: дожидаться видеокарты ради прежнего незачем.
+            self.look_at_inputs();
+            if self.should_stop() {
+                return false;
+            }
+            let Some(asleep) = attention.ask_again_in(pause) else {
+                // Остановить могли и в этот миг: тогда об этом скажет следующий взгляд на флаг.
+                let is_ours = !is_paused || self.host.resume_job(self.run).is_ok();
+                return is_ours && !self.should_stop();
+            };
+            is_paused = is_paused || self.host.pause_job(self.run).is_ok();
+            self.sleep(asleep);
+        }
+    }
+
+    pub(super) fn is_outdated(&self) -> bool {
+        self.is_outdated.load(Ordering::Acquire)
+    }
+
+    /// Вышла новая версия — сверяет входы. Стали другими — велит расчёту остановиться.
+    fn look_at_inputs(&self) {
+        let Some((project, variant)) = self.about else {
+            return;
+        };
+        let latest = self.host.revision();
+        if std::mem::replace(&mut lock(&self.looked).revision, latest) == latest {
+            return;
+        }
+        // Проекта или ветки уже нет — о том, чем кончить, ядро знает само.
+        let Ok(frozen) = self.host.frozen(project, variant) else {
+            return;
+        };
+        let current = (self.inputs)(&frozen.document, &frozen.knowledge);
+        if !self.run.is_still_about(&current) {
+            self.leave_outdated();
+        }
+    }
+
+    /// Вход уже другой: досчитывать незачем.
+    fn leave_outdated(&self) {
+        self.is_outdated.store(true, Ordering::Release);
+        self.run.give_up();
+    }
+}
+
+/// Работу остановили. Почему, ядро знает само.
+pub(super) fn left() -> Refusal {
+    Refusal::new(RefusalCode::Cancelled)
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}

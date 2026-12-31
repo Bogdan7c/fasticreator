@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{events::Cause, reasons, time::Now};
 use document::{
-    editor::Beside,
+    editor::{Author, Beside},
     model::{
         knowledge::Knowledge,
         project::{Project, Sides},
@@ -159,6 +159,11 @@ impl Base {
     #[cfg(test)]
     pub const fn steps_kept(&self) -> usize {
         self.steps.len()
+    }
+
+    /// Стоит ли за этой правкой приём: отменят её — сдвинется и начало.
+    fn leans_on(&self, edit: Lever) -> bool {
+        self.steps.iter().any(|step| step.lever == Some(edit))
     }
 
     /// Можно ли брать работу из версии `at`: не раньше ли она того, что уже приняли.
@@ -309,6 +314,18 @@ impl Branches {
 }
 
 impl Inside {
+    /// Дописать ли новую правку автора к той, что выпустила версию `since`. Последняя ли она и чья — знает ещё и сама история.
+    ///
+    /// К правке, которой приняли работу ветки, не дописывают: начало ветки узнаёт её по версии, а у дописанной версия новая. Отмена вернула бы документ, но не
+    /// начало, и принятое больше никто бы не предложил. У дописанного тогда своя отмена.
+    pub fn may_complete(&self, variant: VariantId, author: Author, since: Revision) -> bool {
+        let is_last = self.revision(variant).is_ok_and(|last| last == since);
+        let mut grown = self.branches.each_grown();
+        is_last
+            && !self.hands.contains_key(&author)
+            && !grown.any(|(_, grown)| grown.base.leans_on((variant, since)))
+    }
+
     /// Правки, вышедшие в `variant` версиями `published`, обращены версией `released`: начала веток идут за ними, а кто ветки
     /// сравнивал, узнаёт, что делать это надо заново.
     ///

@@ -102,6 +102,15 @@ impl ContourPoint {
     }
 }
 
+/// Та же ли точка стоит под номером `index` среди `now`, что стояла среди `was`.
+pub(crate) fn keeps_point(now: &[ContourPoint], was: &[ContourPoint], index: usize) -> bool {
+    let (Some(point), Some(former)) = (now.get(index), was.get(index)) else {
+        return false;
+    };
+    let is_a_neighbour = point != former && was.contains(point);
+    now.len() == was.len() && !is_a_neighbour
+}
+
 /// Точки по порядку обхода; последняя соединена с первой.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contour {
@@ -127,6 +136,11 @@ impl Contour {
 
     pub fn points(&self) -> &[ContourPoint] {
         &self.points
+    }
+
+    /// Та же ли точка стоит под номером `index`, что была в контуре `was`. Сдвинуться она могла, а сосед на её месте — уже другая.
+    pub fn keeps_point(&self, was: &Self, index: usize) -> bool {
+        keeps_point(&self.points, &was.points, index)
     }
 
     /// Точка на стороне, которая начинается в `side`; `share` — доля пути по ней.

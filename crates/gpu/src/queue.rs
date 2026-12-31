@@ -141,6 +141,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Gpu {
+    /// Одно ли это открытое устройство. Потерянную карту открывают заново, и всё, что лежало на прежней, новой не принадлежит.
+    pub fn is_same_device(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     /// Открывает видеокарту без окна: для экспорта и проверок.
     pub fn headless(validation: Validation) -> Result<Self> {
         Self::open(validation, None).map(|(gpu, _)| gpu)

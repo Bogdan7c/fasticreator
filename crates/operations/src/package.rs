@@ -225,17 +225,28 @@ fn run_one(
 
 /// Как назвать пакет в событии и в истории: операции по порядку, одинаковые подряд — один раз. Слова к ним придумывает тот,
 /// кто показывает.
+///
+/// Группа называется по своим частям. Иначе шаг, который окно завернуло в группу, и тот же шаг программы назывались бы
+/// по-разному.
 pub fn label_of(commands: &[EditorCommand]) -> String {
-    let names = commands
-        .iter()
-        .map(|command| Operation::write(command).name());
     let mut label = Vec::new();
-    for name in names {
-        if label.last() != Some(&name) {
-            label.push(name);
+    add_names(commands, &mut label);
+    label.join(", ")
+}
+
+fn add_names(commands: &[EditorCommand], label: &mut Vec<&'static str>) {
+    for command in commands {
+        match command {
+            // Пустой группе называть нечего: она остаётся собой.
+            EditorCommand::Group(parts) if !parts.is_empty() => add_names(parts, label),
+            own => {
+                let name = Operation::write(own).name();
+                if label.last() != Some(&name) {
+                    label.push(name);
+                }
+            }
         }
     }
-    label.join(", ")
 }
 
 /// Записывает команды документа пакетом языка: так правка окна попадает в журнал и к другим клиентам.

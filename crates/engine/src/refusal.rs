@@ -73,6 +73,35 @@ impl EngineRefusal {
     }
 }
 
+impl EngineRefusal {
+    /// Отказ по его постоянному имени. `file` — о каком файле речь: заказчику имени не называют, а окно узнаёт его само. `None` — имени
+    /// такого нет или оно о файле, а о каком, неизвестно.
+    pub fn named(name: &str, file: Option<&str>) -> Option<Self> {
+        let about_file = |own: fn(String) -> Self| file.map(|file| own(file.to_owned()));
+        Some(match name {
+            "file_missing" => about_file(|file| Self::FileMissing { file })?,
+            "cannot_open" => about_file(|file| Self::CannotOpen { file })?,
+            "no_picture" => about_file(|file| Self::NoPicture { file })?,
+            "no_sound" => about_file(|file| Self::NoSound { file })?,
+            "cannot_decode" => about_file(|file| Self::CannotDecode { file })?,
+            "place_taken" => about_file(|file| Self::PlaceTaken { file })?,
+            "broken_effect" => about_file(|effect| Self::BrokenEffect { effect })?,
+            "no_sound_output" => Self::NoSoundOutput,
+            "no_microphone" => Self::NoMicrophone,
+            "graphics_card" => Self::GraphicsCard,
+            "neural_network" => Self::NeuralNetwork,
+            "filter" => Self::Filter,
+            "not_written" => Self::NotWritten,
+            "folder_changed" => Self::FolderChanged,
+            "not_playable" => Self::NotPlayable,
+            "nothing_to_track" => Self::NothingToTrack,
+            "surface_changes" => Self::SurfaceChanges,
+            "cancelled" => Self::Cancelled,
+            _ => return None,
+        })
+    }
+}
+
 impl From<&EngineError> for EngineRefusal {
     fn from(error: &EngineError) -> Self {
         let name = |path: &Path| {
@@ -144,6 +173,10 @@ mod tests {
                 "{written}"
             );
             assert!(!refusal.name().contains("secret"));
+            let read = EngineRefusal::named(refusal.name(), Some("secret.mov"));
+            assert_eq!(read, Some(refusal), "по имени отказ узнают обратно");
         }
+        assert_eq!(EngineRefusal::named("cannot_open", None), None);
+        assert_eq!(EngineRefusal::named("no such refusal", Some("a")), None);
     }
 }

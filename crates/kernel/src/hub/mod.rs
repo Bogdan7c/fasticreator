@@ -47,7 +47,12 @@ pub struct Hub {
     leases: Leases,
     dropped_gestures: Vec<(ClientId, GestureId)>,
     last_question: u64,
-    for_executors: Bell,
+    /// Для тех, кто смотрит за исполнителями и сдаёт отложенное.
+    for_overseers: Bell,
+    /// Для тех, кто готовит впрок и после перемены решает заново, чего не хватает.
+    for_followers: Bell,
+    /// Им отказали, потому что очередь полна. Освободится место — об этом надо сказать: сами они о чужих работах не узнают.
+    owes_followers_a_ring: bool,
     for_tick: Bell,
     /// Забытые ответы и новости. Освобождают их вне замка: правка тысяч клипов оставляет такие же большие следы.
     spent: Spent,
@@ -89,7 +94,7 @@ impl Cleanup {
 impl Hub {
     /// `session` — личность этого запуска: у другого запуска она обязана быть другой. `project` — с какого проекта он начинает.
     pub fn new(session: SessionId, project: ProjectId, limits: HubLimits) -> Self {
-        let for_executors = Bell::default();
+        let for_overseers = Bell::default();
         let for_tick = Bell::default();
         Self {
             session,
@@ -98,11 +103,13 @@ impl Hub {
             clients: Clients::default(),
             accounts: Accounts::new(project),
             stream: Stream::new(),
-            jobs: Jobs::new(for_executors.clone(), for_tick.clone()),
+            jobs: Jobs::new(for_overseers.clone(), for_tick.clone()),
             leases: Leases::default(),
             dropped_gestures: Vec::new(),
             last_question: 0,
-            for_executors,
+            for_overseers,
+            for_followers: Bell::default(),
+            owes_followers_a_ring: false,
             for_tick,
             spent: Spent::default(),
         }
@@ -149,9 +156,31 @@ impl Hub {
         self.stream.last()
     }
 
-    /// Будит исполнителей, когда есть за чем прийти.
-    pub fn ear_for_executors(&self) -> Ear {
-        self.for_executors.ear()
+    /// Будит исполнителя, который берётся за `kinds`: такая работа готова, или начатой велено остановиться. О чужих видах он не услышит. О том, что
+    /// касается одной работы, говорит её собственный звонок: [`JobRun::ear`](crate::JobRun::ear).
+    pub fn ear_for_executors(&mut self, kinds: &[&str]) -> Ear {
+        self.jobs.ear_for(kinds)
+    }
+
+    /// Будит того, кто смотрит за исполнителями и сдаёт отложенные итоги: какой-то работе велено остановиться, готовое поехало на место, или
+    /// отложенное снова можно нести.
+    pub fn ear_for_overseers(&self) -> Ear {
+        self.for_overseers.ear()
+    }
+
+    /// Будит тех, кто готовит впрок: [`Host::ear_for_followers`](crate::Host::ear_for_followers).
+    pub(crate) fn ear_for_followers(&self) -> Ear {
+        self.for_followers.ear()
+    }
+
+    /// Стало другим то, о чём клиентам новостью не говорят: ответы служб, открытый проект, чего ждут просьбы.
+    pub(crate) fn ring_for_followers(&self) {
+        self.for_followers.ring();
+    }
+
+    /// Работа, которой мешала рука заказчика или прощание с проектом, могла дождаться.
+    pub(crate) fn ring_for_overseers(&self) {
+        self.for_overseers.ring();
     }
 
     /// Будит сессию, когда звать [`tick`](Self::tick) пора раньше, чем обещал

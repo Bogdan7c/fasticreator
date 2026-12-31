@@ -308,20 +308,14 @@ fn fell() -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shelves::Shelves;
     use kernel::Supply;
-    use media_engine::films::FilmStyle;
     use std::{sync::atomic::AtomicUsize, time::Instant};
 
     /// Дольше этого не ждут: проверка обязана упасть, а не зависнуть.
     const PATIENCE: Duration = Duration::from_secs(10);
 
     fn kit() -> Kit {
-        Kit {
-            gpu: media_engine::test_support::gpu(),
-            shelves: Shelves::within("/nonexistent"),
-            prepared: FilmStyle::default(),
-        }
+        Kit::of_tests("/nonexistent".as_ref())
     }
 
     fn terms(waiting: usize) -> Terms {

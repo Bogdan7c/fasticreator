@@ -23,10 +23,10 @@ use document::{
 };
 use operations::{Account, PackageFault, Unborn, run, unit_of};
 use protocol::{
-    Action, Edit, EditMode, GestureStep, OperationId, Receipt, Refusal, RefusalCode, RequestId,
-    Revision, ServerMessage, Value, VariantId,
+    Action, Edit, EditMode, EventNumber, GestureStep, OperationId, Receipt, Refusal, RefusalCode,
+    RequestId, Revision, ServerMessage, Value, VariantId,
 };
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc};
 
 /// Отказ пакета вместе с вопросами, на которые ему не хватило ответов.
 #[derive(Debug)]
@@ -239,6 +239,21 @@ impl Session {
         action: &Action,
         fingerprint: Fingerprint,
     ) -> Result<Value, Refusal> {
+        let (case, seen) = self.case_of(link, action, fingerprint)?;
+        let done = self.concluded(&case, self.act(&case, action, seen));
+        match done {
+            Ok(output) | Err(Reply::Done(output)) => Ok(Arc::unwrap_or_clone(output)),
+            Err(reply) => Err(refusal_in(reply)),
+        }
+    }
+
+    /// Чьё это действие и что его заказчик видел последним. Второго нет у того, чему до проекта нет дела.
+    pub(super) fn case_of(
+        &self,
+        link: Link,
+        action: &Action,
+        fingerprint: Fingerprint,
+    ) -> Result<(Case, Option<EventNumber>), Refusal> {
         let port = &self.0.ports.actions;
         let is_about_project = shielded(|| port.is_about_project(&action.action, &action.input))?;
         let seen = action.seen.filter(|_| is_about_project);
@@ -250,18 +265,16 @@ impl Session {
         }
         let based_on = seen.map_or(Since::Program, |seen| Since::Seen(BasedOn::Event(seen)));
         let case = Case::sent(link, &action.operation, fingerprint, based_on);
-        let done = self.act(&case, action, seen);
-        let done = self.conclude(
-            &case,
-            done,
-            |never: std::convert::Infallible| match never {},
-        );
-        match done {
-            Ok(output) => Ok(Arc::unwrap_or_clone(output)),
-            Err(Reply::Done(output)) => Ok(Arc::unwrap_or_clone(output)),
-            Err(Reply::Refused(refusal)) => Err(Arc::unwrap_or_clone(refusal)),
-            Err(Reply::Receipt(_)) => Err(mismatch()),
-        }
+        Ok((case, seen))
+    }
+
+    /// Общий конец действия: о неудаче рассказывают, а повтор получает прежний ответ.
+    pub(super) fn concluded<T>(
+        &self,
+        case: &Case,
+        done: Result<T, Halt<Infallible>>,
+    ) -> Result<T, Reply> {
+        self.conclude(case, done, |never| match never {})
     }
 }
 
@@ -306,6 +319,14 @@ fn receipt_of(reply: Reply) -> Result<Receipt, Refusal> {
         Reply::Receipt(receipt) => Ok(Arc::unwrap_or_clone(receipt)),
         Reply::Refused(refusal) => Err(Arc::unwrap_or_clone(refusal)),
         Reply::Done(_) => Err(mismatch()),
+    }
+}
+
+/// Отказ, который лежит под этим ключом.
+pub(super) fn refusal_in(reply: Reply) -> Refusal {
+    match reply {
+        Reply::Refused(refusal) => Arc::unwrap_or_clone(refusal),
+        Reply::Done(_) | Reply::Receipt(_) => mismatch(),
     }
 }
 

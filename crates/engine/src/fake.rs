@@ -1,5 +1,5 @@
 //! Проигрыватель для проверок интерфейса: время двигает тест, картинка — один цвет.
-use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, empty_timeline};
+use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, Sounding, empty_timeline};
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
@@ -84,6 +84,16 @@ impl FakePlayback {
         self.0.lock().unwrap()
     }
 
+    /// Измеренное только что считается измеренным сейчас. Часы проверки идут своим шагом, и на медленной машине отстают от настоящих,
+    /// а программа по ту сторону двери досчитывает место плейхеда по настоящим: показ для неё кончился бы раньше времени.
+    pub fn is_measured_now(&self) {
+        let mut state = self.state();
+        let passed = Duration::from_secs_f64(state.now);
+        if let Some(epoch) = Instant::now().checked_sub(passed) {
+            state.epoch = epoch;
+        }
+    }
+
     /// Двигает часы к моменту `now` в секундах.
     pub fn advance_to(&self, now: f64) {
         let mut state = self.state();
@@ -105,6 +115,18 @@ impl FakePlayback {
 }
 
 impl PlaybackDevice for FakePlayback {
+    fn sounding(&self) -> Sounding {
+        let own = self.clone();
+        Arc::new(move || {
+            let state = own.state();
+            let is_going = matches!(
+                state.phase,
+                PlaybackPhase::Playing | PlaybackPhase::Buffering
+            );
+            is_going && !state.muted && state.timeline.has_sound()
+        })
+    }
+
     fn open(&mut self, programme: PlannedProgramme, output: PixelSize) {
         let PlannedProgramme { programme, trace } = programme;
         let mut state = self.state();

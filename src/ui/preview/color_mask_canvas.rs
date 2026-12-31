@@ -15,7 +15,10 @@ use crate::{
         mask::{Mask, MaskOwner},
         project::{Clip, Project},
     },
-    state::mask_tool::{ColorPick, MaskTool},
+    state::{
+        UiState,
+        mask_tool::{ColorPick, MaskTool},
+    },
     ui::scopes::plate,
 };
 use egui::{CursorIcon, Response, Ui};
@@ -38,13 +41,13 @@ pub(super) fn follow(
     ui: &Ui,
     response: &Response,
     area: PickArea,
-    tool: &mut MaskTool,
+    state: &mut UiState,
     edited: &ColorMask<'_>,
     config: &AppConfig,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
     if let Some(input) = edited.input()
-        && tool.eye.look_through(input)
+        && state.mask_tool.eye.look_through(input)
     {
         ui.ctx().request_repaint();
     }
@@ -57,7 +60,7 @@ pub(super) fn follow(
         } else {
             PickMode::Replace
         };
-        tool.begin_pick(ColorPick {
+        state.pick_mask_color(ColorPick {
             mask: edited.mask.id(),
             at,
             path: 0.0,
@@ -67,6 +70,7 @@ pub(super) fn follow(
             has_edited: false,
         });
     }
+    let tool = &mut state.mask_tool;
     if tool.pick().is_none() {
         let pointer = response.hover_pos();
         let at = area.place(pointer);

@@ -218,12 +218,14 @@ impl EditorApp {
         self.state.track_tool.close();
         self.state.title_tool = Default::default();
         self.state.timeline.cancel_interaction();
-        self.state.timeline.keys.clear_selection();
+        self.state.forget_keys_and_notes();
         self.state.timeline.notes.close();
         self.state.timeline.clear_snap_guide();
         self.state.marker.cancel_interaction();
         self.state.marker.retain(|_| false);
         self.state.clear_selection();
+        // Отрезок у каждого монтажа свой, и он сейчас вернётся на линейку. Выбирали последним не его.
+        self.state.forget_choice();
         self.preview = None;
 
         let trail = self.controller.view().trail();

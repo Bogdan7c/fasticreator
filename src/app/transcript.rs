@@ -3,38 +3,35 @@
 //! Сам по себе редактор ничего не слушает и не скачивает: пока об этом не попросили, вкладка
 //! показывает только то, что уже лежит на диске. После просьбы текст догоняет монтаж сам, до
 //! остановки или до другого проекта.
-use super::{EditorApp, playback_bridge::PlayedMontage};
+use super::{
+    EditorApp,
+    needed_models::{Fetched, Fetching},
+    playback_bridge::PlayedMontage,
+    window_controller::WindowController,
+};
 use crate::engine::{
     automation::SoundAutomation,
-    models::{ModelDownload, ModelLibrary},
     plan::PlaybackPlan,
     speech::{SpeechListening, SpokenMontage},
 };
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
+use crate::session::works::KnownModels;
 use crate::spoken::{Seam, SpokenText, TranscriptLine};
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
     MusicOnMontage, SpeechClips, SpeechModelView, SubtitlesView, TranscriptStage, TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
-use crate::ui::notices::{speech_error_text, store_error_text};
+use crate::ui::notices::speech_error_text;
 use media_engine::transcript::{Listener, Reach, SpeechProgress, Transcripts};
-use model_store::{Model, Presence};
-use std::{
-    collections::{HashSet, VecDeque},
-    sync::Arc,
-};
+use model_store::Presence;
+use std::{collections::HashSet, sync::Arc};
 
 /// Скачивание и то, что будет после него.
 struct Fetch {
-    download: Box<dyn ModelDownload>,
-    /// Что скачать следом.
-    waiting: VecDeque<Model>,
-    /// Сколько байт скачано до этой модели и сколько весит всё, за чем пошли.
-    ready_bytes: u64,
-    total_bytes: u64,
+    fetching: Fetching,
     /// Слушать сразу. Проект успели сменить — тогда нет: о новом не просили.
     then_listen: bool,
 }
@@ -49,13 +46,17 @@ struct Considered {
 
 pub(super) struct TranscriptDesk {
     speech: Box<dyn SpeechListening>,
-    models: Box<dyn ModelLibrary>,
+    models: KnownModels,
+    /// До какой версии известного о моделях дочитан их список.
+    models_seen: Option<u64>,
     /// Место выбранной модели в списке.
     chosen: usize,
     model_views: Arc<[SpeechModelView]>,
     /// Лежит ли на диске модель, которая находит слова.
     has_words: bool,
     fetch: Option<Fetch>,
+    /// Сколько байт скачано и сколько их всего.
+    fetched: Option<(u64, u64)>,
     /// Смотрели ли на вкладку в прошлом кадре.
     is_watched: bool,
     reach: Reach,
@@ -75,7 +76,7 @@ impl TranscriptDesk {
     /// `chosen` — модель из настроек. Нет такой или не выбирали — берётся первая в списке.
     pub(super) fn new(
         speech: Box<dyn SpeechListening>,
-        models: Box<dyn ModelLibrary>,
+        models: KnownModels,
         chosen: Option<&str>,
     ) -> Self {
         let mut all = models.catalogue().speech.iter();
@@ -83,10 +84,12 @@ impl TranscriptDesk {
         let mut desk = Self {
             speech,
             models,
+            models_seen: None,
             chosen: chosen.unwrap_or(0),
             model_views: Arc::default(),
             has_words: false,
             fetch: None,
+            fetched: None,
             is_watched: false,
             reach: Reach::Stored,
             failure: None,
@@ -97,12 +100,16 @@ impl TranscriptDesk {
             lines: Arc::default(),
             seams: Arc::default(),
         };
-        desk.look_at_models();
+        desk.follow_models();
         desk
     }
 
-    /// Узнаёт, что из моделей лежит на диске.
-    fn look_at_models(&mut self) {
+    /// Перечитывает список моделей, если о них узнали новое.
+    fn follow_models(&mut self) {
+        let version = self.models.version();
+        if self.models_seen.replace(version) == Some(version) {
+            return;
+        }
         let words = &self.models.catalogue().words;
         let missing_words = self.models.missing(words);
         let is_partial = |model| matches!(self.models.presence(model), Presence::Partial { .. });
@@ -136,59 +143,29 @@ impl TranscriptDesk {
         }
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, window: &WindowController) {
         self.failure = None;
         self.is_ordered = false;
-        // Файлы могли удалить или положить мимо программы.
-        self.look_at_models();
+        // Файлы могли удалить или положить мимо программы: тогда это скажет сам расчёт, а список поправится следом.
+        self.models.ask_to_look();
+        self.follow_models();
         if self.model_views[self.chosen].is_ready() {
             self.reach = Reach::Everything;
             return;
         }
-        let set = [
-            &self.models.catalogue().speech[self.chosen],
-            &self.models.catalogue().words,
-        ];
-        let missing = set
-            .into_iter()
-            .filter(|model| self.models.missing(model) > 0);
-        let missing: VecDeque<_> = missing.cloned().collect();
-        let total_bytes = missing.iter().map(Model::bytes).sum();
-        self.fetch_first(missing, 0, total_bytes, true);
+        let catalogue = self.models.catalogue();
+        let set = [&catalogue.speech[self.chosen], &catalogue.words].into_iter();
+        let missing: Vec<_> = set.filter(|model| self.models.missing(model) > 0).collect();
+        self.fetch = Some(Fetch {
+            fetching: Fetching::begin(&missing, window),
+            then_listen: true,
+        });
     }
 
-    /// Качает первую из моделей; остальные ждут её.
-    fn fetch_first(
-        &mut self,
-        mut models: VecDeque<Model>,
-        ready_bytes: u64,
-        total_bytes: u64,
-        then_listen: bool,
-    ) {
-        let Some(model) = models.pop_front() else {
-            return;
-        };
-        match self.models.download(&model) {
-            Ok(download) => {
-                self.fetch = Some(Fetch {
-                    download,
-                    waiting: models,
-                    ready_bytes,
-                    total_bytes,
-                    then_listen,
-                });
-            }
-            Err(error) => {
-                eprintln!("Модель {} не скачивается: {error}", model.id);
-                self.failure = Some(store_error_text(&error));
-            }
-        }
-    }
-
-    fn stop(&mut self) {
-        // Брошенное скачивание останавливается само, скачанное остаётся.
-        if self.fetch.take().is_some() {
-            self.look_at_models();
+    fn stop(&mut self, window: &WindowController) {
+        // Скачанное остаётся на диске.
+        if let Some(fetch) = self.fetch.take() {
+            fetch.fetching.stop(window);
         }
         self.reach = Reach::Stored;
         self.failure = None;
@@ -196,16 +173,16 @@ impl TranscriptDesk {
     }
 
     /// Модель сменили в настройках. `None` — берут самую точную, как при запуске.
-    pub(super) fn follow_settings(&mut self, model: Option<&str>) {
+    pub(super) fn follow_settings(&mut self, model: Option<&str>, window: &WindowController) {
         let usual = self.models.catalogue().speech.first();
         let usual = usual.map(|model| model.id.clone());
         if let Some(id) = model.map(str::to_owned).or(usual) {
-            self.choose(&id);
+            self.choose(&id, window);
         }
     }
 
     /// Отвечает, стала ли модель другой.
-    fn choose(&mut self, id: &str) -> bool {
+    fn choose(&mut self, id: &str, window: &WindowController) -> bool {
         let mut all = self.models.catalogue().speech.iter();
         let Some(chosen) = all.position(|model| model.id == id) else {
             return false;
@@ -213,56 +190,47 @@ impl TranscriptDesk {
         if chosen == self.chosen {
             return false;
         }
-        self.stop();
+        self.stop(window);
         self.chosen = chosen;
         true
     }
 
-    fn follow_download(&mut self) {
-        let Some(outcome) = self.fetch.as_ref().and_then(|fetch| fetch.download.poll()) else {
-            return;
-        };
-        let Some(fetch) = self.fetch.take() else {
-            return;
-        };
-        self.look_at_models();
-        match outcome {
-            Ok(()) if !fetch.waiting.is_empty() => {
-                let (_, bytes) = fetch.download.progress();
-                let ready_bytes = fetch.ready_bytes + bytes;
-                let Fetch {
-                    waiting,
-                    total_bytes,
-                    then_listen,
-                    ..
-                } = fetch;
-                self.fetch_first(waiting, ready_bytes, total_bytes, then_listen);
-            }
-            Ok(()) => {
-                if fetch.then_listen {
-                    self.reach = Reach::Everything;
+    fn follow_download(&mut self, window: &WindowController) {
+        let looked = self.fetch.as_ref().map(|own| own.fetching.look(window));
+        self.fetched = match looked {
+            None => None,
+            Some(Fetched::Underway { done, total }) => Some((done, total)),
+            Some(ended) => {
+                let then_listen = self.fetch.take().is_some_and(|fetch| fetch.then_listen);
+                match ended {
+                    Fetched::Here => {
+                        if then_listen {
+                            self.reach = Reach::Everything;
+                        }
+                        self.is_ordered = false;
+                    }
+                    Fetched::Failed(why) => self.failure = Some(why),
+                    Fetched::Stopped | Fetched::Underway { .. } => {}
                 }
-                self.is_ordered = false;
+                None
             }
-            Err(error) => {
-                eprintln!("Модель не скачана: {error}");
-                self.failure = Some(store_error_text(&error));
-            }
-        }
+        };
     }
 
     /// Держит заказ и строки вровень с монтажом. Пока на вкладку не смотрят и ни о чём не
     /// просили, диск не трогается.
     fn follow(
         &mut self,
+        window: &WindowController,
         montage: Option<PlayedMontage<'_>>,
-        fixes: &SpeechFixes,
         is_watched: bool,
     ) {
-        self.follow_download();
+        self.follow_models();
+        self.follow_download(window);
+        let fixes = window.document().speech_fixes();
         // Модель могло скачать другое окно программы.
         if is_watched && !self.is_watched && self.fetch.is_none() {
-            self.look_at_models();
+            self.models.ask_to_look();
         }
         self.is_watched = is_watched;
         let Some(montage) = montage else { return };
@@ -320,12 +288,8 @@ impl TranscriptDesk {
     }
 
     fn stage(&self) -> TranscriptStage {
-        if let Some(fetch) = &self.fetch {
-            let (done, _) = fetch.download.progress();
-            return TranscriptStage::Downloading {
-                done: fetch.ready_bytes + done,
-                total: fetch.total_bytes,
-            };
+        if let Some((done, total)) = self.fetched {
+            return TranscriptStage::Downloading { done, total };
         }
         if let Some(reason) = &self.failure {
             return TranscriptStage::Failed(reason.clone());
@@ -363,18 +327,18 @@ impl TranscriptDesk {
 
     /// Дослушивает всё, чего ещё не слышали. Скачивать без прямой просьбы нельзя: модели весят
     /// гигабайты.
-    pub(super) fn listen_to_the_rest(&mut self) {
+    pub(super) fn listen_to_the_rest(&mut self, window: &WindowController) {
         if self.reach == Reach::Stored && self.fetch.is_none() {
-            self.look_at_models();
+            self.models.ask_to_look();
+            self.follow_models();
             if self.model_views[self.chosen].is_ready() {
-                self.start();
+                self.start(window);
             }
         }
     }
 
-    /// Закрытие окна не ждёт ни скачивания, ни сети.
+    /// Закрытие окна не ждёт видеокарты.
     pub(super) fn shutdown(&mut self) {
-        self.fetch = None;
         self.speech.stop();
     }
 }
@@ -384,18 +348,16 @@ impl EditorApp {
         let is_watched = self.workspace.memory().library_visible
             && self.state.library.tab == LibraryTab::Subtitles;
         let montage = self.playback.montage(self.sound.automation());
-        let fixes = self.controller.document().speech_fixes();
-        self.transcript.follow(montage, fixes, is_watched);
+        self.transcript
+            .follow(&self.controller, montage, is_watched);
         self.state.transcript = self.transcript.view();
         if is_watched {
             self.state.transcript.subtitles = self.subtitles_view();
             self.state.transcript.music = self.music_on_montage();
         }
         self.follow_gaps(is_watched);
-        let is_moving = matches!(
-            self.state.transcript.stage,
-            TranscriptStage::Downloading { .. } | TranscriptStage::Listening(_)
-        );
+        // О скачивании расскажет ядро, а доля прослушанного меняется молча.
+        let is_moving = matches!(self.state.transcript.stage, TranscriptStage::Listening(_));
         if is_watched && is_moving {
             context.request_repaint_after(self.config.background.cleaning_interval);
         }
@@ -405,23 +367,22 @@ impl EditorApp {
     /// берёт с диска.
     pub(super) fn read_transcript(&mut self) {
         let montage = self.playback.montage(self.sound.automation());
-        let fixes = self.controller.document().speech_fixes();
-        self.transcript.follow(montage, fixes, true);
+        self.transcript.follow(&self.controller, montage, true);
         self.state.transcript = self.transcript.view();
     }
 
     pub(super) fn apply_transcript_action(&mut self, action: TranscriptAction) {
         match action {
-            TranscriptAction::Start => self.transcript.start(),
-            TranscriptAction::Stop => self.transcript.stop(),
+            TranscriptAction::Start => self.transcript.start(&self.controller),
+            TranscriptAction::Stop => self.transcript.stop(&self.controller),
             TranscriptAction::ChooseModel(id) => {
-                if self.transcript.choose(&id) {
+                if self.transcript.choose(&id, &self.controller) {
                     self.change_settings(|own| own.speech_model = Some(id));
                 }
             }
             TranscriptAction::CreateCaptions(length) => self.create_captions(length),
             TranscriptAction::ExportSubtitles => self.ask_where_to_save_subtitles(),
-            TranscriptAction::Select(span) => self.state.speech_selection.select(span),
+            TranscriptAction::Select(span) => self.state.choose_words(span),
             TranscriptAction::Cut => self.cut_speech(),
             TranscriptAction::Restore => self.restore_speech(),
             TranscriptAction::ToggleKeepMusic => {

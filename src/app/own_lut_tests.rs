@@ -8,9 +8,12 @@ use super::{
 use crate::{
     app::editing_tests::Window,
     editor::{EditorAction, EditorCommand},
-    library::{CreativeEntry, LibraryTab},
+    library::{CardKey, CreativeEntry, LibraryTab},
     model::{creative::EffectKind, ids::ClipId, source_color::SourceColor},
-    state::effect_tile::{EffectTile, TileKey},
+    state::{
+        effect_tile::{EffectTile, TileKey},
+        last_choice::LastChoice,
+    },
     ui::timeline::CreativeDrop,
 };
 use color::{LutInput, Profile};
@@ -179,4 +182,37 @@ fn a_table_can_lie_above_the_montage_and_a_missing_one_is_reported() {
     assert_eq!(app.controller.revision(), before);
     let notice = app.state.last_notice.clone().unwrap();
     assert!(notice.contains("Warm.cube"), "{notice}");
+}
+
+/// Таблицу ещё читают, а человек уже выбрал карточку. Таблица легла на клип, а Delete по-прежнему о карточке.
+#[test]
+fn a_table_read_late_does_not_take_the_choice_away() {
+    for chooses in [false, true] {
+        let mut shop = shop(&[("Warm.cube", CUBE)]);
+        let clip = select_first(&mut shop);
+        let app = shop.window.app();
+        let key = app.state.effects.luts().all()[0].key();
+        app.add_library_lut(key);
+        let source = app.document().media_sources()[0].id();
+        let card = CardKey::Source(source);
+        if chooses {
+            app.state.library.select_tab(LibraryTab::Media);
+            app.state.choose_card(card);
+        }
+        shop.wait("таблица на клипе", |window| {
+            let document = window.harness.state().document();
+            !document
+                .clip(clip)
+                .unwrap()
+                .effects()
+                .instances()
+                .is_empty()
+        });
+        let last = shop.window.app().state.last_choice();
+        if chooses {
+            assert_eq!(last, LastChoice::Card(card));
+        } else {
+            assert!(matches!(last, LastChoice::Effect { .. }), "{last:?}");
+        }
+    }
 }

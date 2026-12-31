@@ -121,7 +121,7 @@ impl EditorApp {
         match action {
             GapsAction::Open => {
                 self.gaps.is_open = true;
-                self.transcript.listen_to_the_rest();
+                self.transcript.listen_to_the_rest(&self.controller);
             }
             GapsAction::Close => {
                 self.gaps.is_open = false;

@@ -1,7 +1,7 @@
 //! Путь пера: точки, которые поставили рукой. Точки те же, что у контура маски, но путь бывает и
 //! незамкнутым, а пределов шейдера у него нет: его рисуют по краям.
 use super::look::{course_of, point_of};
-use crate::model::mask::{ContourPoint, MaskVector};
+use crate::model::mask::{ContourPoint, MaskVector, keeps_point};
 use figures::{Figure, Knot, Track};
 use property::{Form, FormPoint};
 
@@ -81,6 +81,12 @@ impl PenPath {
         let mut points = self.points.clone();
         *points.get_mut(index)? = point;
         Self::new(points)
+    }
+
+    /// Та же ли точка стоит под номером `index`, что была в пути `was`. Соседей убрали или вставили — под этим номером уже другая. Сама
+    /// точка при этом могла сдвинуться.
+    pub fn keeps_point(&self, was: &Self, index: usize) -> bool {
+        keeps_point(&self.points, &was.points, index)
     }
 
     /// Убирает точку. `None` — такой нет или без неё пути не останется.

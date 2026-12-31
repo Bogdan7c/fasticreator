@@ -17,8 +17,9 @@ use std::{
 const RECORDS_FOLDER: &str = "effect-trials";
 /// Своя же программа. Ссылка ядра верна, даже если файл программы заменили после запуска.
 const THIS_PROGRAM: &str = "/proc/self/exe";
-/// Проба исправного эффекта занимает секунды; запас — на сборку длинного шейдера и на очередь.
-const PATIENCE: Duration = Duration::from_secs(90);
+/// Проба исправного эффекта занимает секунды; запас — на сборку длинного шейдера и на очередь. Сам помощник ждёт себя столько же: редактора к тому мигу могло
+/// уже не быть.
+pub(super) const PATIENCE: Duration = Duration::from_secs(90);
 const EXIT_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Проба в отдельном процессе: сбой видеокарты завершит его, а не редактор.

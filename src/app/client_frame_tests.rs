@@ -89,12 +89,19 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let card = Arc::<LentCard>::default();
     let shelves = Shelves::within("/nonexistent");
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
-    card.lend(&gpu(), &shelves, &trials);
+    let (own, neural) = crate::session::works::fake::card();
+    card.lend(Some((&own, &neural)), &shelves, &trials);
     let card = Arc::new(as_asked(&SettingsHome::in_memory(), card));
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let engine = EnginePorts::new(card, desk, &limits);
+    let tools = crate::session::works::fake::tools(card, &desk);
+    let engine = EnginePorts::new(
+        tools,
+        crate::session::works::fake::settings(),
+        desk,
+        &limits,
+    );
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),

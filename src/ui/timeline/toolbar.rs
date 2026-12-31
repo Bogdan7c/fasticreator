@@ -222,7 +222,7 @@ fn show_tools(
         Availability::enabled(),
         config,
     ) {
-        state.timeline.keys.toggle();
+        state.toggle_key_panel();
     }
 }
 

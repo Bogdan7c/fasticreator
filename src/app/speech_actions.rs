@@ -2,28 +2,18 @@
 use super::EditorApp;
 use crate::{
     editor::{EditorAction, EditorCommand},
-    library::LibraryTab,
     model::{
         ids::TrackId,
         project::{GapPolicy, Track},
         sound_care::SoundRole,
     },
-    state::{
-        EditorInputZone, player::TransportAction, speech_selection::SelectedWords,
-        transcript::MusicOnMontage,
-    },
+    state::{player::TransportAction, speech_selection::SelectedWords, transcript::MusicOnMontage},
     ui::{left_library::SpeechCorrection, notices},
 };
 
 impl EditorApp {
-    /// Выделенные слова, если последний щелчок был в них: к ним относится Delete.
-    pub(super) fn selected_speech(&self) -> Option<SelectedWords<'_>> {
-        let is_here = self.state.input_zone() == EditorInputZone::Library
-            && self.state.library.tab == LibraryTab::Subtitles;
-        is_here.then(|| self.speech_words()).flatten()
-    }
-
-    fn speech_words(&self) -> Option<SelectedWords<'_>> {
+    /// Выделенные слова, если они ещё есть в расшифровке.
+    pub(super) fn speech_words(&self) -> Option<SelectedWords<'_>> {
         let lines = &self.state.transcript.lines;
         self.state.speech_selection.words(lines)
     }
@@ -53,8 +43,10 @@ impl EditorApp {
     }
 
     pub(super) fn cut_speech(&mut self) {
+        // Монтаж мог измениться в этом же кадре, а текст на экране ещё прежний: место слова берут уже из нового.
+        self.read_transcript();
         let Some(words) = self.speech_words() else {
-            return;
+            return self.state.notify(notices::WORDS_HAVE_MOVED);
         };
         let document = self.controller.document();
         let rate = document.settings().frame_rate();
@@ -68,8 +60,9 @@ impl EditorApp {
     }
 
     pub(super) fn restore_speech(&mut self) {
+        self.read_transcript();
         let Some(words) = self.speech_words() else {
-            return;
+            return self.state.notify(notices::WORDS_HAVE_MOVED);
         };
         let rate = self.controller.document().settings().frame_rate();
         let places = words.cut_places(rate);

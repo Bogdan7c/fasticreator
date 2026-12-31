@@ -1,14 +1,18 @@
 //! Работы: заказ, исполнение, отмена, итог.
 use super::Hub;
 use crate::{
-    clients::Link,
+    clients::{Client, Link},
     events::{Cause, News},
-    jobs::{Customer, Inputs, JobOrder, JobRun, Outcome, Report, Settled},
-    record,
+    jobs::{
+        Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Overdue, OwnJob,
+        Report, Settled, StopFlag, Unawaited,
+    },
+    reasons, record,
     rights::{Need, Permit},
     time::Now,
 };
-use protocol::{EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use std::path::PathBuf;
 
 impl Hub {
     /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
@@ -26,7 +30,7 @@ impl Hub {
         };
         // Место и зависимости раньше права: иначе отказ «очередь полна» истратил бы разрешение «один раз».
         self.jobs
-            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+            .admits(&order, Some(&customer.standing), &self.limits.jobs)?;
         // Опереться можно только на то, что клиент видит: по другому ответу он узнал бы о чужой работе.
         for base in &order.after {
             self.job(link, *base, now)?;
@@ -38,7 +42,7 @@ impl Hub {
         };
         let permit = self.authorize(link, &need, now)?;
         let id = self.jobs.add(
-            order,
+            (order, StopFlag::default()),
             Some(customer),
             Some(permit),
             waits_for,
@@ -54,7 +58,7 @@ impl Hub {
         &mut self,
         link: Link,
         permits: Vec<Permit>,
-        order: JobOrder,
+        (order, stop): (JobOrder, StopFlag),
         now: Now,
     ) -> Result<JobId, Refusal> {
         self.confirm_all(&permits, now)?;
@@ -63,26 +67,56 @@ impl Hub {
             standing: self.clients.here(link)?.standing.clone(),
         };
         self.jobs
-            .has_room(Some(&customer.standing), &self.limits.jobs)?;
+            .admits(&order, Some(&customer.standing), &self.limits.jobs)?;
         for base in &order.after {
             self.job(link, *base, now)?;
         }
         let waits_for = self.jobs.unfinished(&order.after)?;
         let permit = Permit::of_all(permits);
         let now = self.now.running;
-        let id = self.jobs.add(order, Some(customer), permit, waits_for, now);
+        let ordered = (order, stop);
+        let id = self
+            .jobs
+            .add(ordered, Some(customer), permit, waits_for, now);
         self.settle_up();
         Ok(id)
     }
 
     /// Ядро заводит работу само.
     pub fn order_own_job(&mut self, order: JobOrder, now: Now) -> Result<JobId, Refusal> {
+        self.order_ahead(order, now).map(|own| own.id())
+    }
+
+    /// То же для того, кто готовит впрок: чем работа кончилась, он узнаёт от неё самой. Не взяли из-за полной очереди — позвонят, когда в ней освободится место.
+    pub(crate) fn order_ahead(&mut self, order: JobOrder, now: Now) -> Result<OwnJob, Refusal> {
         let now = self.advance(now);
-        self.jobs.has_room(None, &self.limits.jobs)?;
+        let admitted = self.jobs.admits(&order, None, &self.limits.jobs);
+        self.owes_followers_a_ring |= admitted.is_err();
+        admitted?;
         let waits_for = self.jobs.unfinished(&order.after)?;
-        let id = self.jobs.add(order, None, None, waits_for, now.running);
+        let stop = StopFlag::default();
+        let ordered = (order, stop.clone());
+        let id = self.jobs.add(ordered, None, None, waits_for, now.running);
         self.settle_up();
-        Ok(id)
+        Ok(OwnJob::of(id, &stop))
+    }
+
+    /// Работа перешла из очереди в руки, и там освободилось место.
+    fn note_free_place(&mut self) {
+        if std::mem::take(&mut self.owes_followers_a_ring) {
+            self.ring_for_followers();
+        }
+    }
+
+    /// Своя работа ядру больше не нужна. Клиентскую здесь не трогают.
+    pub(crate) fn recall_own_job(&mut self, job: JobId, now: Now) {
+        let now = self.advance(now);
+        let own = self.jobs.find(job, now.running);
+        if own.is_ok_and(|own| own.job.owner.is_none() && !own.job.state.is_over()) {
+            // Отмену запрещают только клиентам.
+            self.jobs.recall(job, now.running);
+        }
+        self.settle_up();
     }
 
     /// Следующая работа для исполнителя, который умеет `kinds`. `None` — готовых нет:
@@ -91,6 +125,9 @@ impl Hub {
         let now = self.advance(now);
         self.jobs.check_on_executors(now.running);
         let run = self.jobs.start_next(kinds, &self.limits.jobs, now.running);
+        if run.is_some() {
+            self.note_free_place();
+        }
         self.settle_up();
         run
     }
@@ -99,6 +136,9 @@ impl Hub {
     pub fn start_job(&mut self, job: JobId, now: Now) -> Result<JobRun, Refusal> {
         let now = self.advance(now);
         let run = self.jobs.start(job, now.running);
+        if run.is_ok() {
+            self.note_free_place();
+        }
         self.settle_up();
         run
     }
@@ -150,7 +190,7 @@ impl Hub {
         self.settle_job(run, outcome, Inputs::Gone, now)
     }
 
-    fn settle_job(
+    pub(crate) fn settle_job(
         &mut self,
         run: JobRun,
         outcome: Outcome,
@@ -177,6 +217,109 @@ impl Hub {
         }
         self.settle_up();
         settled
+    }
+
+    /// Этот файл работа сделала сама: [`Host::own_file`](crate::Host::own_file).
+    pub(crate) fn add_own_file(&mut self, run: &JobRun, file: PathBuf) {
+        self.jobs.add_own_file(run, file);
+    }
+
+    /// Готовое этой работы пора ставить на место: [`Jobs::begin_publishing`](crate::jobs::Jobs::begin_publishing).
+    pub(crate) fn begin_publishing(
+        &mut self,
+        run: &JobRun,
+        current: Inputs<'_>,
+        now: Now,
+    ) -> Result<(), NotPublished> {
+        let now = self.advance(now);
+        // Право могло кончиться и само, по сроку: такую работу останавливают здесь.
+        self.settle_up();
+        let begun = self.jobs.begin_publishing(run, current, now.running);
+        self.settle_up();
+        begun
+    }
+
+    pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
+        let now = self.advance(now);
+        self.jobs.end_publishing(run, now.running);
+        self.settle_up();
+    }
+
+    /// Готовое этой работы пока не взять: ждут её заказчика.
+    pub(crate) fn await_customer(&mut self, run: &JobRun) {
+        self.jobs.await_customer(run);
+    }
+
+    pub(crate) fn bring_job_again(&mut self, run: &JobRun, now: Now) {
+        let now = self.advance(now);
+        self.jobs.bring_again(run, now.running);
+    }
+
+    /// Нынешнее подключение клиента: права спрашивают у него.
+    pub(crate) fn link_of(&self, client: ClientId) -> Result<Link, Refusal> {
+        let link = self.clients.get(client).map(Client::link);
+        link.ok_or_else(|| Refusal::new(RefusalCode::Forbidden).because(reasons::CONNECTION_CLOSED))
+    }
+
+    /// Кончилась ли она: с итогом, без него или давно забыта.
+    pub(crate) fn is_job_over(&self, job: JobId) -> bool {
+        !self.jobs.is_active(job)
+    }
+
+    /// Работа держится теперь и на этих правах: отзовут любое — остановится и она.
+    pub(crate) fn add_permits(&mut self, run: &JobRun, permits: Vec<Permit>) {
+        self.jobs.add_permits(run, permits);
+    }
+
+    /// Заказчик передумал. Работа с этим знаком уже есть — её отменяют, как любую; ещё нет — она такой и родится. Третьего не бывает:
+    /// регистрируют её под этим же замком.
+    pub(crate) fn recall_order(
+        &mut self,
+        link: Link,
+        stop: &StopFlag,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        if let Some(job) = self.jobs.signed(stop) {
+            return self.cancel_job(link, job, now);
+        }
+        stop.raise();
+        Ok(())
+    }
+
+    /// Делать работы этих видов сейчас некому: стоящие в очереди кончаются этим отказом, и новым отвечают им же.
+    pub(crate) fn turn_away_jobs(&mut self, kinds: &[&str], why: &Refusal, now: Now) {
+        let now = self.advance(now);
+        self.jobs.turn_away(kinds, why, now.running);
+        self.settle_up();
+    }
+
+    /// Исполнители этих видов вернулись.
+    pub(crate) fn take_jobs_again(&mut self, kinds: &[&str]) {
+        self.jobs.take_again(kinds);
+        self.ring_for_followers();
+    }
+
+    /// Ждут ли ещё результата этой работы. Отобрали право, по которому её заказали, или вышел его срок — уже нет: такую останавливают
+    /// вместе с правом.
+    pub(crate) fn expected(&mut self, run: &JobRun, now: Now) -> Option<Expected> {
+        self.advance(now);
+        self.settle_up();
+        self.jobs.expected(run)
+    }
+
+    /// Исполнять работы этих видов больше некому: начатым велено остановиться, стоящие в очереди кончились, а новых не берут.
+    pub fn close_jobs(&mut self, kinds: &[&str], now: Now) {
+        let now = self.advance(now);
+        self.jobs.close(kinds, now.running);
+        self.settle_up();
+    }
+
+    /// Исполнитель, которому велено остановиться, не отвечает: работу заканчивают без него.
+    pub fn stop_waiting_for_job(&mut self, job: JobId, overdue: Overdue, now: Now) -> Unawaited {
+        let now = self.advance(now);
+        let ended = self.jobs.stop_waiting_for(job, overdue, now.running);
+        self.settle_up();
+        ended
     }
 
     /// Отменяет свою работу, владелец — любую. Идущая работа остановится, когда это подтвердит исполнитель.

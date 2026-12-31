@@ -21,17 +21,16 @@ use egui::{Response, Ui};
 /// Выбор ключа щелчком. С Shift или Ctrl ключ добавляется к выбранным. Правая кнопка тоже выбирает:
 /// меню относится к ключу под ней, а если он уже среди выбранных — ко всем.
 pub(super) fn pick(ui: &Ui, response: &Response, key: KeyframeSelection, state: &mut UiState) {
-    let desk = &mut state.timeline.keys;
     if response.clicked() {
         let modifiers = ui.input(hand_modifiers);
         let adds = modifiers.shift || modifiers.command;
         if adds {
-            desk.toggle_selected(key);
+            state.toggle_key(key);
         } else {
-            desk.select(key);
+            state.choose_keys(vec![key]);
         }
-    } else if response.secondary_clicked() && !desk.is_selected(key) {
-        desk.select(key);
+    } else if response.secondary_clicked() {
+        state.point_at_key(key);
     }
 }
 
@@ -45,11 +44,11 @@ pub(super) fn take(
     actions: &mut Vec<TimelineAction>,
     context: &LaneContext<'_>,
 ) -> Option<KeyframeDrag> {
-    let desk = &mut state.timeline.keys;
     if response.drag_started()
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
-        && desk.begin_drag(key, context.frame.time_at_screen_x(context.view, origin.x))
+        && state.take_key(key, context.frame.time_at_screen_x(context.view, origin.x))
     {
+        let desk = &mut state.timeline.keys;
         let known = desk
             .selected()
             .iter()
@@ -62,6 +61,7 @@ pub(super) fn take(
         desk.remember_values(values);
         actions.push(EditorAction::BeginGesture.into());
     }
+    let desk = &mut state.timeline.keys;
     let drag = desk.drag().filter(|drag| drag.holds(key)).cloned()?;
     if response.drag_stopped() {
         desk.end_drag();

@@ -105,7 +105,7 @@ impl ContourDraft {
     }
 
     /// Ставит угол. Сверх предела точек контур не растёт: останется только замкнуть его.
-    pub fn place(&mut self, at: MaskVector) {
+    pub(super) fn place(&mut self, at: MaskVector) {
         if self.points.len() < Contour::MAX_POINTS {
             self.points.push(ContourPoint::corner(at));
             self.bending = true;
@@ -158,21 +158,18 @@ pub struct MaskTool {
     pub fixing: ObjectFixing,
     /// Место маски по цвету на кадре не показывать: видно только саму правку.
     hides_place: bool,
-    /// Последним трогали плеер или инспектор: Delete относится к открытой маске, а не к клипу.
-    owns_delete: bool,
 }
 
 impl MaskTool {
     /// Открывает маску: в просмотре появляются её ручки, в инспекторе — её настройки.
-    pub fn edit(&mut self, mask: MaskId) {
+    pub(super) fn edit(&mut self, mask: MaskId) {
         *self = Self {
             mode: Mode::Editing(mask),
-            owns_delete: true,
             ..Self::default()
         };
     }
 
-    pub fn draw(&mut self, clip: ClipId, owner: MaskOwner) {
+    pub(super) fn draw(&mut self, clip: ClipId, owner: MaskOwner) {
         let draft = ContourDraft {
             clip,
             owner,
@@ -181,7 +178,6 @@ impl MaskTool {
         };
         *self = Self {
             mode: Mode::Drawing(draft),
-            owns_delete: true,
             ..Self::default()
         };
     }
@@ -190,7 +186,6 @@ impl MaskTool {
     pub fn show_object(&mut self, clip: ClipId, owner: MaskOwner) {
         *self = Self {
             mode: Mode::Showing { clip, owner },
-            owns_delete: true,
             ..Self::default()
         };
     }
@@ -232,29 +227,8 @@ impl MaskTool {
         }
     }
 
-    /// Маска, к которой относится Delete.
-    pub fn mask_to_delete(&self) -> Option<MaskId> {
-        self.edited().filter(|_| self.owns_delete)
-    }
-
-    /// Пользователь вернулся к маске: в плеер, где она показана, или к её ручкам в инспекторе.
-    pub const fn claim_delete(&mut self) {
-        self.owns_delete = self.is_open();
-    }
-
-    /// Пользователь занялся таймлайном или библиотекой: клавиши снова относятся к ним.
-    pub const fn release_delete(&mut self) {
-        self.owns_delete = false;
-    }
-
-    pub fn begin(&mut self, gesture: MaskGesture) {
+    pub(super) fn begin(&mut self, gesture: MaskGesture) {
         self.gesture = Some(gesture);
-        self.owns_delete = true;
-    }
-
-    /// Маску сейчас тянут или берут для неё цвет.
-    pub const fn is_held(&self) -> bool {
-        self.gesture.is_some() || self.pick.is_some()
     }
 
     pub const fn gesture(&self) -> Option<&MaskGesture> {
@@ -268,10 +242,9 @@ impl MaskTool {
     }
 
     /// Нажали на цвет.
-    pub fn begin_pick(&mut self, pick: ColorPick) {
+    pub(super) fn begin_pick(&mut self, pick: ColorPick) {
         self.eye.ask(Some(pick.at));
         self.pick = Some(pick);
-        self.owns_delete = true;
     }
 
     pub const fn pick(&self) -> Option<&ColorPick> {
@@ -317,17 +290,5 @@ mod tests {
         assert_eq!(draft.template(), None);
         tool.close();
         assert!(!tool.is_open());
-    }
-
-    #[test]
-    fn delete_belongs_to_the_mask_until_something_else_is_touched() {
-        let mask = IdAllocator::default().mask();
-        let mut tool = MaskTool::default();
-        tool.edit(mask);
-        assert_eq!(tool.mask_to_delete(), Some(mask));
-        tool.release_delete();
-        assert_eq!((tool.mask_to_delete(), tool.edited()), (None, Some(mask)));
-        tool.claim_delete();
-        assert_eq!(tool.mask_to_delete(), Some(mask));
     }
 }

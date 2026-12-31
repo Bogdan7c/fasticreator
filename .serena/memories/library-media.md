@@ -93,7 +93,7 @@ LibraryTab display/order: Media, Audio, Text, Stickers (Graphics), Effects, Tran
 
 ## Missing files (2026-12)
 
-- `app::relink` owns replacement of a missing source: the chosen file is analyzed through the media service first, `check` rejects missing streams, still/video mismatch and material shorter than the clips use. Only then `RelinkMediaSource` is applied.
+- Replacement of a missing source is the service `media.source.relink` (`session/works/relink.rs`, `mem:works`): the file is examined first, `check` rejects missing streams, still/video mismatch and material shorter than the clips use, only then `RelinkMediaSource` comes out. `app::relink` orders it and says how it ended; a file located by another program also clears the mark (`follow_ended_relink`).
 - `ClipVisuals::is_missing` tells the timeline which clips to paint as missing; the list comes from `SaveFlow::unresolved_sources`.
 
 ## First clip sets the project format (2026-12)

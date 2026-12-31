@@ -94,7 +94,7 @@ fn services_do_not_wipe_each_other() {
 #[test]
 fn a_job_adds_its_answers_to_those_of_others() {
     let scene = Falling::new();
-    for entry in 1..=2 {
+    for entry in 1..=3 {
         let (desk, cut) = desk_with_cuts(scene.project.clone(), settings(), |own| own);
         let view = desk.session.view(desk.window).unwrap();
         let bodies = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
@@ -107,15 +107,23 @@ fn a_job_adds_its_answers_to_those_of_others() {
         let run = desk.host.start_next_job(&["sound.hear"]).unwrap();
         let host = desk.host.clone();
         cut.before_entry(entry, move || assert!(host.learn(&bodies)));
-        let versions = InputVersions::new();
-        let done = Outcome::Done(None);
-        let settled = desk.host.finish_job_learning(run, done, &versions, &heard);
+        let settled = learned(&desk, run, &heard);
         assert_eq!(settled, Settled::Accepted);
         assert!(cut.has_happened());
         let now = desk.session.view(desk.window).unwrap().knowledge;
         assert!(now.heard().knows(file()), "вход {entry}");
         assert!(now.bodies_of(&scene.project).is_some(), "вход {entry}");
     }
+}
+
+/// Сдаёт работу, которая принесла только ответы и ни от чего в документе не зависела.
+fn learned(desk: &Desk, run: JobRun, learned: &Learned) -> Settled {
+    let end = JobEnd {
+        told: None,
+        inputs: &|_: &_, _: &_| InputVersions::new(),
+        learned: Some(learned),
+    };
+    desk.host.finish_job_with(run, &end)
 }
 
 /// Работа знала свой документ, а версий входов не назвала. Проект с тех пор сменили: её ответы новому не нужны, даже если
@@ -132,7 +140,7 @@ fn a_job_of_the_former_project_teaches_nothing() {
         None,
     ];
     for input in inputs {
-        for entry in 0..=2 {
+        for entry in 0..=3 {
             let (desk, cut) = desk_with_cuts(scene.project.clone(), settings(), |own| own);
             let view = desk.session.view(desk.window).unwrap();
             let late = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
@@ -151,14 +159,36 @@ fn a_job_of_the_former_project_teaches_nothing() {
             } else {
                 cut.before_entry(entry, open);
             }
-            let versions = InputVersions::new();
-            let done = Outcome::Done(None);
-            let settled = desk.host.finish_job_learning(run, done, &versions, &late);
+            let settled = learned(&desk, run, &late);
             assert_eq!(settled, Settled::Outdated, "{input:?}, вход {entry}");
             let now = desk.session.view(desk.window).unwrap();
             assert!(now.knowledge.bodies_of(&now.confirmed).is_none());
         }
     }
+}
+
+/// Работу заказали для нынешнего проекта, а ответы она принесла о прежнем. Номера в них те же, но говорят они не о нём.
+#[test]
+fn answers_about_another_project_are_not_learned() {
+    let scene = Falling::new();
+    let desk = desk_of(&scene);
+    let view = desk.session.view(desk.window).unwrap();
+    let former = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
+    let former = view.learned(former);
+    drop(desk.host.open(opened(scene.project.clone())).unwrap());
+    let order = JobOrder {
+        input: Some(JobInput {
+            variant: MAIN,
+            revision: desk.revision(),
+        }),
+        ..JobOrder::new("physics.solve", Priority::Interactive)
+    };
+    desk.host.order_job(order).unwrap();
+    let run = desk.host.start_next_job(&["physics.solve"]).unwrap();
+    let settled = learned(&desk, run, &former);
+    assert_ne!(settled, Settled::Accepted);
+    let now = desk.session.view(desk.window).unwrap();
+    assert!(now.knowledge.bodies_of(&now.confirmed).is_none());
 }
 
 fn once(desk: &Desk, name: &str) -> OnceKey {

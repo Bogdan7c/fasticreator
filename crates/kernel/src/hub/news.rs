@@ -9,8 +9,8 @@ use crate::{
     time::Now,
 };
 use protocol::{
-    ClientId, EventNumber, Grant, Job, Lease, Participant, Question, Refusal, RefusalCode,
-    RefusalNote, Right, Subscribe, Topic, Value, VariantId,
+    ClientId, EventBody, EventNumber, Grant, Job, Lease, Participant, Question, Refusal,
+    RefusalCode, RefusalNote, Right, Subscribe, Topic, Value, VariantId,
 };
 use std::collections::BTreeMap;
 
@@ -53,6 +53,9 @@ impl Hub {
     }
 
     pub(super) fn tell(&mut self, news: News, permit: Option<Permit>) -> EventNumber {
+        if moves_followers(&news.body) {
+            self.for_followers.ring();
+        }
         let (posted, forgotten) = self.stream.add(news, permit, self.limits.events.kept);
         self.spent.leave_all(forgotten);
         for client in self.clients.iter_mut() {
@@ -210,5 +213,18 @@ impl Hub {
         if is_worth_telling {
             self.post(News::refused(cause, told));
         }
+    }
+}
+
+/// Меняет ли эта новость то, что готовят впрок. Доля идущей работы — нет: она приходит по многу раз в секунду, и от неё ничего не стало нужнее.
+fn moves_followers(body: &EventBody) -> bool {
+    match body {
+        EventBody::Edited { .. }
+        | EventBody::Undone { .. }
+        | EventBody::Reverted { .. }
+        | EventBody::VariantsChanged { .. }
+        | EventBody::SettingsChanged { .. } => true,
+        EventBody::Job { job } => job.state.is_over(),
+        _ => false,
     }
 }

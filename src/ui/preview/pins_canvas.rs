@@ -18,7 +18,7 @@ use crate::{
         pins::{PinKnob, PinPlace},
         project::Clip,
     },
-    state::{UiState, canvas::ProjectPoint, pin_tool::PinGrip},
+    state::{UiState, canvas::ProjectPoint, last_choice::LastChoice, pin_tool::PinGrip},
 };
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
@@ -46,7 +46,7 @@ pub(super) fn show(
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
     let is_accent = true;
     if overlay_button(ui, button, "Done", "Finish pins", is_accent, config).clicked() {
-        state.pin_tool.close();
+        state.leave_pins();
         return Some(Vec::new());
     }
     let response = ui.interact(
@@ -74,6 +74,10 @@ pub(super) fn show(
     };
     let actions = desk.follow(ui, &response, state);
     desk.paint(ui, &response, placement.stage, state, config);
+    if let Some(pin) = state.pin_tool.chosen() {
+        let clip = clip.id();
+        state.see(LastChoice::Pin { clip, pin });
+    }
     Some(actions)
 }
 
@@ -115,7 +119,7 @@ impl Desk<'_> {
             && let Some(pin) = self.pin_under(pointer)
         {
             let offset = self.shown.on_frame(pin.place).minus(self.on_frame(pointer));
-            state.pin_tool.hold(PinGrip {
+            state.hold_pin(PinGrip {
                 pin: pin.number,
                 clip: self.clip.clone(),
                 offset,
@@ -138,7 +142,7 @@ impl Desk<'_> {
             && let Some(pointer) = response.interact_pointer_pos()
         {
             match self.pin_under(pointer) {
-                Some(pin) => state.pin_tool.choose(Some(pin.number)),
+                Some(pin) => state.choose_pin(self.clip.id(), Some(pin.number)),
                 None => {
                     let place = self.shown.untouched(self.on_frame(pointer));
                     let edit = PinEdit::Add {

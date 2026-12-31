@@ -3,9 +3,11 @@
 //! У адаптеров её нет: чужой клиент просит о том же через [`Actions`](super::Actions), и решает за него программа.
 use super::{
     Session, Shared,
+    endings::{InputsNow, JobEnd},
     lock::{Lock, LockCost},
     ports::Ports,
     reads::Frozen,
+    results::{Finished, JobEdit},
     saving::WorkVersion,
     state::{FIRST_WORLD, Inside, Planted, named},
 };
@@ -13,10 +15,13 @@ use crate::{
     bell::Ear,
     events::News,
     hub::Hub,
-    jobs::{JobOrder, JobRun, Outcome, Report, ResultIs, Settled},
+    jobs::{
+        JobOrder, JobRun, NotPublished, Outcome, Overdue, PROJECT_INPUT, Report, ResultIs, Settled,
+        Unawaited,
+    },
     limits::{HubLimits, SessionLimits},
     reasons, record,
-    rights::Rights,
+    rights::{RealPath, Rights},
     time::Now,
 };
 use document::{
@@ -30,17 +35,18 @@ use document::{
 };
 use operations::Access;
 use protocol::{
-    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId,
-    ProjectOpened, ProjectSaved, Refusal, RefusalCode, Revision, SessionId, VariantId,
+    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, Job, JobId, ProjectId,
+    ProjectOpened, ProjectSaved, Refusal, RefusalCode, Revision, Right, SessionId, VariantId,
 };
 use std::{
+    path::PathBuf,
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
     time::Duration,
 };
 
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
 #[derive(Clone)]
-pub struct Host(Session);
+pub struct Host(pub(super) Session);
 
 /// Почему чужих правок сейчас не берут.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -137,6 +143,11 @@ pub struct Settings {
 pub struct ProjectTurn(pub(super) u64);
 
 impl ProjectTurn {
+    /// Для него ли считала эта работа. Работа, которой до проекта нет дела, — не для него.
+    pub fn is_of(self, job: &Job) -> bool {
+        job.versions.get(PROJECT_INPUT) == Some(&self.0)
+    }
+
     /// С него сессия начинает.
     pub const FIRST: Self = Self(FIRST_WORLD);
 }
@@ -158,9 +169,6 @@ pub struct Learned {
     pub told: Knowledge,
 }
 
-/// Имя, под которым среди версий входа работы лежит номер проекта.
-const PROJECT_INPUT: &str = "project";
-
 /// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
 /// новый не ложится. `project` — каким по счёту он открыт.
 pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
@@ -176,6 +184,7 @@ impl Inside {
         let former = main.editor.open(opening);
         self.spent.leave(former);
         self.enter_world(project, planted, now);
+        self.hub.ring_for_followers();
         record::opened(self.branches.main().revision());
     }
 
@@ -191,7 +200,7 @@ impl Inside {
         self.world.number == about.0 && known.revision() == seen
     }
 
-    fn learn(&mut self, knowledge: Knowledge) {
+    pub(super) fn learn(&mut self, knowledge: Knowledge) {
         // Файлы, песни и лица у веток одни и те же, и номера у них общие: ответ о них годится всем.
         for (_, branch) in self.branches.each_mut() {
             let former = branch.editor.knowledge().clone();
@@ -199,6 +208,7 @@ impl Inside {
             self.spent.leave(former);
         }
         self.spent.leave(knowledge);
+        self.hub.ring_for_followers();
     }
 }
 
@@ -456,8 +466,15 @@ impl Host {
         self.0.within(|inside, _| inside.hub.ear_for_tick())
     }
 
-    pub fn ear_for_executors(&self) -> Ear {
-        self.0.within(|inside, _| inside.hub.ear_for_executors())
+    /// Будит исполнителя, который берётся за работы этих видов: [`Hub::ear_for_executors`](crate::Hub::ear_for_executors).
+    pub fn ear_for_executors(&self, kinds: &[&str]) -> Ear {
+        self.0
+            .within(|inside, _| inside.hub.ear_for_executors(kinds))
+    }
+
+    /// Будит того, кто смотрит за исполнителями и сдаёт отложенное: [`Hub::ear_for_overseers`](crate::Hub::ear_for_overseers).
+    pub fn ear_for_overseers(&self) -> Ear {
+        self.0.within(|inside, _| inside.hub.ear_for_overseers())
     }
 
     /// Программа заводит работу сама.
@@ -500,53 +517,53 @@ impl Host {
         })
     }
 
-    /// То же, когда работа посчитала ответы службы: документ узнаёт их, только если результат принят, и под тем же замком.
-    pub fn finish_job_learning(
+    /// То же, когда входы считает сама служба: сверяют их и кончают работу под одним замком, поэтому правка между ними не проскочит. Вместе с
+    /// итогом работа может принести ответы для всех служб.
+    pub fn finish_job_with(&self, run: JobRun, end: &JobEnd<'_>) -> Settled {
+        self.0.finish_with(run, end)
+    }
+
+    /// Готовый файл пора ставить на место. Можно — входы сверены, а велят остановиться теперь — файл, который уже встаёт, всё равно встанет; дальше либо
+    /// [`end_publishing`](Self::end_publishing), либо сам конец работы. Нельзя — готовое никому не нужно, и чем работа кончится, сказано в отказе.
+    pub fn begin_publishing(
         &self,
-        run: JobRun,
-        outcome: Outcome,
-        current: &InputVersions,
-        learned: &Learned,
-    ) -> Settled {
-        let mut current = current.clone();
-        let mut finishing = Some((run, outcome));
-        loop {
-            let known = self.0.within(|inside, _| inside.known_about(learned.about));
-            let joined = known.map(|known| {
-                let joined = known.joined_by(&learned.seen, &learned.told);
-                (known.revision(), joined)
-            });
-            let settled = self.0.within(|inside, now| {
-                let is_current = |(seen, _): &(KnowledgeRevision, Knowledge)| {
-                    inside.knows_as_of(learned.about, *seen)
-                };
-                let is_current = joined.as_ref().map(is_current);
-                // Набор сводили с прежним, а проект ещё тот же: сводят заново.
-                if is_current == Some(false) && inside.world.number == learned.about.0 {
-                    inside.spent.leave(joined);
-                    return None;
-                }
-                let (run, outcome) = finishing.take()?;
-                current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
-                let settled = if is_current == Some(true) {
-                    inside.hub.finish_job(run, outcome, &current, now)
-                } else {
-                    // Ответы о проекте, которого нет, не нужны, какие бы версии работа ни назвала.
-                    inside.hub.finish_job_for_nothing(run, outcome, now)
-                };
-                match joined {
-                    Some((_, joined)) if settled == Settled::Accepted => inside.learn(joined),
-                    late => inside.spent.leave(late),
-                }
-                Some(settled)
-            });
-            if let Some(settled) = settled {
-                if settled == Settled::Accepted {
-                    self.0.tell_who_waited();
-                }
-                return settled;
-            }
-        }
+        run: &JobRun,
+        inputs: &InputsNow<'_>,
+    ) -> Result<(), NotPublished> {
+        self.0.begin_publishing(run, inputs)
+    }
+
+    /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.
+    pub fn end_publishing(&self, run: &JobRun) {
+        self.0
+            .within(|inside, now| inside.hub.end_publishing(run, now));
+    }
+
+    /// Готовое, которое не взяли сразу, несут снова. С этого мига зависшему диску молчать опять нельзя.
+    pub fn bring_job_again(&self, run: &JobRun) {
+        self.0
+            .within(|inside, now| inside.hub.bring_job_again(run, now));
+    }
+
+    /// Файл, до которого дошла работа. Куда ведёт путь, узнают здесь, в потоке исполнителя, и сразу сверяют право заказчика: при заказе диска
+    /// не касались. Открывают и называют в правке только то, что ответили.
+    ///
+    /// Владельца велено спрашивать — отказ приходит с вопросом: заказать ещё раз можно, когда он ответит.
+    pub fn enter_file(&self, run: &JobRun, right: Right, path: &str) -> Result<RealPath, Refusal> {
+        self.0.enter_file(run, right, path)
+    }
+
+    /// Файл, который работа сделала сама: чужого в нём нет, и назвать его в правке она вправе, не спрашивая. Путь сверят буква в букву.
+    pub fn own_file(&self, run: &JobRun, file: PathBuf) {
+        self.0
+            .within(|inside, _| inside.hub.add_own_file(run, file));
+    }
+
+    /// То же, когда итог работы — правка документа. Пакет выходит обычной транзакцией от имени заказчика и под тем же замком, под
+    /// которым принимают работу: не бывает ни правки без итога, ни итога без правки. Сам расчёт к этому мигу закончен, а пакет
+    /// готовят вне замка.
+    pub fn finish_job_editing(&self, run: JobRun, edit: &JobEdit<'_>) -> Finished {
+        self.0.finish_editing(run, edit)
     }
 
     /// С этого мига чужим клиентам отвечают отказом, а всё, что подтвердили раньше, в документе уже есть: последней записи никого не
@@ -557,7 +574,43 @@ impl Host {
 
     /// Этой причины больше нет.
     pub fn accept_edits(&self, why: NoEdits) {
-        self.0.within(|inside, _| inside.no_edits.remove(&why));
+        self.0.within(|inside, _| {
+            // Готовые итоги работ тоже ждали, чем это кончится. Окно зовёт сюда каждый кадр, и будить без перемены некого.
+            if inside.no_edits.remove(&why) {
+                inside.hub.ring_for_overseers();
+            }
+        });
+    }
+
+    /// Программа заканчивает, и исполнять работы этих видов больше некому: идущим велено остановиться, стоящие в очереди кончились, а
+    /// заказ, который составляли в этот миг, получит отказ. Обратного хода нет.
+    pub fn close_jobs(&self, kinds: &[&str]) {
+        self.0
+            .within(|inside, now| inside.hub.close_jobs(kinds, now));
+    }
+
+    /// Делать такое сейчас некому: все исполнители зависли. Стоящее в очереди кончается этим отказом, а не ждёт вечно, и заказ, который
+    /// составляли в этот миг, получит его же. Начатого не трогают.
+    pub fn turn_away_jobs(&self, kinds: &[&str], why: &Refusal) {
+        self.0
+            .within(|inside, now| inside.hub.turn_away_jobs(kinds, why, now));
+    }
+
+    /// Исполнители вернулись, и такие работы снова берут. После [`close_jobs`](Self::close_jobs) — уже нет.
+    pub fn take_jobs_again(&self, kinds: &[&str]) {
+        self.0.within(|inside, _| inside.hub.take_jobs_again(kinds));
+    }
+
+    /// Кончилась ли эта работа. Исполнитель её при этом мог и не уйти: завис вместе с диском.
+    pub fn is_job_over(&self, job: JobId) -> bool {
+        self.0.within(|inside, _| inside.hub.is_job_over(job))
+    }
+
+    /// Исполнитель, которому велено остановиться, не отвечает: чтение зависло вместе с диском. Работа кончается без него, а то, что он
+    /// принесёт позже, никому уже не нужно. `overdue` — чего от него не дождались: сдвинулась она с того места — с ней ничего не делают.
+    pub fn stop_waiting_for_job(&self, job: JobId, overdue: Overdue) -> Unawaited {
+        self.0
+            .within(|inside, now| inside.hub.stop_waiting_for_job(job, overdue, now))
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

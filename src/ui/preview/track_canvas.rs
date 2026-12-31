@@ -18,7 +18,7 @@ use crate::{
         time::Time,
         tracking::{Corners, SurfaceFit, Trust},
     },
-    state::{UiState, canvas::ProjectPoint, surface_search::SurfacePhase},
+    state::{UiState, canvas::ProjectPoint, last_choice::LastChoice, surface_search::SurfacePhase},
 };
 use egui::{
     CursorIcon, Event, MouseWheelUnit, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
@@ -247,7 +247,7 @@ fn hint_for(state: &UiState) -> String {
 
 /// Рамки идущих поисков и открытого предмета. Их видно, пока выделен клип, к которому они
 /// относятся: на чужом кадре они только мешали бы.
-fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &KnownProject<'_>, at: Time) {
+fn paint_objects(brush: &Brush<'_>, state: &mut UiState, document: &KnownProject<'_>, at: Time) {
     let Some(selected) = document.sole_subject(state.selection().clips()) else {
         return;
     };
@@ -275,6 +275,13 @@ fn paint_objects(brush: &Brush<'_>, state: &UiState, document: &KnownProject<'_>
             // Под углами поверхности линия пути только мешала бы.
             paint_object(brush, document, &shown, known.surface(), at);
         }
+    }
+    // Чинят предмет или поправляют его углы — он на кадре тоже, только рисует его другой инструмент.
+    let host = open_on_clip(state, document, at).map(|shown| shown.clip().id());
+    if let Some(open) = tool.open_object()
+        && host.is_some_and(|host| clip_in_sight(document, host, at).is_some())
+    {
+        state.see(LastChoice::Tracked(open));
     }
 }
 

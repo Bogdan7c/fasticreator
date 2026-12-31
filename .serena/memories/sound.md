@@ -20,7 +20,7 @@ Human-readable: `docs/editing.md` (Громкость и сведение), `doc
 - Check the guess on real files: `FASTICREATOR_LISTEN=a:b cargo test -p media-engine --lib what_is_heard -- --ignored --nocapture`.
 - `crates/engine/src/automation`: `SoundAutomation::of(plan, &Hearing)` -> `role(track)`, `ducking(track)`, `levelling(clip)`. Levelled voice = `VOICE_LUFS` (-18). Player, export helper (`listen_to`) and timeline waveforms use the same curves.
 - `src/app/sound_keeper.rs` owns `Hearing` and the current automation; files are heard by the same job that draws waveforms.
-- `src/app/sound_balance/`: `SoundBalancer` (thread, progress, stop, restarts when the revision changed) and `work.rs` (even voices, place tracks alone, fit master with verification). Result = one `EditorCommand::Group`. Idempotent. Works on the ROOT montage only. `app/balance_actions.rs` applies it outside gestures, waits while a compound is open, stops on undo (redo must survive). The draft drops solo; unreadable files are skipped.
+- `crates/engine/src/sound_balance`: `balance(montage, target LUFS, &mut Hearing, &Watch)`, a blocking calculation without a thread of its own (even voices, place tracks alone, fit master with verification). Idempotent; an empty command list = nothing to change. Root montage only. The draft drops solo; unreadable files are skipped. The service is `sound.balance` (`mem:works`): lands as one edit even while a compound is open, waits only for the hand. `app/balance_actions.rs` orders it, orders again when it is outdated, stops it on undo (redo must survive).
 
 ## Document
 - `model/project/track_effects.rs`: `Track.effects`, `TrackEffectChange`, `EditorCommand::ChangeTrackEffects`. Audio tracks and sound effects only, no keyframes, allowed on locked tracks (like the volume). Fold moves them inside, unfold puts them back; file format 9.
@@ -56,7 +56,6 @@ Done on clips, see `mem:neural`.
 - `AudioMixer::start_over` = new start or jump: forgets heard/arrived marks, tails, read-ahead, limiter and effect state; files stay open. Without it a deleted clip rings again after a restart.
 - `playback/sound/{dial,pulse}.rs`: the card callback takes no locks and does not allocate (test reads the source of the four callback files against an allow-list). ~1 s without callbacks or a cpal error -> device reopened, picture goes on by the system clock. `Player::card_report()`, `Player::set_soft_edge` (limits in `SoftEdge`; not yet a user setting).
 - Tests: `restart_tests`, `lock_free`, `restart`, `audio/golden.rs` (bit-exact golden mixes).
-- `crates/engine/src/sound_balance` (was `src/app/sound_balance`).
 
 ## Sound graph (27.12.2026, not yet in the document or window)
 - `crates/sound`: node folders (`node.toml` + `node.wgsl`), graph check, time, strikes and curves, shader texts, CPU reference. No GPU, no FFmpeg. `crates/media-engine/src/audio/on_card`: `SoundWorkshop::prepare -> TrackGraph -> AudioEffect::Graph`, runs on `Lane::Sound`, last shader writes `HostOutput`.

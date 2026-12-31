@@ -4,8 +4,10 @@
 //! из-за которой исправный эффект выглядел бы опасным.
 use super::{
     Outcome, Refusal,
+    process::PATIENCE,
     records::{Record, Records},
 };
+use crate::helper_channel::end_now;
 use effect_catalog::{Effect, EffectFiles};
 use media_engine::{
     Gpu, Validation,
@@ -45,7 +47,18 @@ impl TrialTask {
 
 /// Проводит одну пробу по заданию из stdin.
 pub fn run() -> ExitCode {
-    match read_task().and_then(|task| perform(&task)) {
+    let watched = std::thread::Builder::new()
+        .name("effect-patience".into())
+        .spawn(|| {
+            // Вход закрыт с самого начала: пробу доводят до конца и без редактора, чтобы осталась не метка, а итог. Но зависшую убить было бы уже некому.
+            std::thread::sleep(PATIENCE);
+            end_now()
+        });
+    let watched = watched.map_err(|error| error.to_string());
+    match watched
+        .and_then(|_| read_task())
+        .and_then(|task| perform(&task))
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
             eprintln!("effect: проба не состоялась: {reason}");

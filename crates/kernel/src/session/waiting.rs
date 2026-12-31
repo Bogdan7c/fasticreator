@@ -103,6 +103,7 @@ impl Inside {
             }
         }
         self.awaited.push(awaited);
+        self.hub.ring_for_followers();
     }
 
     /// Отвечает, ждала ли эта просьба чего-нибудь до сих пор.

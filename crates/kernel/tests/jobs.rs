@@ -234,10 +234,12 @@ fn a_late_result_does_not_overwrite_new_work() {
         let result = Outcome::Done(Some(24.into()));
         (id, hub.finish_job(run, result, current, at(2)))
     };
-    let mut unrelated = versions(1);
-    unrelated.insert("media:8".to_owned(), 99);
-    let (fresh, settled) = finish(&mut hub, &unrelated);
-    assert_eq!(settled, Settled::Accepted, "чужой вход ему не важен");
+    let (fresh, settled) = finish(&mut hub, &versions(1));
+    assert_eq!(settled, Settled::Accepted);
+    let mut with_one_more = versions(1);
+    with_one_more.insert("media:8".to_owned(), 99);
+    let (_, settled) = finish(&mut hub, &with_one_more);
+    assert_eq!(settled, Settled::Outdated, "этого входа считавший не видел");
     let (stale, settled) = finish(&mut hub, &versions(2));
     assert_eq!(settled, Settled::Outdated);
     let (_, settled) = finish(&mut hub, &InputVersions::new());
@@ -309,7 +311,7 @@ fn what_already_happened_is_stronger_than_a_cancel() {
         let need = Need::new(Right::ReadSources);
         let job = hub.order_job(client, &need, video, at(0)).unwrap();
         let run = next(&mut hub, at(1));
-        let mut ear = hub.ear_for_executors();
+        let mut ear = hub.ear_for_executors(&[PROBE]);
         assert!(!ear.has_news());
         hub.cancel_job(client, job, at(2)).unwrap();
         assert!(ear.has_news(), "исполнителя не позвали");
@@ -339,6 +341,7 @@ fn limits_stop_a_job_and_say_which_one() {
     limited.limits = JobLimits {
         run_ms: Some(10_000),
         memory_bytes: Some(1000),
+        ..JobLimits::default()
     };
     let slow = own(&mut hub, limited.clone());
     let run = next(&mut hub, at(0));
@@ -390,13 +393,13 @@ fn a_lost_executor_is_noticed() {
     after.after = vec![job];
     let after = own(&mut hub, after);
     let run = next(&mut hub, at(0));
-    let mut ear = hub.ear_for_executors();
+    let mut ear = hub.ear_for_tick();
     let crashed = std::thread::spawn(move || {
         let _held = run;
         std::panic::panic_any("исполнитель упал");
     });
     assert!(crashed.join().is_err());
-    assert!(ear.has_news(), "остальные исполнители разбужены");
+    assert!(ear.has_news(), "сессия закроет её сама");
     assert!(hub.start_next_job(&[PROBE], at(1)).is_none());
     let reason = reason_of(state(&mut hub, owner, job));
     assert_eq!(reason, reasons::JOB_EXECUTOR_LOST);
@@ -441,7 +444,7 @@ fn a_lost_executor_is_noticed_without_other_executors() {
 #[test]
 fn an_executor_sleeps_until_there_is_work() {
     let hub = std::sync::Mutex::new(hub());
-    let mut ear = hub.lock().unwrap().ear_for_executors();
+    let mut ear = hub.lock().unwrap().ear_for_executors(&[PROBE, PROXY]);
     let base = own(&mut hub.lock().unwrap(), order(PROXY, Priority::Background));
     assert!(ear.has_news());
     let mut waiting = order(PROBE, Priority::Interactive);
@@ -534,6 +537,20 @@ fn progress_is_told_now_and_then() {
     }
     let heard = hear(&mut hub, owner, at(3));
     assert_eq!(heard.events.len(), 2, "раз в секунду, а не сто раз");
+    // Исполнитель замолчал, и последнее его слово ещё не сказано: за ним придёт сторож.
+    let due = Duration::from_millis(3_040);
+    assert_eq!(hub.next_deadline(), Some(due));
+    hub.tick(Now {
+        running: due,
+        ..at(0)
+    });
+    let heard = hear(&mut hub, owner, at(4));
+    let [EventBody::Job { job, .. }] = bodies(&heard)[..] else {
+        panic!("о последней доле не сказали: {heard:?}");
+    };
+    let progress = Some(0.99);
+    assert_eq!(job.state, JobState::Running { progress });
+    assert_eq!(hub.next_deadline(), None, "второй раз о том же не говорят");
     // Снимок знает последнее слово исполнителя.
     let progress = Some(0.99);
     assert_eq!(state(&mut hub, owner, id), JobState::Running { progress });
@@ -624,6 +641,126 @@ fn work_stops_with_the_session() {
     let run = next(&mut hub, at(0));
     drop(hub);
     assert!(run.should_stop());
+}
+
+/// Момент с точностью до миллисекунды.
+fn moment(milliseconds: u64) -> Now {
+    Now {
+        running: Duration::from_millis(milliseconds),
+        ..at(0)
+    }
+}
+
+/// Работа, которой можно молчать десять секунд.
+fn may_be_silent(kind: &str) -> JobOrder {
+    JobOrder {
+        limits: JobLimits {
+            silent_ms: Some(10_000),
+            ..JobLimits::default()
+        },
+        ..order(kind, Priority::Interactive)
+    }
+}
+
+/// Приходит ко всем срокам ядра до этого мига и отвечает, когда работе велели остановиться.
+fn stopped_at(hub: &mut Hub, run: &JobRun, until: u64) -> Option<u64> {
+    while let Some(due) = hub.next_deadline() {
+        let due = u64::try_from(due.as_millis()).unwrap();
+        if due > until {
+            return None;
+        }
+        hub.tick(moment(due));
+        if run.should_stop() {
+            return Some(due);
+        }
+    }
+    None
+}
+
+/// Меряют молчание, а не время: честная работа идёт хоть сутки, а замолчавшую останавливают и говорят почему. Доля и шаг — одинаково признаки жизни.
+#[test]
+fn a_silent_work_is_stopped_and_a_long_one_is_not() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let job = own(&mut hub, may_be_silent(PROBE));
+    // Очередь — не молчание.
+    hub.tick(moment(60_000));
+    let run = next(&mut hub, moment(60_000));
+    let pulse = run.pulse();
+    let mut now = 60_000;
+    for step in 0..1_000 {
+        now += 9_000;
+        assert_eq!(stopped_at(&mut hub, &run, now), None, "{now}");
+        if step % 2 == 0 {
+            pulse.beat();
+        } else {
+            hub.report_job(&run, Report::default(), moment(now));
+        }
+    }
+    let stopped = stopped_at(&mut hub, &run, now + 60_000).expect("молчания не заметили");
+    let silent = stopped - now;
+    assert!((10_000..=12_500).contains(&silent), "{silent}");
+    assert_eq!(state(&mut hub, owner, job), JobState::Stopping);
+    self::stopped(&mut hub, run, moment(stopped));
+    let JobState::Failed { refusal } = state(&mut hub, owner, job) else {
+        panic!("замолчавшая работа кончилась не отказом");
+    };
+    assert_eq!(refusal.reason.as_deref(), Some(reasons::JOB_SILENT));
+    assert_eq!(refusal.details["seconds"], 10);
+    assert_eq!(hub.next_deadline(), None);
+}
+
+/// Стоять на паузе и ставить готовое на место — не молчать. Отсчёт начинается, когда работа снова идёт.
+#[test]
+fn a_paused_work_is_not_silent() {
+    let mut hub = hub();
+    own(&mut hub, may_be_silent(PROBE));
+    let run = next(&mut hub, at(0));
+    hub.pause_job(&run, moment(9_000)).unwrap();
+    assert_eq!(stopped_at(&mut hub, &run, 1_000_000), None);
+    hub.resume_job(&run, moment(1_000_000)).unwrap();
+    assert_eq!(stopped_at(&mut hub, &run, 1_009_000), None);
+    let stopped = stopped_at(&mut hub, &run, 1_020_000).unwrap();
+    assert!(stopped >= 1_010_000, "{stopped}");
+}
+
+/// Звонок у каждого свой: чужая работа не будит никого, а новости одной работы слышит только она.
+#[test]
+fn everyone_hears_only_about_his_own() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let mut probing = hub.ear_for_executors(&[PROBE]);
+    let mut making = hub.ear_for_executors(&[PROXY]);
+    let mut overseer = hub.ear_for_overseers();
+    let probe = own(&mut hub, order(PROBE, Priority::Interactive));
+    assert!(probing.has_news() && !making.has_news() && !overseer.has_news());
+    let after = JobOrder {
+        after: vec![probe],
+        ..order(PROXY, Priority::Interactive)
+    };
+    own(&mut hub, after);
+    assert!(!making.has_news(), "начинать её ещё рано");
+    let run = next(&mut hub, at(0));
+    let mut own_ear = run.ear();
+    for _ in 0..100 {
+        run.waker().wake();
+        hub.report_job(&run, Report::default(), at(0));
+    }
+    assert!(own_ear.has_news());
+    assert!(!probing.has_news() && !making.has_news() && !overseer.has_news());
+    done(&mut hub, run, at(1));
+    assert!(making.has_news(), "её основа готова");
+    assert!(!probing.has_news());
+
+    let probe = own(&mut hub, order(PROBE, Priority::Interactive));
+    let run = hub.start_next_job(&[PROBE], at(1)).unwrap();
+    let mut own_ear = run.ear();
+    let _ = (probing.has_news(), making.has_news());
+    hub.cancel_job(owner, probe, at(1)).unwrap();
+    assert!(own_ear.has_news(), "сама работа");
+    assert!(overseer.has_news(), "и тот, кто за ней смотрит");
+    assert!(!making.has_news());
+    stopped(&mut hub, run, at(1));
 }
 
 /// Номера, которые клиенты держат у себя, считаются с заданного: у нового запуска ядра под ними не окажется чужого.

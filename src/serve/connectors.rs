@@ -11,7 +11,9 @@ use crate::{
         ClientSettings, EnginePorts, ProgramPorts,
         door::{ConnectorView, DoorAction, DoorAnswer, DoorDesk, Level, OwnerIs, Profile},
         project::{Errands, ProjectActions, ProjectHome},
+        works::Choices,
     },
+    workspace::WorkspaceSettings,
 };
 use kernel::Opened;
 use protocol::ConnectorId;
@@ -28,6 +30,7 @@ Options of add:
   --folder <folder>  where it may read and write files; can be repeated
   --export           it may export videos without asking
   --diagnostics      it may read the records of the black box
+  --network          it may download the models of neural networks
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
   --change-shelves   it may change your presets, curves, title styles, templates and fonts
@@ -162,7 +165,8 @@ impl Desk {
             &limits,
             Default::default(),
             Arc::new(actions),
-            &EnginePorts::absent(),
+            // Служб у этой программы нет, и настройки им ни к чему.
+            &EnginePorts::absent(Choices::of(|| WorkspaceSettings::default().of_works()))?,
             ProgramPorts::default(),
         )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);

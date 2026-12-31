@@ -7,7 +7,7 @@ mod paint;
 
 use super::TimelineAction;
 use super::clips::ClipsContext;
-use super::gesture::select_with_links;
+use super::gesture::hold_clip;
 use super::grab::edge_grab_width;
 use crate::editor::volume_edit::{
     VolumeGrip, VolumeShift, commands_for_line, dragged_line, with_point_at, without_point,
@@ -355,10 +355,8 @@ impl VolumeLineView<'_> {
             }));
             actions.push(EditorAction::BeginGesture.into());
             // Как и при переносе: что в руке, то и выделено, и его громкость видна в инспекторе.
-            if !state.is_clip_selected(self.clip.id()) {
-                let linked = self.ctx.modes.linked;
-                select_with_links(state, self.ctx.document, self.clip.id(), linked);
-            }
+            let linked = self.ctx.modes.linked;
+            hold_clip(state, self.ctx.document, self.clip.id(), linked);
         }
         let hand = &mut state.timeline.sound_hand;
         if response.drag_stopped() && hand.undecided() == Some(touched) {

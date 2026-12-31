@@ -10,9 +10,13 @@ use crate::{
 };
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
+    io::Write as _,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub const CANVAS: PixelSize = PixelSize {
@@ -35,6 +39,91 @@ pub fn own_gpu() -> gpu::Gpu {
     };
     gpu::Gpu::headless(validation)
         .expect("для тестов движка нужны видеокарта и vulkan-validation-layers")
+}
+
+/// Сколько помещается в трубу.
+#[cfg(unix)]
+const PIPE: usize = 64 << 10;
+
+/// Файл, который диск отдаёт по капле: труба, а в неё пишут по нулю в миллисекунду. Формата в нулях нет, и ищет его FFmpeg целый мегабайт: без отмены
+/// это четверть часа.
+#[cfg(unix)]
+pub struct SlowFile {
+    folder: PathBuf,
+    is_over: Arc<AtomicBool>,
+    /// Начало файла уже забрали: читатель в нём увяз.
+    is_read: Arc<AtomicBool>,
+    writer: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+impl SlowFile {
+    pub fn new(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("fcut-slow-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("slow.ts");
+        let made = Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let is_over = Arc::<AtomicBool>::default();
+        let should_leave = Arc::clone(&is_over);
+        // Открытая и на чтение, труба не ждёт читателя и без него не рвётся.
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path);
+        let mut pipe = pipe.unwrap();
+        let is_read = Arc::<AtomicBool>::default();
+        let has_read = Arc::clone(&is_read);
+        let writer = std::thread::spawn(move || {
+            // Больше, чем в трубу влезет: дописать это можно, только когда кто-то читает.
+            drop(pipe.write_all(&[0; PIPE * 2]));
+            has_read.store(true, Ordering::Release);
+            while !should_leave.load(Ordering::Relaxed) && pipe.write_all(&[0]).is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        Self {
+            folder,
+            is_over,
+            is_read,
+            writer: Some(writer),
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.folder.join("slow.ts")
+    }
+
+    /// Ждёт, пока файл откроют и увязнут в нём.
+    pub fn wait_for_reader(&self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !self.is_read.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline, "файл так и не читают");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SlowFile {
+    /// Писавший ушёл — читающий, если он ещё ждёт, видит конец файла.
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // Читателя уже нет, а писавший может стоять у полной трубы.
+        let nonblocking = rustix::fs::OFlags::NONBLOCK.bits();
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nonblocking.cast_signed())
+            .open(self.path());
+        let mut pipe = pipe.unwrap();
+        while self.writer.as_ref().is_some_and(|own| !own.is_finished()) {
+            drop(std::io::Read::read(&mut pipe, &mut [0; 4 << 10]));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        drop(self.writer.take().map(std::thread::JoinHandle::join));
+        drop(std::fs::remove_dir_all(&self.folder));
+    }
 }
 
 /// Создаёт файл командой `ffmpeg`. Готовый файл лежит в `target` и служит следующим

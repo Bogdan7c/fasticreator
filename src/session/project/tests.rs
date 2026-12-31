@@ -71,7 +71,7 @@ impl Desk {
             &limits,
             HistoryLimits::default(),
             actions,
-            &EnginePorts::absent(),
+            &EnginePorts::absent(crate::session::works::fake::settings()).unwrap(),
             ProgramPorts::default(),
         )
         .unwrap();

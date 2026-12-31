@@ -239,5 +239,6 @@ const fn state_code(state: &JobState) -> i64 {
         JobState::Outdated => 6,
         JobState::Failed { .. } => 7,
         JobState::Cancelled => 8,
+        JobState::Publishing { .. } => 9,
     }
 }

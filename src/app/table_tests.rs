@@ -9,6 +9,7 @@ use crate::{
         table::Table,
         time::{Time, TimeRange},
     },
+    state::last_choice::LastChoice,
     test_support::TempDir,
     workspace::PanelId,
     workspace::WorkspaceAction,
@@ -213,10 +214,6 @@ fn keys_do_not_edit_the_montage_under_a_table() {
             .click_at(place, egui::PointerButton::Primary, Modifiers::NONE);
         studio.window.app().state.library.clear_card();
         studio.window.app().state.select_clip(clip);
-        if place == library {
-            let state = &mut studio.window.app().state;
-            state.activate_input_zone(crate::state::EditorInputZone::Library);
-        }
         // Мышь над ячейками и мимо них: скопированы клипы, и таблице они не подходят.
         for mouse in [cell, tab.center()] {
             studio.window.harness.hover_at(mouse);
@@ -251,7 +248,7 @@ fn keys_do_not_edit_the_montage_under_a_table() {
         }
         studio.window.press(Modifiers::NONE, Key::K);
         let range = TimeRange::assume(seconds(1.0), seconds(7.0));
-        studio.window.app().state.timeline.range.set(range);
+        studio.window.app().state.select_range(range);
         for (key, at) in [(Key::O, range.end()), (Key::I, range.start())] {
             studio.window.press(Modifiers::SHIFT, key);
             let playhead = studio.window.app().state.player.playhead();
@@ -271,8 +268,7 @@ fn keys_do_not_edit_the_montage_under_a_table() {
     let choose = |studio: &mut Studio| {
         let state = &mut studio.window.app().state;
         let card = crate::library::CardKey::Table(table);
-        state.library.select_card(card);
-        state.activate_input_zone(crate::state::EditorInputZone::Library);
+        state.choose_card(card);
     };
     choose(&mut studio);
     studio
@@ -483,6 +479,33 @@ fn a_spoiled_file_does_not_touch_the_project() {
         compounds.find_map(|entry| entry.chart()).unwrap().rows[0].value,
         5.0
     );
+}
+
+/// Прочитанная таблица открывается на месте таймлайна. Выбрали, пока её читали, клип — таймлайн с этим клипом остаётся на виду, и Delete о
+/// нём, а таблица ждёт в библиотеке.
+#[test]
+fn a_table_read_late_does_not_cover_what_was_chosen_since() {
+    for chooses in [false, true] {
+        let mut studio = Studio::new();
+        studio.write(CITIES);
+        let clip = studio.window.video(0);
+        let file = studio.file();
+        let app = studio.window.app();
+        app.import_files(&[file]);
+        if chooses {
+            app.state.select_clip(clip);
+        }
+        studio.wait("таблица", |studio| studio.tables().count() == 1);
+        let table = studio.tables().next().unwrap().id();
+        let state = &studio.window.app().state;
+        let seen = (state.tables.open_table(), state.last_choice());
+        let expected = if chooses {
+            (None, LastChoice::Clips)
+        } else {
+            (Some(table), LastChoice::TableCells)
+        };
+        assert_eq!(seen, expected);
+    }
 }
 
 /// Книгу Excel ещё не читаем: говорим, что с ней сделать, а не кладём битый файл в библиотеку.

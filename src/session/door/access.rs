@@ -106,6 +106,8 @@ pub struct Access {
     pub shelves: Allowed,
     /// Приносить свои эффекты: их код собирает и исполняет видеокарта.
     pub own_effects: Allowed,
+    /// Скачивать модели нейросетей: редактор выходит за ними в сеть и занимает место на диске.
+    pub models: Allowed,
 }
 
 impl Access {
@@ -122,6 +124,7 @@ impl Access {
             settings: SettingsAccess::Closed,
             shelves: Allowed::No,
             own_effects: Allowed::No,
+            models: Allowed::No,
         }
     }
 
@@ -171,6 +174,7 @@ impl Access {
         for (allowed, right) in [
             (self.shelves, Right::ChangeShelves),
             (self.own_effects, Right::CompileShaders),
+            (self.models, Right::Network),
         ] {
             if allowed.is_yes() {
                 grants.push(self.grant(right, Allow, &[]));
@@ -218,6 +222,7 @@ impl Access {
             },
             shelves: allowed(Right::ChangeShelves),
             own_effects: allowed(Right::CompileShaders),
+            models: allowed(Right::Network),
         };
         let mut levels = Level::ALL.into_iter().map(read);
         levels.find(|access| access.grants() == grants)
