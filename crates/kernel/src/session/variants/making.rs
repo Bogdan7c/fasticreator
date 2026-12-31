@@ -53,6 +53,15 @@ fn not_main(variant: VariantId) -> Result<(), Refusal> {
         .in_field("variant"))
 }
 
+/// Что видели, решая о ветке.
+#[derive(Clone, Copy)]
+struct Seen {
+    /// Версия самой ветки.
+    at: Revision,
+    /// Версия той, из которой она выросла, если решение стоит и на ней.
+    into_at: Option<Revision>,
+}
+
 impl Inside {
     /// Ветка глазами клиента. Видно ли её вообще, решают раньше.
     fn describe_variant(
@@ -190,7 +199,11 @@ impl Inside {
     ) -> Result<(), Halted> {
         self.begin_deed(case, now)?;
         let variant = wanted.variant;
-        let permits = self.permit_on(case, variant, wanted.at, now)?;
+        let seen = Seen {
+            at: wanted.at,
+            into_at: None,
+        };
+        let permits = self.permit_on(case, variant, seen, now)?;
         let grown = self.branches.grown_mut(variant);
         let grown = grown.ok_or_else(|| no_such(variant))?;
         let former = std::mem::replace(&mut grown.name, name);
@@ -209,8 +222,7 @@ impl Inside {
         &mut self,
         case: &Case,
         variant: VariantId,
-        // Версия, в которой ветку видели.
-        seen: Revision,
+        seen: Seen,
         now: Now,
     ) -> Result<Vec<Permit>, Halted> {
         let site = self.site(case.link, variant, now)?;
@@ -220,23 +232,32 @@ impl Inside {
         foreseen.map_err(Halted::Told)?;
         not_main(variant)?;
         self.branch(variant)?;
-        // Версию сверяют раньше, чем тратят согласие «один раз».
-        self.check_unchanged(variant, seen)?;
+        // Версии сверяют раньше, чем тратят согласие «один раз».
+        self.check_unchanged(variant, seen.at, "at")?;
+        let parent = self.branches.grown(variant).map(|own| own.parent);
+        if let Some((parent, into_at)) = parent.zip(seen.into_at) {
+            self.check_unchanged(parent, into_at, "into_at")?;
+        }
         let permits = self.hub.authorize_all(case.link, needs, now);
         permits.map_err(Halted::Told)
     }
 
-    /// Та ли это ветка, о которой решали: в ней нет ничего нового против версии `seen`.
-    fn check_unchanged(&self, variant: VariantId, seen: Revision) -> Result<(), Refusal> {
+    /// Та ли это ветка, о которой решали: в ней нет ничего нового против версии `seen`. `field` — под каким именем её назвали.
+    fn check_unchanged(
+        &self,
+        variant: VariantId,
+        seen: Revision,
+        field: &str,
+    ) -> Result<(), Refusal> {
         self.check_seen(variant, seen)
-            .map_err(|refusal| refusal.in_field("at"))?;
+            .map_err(|refusal| refusal.in_field(field))?;
         let now = self.revision(variant)?;
         if seen == now {
             return Ok(());
         }
         Err(Refusal::new(RefusalCode::Conflict)
             .because(reasons::VARIANT_CHANGED_SINCE)
-            .in_field("at")
+            .in_field(field)
             .with("revision", now.0))
     }
 
@@ -258,7 +279,11 @@ impl Inside {
                 .into());
         }
         let children: Vec<_> = self.branches.children_of(variant).collect();
-        let permits = self.permit_on(case, variant, wanted.at, now)?;
+        let seen = Seen {
+            at: wanted.at,
+            into_at: wanted.into_at,
+        };
+        let permits = self.permit_on(case, variant, seen, now)?;
         if !children.is_empty() {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere)
                 .because(reasons::VARIANT_HAS_CHILDREN)

@@ -341,6 +341,9 @@ pub struct EditorApp {
     exports: ExportDesk,
     /// Кадры, звук, экспорт и диагностика для клиентов ядра.
     engine_ports: EnginePorts,
+    /// Причина последнего отказа правке: по ней проверки сравнивают окно с программой.
+    #[cfg(test)]
+    last_refusal: Option<String>,
     /// Видеокарта и полки, которыми окно делится с этими портами.
     lent_card: Arc<LentCard>,
     /// Прочитанная история ветки, пока раскрыт список чужих правок.
@@ -740,6 +743,8 @@ impl EditorApp {
             exports,
             engine_ports,
             lent_card,
+            #[cfg(test)]
+            last_refusal: None,
             known_past: None,
             card: services.card,
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
@@ -1496,7 +1501,7 @@ impl EditorApp {
             &self.config,
             title,
             &question,
-            confirm::AskedAbout(work),
+            confirm::AskedAbout::version(work),
         )
     }
 
@@ -1766,10 +1771,27 @@ impl EditorApp {
                 Some(outcome)
             }
             Err(error) => {
+                #[cfg(test)]
+                self.note_refusal(&error);
                 self.state.notify(notices::refused_text(&error));
                 None
             }
         }
+    }
+
+    /// Причина отказа кодом, каким её услышала бы программа: окно говорит человеку только слова, а сравнивать пути надо по
+    /// причине.
+    #[cfg(test)]
+    fn note_refusal(&mut self, refused: &Refused) {
+        let refusal = match refused {
+            Refused::ByKernel(refusal) => (**refusal).clone(),
+            Refused::ByDocument(error) => {
+                let sent = operations::record(&[]);
+                protocol::Refusal::from(operations::PackageFault::from(error.clone()).of(&sent))
+            }
+            Refused::Conflict(_) => protocol::Refusal::new(protocol::RefusalCode::Conflict),
+        };
+        self.last_refusal = refusal.reason.map(String::from);
     }
 
     /// Показывает, что сделали без окна другие клиенты. Выделение человека остаётся, если выделенное ещё живо.
@@ -2769,6 +2791,8 @@ mod color_tool_tests;
 mod editing_tests;
 #[cfg(test)]
 mod effect_list_tests;
+#[cfg(test)]
+mod equivalence_tests;
 #[cfg(test)]
 mod range_tests;
 #[cfg(test)]

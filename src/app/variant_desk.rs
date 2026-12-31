@@ -301,8 +301,8 @@ impl EditorApp {
                 self.show_variant(variant);
             }
             VariantWish::Make(name) => self.make_variant(name),
-            VariantWish::Rename(variant, name) => {
-                let done = self.controller.rename_variant(variant, &name);
+            VariantWish::Rename(wanted) => {
+                let done = self.controller.rename_variant(wanted);
                 self.explain_refusal(done);
                 if let Some(taking) = &mut self.state.variants.taking {
                     taking.from_name = named(self.controller.variants(), taking.from);

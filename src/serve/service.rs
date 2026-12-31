@@ -50,6 +50,9 @@ const STARTED_WORK_TAKES: Duration = Duration::from_secs(20);
 /// Как часто смотреть, дописалось ли видео. Не настройка: заканчивать службе некуда спешить, а человек этого не видит.
 const EXPORT_LOOKS_EVERY: Duration = Duration::from_millis(100);
 
+#[cfg(test)]
+pub(super) mod stand;
+
 pub(super) struct Service {
     pub(super) host: Host,
     pub(super) home: ProjectHome,

@@ -1,0 +1,100 @@
+//! Стартовый проект стенда. Видеофайла в нём нет: фигуру и надпись рисует любая видеокарта, а звук идёт из настоящего файла с
+//! тоном. Каждый исполнитель читает один и тот же файл, поэтому номера объектов у всех одни.
+use super::{speaker::Op, stand::prepared, *};
+use crate::model::{
+    media::{MediaKind, MediaSourceSpec, MediaStreams},
+    project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind},
+    shape::{Shape, ShapeKind},
+};
+
+/// Всё в стартовом проекте длится столько.
+pub(super) const LENGTH: f64 = 4.0;
+/// Имя файла тона: оно же подпись клипа на таймлайне.
+pub(super) const TONE: &str = "stand-tone.wav";
+/// Текст надписи.
+pub(super) const WORDS: &str = "Гость";
+
+pub(super) struct Start {
+    pub(super) project: Project,
+    pub(super) shape: ClipId,
+    pub(super) title: ClipId,
+    pub(super) tone: ClipId,
+    /// Файл тона: распознаватель называет услышанное по пути.
+    pub(super) tone_file: std::path::PathBuf,
+}
+
+impl Start {
+    /// Фигура, надпись над ней и тон под ними.
+    pub(super) fn plain() -> Self {
+        let tone_file = media_engine::test_support::media(
+            TONE,
+            "-f lavfi -i sine=frequency=440:duration=4:sample_rate=48000 -c:a pcm_s16le",
+        );
+        let range = TimeRange::new(Time::ZERO, seconds(LENGTH)).unwrap();
+        let mut project = Project::new(Default::default());
+        let below = project.add_track(TrackKind::Text, "T1");
+        let shape = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range);
+        let shape = project.add_clip(below, shape).unwrap();
+        let above = project.add_track(TrackKind::Text, "T2");
+        let title = ClipSpec::text(WORDS, WORDS, range);
+        let title = project.add_clip(above, title).unwrap();
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let source = MediaSourceSpec::new(TONE, streams, range.end());
+        let source = source.with_path(tone_file.to_str().unwrap());
+        let source = project.add_source(source).unwrap();
+        let sound = ClipSpec::media(TONE, source, range, Time::ZERO, Speed::NORMAL)
+            .with_stream(MediaKind::Audio);
+        let bottom = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+        project.insert_media(sound, bottom).unwrap();
+        let tone = project.tracks().iter().flat_map(|track| track.clips());
+        let tone = tone
+            .filter(|clip| clip.id() != shape && clip.id() != title)
+            .map(|clip| clip.id())
+            .next()
+            .unwrap();
+        Self {
+            project,
+            shape,
+            title,
+            tone,
+            tone_file,
+        }
+    }
+
+    /// Номер дорожки клипа таким, каким её называют в просьбах.
+    pub(super) fn track_of(&self, clip: ClipId) -> String {
+        let mut tracks = self.project.tracks().iter();
+        let own = tracks.find(|track| track.clips().iter().any(|held| held.id() == clip));
+        format!("track:{}", own.expect("клип на дорожке").id().value())
+    }
+
+    /// Единственная графика проекта: как её называют в просьбах и как она подписана.
+    pub(super) fn compound(&self) -> (String, String) {
+        let (graphic, name, _) = self.compound_with_clip();
+        (graphic, name)
+    }
+
+    /// То же и клип, который её показывает.
+    pub(super) fn compound_with_clip(&self) -> (String, String, ClipId) {
+        let entry = self.project.compounds().iter().next().expect("графика");
+        let mut clips = self.project.tracks().iter().flat_map(|track| track.clips());
+        let shown = clips.find(|clip| clip.compound() == Some(entry.id()));
+        let graphic = format!("compound:{}", entry.id().value());
+        (
+            graphic,
+            entry.name().to_owned(),
+            shown.expect("клип графики").id(),
+        )
+    }
+
+    /// Тот же проект после этих операций языка. Исполняет их ядро без окна: стартовый проект не строят тем, что проверяют.
+    pub(super) fn prepared(mut self, commands: &[Op]) -> Self {
+        self.project = prepared(self.project, commands);
+        self
+    }
+}
+
+/// Номер клипа таким, каким его называют в просьбах.
+pub(super) fn id(clip: ClipId) -> String {
+    format!("clip:{}", clip.value())
+}

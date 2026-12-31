@@ -133,16 +133,15 @@ impl ProjectWriter for AtomicProjectWriter {
     /// взглядом и заменой остаётся одно переименование. А свободное место занимает сама система, одним движением.
     fn write(&self, path: &Path, bytes: &[u8], over: Over) -> Result<SystemTime, WriteError> {
         if over == Over::Nothing {
-            match crate::atomic_file::put_new(path, bytes) {
-                Ok(written_at) => return Ok(written_at),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                    let path = path.to_owned();
-                    return Err(WriteError::PlaceTaken { path });
+            return crate::atomic_file::put_if_free(path, bytes).map_err(|error| {
+                match error.kind() {
+                    ErrorKind::AlreadyExists => {
+                        let path = path.to_owned();
+                        WriteError::PlaceTaken { path }
+                    }
+                    kind => not_written(path, kind),
                 }
-                // Бывают папки, где так не умеют: облачная, сетевая. Проект туда всё равно кладут, а место смотрят вплотную к переезду.
-                // Причина другая — та же запись назовёт её ещё раз.
-                Err(_) => {}
-            }
+            });
         }
         crate::atomic_file::replace_if(path, bytes, || over.check(path)).map_err(|refused| {
             match refused {
