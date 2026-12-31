@@ -1,0 +1,195 @@
+//! Физика монтажа, которую пишут в файл, глазами того, кто об этом попросил: сколько готово, чем кончилось, и просьбы подождать или бросить.
+use super::{
+    keeping::Keeping,
+    kept::{KeepPlace, KeptShelf, KeptStanding, KeptTape, key_of},
+    stage::stage_of,
+    track::Course,
+    works::{Office, SolidsWorks},
+};
+use crate::model::physics::Bodies;
+use media_engine::playback::Wake;
+use physics::PhysicsError;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+/// Какая доля всей работы — расчёт: он дольше, чем сжатие и диск. Не настройка: это лишь то, как движется полоса.
+const COUNTING: f32 = 0.7;
+
+/// Почему файла не вышло.
+#[derive(Debug, thiserror::Error)]
+pub enum KeepFailure {
+    #[error("в монтаже нечего считать")]
+    Nothing,
+    #[error("физика не посчиталась")]
+    Broken,
+    /// Упал поток расчёта или его закрывают.
+    #[error("расчёт больше не работает")]
+    Gone,
+    /// Бросил тот, кто просил.
+    #[error("запись бросили")]
+    Stopped,
+    #[error("посчитанное не прочиталось с видеокарты: {0}")]
+    Card(#[from] PhysicsError),
+    #[error("файл не записался: {0}")]
+    Disk(#[from] io::Error),
+}
+
+/// Общее у трёх потоков: у расчёта, у писателя и у того, кто попросил.
+pub(super) struct Told {
+    /// Кусков записано и кусков всего.
+    written: AtomicUsize,
+    reels: AtomicUsize,
+    is_held: AtomicBool,
+    is_left: AtomicBool,
+    outcome: Mutex<Option<Result<(), KeepFailure>>>,
+    /// Зовут после каждого шага.
+    news: Wake,
+}
+
+impl Told {
+    fn telling(news: Wake) -> Self {
+        Self {
+            written: AtomicUsize::new(0),
+            reels: AtomicUsize::new(0),
+            is_held: AtomicBool::new(false),
+            is_left: AtomicBool::new(false),
+            outcome: Mutex::default(),
+            news,
+        }
+    }
+
+    pub(super) fn tell(&self) {
+        (self.news)();
+    }
+
+    pub(super) fn expect(&self, reels: usize) {
+        self.reels.store(reels, Ordering::Relaxed);
+    }
+
+    /// Писатель справился ещё с одним куском.
+    pub(super) fn wrote_one(&self) {
+        self.written.fetch_add(1, Ordering::AcqRel);
+        self.tell();
+    }
+
+    pub(super) fn written(&self) -> usize {
+        self.written.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_held(&self) -> bool {
+        self.is_held.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_left(&self) -> bool {
+        self.is_left.load(Ordering::Acquire)
+    }
+
+    /// Первый конец и есть настоящий: писатель, которому перестали давать куски, пожалуется на это следом.
+    pub(super) fn finish(&self, outcome: Result<(), KeepFailure>) {
+        let mut own = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
+        own.get_or_insert(outcome);
+        drop(own);
+        self.tell();
+    }
+}
+
+/// Запись, которая идёт. Бросили её — считать и писать перестают, а недописанный файл остаётся тому, кто его завёл.
+pub struct Recording {
+    course: Arc<Course>,
+    told: Arc<Told>,
+    office: Arc<Office>,
+}
+
+/// Тела монтажа, посчитанные как для экспорта. Сами они на свой мир не смотрят: считать его начинают, когда просят записать, и перестают, когда велят подождать.
+pub struct FinalBodies {
+    course: Arc<Course>,
+    office: Arc<Office>,
+}
+
+impl FinalBodies {
+    /// `None` — тела посчитал не этот расчёт.
+    pub fn of(works: &SolidsWorks, bodies: &Arc<dyn Bodies>) -> Option<Self> {
+        Some(Self {
+            course: stage_of(bodies)?.course().clone(),
+            office: works.office(),
+        })
+    }
+
+    /// Куда на этой полке ложится их файл. `None` — такого места у полки нет.
+    pub fn place_on(&self, shelf: &KeptShelf, place: KeepPlace) -> Option<PathBuf> {
+        shelf.path(place, &key_of(&self.course.world))
+    }
+
+    /// Лежит ли там целый файл с этим самым падением.
+    pub fn is_ready_at(&self, path: &Path) -> bool {
+        KeptTape::open_own(path, &key_of(&self.course.world)).is_ok()
+    }
+
+    /// Что закреплено за ними на этой полке.
+    pub fn standing(&self, shelf: &KeptShelf) -> KeptStanding {
+        let kept = self.course.progress().kept().cloned();
+        shelf.standing(&self.course.world, kept.as_deref())
+    }
+
+    /// Пишет их в файл `draft`: сначала досчитывает, потом отдаёт кусками. На своё место файл ставит тот, кто просил, и говорит об этом
+    /// [`stands_at`](Self::stands_at). `news` зовут после каждого шага.
+    pub fn record(&self, draft: &Path, news: Wake) -> Recording {
+        let told = Arc::new(Told::telling(news));
+        let course = self.course.clone();
+        let wakes = self.office.wakes();
+        let keeping = Keeping::new(course, draft.to_owned(), told.clone(), wakes);
+        self.office.keep(keeping);
+        Recording {
+            course: self.course.clone(),
+            told,
+            office: self.office.clone(),
+        }
+    }
+
+    /// Дописанный файл встал сюда. С этого мига выброшенные куски ленты возвращают из него, а не считают заново.
+    pub fn stands_at(&self, path: &Path) -> io::Result<()> {
+        let tape = KeptTape::open(path)?;
+        self.course.keep(Arc::new(tape));
+        Ok(())
+    }
+}
+
+impl Recording {
+    /// Какая доля готова: и расчёта, и записи.
+    pub fn share(&self) -> f32 {
+        let counted = self.course.progress().share();
+        let reels = self.told.reels.load(Ordering::Relaxed).max(1);
+        let written = (self.told.written() as f32 / reels as f32).min(1.0);
+        COUNTING * counted + (1.0 - COUNTING) * written
+    }
+
+    /// Чем кончилось. `None` — ещё идёт. Отвечает один раз: дальше спрашивать не о чем.
+    pub fn outcome(&self) -> Option<Result<(), KeepFailure>> {
+        let mut own = self
+            .told
+            .outcome
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        own.take()
+    }
+
+    /// Видеокарта нужна глазам: ради файла пока не считают и не читают. Посчитанное остаётся.
+    pub fn hold(&self, is_held: bool) {
+        if self.told.is_held.swap(is_held, Ordering::AcqRel) != is_held {
+            self.office.nudge();
+        }
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.told.is_left.store(true, Ordering::Release);
+        self.office.nudge();
+    }
+}

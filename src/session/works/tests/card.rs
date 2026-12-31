@@ -158,6 +158,7 @@ fn the_kit_improves_frames_as_it_was_ordered() {
         prepared: Default::default(),
         trials: FormatTrials::within(folder.file("trials"), "test card"),
         overheard: Default::default(),
+        solids: None,
     };
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
         tools.workshop = Arc::new(LiveShop(kit));

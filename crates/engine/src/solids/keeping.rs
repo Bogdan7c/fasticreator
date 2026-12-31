@@ -1,20 +1,23 @@
 //! Запись посчитанного мира на диск. Идёт в потоке расчёта: только он умеет вернуть в видеопамять выброшенный кусок. Сам файл
 //! пишет другой поток, чтобы диск расчёту не мешал.
 use super::{
-    kept::{KeepReport, TapeOrder, TapeWriter},
+    kept::{QUEUED, TapeOrder, TapeWriter},
+    recording::{KeepFailure, Told},
     track::{Course, REEL_STEPS},
 };
-use media_engine::Gpu;
+use media_engine::{Gpu, playback::Wake};
 use physics::ReelShape;
 use std::{path::PathBuf, sync::Arc};
 
 /// Просьба записать посчитанный мир на диск.
 pub(super) struct Keeping {
     course: Arc<Course>,
-    /// Пока файл пишут, мир нужен, даже если его никто не показывает.
-    _ticket: Arc<()>,
-    path: PathBuf,
-    report: Arc<KeepReport>,
+    /// Пока файл пишут, мир нужен, даже если его никто не показывает. `None` — велели подождать, и считать его ради файла незачем.
+    ticket: Option<Arc<()>>,
+    draft: PathBuf,
+    told: Arc<Told>,
+    /// Будит поток расчёта, когда писатель освободился.
+    wakes_works: Wake,
     /// `None` — ещё не начали.
     writer: Option<TapeWriter>,
     /// Сколько кусков отдано на запись.
@@ -23,52 +26,84 @@ pub(super) struct Keeping {
 }
 
 impl Keeping {
-    pub(super) fn new(course: Arc<Course>, path: PathBuf) -> Self {
+    pub(super) fn new(
+        course: Arc<Course>,
+        draft: PathBuf,
+        told: Arc<Told>,
+        wakes_works: Wake,
+    ) -> Self {
         Self {
-            _ticket: course.ticket(),
+            ticket: None,
             course,
-            path,
-            report: Arc::default(),
+            draft,
+            told,
+            wakes_works,
             writer: None,
             sent: 0,
             shape: None,
         }
     }
 
-    pub(super) const fn report(&self) -> &Arc<KeepReport> {
-        &self.report
+    /// Больше эту запись никто не продолжит.
+    pub(super) fn end(&self, why: KeepFailure) {
+        self.told.finish(Err(why));
+    }
+
+    /// Поток расчёта сделал ещё шаг, пусть и для другого мира: очередь движется.
+    pub(super) fn tell(&self) {
+        self.told.tell();
+    }
+
+    /// Велели подождать — мир больше не держат: считать его станут, только если на него смотрит кто-то ещё.
+    pub(super) fn heed(&mut self) {
+        if self.told.is_held() {
+            self.ticket = None;
+        } else if self.ticket.is_none() {
+            self.ticket = Some(self.course.ticket());
+        }
+    }
+
+    /// Есть ли чем заняться прямо сейчас. Иначе поток может спать: его разбудит расчёт, писатель или тот, кто о записи попросил.
+    pub(super) fn has_work(&self) -> bool {
+        // Расчёт ждать писателя не должен: полна очередь — кусок отдадут потом.
+        let has_room = || self.sent.saturating_sub(self.told.written()) < QUEUED;
+        // Писать начинают с готового: описание шагов стоит в файле одним куском.
+        let is_ready = || self.course.progress().is_over();
+        self.told.is_left() || !self.told.is_held() && has_room() && is_ready()
     }
 
     /// Отдаёт на запись следующий кусок. `true` — здесь больше делать нечего. `bring` возвращает в видеопамять куски мира,
     /// которых ждут.
     pub(super) fn advance(&mut self, gpu: &Gpu, bring: impl FnOnce(&Arc<Course>)) -> bool {
+        if self.told.is_left() {
+            self.end(KeepFailure::Stopped);
+            return true;
+        }
+        if !self.has_work() {
+            return false;
+        }
         match self.next(gpu, bring) {
             Ok(is_done) => is_done,
-            Err(reason) => {
-                self.report.finish(Err(reason));
+            Err(why) => {
+                self.end(why);
                 true
             }
         }
     }
 
-    fn next(&mut self, gpu: &Gpu, bring: impl FnOnce(&Arc<Course>)) -> Result<bool, String> {
+    fn next(&mut self, gpu: &Gpu, bring: impl FnOnce(&Arc<Course>)) -> Result<bool, KeepFailure> {
         let progress = self.course.progress();
-        if !progress.is_over() {
-            // Писать начинают с готового: описание шагов стоит в файле одним куском.
-            return Ok(false);
-        }
-        let Some(layout) = progress.layout().cloned() else {
-            return Err("there is nothing to calculate here".to_owned());
-        };
         if progress.is_broken() {
-            return Err("the calculation has failed".to_owned());
+            // Ролик с такой физикой не пишут, и файл с нею врал бы так же.
+            return Err(KeepFailure::Broken);
         }
+        let layout = progress.layout().cloned().ok_or(KeepFailure::Nothing)?;
         let steps = progress.steps().to_vec();
         let reel = progress.reel(self.sent);
         drop(progress);
         let reels = steps.len().div_ceil(REEL_STEPS);
         if reels == 0 {
-            return Err("there is nothing to calculate here".to_owned());
+            return Err(KeepFailure::Nothing);
         }
         if self.sent == reels {
             // Очередь закрывается, и писатель дописывает конец файла сам.
@@ -87,28 +122,26 @@ impl Keeping {
         };
         let shape = *self.shape.get_or_insert_with(|| layout.shape);
         if self.writer.is_none() {
-            self.report.expect(reels);
+            self.told.expect(reels);
             let order = TapeOrder {
                 layout: layout.print,
                 first: layout.first,
                 shape,
                 steps: steps.clone(),
-                ..TapeOrder::about(&self.course.world, self.path.clone())
+                ..TapeOrder::about(&self.course.world, self.draft.clone())
             };
-            let course = self.course.clone();
-            let keep = move |tape| course.keep(Arc::new(tape));
-            let writer = TapeWriter::start(order, self.report.clone(), keep);
-            self.writer = Some(writer.map_err(|error| error.to_string())?);
+            let writer = TapeWriter::start(order, &self.told, &self.wakes_works)?;
+            self.writer = Some(writer);
         }
         let left = steps.len() - self.sent * REEL_STEPS;
         let own = ReelShape {
             steps: left.min(REEL_STEPS),
             ..shape
         };
-        let bytes = reel.download(gpu, own).map_err(|error| error.to_string())?;
+        let bytes = reel.download(gpu, own)?;
         self.sent += 1;
         let is_taken = self.writer.as_ref().is_some_and(|writer| writer.add(bytes));
-        // Писатель остановился сам, и причина уже в отчёте.
+        // Писатель остановился сам, и причину он уже назвал.
         Ok(!is_taken)
     }
 }

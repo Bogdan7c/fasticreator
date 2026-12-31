@@ -3,7 +3,10 @@
 //! Файл узнают по отпечатку всего, что было на входе расчёта: предметов, их ручек, ключей и сил. Другой вход — другой
 //! отпечаток, поэтому устаревшее падение за верное сойти не может. Лежит файл в кеше или рядом с проектом, а в память
 //! видеокарты возвращается кусками, по мере того как до них доходят.
-use super::track::{Counted, REEL_STEPS};
+use super::{
+    recording::{KeepFailure, Told},
+    track::{Counted, REEL_STEPS},
+};
 use crate::{
     cache_care::CacheKind,
     cache_folder::cache_folder,
@@ -12,6 +15,7 @@ use crate::{
 };
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use gpu::Gpu;
+use media_engine::playback::Wake;
 use physics::{Knock, News, PhysicsError, Reel, ReelShape};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,25 +24,23 @@ use std::{
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        Arc,
         mpsc::{SyncSender, sync_channel},
     },
-    time::Duration,
 };
 
 /// Начало каждого такого файла вместе с номером формата. Номер растёт, когда меняется сам файл, а не расчёт: старое падение
 /// обязано играть и в новой программе. Прежнее имя программы в нём поэтому не меняется.
-const MARK: &[u8; 12] = b"FASTICUT-FL1";
+pub(super) const MARK: &[u8; 12] = b"FASTICUT-FL1";
 /// Расширение файла рядом с проектом. В кеше имена без расширения: по ним его и чистят.
 pub(crate) const EXTENSION: &str = "physics";
 /// Больше описания, чем это, в файле быть не может: там по сотне байтов на шаг.
 const MOST_HEAD: u64 = 256 * 1024 * 1024;
 
-type Key = [u8; 32];
+pub(super) type Key = [u8; 32];
 
 /// Где искать и куда класть посчитанную физику.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeptShelf {
     /// Папка рядом с проектом. `None` — проект ещё не сохраняли.
     pub beside_project: Option<PathBuf>,
@@ -116,7 +118,7 @@ fn name_of(key: &Key) -> String {
     })
 }
 
-fn clips_of(world: &World) -> Vec<u64> {
+pub(super) fn clips_of(world: &World) -> Vec<u64> {
     let mut clips: Vec<u64> = world.takers().map(ClipId::value).collect();
     clips.sort_unstable();
     clips.dedup();
@@ -132,7 +134,7 @@ impl KeptShelf {
         }
     }
 
-    fn path(&self, place: KeepPlace, key: &Key) -> Option<PathBuf> {
+    pub(super) fn path(&self, place: KeepPlace, key: &Key) -> Option<PathBuf> {
         let name = name_of(key);
         match place {
             KeepPlace::Cache => Some(self.cache.as_ref()?.join(name)),
@@ -141,10 +143,6 @@ impl KeptShelf {
                 Some(folder.join(name).with_extension(EXTENSION))
             }
         }
-    }
-
-    pub(super) fn path_for(&self, place: KeepPlace, world: &World) -> Option<PathBuf> {
-        self.path(place, &key_of(world))
     }
 
     /// Все файлы, какие есть. Папки обычно нет вовсе, и обход ничего не стоит.
@@ -168,15 +166,9 @@ impl KeptShelf {
             .into_iter()
             .filter_map(|place| self.path(place, &key));
         let tape = paths.filter(|path| path.is_file()).find_map(|path| {
-            let tape = KeptTape::open(&path);
-            let tape = tape.and_then(|tape| {
-                let is_own = tape.head.key == key;
-                is_own
-                    .then_some(tape)
-                    .ok_or_else(|| broken("чужое падение"))
-            });
             // Испорченный файл — не беда: посчитаем сами. Но молчать о нём нельзя.
-            tape.inspect_err(|error| eprintln!("Физика из {} не годится: {error}", path.display()))
+            KeptTape::open_own(&path, &key)
+                .inspect_err(|error| eprintln!("Физика из {} не годится: {error}", path.display()))
                 .ok()
         })?;
         world.purpose = Purpose::Final;
@@ -213,7 +205,11 @@ impl KeptShelf {
             return KeptStanding::default();
         }
         let key = key_of(world);
-        let is_there = |place| self.path(place, &key).filter(|path| path.is_file());
+        // Испорченный файл не показывают, и «сохранено с проектом» о нём не скажешь.
+        let is_there = |place| {
+            let path = self.path(place, &key)?;
+            KeptTape::open_own(&path, &key).is_ok().then_some(path)
+        };
         let beside = |path: &Path| self.beside_project.as_deref() == path.parent();
         let current = current.map(|tape| tape.path.clone());
         let own =
@@ -225,14 +221,7 @@ impl KeptShelf {
             .flat_map(|folder| files_in(folder));
         let outdated = folder
             .filter(|path| Some(path) != own.as_ref())
-            .filter(|path| {
-                let head = KeptTape::open(path).map(|tape| tape.head);
-                head.is_ok_and(|head| {
-                    head.clips
-                        .iter()
-                        .any(|clip| clips.binary_search(clip).is_ok())
-                })
-            });
+            .filter(|path| KeptTape::open(path).is_ok_and(|tape| tape.is_about_any(&clips)));
         KeptStanding {
             is_prepared: is_there(KeepPlace::Cache).is_some()
                 || current.as_ref().is_some_and(|path| !beside(path)),
@@ -251,15 +240,19 @@ pub fn folder_beside(project: &Path) -> PathBuf {
     project.with_file_name(format!("{stem} Physics"))
 }
 
-fn files_in(folder: &Path) -> Vec<PathBuf> {
+/// Так называются только файлы с посчитанной физикой: шестнадцать знаков отпечатка.
+pub(super) fn is_name_of_key(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|own| own.is_ascii_hexdigit())
+}
+
+pub(super) fn files_in(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         // Папки может и не быть: никто ещё ничего не закреплял.
         return Vec::new();
     };
     let is_ours = |path: &PathBuf| {
         let stem = path.file_stem().and_then(|stem| stem.to_str());
-        stem.is_some_and(|stem| stem.len() == 16 && stem.bytes().all(|it| it.is_ascii_hexdigit()))
-            && path.extension().is_none_or(|own| own == EXTENSION)
+        stem.is_some_and(is_name_of_key) && path.extension().is_none_or(|own| own == EXTENSION)
     };
     let files = entries.filter_map(|entry| Some(entry.ok()?.path()));
     let mut files: Vec<_> = files.filter(is_ours).collect();
@@ -268,7 +261,22 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 impl KeptTape {
-    fn open(path: &Path) -> io::Result<Self> {
+    /// Файл с этим самым падением.
+    pub(super) fn open_own(path: &Path, key: &Key) -> io::Result<Self> {
+        let tape = Self::open(path)?;
+        let is_own = tape.head.key == *key;
+        is_own
+            .then_some(tape)
+            .ok_or_else(|| broken("чужое падение"))
+    }
+
+    /// Чья это физика.
+    pub(super) fn is_about_any(&self, clips: &[u64]) -> bool {
+        let mut own = self.head.clips.iter();
+        own.any(|clip| clips.binary_search(clip).is_ok())
+    }
+
+    pub(super) fn open(path: &Path) -> io::Result<Self> {
         let mut file = BufReader::new(File::open(path)?);
         let mut mark = [0; MARK.len()];
         file.read_exact(&mut mark)?;
@@ -395,36 +403,6 @@ fn gathered(whole: &mut [u8], shape: ReelShape) {
     }
 }
 
-/// Сколько записано и чем кончилось. Спрашивает это окно, а отвечает поток, который пишет.
-#[derive(Debug, Default)]
-pub struct KeepReport {
-    /// Кусков записано и кусков всего.
-    done: AtomicU64,
-    all: AtomicU64,
-    outcome: Mutex<Option<Result<(), String>>>,
-}
-
-impl KeepReport {
-    pub(super) fn expect(&self, reels: usize) {
-        self.all.store(reels as u64, Ordering::Relaxed);
-    }
-
-    /// Доля готового.
-    pub fn share(&self) -> f32 {
-        let all = self.all.load(Ordering::Relaxed).max(1);
-        (self.done.load(Ordering::Relaxed) as f32 / all as f32).min(1.0)
-    }
-
-    pub fn outcome(&self) -> Option<Result<(), String>> {
-        let outcome = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
-        outcome.clone()
-    }
-
-    pub(super) fn finish(&self, outcome: Result<(), String>) {
-        *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
-    }
-}
-
 /// Пишет ленту на диск в своём потоке: сжатие не должно задерживать расчёт.
 pub(super) struct TapeWriter {
     /// `None` — всё отдано.
@@ -433,7 +411,8 @@ pub(super) struct TapeWriter {
 
 /// Чья лента и куда её писать.
 pub(super) struct TapeOrder {
-    pub(super) path: PathBuf,
+    /// Черновик: на своё место файл поставит тот, кто о нём попросил.
+    pub(super) draft: PathBuf,
     pub(super) key: Key,
     pub(super) clips: Vec<u64>,
     pub(super) layout: u64,
@@ -443,9 +422,9 @@ pub(super) struct TapeOrder {
 }
 
 impl TapeOrder {
-    pub(super) fn about(world: &World, path: PathBuf) -> Self {
+    pub(super) fn about(world: &World, draft: PathBuf) -> Self {
         Self {
-            path,
+            draft,
             key: key_of(world),
             clips: clips_of(world),
             layout: 0,
@@ -463,23 +442,23 @@ impl TapeOrder {
     }
 }
 
+/// Сколько кусков ждут записи, самое большее. Больше — больше памяти, а быстрее не станет.
+pub(super) const QUEUED: usize = 2;
+
 impl TapeWriter {
-    /// `finished` зовут, когда файл уже на месте.
-    pub(super) fn start(
-        order: TapeOrder,
-        report: Arc<KeepReport>,
-        finished: impl FnOnce(KeptTape) + Send + 'static,
-    ) -> io::Result<Self> {
-        /// Больше кусков в очереди — больше памяти, а быстрее не станет.
-        const WAITING: usize = 2;
-        let (reels, queue) = sync_channel::<Vec<u8>>(WAITING);
+    /// `told` — кому рассказывать, `freed` зовут, когда писатель готов взять следующий кусок.
+    pub(super) fn start(order: TapeOrder, told: &Arc<Told>, freed: &Wake) -> io::Result<Self> {
+        let (reels, queue) = sync_channel::<Vec<u8>>(QUEUED);
+        let (told, freed) = (told.clone(), freed.clone());
         std::thread::Builder::new()
             .name("fasticreator-keep-physics".into())
             .spawn(move || {
-                let written = write(&order, queue, &report.done);
-                let written = written.and_then(|()| KeptTape::open(&order.path));
-                let outcome = written.map(finished).map_err(|error| error.to_string());
-                report.finish(outcome);
+                let written = write_draft(&order, queue, &|| {
+                    told.wrote_one();
+                    freed();
+                });
+                told.finish(written.map_err(KeepFailure::from));
+                freed();
             })?;
         Ok(Self { reels: Some(reels) })
     }
@@ -492,56 +471,12 @@ impl TapeWriter {
     }
 }
 
-fn write(
-    order: &TapeOrder,
-    reels: impl IntoIterator<Item = Vec<u8>>,
-    done: &AtomicU64,
-) -> io::Result<()> {
-    let folder = order
-        .path
-        .parent()
-        .ok_or_else(|| broken("у файла нет папки"))?;
-    std::fs::create_dir_all(folder)?;
-    sweep(folder)?;
-    // Недописанный файл под настоящим именем не показывается никому.
-    let draft = order
-        .path
-        .with_extension(format!("{}{UNFINISHED}", std::process::id()));
-    let written =
-        write_draft(order, reels, done, &draft).and_then(|()| std::fs::rename(&draft, &order.path));
-    if written.is_err() && draft.exists() {
-        std::fs::remove_file(&draft)?;
-    }
-    written
-}
-
-/// Конец имени файла, который ещё пишут.
-const UNFINISHED: &str = "-part";
-
-/// Убирает недописанное: программу могли закрыть посреди записи.
-fn sweep(folder: &Path) -> io::Result<()> {
-    /// Живой писатель дополняет свой файл каждые несколько секунд, поэтому соседнему окну это не помешает.
-    /// Не настройка: видно это только по месту на диске.
-    const ABANDONED: Duration = Duration::from_secs(600);
-    for file in std::fs::read_dir(folder)? {
-        let file = file?;
-        let is_unfinished = file.file_name().to_string_lossy().ends_with(UNFINISHED);
-        let age = file.metadata()?.modified()?.elapsed();
-        // Время из будущего бывает после перевода часов: такой файл не трогаем.
-        if is_unfinished && age.is_ok_and(|age| age > ABANDONED) {
-            std::fs::remove_file(file.path())?;
-        }
-    }
-    Ok(())
-}
-
 fn write_draft(
     order: &TapeOrder,
     reels: impl IntoIterator<Item = Vec<u8>>,
-    done: &AtomicU64,
-    draft: &Path,
+    wrote_one: &dyn Fn(),
 ) -> io::Result<()> {
-    let mut file = BufWriter::new(File::create(draft)?);
+    let mut file = BufWriter::new(File::create(&order.draft)?);
     file.write_all(MARK)?;
     let mut at = MARK.len() as u64;
     let mut places = Vec::new();
@@ -561,7 +496,7 @@ fn write_draft(
         file.write_all(&packed)?;
         places.push((at, packed.len() as u64));
         at += packed.len() as u64;
-        done.fetch_add(1, Ordering::Relaxed);
+        wrote_one();
     }
     if places.len() != order.steps.len().div_ceil(REEL_STEPS) {
         return Err(broken("расчёт прервался"));

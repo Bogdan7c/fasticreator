@@ -46,7 +46,7 @@ pub use findings::Findings;
 pub use frames::SharedFrame;
 pub use montages::names_of_lacks;
 pub use workshop::{
-    AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop,
+    AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, Overheard, OwnCard, WindowCard, Workshop,
 };
 
 use crate::black_box::{BlackBox, NoAnswer, Witness};

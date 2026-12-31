@@ -2,8 +2,9 @@
 use crate::{
     cutouts::CutoutRecipe,
     format_trials::FormatTrials,
+    refusal::EngineRefusal,
     shelves::{FootageLooks, Shelves},
-    solids::folder_beside,
+    solids::{SolidsWorks, folder_beside},
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use gpu::{GpuError, GpuFault};
@@ -28,6 +29,28 @@ pub struct Kit {
     pub trials: FormatTrials,
     /// Куда записать то, что пришлось прослушать по дороге.
     pub overheard: Overheard,
+    /// Физика показа. `None` — показа здесь нет.
+    pub solids: Option<SolidsWorks>,
+}
+
+impl Kit {
+    /// Расчёт, который показывает монтаж: второй занял бы ещё столько же видеопамяти и посчитал бы то же самое. Нет показа — новый, и живёт он, пока жив ответ.
+    pub fn physics(&self) -> Result<SolidsWorks, Refusal> {
+        match &self.solids {
+            Some(shown) => Ok(shown.clone()),
+            None => self.own_physics(),
+        }
+    }
+
+    /// Расчёт сам по себе: миров, которые показ помнит на случай отмены, он не теснит.
+    pub(super) fn own_physics(&self) -> Result<SolidsWorks, Refusal> {
+        SolidsWorks::new(self.gpu.clone(), Arc::new(|| {})).map_err(|error| {
+            // Слова драйвера — владельцу, а клиенту вид беды.
+            eprintln!("Физика для клиентов не завелась: {error}");
+            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED);
+            refusal.with("why", EngineRefusal::Physics.name())
+        })
+    }
 }
 
 /// Услышанное за одну просьбу. Мастер работает в своём потоке и сессии не знает: отдаёт её документу тот, кто просил.
@@ -57,6 +80,7 @@ impl Kit {
             prepared: FilmStyle::default(),
             trials: FormatTrials::within(folder.join("trials"), "test card"),
             overheard: Overheard::default(),
+            solids: None,
         }
     }
 }
@@ -107,6 +131,8 @@ pub struct OnHand {
     pub shelves: Shelves,
     /// С какими форматами кадров эта видеокарта справилась.
     pub trials: FormatTrials,
+    /// Физика показа. `None` — показа здесь нет.
+    pub solids: Option<SolidsWorks>,
 }
 
 /// Чья видеокарта: своя или окна.
@@ -141,15 +167,25 @@ pub struct LentCard(Mutex<Option<Lent>>);
 struct Lent {
     /// `None` — окно открыто без видеокарты: так его проверяют.
     card: Option<(Gpu, Neural)>,
+    solids: Option<SolidsWorks>,
     shelves: Shelves,
     trials: FormatTrials,
+}
+
+/// Чем считает окно.
+#[derive(Clone, Copy)]
+pub struct WindowCard<'a> {
+    pub gpu: &'a Gpu,
+    pub neural: &'a Neural,
+    /// Физика, которую оно показывает.
+    pub solids: Option<&'a SolidsWorks>,
 }
 
 impl LentCard {
     /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле. Ответ — появилась ли видеокарта: до этого мига её не было.
     pub fn lend(
         &self,
-        card: Option<(&Gpu, &Neural)>,
+        card: Option<WindowCard<'_>>,
         shelves: &Shelves,
         trials: &FormatTrials,
     ) -> bool {
@@ -157,15 +193,16 @@ impl LentCard {
         let had_card = lent.as_ref().is_some_and(|former| former.card.is_some());
         let choices = *shelves.sounds.choices();
         // Прежние графы собраны на прежней карте. Дали другую, дали впервые или забрали — собирают заново.
-        let gpu = card.map(|(gpu, _)| gpu);
+        let gpu = card.map(|own| own.gpu);
         let former = lent.take().map(|former| former.shelves.sounds);
         let sounds = former.filter(|sounds| sounds.is_for(gpu) && *sounds.choices() == choices);
         let sounds = sounds.unwrap_or_else(|| match card {
-            Some((gpu, _)) => SoundGraphs::of_helper(gpu.clone(), choices),
+            Some(own) => SoundGraphs::of_helper(own.gpu.clone(), choices),
             None => SoundGraphs::on_processor(choices),
         });
         *lent = Some(Lent {
-            card: card.map(|(gpu, neural)| (gpu.clone(), neural.clone())),
+            card: card.map(|own| (own.gpu.clone(), own.neural.clone())),
+            solids: card.and_then(|own| own.solids.cloned()),
             shelves: Shelves {
                 sounds,
                 ..shelves.clone()
@@ -197,6 +234,7 @@ impl Card for LentCard {
                 neural,
                 shelves: lent.shelves.clone(),
                 trials: lent.trials.clone(),
+                solids: lent.solids.clone(),
             })
         })
     }
@@ -267,6 +305,7 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             neural,
             shelves,
             trials,
+            solids,
         } = self.shop.on_hand()?;
         let asked = (self.asked)(&trials);
         Ok(Kit {
@@ -276,6 +315,7 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             prepared: asked.prepared,
             trials,
             overheard: Overheard::default(),
+            solids,
         })
     }
 
@@ -347,6 +387,7 @@ impl Card for OwnCard {
                 neural,
                 shelves,
                 trials,
+                solids: None,
             })
             .clone())
     }
@@ -417,7 +458,12 @@ mod tests {
         let before_any_card = without_card();
         let mut sounds = Vec::new();
         for card in [&first, &second] {
-            window.lend(Some((card, &neural)), &shelves, &trials);
+            let own = WindowCard {
+                gpu: card,
+                neural: &neural,
+                solids: None,
+            };
+            window.lend(Some(own), &shelves, &trials);
             assert!(lent().sounds.is_for(Some(card)));
             let before = [given_back(&first), given_back(&second)];
             sounds.push(heard(&timeline_on(&song, &lent()), 2.0));

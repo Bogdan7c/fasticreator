@@ -1,196 +1,147 @@
-//! Физика впрок: запись по просьбе человека, её ход и то, что уже лежит на диске.
-use super::{EditorApp, window_controller::SeenVersion};
+//! Физика, сохранённая файлом, глазами окна: что от монтажа уже лежит, что пишут и о чём попросил человек.
+//!
+//! Считают, пишут, удаляют и перевозят службы [`physics`](crate::session::services::ahead::physics). На диск окно не ходит.
+use super::EditorApp;
 use crate::{
-    engine::solids::{KeepPlace, KeepReport, KeptStanding, folder_beside},
+    engine::solids::KeepPlace,
+    session::{
+        services::ahead::physics::{
+            forget::{FORGET, ForgetInput},
+            keep::{KEEP, KeepInput, KeptIn},
+        },
+        works::Ticket,
+    },
     state::kept_physics::{KeptPhysicsPlace, KeptPhysicsView},
 };
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{Receiver, TryRecvError, channel},
-    },
-};
-
-/// Что было известно, когда диск смотрели последний раз: без перемен его не трогают.
-type Seen = (Option<SeenVersion>, u64);
+use kernel::ProjectTurn;
+use operations::place_name;
+use protocol::{JobState, Refusal};
 
 #[derive(Default)]
 pub(super) struct PhysicsDesk {
-    /// Запись, которая идёт сейчас, и файлы, которые после неё не нужны.
-    running: Option<(KeepPlace, Arc<KeepReport>, Vec<PathBuf>)>,
-    /// Открыли другой проект: закреплённое прежнего ему не принадлежит.
-    pub(super) is_other_document: bool,
-    /// Файл проекта, рядом с которым ищут посчитанное.
-    project: Option<PathBuf>,
-    /// Закреплённое, которое едет за проектом под новым именем.
-    copying: Option<Receiver<io::Result<()>>>,
-    standing: KeptStanding,
-    seen: Option<Seen>,
-    problem: Option<String>,
+    /// Последняя просьба человека.
+    asked: Option<Asked>,
+    /// О каком проекте она была.
+    project: ProjectTurn,
 }
 
-impl PhysicsDesk {
-    fn view(&self) -> KeptPhysicsView {
-        let working = self.running.as_ref().map(|(place, report, _)| {
-            let place = match place {
-                KeepPlace::Cache => KeptPhysicsPlace::Cache,
-                KeepPlace::Project => KeptPhysicsPlace::Project,
-            };
-            (place, report.share())
-        });
-        KeptPhysicsView {
-            is_project_saved: self.project.is_some(),
-            working,
-            is_prepared: self.standing.is_prepared,
-            kept: self.standing.kept,
-            is_outdated: !self.standing.outdated.is_empty(),
-            problem: self.problem.clone(),
-        }
-    }
-
-    /// Файл проекта сменился. Сохранённый под другим именем забирает закреплённое с собой: файлы бывают в гигабайты, и
-    /// окно их копирования не ждёт.
-    fn move_to(
-        &mut self,
-        project: Option<&Path>,
-        is_same_document: bool,
-        wake: impl FnOnce() + Send + 'static,
-    ) {
-        let before = std::mem::replace(&mut self.project, project.map(Path::to_owned));
-        self.seen = None;
-        self.problem = None;
-        // Прежнее копирование, если оно ещё идёт, закончит само: следующему файлу оно не мешает.
-        self.copying = None;
-        let (Some(before), Some(project), true) = (before, project, is_same_document) else {
-            return;
-        };
-        let [from, to] = [&before, project].map(folder_beside);
-        if from == to || !from.is_dir() {
-            return;
-        }
-        let (done, copied) = channel();
-        let copy = move || {
-            // Не забрали ответ — значит, открыт уже другой проект.
-            let _ = done.send(copy_kept(&from, &to));
-            wake();
-        };
-        let thread = std::thread::Builder::new().name("fasticreator-copy-physics".into());
-        match thread.spawn(copy) {
-            Ok(_) => self.copying = Some(copied),
-            Err(error) => self.problem = Some(error.to_string()),
-        }
-    }
-
-    /// Скопировалось ли закреплённое. `None` — нечему или ещё идёт.
-    fn copied(&mut self) -> Option<io::Result<()>> {
-        let outcome = match self.copying.as_ref()?.try_recv() {
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err(io::Error::other("copying has stopped")),
-            Ok(outcome) => outcome,
-        };
-        self.copying = None;
-        Some(outcome)
-    }
+struct Asked {
+    what: What,
+    ticket: Ticket,
 }
 
-/// Копирует закреплённое в папку нового файла. Чужого и уже лежащего там не трогает.
-fn copy_kept(from: &Path, to: &Path) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    for file in fs::read_dir(from)? {
-        let file = file?.path();
-        let Some(name) = file.file_name() else {
-            continue;
-        };
-        let target = to.join(name);
-        if file.is_file() && !target.exists() {
-            // Под настоящим именем лежит только целое.
-            let draft = to.join(format!("{}-part", name.display()));
-            fs::copy(&file, &draft)?;
-            fs::rename(&draft, &target)?;
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy)]
+enum What {
+    Keep(KeptIn),
+    Forget,
 }
 
-/// Удаляет файлы, а с последним — и опустевшую папку.
-fn remove(files: &[PathBuf]) -> io::Result<()> {
-    for file in files {
-        match fs::remove_file(file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        if let Some(folder) = file.parent()
-            && fs::read_dir(folder).is_ok_and(|mut left| left.next().is_none())
-        {
-            fs::remove_dir(folder)?;
+impl From<KeepPlace> for KeptPhysicsPlace {
+    fn from(place: KeepPlace) -> Self {
+        match place {
+            KeepPlace::Cache => Self::Cache,
+            KeepPlace::Project => Self::Project,
         }
     }
-    Ok(())
 }
 
 impl EditorApp {
-    /// Следит за файлом проекта, за идущей записью и за тем, что лежит на диске.
-    pub(super) fn follow_kept_physics(&mut self, context: &egui::Context) {
-        let project = self.save.location().map(Path::to_owned);
-        if self.physics.project != project {
-            // Документ тот же, если это не открытие другого файла: тогда его забирают с собой.
-            let is_same = !std::mem::take(&mut self.physics.is_other_document);
-            let context = context.clone();
-            let wake = move || context.request_repaint();
-            self.physics.move_to(project.as_deref(), is_same, wake);
-            self.playback.look_for_kept_beside(project.as_deref());
+    /// Показывает в инспекторе, что известно о файлах, и берёт готовое в показ, как только оно появилось.
+    pub(super) fn follow_kept_physics(&mut self) {
+        let known = self.engine_ports.ahead().physics.clone();
+        let open = self.controller.project_turn();
+        if std::mem::replace(&mut self.physics.project, open) != open {
+            // Просьба и беда прежнего проекта к этому не относятся.
+            self.physics.asked = None;
+            known.forget_problem();
         }
-        if let Some(outcome) = self.physics.copied() {
-            self.physics.problem = outcome.err().map(|error| error.to_string());
-            self.playback.take_kept_physics();
-        }
-        if let Some((_, report, outdated)) = &self.physics.running {
-            if let Some(outcome) = report.outcome() {
-                let removed =
-                    outcome.and_then(|()| remove(outdated).map_err(|error| error.to_string()));
-                self.physics.problem = removed.err();
-                self.physics.running = None;
-                self.playback.take_kept_physics();
-            } else {
-                context.request_repaint_after(self.config.background.poll_interval);
-            }
-        }
-        let seen = self.playback.physics_edition();
-        if self.physics.seen != Some(seen) {
-            self.physics.standing = self.playback.kept_physics();
-            self.physics.seen = Some(seen);
-        }
-        self.state.kept_physics = self.physics.view();
+        let project = self.controller.home().path();
+        let edition = known.kept.edition();
+        self.playback.look_for_kept(project.as_deref(), edition);
+        let world = self.playback.shown_world();
+        known.kept.seek(world, &self.playback.shelves().physics);
+        self.ask_again_for_physics();
+        let standing = known.kept.standing();
+        let problem = known.problem().or_else(|| self.why_not_begun());
+        self.state.kept_physics = KeptPhysicsView {
+            is_project_saved: project.is_some(),
+            working: known
+                .working()
+                .map(|(place, share)| (place.into(), share))
+                .or_else(|| self.waits_to_be_kept()),
+            is_prepared: standing.is_prepared,
+            kept: standing.kept,
+            is_outdated: !standing.outdated.is_empty(),
+            problem: problem.map(|refusal| self.controller.refusal_text(&refusal)),
+        };
     }
 
-    pub(super) fn keep_physics(&mut self, place: KeepPlace) {
-        if self.physics.running.is_some() {
-            return;
-        }
-        self.physics.problem = None;
-        match self.playback.keep_physics(
-            (self.controller.document(), self.controller.knowledge()),
-            place,
-        ) {
-            Ok(report) => {
-                let outdated = match place {
-                    KeepPlace::Cache => Vec::new(),
-                    KeepPlace::Project => self.physics.standing.outdated.clone(),
-                };
-                self.physics.running = Some((place, report, outdated));
-            }
-            Err(reason) => self.physics.problem = Some(reason),
+    /// Просит посчитать физику монтажа на экране и сохранить.
+    pub(super) fn keep_physics(&mut self, place: KeptIn) {
+        if self.state.kept_physics.working.is_none() {
+            self.ask_about_physics(What::Keep(place));
         }
     }
 
-    /// Убирает закреплённое за проектом: дальше физику снова считает этот компьютер.
+    /// Убирает сохранённое рядом с проектом: дальше физику снова считает этот компьютер.
     pub(super) fn forget_kept_physics(&mut self) {
-        let mut files = self.physics.standing.outdated.clone();
-        files.extend(self.physics.standing.own.clone());
-        self.physics.problem = remove(&files).err().map(|error| error.to_string());
-        self.playback.take_kept_physics();
+        self.ask_about_physics(What::Forget);
+    }
+
+    fn ask_about_physics(&mut self, what: What) {
+        let place = place_name(self.controller.place(), self.controller.variant());
+        let ticket = match what {
+            What::Keep(kept_in) => self.controller.order(
+                KEEP,
+                &KeepInput {
+                    place: kept_in,
+                    variant: Some(place.variant),
+                    sequence: place.sequence,
+                    look: place.look,
+                    format: place.format,
+                },
+            ),
+            What::Forget => self.controller.order(
+                FORGET,
+                &ForgetInput {
+                    variant: Some(place.variant),
+                    sequence: place.sequence,
+                    look: place.look,
+                    format: place.format,
+                },
+            ),
+        };
+        self.physics.asked = Some(Asked { what, ticket });
+    }
+
+    /// Пока считали, физику поправили: человек ждёт нынешней, и просят о ней.
+    fn ask_again_for_physics(&mut self) {
+        let Some(Asked { what, ticket }) = &self.physics.asked else {
+            return;
+        };
+        let what = *what;
+        if self.controller.work_state(ticket) == JobState::Outdated {
+            self.ask_about_physics(what);
+        }
+    }
+
+    /// О записи попросили, а очередь до неё ещё не дошла.
+    fn waits_to_be_kept(&self) -> Option<(KeptPhysicsPlace, f32)> {
+        let asked = self.physics.asked.as_ref()?;
+        let What::Keep(place) = asked.what else {
+            return None;
+        };
+        let is_waiting = !self.controller.work_state(&asked.ticket).is_over();
+        is_waiting.then_some((KeepPlace::from(place).into(), 0.0))
+    }
+
+    /// До самого дела не дошло: просьбу не взяли.
+    fn why_not_begun(&self) -> Option<Refusal> {
+        let asked = self.physics.asked.as_ref()?;
+        match self.controller.work_state(&asked.ticket) {
+            JobState::Failed { refusal } => Some(refusal),
+            _ => None,
+        }
     }
 }
 

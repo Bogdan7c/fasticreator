@@ -202,6 +202,8 @@ impl Service {
         let frames = KnownFrames::new(FrameShelves::of_system(), costs);
         let ahead = Ahead::new(makers, (proxies, frames), cache.gates(), &attention);
         let effects = ahead.known.effects.clone();
+        let physics = ahead.known.physics.clone();
+        home.is_followed_by(move |from, to| physics.has_moved(from, to));
         let afresh = Afresh::default();
         let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {

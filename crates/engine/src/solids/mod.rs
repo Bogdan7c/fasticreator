@@ -24,7 +24,10 @@
 //! | `answers` | Короткие ответы окну о названных клипах |
 //! | `basis` | Что из прежнего расчёта пригодилось и почему остальное считают заново: словами |
 //! | `kept` | Посчитанное файлом: в кеше или рядом с проектом |
+//! | `keeping`, `recording` | Запись такого файла: дело потока расчёта и глаза того, кто о ней попросил |
+//! | `shelved`, `known` | Физика монтажа, какой её знает диск, и что из этого знает окно |
 //! | `works` | Поток расчёта и память готовых миров |
+mod abandoned;
 mod across;
 mod actor;
 mod answers;
@@ -36,12 +39,16 @@ mod films;
 mod gas;
 mod keeping;
 mod kept;
+mod known;
 mod lattice;
 mod limp;
+mod luggage;
 mod matter;
 mod pull;
+mod recording;
 mod rig;
 mod script;
+mod shelved;
 mod stage;
 mod track;
 mod waves;
@@ -52,7 +59,11 @@ mod works;
 pub use failure::on_purpose;
 pub(super) use films::Look;
 pub use films::Stock;
-pub use kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, folder_beside};
+pub use kept::{KeepPlace, KeptShelf, KeptStanding, folder_beside};
+pub use known::ShownWorld;
+pub use luggage::{Luggage, LuggagePiece, NotRemoved};
+pub use recording::{FinalBodies, KeepFailure, Recording};
+pub use shelved::MontagePhysics;
 pub(super) use stage::{Posed, carrier_posture_at, line_posture_at, stage_of};
 pub(super) use weather::{Weather, full::GRAVITY};
 pub use works::SolidsWorks;

@@ -13,6 +13,7 @@
 //! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
 //! | [`films`] | Что известно о записи плёнок кеша |
+//! | [`physics`] | Физика файлом: `physics.keep`, `physics.forget`, `physics.move` и чтение `physics.kept` |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
 //! | [`nurse`] | Помощник движка под присмотром ряда |
 //!
@@ -25,6 +26,7 @@ pub mod making;
 pub mod measure;
 mod nurse;
 pub mod pace;
+pub mod physics;
 pub mod pieces;
 pub mod postponed;
 pub mod prepare;
@@ -42,16 +44,18 @@ use crate::{
         cache_gate::CacheGates,
         cache_kind::CacheKind,
     },
+    model::{knowledge::Knowledge, project::Project},
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use kernel::ProjectTurn;
 use media_engine::playback::Wake;
-use protocol::Refusal;
+use physics::recorder::Recorder;
+use protocol::{Place, Refusal};
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
-    vec![
+    let mut all = vec![
         Served::by(effects::Check::default()),
         Served::by(measure::Measure {
             urgent: urgent.clone(),
@@ -61,7 +65,16 @@ pub(super) fn all() -> Vec<Served> {
         }),
         Served::by(prepare::Prepare::beside(urgent)),
         Served::by(postponed::Forget),
-    ]
+    ];
+    all.extend(physics::all());
+    all
+}
+
+/// Монтаж, каким его видно из этого места.
+fn seen_from(document: &Project, knowledge: &Knowledge, from: &Place) -> Result<Project, Refusal> {
+    let place = operations::place_of(from).map_err(Refusal::from)?;
+    let seen = document.seen_from(place, knowledge);
+    seen.map_err(|gone| operations::fault_of_place(gone).into())
 }
 
 /// Кто пробует эффекты. Судью заводят на работу: итог зависит от видеокарты, а она бывает и своя, и окна.
@@ -88,6 +101,8 @@ pub struct KnownAhead {
     pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
     pub preparing: turns::Preparing,
+    /// Какая физика уже лежит файлом и что с ней делают.
+    pub physics: physics::known::KnownPhysics,
     /// Просьбы, которым сейчас не хватает места в кеше или чужой работы.
     pub postponed: postponed::Postponed,
     /// О каком проекте всё это.
@@ -104,6 +119,7 @@ impl KnownAhead {
             frames,
             detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
+            physics: physics::known::KnownPhysics::default(),
             postponed: postponed::Postponed::default(),
             opened: Arc::default(),
         }
@@ -124,6 +140,7 @@ impl KnownAhead {
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
+            self.physics.forget_problem();
         }
     }
 
@@ -161,6 +178,7 @@ impl KnownAhead {
         self.proxies.calls(Arc::clone(wake));
         self.footage.calls(Arc::clone(wake));
         self.frames.calls(Arc::clone(wake));
+        self.physics.calls(Arc::clone(wake));
     }
 
     /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.
@@ -185,14 +203,14 @@ impl KnownAhead {
             CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
                 self.footage.look_at_disk();
             }
+            CacheKind::Physics => self.physics.kept.look_at_disk(),
             // О том, что лежит на этих полках, службы впрок не помнят.
             CacheKind::CleanVoices
             | CacheKind::Cutouts
             | CacheKind::Covers
             | CacheKind::CameraMotion
             | CacheKind::Edges
-            | CacheKind::Transcripts
-            | CacheKind::Physics => {}
+            | CacheKind::Transcripts => {}
         }
     }
 }
@@ -202,6 +220,7 @@ impl KnownAhead {
 pub struct Makers {
     pub judging: Judging,
     pub making: Making,
+    pub recorder: Recorder,
 }
 
 impl Makers {
@@ -210,6 +229,7 @@ impl Makers {
         Self {
             judging: judging_by_helpers(),
             making: Arc::new(cache_making::make),
+            recorder: physics::recorder::by_the_works(),
         }
     }
 }
@@ -219,6 +239,8 @@ impl Makers {
 pub struct Ahead {
     pub(super) judging: Judging,
     pub(super) making: Making,
+    /// Кто считает физику и пишет её в файл.
+    pub(super) recorder: Recorder,
     /// Как запись в кеш расходится с его очисткой.
     pub gates: CacheGates,
     pub known: KnownAhead,
@@ -236,10 +258,15 @@ impl Ahead {
         let attention = attention.clone();
         let stir: Wake = Arc::new(move || attention.stir());
         known.calls(&stir);
-        let Makers { judging, making } = makers;
+        let Makers {
+            judging,
+            making,
+            recorder,
+        } = makers;
         Self {
             judging,
             making,
+            recorder,
             gates: gates.clone(),
             known,
         }

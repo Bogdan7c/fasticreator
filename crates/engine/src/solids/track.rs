@@ -171,6 +171,15 @@ impl Progress {
         self.is_over
     }
 
+    /// Какая доля шагов посчитана.
+    pub(super) fn share(&self) -> f32 {
+        let Some(layout) = self.layout().filter(|_| !self.is_over) else {
+            // Кончился расчёт и без тел: считать было нечего. А не начался — и тел ещё нет.
+            return f32::from(u8::from(self.is_over));
+        };
+        self.steps.len() as f32 / (layout.last - layout.first).max(1) as f32
+    }
+
     pub(super) const fn is_broken(&self) -> bool {
         self.broken.is_some()
     }

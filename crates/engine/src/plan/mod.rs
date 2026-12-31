@@ -131,6 +131,15 @@ impl PlaybackPlan {
         })
     }
 
+    /// Мир открытого монтажа без самого плана: по нему узнают, та же ли это физика. `None` — в монтаже никто не падает.
+    pub(crate) fn world_of(project: &Project, knowledge: &Knowledge) -> Option<World> {
+        let around = Surroundings::of(knowledge, None);
+        let montage = project.montage(project.open_sequence())?;
+        let joined = project.joined_in(&montage, &around.knowledge);
+        let whole = Surrounded::of(project, &montage, &joined);
+        World::of(&montage, &joined, &whole, &around.knowledge)
+    }
+
     /// Геометрия, точный FPS, preview quality и настройки общего звука.
     pub fn settings(&self) -> ProjectSettings {
         self.settings

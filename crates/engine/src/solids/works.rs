@@ -6,10 +6,11 @@ use super::{
     failure::{self, WorkError},
     films::{Shooting, Stock, Studio},
     keeping::Keeping,
-    kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape},
+    kept::{KeptShelf, KeptTape},
+    recording::KeepFailure,
     rig::Layout,
     script::Script,
-    stage::{Fallen, stage_of},
+    stage::Fallen,
     track::{Course, REEL_STEPS},
 };
 use crate::{
@@ -110,33 +111,8 @@ impl SolidsWorks {
         desk.known.iter().map(|own| own.progress().reels()).sum()
     }
 
-    /// Записывает физику, которую показывают `bodies`, на диск. `None` — считал её не этот расчёт или записать некуда.
-    pub fn keep(
-        &self,
-        bodies: &Arc<dyn Bodies>,
-        shelf: &KeptShelf,
-        place: KeepPlace,
-    ) -> Option<Arc<KeepReport>> {
-        let course = stage_of(bodies)?.course().clone();
-        let path = shelf.path_for(place, &course.world)?;
-        let keeping = Keeping::new(course, path);
-        let report = keeping.report().clone();
-        let mut desk = self.0.shared.desk();
-        if desk.crashed.is_some() {
-            report.finish(Err("the physics has stopped working".to_owned()));
-        } else {
-            desk.keeping.push_back(keeping);
-        }
-        drop(desk);
-        self.0.shared.asked.notify_all();
-        Some(report)
-    }
-
-    /// Что из физики, которую показывают `bodies`, уже лежит на диске.
-    pub fn kept_of(bodies: &Arc<dyn Bodies>, shelf: &KeptShelf) -> Option<KeptStanding> {
-        let stage = stage_of(bodies)?;
-        let kept = stage.course().progress().kept().cloned();
-        Some(shelf.standing(&stage.course().world, kept.as_deref()))
+    pub(super) fn office(&self) -> Arc<Office> {
+        self.0.clone()
     }
 
     /// Тот же расчёт для снимка монтажа.
@@ -155,6 +131,33 @@ impl SolidsWorks {
 }
 
 impl Office {
+    /// Просят записать мир в файл.
+    pub(super) fn keep(&self, keeping: Keeping) {
+        let mut desk = self.shared.desk();
+        if desk.crashed.is_some() || desk.is_closed {
+            drop(desk);
+            keeping.end(KeepFailure::Gone);
+            return;
+        }
+        desk.keeping.push_back(keeping);
+        self.shared.asked.notify_all();
+    }
+
+    /// О записи сказали новое.
+    pub(super) fn nudge(&self) {
+        self.shared.nudge();
+    }
+
+    /// То же для чужого потока. Самого расчёта он в живых не держит.
+    pub(super) fn wakes(&self) -> Wake {
+        let shared = Arc::downgrade(&self.shared);
+        Arc::new(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.nudge();
+            }
+        })
+    }
+
     /// О телах этого мира спросили.
     pub(super) fn wonder(&self, course: &Arc<Course>) {
         let mut desk = self.shared.desk();
@@ -250,6 +253,12 @@ impl Shared {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Будит поток. Замок берут, чтобы звонок не пришёлся на миг между его взглядом на дела и сном.
+    fn nudge(&self) {
+        drop(self.desk());
+        self.asked.notify_all();
+    }
+
     fn work(&self, gpu: &Gpu, wake: &Wake) {
         let mut closing = Closing {
             shared: self,
@@ -265,23 +274,24 @@ impl Shared {
         loop {
             let (next, curious) = {
                 let mut desk = self.desk();
-                while next_of(running).is_none()
-                    && desk.queue.is_empty()
-                    && desk.curious.is_empty()
-                    && desk.keeping.is_empty()
-                    && keeping.is_empty()
-                    && !desk.is_closed
-                {
-                    desk = self
-                        .asked
-                        .wait(desk)
-                        .unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    keeping.append(&mut desk.keeping);
+                    keeping.iter_mut().for_each(Keeping::heed);
+                    let has_file_work = keeping.front().is_some_and(Keeping::has_work);
+                    if desk.is_closed
+                        || has_file_work
+                        || !desk.queue.is_empty()
+                        || !desk.curious.is_empty()
+                        || next_of(running).is_some()
+                    {
+                        break;
+                    }
+                    let woken = self.asked.wait(desk);
+                    desk = woken.unwrap_or_else(PoisonError::into_inner);
                 }
                 if desk.is_closed {
-                    for order in keeping.drain(..).chain(std::mem::take(&mut desk.keeping)) {
-                        order
-                            .report()
-                            .finish(Err("the editor is closing".to_owned()));
+                    for order in keeping.drain(..) {
+                        order.end(KeepFailure::Gone);
                     }
                     running.iter().for_each(|job| job.course.finish());
                     return;
@@ -289,7 +299,6 @@ impl Shared {
                 for order in std::mem::take(&mut desk.queue) {
                     running.push(Running::new(order));
                 }
-                keeping.append(&mut desk.keeping);
                 // Мир, который никто уже не показывает и не помнит, считать незачем.
                 running.retain(|job| {
                     Arc::strong_count(&job.course) > 1 && (!job.is_done || job.course.is_watched())
@@ -304,7 +313,6 @@ impl Shared {
                 })
             {
                 keeping.pop_front();
-                wake();
             }
             if tell(&curious, gpu, &mut glance) {
                 wake();
@@ -335,6 +343,7 @@ impl Shared {
                 }
             }
             self.tidy();
+            keeping.iter().for_each(Keeping::tell);
             // Вопрос мог ждать как раз этих шагов.
             if tell(&[course], gpu, &mut glance) {
                 wake();
@@ -477,8 +486,7 @@ impl Drop for Closing<'_> {
         }
         let orders = self.keeping.drain(..);
         for order in orders.chain(std::mem::take(&mut desk.keeping)) {
-            let reason = "the physics has stopped working".to_owned();
-            order.report().finish(Err(reason));
+            order.end(KeepFailure::Gone);
         }
     }
 }

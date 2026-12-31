@@ -7,6 +7,7 @@ use super::{
     making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request},
+    seen_from,
 };
 use crate::{
     engine::{
@@ -98,9 +99,8 @@ impl FramesInput {
             look: self.look,
             format: self.format,
         };
-        let place = operations::place_of(&place).map_err(|fault| in_frames(fault.into()))?;
-        let seen = frozen.document.seen_from(place, &frozen.knowledge);
-        let seen = seen.map_err(|gone| in_frames(operations::fault_of_place(gone).into()))?;
+        let seen = seen_from(&frozen.document, &frozen.knowledge, &place);
+        let seen = seen.map_err(in_frames)?;
         let names = input::no_names();
         let around = Around::new(&seen, &names, &frozen.knowledge);
         let range = input::field(self.range, &around, "frames.range")?;

@@ -81,6 +81,13 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::FRAMES_ARE_OFF) => {
             "Rendering ahead is off. Turn it on in Settings › Render cache."
         }
+        Some(reasons::PROJECT_NOT_NAMED) => {
+            "Save the project first: this is kept next to its file."
+        }
+        Some(reasons::PHYSICS_NOTHING) => "Nothing here falls, flows or ripples.",
+        Some(reasons::PHYSICS_NOT_REMOVED) => {
+            return format!("The kept physics could not be deleted{why}.");
+        }
         Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
             "Nobody knows how this work ended. Check the result before you start it again."
         }
@@ -163,6 +170,8 @@ mod tests {
             reasons::RESULT_NOT_STORED,
             reasons::REPLACEMENT_UNCONFIRMED,
             reasons::JOB_FORGOTTEN,
+            reasons::PHYSICS_NOTHING,
+            reasons::PHYSICS_NOT_REMOVED,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
         }

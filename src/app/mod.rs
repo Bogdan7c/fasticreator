@@ -700,6 +700,11 @@ impl EditorApp {
         known.footage.calls(Arc::new(move || window.wake()));
         let window = controller.waker();
         known.frames.calls(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        known.physics.kept.calls(Arc::new(move || window.wake()));
+        let physics = known.physics.clone();
+        let home = controller.home();
+        home.is_followed_by(move |from, to| physics.has_moved(from, to));
         known.detail_pace.begins_with(services.detail_pace);
         engine_ports.pages().tells(controller.waker());
         engine_ports.objects().tells(controller.waker());
@@ -1135,7 +1140,7 @@ impl EditorApp {
         self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache();
-        self.follow_kept_physics(ui.ctx());
+        self.follow_kept_physics();
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
@@ -1480,7 +1485,6 @@ impl EditorApp {
                     // Копия — не место для проекта: среди недавних её не держат.
                     self.workspace.remember_project(&opened_from);
                 }
-                self.physics.is_other_document = true;
                 // Шапка показывает имя открытого файла, а не прежнее название.
                 self.state.set_project_name(name);
                 let missing = title_actions::missing_fonts(self.controller.document());

@@ -11,17 +11,20 @@
 //! | [`known_footage`] | Последний такой план |
 //! | [`frames`] | Какие куски монтажа нарисовать впрок |
 //! | [`known_frames`] | Последний такой план и то, что известно о цене кадров |
+//! | [`known_physics`] | Какая физика монтажа на экране уже лежит файлом |
 //! | [`planned`] | Поток планов: общее у всех |
 pub mod footage;
 pub mod frames;
 pub mod known_footage;
 pub mod known_frames;
+pub mod known_physics;
 pub mod known_proxies;
 mod planned;
 pub mod proxies;
 
 pub use known_footage::KnownFootage;
 pub use known_frames::{AskedFrames, CostsOfCard, KnownFrames, OnScreen};
+pub use known_physics::KnownKept;
 pub use known_proxies::{CardNotes, KnownProxies, Loss, NotesOfCard};
 
 use crate::format_trials::FormatTrials;

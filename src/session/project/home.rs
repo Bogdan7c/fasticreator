@@ -46,7 +46,12 @@ struct Home {
     autosaving: Mutex<Autosaving>,
     /// Куда класть работу, которой нет места в своём файле.
     safe_places: Mutex<SafePlaces>,
+    /// Кому рассказать, что проект теперь живёт в другом файле.
+    follower: OnceLock<Follower>,
 }
+
+/// Слышит, откуда и куда переехал проект. Зовут его вне замков, а диска он касаться не вправе: ждёт его тот, кто сохраняет.
+type Follower = Box<dyn Fn(&Path, &Path) + Send + Sync>;
 
 #[derive(Debug, Default)]
 struct Place {
@@ -184,7 +189,14 @@ impl ProjectHome {
             writer,
             autosaving: Mutex::new(never),
             safe_places: Mutex::default(),
+            follower: OnceLock::new(),
         }))
+    }
+
+    /// Рассказывать о переездах этому. Лежащее рядом с проектом едет за ним, а возит его служба.
+    pub fn is_followed_by(&self, follower: impl Fn(&Path, &Path) + Send + Sync + 'static) {
+        let is_first = self.0.follower.set(Box::new(follower)).is_ok();
+        debug_assert!(is_first, "за проектом следует кто-то один");
     }
 
     pub fn writer(&self) -> &dyn ProjectWriter {
@@ -607,6 +619,12 @@ impl ProjectHome {
             _ => place.tell_trouble(host),
         }
         drop(place);
+        let moved_from = former.as_ref().map(|former| &*former.path);
+        if let (Some(from), Some(follower)) = (moved_from, self.0.follower.get())
+            && from != saving.path
+        {
+            follower(from, &saving.path);
+        }
         // Проект переехал в другой файл: прежний отпускают уже без замка.
         if let Some(former) = former.filter(|former| !Arc::ptr_eq(&former.file, &saving.file)) {
             former.file.let_go();

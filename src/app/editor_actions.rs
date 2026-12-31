@@ -5,10 +5,10 @@
 
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
-use crate::engine::solids::KeepPlace;
 use crate::model::ids::ClipId;
 use crate::model::project::{Clip, ClipClipboard, GapPolicy};
 use crate::model::time::TimeSpan;
+use crate::session::services::ahead::physics::keep::KeptIn;
 use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::editor_request::{KeyboardOwner, collect_shortcuts};
@@ -179,8 +179,8 @@ impl EditorApp {
             EditorActionRequest::UngroupSelection => self.ungroup_selection(),
             EditorActionRequest::ToggleMaskBelow => self.toggle_mask_below(),
             EditorActionRequest::MakeCompoundIndependent => self.make_selection_independent(),
-            EditorActionRequest::PreparePhysics => self.keep_physics(KeepPlace::Cache),
-            EditorActionRequest::KeepPhysics => self.keep_physics(KeepPlace::Project),
+            EditorActionRequest::PreparePhysics => self.keep_physics(KeptIn::Cache),
+            EditorActionRequest::KeepPhysics => self.keep_physics(KeptIn::Project),
             EditorActionRequest::ForgetKeptPhysics => self.forget_kept_physics(),
             EditorActionRequest::OpenCompound => self.open_selected_compound(),
             EditorActionRequest::RelinkDrawing => self.choose_drawing_file(),

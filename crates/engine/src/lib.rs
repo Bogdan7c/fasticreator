@@ -85,7 +85,7 @@ pub mod test_support;
 mod timeline;
 pub mod titles;
 pub mod voice_cleaning;
-mod whole_montage;
+pub mod whole_montage;
 
 // Документ живёт своим крейтом, а зовут его части по-прежнему `crate::model::…`.
 use document::{atomic_file, editor, model, project_file};

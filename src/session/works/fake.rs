@@ -28,7 +28,7 @@ use crate::{
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::services::{
-        ahead::{Ahead, Judging, Makers, Making},
+        ahead::{Ahead, Judging, Makers, Making, physics::recorder::fake::Paper},
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
@@ -234,6 +234,7 @@ pub fn makers() -> Makers {
     Makers {
         judging: judging(&FakeJudge::passing()),
         making: making(&FakeMaker::obedient()),
+        recorder: Paper::default().recorder(),
     }
 }
 

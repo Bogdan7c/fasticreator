@@ -171,6 +171,8 @@ operations::reasons! {
     PROXY_NOT_WRITTEN = "proxy.not_written", "Этой записью копия не пишется: кодер или его ключи не подошли. Подробности видит владелец.";
     PIECE_NOT_WRITTEN = "cache.piece_not_written", "Кусок, который готовили впрок, не вышел. Показ обходится без него. Подробности видит владелец.";
     FRAMES_ARE_OFF = "frames.off", "Готовые кадры монтажа выключены: настройка render_cache.frames.";
+    PHYSICS_NOTHING = "physics.nothing", "В этом монтаже никто не падает, ничего не льётся и не рябит: считать нечего.";
+    PHYSICS_NOT_REMOVED = "physics.not_removed", "Файл с посчитанной физикой не удалился. Что именно случилось, говорит why.";
     NOTHING_WAITS = "cache.nothing_waits", "Просьбы с таким номером нет: она исполнена, снята, или открыли другой проект. Живые называет cache.waiting.";
 
     // Службы: файлы и речь.

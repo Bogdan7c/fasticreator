@@ -313,6 +313,8 @@ impl EngineServices {
             makers: Makers {
                 judging: crate::session::works::fake::judging(&judge),
                 making: crate::session::works::fake::making(&fake_maker),
+                // Физику считает карта, которую проверка дала окну. Не дала — и считать нечем.
+                recorder: crate::session::services::ahead::physics::recorder::by_the_works(),
             },
             effect_tiles,
             scopes: ScopeDesk::absent(),

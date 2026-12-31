@@ -31,9 +31,7 @@ use crate::{
         playback::{DeviceFrame, DeviceStatus, PlaybackDevice},
         shelves::Shelves,
         smooth_frames::SmoothRecipe,
-        solids::{
-            KeepPlace, KeepReport, KeptShelf, KeptStanding, SolidsWorks, Stock, folder_beside,
-        },
+        solids::{ShownWorld, SolidsWorks, Stock, folder_beside},
         steady_making::{ReadyPaths, SteadyAsk},
         to_media_time, to_project_time,
     },
@@ -68,7 +66,13 @@ use media_engine::{
     timeline::{PixelSize, Timeline},
 };
 use protocol::{Refusal, RefusalCode};
-use std::{cell::OnceCell, collections::HashSet, path::Path, sync::Arc, time::Instant};
+use std::{
+    cell::OnceCell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 use trace::{Causes, FrameTrace, PlanTrace, RevisionId};
 
 /// Документ, каким он виден в окне, и то, что о нём посчитано.
@@ -134,7 +138,7 @@ struct Loaded {
     /// Услышанное в файлах: под него движутся клипы.
     heard: HeardSounds,
     /// Какая посчитанная физика лежала на диске.
-    kept_physics: u64,
+    kept_physics: KeptSeen,
     plan: Arc<PlaybackPlan>,
     /// Расчёты, на которых стоит этот монтаж. Собраны по первому вопросу и уходят вместе с монтажом: пока их кто-то держит, поток физики
     /// считает и тот мир, на который уже не смотрят.
@@ -208,8 +212,8 @@ pub(super) struct PlaybackBridge {
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
-    /// Растёт, когда на диске появляется или пропадает посчитанная физика.
-    kept_physics: u64,
+    /// Какую посчитанную физику видно на диске.
+    kept_physics: KeptSeen,
     /// Что известно о незнакомых эффектах: до итога пробы эффекта в кадре нет. Пробует их служба.
     effects: KnownEffects,
     phase: PlaybackPhase,
@@ -245,6 +249,14 @@ fn take_damaged(issues: &mut Vec<LayerIssue>) -> impl Iterator<Item = ClipId> {
     damaged.into_iter().map(|own| ClipId::from_value(own.clip))
 }
 
+/// Где искали закреплённую физику и какой застали.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct KeptSeen {
+    beside: Option<PathBuf>,
+    /// Сколько раз файлы появлялись и пропадали.
+    edition: u64,
+}
+
 impl PlaybackBridge {
     /// Тот же мост, который умеет считать физику.
     #[must_use]
@@ -271,7 +283,7 @@ impl PlaybackBridge {
             steady_seen: None,
             shelves,
             solids: None,
-            kept_physics: 0,
+            kept_physics: KeptSeen::default(),
             effects,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
@@ -504,7 +516,7 @@ impl PlaybackBridge {
             detailed: detailed.clone(),
             steady: knowledge.steady_pictures().clone(),
             heard: knowledge.heard().clone(),
-            kept_physics: self.kept_physics,
+            kept_physics: self.kept_physics.clone(),
             preview: preview.cloned(),
             looks: looks.clone(),
             detail,
@@ -829,53 +841,34 @@ impl PlaybackBridge {
         }
     }
 
-    /// Рядом с каким файлом проекта искать закреплённую физику.
-    pub(super) fn look_for_kept_beside(&mut self, project: Option<&Path>) {
-        self.shelves.physics = KeptShelf {
-            beside_project: project.map(folder_beside),
-            ..self.shelves.physics.clone()
+    /// Рядом с каким файлом лежит закреплённая физика и сколько раз её файлы уже менялись. Стало другим — монтаж берут заново.
+    pub(super) fn look_for_kept(&mut self, project: Option<&Path>, edition: u64) {
+        let kept = KeptSeen {
+            beside: project.map(folder_beside),
+            edition,
         };
-        self.take_kept_physics();
+        if self.kept_physics != kept {
+            self.shelves.physics.beside_project.clone_from(&kept.beside);
+            self.kept_physics = kept;
+        }
     }
 
-    /// На диске появилась или пропала посчитанная физика: монтаж берут заново.
-    pub(super) const fn take_kept_physics(&mut self) {
-        self.kept_physics += 1;
+    /// Мир, который показывают. `None` — в монтаже никто не падает.
+    pub(super) fn shown_world(&self) -> Option<ShownWorld> {
+        let loaded = self.loaded.as_ref()?;
+        ShownWorld::of(&loaded.plan.bodies()?)
     }
 
-    /// Меняется вместе с монтажом и с тем, что лежит на диске.
-    pub(super) fn physics_edition(&self) -> (Option<SeenVersion>, u64) {
-        let version = self.loaded.as_ref().map(|loaded| loaded.version);
-        (version, self.kept_physics)
+    /// Физика показа: ею же считают и службы.
+    pub(super) const fn solids(&self) -> Option<&SolidsWorks> {
+        self.solids.as_ref()
     }
 
-    /// Что из физики открытого монтажа уже лежит на диске.
-    pub(super) fn kept_physics(&self) -> KeptStanding {
-        let bodies = self.loaded.as_ref().and_then(|loaded| loaded.plan.bodies());
-        let standing = bodies.and_then(|own| SolidsWorks::kept_of(&own, &self.shelves.physics));
-        standing.unwrap_or_default()
-    }
-
-    /// Начинает писать физику открытого монтажа на диск, в том качестве, в каком её увидит экспорт.
-    pub(super) fn keep_physics(
-        &self,
-        (project, knowledge): (&Project, &Knowledge),
-        place: KeepPlace,
-    ) -> Result<Arc<KeepReport>, String> {
-        let nothing = || "there is nothing to calculate here".to_owned();
-        let solids = self.solids.as_ref().ok_or_else(nothing)?;
-        let offline = self.loaded.as_ref().map(|loaded| loaded.offline.clone());
-        let stock = Stock {
-            offline: offline.unwrap_or_default(),
-            shelves: self.shelves.clone(),
-            permits: self.effects.permits(),
-            purpose: crate::engine::plan::Purpose::Final,
-        };
-        let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)));
-        let plan = plan.map_err(|error| error.to_string())?;
-        let bodies = plan.bodies().ok_or_else(nothing)?;
-        let report = solids.keep(&bodies, &self.shelves.physics, place);
-        report.ok_or_else(|| "save the project first".to_owned())
+    /// То же окно, но физику считает вот этот, а готовую складывает сюда.
+    #[cfg(test)]
+    pub(super) fn count_physics_with(&mut self, solids: SolidsWorks, cache: PathBuf) {
+        self.solids = Some(solids);
+        self.shelves.physics.cache = Some(cache);
     }
 
     /// Где лежит посчитанное впрок.
