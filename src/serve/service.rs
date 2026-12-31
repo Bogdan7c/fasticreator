@@ -7,9 +7,13 @@ use crate::{
     black_box::BlackBox,
     config::AppConfig,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
-    engine::ports::{OwnCard, exports::Finished},
+    engine::{
+        models::{ModelLibrary, StoredModels},
+        ports::{OwnCard, exports::Finished},
+    },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
+    personal_home::{drafts_home, models_home},
     project_file::{AtomicProjectWriter, FileTrouble},
     refusal_words::{load_error_text, not_kept_text, write_error_text},
     session::{
@@ -20,6 +24,7 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         window::NoWindow,
+        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -49,7 +54,7 @@ const EXPORT_LOOKS_EVERY: Duration = Duration::from_millis(100);
 pub(super) mod stand;
 
 pub(super) struct Service {
-    host: Host,
+    pub(super) host: Host,
     pub(super) home: ProjectHome,
     /// Кадры, звук и экспорт. Видеокарту открывает первая просьба о них.
     pub(super) engine: EnginePorts,
@@ -77,26 +82,47 @@ pub(super) struct Service {
     shelf_hands: Option<ShelfHands>,
 }
 
+/// Чем служба достаёт до помощников, сети и чужих файлов. В проверках у неё подставные.
+pub(super) struct Hands {
+    /// Пишет видео в файл.
+    pub runner: Box<dyn ExportRunner>,
+    pub models: Arc<dyn ModelLibrary>,
+    pub examine: Examine,
+    /// Где помечают черновики файлов, которые пишут службы.
+    pub drafts: DraftBook,
+}
+
 impl Service {
     pub fn open(
         project: Option<PathBuf>,
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
-        let runner = Box::new(HelperProcess::new(Arc::new(|| ())));
+        let hands = Hands {
+            runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
+            models: Arc::new(StoredModels::new(models_home())?),
+            examine: examine_files(AppConfig::default().media.still_time()?),
+            drafts: DraftBook::at(drafts_home()),
+        };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
-        Self::open_with(ProjectHome::default(), runner, project, homes, black_box)
+        Self::open_with(ProjectHome::default(), hands, project, homes, black_box)
     }
 
-    /// `home` пишет проект на диск, `runner` — видео в файл.
+    /// `home` пишет проект на диск, `hands` делают всё, что достаёт до мира снаружи.
     pub(super) fn open_with(
         home: ProjectHome,
-        runner: Box<dyn ExportRunner>,
+        hands: Hands,
         project: Option<PathBuf>,
         (settings_home, shelves_home): (SettingsHome, ShelvesHome),
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let Hands {
+            runner,
+            models,
+            examine,
+            drafts,
+        } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
         // рассчитывать.
@@ -117,7 +143,15 @@ impl Service {
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
-        let mut engine = EnginePorts::new(card, desk, &settings.clients);
+        let tools = Tools {
+            workshop: card,
+            models: ModelShelf::new(models),
+            examine,
+            heard: Default::default(),
+            attention: Attention::new(desk.clone()),
+            drafts,
+        };
+        let mut engine = EnginePorts::new(tools, desk, &settings.clients);
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
             .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
@@ -134,6 +168,7 @@ impl Service {
         });
         replaces.serve(&host);
         engine.carry_exports(&host, Finished::IsForgotten)?;
+        engine.start_works(&host, clients)?;
         home.tell_trouble(&host);
         match home.trouble() {
             Some(FileTrouble::OpenElsewhere) => eprintln!(

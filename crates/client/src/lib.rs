@@ -53,6 +53,7 @@ mod settings;
 mod variants;
 mod window;
 
+pub use acting::Ordered;
 pub use editing::Edit;
 pub use entrance::{BadEntrance, Entrance};
 pub use error::Error;

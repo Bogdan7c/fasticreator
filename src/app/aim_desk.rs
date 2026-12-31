@@ -221,7 +221,7 @@ impl EditorApp {
         };
         if !self.aim.knows_networks {
             // Модель могли скачать или положить в папку с прошлого раза. Каждый кадр смотреть на диск незачем.
-            self.tracking_network.look_at_disk();
+            self.tracking_network.ask_to_look();
             self.look_for_object_networks();
             self.aim.knows_networks = true;
         }

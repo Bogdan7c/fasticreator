@@ -482,3 +482,33 @@ fn a_clip_deleted_during_playback_does_not_click_in_the_speakers() {
     assert!(listen(SoftEdge::default()) < 0.5 / 240.0 * 1.01);
     assert_eq!(listen(SoftEdge::NONE), 0.5);
 }
+
+/// Слышно ли показ, спрашивают из чужого потока, и ответ верен, даже когда самого показа никто не ведёт: на паузе, без колонок, в монтаже без звука
+/// и после конца его не слышно.
+#[test]
+fn a_show_is_heard_only_while_it_sounds() {
+    let card = StandCard::default();
+    let mut montage = ramp_montage();
+    montage.duration = MediaTime::from_secs_f64(0.4);
+    let player = player_on(&card, montage);
+    let sounding = player.sounding();
+    let is_heard = || std::thread::scope(|threads| threads.spawn(|| sounding()).join().unwrap());
+    assert!(!is_heard(), "ещё не играли");
+    player.play(1.0);
+    assert!(is_heard());
+    player.set_muted(true);
+    assert!(!is_heard(), "колонки выключены");
+    player.set_muted(false);
+    assert!(is_heard());
+    // Окно свёрнуто: проигрывателя больше никто не опрашивает, а показ доходит до конца.
+    wait_for(|| (!is_heard()).then_some(()));
+    player.seek(MediaTime::ZERO);
+    player.play(1.0);
+    assert!(is_heard());
+    player.pause();
+    assert!(!is_heard());
+
+    let silent = player_on(&card, crate::test_support::timeline(Vec::new()));
+    silent.play(1.0);
+    assert!(!silent.sounding()(), "звучать нечему");
+}

@@ -273,6 +273,89 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        title: "новая служба в окне: свой поток, опрос по таймеру, свой исполнитель и просьба, ответа на которую ждут в кадре",
+        changes: &[
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn probe() { std::thread::Builder::new(); }\n\
+                 fn asks(app: &EditorApp, context: &egui::Context) {\n    \
+                 context.request_repaint_after(app.config.background.tracking_interval);\n}\n\
+                 fn waits(app: &EditorApp, action: Action) {\n    \
+                 app.session.handle(app.link, RequestId(0), Request::Act(action));\n}\n",
+            ),
+            Change::Append(
+                "src/app/services.rs",
+                "\nstruct Probe { counting: Box<dyn BeatCounting> }\n",
+            ),
+        ],
+        expected: &[
+            "новое нарушение: service | src/app/preview.rs | thread",
+            "новое нарушение: service | src/app/preview.rs | background.tracking_interval",
+            "новое нарушение: service | src/app/preview.rs | Request::Act",
+            "новое нарушение: service | src/app/services.rs | dyn BeatCounting",
+        ],
+    },
+    Case {
+        title: "служба, которая ходит на диск мимо инструментов",
+        changes: &[Change::Append(
+            "src/session/works/relink.rs",
+            "\nfn probe(path: &str) -> bool { std::fs::metadata(path).is_ok() }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
+    },
+    Case {
+        title: "служба, которая заводит процесс мимо ряда: зависшего некому убить",
+        changes: &[Change::Append(
+            "src/session/works/relink.rs",
+            "\nfn probe(command: &mut std::process::Command) { drop(command.spawn()); }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/works/relink.rs | process.spawn"],
+    },
+    Case {
+        title: "окно ходит на диск: само, прямо из панели и через полку моделей",
+        changes: &[
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn probe(shelf: &dyn ModelLibrary, path: &Path) -> bool { path.is_file() }\n",
+            ),
+            Change::Append(
+                "src/ui/mod.rs",
+                "\nfn probe() { let _ = std::fs::metadata(\"film\"); }\n",
+            ),
+        ],
+        expected: &[
+            "новое нарушение: service | src/app/preview.rs | ModelLibrary",
+            "новое нарушение: service | src/app/preview.rs | is_file",
+            "новое нарушение: service | src/ui/mod.rs | fs",
+        ],
+    },
+    Case {
+        title: "служба на своём месте, её инструменты и потоки самого окна — не нарушение",
+        changes: &[
+            Change::Append(
+                "src/session/works/tools.rs",
+                "\nfn probe() { std::thread::Builder::new(); std::fs::metadata(\"film\"); }\n",
+            ),
+            Change::Append(
+                "src/session/works/helpers.rs",
+                "\nfn probe(command: &mut std::process::Command) { drop(command.spawn()); }\n",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\nfn stays(known: &KnownModels, next: Next) { let _ = Next::File; }\n",
+            ),
+            Change::Append(
+                "src/app/file_dialogs.rs",
+                "\nfn probe() { std::thread::Builder::new(); }\n",
+            ),
+            Change::Append(
+                "src/app/preview.rs",
+                "\n#[cfg(test)]\nfn probe() { std::thread::spawn(|| ()); }\n",
+            ),
+        ],
+        expected: &[],
+    },
+    Case {
         title: "удалённая строка списка исключений",
         changes: &[Change::DropEntry(EXCEPTIONS)],
         expected: &["новое нарушение"],

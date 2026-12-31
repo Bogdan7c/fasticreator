@@ -7,12 +7,19 @@
 //! У сессии окно берёт снимок ([`View`]) и до следующей перемены читает только его: под замок ради каждой надписи не ходят.
 //! Чужую правку оно видит, когда её увидит ([`WindowController::catch_up`]).
 //!
-//! Показывает окно одну ветку проекта. Что с ветками можно сделать, лежит в [`variants`].
+//! Показывает окно одну ветку проекта. Что с ветками можно сделать, лежит в [`variants`], а как просят службы — в [`works`].
 
 /// Ветки глазами окна.
 #[path = "window_variants.rs"]
 mod variants;
+/// Просьбы окна к службам.
+#[path = "wanted_works.rs"]
+mod wanted_works;
+#[path = "window_works.rs"]
+mod works;
 pub(super) use variants::NotShown;
+use wanted_works::WantedWorks;
+pub(super) use works::DoneWork;
 
 use crate::editor::{
     AutosaveScope, Batch, CommandOutcome, DocumentRevision, EditorCommand, GestureOutcome,
@@ -25,9 +32,10 @@ use crate::model::{
     window_view::{PreviewQuality, WindowView},
 };
 use crate::session::project::{Destination, Look, Next, NotBegun, ProjectHome, Saving};
+use crate::session::works::Clerk;
 use crate::state::client_view::{ClientView, Seat};
-use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View};
-use protocol::{Refusal, RefusalCode, Variant, VariantId};
+use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};
+use protocol::{EventBody, Job, Refusal, RefusalCode, Variant, VariantId};
 use std::{cell::RefCell, sync::Arc, time::SystemTime};
 
 /// Сколько новостей брать за раз. Окну важно лишь, что они были: очередь опустошается вся, а пачка держит её короткой.
@@ -38,6 +46,12 @@ const NEWS_AT_ONCE: usize = 256;
 /// С версией документа не связана: ту двигают только подтверждённые правки, и отвечает она на другой вопрос.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct SeenVersion(u64);
+
+impl SeenVersion {
+    pub(super) const fn number(self) -> u64 {
+        self.0
+    }
+}
 
 /// Почему окно никуда не перешло.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +93,12 @@ pub struct WindowController {
     home: ProjectHome,
     /// Ветки проекта, главная первой, на миг последней новости.
     variants: Vec<Variant>,
+    /// Работы, о конце которых ядро уже сказало, а окно ещё не смотрело. Столы получают из них только готовое: [`Self::take_done_works`].
+    ended_works: Vec<Job>,
+    /// Составляет просьбы к службам: ждать ответа окну нельзя.
+    clerk: Clerk,
+    /// Что из них ещё не кончилось.
+    wanted: WantedWorks,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -97,6 +117,7 @@ impl WindowController {
         let sight = session.view(joined.link);
         let sight = sight.map_err(|refusal| anyhow::anyhow!("{:?}", refusal.reason))?;
         let nothing = Arc::new(sight.shown.clone());
+        let clerk = Clerk::new(session.clone(), joined.link, joined.ear.waker());
         let mut controller = Self {
             host,
             session,
@@ -112,6 +133,9 @@ impl WindowController {
             hand_is_ahead: false,
             home,
             variants: Vec::new(),
+            ended_works: Vec::new(),
+            clerk,
+            wanted: WantedWorks::default(),
         };
         controller.look_at_variants();
         controller.tell_the_look();
@@ -143,6 +167,11 @@ impl WindowController {
         (self.session.clone(), self.link)
     }
 
+    /// Будит это окно из чужого потока.
+    pub(super) fn waker(&self) -> Waker {
+        self.ear.waker()
+    }
+
     /// Новое ухо на те же новости: им ждут в стороне от окна.
     pub(super) fn another_ear(&self) -> Result<Ear, Refusal> {
         self.session.ear(self.link)
@@ -154,15 +183,33 @@ impl WindowController {
         if !self.ear.has_news() {
             return false;
         }
+        let mut has_missed = false;
         loop {
             match self.session.read_events(self.link, NEWS_AT_ONCE) {
-                Ok(batch) if batch.events.len() < NEWS_AT_ONCE => break,
-                Ok(_) => {}
+                Ok(batch) => {
+                    has_missed |= batch.gap.is_some();
+                    let is_last = batch.events.len() < NEWS_AT_ONCE;
+                    for event in batch.events {
+                        if let EventBody::Job { job } = &event.body {
+                            self.wanted.hear(job);
+                            if job.state.is_over() {
+                                self.ended_works.push(Job::clone(job));
+                            }
+                        }
+                    }
+                    if is_last {
+                        break;
+                    }
+                }
                 Err(refusal) => {
                     eprintln!("Новости ядра не прочитались: {:?}", refusal.reason);
                     break;
                 }
             }
+        }
+        if has_missed {
+            // Документ и так перечитают целиком, а о концах работ больше никто не скажет.
+            self.recall_ended_works();
         }
         let before = self.version;
         self.look_at_variants();

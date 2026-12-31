@@ -1,8 +1,8 @@
 //! Тексты о распознавании речи и о моделях для него.
-use super::engine_error_text;
+use super::{engine_error_text, size_text};
 use crate::model::time::Time;
 use media_engine::error::EngineError;
-use model_store::{Model, StoreError, Terms};
+use model_store::{Model, Terms};
 use std::path::Path;
 
 pub(crate) const SPEECH_ABOUT: &str = "Turns the speech in your clips into text. \
@@ -104,17 +104,6 @@ pub(crate) fn gaps_shortened(count: usize, shorter: Time) -> String {
     format!("Shortened {count} {places}: the video is {shorter:.1} s shorter.")
 }
 
-/// Размер так, как его пишут магазины и диспетчеры файлов: в десятичных единицах.
-pub(crate) fn size_text(bytes: u64) -> String {
-    let megabytes = bytes as f64 / 1e6;
-    // Граница ниже тысячи: иначе 999,6 показалось бы как «1000 MB».
-    if megabytes >= 999.5 {
-        format!("{:.1} GB", megabytes / 1e3)
-    } else {
-        format!("{megabytes:.0} MB")
-    }
-}
-
 pub(crate) fn downloaded_text(done: u64, total: u64) -> String {
     format!("{} of {}", size_text(done), size_text(total))
 }
@@ -125,37 +114,5 @@ pub(crate) fn speech_error_text(error: &EngineError) -> String {
              Close other programs that use it, or choose a smaller model."
             .to_owned(),
         other => engine_error_text(other),
-    }
-}
-
-pub(crate) fn store_error_text(error: &StoreError) -> String {
-    match error {
-        StoreError::Network { .. } => "The download stopped: check the internet connection. \
-             It continues from the same place."
-            .to_owned(),
-        StoreError::Damaged(_) => {
-            "The downloaded model was damaged and has been deleted. Download it again.".to_owned()
-        }
-        StoreError::NoSpace { needed, free } => format!(
-            "Not enough disk space: {} needed, {} free.",
-            size_text(*needed),
-            size_text(*free)
-        ),
-        StoreError::Busy => {
-            "Another Fasticreator window is already downloading this model.".to_owned()
-        }
-        StoreError::Disk { source, .. } => format!("The model could not be saved: {source}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::size_text;
-
-    #[test]
-    fn sizes_are_short_and_never_say_a_thousand_megabytes() {
-        let sizes = [3_100_000_000, 1_617_824_864, 999_600_000, 431_200_000, 0];
-        let texts = ["3.1 GB", "1.6 GB", "1.0 GB", "431 MB", "0 MB"];
-        assert_eq!(sizes.map(size_text), texts);
     }
 }

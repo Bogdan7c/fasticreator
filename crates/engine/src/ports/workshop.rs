@@ -6,7 +6,7 @@ use crate::{
 };
 use gpu::{GpuError, GpuFault};
 use kernel::reasons;
-use media_engine::{Gpu, Validation, films::FilmStyle};
+use media_engine::{Gpu, Neural, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,15 +14,36 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Clone)]
 pub struct Kit {
     pub gpu: Gpu,
+    /// Очередь нейросетей. Она одна на программу: только так срочное обгоняет фоновое, а память моделей считается вместе.
+    pub neural: Neural,
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+}
+
+#[cfg(test)]
+impl Kit {
+    /// Видеокарта проверок и полки в этой папке.
+    pub(super) fn of_tests(folder: &std::path::Path) -> Self {
+        let gpu = media_engine::test_support::gpu();
+        let neural = Neural::start(gpu.clone(), || {});
+        Self {
+            neural: neural.expect("поток нейросетей обязан запуститься"),
+            gpu,
+            shelves: Shelves::within(folder),
+            prepared: FilmStyle::default(),
+        }
+    }
 }
 
 /// Кто знает, чем сейчас считать. Настройки человек меняет на ходу, поэтому спрашивают перед каждой работой.
 pub trait Workshop: Send + Sync {
     /// Зовут из потока клиента: открыть видеокарту здесь можно.
     fn kit(&self) -> Result<Kit, Refusal>;
+
+    /// Одни полки: тому, кто сводит звук процессором, видеокарта не нужна. Нет её — графы инструментов считает процессорный эталон, и
+    /// звучат они так же.
+    fn shelves(&self) -> Result<Shelves, Refusal>;
 
     /// Есть ли надежда, что [`kit`](Self::kit) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
@@ -34,6 +55,7 @@ pub trait Workshop: Send + Sync {
 #[derive(Clone)]
 pub struct OnHand {
     pub gpu: Gpu,
+    pub neural: Neural,
     pub shelves: Shelves,
     /// С какими форматами кадров эта видеокарта справилась.
     pub trials: FormatTrials,
@@ -44,6 +66,9 @@ pub trait Card: Send + Sync {
     /// Зовут из потока клиента: открыть видеокарту здесь можно.
     fn on_hand(&self) -> Result<OnHand, Refusal>;
 
+    /// Полки, есть видеокарта или нет.
+    fn shelves(&self) -> Result<Shelves, Refusal>;
+
     /// Есть ли надежда, что [`on_hand`](Self::on_hand) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
         Ok(())
@@ -52,19 +77,33 @@ pub trait Card: Send + Sync {
 
 /// Видеокарта и полки окна. Кладёт их сюда само окно: что на них лежит, знает только оно.
 #[derive(Default)]
-pub struct LentCard(Mutex<Option<OnHand>>);
+pub struct LentCard(Mutex<Option<Lent>>);
+
+/// То, чем окно делится.
+struct Lent {
+    /// `None` — окно открыто без видеокарты: так его проверяют.
+    card: Option<(Gpu, Neural)>,
+    shelves: Shelves,
+    trials: FormatTrials,
+}
 
 impl LentCard {
     /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле.
-    pub fn lend(&self, gpu: &Gpu, shelves: &Shelves, trials: &FormatTrials) {
+    pub fn lend(&self, card: Option<(&Gpu, &Neural)>, shelves: &Shelves, trials: &FormatTrials) {
         let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let choices = *shelves.sounds.choices();
+        // Прежние графы собраны на прежней карте. Дали другую, дали впервые или забрали — собирают заново.
+        let gpu = card.map(|(gpu, _)| gpu);
         let former = lent.take().map(|former| former.shelves.sounds);
-        let sounds = former.filter(|sounds| *sounds.choices() == choices);
-        *lent = Some(OnHand {
-            gpu: gpu.clone(),
+        let sounds = former.filter(|sounds| sounds.is_for(gpu) && *sounds.choices() == choices);
+        let sounds = sounds.unwrap_or_else(|| match card {
+            Some((gpu, _)) => SoundGraphs::of_helper(gpu.clone(), choices),
+            None => SoundGraphs::on_processor(choices),
+        });
+        *lent = Some(Lent {
+            card: card.map(|(gpu, neural)| (gpu.clone(), neural.clone())),
             shelves: Shelves {
-                sounds: sounds.unwrap_or_else(|| SoundGraphs::of_helper(gpu.clone(), choices)),
+                sounds,
                 ..shelves.clone()
             },
             trials: trials.clone(),
@@ -75,13 +114,30 @@ impl LentCard {
     pub fn take_back(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    fn lent<T>(&self, take: impl FnOnce(&Lent) -> Option<T>) -> Result<T, Refusal> {
+        let lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        lent.as_ref()
+            .and_then(take)
+            .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))
+    }
 }
 
 impl Card for LentCard {
     fn on_hand(&self) -> Result<OnHand, Refusal> {
-        let lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lent.clone()
-            .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::ENGINE_NOT_HERE))
+        self.lent(|lent| {
+            let (gpu, neural) = lent.card.clone()?;
+            Some(OnHand {
+                gpu,
+                neural,
+                shelves: lent.shelves.clone(),
+                trials: lent.trials.clone(),
+            })
+        })
+    }
+
+    fn shelves(&self) -> Result<Shelves, Refusal> {
+        self.lent(|lent| Some(lent.shelves.clone()))
     }
 
     fn ready(&self) -> Result<(), Refusal> {
@@ -120,15 +176,21 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
     fn kit(&self) -> Result<Kit, Refusal> {
         let OnHand {
             gpu,
+            neural,
             shelves,
             trials,
         } = self.shop.on_hand()?;
         let Asked { looks, prepared } = (self.asked)(&trials);
         Ok(Kit {
             gpu,
+            neural,
             shelves: shelves.improving(looks),
             prepared,
         })
+    }
+
+    fn shelves(&self) -> Result<Shelves, Refusal> {
+        self.shop.shelves()
     }
 
     fn ready(&self) -> Result<(), Refusal> {
@@ -164,6 +226,11 @@ impl Card for OwnCard {
         }
         let gpu = Gpu::headless(Validation::from_environment());
         let gpu = gpu.map_err(|error| not_opened(&error))?;
+        // О каждом шаге очереди службе знать незачем: ответ ждёт тот, кто его просил.
+        let neural = Neural::start(gpu.clone(), || {}).map_err(|error| {
+            eprintln!("Очередь нейросетей не завелась: {error}");
+            Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_FAILED)
+        })?;
         let shelves = Shelves {
             sounds: SoundGraphs::of_helper(gpu.clone(), self.sound),
             ..Shelves::of_system(self.looks)
@@ -173,10 +240,22 @@ impl Card for OwnCard {
         Ok(opened
             .insert(OnHand {
                 gpu,
+                neural,
                 shelves,
                 trials,
             })
             .clone())
+    }
+
+    /// Не открылась видеокарта — об этом уже сказано, а инструменты посчитает процессор.
+    fn shelves(&self) -> Result<Shelves, Refusal> {
+        Ok(self.on_hand().map_or_else(
+            |_| Shelves {
+                sounds: SoundGraphs::on_processor(self.sound),
+                ..Shelves::of_system(self.looks)
+            },
+            |own| own.shelves,
+        ))
     }
 }
 
@@ -199,6 +278,26 @@ fn not_opened(error: &GpuError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use media_engine::test_support::gpu;
+
+    /// Графы звука собраны на той карте, что была под рукой. Окно показало новую — процессорный граф не остаётся, забрало — не
+    /// остаётся граф карты.
+    #[test]
+    fn sound_graphs_follow_the_card() {
+        let window = LentCard::default();
+        let shelves = Shelves::within("/nonexistent");
+        let trials = FormatTrials::within("/nonexistent".into(), "test card");
+        let neural = Neural::start(gpu(), || {}).unwrap();
+        let graphs = || {
+            window
+                .lent(|lent| Some(lent.shelves.sounds.clone()))
+                .unwrap()
+        };
+        for card in [None, Some(gpu()), Some(gpu()), None] {
+            window.lend(card.as_ref().map(|gpu| (gpu, &neural)), &shelves, &trials);
+            assert!(graphs().is_for(card.as_ref()));
+        }
+    }
 
     #[test]
     fn a_card_that_did_not_open_is_named_and_not_quoted() {

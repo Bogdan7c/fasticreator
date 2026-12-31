@@ -426,7 +426,7 @@ pub struct ExportWorker {
 
 impl ExportWorker {
     pub fn start(host: &Host, desk: ExportDesk, finished: Finished) -> std::io::Result<Self> {
-        let mut ear = host.ear_for_executors();
+        let mut ear = host.ear_for_executors(&[EXPORT]);
         let waker = ear.waker();
         let is_over = Arc::<AtomicBool>::default();
         let mut carrier = Carrier {

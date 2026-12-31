@@ -22,7 +22,6 @@ pub(crate) use variants::*;
 pub(crate) use crate::refusal_words::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
-use crate::sound_balance::Unbalanced;
 use media_engine::error::EngineError;
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
@@ -319,13 +318,6 @@ pub(crate) fn voice_recorded(name: &str, interrupted: Option<&EngineError>) -> S
 
 pub(crate) const BALANCE_STOPPED_BY_UNDO: &str = "Sound balancing stopped after undo.";
 
-pub(crate) fn unbalanced_text(reason: &Unbalanced) -> String {
-    match reason {
-        Unbalanced::Silent => "There is nothing to hear yet.".to_owned(),
-        Unbalanced::Failed(error) => engine_error_text(error),
-    }
-}
-
 /// Шрифт добавлен, а копия нет. Экспорт идёт отдельной программой и шрифты берёт из копий.
 pub fn font_unsaved_text(reason: &str, file: &Path) -> String {
     let name = file.file_name().unwrap_or(file.as_os_str());
@@ -524,9 +516,7 @@ pub fn save_event_text(
             Some("The project file cannot be written right now.".to_string())
         }
         // Открытый проект называет файл и, если нужно, число недоступных источников.
-        SaveEvent::ProjectOpened {
-            path, unresolved, ..
-        } => Some(open_notice(path, unresolved.len())),
+        SaveEvent::ProjectOpened { path, lost, .. } => Some(open_notice(path, lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {why}. Nothing was changed."

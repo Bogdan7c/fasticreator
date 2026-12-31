@@ -104,6 +104,7 @@ fn a_video_of_another_project_is_not_ordered_instead() {
         real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
     };
     let asked = kernel::Asked {
+        frozen: Vec::new(),
         client: bench.program("maker", &TO_EXPORT).link.client(),
         operation: OperationId::new("one").unwrap(),
         project: bench.host.project_turn(),

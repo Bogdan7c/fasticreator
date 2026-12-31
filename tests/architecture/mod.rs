@@ -8,11 +8,12 @@
 //! - `direction` — модули `src`, крейтов `engine` и `document` зависят только «вниз» по порядку из [`layers`];
 //! - `extern` — будущие крейты ядра не называют окно, видеокарту и движок;
 //! - `bypass` — никто не меняет документ, настройки и полки мимо владельца ([`bypass`]);
+//! - `service` — в окне не заводят новых служб ([`services`]);
 //! - `crate` — направление зависимостей крейтов по `cargo metadata` ([`crates`]);
 //! - `window` — у каждого состояния окна из инвентаря есть просьба чужой программы или причина, почему её нет ([`window`]);
 //! - `ignored` — список выключенных тестов совпадает с `tests/ignored.txt` ([`ignored`]).
 //!
-//! Первые четыре правила работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
+//! Первые пять правил работают храповиком: нынешние нарушения лежат в `exceptions.txt`, и список
 //! может только уменьшаться.
 
 pub mod bypass;
@@ -22,6 +23,7 @@ pub mod layers;
 pub mod lexer;
 pub mod paths;
 pub mod ratchet;
+pub mod services;
 pub mod source;
 pub mod window;
 
@@ -69,6 +71,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let mut problems = Vec::new();
     let mut findings = Vec::new();
     layers::check(&program, &engine, &document, &mut findings, &mut problems);
+    services::check(&program, &mut findings);
     // Владельцы записи живут и в документе, и в программе, а обойти их может и движок: методы и обходы ищутся везде.
     let everything = [program, engine, document].concat();
     bypass::check(&everything, &mut findings, &mut problems);

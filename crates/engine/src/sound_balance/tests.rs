@@ -1,14 +1,21 @@
 //! Баланс на настоящих файлах: после него ролик звучит с заказанной громкостью.
 use super::*;
-use crate::automation::VOICE_LUFS;
-use crate::editor::EditorController;
+use crate::automation::{Hearing, VOICE_LUFS};
+use crate::editor::EditorCommand;
+use crate::model::knowledge::Knowledge;
 use crate::model::media::{MediaKind, MediaSourceSpec, MediaStreams};
+use crate::model::project::Project;
 use crate::model::project::{ClipSpec, Speed, TrackKind, TrackState};
-use crate::model::sound_care::{Ducking, RoleChoice, SoundRole, VoiceCare};
+use crate::model::sound_care::{Ducking, LoudnessTarget, RoleChoice, SoundRole, VoiceCare};
 use crate::model::sound_mix::Volume;
 use crate::model::time::{Time, TimeRange};
+use crate::shelves::Shelves;
 use crate::test_support::DirectEdits;
-use media_engine::test_support::media;
+use media_engine::{error::EngineError, test_support::media};
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicBool, AtomicUsize},
+};
 
 const SECONDS: f64 = 24.0;
 
@@ -41,37 +48,35 @@ fn add_loud_music(project: &mut Project) {
     add(project, "balance-music.wav", music);
 }
 
-fn montage(project: &Project) -> Montage<'_> {
-    static NOTHING_HEARD: std::sync::LazyLock<Hearing> = std::sync::LazyLock::new(Hearing::default);
-    static NOTHING_KNOWN: std::sync::LazyLock<Knowledge> =
-        std::sync::LazyLock::new(Knowledge::default);
+fn montage(project: &Project) -> Montage {
     Montage {
-        document: project,
-        knowledge: &NOTHING_KNOWN,
-        revision: EditorController::new(Project::new(Default::default())).revision(),
-        hearing: &NOTHING_HEARD,
+        document: project.clone(),
+        knowledge: Knowledge::default(),
         offline: HashSet::new(),
         shelves: Shelves::within("/nonexistent"),
     }
 }
 
 fn balanced(project: &Project, target: LoudnessTarget) -> Result<Balanced, Unbalanced> {
-    let mut balancer = SoundBalancer::default();
-    balancer.start(target, montage(project));
-    let patience = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if let Some(answer) = balancer.poll() {
-            assert_eq!(balancer.progress(), None);
-            return answer;
-        }
-        assert!(std::time::Instant::now() < patience, "расчёт не закончился");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let (goes_on, told) = (|| false, Mutex::new(Vec::new()));
+    let tell = |share| told.lock().unwrap().push(share);
+    let watch = Watch::new(&goes_on, &tell);
+    let answer = balance(
+        montage(project),
+        target.lufs(),
+        &mut Hearing::default(),
+        &watch,
+    );
+    // Доля растёт и за единицу не уходит, а закончить можно и раньше: проверок громкости бывает меньше, чем обещали.
+    let told = told.into_inner().unwrap();
+    assert!(told.iter().all(|share| (0.0..=1.0).contains(share)));
+    assert!(told.last() >= told.first(), "{told:?}");
+    answer
 }
 
 fn apply(project: &mut Project, balanced: &Balanced) {
-    for command in &balanced.commands {
-        match command.clone() {
+    for command in balanced.settings.commands_for(project) {
+        match command {
             EditorCommand::SetClipVoiceCare { clip, care } => {
                 project.set_clip_voice_care(clip, care).unwrap();
             }
@@ -93,8 +98,8 @@ fn a_quiet_voice_and_loud_music_come_out_as_ordered() {
     add_loud_music(&mut project);
     for target in LoudnessTarget::ALL {
         let answer = balanced(&project, target).unwrap();
-        let missing = answer.loudness() - target.lufs();
-        assert!(missing.abs() < 0.5, "{target:?}: {}", answer.loudness());
+        let missing = answer.loudness - target.lufs();
+        assert!(missing.abs() < 0.5, "{target:?}: {}", answer.loudness);
         let mut done = project.clone();
         apply(&mut done, &answer);
         let [voice, music] = [0, 1].map(|index| &done.tracks()[index]);
@@ -107,7 +112,13 @@ fn a_quiet_voice_and_loud_music_come_out_as_ordered() {
         let audio = done.settings().audio();
         assert_eq!(audio.ceiling(), Volume::from_db(-1.0));
         // Нажали второй раз: всё уже стоит как надо.
-        assert_eq!(balanced(&done, target).unwrap().command(), None);
+        assert_eq!(
+            balanced(&done, target)
+                .unwrap()
+                .settings
+                .commands_for(&done),
+            []
+        );
     }
 }
 
@@ -157,9 +168,9 @@ fn music_alone_only_gets_the_right_loudness() {
     let mut project = Project::new(Default::default());
     add_loud_music(&mut project);
     let answer = balanced(&project, LoudnessTarget::Podcast).unwrap();
-    assert!((answer.loudness() + 16.0).abs() < 0.3);
+    assert!((answer.loudness + 16.0).abs() < 0.3);
     assert!(matches!(
-        answer.commands[..],
+        answer.settings.commands_for(&project)[..],
         [EditorCommand::EditProjectSettings { .. }]
     ));
 }
@@ -178,7 +189,8 @@ fn effects_and_silenced_tracks_are_left_alone() {
         let mut project = project.clone();
         project.set_track_state(music, state).unwrap();
         let answer = balanced(&project, LoudnessTarget::WebVideo).unwrap();
-        let touched = answer.commands.iter().any(|command| {
+        let commands = answer.settings.commands_for(&project);
+        let touched = commands.iter().any(|command| {
             matches!(command, EditorCommand::SetTrackState { track, .. } if *track == music)
         });
         assert!(!touched, "{state:?}");
@@ -193,16 +205,41 @@ fn silence_is_an_honest_refusal() {
     assert_eq!(answer, Err(Unbalanced::Silent));
 }
 
+/// Велели остановиться посреди сведения — ответа нет, каким бы близким он ни был.
 #[test]
 fn a_stopped_balance_never_answers() {
     let mut project = Project::new(Default::default());
     add_voice(&mut project);
-    let mut balancer = SoundBalancer::default();
-    balancer.start(LoudnessTarget::WebVideo, montage(&project));
-    assert!(balancer.progress().is_some());
-    balancer.stop();
-    assert_eq!(balancer.progress(), None);
-    assert_eq!(balancer.poll(), None);
+    let is_stopped = AtomicBool::new(false);
+    let stop = |_| is_stopped.store(true, Ordering::Relaxed);
+    let should_stop = || is_stopped.load(Ordering::Relaxed);
+    let watch = Watch::new(&should_stop, &stop);
+    let target = LoudnessTarget::WebVideo;
+    let answer = balance(
+        montage(&project),
+        target.lufs(),
+        &mut Hearing::default(),
+        &watch,
+    );
+    assert_eq!(answer, Err(Unbalanced::Failed(EngineError::Cancelled)));
+}
+
+/// Файлы слушают один раз: услышанное остаётся тому, кто позвал.
+#[test]
+fn what_was_heard_is_kept_for_the_next_time() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    let (goes_on, tell) = (|| false, |_| ());
+    let mut hearing = Hearing::default();
+    let target = LoudnessTarget::WebVideo;
+    let mut again = || {
+        let watch = Watch::new(&goes_on, &tell);
+        balance(montage(&project), target.lufs(), &mut hearing, &watch).unwrap();
+        hearing.version()
+    };
+    let first = again();
+    assert!(first > 0);
+    assert_eq!(again(), first);
 }
 
 /// Громкость голоса на дорожке — та, на которую рассчитана автоматика.
@@ -229,7 +266,7 @@ fn solo_does_not_change_the_answer() {
         .set_track_state(music, TrackState::Solo(true))
         .unwrap();
     let soloed = balanced(&project, LoudnessTarget::WebVideo).unwrap();
-    assert_eq!(soloed.commands, usual.commands);
+    assert_eq!(soloed.settings, usual.settings);
 }
 
 /// Испорченный файл молчит и в плеере: остальное балансу он не портит.
@@ -244,5 +281,66 @@ fn a_broken_file_does_not_stop_the_balance() {
     add_file(&mut project, "broken", &broken);
     let answer = balanced(&project, LoudnessTarget::WebVideo);
     std::fs::remove_file(&broken).unwrap();
-    assert_eq!(answer.unwrap().commands, usual.commands);
+    assert_eq!(answer.unwrap().settings, usual.settings);
+}
+
+/// Пока считали, документ ушёл вперёд. Настройки ложатся на нынешний: чего нет, то пропускают, тронутое рукой не трогают, а соседнее остаётся как есть.
+#[test]
+fn the_answer_suits_the_document_of_today() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    add_loud_music(&mut project);
+    let answer = balanced(&project, LoudnessTarget::WebVideo).unwrap();
+    let [voice, music] = [0, 1].map(|index| project.tracks()[index].id());
+    let clip = project.tracks()[0].clips()[0].id();
+    let touches = |project: &Project| {
+        let commands = answer.settings.commands_for(project);
+        let is_clip = |own: &EditorCommand| matches!(own, EditorCommand::SetClipVoiceCare { .. });
+        let is_music = |own: &EditorCommand| matches!(own, EditorCommand::SetTrackState { track, .. } if *track == music);
+        (commands.iter().any(is_clip), commands.iter().any(is_music))
+    };
+    assert_eq!(touches(&project), (true, true));
+
+    let mut locked = project.clone();
+    locked
+        .set_track_state(voice, TrackState::Lock(true))
+        .unwrap();
+    assert_eq!(touches(&locked), (false, true));
+
+    let mut by_hand = project.clone();
+    let care = VoiceCare::default().with_evenness(40.0);
+    by_hand.set_clip_voice_care(clip, care).unwrap();
+    assert_eq!(touches(&by_hand), (false, true));
+
+    let mut without_music = Project::new(Default::default());
+    add_voice(&mut without_music);
+    assert_eq!(touches(&without_music), (true, false));
+    apply(&mut without_music, &answer);
+}
+
+/// Пока слушают файлы, доли ещё нет, а длиться это может минуты. Не пора ли бросить, спрашивают и тогда, причём часто: по этим вопросам видно, что
+/// расчёт жив, и по ним же он останавливается.
+#[test]
+fn listening_asks_whether_to_stop_all_along() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    let asked_before_first_share = AtomicUsize::new(0);
+    let has_told = AtomicBool::new(false);
+    let ask = || {
+        let is_early = !has_told.load(Ordering::Relaxed);
+        asked_before_first_share.fetch_add(usize::from(is_early), Ordering::Relaxed);
+        false
+    };
+    let tell = |_| has_told.store(true, Ordering::Relaxed);
+    let target = LoudnessTarget::WebVideo.lufs();
+    let hearing = &mut Hearing::default();
+    balance(montage(&project), target, hearing, &Watch::new(&ask, &tell)).unwrap();
+    let asked = asked_before_first_share.into_inner();
+    assert!(asked > 10, "за весь файл спросили {asked} раз");
+
+    let hearing = &mut Hearing::default();
+    let nobody_waits = Watch::new(&|| true, &|_| panic!("доли у брошенного нет"));
+    let answer = balance(montage(&project), target, hearing, &nobody_waits);
+    assert_eq!(answer, Err(Unbalanced::Failed(EngineError::Cancelled)));
+    assert_eq!(hearing.version(), 0, "файл дослушивать не стали");
 }

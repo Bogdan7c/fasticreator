@@ -102,8 +102,10 @@ fn everything_outside_the_document_is_in_the_guide() {
     }
     assert!(actions >= 6, "действий мало: {actions}");
     let resources = of_kind(CapabilityKind::Resource);
-    let readings = of_kind(CapabilityKind::Query)
-        .filter(|one| one.id.starts_with("diagnostics.") || one.id.starts_with("engine."));
+    let readings = of_kind(CapabilityKind::Query).filter(|one| {
+        let mut owners = ["diagnostics.", "engine.", "models."].into_iter();
+        owners.any(|owner| one.id.starts_with(owner))
+    });
     let named: Vec<&str> = resources
         .chain(readings)
         .map(|one| one.id.as_str())
@@ -120,7 +122,7 @@ fn everything_outside_the_document_is_in_the_guide() {
 /// Одно действие зовут по имени, чьё бы оно ни было, а незнакомое не достаётся никому.
 #[test]
 fn actions_of_several_owners_are_one_list() {
-    let engine = EnginePorts::absent();
+    let engine = EnginePorts::absent().unwrap();
     let project = ProjectActions::new(Default::default(), Arc::<project::Errands>::default());
     let all = AllActions::of(vec![Arc::new(project), engine.exports.clone()]);
     let ids: Vec<String> = all.list().into_iter().map(|own| own.id).collect();

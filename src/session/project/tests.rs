@@ -71,7 +71,7 @@ impl Desk {
             &limits,
             HistoryLimits::default(),
             actions,
-            &EnginePorts::absent(),
+            &EnginePorts::absent().unwrap(),
             ProgramPorts::default(),
         )
         .unwrap();

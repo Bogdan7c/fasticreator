@@ -45,7 +45,7 @@ pub use request::{MediaIntent, MediaPath, RequestId, ResolvedMediaSource};
 #[expect(clippy::expect_used, reason = "это часть тестов")]
 pub mod mock;
 #[cfg(any(test, feature = "test-support"))]
-pub use mock::{MockMediaProvider, MockScenario};
+pub use mock::{MockMediaProvider, MockScenario, simulated_report};
 // Отдаём наружу службу и причины отказа принять запрос.
 pub use service::{MediaService, SubmitError};
 // Отдаём наружу отчёт о разборе источника: по нему библиотека собирает источник документа.

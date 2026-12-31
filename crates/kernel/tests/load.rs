@@ -142,7 +142,7 @@ fn mirror(stage: &Stage, name: &str, reading: Reading) -> u64 {
 fn execute(stage: &Stage, seed: u64) {
     let host = &stage.desk.host;
     let mut dice = Dice::new(seed);
-    let mut ear = host.ear_for_executors();
+    let mut ear = host.ear_for_executors(&[PROBE]);
     loop {
         let was_quiet = stage.is_quiet.load(Ordering::Acquire);
         let Some(run) = host.start_next_job(&[PROBE]) else {

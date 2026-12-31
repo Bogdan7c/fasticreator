@@ -188,15 +188,15 @@ impl EditorApp {
                 let searches = &mut self.state.track_tool.searches;
                 searches.retain(|search| search.number != number);
             }
-            TrackRequest::FetchNetwork => self.tracking_network.fetch(),
-            TrackRequest::StopFetching => self.tracking_network.stop_fetching(),
+            TrackRequest::FetchNetwork => self.tracking_network.fetch(&self.controller),
+            TrackRequest::StopFetching => self.tracking_network.stop_fetching(&self.controller),
         }
     }
 
     /// Углы сами встают на поверхность под предметом. Те, что уже ставили, остаются на месте.
     fn fit_surface_of(&mut self, object: ObjectId) {
         self.clear_frame_for_tracking();
-        self.tracking_network.look_at_disk();
+        self.tracking_network.ask_to_look();
         self.state.fit_tracked(object);
         let document = self.controller.document();
         let known = document.tracked_objects().get(object);
@@ -228,7 +228,7 @@ impl EditorApp {
             return;
         }
         self.clear_frame_for_tracking();
-        self.tracking_network.look_at_disk();
+        self.tracking_network.ask_to_look();
         self.state.track_tool.draw(subject);
     }
 

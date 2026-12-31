@@ -18,7 +18,7 @@ use crate::model::fixtures::FixtureId;
 use crate::model::ids::MediaId;
 // Импортируем атомарную запись, чтение, причины отказа и разбор.
 use crate::project_file::{
-    AtomicProjectWriter, LoadError, WriteError, load_document, save_document,
+    AtomicProjectWriter, LoadError, LostFile, WriteError, load_document, save_document,
 };
 
 // Импортируем общие средства тестов: временный каталог, подставная запись и документы.
@@ -260,7 +260,11 @@ fn unavailable_source_is_kept_and_reported() {
     // Документ совпал с сохранённым: путь никуда не пропал.
     assert_eq!(loaded.document, project);
     // Источник помечен неразрешённым: файла по пути больше нет.
-    assert_eq!(loaded.unresolved_sources, vec![MediaId::from_value(1)]);
+    let lost = LostFile {
+        media: MediaId::from_value(1),
+        path: media.to_str().map(str::to_owned),
+    };
+    assert_eq!(loaded.lost_files, [lost]);
 }
 
 // Проверяем, что доступный источник не считается неразрешённым.
@@ -287,5 +291,5 @@ fn source_with_existing_file_is_resolved() {
     // Читаем файл обратно.
     let loaded = load_document(&path).expect("файл должен читаться");
     // Неразрешённых источников нет.
-    assert!(loaded.unresolved_sources.is_empty());
+    assert!(loaded.lost_files.is_empty());
 }
