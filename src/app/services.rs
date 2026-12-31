@@ -27,11 +27,10 @@ use crate::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
-        shelves::{FootageLooks, Shelves, steady_shelf},
+        shelves::{FootageLooks, Shelves},
         solids::SolidsWorks,
         sound_graphs::{SoundChoices, SoundGraphs},
         speech::Hearing,
-        steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
     },
     export::{ExportRunner, HelperProcess},
@@ -63,7 +62,6 @@ pub(super) struct EngineServices {
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
     pub(super) objects: Box<dyn ObjectFinding>,
-    pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
     /// Физика. `None` — считать не на чем.
     pub(super) solids: Option<SolidsWorks>,
@@ -128,13 +126,10 @@ pub(super) struct EngineServices {
 }
 
 impl EngineServices {
-    /// Настоящий движок на видеокарте окна. `cache_limit` — сколько байт можно занять всему кешу:
-    /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама. `looks` — как человек
-    /// просил улучшать кадры, `sound` — как считать графы звука.
+    /// Настоящий движок на видеокарте окна. `looks` — как человек просил улучшать кадры, `sound` — как считать графы звука.
     pub(super) fn on_gpu(
         gpu: GpuSession,
         config: &AppConfig,
-        cache_limit: u64,
         looks: FootageLooks,
         sound: SoundChoices,
     ) -> Result<Self> {
@@ -150,10 +145,6 @@ impl EngineServices {
         let neural = media_engine::Neural::start(gpu.gpu.clone(), || {})
             .context("Не удалось запустить поток нейросетей")?;
         let models = StoredModels::new(models_home()).context("Не прочитан каталог моделей")?;
-        let wake = gpu.wake.clone();
-        let shelf = steady_shelf(cache_limit);
-        let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
-            .context("Не удалось запустить стабилизацию")?;
         let wake = gpu.wake.clone();
         let objects = GpuObjectFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск предметов под мышью")?;
@@ -199,7 +190,6 @@ impl EngineServices {
             microphone: Box::new(microphone),
             cleaner: by_network(),
             objects: Box::new(objects),
-            steady: Box::new(steady),
             shelves: Shelves {
                 sounds,
                 ..Shelves::of_system(looks)
@@ -305,7 +295,6 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
             objects: Box::new(objects.clone()),
-            steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,
             cache_maker: Box::new(cache_maker.clone()),
@@ -315,7 +304,8 @@ impl EngineServices {
             frames: KnownFrames::absent(),
             proxies,
             object_means: crate::session::works::fake::object_means(&tracker)
-                .masked_by(crate::session::works::fake::masks(&masks)),
+                .masked_by(crate::session::works::fake::masks(&masks))
+                .steadied_by(crate::session::works::fake::steady(&steady)),
             mask_frames: masks.frames(),
             cache_care,
             surfaces: Box::new(surfaces.clone()),

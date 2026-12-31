@@ -7,6 +7,7 @@
 //! | [`claims`] | Кого уже чинят: второй починки того же предмета не берут |
 //! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
 //! | [`masks`] | `masks.cut_out` и `tracking.surface.cover`: вырезанные предметы и то, что проходит перед поверхностью |
+//! | [`steady`] | `stabilize.study`: как шла камера и куда из-за этого сдвинуть каждый кадр |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
@@ -22,6 +23,7 @@ mod path;
 pub mod repair;
 pub mod search;
 mod seeking;
+pub mod steady;
 #[cfg(test)]
 pub(in crate::session) mod trials;
 
@@ -34,6 +36,7 @@ use crate::engine::cache_gate::CacheGates;
 use kernel::Waker;
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use networks::Searching;
+use steady::{KnownSteady, SteadyMeans};
 
 /// Службы этой папки.
 pub(super) fn all() -> Vec<Served> {
@@ -42,6 +45,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(repair::Repair::default()),
     ];
     all.extend(masks::all());
+    all.extend(steady::all());
     all
 }
 
@@ -52,6 +56,7 @@ pub(super) fn all() -> Vec<Served> {
 pub struct ObjectMeans {
     seek: seeking::Seek,
     masks: MaskTools,
+    steady: SteadyMeans,
 }
 
 /// Всё, что этим службам нужно сверх общего: исполнители и что об их работе помнят. Копия — о том же самом.
@@ -67,6 +72,7 @@ pub struct ObjectMemory {
     paths: KnownPaths,
     footage: footage::SeenFootage,
     masks: MaskMemory,
+    steady: KnownSteady,
 }
 
 /// Как человек просил искать и вырезать, в миг просьбы.
@@ -83,6 +89,7 @@ impl Default for ObjectMeans {
         Self {
             seek: seeking::on_card(),
             masks: MaskTools::default(),
+            steady: steady::on_card(),
         }
     }
 }
@@ -98,6 +105,11 @@ impl ObjectMeans {
     pub(crate) fn masked_by(self, masks: MaskTools) -> Self {
         Self { masks, ..self }
     }
+
+    /// То же, но камеру изучает вот этот.
+    pub(crate) fn steadied_by(self, steady: SteadyMeans) -> Self {
+        Self { steady, ..self }
+    }
 }
 
 impl Objects {
@@ -110,6 +122,7 @@ impl Objects {
                 paths: KnownPaths::default(),
                 footage: footage::SeenFootage::default(),
                 masks: MaskMemory::beside(gates),
+                steady: KnownSteady::beside(gates),
             },
         }
     }
@@ -132,14 +145,26 @@ impl ObjectMemory {
         &self.masks
     }
 
+    /// Как идёт стабилизация и каких краёв кадра ей не хватает.
+    pub const fn steady(&self) -> &KnownSteady {
+        &self.steady
+    }
+
     /// Что нашли идущие поиски.
     pub const fn paths(&self) -> &KnownPaths {
         &self.paths
     }
 
-    /// Кому рассказывать о находках и о ходе масок.
+    /// Появилась видеокарта: службы, которым её не хватило, снова берутся за дело сами.
+    pub fn card_is_here(&self) {
+        self.masks.card_is_here();
+        self.steady.card_is_here();
+    }
+
+    /// Кому рассказывать о находках, о ходе масок и стабилизации.
     pub fn tells(&self, window: Waker) {
         self.masks.tells(&window);
+        self.steady.tells(window.clone());
         self.paths.tells(window);
     }
 }

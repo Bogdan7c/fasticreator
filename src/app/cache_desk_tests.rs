@@ -2,10 +2,12 @@
 use super::super::{
     cache_stand::{calm, ends, until},
     editing_tests::Window,
+    steadiness::tests::{reply, wanted},
     tracking_desk::tests::opened,
 };
 use crate::{
     cache_making::{CacheEvent, CacheTask, Stop, fake::FakeState},
+    engine::steady_making::fake::SteadyProgress,
     model::steadiness::EdgeCover,
     state::{player::TransportAction, settings_window::SettingsPage},
     test_support::TempDir,
@@ -14,12 +16,16 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
 use media_engine::{
     films::{FilmFormat, FilmQuality, FilmStyle},
-    steady::{EdgePart, Steadied, SteadyProgress},
+    steady::{EdgePart, Steadied},
 };
 use std::sync::{Arc, MutexGuard};
 
 fn maker(window: &mut Window) -> MutexGuard<'_, FakeState> {
     window.app().fake_cache_maker.state()
+}
+
+fn lacking_edges(window: &mut Window) -> Vec<EdgePart> {
+    window.app().engine_ports.objects().steady().lacking_edges()
 }
 
 /// Окно, где стабилизация уже ответила, но краёв ещё нет. Отдаёт просьбу о них.
@@ -32,12 +38,11 @@ fn lacking() -> (Window, crate::model::ids::ClipId, EdgePart) {
 /// Просит у выделенного клипа плавности, и на края для неё ответа ещё нет.
 fn lacks_edges(window: &mut Window) -> EdgePart {
     window.click("Smooth");
-    let fill = window.app().fake_steady.state().wanted[0].fill.clone();
+    let fill = wanted(window)[0].fill.clone();
     let part = EdgePart::covering(&fill.expect("края просят сами")).remove(0);
     window.app().fake_steady.state().lacking = vec![part.clone()];
     let path = Arc::new(Steadied::shifted([0.0; 2], 1.2, None));
-    window.app().fake_steady.answer(SteadyProgress::Ready(path));
-    window.settle();
+    reply(window, SteadyProgress::Ready(path));
     part
 }
 
@@ -58,10 +63,11 @@ fn edges_are_made_when_edits_calm_down_and_the_clip_says_so() {
     maker(&mut window).events = vec![CacheEvent::Progress(0.43)];
     window.settle();
     window.harness.get_by_label("Filling the edges… 43%");
+    window.app().fake_steady.state().lacking.clear();
     maker(&mut window).events = vec![CacheEvent::Ended(Ok(()))];
     window.settle();
     assert!(
-        window.app().fake_steady.state().lacking.is_empty(),
+        lacking_edges(&mut window).is_empty(),
         "движок знает о куске"
     );
     assert!(window.harness.query_by_label_contains("Filling").is_none());
@@ -136,8 +142,10 @@ fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
     let document = window.harness.state().document();
     let wish = document.clip(clip).unwrap().steadiness().unwrap();
     assert_eq!(wish.edges(), EdgeCover::Zoom);
-    assert!(window.app().fake_steady.state().wanted[0].fill.is_none());
-    window.app().fake_steady.state().lacking.clear();
+    assert!(wanted(&mut window)[0].fill.is_none());
+    until(&mut window, "ответа без краёв", |window| {
+        lacking_edges(window).is_empty()
+    });
     window.settle();
     assert_eq!(maker(&mut window).dropped, 1);
 }

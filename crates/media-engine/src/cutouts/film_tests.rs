@@ -178,3 +178,42 @@ fn work_goes_on_after_a_crash_in_the_middle_of_a_frame() {
     assert!(!writer.has(range(0.5, 1.0).start));
     std::fs::remove_file(path).unwrap();
 }
+
+/// Плёнку обрезали. Была ли она дописана, она сама не знает, и о кадре, которого теперь нет, говорят прямо: иначе маска числилась бы готовой, а предмета на кадре не было бы.
+#[test]
+fn a_frame_that_was_cut_off_is_damage_and_not_a_gap() {
+    let path = path("cut-short");
+    let frames = [range(0.0, 1.0), range(1.0, 2.0), range(2.0, 3.0)];
+    let mut ends = Vec::new();
+    {
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
+        for seen in frames {
+            writer.add(seen, &circle(10.0)).unwrap();
+            ends.push(std::fs::metadata(&path).unwrap().len());
+        }
+    }
+    let cut = |to: u64| {
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_len(to).unwrap();
+    };
+    let [early, late] = [1.5, 2.5].map(|at| range(at, 9.0).start);
+    let damaged = Err(EngineError::FilmDamaged(path.clone()));
+    let mut watched = OpenFilm::open(&path).unwrap();
+    for to in [ends[2] - 3, ends[1] + 5] {
+        cut(to);
+        let fresh = OpenFilm::open(&path).unwrap();
+        assert_eq!(fresh.cover_at(late), damaged);
+        assert!(fresh.cover_at(early).unwrap().is_some(), "остальные целы");
+    }
+    // Обрезали ровно по кадру: новому читателю этого не увидеть, а тот, кто плёнку смотрел, помнит, что она была длиннее.
+    cut(ends[1]);
+    assert_eq!(OpenFilm::open(&path).unwrap().cover_at(late), Ok(None));
+    assert!(watched.catch_up());
+    assert_eq!(watched.cover_at(late), damaged);
+
+    let mut writer = FilmWriter::open(&path, &|| true).unwrap();
+    writer.add(frames[2], &circle(20.0)).unwrap();
+    assert!(watched.catch_up());
+    assert_eq!(watched.cover_at(late), Ok(Some(circle(20.0))));
+    std::fs::remove_file(path).unwrap();
+}

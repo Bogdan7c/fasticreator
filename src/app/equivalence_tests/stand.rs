@@ -136,10 +136,11 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых ищут и вырезают одни и те же подставные, и отвечают они сразу.
+/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу.
 fn answer_searches(window: &mut Window) {
     fake::answer_at_once(&window.app().fake_tracker);
     fake::make_at_once(&window.app().fake_masks);
+    fake::steady_at_once(&window.app().fake_steady);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.

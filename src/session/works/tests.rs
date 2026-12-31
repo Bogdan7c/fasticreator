@@ -32,6 +32,7 @@ mod sleepers;
 mod sound;
 mod speech;
 mod stands;
+mod steady;
 mod voices;
 
 use super::{

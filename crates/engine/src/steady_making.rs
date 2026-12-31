@@ -2,22 +2,27 @@
 //! переводом точек, по которому едут титры, маски и ручки.
 use super::timeline::to_media_time;
 use crate::model::{
-    knowledge::Told,
+    knowledge::{Knowledge, Told},
     mask::MaskVector,
     project::Project,
     steadiness::{
         EdgeCover, Steadiness, SteadyMode, SteadyOrder, SteadyPath, SteadyPicture, SteadyPictures,
+        SteadyQuestion,
     },
     time::Time,
 };
 use media_engine::{
     steady::{
-        EdgePart, Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyMaker, SteadyNeed,
-        SteadyProgress, SteadyShelf, SteadyWish,
+        Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish,
+        steady_known,
     },
     time::MediaRange,
 };
-use std::sync::Arc;
+use std::{
+    any::Any,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    sync::Arc,
+};
 
 /// Окно соседей при полной силе, в секундах.
 const WIDEST_WINDOW: f64 = 2.0;
@@ -107,6 +112,59 @@ pub fn needs_of(project: &Project) -> Vec<(SteadyOrder, SteadyNeed)> {
         .collect()
 }
 
+/// Вопрос документа и заказ движку, который на него отвечает.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SteadyAsk {
+    pub question: SteadyQuestion,
+    pub need: SteadyNeed,
+}
+
+impl SteadyAsk {
+    /// `None` — файла нет на месте или предмет пропал: отвечать нечем.
+    pub fn of(project: &Project, order: &SteadyOrder) -> Option<Self> {
+        Some(Self {
+            question: project.steady_question(*order)?,
+            need: need_of(project, order)?,
+        })
+    }
+
+    /// Все просьбы монтажа, каждая один раз.
+    pub fn all_of(project: &Project) -> Vec<Self> {
+        let orders = project.steady_orders().into_iter();
+        orders
+            .filter_map(|order| Self::of(project, &order))
+            .collect()
+    }
+
+    /// Отпечаток. Два одинаковых — один и тот же ответ: и просят о том же, и файл всё тот же.
+    pub fn print(&self) -> u64 {
+        self.with_file(self.need.print())
+    }
+
+    /// Отпечаток движения, которое сначала надо измерить по кадрам. От силы стабилизации оно не зависит. `None` — мерить нечего: где был предмет, уже известно.
+    pub fn motion(&self) -> Option<u64> {
+        let is_filmed = matches!(self.need.by, SteadyBy::Camera(_));
+        is_filmed.then(|| self.with_file(self.need.by.print()))
+    }
+
+    fn with_file(&self, print: u64) -> u64 {
+        let mut whole = DefaultHasher::new();
+        (print, self.question.file).hash(&mut whole);
+        whole.finish()
+    }
+}
+
+/// Готовый путь глазами документа.
+pub fn picture_of(path: Arc<Steadied>) -> SteadyPicture {
+    SteadyPicture::new(Arc::new(MadePath(path)))
+}
+
+/// Тот же путь, каким его посчитал движок. `None` — посчитал его кто-то другой.
+pub fn path_in(picture: &SteadyPicture) -> Option<&Arc<Steadied>> {
+    let path: &dyn Any = picture.path();
+    path.downcast_ref::<MadePath>().map(|made| &made.0)
+}
+
 /// Сила в процентах → окно в секундах. Квадрат: у слабой стабилизации ползунок точнее.
 fn window_of(steadiness: &Steadiness) -> f64 {
     WIDEST_WINDOW * (f64::from(steadiness.strength()) / 100.0).powi(2)
@@ -117,10 +175,30 @@ fn window_of(steadiness: &Steadiness) -> f64 {
 pub struct ReadyPaths(Arc<[(SteadyOrder, Told<Arc<Steadied>>)]>);
 
 impl ReadyPaths {
+    /// Пути, которые документ уже знает. Пока считают новый, вместо него стоит прежний.
+    pub fn known_to(project: &Project, knowledge: &Knowledge) -> Self {
+        let known = knowledge.steady_pictures();
+        let orders = project.steady_orders().into_iter();
+        let told = orders.filter_map(|order| {
+            let told = known.told(&project.steady_question(order)?);
+            Some((
+                order,
+                told.and_then(|picture| path_in(&picture).map(Arc::clone)),
+            ))
+        });
+        told.collect()
+    }
+
     pub(crate) fn get(&self, order: &SteadyOrder) -> Option<&Arc<Steadied>> {
         let mut known = self.0.iter();
         let (_, told) = known.find(|(known, _)| known == order)?;
         told.peek()
+    }
+
+    /// Чьи пути ещё не посчитаны: такие клипы показаны, как они сняты.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = &SteadyOrder> {
+        let told = self.0.iter();
+        told.filter_map(|(order, told)| matches!(told, Told::NotReady).then_some(order))
     }
 
     /// Сколько путей есть чем показать.
@@ -133,7 +211,7 @@ impl ReadyPaths {
     pub fn pictures(&self, project: &Project) -> SteadyPictures {
         let told = self.0.iter();
         told.filter_map(|(order, told)| {
-            let picture = |path: Arc<Steadied>| Some(SteadyPicture::new(Arc::new(MadePath(path))));
+            let picture = |path| Some(picture_of(path));
             Some((
                 project.steady_question(*order)?,
                 told.clone().and_then(picture),
@@ -149,6 +227,24 @@ impl FromIterator<(SteadyOrder, Told<Arc<Steadied>>)> for ReadyPaths {
     }
 }
 
+/// Пути монтажа, известные прямо сейчас: документу, а чего не знает он — полке замеров. Видео здесь не открывают. [`Told::NotReady`] — путь ещё не посчитан.
+pub(crate) fn known_paths(
+    project: &Project,
+    knowledge: &Knowledge,
+    shelf: &SteadyShelf,
+) -> ReadyPaths {
+    let asks = SteadyAsk::all_of(project).into_iter();
+    let told = asks.map(|SteadyAsk { question, need }| {
+        // Ответ уже есть, и он же стоит в окне: второй раз считать его незачем, даже если это отказ.
+        let told = match knowledge.steady_pictures().settled(&question) {
+            Some(Told::Exact(answer)) => settled(answer.as_ref().and_then(path_in).map(Arc::clone)),
+            _ => found(steady_known(shelf, &[need]).0.remove(0)),
+        };
+        (question.order, told)
+    });
+    told.collect()
+}
+
 /// То, что нашлось готовым. Чего не нашлось, то ещё не посчитано.
 pub(crate) fn found(path: Option<Arc<Steadied>>) -> Told<Arc<Steadied>> {
     path.map_or(Told::NotReady, |path| Told::Exact(Some(path)))
@@ -159,78 +255,33 @@ pub const fn settled(path: Option<Arc<Steadied>>) -> Told<Arc<Steadied>> {
     Told::Exact(path)
 }
 
-/// Тот, кто считает пути открытого монтажа.
-pub trait SteadyMaking {
-    /// Говорит, что нужно теперь; прежние просьбы забываются.
-    fn want(&mut self, needs: Vec<SteadyNeed>);
-    /// `None`: об этом не просили.
-    fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress>;
-    /// Что показывать сейчас: готовый путь или прежний, пока считается новый.
-    fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>>;
-    /// Меняется с каждым готовым ответом.
-    fn edition(&self) -> u64;
-    /// Куски краёв, без которых картинку приходится приближать сильнее.
-    fn lacking_edges(&self) -> Vec<EdgePart>;
-    /// Кусок лёг на диск.
-    fn edges_arrived(&self, part: &EdgePart);
-}
-
-/// Настоящая работа: на видеокарте окна, в своём потоке.
-pub struct GpuSteadyMaking(SteadyMaker);
-
-impl GpuSteadyMaking {
-    /// `wake` будит окно, когда готов ещё один путь.
-    pub fn new(
-        gpu: gpu::Gpu,
-        shelf: SteadyShelf,
-        wake: impl Fn() + Send + 'static,
-    ) -> std::io::Result<Self> {
-        SteadyMaker::start(gpu, shelf, wake).map(Self)
-    }
-}
-
-impl SteadyMaking for GpuSteadyMaking {
-    fn want(&mut self, needs: Vec<SteadyNeed>) {
-        self.0.want(needs);
-    }
-
-    fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress> {
-        self.0.progress(need)
-    }
-
-    fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>> {
-        self.0.shown(need)
-    }
-
-    fn edition(&self) -> u64 {
-        self.0.edition()
-    }
-
-    fn lacking_edges(&self) -> Vec<EdgePart> {
-        self.0.lacking_edges()
-    }
-
-    fn edges_arrived(&self, part: &EdgePart) {
-        self.0.edges_arrived(part);
-    }
-}
-
-/// Работа для проверок окна: ответ задаёт тест.
+/// Исполнитель для проверок: ответ задаёт тест.
 #[cfg(any(test, feature = "test-support"))]
 #[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
     use super::*;
+    use media_engine::{error::EngineError, steady::EdgePart};
     use std::sync::{Mutex, MutexGuard};
+
+    /// Чем отвечают на просьбу.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum SteadyProgress {
+        Working(f32),
+        Ready(Arc<Steadied>),
+        Failed(EngineError),
+    }
 
     #[derive(Default)]
     pub struct FakeState {
-        pub wanted: Vec<SteadyNeed>,
+        /// Что мерили, по порядку. Замер стоит здесь, и пока он идёт.
+        pub measured: Vec<Filmed>,
+        /// Сколько замера позади. `None` — мерят мгновенно.
+        pub measuring: Option<f32>,
+        /// На что отвечали, по порядку. Последняя просьба стоит здесь, и пока на неё отвечают.
+        pub asked: Vec<SteadyNeed>,
         /// Один ответ на все просьбы. `None` — работа только началась.
         pub progress: Option<SteadyProgress>,
-        /// Прежний путь: он на экране, пока новый считается.
-        pub earlier: Option<Arc<Steadied>>,
-        pub edition: u64,
-        /// Каких кусков краёв не хватает.
+        /// Каких кусков краёв ещё нет на диске. Кладёт их туда проверка: она отсюда и убирает.
         pub lacking: Vec<EdgePart>,
     }
 
@@ -242,56 +293,60 @@ pub mod fake {
         pub fn state(&self) -> MutexGuard<'_, FakeState> {
             self.0.lock().unwrap()
         }
-
-        pub fn answer(&self, progress: SteadyProgress) {
-            let mut state = self.state();
-            state.progress = Some(progress);
-            state.edition += 1;
-        }
-    }
-
-    impl SteadyMaking for FakeSteadyMaking {
-        fn want(&mut self, needs: Vec<SteadyNeed>) {
-            self.state().wanted = needs;
-        }
-
-        fn progress(&self, need: &SteadyNeed) -> Option<SteadyProgress> {
-            let state = self.state();
-            let progress = state.progress.clone();
-            let is_wanted = state.wanted.contains(need);
-            is_wanted.then(|| progress.unwrap_or(SteadyProgress::Working(0.0)))
-        }
-
-        fn shown(&self, need: &SteadyNeed) -> Option<Arc<Steadied>> {
-            match self.progress(need)? {
-                SteadyProgress::Ready(steadied) => Some(steadied),
-                SteadyProgress::Working(_) => self.state().earlier.clone(),
-                SteadyProgress::Failed(_) => None,
-            }
-        }
-
-        fn edition(&self) -> u64 {
-            self.state().edition
-        }
-
-        fn lacking_edges(&self) -> Vec<EdgePart> {
-            self.state().lacking.clone()
-        }
-
-        fn edges_arrived(&self, part: &EdgePart) {
-            self.state().lacking.retain(|known| known != part);
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{
-        media::{MediaKind, MediaSourceSpec, MediaStreams},
-        time::TimeSpan,
-    };
     use crate::test_support::DirectEdits;
+    use crate::{
+        editor::{EditorCommand, EditorController},
+        model::{
+            media::{MediaKind, MediaSourceSpec, MediaStreams},
+            project::{ClipSpec, Place, Speed, TrackKind},
+            settings::FrameSize,
+            time::{TimeRange, TimeSpan},
+        },
+    };
+
+    /// Программе рисуют кадр тем же путём, что и окну: он уже посчитан, и искать его на полке незачем. Не вышло — тоже ответ, и ждать больше нечего.
+    #[test]
+    fn a_path_the_document_knows_is_not_sought_on_the_shelf() {
+        let mut project = Project::new(Default::default());
+        let length = Time::try_from_secs_f64(2.0).unwrap();
+        let film = MediaSourceSpec::new("shaky.mp4", MediaStreams::only(MediaKind::Video), length)
+            .with_video_frame_size(FrameSize::new(1920, 1080).unwrap())
+            .with_path("/nonexistent/shaky.mp4");
+        let media = project.add_source(film).unwrap();
+        let track = project.add_track(TrackKind::Video, "V1");
+        let range = TimeRange::new(Time::ZERO, length).unwrap();
+        let clip = ClipSpec::media("shaky", media, range, Time::ZERO, Speed::NORMAL);
+        let clip = project.add_clip(track, clip).unwrap();
+        let command = EditorCommand::SetClipSteadiness {
+            clip,
+            steadiness: Some(Steadiness::default()),
+        };
+        let mut editor = EditorController::new(project);
+        editor.apply(Place::MAIN, command).unwrap();
+        let project = editor.document();
+        let ask = SteadyAsk::all_of(project).remove(0);
+        let shelf = SteadyShelf {
+            folder: "/nonexistent".into(),
+            edges: "/nonexistent".into(),
+            limit: 0,
+        };
+        let waiting = |told: Option<Told<SteadyPicture>>| {
+            let told = told.map(|told| (ask.question.clone(), told));
+            let knowledge = Knowledge::default().with_steady_pictures(told.into_iter().collect());
+            let paths = known_paths(project, &knowledge, &shelf);
+            (paths.waiting().count(), paths.len())
+        };
+        let path = Arc::new(Steadied::shifted([0.05, 0.0], 1.1, None));
+        assert_eq!(waiting(None), (1, 0));
+        assert_eq!(waiting(Some(Told::Exact(Some(picture_of(path))))), (0, 1));
+        assert_eq!(waiting(Some(Told::Exact(None))), (0, 0));
+    }
 
     /// Плеер спрашивает готовые пути каждый кадр. Те же пути обязаны быть равны прежним, иначе он собирал бы
     /// монтаж заново без конца; а посчитанный заново путь обязан отличаться, даже если ведёт туда же.

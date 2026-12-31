@@ -307,6 +307,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 | `export.retry` | `export` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
+| `stabilize.study` | `clip`, `variant` | `read_project` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -476,6 +477,12 @@ macOS отвечает «connection refused» и живому редактору
 - Как идёт каждая маска клипа, говорит чтение **`masks.progress`** (`{"clip": …}`, право `read_project`), а о поверхности — **`tracking.surface.progress`**. `state` бывает
   `waiting` (само не начнётся: ждёт просьбы, сетей, видеокарты или того, чтобы её показали), `queued`, `working` с `progress`, `paused`, `ready` и `failed` с причиной в `refusal`.
   О только что заведённой маске узнают через мгновение, а неудачу помнят, даже если клип на время выключили: сами её не повторяют, поможет просьба. Кадр, где маска ещё не готова, показывает клип без неё.
+- **`stabilize.study`** изучает, как шла камера, и убирает тряску у клипа, у которого стабилизация включена (`clip.set_steadiness`). Просить об этом обычно не нужно: редактор берётся за
+  это сам, и показ эту работу не останавливает. Просьба ставит клип первым и мерит заново, если в прошлый раз не вышло. Измеряют файл один раз: сменили силу — пересчитывается только путь.
+  Работа кончается `done`, и когда убрать тряску не вышло: `studied` — `false`, причина в `refusal`, клип тогда показывают, как он снят. Вышло — в `path` приближение `zoom`, без которого
+  были бы видны края, `hold_zoom`, если штативу его не хватило, и `unseen` — доля кадров, где держаться было не за что. Стабилизация выключена — `clip.not_steadied`.
+- То же о клипе в любой миг говорит чтение **`stabilize.progress`** (`{"clip": …}`, право `read_project`): `state` — `queued`, `working` с `progress`, `ready` с теми же числами или `failed`
+  с причиной. Правка, которой нужен путь камеры, дожидается его сама. Пока новый путь считают, на кадре стоит прежний.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
@@ -833,9 +840,11 @@ macOS отвечает «connection refused» и живому редактору
 ← {"type":"receipt","id":4,"receipt":{"revision":3}}
 → {"type":"request","id":5,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
 ← {"type":"lease","id":5,"lease":{"revision":3,"is_draft":false}}
-→ {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"]},"place":{"variant":1}}
+→ {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"],"seconds":600},"place":{"variant":1}}
 ← {"type":"page","id":6,"page":{"items":{"rows":[{"entry":{"name":"physics.compared","values":[{"name":"because","whole":0},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":2},{"name":"kept_steps","whole":"…"},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":4},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":4}]}}]}}}
 ```
+
+Время в просьбе названо нарочно: без `seconds` журнал отвечает за последние 10 секунд (настройка `story_seconds`), а первый расчёт на слабой машине легко оказывается раньше.
 
 Здесь `clip:4` — пол. Первый расчёт — с нуля (`because` 0), после краски готовым взято всё (2), после сужения — ничего (4), и назван клип, чей силуэт
 изменился. Все коды описаны в [events.md](events.md#физика).

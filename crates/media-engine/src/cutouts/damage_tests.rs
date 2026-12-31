@@ -2,8 +2,9 @@
 //! Кадр плёнки испортился на диске. Фон, который человек убрал, не должен вернуться ни в готовый файл, ни молча на экран.
 use super::{
     Check, Films, MakingOrder,
+    beside::with_neighbours,
     film::{Cover, FilmWriter, HEADER, MARK},
-    making::{Watch, make},
+    making::{Watch, make as make_exactly},
     missing,
     scouts::{Crew, Edger, First, Holder, IsWanted},
     tests::Shelf,
@@ -31,6 +32,19 @@ const SIDE: u32 = 16;
 /// Кадров в ролике и какой из них испортится.
 const FRAMES: u32 = 6;
 const SPOILED: u32 = 3;
+/// Кадров на плёнке: последнему показанному нужны и соседи.
+const FILMED: u32 = FRAMES + 2;
+
+/// Досчитывает маску, как это делает служба: вместе с соседними кадрами.
+fn make(
+    gpu: &gpu::Gpu,
+    crew: &dyn Crew,
+    need: &CutoutNeed,
+    how: (MakingOrder, Check),
+    watch: &Watch<'_>,
+) -> Result<()> {
+    make_exactly(gpu, crew, &with_neighbours(gpu, need)?, how, watch)
+}
 
 fn seen(frame: u32) -> MediaRange {
     range(f64::from(frame) / 30.0, f64::from(frame + 1) / 30.0)
@@ -79,7 +93,7 @@ fn film(path: &Path, cover: &Cover) {
 
 fn film_of(path: &Path, cover: impl Fn(u32) -> Cover) {
     let mut writer = FilmWriter::open(path, &|| true).unwrap();
-    (0..FRAMES).for_each(|frame| writer.add(seen(frame), &cover(frame)).unwrap());
+    (0..FILMED).for_each(|frame| writer.add(seen(frame), &cover(frame)).unwrap());
 }
 
 /// Плёнка на диске и место, где в ней начинается запись этого кадра.
@@ -328,6 +342,75 @@ fn a_show_tells_of_the_spoiled_frame_and_sees_the_new_one() {
     let mut writer = FilmWriter::open(&fine, &|| true).unwrap();
     writer.add(seen(SPOILED), &left(0.25)).unwrap();
     assert_eq!(shown(SPOILED), (true, vec![]));
+}
+
+/// Плёнку обрезали посреди последнего кадра. Сам он уже не появится, и показ говорит об этом, а не ждёт его молча.
+#[test]
+fn a_show_tells_of_a_film_cut_short() {
+    let shelf = Shelf::new("cut-short");
+    let cutout = cutout(&shelf);
+    let films = Films::of(&cutout).unwrap();
+    let fine = films.fine.clone().unwrap();
+    film(&films.rough, &left(0.5));
+    film(&fine, &left(0.5));
+    let (file, record) = record_of(&fine, FRAMES - 1);
+    // Точки здесь умещаются в один байт, поэтому режут посреди заголовка.
+    file.set_len(record + HEADER as u64 / 2).unwrap();
+    let montage = montage(&cutout);
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let mut issues = |frame: u32| {
+        let shown = renderer.render(&montage, seen(frame).start, CANVAS);
+        shown.unwrap().issues
+    };
+    assert_eq!(issues(FRAMES - 2), []);
+    let trouble = LayerIssue {
+        clip: 1,
+        error: EngineError::FilmDamaged(fine),
+    };
+    assert_eq!(issues(FRAMES - 1), [trouble]);
+}
+
+/// Кусок ролика на десятой доле скорости. Один кадр файла стоит на экране десять кадров монтажа и плавно сменяется следующим, поэтому маска нужна и следующему, хотя до него ещё
+/// далеко.
+#[test]
+fn a_short_film_of_a_slow_clip_has_every_mask_it_draws() {
+    let shelf = Shelf::new("slow-part");
+    let cutout = cutout(&shelf);
+    let mut montage = montage(&cutout);
+    let shown = &mut montage.visual_tracks[0].clips[0];
+    let VisualContent::Media(segment) = &mut shown.content else {
+        unreachable!("клип — видео");
+    };
+    segment.frames = FrameFill::Blend;
+    segment.pace = Pace::Steady(PlaybackSpeed {
+        numerator: 1,
+        denominator: 10,
+    });
+    let target = shelf.0.join("film.mp4");
+    let watch = Watch {
+        is_wanted: &|| true,
+        report: &|_| {},
+    };
+    let how = (MakingOrder::Whole, Check::EveryFrame);
+    // Плёнка растёт от куска к куску: каждому хватает того, что посчитали ради него.
+    for last in [16, 19, 21, 30] {
+        let settings = ExportSettings {
+            range: MediaRange::new(seen(last - 3).start, seen(last - 1).end),
+            ..whole_film(&target, &montage)
+        };
+        let takes = montage.takes_for(&settings.frames());
+        let needs: Vec<_> = takes.iter().flat_map(ShownTakes::needs).collect();
+        for need in &needs {
+            make(&gpu(), &Painter::default(), need, how, &watch).unwrap();
+        }
+        assert_eq!(missing(needs, &|| true).unwrap(), []);
+        assert_eq!(
+            exported(&montage, &settings),
+            (Ok(()), vec![true; 3]),
+            "{last}"
+        );
+        fs::remove_file(&target).unwrap();
+    }
 }
 
 /// По дороге понадобилась форма с испорченного кадра: на плёнки больше не надеются, сверяют их и доводят дело до конца.
