@@ -35,7 +35,7 @@ pub(super) struct Waiting {
 /// Что делать с правками, которые не попали в эту запись.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leftover {
-    /// Записать и их: человек выбрал «Save» или включил автосохранение.
+    /// Записать и их: человек выбрал «Save».
     Write,
     /// Рассудить заново, как будто попросили только что. Ждали чужой записи или одного счёта номеров, и согласия записать документ в этом нет.
     JudgeAgain,
@@ -145,15 +145,11 @@ impl ProjectDesk {
             }
             // Спрашивать рано: возможно, терять уже нечего.
             Verdict::Wait => {
-                self.after_write = Some(match allowed {
-                    Unsaved::Save => Waiting::writing(intent),
-                    Unsaved::Refuse | Unsaved::Discard(_) | Unsaved::KeepCopy => {
-                        Waiting::judging(intent)
-                    }
-                });
+                self.after_write = Some(Waiting::judging(intent));
             }
+            // Записывает само автосохранение, и согласие здесь — оно: выключат его, пока пишут, — о новом спросят.
             Verdict::SaveFirst if self.start_write(person, events, Purpose::Autosave) => {
-                self.after_write = Some(Waiting::writing(intent));
+                self.after_write = Some(Waiting::judging(intent));
             }
             // Отложить копией человек просит сам: для этого есть вопрос о файле.
             Verdict::SaveFirst | Verdict::SetAside | Verdict::Ask => {
@@ -206,9 +202,7 @@ impl ProjectDesk {
                 self.after_write = None;
                 self.request(waiting.intent, person, events);
             }
-            SaveState::Dirty | SaveState::SaveFailed
-                if waiting.leftover == Leftover::JudgeAgain =>
-            {
+            SaveState::Dirty if waiting.leftover == Leftover::JudgeAgain => {
                 self.after_write = None;
                 self.request(waiting.intent, person, events);
             }

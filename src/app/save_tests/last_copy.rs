@@ -23,10 +23,11 @@ fn without_waiting<T>(pipes: &[PathBuf], act: impl FnOnce() -> T) -> T {
     let pipes = pipes.to_vec();
     let watching = std::thread::spawn(move || {
         let is_done = told.recv_timeout(AT_ONCE).is_ok();
-        while !is_done {
+        if !is_done {
+            let still = || told.recv_timeout(Duration::from_millis(5)).is_err();
             pipes.iter().for_each(|pipe| wake_readers(pipe));
-            if told.recv_timeout(Duration::from_millis(5)).is_ok() {
-                break;
+            while still() {
+                pipes.iter().for_each(|pipe| wake_readers(pipe));
             }
         }
         is_done
@@ -106,6 +107,40 @@ fn waiting_for_the_numbers_is_not_a_consent_to_save() {
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
     wait_for_close(&Context::default(), &mut app, 1.0);
     assert_eq!(markers_in(&path), 1);
+}
+
+/// Автосохранение пишет перед новым проектом, а человек его тут же выключил и поправил ещё. Первую правку записать успели разрешить, вторую —
+/// уже нет: о ней спрашивают.
+#[test]
+fn autosave_turned_off_while_it_writes_is_no_consent_to_the_rest() {
+    let directory = TempDir::new("autosave-consent");
+    let path = directory.file("film.fcreator");
+    let (started, writes) = mpsc::channel();
+    let (proceed, permission) = mpsc::channel();
+    let gated = GatedWriter {
+        started,
+        proceed: permission,
+    };
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(gated));
+    app.apply_file_choice(FileMenuChoice::Save);
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+    writes.recv_timeout(AT_ONCE).unwrap();
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
+    assert!(app.save.autosave_enabled());
+    edit_document(&mut app, 1.0);
+
+    app.apply_file_choice(FileMenuChoice::New);
+    writes.recv_timeout(AT_ONCE).unwrap();
+    app.apply_file_choice(FileMenuChoice::ToggleAutosave);
+    edit_document(&mut app, 2.0);
+    // Второй раз спрашивать диск не о чем, но если он понадобится, проверка увидит лишнюю метку, а не повиснет.
+    (0..2).for_each(|_| proceed.send(()).unwrap());
+    wait_for_save(&mut app);
+
+    assert_eq!(markers_in(&path), 1, "записали без спроса");
+    assert_eq!(app.save.question(), Some(PendingIntent::NewProject));
+    assert_eq!(app.controller.stored_document().markers().len(), 2);
 }
 
 /// Диск завис: три попытки открыть тот же файл подряд, и от каждой можно отказаться сразу. Диск ожил, а прежние попытки так и висят, — четвёртая
