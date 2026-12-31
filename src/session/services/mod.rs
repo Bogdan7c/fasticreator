@@ -18,9 +18,11 @@ use super::works::Served;
 
 /// Все службы. Новая — модуль рядом и строка здесь.
 pub(super) fn all() -> Vec<Served> {
-    vec![
+    let mut all = vec![
         Served::by(balance::Balance),
         Served::by(models::Fetch::default()),
         Served::by(relink::Relink),
-    ]
+    ];
+    all.extend(objects::all());
+    all
 }

@@ -34,6 +34,22 @@ pub fn untouched_area(
     Scene::open(document, knowledge).untouched(clip, at)
 }
 
+/// Рамка, которую клип займёт, когда его положат на поверхность. Графика в первый миг ещё не выросла и не выехала, а место ей нужно по тому, какой она
+/// станет: меряют её посередине клипа.
+pub fn laid_area(
+    document: &Project,
+    clip: ClipId,
+    at: Time,
+    knowledge: &Knowledge,
+) -> Option<LaidArea> {
+    let clip = document.clip(clip)?;
+    let at = match clip.compound() {
+        Some(_) => Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2),
+        None => at,
+    };
+    untouched_area(document, clip, at, knowledge)
+}
+
 /// Рамка графики: вокруг её деталей, какими их показывает эта копия.
 pub fn graphic_area(
     document: &Project,

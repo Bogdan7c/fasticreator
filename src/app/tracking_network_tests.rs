@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     engine::models::fake::FakeModels, model::project::Project, session::works::ModelShelf,
-    workspace::tracking::NetworkUse,
+    ui::inspector::TrackRequest, workspace::tracking::NetworkUse,
 };
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::tracking::{LookPace, TrackOrder};
@@ -31,13 +31,21 @@ fn opened() -> (Window, FakeModels) {
     (window, models)
 }
 
-/// Обводит предмет и отдаёт заказ, который ушёл движку.
+/// Обводит предмет и отдаёт заказ, который ушёл движку. Сам поиск тут же бросают: сеть у программы одна, и следующий ждал бы его конца.
 fn order(window: &mut Window) -> TrackOrder {
     window.click("Track an object");
     tracking::draw_box(window);
-    let state = window.app().fake_tracker.state();
-    let order = state.orders.values().next_back();
-    order.expect("заказ сделан").clone()
+    stopped(window)
+}
+
+fn stopped(window: &mut Window) -> TrackOrder {
+    let order = tracking::ordered(window);
+    let number = window.app().state.track_tool.searches[0].number;
+    window
+        .app()
+        .follow_track_request(TrackRequest::Cancel(number));
+    tracking::wait_for_rest(window);
+    order
 }
 
 fn five() -> LookPace {
@@ -106,9 +114,7 @@ fn a_model_deleted_by_hand_does_not_break_the_search() {
     window.click("Track an object");
     waits_for(&mut window, OFFER);
     tracking::draw_box(&mut window);
-    let state = window.app().fake_tracker.state();
-    let last = state.orders.values().next_back().unwrap();
-    assert_eq!(last.recognition, None);
+    assert_eq!(stopped(&mut window).recognition, None);
 }
 
 #[test]

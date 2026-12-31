@@ -2,6 +2,8 @@
 //!
 //! | Модуль | Что в нём |
 //! | --- | --- |
+//! | [`search`] | `tracking.object.search`: находит обведённое на всех кадрах и заводит предмет |
+//! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
 //! | [`networks`] | Какие нейросети помогают и как часто |
@@ -9,13 +11,23 @@
 //! Кадры, вложения сетей и маски живут в видеопамяти. Сюда приходят только числа: рамка на каждом кадре.
 mod known_paths;
 pub mod networks;
+mod path;
+pub mod search;
 mod seeking;
+#[cfg(test)]
+mod trials;
 
 pub use known_paths::KnownPaths;
 #[cfg(test)]
 pub(in crate::session) use seeking::{Seek, Seeking};
 
+use super::Served;
 use kernel::Waker;
+
+/// Службы этой папки.
+pub(super) fn all() -> Vec<Served> {
+    vec![Served::by(search::Search)]
+}
 
 /// Всё, что этим службам нужно сверх общего: кто ищет предметы и что уже найдено. Копия — о том же самом.
 ///

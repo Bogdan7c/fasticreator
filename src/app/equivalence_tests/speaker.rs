@@ -3,8 +3,8 @@ use super::*;
 use client::Client;
 use kernel::{Link, Session};
 use protocol::{
-    Action, Command, Edit, EditMode, OperationId, Place, Read, Request, RequestId, Revision,
-    ServerMessage, Variant,
+    Action, Command, Edit, EditMode, JobId, JobState, OperationId, Place, Read, Request, RequestId,
+    Revision, ServerMessage, Variant,
 };
 use serde_json::Value;
 
@@ -17,6 +17,8 @@ pub(super) trait Speaker {
     fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String>;
     /// Действие вне документа.
     fn act(&mut self, action: &str, input: Value) -> Result<Value, String>;
+    /// Долгая работа до самого её конца.
+    fn work(&mut self, action: &str, input: Value) -> Result<(), String>;
     fn variants(&mut self) -> Vec<Variant>;
     /// Чтение не о монтаже: настройки, полки.
     fn read(&mut self, query: &str, input: Value) -> Value;
@@ -26,6 +28,15 @@ pub(super) trait Speaker {
     fn revision(&mut self, variant: VariantId) -> Revision {
         let found = self.variants().into_iter().find(|own| own.id == variant);
         found.expect("такой ветки нет").revision
+    }
+}
+
+/// Чем кончилась работа: сделана или причина, по которой нет.
+fn ending_of(state: JobState) -> Result<(), String> {
+    match state {
+        JobState::Done { .. } => Ok(()),
+        JobState::Failed { refusal } => Err(refusal.reason.unwrap_or_default().into()),
+        other => panic!("работа кончилась ничем: {other:?}"),
     }
 }
 
@@ -48,6 +59,11 @@ impl Speaker for &Client {
 
     fn act(&mut self, action: &str, input: Value) -> Result<Value, String> {
         Client::act(self, action, input).map_err(reason_of)
+    }
+
+    fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
+        let ordered = self.order(action, input).map_err(reason_of)?;
+        ending_of(self.wait_for_job(ordered.job, |_| ()).unwrap().state)
     }
 
     fn variants(&mut self) -> Vec<Variant> {
@@ -155,6 +171,25 @@ impl Speaker for Direct {
         match self.ask(Request::Act(action))? {
             ServerMessage::Done { output, .. } => Ok(output),
             other => panic!("ждали итога действия: {other:?}"),
+        }
+    }
+
+    fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
+        let job = self.act(action, input)?["job"].take();
+        let job: JobId = serde_json::from_value(job).expect("номер работы");
+        let until = std::time::Instant::now() + super::stand::PATIENCE;
+        loop {
+            let jobs = match self.ask(Request::Situation)? {
+                ServerMessage::Situation { situation, .. } => situation.jobs,
+                other => panic!("ждали состояние: {other:?}"),
+            };
+            let own = jobs.into_iter().find(|own| own.id == job);
+            let state = own.expect("о работе помнят").state;
+            if state.is_over() {
+                return ending_of(state);
+            }
+            assert!(std::time::Instant::now() < until, "работа не кончилась");
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 

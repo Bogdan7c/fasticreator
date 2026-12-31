@@ -2,7 +2,7 @@
 //! просьбами, что и любой клиент, поэтому разница в увиденном — разница в сделанном, а не в способе смотреть.
 use super::{speaker::*, start::Start, *};
 use crate::editor::SaveState;
-use crate::session::works::fake::card;
+use crate::session::works::fake::{self, card};
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
@@ -34,7 +34,7 @@ use std::{
 };
 
 /// Дольше этого здесь ничего не ждут.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Столько ждут новости, которую рассказывает чужой поток.
 const NEWS_PATIENCE: Duration = Duration::from_secs(10);
@@ -113,6 +113,11 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
+/// Предметы у всех четверых находит один и тот же подставной трекер, и отвечает он сразу.
+fn answer_searches(window: &mut Window) {
+    fake::answer_at_once(&window.app().fake_tracker);
+}
+
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
 fn give_card(window: &mut Window) {
     window.app().card = Some(card());
@@ -134,6 +139,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
+                answer_searches(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
@@ -141,6 +147,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
+                answer_searches(&mut window);
                 let mut bench = Bench::around(window);
                 let (client, _) = bench.helper_with(SETS_UP);
                 Actor::Program(bench, client)
@@ -299,9 +306,16 @@ impl Stage {
 /// Ядро без окна и без службы — с теми же исполнителями кадра, звука и действий проекта.
 /// Что держит голое ядро живым помимо сессии.
 pub(super) struct Bare {
-    _engine: EnginePorts,
+    engine: EnginePorts,
     /// Тот же сторож настроек, что у окна и службы.
     _keeper: SettingsKeeper,
+}
+
+impl Drop for Bare {
+    fn drop(&mut self) {
+        // Потоки служб кончаются по просьбе, а не сами.
+        self.engine.close();
+    }
 }
 
 fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
@@ -315,10 +329,11 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let tools = crate::session::works::fake::tools(workshop, &desk);
+    let mut tools = fake::tools(workshop, &desk);
+    tools.objects = fake::objects(&fake::prompt_tracker());
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
-    let engine = EnginePorts::new(tools, chosen, desk, &limits);
+    let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),
@@ -335,10 +350,11 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
         program,
     )
     .unwrap();
+    engine.start_works(&host).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
     let bare = Bare {
-        _engine: engine,
+        engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
     };
     (host, bare)

@@ -261,7 +261,9 @@ Microsoft закрыла для коммерции 11.12.2026.
 | Файл проекта | `crates/document/src/project_file/tracking.rs` | Запись и чтение пути |
 | Подсчёт | `crates/media-engine/src/tracking` | Чтение файла по порядку, работа в фоне, прогресс, отмена |
 | Мост к движку | `crates/engine/src/object_tracking.rs` | Заказ из рамки, путь из ответа, подставной трекер для тестов |
-| Стол трекинга | `src/app/tracking_desk.rs`, `src/state/track_tool.rs` | Рамка, идущие поиски, одна отмена на предмет вместе с привязкой |
+| Служба поиска | `src/session/services/objects/` | Работа ядра `tracking.object.search`: ищет в файле, заводит предмет вместе с привязкой одной правкой; растущий путь — чтение `tracking.path` |
+| Стол поисков | `src/app/search_desk.rs`, `src/state/track_tool.rs` | Просит найти обведённое, показывает ход и найденное, останавливает поиск отменённого броска |
+| Стол трекинга | `src/app/tracking_desk.rs`, `src/app/tracking_repair.rs` | Рамка на кадре и починка пути, который уже есть |
 | Правка привязанного | `crates/document/src/editor/follow_edit.rs` | Сдвиг на экране превращает в собственные значения клипа или маски |
 | Окно | `track_canvas.rs`, `track_fix_canvas.rs`, `tracks.rs`, `follow.rs`, `object_lanes.rs`, `repair_bar.rs` в `src/ui` | Рамка, разделы Tracks и Follow, полоска, плашка починки |
 | Сеть | `neural::follow` | Узнать предмет в кадре; порядок и память — `Lookout` |

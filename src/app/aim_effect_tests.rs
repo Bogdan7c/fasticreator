@@ -1,9 +1,9 @@
 //! Плитку эффекта бросают на картинку настоящего окна: чем он ограничен и чем отменяется.
 use super::{
     super::{
-        aim_desk::tests::{FACE, ON_FACE, drop_tile, finish, order_count, stage, undo},
+        aim_desk::tests::{FACE, ON_FACE, drop_tile, finish, stage, undo},
         editing_tests::{Window, seconds},
-        tracking_desk::tests::objects,
+        tracking_desk::tests::{objects, order_count, ordered},
     },
     *,
 };
@@ -76,8 +76,7 @@ fn an_effect_dropped_on_a_face_covers_it_and_follows_it_in_one_undo() {
     assert_eq!(window.app().state.selection().clips(), [clip]);
     {
         // Лицо прячут на всём клипе, а не с места броска.
-        let state = window.app().fake_tracker.state();
-        let order = state.orders.values().next().expect("путь ищут");
+        let order = ordered(&mut window);
         assert_eq!(order.span.start, crate::engine::to_media_time(Time::ZERO));
         assert!((order.outline.center[0] - 0.15).abs() < 1e-3);
     }

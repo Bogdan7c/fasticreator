@@ -1,0 +1,156 @@
+//! Монтаж, на котором проверяют входы служб о предметах: ролик с маской и замедлением, титр над ним, предмет с известным путём и ещё один формат кадра.
+use super::search::{Followed, SearchInput, Subject};
+use crate::{
+    editor::EditorCommand,
+    engine::object_tracking::Sought,
+    model::{
+        knowledge::Knowledge,
+        mask::{MaskOwner, MaskShape, MaskTemplate},
+        project::{
+            ClipPace, Follower, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, Project, Speed,
+        },
+        settings::FrameAspectPreset,
+        source_color::SourceColor,
+        time::TimeSpan,
+        tracking::scene::{OUTLINE, Scene, pose, seconds},
+    },
+    session::works::{
+        craft::PriorEdit,
+        fake,
+        proof::{Stage, Trial},
+        proof_kinds as kinds,
+    },
+};
+use color::Profile;
+use document::editor::Rehearsal;
+use protocol::{Value, VariantId};
+use serde_json::json;
+
+/// Сцена и её монтаж.
+fn film() -> (Scene, Project) {
+    let scene = Scene::new();
+    let video = scene.clip;
+    let mask = MaskTemplate::centered(MaskShape::Ellipse, (300.0, 200.0));
+    let slow = |clip| ClipPace {
+        clip,
+        speed: Speed::from_multiplier(0.5).unwrap().into(),
+    };
+    let commands = [
+        EditorCommand::SetSourceColor {
+            sources: vec![scene.media],
+            color: SourceColor::Profile(Profile::Hlg),
+        },
+        EditorCommand::EditClipMask {
+            clip: video,
+            edit: MaskEdit::Add {
+                owner: MaskOwner::Clip,
+                template: mask,
+            },
+        },
+        EditorCommand::SetClipSpeeds {
+            paces: vec![slow(video)],
+            gap: GapPolicy::Keep,
+            links: LinkPolicy::IgnoreLinks,
+        },
+        EditorCommand::Frames(FrameEdit::Add {
+            size: FrameAspectPreset::Portrait.frame_size(),
+            name: "Portrait".to_owned(),
+        }),
+    ];
+    let known = Knowledge::default();
+    let built = Rehearsal::of(&scene.project, Place::MAIN, commands, &known);
+    assert_eq!(built.refused(), [], "монтаж не собрался");
+    let film = built.into_document();
+    (scene, film)
+}
+
+/// Как картинка выглядит и звучит: ищут в самом файле, и до монтажа с его красками поиску дела нет.
+const LOOKS: &[&str] = &[
+    "formats/zone",
+    "luts",
+    "objects/checked_ticks",
+    "objects/fit",
+    "safe_zone",
+    "settings/material_frame",
+    "settings/motion_blur",
+    "settings/preview_quality",
+    "sources/corrections",
+    "sources/frame_rate",
+    "tracks/balance",
+    "tracks/clips/animation",
+    "tracks/clips/follow",
+    "tracks/clips/formats",
+    "tracks/clips/masks/animation",
+    "tracks/clips/masks/contour",
+    "tracks/clips/masks/follow",
+    "tracks/clips/masks/object",
+    "tracks/clips/masks/poses",
+    "tracks/clips/matte",
+    "tracks/clips/motions",
+    "tracks/clips/outside",
+    "tracks/clips/path",
+    "tracks/clips/path_link",
+    "tracks/clips/path_repeat",
+    "tracks/clips/pins",
+    "tracks/clips/repaint",
+    "tracks/clips/silhouette",
+    "tracks/clips/speed_rendering",
+    "tracks/clips/steadiness",
+    "tracks/clips/style/blend_mode",
+    "tracks/clips/style/detail",
+    "tracks/clips/style/pivot",
+    "tracks/clips/text_presentation/animation",
+    "tracks/clips/text_presentation/design",
+    "tracks/clips/text_presentation/parts",
+    "tracks/clips/text_presentation/words",
+    "tracks/clips/voice_cleaning",
+    "tracks/clips/voice_evenness",
+    "tracks/ducking_db",
+    "tracks/role",
+    "tracks/solo",
+    "tracks/volume_db",
+];
+
+/// Проверка на этом монтаже. Ищет тот, кто отвечает сразу.
+fn stage(film: Project, input: Value) -> Trial {
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        LOOKS,
+        &[kinds::ANSWERS],
+    ];
+    let mut trial = Stage::of(film, input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        stage.tools.objects = fake::objects(&fake::prompt_tracker());
+    }
+    trial
+}
+
+/// Ищут новый предмет и ведут за ним брошенный титр.
+///
+/// Титр здесь вход: путь нужен ему одному. Кого повести просят заодно, тот входом не бывает нарочно, и «раньше» с «заново» разошлись бы: без него предмет остаётся, а новую
+/// просьбу о пропавшем не примут. Этот случай — в проверке `what_was_to_follow_may_be_gone`.
+pub(super) fn search() -> Trial {
+    let (scene, film) = film();
+    let sought = Sought {
+        source: scene.media,
+        drawn_at: seconds(1.0),
+        outline: OUTLINE,
+        span: TimeSpan::new(seconds(0.0), seconds(4.0)),
+    };
+    let place = (VariantId::MAIN, Place::MAIN);
+    // Важно одно: правка, к которой дописывают, названа.
+    let dropped: PriorEdit = serde_json::from_value(json!(1)).unwrap();
+    let input = SearchInput::of(place, &sought, Subject::Object);
+    let label = OUTLINE.corners_at(&pose(0.0));
+    let input = input.on_surface(Some(label));
+    let input = input.leading(Some(Followed {
+        who: Follower::Clip(scene.title),
+        at: seconds(1.0),
+        when_hidden: Default::default(),
+        completes: Some(dropped),
+    }));
+    stage(film, json!(input))
+}

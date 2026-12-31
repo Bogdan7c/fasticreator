@@ -3,7 +3,8 @@ use super::{
     super::{
         editing_tests::{PRIMARY, Window, seconds},
         tracking_desk::tests::{
-            FRAMES, NOTHING, answer, choose, draw_box, objects, sightings, titled,
+            FRAMES, NOTHING, answer, choose, draw_box, objects, order_count, ordered, sightings,
+            titled,
         },
     },
     *,
@@ -66,11 +67,7 @@ fn click(window: &mut Window, pos: Pos2) {
 
 /// Поверхность едет вправо вместе с предметом, а рамка трекера — её прямоугольник.
 fn finish(window: &mut Window) {
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values();
-        orders.next().expect("щелчок стал заказом").outline
-    };
+    let outline = ordered(window).outline;
     let sighted = sightings(FRAMES).into_iter().map(|sighting| Sighting {
         surface: Quad::upright(
             [0, 1].map(|axis| outline.center[axis] + sighting.center[axis]),
@@ -115,13 +112,10 @@ fn a_click_on_a_surface_tracks_it_and_lays_the_title_there_in_one_undo() {
     // Щёлкнуть можно и раньше, чем кадр разглядят: ответ догонит.
     let middle = middle(&window);
     click(&mut window, middle);
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     window.app().fake_surfaces.state().is_slow = false;
     window.settle();
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        state.orders.values().next().expect("заказ сделан").outline
-    };
+    let outline = ordered(&mut window).outline;
     assert!(
         outline.center[0].abs() < 0.02 && (outline.size[0] - 0.2).abs() < 0.01,
         "{outline:?}"
@@ -219,10 +213,10 @@ fn without_the_model_the_frame_is_left_alone_and_a_box_works() {
     let middle = middle(&window);
     click(&mut window, middle);
     assert!(window.app().fake_surfaces.state().order.is_none());
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     draw_box(&mut window);
     window.settle();
-    assert_eq!(window.app().fake_tracker.state().orders.len(), 1);
+    assert_eq!(order_count(&mut window), 1);
 }
 
 #[test]
@@ -234,7 +228,7 @@ fn a_place_without_a_surface_is_told_and_the_tool_stays() {
     let middle = middle(&window);
     click(&mut window, middle);
     assert!(is_shown(&window, "No flat surface here"));
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     assert!(window.harness.state().state.track_tool.is_drawing());
 }
 

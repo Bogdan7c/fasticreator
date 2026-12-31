@@ -84,8 +84,8 @@ use document::{atomic_file, editor, model, project_file};
 
 /// Размеры нарисованного меряет документ, а окно спрашивает их там же, где и картинку.
 pub use crate::model::ruler::{
-    area_on_frame, drawn_points, frames_when_wrapped, heart_of_wall, one_copy_area, resting_area,
-    shape_area, text_area, untouched_area, visible_area,
+    area_on_frame, drawn_points, frames_when_wrapped, heart_of_wall, laid_area, one_copy_area,
+    resting_area, shape_area, text_area, untouched_area, visible_area,
 };
 pub use frame_look::{FrameLook, ToolInput, Unapplied, layers_above};
 pub use timeline::{TimelineBuilder, build_timeline, to_media_time, to_project_time};

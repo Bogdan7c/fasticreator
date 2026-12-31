@@ -2,7 +2,8 @@
 //! проводят ровно или считают закрытым.
 use super::{
     EditorApp,
-    tracking_desk::{NO_FILE, Purpose, order_in},
+    search_desk::NO_FILE,
+    tracking_desk::{Repairing, order_in},
 };
 use crate::{
     model::{
@@ -104,13 +105,14 @@ impl EditorApp {
             return;
         };
         let asked_by = spot.asked_by;
-        let purpose = Purpose::Repair {
+        let repairing = Repairing {
             repair,
             variant: self.controller.variant(),
             name,
             asked_by,
         };
-        self.tracking.start(order, purpose);
+        let number = self.searches.next_number();
+        self.tracking.start(number, order, repairing);
     }
 
     /// Меняет кусок пути без поиска.

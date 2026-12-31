@@ -3,7 +3,7 @@ use super::{
     super::{
         editing_tests::{PRIMARY, Window, seconds},
         object_desk::tests::ready,
-        tracking_desk::tests::{FRAMES, answer, objects, opened, sightings},
+        tracking_desk::tests::{FRAMES, answer, objects, opened, order_count, ordered, sightings},
     },
     *,
 };
@@ -103,10 +103,6 @@ pub(in crate::app) fn finish(window: &mut Window) {
     answer(window, found);
 }
 
-pub(in crate::app) fn order_count(window: &mut Window) -> usize {
-    window.app().fake_tracker.state().orders.len()
-}
-
 /// Титр, которого не было: в сцене уже лежит «Hello».
 fn dropped(window: &Window) -> Option<Clip> {
     let titles = window.clips(TrackKind::Text).into_iter();
@@ -151,10 +147,7 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
     assert!((place.x - ON_FACE[0]).abs() < 2.0, "{place:?}");
     // Верх лица — на сотню пикселей выше середины кадра, и титр ещё выше.
     assert!(place.y < -108.0, "{place:?}");
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        state.orders.values().next().expect("путь ищут").outline
-    };
+    let outline = ordered(&mut window).outline;
     assert!((outline.center[0] - 0.15).abs() < 1e-3, "{outline:?}");
     assert!((outline.size[0] - 0.1).abs() < 1e-3, "{outline:?}");
     finish(&mut window);
@@ -195,10 +188,7 @@ fn on_an_object_the_title_stays_under_the_hand() {
         (seen.x - place[0]).abs() < 2.0 && (seen.y - place[1]).abs() < 2.0,
         "{seen:?}"
     );
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        state.orders.values().next().expect("путь ищут").outline
-    };
+    let outline = ordered(&mut window).outline;
     // Предмет — квадрат в 0,6 сторон кадра.
     assert!((outline.size[0] - 0.6).abs() < 0.05, "{outline:?}");
     finish(&mut window);

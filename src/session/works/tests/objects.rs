@@ -1,0 +1,431 @@
+//! Предметы на картинке: поиск по просьбе программы, путь, который растёт на глазах, и всё, что может случиться, пока ищут.
+use super::*;
+use crate::{
+    engine::object_tracking::fake::FakeObjectTracking,
+    model::{
+        ids::ClipId,
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, GapPolicy, LinkPolicy, Place, Speed},
+        settings::FrameSize,
+        time::{TICKS_PER_SECOND, TimeRange},
+    },
+    session::services::objects::search::SEARCH,
+};
+use media_engine::{
+    error::EngineError,
+    time::MediaTime,
+    tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
+};
+use projection::Quad;
+
+const PATH: &str = "tracking.path";
+
+/// Стенд с роликом, титром над ним и трекером, который ведёт проверка.
+struct Street {
+    bench: Bench,
+    tracker: FakeObjectTracking,
+    video: MediaId,
+    clip: ClipId,
+    title: ClipId,
+}
+
+impl Street {
+    fn new() -> Self {
+        Self::with(|_| ())
+    }
+
+    fn with(change: impl FnOnce(&mut Tools)) -> Self {
+        let tracker = FakeObjectTracking::default();
+        let bench = Bench::with(|tools| {
+            tools.objects = fake::objects(&tracker);
+            change(tools);
+        });
+        let length = Time::from_ticks(TICKS_PER_SECOND * 8);
+        let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
+        let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+        bench.person(EditorCommand::AddMediaSource {
+            spec: spec.with_path("/media/street.mp4"),
+        });
+        let video = bench.document().media_sources().last().unwrap().id();
+        let whole = TimeRange::new(Time::ZERO, length).unwrap();
+        let put = |spec| {
+            let before: Vec<ClipId> = clips(&bench);
+            bench.person(EditorCommand::ConnectClip { spec });
+            let mut now = clips(&bench).into_iter();
+            now.find(|clip| !before.contains(clip)).unwrap()
+        };
+        let film = ClipSpec::media("street", video, whole, Time::ZERO, Speed::NORMAL);
+        let (clip, title) = (put(film), put(ClipSpec::text("title", "Hello", whole)));
+        Self {
+            bench,
+            tracker,
+            video,
+            clip,
+            title,
+        }
+    }
+
+    /// Рамка посередине первого кадра. Клип или титр назвать не нужно: ищут в файле.
+    fn input(&self) -> Value {
+        json!({
+            "source": format!("media:{}", self.video.value()),
+            "drawn_at": "0s",
+            "outline": { "center": { "x": 0.0, "y": 0.0 }, "size": { "x": 0.2, "y": 0.1 }, "rotation": 0.0 },
+        })
+    }
+
+    fn leading_title(&self) -> Value {
+        let mut input = self.input();
+        input["attach"] = json!({ "who": { "clip": named(self.title) }, "at": "0s" });
+        input
+    }
+
+    fn searches(&self, input: Value) -> JobId {
+        let before = self.orders().len();
+        let job = self.bench.orders(self.bench.owner, SEARCH, input);
+        let deadline = Instant::now() + PATIENCE;
+        while self.orders().len() == before {
+            assert!(Instant::now() < deadline, "поиск так и не начался");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        job
+    }
+
+    fn orders(&self) -> Vec<TrackOrder> {
+        self.tracker.state().orders.values().cloned().collect()
+    }
+
+    /// Трекер просмотрел столько кадров.
+    fn finds(&self, frames: i64, outcome: Option<Result<(), EngineError>>) {
+        let mut state = self.tracker.state();
+        let (number, order) = state.orders.iter().next().unwrap();
+        let (number, order) = (*number, order.clone());
+        let progress = TrackingProgress {
+            sightings: (0..frames).map(|frame| sighting(&order, frame)).collect(),
+            share: frames as f32 / 240.0,
+            outcome,
+        };
+        state.progress.insert(number, progress);
+    }
+
+    fn objects(&self) -> Vec<String> {
+        let document = self.bench.document();
+        let objects = document.tracked_objects().iter();
+        objects.map(|object| object.name().to_owned()).collect()
+    }
+
+    fn follows(&self, clip: ClipId) -> bool {
+        let document = self.bench.document();
+        document.clip(clip).unwrap().follow().is_some()
+    }
+
+    fn deletes(&self, clip: ClipId) {
+        self.bench.person(EditorCommand::DeleteClips {
+            clips: vec![clip],
+            gap: GapPolicy::Keep,
+            links: LinkPolicy::IgnoreLinks,
+        });
+    }
+
+    fn reads_path(&self, job: JobId, from: usize) -> Result<Value, Refusal> {
+        let input = json!({ "job": job, "from": from });
+        self.bench.reads(self.bench.owner, PATH, input)
+    }
+}
+
+fn clips(bench: &Bench) -> Vec<ClipId> {
+    let document = bench.document();
+    document.clips_everywhere().map(|clip| clip.id()).collect()
+}
+
+fn named(clip: ClipId) -> String {
+    format!("clip:{}", clip.value())
+}
+
+/// Предмет едет вправо по сотой доле картинки за кадр.
+fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
+    let [x, y] = order.outline.center;
+    let center = [x + 0.001 * frame as f64, y];
+    Sighting {
+        from: MediaTime::from_ticks(media_engine::time::TICKS_PER_SECOND / 30 * frame),
+        center,
+        scale: 1.0,
+        rotation_degrees: 0.0,
+        surface: Quad::upright(center, order.outline.size),
+        is_surface_sure: true,
+        trust: if frame < 200 {
+            Trust::Sure
+        } else {
+            Trust::Hidden
+        },
+    }
+}
+
+fn told(state: JobState) -> Value {
+    match state {
+        JobState::Done { result } => result.unwrap(),
+        other => panic!("предмета нет: {other:?}"),
+    }
+}
+
+/// Программа называет рамку на кадре файла, дочитывает путь по мере поиска, а в конце получает предмет и титр, который за ним едет. Снимает всё это одна отмена.
+#[test]
+fn a_program_finds_an_object_and_reads_its_path_on_the_way() {
+    let street = Street::new();
+    let before = street.bench.document();
+    let guest = street
+        .bench
+        .guest("helper", &[Right::EditDirectly, Right::ReadProject]);
+    let job = street.bench.orders(guest, SEARCH, street.leading_title());
+    street
+        .bench
+        .wait(job, "поиска", |_| !street.orders().is_empty());
+    let [order] = &street.orders()[..] else {
+        panic!("заказ один");
+    };
+    assert_eq!(
+        order.span.end.as_secs_f64(),
+        8.0,
+        "без отрезка смотрят весь файл"
+    );
+    street.finds(60, None);
+    let read = |from: usize, found: u64| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let input = json!({ "job": job, "from": from });
+            let answer = street.bench.reads(guest, PATH, input).unwrap();
+            if answer["found"] == found {
+                return answer;
+            }
+            assert!(Instant::now() < deadline, "{answer}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let first = read(0, 60);
+    assert_eq!(first["points"].as_array().unwrap().len(), 60);
+    assert_eq!(first["next"], 60);
+    assert_eq!(first["points"][59]["trust"], "sure");
+    assert_eq!(street.bench.document(), before, "до конца документ прежний");
+    street.finds(240, None);
+    let rest = read(60, 240);
+    let points = rest["points"].as_array().unwrap();
+    assert_eq!((points.len(), &rest["next"]), (180, &json!(240)));
+    assert_eq!(points[0]["from"], "2s", "продолжили с того же места");
+    assert_eq!(points[179]["trust"], "hidden");
+
+    street.finds(240, Some(Ok(())));
+    let told = told(street.bench.ended(job));
+    let document = street.bench.document();
+    let object = document.tracked_objects().iter().next().unwrap();
+    assert_eq!(
+        told["object"],
+        format!("tracked_object:{}", object.id().value())
+    );
+    assert_eq!(told["attached"], true);
+    assert_eq!(
+        (object.name(), object.path().points().len()),
+        ("Object 1", 240)
+    );
+    assert!(street.follows(street.title));
+    street.bench.quiet(SEARCH);
+    let gone = street.bench.reads(guest, PATH, json!({ "job": job }));
+    assert_eq!(reason(&gone.unwrap_err()), "tracking.not_searching");
+    street.bench.undoes_of(guest);
+    let after = street.bench.document();
+    assert!(after.tracked_objects().iter().next().is_none());
+    assert_eq!(
+        after.tracks(),
+        before.tracks(),
+        "предмет и привязка — одна отмена"
+    );
+}
+
+/// Отменили посреди сети: искать перестали, а в проекте ни следа.
+#[test]
+fn a_search_is_stopped_in_the_middle() {
+    let street = Street::new();
+    let before = street.bench.document();
+    let job = street.searches(street.input());
+    street.finds(60, None);
+    let session = street.bench.host.session();
+    session.cancel_job(street.bench.owner, job).unwrap();
+    assert_eq!(street.bench.ended(job), JobState::Cancelled);
+    street.bench.quiet(SEARCH);
+    assert!(street.orders().is_empty());
+    assert_eq!(street.bench.document(), before);
+    assert!(street.reads_path(job, 0).is_err());
+}
+
+/// Пока ищут, монтаж правят: предмет в файле от этого не сдвинулся. А другой файл на его месте — уже другой вопрос.
+#[test]
+fn only_another_file_makes_a_search_late() {
+    let street = Street::new();
+    let job = street.searches(street.input());
+    street.finds(60, None);
+    street.bench.turns_down();
+    street.deletes(street.clip);
+    street.finds(240, Some(Ok(())));
+    told(street.bench.ended(job));
+    assert_eq!(
+        street.objects(),
+        ["Object 1"],
+        "клипа нет, а предмет в файле найден"
+    );
+
+    let job = street.searches(street.input());
+    street.finds(60, None);
+    street.bench.person(EditorCommand::RelinkMediaSource {
+        media: street.video,
+        path: "/media/other.mp4".into(),
+    });
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    street.bench.quiet(SEARCH);
+    assert!(street.orders().is_empty(), "досчитывать незачем");
+    assert_eq!(street.objects(), ["Object 1"]);
+}
+
+/// Титра, который вели, не стало. Путь ждали не ради него одного — предмет остаётся, и об этом сказано. А брошенному на картинку титру путь нужен был только самому.
+#[test]
+fn what_was_to_follow_may_be_gone() {
+    let street = Street::new();
+    let job = street.searches(street.leading_title());
+    street.deletes(street.title);
+    street.finds(240, Some(Ok(())));
+    assert_eq!(told(street.bench.ended(job))["attached"], false);
+    assert_eq!(street.objects(), ["Object 1"]);
+
+    let street = Street::new();
+    let own = street.bench.host.session().apply(
+        street.bench.owner,
+        Place::MAIN,
+        EditorCommand::AddMarker { at: Time::ZERO },
+    );
+    let mut input = street.leading_title();
+    input["attach"]["completes"] = json!(PriorEdit::of(&own.unwrap()));
+    let job = street.searches(input);
+    street.deletes(street.title);
+    street.finds(60, None);
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    assert!(street.objects().is_empty());
+}
+
+/// Имя выбирают в конце: пока искали, прежнее могли занять.
+#[test]
+fn an_object_takes_the_first_free_name() {
+    let street = Street::new();
+    let finds = |input: Value| {
+        let job = street.searches(input);
+        street.finds(10, Some(Ok(())));
+        told(street.bench.ended(job));
+        street.bench.quiet(SEARCH);
+    };
+    finds(street.input());
+    let mut face = street.input();
+    face["subject"] = json!("face");
+    finds(face);
+    let mut car = street.input();
+    car["name"] = json!("Car");
+    finds(car);
+    finds(street.input());
+    assert_eq!(street.objects(), ["Object 1", "Face 1", "Car", "Object 2"]);
+}
+
+/// Трекеру не за что зацепиться или он не нашёл ни кадра: в проекте ничего не появилось, а причина названа.
+#[test]
+fn a_search_that_found_nothing_says_so() {
+    let street = Street::new();
+    let nothing = Err(EngineError::NothingToTrack);
+    for outcome in [nothing, Ok(())] {
+        let job = street.searches(street.input());
+        street.finds(0, Some(outcome));
+        let JobState::Failed { refusal } = street.bench.ended(job) else {
+            panic!("находить было нечего");
+        };
+        assert_eq!(reason(&refusal), "engine.failed");
+        assert_eq!(refusal.details["why"], "nothing_to_track");
+        assert_eq!(
+            refusal.details["media"],
+            format!("media:{}", street.video.value())
+        );
+        street.bench.quiet(SEARCH);
+    }
+    assert!(street.objects().is_empty());
+}
+
+/// Чего не поймут, в том отказывают сразу. Сеть зовут ту, что назвали: нет её на диске — это отказ. А не назвали — ищут и без неё.
+#[test]
+fn a_search_is_refused_at_once_when_it_makes_no_sense() {
+    let models = FakeModels::default();
+    let street = Street::with(|tools| tools.models = ModelShelf::new(Arc::new(models.clone())));
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut input = street.input();
+        change(&mut input);
+        let refusal = street.bench.acts(street.bench.owner, SEARCH, input);
+        let refusal = refusal.unwrap_err();
+        (reason(&refusal).to_owned(), refusal.field.map(String::from))
+    };
+    let is = |reason: &str, field: &str| (reason.to_owned(), Some(field.to_owned()));
+    let voice = format!("media:{}", street.bench.media.value());
+    assert_eq!(
+        refused(&|input| input["source"] = json!(voice)),
+        is("media.has_no_picture", "source")
+    );
+    assert_eq!(
+        refused(&|input| input["drawn_at"] = json!("9s")),
+        is("value.out_of_range", "drawn_at")
+    );
+    assert_eq!(
+        refused(&|input| input["attach"] = json!({ "who": { "clip": "clip:999" }, "at": "0s" })).1,
+        Some("attach.who".to_owned())
+    );
+    assert_eq!(
+        refused(&|input| input["place"] = json!({ "variant": 1, "sequence": { "compound": 99 } }))
+            .1,
+        Some("place".to_owned())
+    );
+    assert_eq!(
+        refused(&|input| input["network"] = json!({ "model": "none", "looks": "when_in_doubt" })),
+        is("model.unknown", "network.model")
+    );
+
+    let with_network = || {
+        let mut input = street.input();
+        input["network"] = json!({ "model": HOLDER, "looks": { "every": 3 } });
+        input
+    };
+    let job = street
+        .bench
+        .orders(street.bench.owner, SEARCH, with_network());
+    assert_eq!(why(&street.bench.ended(job)), "tracking.model_absent");
+    models.put(HOLDER, Presence::Ready);
+    street.searches(with_network());
+    let recognition = street.orders()[0].recognition.clone().unwrap();
+    assert!(recognition.model.ends_with(HOLDER));
+    assert_eq!(
+        recognition.pace,
+        media_engine::tracking::LookPace::Every(3.try_into().unwrap())
+    );
+}
+
+/// Ищут по просьбе из соседней ветки: предмет ложится в неё, а главная его не видит.
+#[test]
+fn an_object_belongs_to_its_variant() {
+    let street = Street::new();
+    let made = street.bench.acts(
+        street.bench.owner,
+        "variant.make",
+        json!({ "name": "Aside" }),
+    );
+    let aside = VariantId(made.unwrap()["id"].as_u64().unwrap());
+    let mut input = street.leading_title();
+    input["place"] = json!({ "variant": aside });
+    let job = street.searches(input);
+    street.finds(240, Some(Ok(())));
+    told(street.bench.ended(job));
+    let session = street.bench.host.session();
+    let count = |variant| {
+        let view = session.view_in(street.bench.owner, variant).unwrap();
+        view.confirmed.tracked_objects().iter().count()
+    };
+    assert_eq!([VariantId::MAIN, aside].map(count), [0, 1]);
+}

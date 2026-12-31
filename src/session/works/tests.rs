@@ -6,6 +6,7 @@ mod drafts_kept;
 mod endings;
 mod files;
 mod hands;
+mod objects;
 mod orders;
 mod readings;
 mod reads;
@@ -360,13 +361,18 @@ impl Bench {
     }
 
     fn undoes(&self) {
+        self.undoes_of(self.owner);
+    }
+
+    /// То же о последней правке клиента: чужую отмена не трогает.
+    fn undoes_of(&self, client: Link) {
         let revision = self.host.revision();
         let undo = Request::Undo {
             operation: OperationId::new(format!("undo-{}", revision.0)).unwrap(),
             variant: VariantId::MAIN,
             expected: revision,
         };
-        let answer = self.host.session().handle(self.owner, RequestId(0), undo);
+        let answer = self.host.session().handle(client, RequestId(0), undo);
         assert!(
             !matches!(answer, ServerMessage::Refused { .. }),
             "{answer:?}"

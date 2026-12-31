@@ -1,7 +1,7 @@
 //! Титр на поверхности предмета в настоящем окне: включить, показать углы, потянуть, отменить.
 use super::{
     super::editing_tests::{Window, seconds},
-    tests::{FRAMES, NOTHING, answer, choose, drag, draw_box, objects, sightings, titled},
+    tests::{FRAMES, NOTHING, answer, choose, drag, draw_box, objects, ordered, sightings, titled},
 };
 use crate::model::{
     ids::{ClipId, ObjectId},
@@ -37,11 +37,7 @@ fn attached() -> (Window, ClipId, ObjectId) {
     choose(&mut window, NOTHING, "Track an object…");
     draw_box(&mut window);
     window.settle();
-    let size = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values();
-        orders.next().expect("рамка стала заказом").outline.size
-    };
+    let size = ordered(&mut window).outline.size;
     let found = TrackingProgress {
         sightings: turning_away(size),
         share: 1.0,

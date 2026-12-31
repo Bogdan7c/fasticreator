@@ -2,8 +2,10 @@
 //! тоном. Каждый исполнитель читает один и тот же файл, поэтому номера объектов у всех одни.
 use super::{speaker::Op, stand::prepared, *};
 use crate::model::{
+    ids::MediaId,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind},
+    settings::FrameSize,
     shape::{Shape, ShapeKind},
 };
 
@@ -11,6 +13,8 @@ use crate::model::{
 pub(super) const LENGTH: f64 = 4.0;
 /// Имя файла тона: оно же подпись клипа на таймлайне.
 pub(super) const TONE: &str = "stand-tone.wav";
+/// Имя видеофайла.
+const STREET: &str = "stand-street.mp4";
 /// Текст надписи.
 pub(super) const WORDS: &str = "Гость";
 
@@ -21,6 +25,8 @@ pub(super) struct Start {
     pub(super) tone: ClipId,
     /// Файл тона: распознаватель называет услышанное по пути.
     pub(super) tone_file: std::path::PathBuf,
+    /// Видео, если оно в проекте есть.
+    pub(super) street: Option<MediaId>,
 }
 
 impl Start {
@@ -58,7 +64,28 @@ impl Start {
             title,
             tone,
             tone_file,
+            street: None,
         }
+    }
+
+    /// Тот же проект, где с третьей секунды под фигурой идёт видео. Кадр сравнивают раньше: видео на нём нет, и декодер стенду не нужен.
+    pub(super) fn with_street() -> Self {
+        let mut start = Self::plain();
+        let file = media_engine::test_support::media(
+            STREET,
+            "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v libx264 -pix_fmt yuv420p",
+        );
+        let half = TimeRange::new(seconds(LENGTH / 2.0), seconds(LENGTH)).unwrap();
+        let streams = MediaStreams::only(MediaKind::Video);
+        let source = MediaSourceSpec::new(STREET, streams, seconds(LENGTH / 2.0));
+        let source = source.with_video_frame_size(FrameSize::new(640, 360).unwrap());
+        let source = source.with_path(file.to_str().unwrap());
+        let source = start.project.add_source(source).unwrap();
+        let clip = ClipSpec::media(STREET, source, half, Time::ZERO, Speed::NORMAL);
+        let track = start.project.add_track(TrackKind::Video, "V1");
+        start.project.add_clip(track, clip).unwrap();
+        start.street = Some(source);
+        start
     }
 
     /// Номер дорожки клипа таким, каким её называют в просьбах.

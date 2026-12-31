@@ -132,6 +132,7 @@ mod root_tests;
 mod sample_desk;
 mod scope_desk;
 mod scope_mask;
+mod search_desk;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -262,6 +263,7 @@ pub struct EditorApp {
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
     /// Поиски предметов, за которыми поедут титры и маски.
+    searches: search_desk::SearchDesk,
     tracking: tracking_desk::TrackingDesk,
     tracking_network: tracking_network::TrackingNetwork,
     objects: object_desk::ObjectDesk,
@@ -671,6 +673,7 @@ impl EditorApp {
             made_sounds: services.made_sounds,
             balance: None,
             gaps: Default::default(),
+            searches: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
@@ -852,6 +855,7 @@ impl EditorApp {
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
+        self.searches.forget_project();
         self.tracking.forget_project();
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
