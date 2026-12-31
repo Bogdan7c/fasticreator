@@ -140,11 +140,21 @@ impl Project {
             SteadyMode::Object(object) => Some(self.objects.get(object)?.path().clone()),
             SteadyMode::Smooth | SteadyMode::Tripod => None,
         };
+        let source = self.media_source(order.source)?;
         Some(SteadyQuestion {
             order,
-            file: self.media_source(order.source)?.content_key(),
+            file: source.content_key(),
+            profile: source.color().profile(),
             held,
         })
+    }
+
+    /// Вопросы всех клипов проекта, каждый один раз.
+    pub fn steady_questions(&self) -> Vec<SteadyQuestion> {
+        let orders = self.steady_orders().into_iter();
+        orders
+            .filter_map(|order| self.steady_question(order))
+            .collect()
     }
 
     /// Куда стабилизация сдвигает картинку клипа, который стоит на одной из этих дорожек.

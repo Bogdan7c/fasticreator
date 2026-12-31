@@ -5,7 +5,7 @@
 use super::EditorApp;
 use crate::{
     cache_making::{CacheEvent, CacheMaker, CacheRun, CacheTask, Stop},
-    engine::coder::Coder,
+    engine::{coder::Coder, steady_making::need_of},
     session::{services::ahead::films::KnownFilms, works::attention::Heavy},
     state::prepared::PreparedView,
     ui::notices,
@@ -151,12 +151,14 @@ impl EditorApp {
     /// [`Attention`](crate::session::works::attention::Attention).
     pub(super) fn follow_cache_making(&mut self, context: &egui::Context) {
         for part in self.cache_desk.collect() {
-            // Новый путь посчитает поток стабилизации, и он же разбудит окно.
-            self.playback.edges_arrived(&part);
+            // Пришло всё, чего не хватало, — служба посчитает путь заново: с краями картинку приближают меньше.
+            if self.engine_ports.objects().steady().edges_arrived(&part) {
+                self.engine_ports.afresh().ask_again();
+            }
         }
         let settings = self.workspace.settings().render_cache;
         let style = settings.style(&self.format_trials);
-        let lacking = self.playback.lacking_edges();
+        let lacking = self.engine_ports.objects().steady().lacking_edges();
         self.follow_edges(&lacking, style, context);
         // Раньше самих вопросов: ответ мог бы прийти раньше, чем службы узнают, что им мешает.
         self.tell_obstacles(self.needs_helper(&lacking, style));
@@ -227,7 +229,11 @@ impl EditorApp {
         let document = self.controller.document();
         let selected = document.sole_subject(self.state.selection().clips());
         let order = selected.and_then(|clip| document.steady_order_of(clip.id()));
-        let wanted = order.map(|order| self.playback.edges_of(document, &order));
+        // Все куски краёв, которые нужны клипу с такой просьбой, а не только недостающие.
+        let wanted = order.map(|order| {
+            let fill = need_of(document, &order).and_then(|need| need.fill);
+            fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
+        });
         wanted.map_or(PreparedView::Settled, |wanted| {
             self.cache_desk.view(lacking, &wanted, outlook)
         })

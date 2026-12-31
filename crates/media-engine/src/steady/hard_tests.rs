@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 //! Трудные съёмки с точно известной тряской: ночь, голая стена, толпа, смаз.
 use super::{
+    studying::measure,
     video_tests::{FRAMES, World, film_of, filmed, shown},
-    worker::measure,
     *,
 };
 use crate::{

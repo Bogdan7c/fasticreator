@@ -11,7 +11,10 @@ use super::{
     reach::Reach,
     watch::Pose,
 };
-use crate::tracking::motion::Motion;
+use crate::{
+    error::{EngineError, Result},
+    tracking::motion::Motion,
+};
 use std::sync::Arc;
 
 /// Во сколько раз сужается окно за одну попытку, и сколько их. Там, где коридор тесен, широкое окно
@@ -34,6 +37,8 @@ const BEND_WINDOW: f64 = 0.3;
 const INSTEAD_OF_TRIPOD: f64 = 2.0;
 /// Запас приближения: край кадра не должен показаться из-за округления.
 const SPARE: f64 = 1.002;
+/// Через столько посчитанных кадров спрашивают, нужен ли путь ещё. Не настройка: это доли миллисекунды.
+const ASKS_EVERY: usize = 256;
 /// Сколько раз делим пополам, подбирая силу поправки.
 const HALVINGS: usize = 12;
 
@@ -91,8 +96,37 @@ struct Scene<'a> {
 }
 
 /// Путь, при котором края закрывает одно приближение.
+#[cfg(test)]
 pub(super) fn solve(poses: &[Pose], aspect: f64, wish: &SteadyWish) -> Steadied {
-    solve_with_edges(poses, &vec![None; poses.len()], aspect, wish)
+    let edges = vec![None; poses.len()];
+    let solved = solve_with_edges(poses, &edges, aspect, wish, &mut || true);
+    solved.expect("останавливать некому")
+}
+
+/// Спрашивает, нужен ли путь ещё. На часовом ролике кадров сотни тысяч, и бросать счёт приходится посередине.
+struct Patience<'a> {
+    is_wanted: &'a mut dyn FnMut() -> bool,
+    done: usize,
+}
+
+impl Patience<'_> {
+    /// Сделан ещё кадр. Ошибка — путь больше не нужен.
+    fn step(&mut self) -> Result<()> {
+        self.done += 1;
+        if self.done.is_multiple_of(ASKS_EVERY) && !(self.is_wanted)() {
+            return Err(EngineError::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// Считает для каждого кадра.
+    fn each<T>(&mut self, count: usize, mut made: impl FnMut(usize) -> T) -> Result<Vec<T>> {
+        let frames = (0..count).map(|frame| {
+            self.step()?;
+            Ok(made(frame))
+        });
+        frames.collect()
+    }
 }
 
 /// Чем продолжается кадр за своим краем, и насколько далеко.
@@ -108,9 +142,11 @@ pub(super) fn solve_with_edges(
     edges: &[Option<Edge>],
     aspect: f64,
     wish: &SteadyWish,
-) -> Steadied {
+    is_wanted: &mut dyn FnMut() -> bool,
+) -> Result<Steadied> {
+    let mut patience = Patience { is_wanted, done: 0 };
     let most_zoom = wish.most_zoom.max(1.0);
-    let bends = calm_bends(poses);
+    let bends = calm_bends(poses, &mut patience)?;
     let mut turns = Vec::with_capacity(poses.len());
     let mut hold_zoom = None;
     for poses in poses.chunk_by(|a, b| a.scene == b.scene) {
@@ -124,7 +160,7 @@ pub(super) fn solve_with_edges(
         let window = match wish.hold {
             Hold::Smooth { window } => window.max(0.0),
             Hold::Tripod => {
-                let (still, needed) = scene.still();
+                let (still, needed) = scene.still(&mut patience)?;
                 if needed <= most_zoom {
                     turns.extend(still);
                     continue;
@@ -134,7 +170,7 @@ pub(super) fn solve_with_edges(
                 INSTEAD_OF_TRIPOD
             }
         };
-        turns.extend(scene.smooth(window, most_zoom));
+        turns.extend(scene.smooth(window, most_zoom, &mut patience)?);
     }
     let needs = turns.iter().zip(&bends).zip(edges);
     let zoom = needs.fold(1.0, |most: f64, ((turn, bends), edge)| {
@@ -144,7 +180,7 @@ pub(super) fn solve_with_edges(
     let zoom = if zoom > 1.0 { zoom * SPARE } else { zoom };
     let closer = Motion::from_parts(zoom, 0.0, [0.0; 2]);
     let frames = poses.iter().zip(turns).zip(bends).zip(edges);
-    Steadied {
+    Ok(Steadied {
         aspect,
         frames: frames
             .map(|(((pose, turn), bends), edge)| SteadyFrame {
@@ -158,7 +194,7 @@ pub(super) fn solve_with_edges(
         hold_zoom,
         unseen: poses.iter().filter(|pose| !pose.is_sure).count() as f64
             / poses.len().max(1) as f64,
-    }
+    })
 }
 
 impl Scene<'_> {
@@ -174,10 +210,8 @@ impl Scene<'_> {
 
     /// Все кадры стоят как один, и приближение, которое для этого нужно. Бесконечность — камера
     /// ушла так далеко, что не поможет никакое.
-    fn still(&self) -> (Vec<Motion>, f64) {
-        let leans: Vec<Lean> = (0..self.poses.len())
-            .map(|to| self.between(0, to))
-            .collect();
+    fn still(&self, patience: &mut Patience<'_>) -> Result<(Vec<Motion>, f64)> {
+        let leans = patience.each(self.poses.len(), |to| self.between(0, to))?;
         // Место посередине между крайними требует наименьшего приближения.
         let lowest = leans.iter().fold(leans[0], |a, b| a.zip(*b, f64::min));
         let highest = leans.iter().fold(leans[0], |a, b| a.zip(*b, f64::max));
@@ -187,52 +221,43 @@ impl Scene<'_> {
             Some(to_first.then(&middle))
         });
         let Some(turns) = turns.collect::<Option<Vec<_>>>() else {
-            return (Vec::new(), f64::INFINITY);
+            return Ok((Vec::new(), f64::INFINITY));
         };
-        let needs = turns.iter().enumerate();
-        let needs = needs.map(|(frame, turn)| self.needed_zoom(frame, turn));
-        let most = needs.fold(1.0, f64::max);
-        (turns, most)
+        let needs = patience.each(turns.len(), |frame| self.needed_zoom(frame, &turns[frame]))?;
+        let most = needs.into_iter().fold(1.0, f64::max);
+        Ok((turns, most))
     }
 
-    fn smooth(&self, window: f64, most_zoom: f64) -> Vec<Motion> {
+    fn smooth(
+        &self,
+        window: f64,
+        most_zoom: f64,
+        patience: &mut Patience<'_>,
+    ) -> Result<Vec<Motion>> {
         let count = self.poses.len();
         let pace = (self.seconds(count - 1) - self.seconds(0)) / (count - 1).max(1) as f64;
         let still = vec![Motion::STILL; count];
         let corridor = 1.0 + (most_zoom - 1.0) * CORRIDOR;
-        let widest: Vec<f64> = (0..count)
-            .map(|frame| {
-                let mut windows =
-                    (0..ATTEMPTS).map(|number| window * NARROWING.powi(number as i32));
-                let fits = |window: &f64| {
-                    let turn = self.average(frame, *window, &still).motion();
-                    self.needed_zoom(frame, &turn) <= corridor
-                };
-                windows.find(fits).unwrap_or(0.0)
-            })
-            .collect();
+        let widest = patience.each(count, |frame| {
+            let mut windows = (0..ATTEMPTS).map(|number| window * NARROWING.powi(number as i32));
+            let fits = |window: &f64| {
+                let turn = self.average(frame, *window, &still).motion();
+                self.needed_zoom(frame, &turn) <= corridor
+            };
+            windows.find(fits).unwrap_or(0.0)
+        })?;
         let windows = self.eased(&widest);
-        let fitted = |leans: &[Lean], limit: f64| -> Vec<Motion> {
-            let numbered = leans.iter().enumerate();
-            numbered
-                .map(|(frame, lean)| self.within(frame, *lean, limit))
-                .collect()
-        };
-        let numbered = windows.iter().enumerate();
-        let mut leans: Vec<Lean> = numbered
-            .map(|(frame, window)| self.average(frame, *window, &still))
-            .collect();
+        let mut leans =
+            patience.each(count, |frame| self.average(frame, windows[frame], &still))?;
         // Совсем слабую стабилизацию короткие шаги сделали бы сильнее, чем просили.
         let step = (ROUND_WINDOW * pace).min(window / (ROUNDS as f64).sqrt());
         for round in 0..ROUNDS {
             // К концу шаги всё короче: нить ложится, а не бьётся о стенку.
             let step = step * (1.0 - round as f64 / ROUNDS as f64);
-            let turns = fitted(&leans, corridor);
-            leans = (0..count)
-                .map(|frame| self.average(frame, step, &turns))
-                .collect();
+            let turns = patience.each(count, |frame| self.within(frame, leans[frame], corridor))?;
+            leans = patience.each(count, |frame| self.average(frame, step, &turns))?;
         }
-        fitted(&leans, most_zoom)
+        patience.each(count, |frame| self.within(frame, leans[frame], most_zoom))
     }
 
     fn needed_zoom(&self, frame: usize, turn: &Motion) -> f64 {
@@ -345,10 +370,11 @@ fn weight(share: f64) -> f64 {
 }
 
 /// Поправки изгибов: каждому узлу — среднее по соседним кадрам. Общий путь они не трогают.
-fn calm_bends(poses: &[Pose]) -> Vec<Bends> {
+fn calm_bends(poses: &[Pose], patience: &mut Patience<'_>) -> Result<Vec<Bends>> {
     let mut calm = Vec::with_capacity(poses.len());
     for scene in poses.chunk_by(|a, b| a.scene == b.scene) {
         for pose in scene {
+            patience.step()?;
             let now = pose.from.as_secs_f64();
             let mut sum = [[0.0; 2]; COLUMNS * ROWS];
             let mut whole = 0.0;
@@ -373,7 +399,7 @@ fn calm_bends(poses: &[Pose]) -> Vec<Bends> {
             }));
         }
     }
-    calm
+    Ok(calm)
 }
 
 /// Во сколько раз приблизить кадр, чтобы после поправки не было видно его краёв. Бесконечность —

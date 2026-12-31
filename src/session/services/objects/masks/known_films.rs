@@ -248,6 +248,11 @@ impl KnownFilms {
         self.films().lacks_card
     }
 
+    /// Появилась видеокарта, и за дело снова можно браться.
+    pub(super) fn card_is_here(&self) {
+        self.films().lacks_card = false;
+    }
+
     pub(super) fn is_stopped(&self, of: FilmOf) -> bool {
         self.films().stopped.contains(&of)
     }

@@ -140,7 +140,8 @@
 
 | Место | За что отвечает |
 | --- | --- |
-| `crates/media-engine/src/steady/` | Замер, путь, работа в фоне |
+| `crates/media-engine/src/steady/` | Замер и путь |
+| `src/session/services/objects/steady/` | Служба `stabilize.study`: кому убрать тряску, замер один раз, путь на каждую просьбу; чтение `stabilize.progress` |
 | `crates/media-engine/src/steady/{rim,reach,edges}.rs` | Края: рисование, доверие, куски на диске |
 | `crates/media-engine/src/render/{steady,rim}.rs` | Изгиб кадра на видеокарте и края вокруг него |
 | `crates/media-engine/src/films/` | Готовые кадры на диске обычным видео |

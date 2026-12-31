@@ -477,7 +477,6 @@ impl EditorApp {
         let services = EngineServices::on_gpu(
             gpu,
             &config,
-            storage.limit(),
             settings.footage_looks(),
             settings.sound_graphs.choices(),
         )?;
@@ -721,7 +720,6 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
                 cutout_desk::ReadyMasks::of(engine_ports.objects().masks(), services.mask_frames),
-                services.steady,
                 services.shelves,
                 engine_ports.ahead().effects.clone(),
             )
@@ -1121,7 +1119,7 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning();
-        self.follow_steadiness(ui.ctx());
+        self.follow_steadiness();
         self.tell_attention(frame_time);
         self.follow_cache_making(ui.ctx());
         self.follow_tracking_network();

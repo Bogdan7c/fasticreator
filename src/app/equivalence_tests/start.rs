@@ -123,16 +123,17 @@ impl Start {
         start.prepared(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
     }
 
+    /// Клип с этим видео.
+    pub(super) fn street_clip(&self) -> ClipId {
+        let mut clips = self.project.tracks().iter().flat_map(|track| track.clips());
+        let street = clips.find(|clip| clip.media_source() == self.street);
+        street.expect("клип видео").id()
+    }
+
     /// На том же видео щелчком отмечен предмет, который надо вырезать.
     pub(super) fn with_a_shown_object() -> Self {
         let start = Self::with_street();
-        let mut clips = start
-            .project
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips());
-        let street = clips.find(|clip| clip.media_source() == start.street);
-        let street = street.expect("клип видео").id();
+        let street = start.street_clip();
         let mask = json!({
             "shape": "object",
             "object": { "shown_at": "0s", "clues": [{ "at": [0.5, 0.5], "side": "object" }] },

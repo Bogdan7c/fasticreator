@@ -55,8 +55,9 @@ pub(in crate::app) fn wait(window: &mut Window) {
 }
 
 pub(in crate::app) fn is_shown(window: &Window, text: &str) -> bool {
+    // О работе говорят и инспектор, и общая полоса: одного раза довольно.
     let text = By::new().label_contains(text);
-    window.harness.query(text).is_some()
+    window.harness.query_all(text).next().is_some()
 }
 
 pub(in crate::app) fn start_picking(window: &mut Window) {
