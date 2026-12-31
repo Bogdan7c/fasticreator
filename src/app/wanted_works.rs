@@ -110,32 +110,34 @@ impl WantedWorks {
         shown
     }
 
-    /// Чужая программа, чья работа занимает те же руки.
+    /// Чужая программа, чья работа занимает те же руки. Свободна хоть одна — ждут не её: вот-вот возьмутся.
     fn ahead_of(&self, own: &Wanted, works: &Works, window: ClientId) -> Option<ClientId> {
-        let mut busy = self.at_work.values();
-        busy.find_map(|other| {
-            let owner = other.owner.filter(|owner| *owner != window)?;
-            works.share_hands(&own.action, &other.kind).then_some(owner)
-        })
+        let busy = self.at_work.values();
+        let busy = busy.filter(|other| works.share_hands(&own.action, &other.kind));
+        let busy: Vec<&AtWork> = busy.collect();
+        if works.hands_for(&own.action)? > busy.len() {
+            return None;
+        }
+        let mut owners = busy.iter().filter_map(|other| other.owner);
+        owners.find(|owner| *owner != window)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::EnginePorts;
+    use crate::session::{
+        ClientSettings, EnginePorts,
+        works::{fake, models::FETCH},
+    };
     use protocol::Priority;
 
-    /// Чужая программа занята делом того же рода. Просьба, которая уже стала работой, стоит за ней, а той, что ещё составляют, стоять пока негде.
-    #[test]
-    fn an_order_still_being_made_is_behind_nobody() {
-        let ports = EnginePorts::absent().unwrap();
-        let (window, program) = (ClientId(1), ClientId(2));
-        let mut wanted = WantedWorks::default();
-        wanted.hear(&Job {
-            id: JobId(7),
-            kind: "sound.balance".to_owned(),
-            owner: Some(program),
+    /// Идущая работа этого клиента.
+    fn going(kind: &str, number: u64, owner: ClientId) -> Job {
+        Job {
+            id: JobId(number),
+            kind: kind.to_owned(),
+            owner: Some(owner),
             operation: None,
             input: None,
             versions: Default::default(),
@@ -146,7 +148,36 @@ mod tests {
             limits: Default::default(),
             cost: Default::default(),
             state: JobState::Running { progress: None },
-        });
+        }
+    }
+
+    /// Рук у рода несколько, и чужая программа заняла не все. Просьба окна в очереди лишь на миг, и винить в этом чужую не за что. Заняты все — причина она.
+    #[test]
+    fn a_program_is_the_reason_only_when_every_hand_is_busy() {
+        let hands = ClientSettings::default().staff().at_once.downloads.get();
+        assert!(hands > 1, "проверять нечего");
+        let ports = EnginePorts::absent(fake::settings()).unwrap();
+        let (window, program) = (ClientId(1), ClientId(2));
+        let mut wanted = WantedWorks::default();
+        wanted.add(FETCH, &Ticket::of_tests(Some(JobId(99))));
+        for busy in 0..=hands {
+            let queued = |_: &Ticket| JobState::Queued { ahead: None };
+            let shown = wanted.awaited(ports.works(), window, queued, |_| "Helper".to_owned());
+            let behind = (busy == hands).then(|| "Helper".to_owned());
+            let stages: Vec<_> = shown.into_iter().map(|own| own.stage).collect();
+            assert_eq!(stages, [WorkStage::Waiting { behind }], "занято {busy}");
+            let number = u64::try_from(busy).unwrap();
+            wanted.hear(&going(FETCH, number, program));
+        }
+    }
+
+    /// Чужая программа занята делом того же рода. Просьба, которая уже стала работой, стоит за ней, а той, что ещё составляют, стоять пока негде.
+    #[test]
+    fn an_order_still_being_made_is_behind_nobody() {
+        let ports = EnginePorts::absent(fake::settings()).unwrap();
+        let (window, program) = (ClientId(1), ClientId(2));
+        let mut wanted = WantedWorks::default();
+        wanted.hear(&going("sound.balance", 7, program));
         for placed in [None, Some(JobId(8))] {
             wanted.add("sound.balance", &Ticket::of_tests(placed));
         }
