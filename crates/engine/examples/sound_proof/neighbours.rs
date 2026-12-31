@@ -3,7 +3,9 @@
 use crate::toil::{Toil, Toiler};
 use document::model::project::Project;
 use engine::{
-    export::{ExportPhase, ExportQueue, ExportRequest, ExportRunner, HELPER_LEAVES_WITHIN},
+    export::{
+        ExportNews, ExportPhase, ExportQueue, ExportRequest, ExportRunner, HELPER_LEAVES_WITHIN,
+    },
     shelves::Shelves,
     sound_graphs::SoundChoices,
     test_support::{TempDir, film},
@@ -135,21 +137,11 @@ fn write_again(order: Order, enough: &AtomicBool) -> Result<Done, String> {
             let refused = queue.submit(request.clone(), &project, prepared, &shelves);
             outcome = refused.map(drop).map_err(|error| format!("{error:?}"));
         }
-        queue.poll();
-        let over = queue.jobs().iter().find(|job| match job.phase() {
-            ExportPhase::Succeeded | ExportPhase::Failed(_) => true,
-            ExportPhase::Queued
-            | ExportPhase::Running { .. }
-            | ExportPhase::Cancelling
-            | ExportPhase::Cancelled => false,
-        });
-        if let Some((id, phase)) = over.map(|job| (job.id(), job.phase().clone())) {
-            match phase {
-                ExportPhase::Failed(failure) => outcome = Err(format!("{failure:?}")),
-                _ => amount += 1.0,
+        for news in queue.poll() {
+            match news {
+                ExportNews::Finished { .. } => amount += 1.0,
+                ExportNews::Failed { reason, .. } => outcome = Err(format!("{reason:?}")),
             }
-            // Законченную задачу очередь помнит, а следующую ставим новую.
-            queue.forget(id);
         }
         thread::sleep(ASKING);
     }
