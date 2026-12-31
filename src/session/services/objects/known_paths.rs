@@ -4,10 +4,13 @@
 //! можно в каждом кадре, ни диска, ни замка ядра за этим нет. Путь держит сама работа, и кончилась она — помнить нечего.
 use crate::{
     engine::object_tracking::Sought,
-    model::tracking::{MotionPath, PathPoint},
+    model::{
+        ids::ObjectId,
+        tracking::{MotionPath, PathPoint, Pose},
+    },
 };
 use kernel::Waker;
-use protocol::JobId;
+use protocol::{JobId, VariantId};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -33,9 +36,22 @@ struct Memory {
     window: OnceLock<Waker>,
 }
 
+/// Предмет проекта, чей путь чинят.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Repaired {
+    pub variant: VariantId,
+    pub object: ObjectId,
+    /// Поправленная рамка относительно первой: от неё трекер и отсчитывает найденное.
+    pub start: Pose,
+}
+
 struct Growing {
     job: JobId,
     sought: Sought,
+    /// `None` — ищут новый предмет, и его рамка — первая.
+    repaired: Option<Repaired>,
+    /// Всё нашли, и осталось лечь в проект. Ждать этого можно долго: человек ведёт рукой.
+    is_settled: bool,
     /// Кадры от рамки до конца, по порядку времени.
     later: Vec<PathPoint>,
     /// Кадры до рамки: их ищут вторыми и от поздних к ранним.
@@ -92,22 +108,60 @@ impl KnownPaths {
         growing.iter().find(|own| own.sought == *sought)?.path()
     }
 
-    /// Что нашла эта работа, начиная с находки номер `from`, но не больше стольких. `None` — она ничего не ищет.
+    /// Что нашла эта работа, начиная с находки номер `from`, но не больше стольких. Место отсчитано от первой рамки предмета, как в готовом пути. `None` — она
+    /// ничего не ищет.
     pub(super) fn found_by(&self, job: JobId, from: usize, most: usize) -> Option<Found> {
         let growing = self.growing();
         let own = growing.iter().find(|own| own.job == job)?;
         let points = own.in_order_found().skip(from).take(most);
+        let counted = |point: &PathPoint| PathPoint {
+            pose: own
+                .repaired
+                .map_or(point.pose, |own| point.pose.counted_from(&own.start)),
+            ..*point
+        };
         Some(Found {
             count: own.count(),
-            points: points.copied().collect(),
+            points: points.map(counted).collect(),
         })
     }
 
-    /// Работа берётся за поиск.
+    /// Работа берётся за поиск нового предмета.
     pub(super) fn begin(&self, job: JobId, sought: Sought) -> OwnPath {
-        self.growing().push(Growing {
+        self.own(&mut self.growing(), job, sought, None)
+    }
+
+    /// Работа берётся за починку. Ищут для одного предмета по очереди; ошибка — какая работа за него уже взялась. Найденное, которое ждёт своей правки, не мешает: ляжет оно на
+    /// тот же кусок — у второй станет другим вход.
+    pub(super) fn begin_repair(
+        &self,
+        job: JobId,
+        sought: Sought,
+        repaired: Repaired,
+    ) -> Result<OwnPath, JobId> {
+        let mut growing = self.growing();
+        let whose = (repaired.variant, repaired.object);
+        let is_same = |own: Repaired| (own.variant, own.object) == whose;
+        let is_busy = |own: &&Growing| !own.is_settled && own.repaired.is_some_and(is_same);
+        let busy = growing.iter().find(is_busy);
+        if let Some(busy) = busy {
+            return Err(busy.job);
+        }
+        Ok(self.own(&mut growing, job, sought, Some(repaired)))
+    }
+
+    fn own(
+        &self,
+        growing: &mut Vec<Growing>,
+        job: JobId,
+        sought: Sought,
+        repaired: Option<Repaired>,
+    ) -> OwnPath {
+        growing.push(Growing {
             job,
             sought,
+            repaired,
+            is_settled: false,
             later: Vec::new(),
             earlier: Vec::new(),
         });
@@ -183,6 +237,13 @@ impl OwnPath {
         if is_due {
             self.known.tell();
         }
+    }
+
+    /// Искать больше нечего.
+    pub fn settle(&self) {
+        let mut growing = self.known.growing();
+        let own = growing.iter_mut().filter(|own| own.job == self.job);
+        own.for_each(|own| own.is_settled = true);
     }
 
     /// Всё найденное, по порядку времени. `None` — ничего.

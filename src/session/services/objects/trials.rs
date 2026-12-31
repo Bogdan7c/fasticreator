@@ -1,5 +1,8 @@
 //! Монтаж, на котором проверяют входы служб о предметах: ролик с маской и замедлением, титр над ним, предмет с известным путём и ещё один формат кадра.
-use super::search::{Followed, SearchInput, Subject};
+use super::{
+    repair::RepairInput,
+    search::{Followed, SearchInput, Subject},
+};
 use crate::{
     editor::EditorCommand,
     engine::object_tracking::Sought,
@@ -7,12 +10,16 @@ use crate::{
         knowledge::Knowledge,
         mask::{MaskOwner, MaskShape, MaskTemplate},
         project::{
-            ClipPace, Follower, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, Project, Speed,
+            ClipPace, Follower, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, Project,
+            RepairSpot, Speed, TrackingEdit,
         },
         settings::FrameAspectPreset,
         source_color::SourceColor,
-        time::TimeSpan,
-        tracking::scene::{OUTLINE, Scene, pose, seconds},
+        time::{Time, TimeSpan},
+        tracking::{
+            FitEdit,
+            scene::{HIDDEN, OUTLINE, Scene, path, pose, seconds},
+        },
     },
     session::works::{
         craft::PriorEdit,
@@ -36,6 +43,18 @@ fn film() -> (Scene, Project) {
         speed: Speed::from_multiplier(0.5).unwrap().into(),
     };
     let commands = [
+        EditorCommand::EditTracking(TrackingEdit::Mend {
+            object: scene.object,
+            path: path(),
+            checked: Some(seconds(9.0)),
+        }),
+        EditorCommand::EditTracking(TrackingEdit::Surface {
+            object: scene.object,
+            edit: FitEdit::Put {
+                at: Time::ZERO,
+                corners: OUTLINE.corners_at(&pose(0.0)),
+            },
+        }),
         EditorCommand::SetSourceColor {
             sources: vec![scene.media],
             color: SourceColor::Profile(Profile::Hlg),
@@ -68,8 +87,6 @@ fn film() -> (Scene, Project) {
 const LOOKS: &[&str] = &[
     "formats/zone",
     "luts",
-    "objects/checked_ticks",
-    "objects/fit",
     "safe_zone",
     "settings/material_frame",
     "settings/motion_blur",
@@ -153,4 +170,16 @@ pub(super) fn search() -> Trial {
         completes: Some(dropped),
     }));
     stage(film, json!(input))
+}
+
+/// Чинят кусок, где предмета не видно: рамку поставили сами.
+pub(super) fn repair() -> Trial {
+    let (scene, film) = film();
+    let spot = RepairSpot {
+        object: scene.object,
+        drawn_at: seconds(HIDDEN.start + 0.5),
+        watched: TimeSpan::new(Time::ZERO, seconds(10.0)),
+        moved: Some(pose(HIDDEN.start + 0.5)),
+    };
+    stage(film, json!(RepairInput::of(VariantId::MAIN, &spot)))
 }

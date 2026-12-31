@@ -1,14 +1,10 @@
 //! Починка пути отслеженного предмета: рамку ставят на место, а плохой кусок ищут заново,
 //! проводят ровно или считают закрытым.
-use super::{
-    EditorApp,
-    search_desk::NO_FILE,
-    tracking_desk::{Repairing, order_in},
-};
+use super::{EditorApp, search_desk::AskedAt};
 use crate::{
     model::{
         ids::{ClipId, ObjectId},
-        project::{TrackRepair, TrackingEdit},
+        project::TrackingEdit,
         time::Time,
         tracking::MotionPath,
     },
@@ -18,6 +14,7 @@ use crate::{
 
 const NOT_HERE: &str = "Move the playhead to the part of the clip you want to fix.";
 const ALL_GOOD: &str = "The object is tracked well all the way.";
+const BUSY: &str = "This object is already being fixed. Wait for that to finish or stop it first.";
 const NO_SUPPORT: &str = "There is no tracked part around to glide between.";
 
 /// Что и где чинят.
@@ -41,6 +38,7 @@ impl EditorApp {
         };
         if self.state.track_tool.is_repairing(spot.object) {
             // Прежняя починка ещё ищет: две сразу затёрли бы друг друга.
+            self.state.notify(BUSY);
             return;
         }
         match way {
@@ -85,34 +83,21 @@ impl EditorApp {
     fn track_again(&mut self, spot: &Spot) {
         let document = self.controller.document();
         let moved = self.state.track_tool.moved_box(spot.at);
-        let Some(repair) = document.track_repair(
+        let found = document.spot_to_repair(
             spot.host,
             spot.object,
             spot.at,
             moved,
             self.controller.knowledge(),
-        ) else {
+        );
+        let asked = AskedAt {
+            asked_by: spot.asked_by,
+            host: spot.host,
+        };
+        let variant = self.controller.variant();
+        if !found.is_some_and(|found| self.mend(variant, found, asked)) {
             self.state.notify(NOT_HERE);
-            return;
-        };
-        let known = document.tracked_objects().get(spot.object);
-        let name = known.map_or_else(String::new, |object| object.name().to_owned());
-        let recognition = self
-            .tracking_network
-            .recognition(&self.workspace.settings().tracking);
-        let Some(order) = order_in(document, &repair.place, recognition) else {
-            self.state.notify(NO_FILE);
-            return;
-        };
-        let asked_by = spot.asked_by;
-        let repairing = Repairing {
-            repair,
-            variant: self.controller.variant(),
-            name,
-            asked_by,
-        };
-        let number = self.searches.next_number();
-        self.tracking.start(number, order, repairing);
+        }
     }
 
     /// Меняет кусок пути без поиска.
@@ -142,23 +127,5 @@ impl EditorApp {
             checked,
         });
         self.state.track_tool.forget_moved_box();
-    }
-
-    /// Починка нашла свой кусок. Предмета за это время могло не стать: тогда чинить нечего.
-    pub(super) fn finish_repair(&mut self, repair: &TrackRepair, found: &MotionPath) {
-        let document = self.controller.document();
-        if let Some(path) = document.repaired_path(repair, found) {
-            let object = repair.object;
-            // Рамку, поставленную рукой, следующий поиск уже не затрёт.
-            let checked = repair
-                .is_placed
-                .then(|| path.frame_from(repair.place.drawn_at));
-            self.edit_tracking(TrackingEdit::Mend {
-                object,
-                path,
-                checked,
-            });
-            self.state.track_tool.forget_moved_box();
-        }
     }
 }

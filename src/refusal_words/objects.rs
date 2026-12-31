@@ -7,6 +7,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::TRACKING_MODEL_ABSENT => {
             "The tracking model is gone from this computer. Download it again or switch it off in the tracking settings."
         }
+        reasons::TRACKING_REPAIRING => {
+            "This object is already being fixed. Wait for that to finish or stop it first."
+        }
         reasons::TRACKING_NOT_SEARCHING => "This search is already over.",
         _ => return None,
     })
@@ -23,6 +26,7 @@ mod tests {
         let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
         for reason in [
             reasons::TRACKING_MODEL_ABSENT,
+            reasons::TRACKING_REPAIRING,
             reasons::TRACKING_NOT_SEARCHING,
         ] {
             let refusal = Refusal::new(RefusalCode::Failed).because(reason);

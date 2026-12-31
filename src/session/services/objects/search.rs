@@ -6,6 +6,7 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
+    footage::{Footage, Part, out_of_range, print_of},
     known_paths::OwnPath,
     networks::{Called, NetworkInput},
     path,
@@ -22,7 +23,7 @@ use crate::{
         ids::{MediaId, ObjectId},
         knowledge::Knowledge,
         project::{Follower, Place, Project, TrackingEdit},
-        time::{Time, TimeSpan},
+        time::Time,
         tracking::{Corners, ObjectSpec, SurfaceFit, WhenHidden},
     },
     session::works::{
@@ -46,12 +47,11 @@ use operations::{
         tracking as wire,
     },
 };
-use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, Refusal, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -89,14 +89,6 @@ impl Subject {
         // Чисел больше, чем предметов: свободное найдётся.
         names.find(|name| !is_taken(name)).unwrap_or_default()
     }
-}
-
-/// Часть файла: начало входит, конец — нет.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Part {
-    start: SourceMoment,
-    end: SourceMoment,
 }
 
 /// Кого повести за найденным предметом.
@@ -162,10 +154,7 @@ impl SearchInput {
             drawn_at: SourceMoment::write(&sought.drawn_at),
             outline: Wire::write(&sought.outline),
             surface: None,
-            span: Some(Part {
-                start: SourceMoment::write(&sought.span.start()),
-                end: SourceMoment::write(&sought.span.end()),
-            }),
+            span: Some(Part::write(sought.span)),
             subject,
             name: None,
             network: None,
@@ -275,28 +264,8 @@ impl Craft for Search {
         let surface = input.surface;
         let surface = surface.map(|own| input::field(own, &around, "surface"));
         let surface = surface.transpose()?;
-        let known = frozen.document.media_source(source);
-        let known = known.filter(|own| !own.is_still() && own.frame_size().is_some());
-        let known = known.ok_or_else(|| {
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            refusal.because(MEDIA_HAS_NO_PICTURE).in_field("source")
-        })?;
-        let span = match input.span {
-            None => TimeSpan::new(Time::ZERO, known.duration()),
-            Some(part) => TimeSpan::new(
-                input::field(part.start, &around, "span.start")?,
-                input::field(part.end, &around, "span.end")?,
-            ),
-        };
-        if !(span.start() <= drawn_at && drawn_at < span.end()) {
-            return Err(out_of_range("drawn_at"));
-        }
-        let file = known.asset_path().ok_or_else(|| {
-            let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-            let refusal = refusal.because(reasons::MEDIA_FILE_MISSING);
-            refusal.with("media", source.name())
-        })?;
-        let (file, profile) = (PathBuf::from(file), known.color().profile());
+        let footage = Footage::of(&frozen.document, source, "source")?;
+        let span = footage.part((input.span, "span"), (drawn_at, "drawn_at"), &around)?;
         let gone = |fault: Fault| Refusal::from(fault).in_field("place");
         let place = input.place.as_ref();
         let place = place.map_or(Ok(Place::MAIN), operations::place_of);
@@ -313,8 +282,8 @@ impl Craft for Search {
                 outline,
                 span,
             },
-            file,
-            profile,
+            file: footage.file,
+            profile: footage.profile,
             surface,
             subject: input.subject,
             name: input.name,
@@ -327,10 +296,7 @@ impl Craft for Search {
 
     /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному.
     fn inputs(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Inputs {
-        let source = document.media_source(errand.sought.source);
-        // Пропал исходник — пропали и входы: это тоже перемена. Не видео — следить не за чем.
-        let picture = source.map(|own| print_of(&(own.color().profile(), own.is_still())));
-        let picture = picture.map(|print| ("picture".to_owned(), print));
+        let source = errand.sought.source;
         let whose = errand.followed.filter(|own| own.completes.is_some());
         let whose = whose.filter(|own| is_anywhere(document, own.who));
         let whose = whose.map(|own| ("follower".to_owned(), print_of(&own.who)));
@@ -338,8 +304,9 @@ impl Craft for Search {
         let place = errand.followed.map(|_| errand.place);
         let place = place.filter(|place| document.check_place(*place).is_ok());
         let place = place.map(|_| ("place".to_owned(), 1));
-        let own = picture.into_iter().chain(whose).chain(place);
-        Inputs::of(own).with_files(source)
+        let picture = Footage::input(document, source).into_iter();
+        let own = picture.chain(whose).chain(place);
+        Inputs::of(own).with_files(document.media_source(source))
     }
 
     fn make(&self, errand: &SearchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -460,18 +427,6 @@ impl Attach {
             completes: self.completes,
         })
     }
-}
-
-fn out_of_range(field: &str) -> Refusal {
-    let refusal = Refusal::new(RefusalCode::OutOfRange);
-    refusal.because(VALUE_OUT_OF_RANGE).in_field(field)
-}
-
-/// Отпечаток, который и после перезапуска тот же.
-fn print_of(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// Есть ли он в открытом монтаже.

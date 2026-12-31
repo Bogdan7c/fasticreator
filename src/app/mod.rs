@@ -264,7 +264,6 @@ pub struct EditorApp {
     gaps: speech_gaps::GapDesk,
     /// Поиски предметов, за которыми поедут титры и маски.
     searches: search_desk::SearchDesk,
-    tracking: tracking_desk::TrackingDesk,
     tracking_network: tracking_network::TrackingNetwork,
     objects: object_desk::ObjectDesk,
     surfaces: surface_desk::SurfaceDesk,
@@ -674,7 +673,6 @@ impl EditorApp {
             balance: None,
             gaps: Default::default(),
             searches: Default::default(),
-            tracking: tracking_desk::TrackingDesk::new(services.tracker),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
                 &workspace.settings().tracking,
@@ -856,7 +854,6 @@ impl EditorApp {
         self.transcript.forget_project();
         self.gaps.forget_project();
         self.searches.forget_project();
-        self.tracking.forget_project();
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
@@ -1075,7 +1072,6 @@ impl EditorApp {
         self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
-        self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(frame_time);

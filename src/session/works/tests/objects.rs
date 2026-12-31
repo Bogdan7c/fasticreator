@@ -1,20 +1,21 @@
 //! Предметы на картинке: поиск по просьбе программы, путь, который растёт на глазах, и всё, что может случиться, пока ищут.
 use super::*;
 use crate::{
-    engine::object_tracking::fake::FakeObjectTracking,
+    engine::object_tracking::fake::{FakeObjectTracking, TrackingProgress},
     model::{
         ids::ClipId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, GapPolicy, LinkPolicy, Place, Speed},
+        project::{ClipSpec, GapPolicy, LinkPolicy, Place, Speed, TrackingEdit},
         settings::FrameSize,
         time::{TICKS_PER_SECOND, TimeRange},
+        tracking::Trust as SeenTrust,
     },
-    session::services::objects::search::SEARCH,
+    session::services::objects::{repair::REPAIR, search::SEARCH},
 };
 use media_engine::{
     error::EngineError,
     time::MediaTime,
-    tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
+    tracking::{Sighting, TrackOrder, Trust},
 };
 use projection::Quad;
 
@@ -40,6 +41,10 @@ impl Street {
             tools.objects = fake::objects(&tracker);
             change(tools);
         });
+        Self::on(bench, tracker)
+    }
+
+    fn on(bench: Bench, tracker: FakeObjectTracking) -> Self {
         let length = Time::from_ticks(TICKS_PER_SECOND * 8);
         let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
         let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
@@ -428,4 +433,191 @@ fn an_object_belongs_to_its_variant() {
         view.confirmed.tracked_objects().iter().count()
     };
     assert_eq!([VariantId::MAIN, aside].map(count), [0, 1]);
+}
+
+impl Street {
+    /// Предмет с путём на весь файл; с двухсотого кадра его не видно.
+    fn with_an_object() -> (Self, String) {
+        let street = Self::new();
+        let job = street.searches(street.input());
+        street.finds(240, Some(Ok(())));
+        let object = told(street.bench.ended(job))["object"].clone();
+        street.bench.quiet(SEARCH);
+        (street, object.as_str().unwrap().to_owned())
+    }
+
+    fn repairs(&self, input: Value) -> JobId {
+        let before = self.orders().len();
+        let job = self.bench.orders(self.bench.owner, REPAIR, input);
+        let deadline = Instant::now() + PATIENCE;
+        while self.orders().len() == before {
+            assert!(Instant::now() < deadline, "починка так и не началась");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        job
+    }
+
+    /// Починка увидела предмет на всём куске, который ей дали: он ниже, чем думали.
+    fn mends(&self) {
+        let mut state = self.tracker.state();
+        let (number, order) = state.orders.iter().next().unwrap();
+        let (number, order) = (*number, order.clone());
+        let frame = media_engine::time::TICKS_PER_SECOND / 30;
+        let frames = order.span.start.ticks() / frame..order.span.end.ticks() / frame;
+        let sightings = frames.map(|frame| Sighting {
+            trust: Trust::Sure,
+            ..sighting(&order, frame)
+        });
+        let progress = TrackingProgress {
+            sightings: sightings.collect(),
+            share: 1.0,
+            outcome: Some(Ok(())),
+        };
+        state.progress.insert(number, progress);
+    }
+
+    /// Насколько верят кадру и насколько предмет ниже середины.
+    fn seen_at(&self, second: f64) -> (SeenTrust, f32) {
+        let document = self.bench.document();
+        let path = document.tracked_objects().iter().next().unwrap().path();
+        let at = Time::try_from_secs_f64(second).unwrap();
+        (path.trust_at(at).unwrap(), path.pose_at(at).place.y)
+    }
+}
+
+/// Рамку опустили на кадре, где предмета не было видно.
+fn put_back(object: &str) -> Value {
+    json!({
+        "object": object,
+        "at": "7s",
+        "pose": { "place": { "x": 0.21, "y": 0.1 }, "scale": 2.0, "rotation": 0.0 },
+    })
+}
+
+/// Программа поправила рамку там, где предмет потеряли: ищут только этот кусок, остальной путь не тронут, а прочитанное по дороге отсчитано от первой рамки, как и сам путь.
+#[test]
+fn a_program_mends_the_part_where_the_object_was_lost() {
+    use SeenTrust::{Hidden, Sure};
+    let (street, object) = Street::with_an_object();
+    assert_eq!(street.seen_at(7.0), (Hidden, 0.0));
+    let job = street.repairs(put_back(&object));
+    let order = street.orders().remove(0);
+    assert!(order.span.start.as_secs_f64() > 6.6, "{:?}", order.span);
+    assert!(
+        (order.outline.size[0] - 0.4).abs() < 1e-6,
+        "рамку вдвое шире"
+    );
+    street.mends();
+    let told = told(street.bench.ended(job));
+    assert_eq!(told["object"], *object);
+    let (trust, below) = street.seen_at(7.0);
+    assert!(
+        trust == Sure && (below - 0.1).abs() < 1e-3,
+        "{trust:?} {below}"
+    );
+    assert_eq!(street.seen_at(3.0), (Sure, 0.0));
+    assert_eq!(street.objects(), ["Object 1"]);
+    street.bench.undoes();
+    assert_eq!(street.seen_at(7.0), (Hidden, 0.0), "одна отмена");
+}
+
+#[test]
+fn a_mended_path_is_read_from_the_first_box() {
+    let (street, object) = Street::with_an_object();
+    let job = street.repairs(put_back(&object));
+    {
+        let mut state = street.tracker.state();
+        let (number, order) = state.orders.iter().next().unwrap();
+        let (number, order) = (*number, order.clone());
+        let progress = TrackingProgress {
+            sightings: vec![sighting(&order, 210)],
+            share: 0.5,
+            outcome: None,
+        };
+        state.progress.insert(number, progress);
+    }
+    let deadline = Instant::now() + PATIENCE;
+    let point = loop {
+        let read = street.reads_path(job, 0).unwrap();
+        if let Some(point) = read["points"].get(0) {
+            break point.clone();
+        }
+        assert!(Instant::now() < deadline, "{read}");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(point["pose"]["scale"], 2.0, "вдвое больше первой рамки");
+    let session = street.bench.host.session();
+    session.cancel_job(street.bench.owner, job).unwrap();
+    assert_eq!(street.bench.ended(job), JobState::Cancelled);
+}
+
+/// Пока чинили, правят другое — починке это не мешает. А сам кусок поправили иначе или предмет убрали — чинить стало нечего.
+#[test]
+fn a_repair_is_late_only_for_its_own_part() {
+    let (street, object) = Street::with_an_object();
+    let own = street.bench.document();
+    let own = own.tracked_objects().iter().next().unwrap().id();
+    let mend = |checked: f64| {
+        let document = street.bench.document();
+        let path = document.tracked_objects().get(own).unwrap().path().clone();
+        let checked = Some(Time::try_from_secs_f64(checked).unwrap());
+        street
+            .bench
+            .person(EditorCommand::EditTracking(TrackingEdit::Mend {
+                object: own,
+                path,
+                checked,
+            }));
+    };
+    let job = street.repairs(put_back(&object));
+    street.deletes(street.clip);
+    mend(1.0);
+    street.mends();
+    told(street.bench.ended(job));
+    street.bench.quiet(REPAIR);
+
+    // Уверенный кусок чинят до конца пути, а проверенный человеком кадр его укорачивает.
+    let mut from_here = put_back(&object);
+    from_here["at"] = json!("3s");
+    let job = street.repairs(from_here);
+    mend(5.0);
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    street.bench.quiet(REPAIR);
+
+    let job = street.repairs(put_back(&object));
+    let remove = TrackingEdit::Remove { object: own };
+    street.bench.person(EditorCommand::EditTracking(remove));
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    let refused = street
+        .bench
+        .acts(street.bench.owner, REPAIR, put_back(&object));
+    assert_eq!(reason(&refused.unwrap_err()), "tracked_object.not_found");
+}
+
+/// Две починки одного предмета затёрли бы друг друга. Второй говорят, какая работа его уже чинит, а с нейросетей при этом хватает двух рук.
+#[test]
+fn an_object_is_mended_by_one_work_at_a_time() {
+    let tracker = FakeObjectTracking::default();
+    let limits = ClientSettings {
+        networks_at_once: 2,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| tools.objects = fake::objects(&tracker));
+    let street = Street::on(bench, tracker);
+    let job = street.searches(street.input());
+    street.finds(240, Some(Ok(())));
+    let object = told(street.bench.ended(job))["object"].clone();
+    street.bench.quiet(SEARCH);
+    let object = object.as_str().unwrap();
+    let first = street.repairs(put_back(object));
+    let second = street
+        .bench
+        .orders(street.bench.owner, REPAIR, put_back(object));
+    let JobState::Failed { refusal } = street.bench.ended(second) else {
+        panic!("вторую пустили");
+    };
+    assert_eq!(reason(&refusal), "tracking.repairing");
+    assert_eq!(refusal.details["job"], json!(first));
+    street.mends();
+    told(street.bench.ended(first));
 }

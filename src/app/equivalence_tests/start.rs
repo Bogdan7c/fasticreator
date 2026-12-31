@@ -8,13 +8,16 @@ use crate::model::{
     settings::FrameSize,
     shape::{Shape, ShapeKind},
 };
+use serde_json::json;
 
 /// Всё в стартовом проекте длится столько.
 pub(super) const LENGTH: f64 = 4.0;
 /// Имя файла тона: оно же подпись клипа на таймлайне.
 pub(super) const TONE: &str = "stand-tone.wav";
 /// Имя видеофайла.
-const STREET: &str = "stand-street.mp4";
+pub(super) const STREET: &str = "stand-street.mp4";
+/// Предмет, за которым следят.
+pub(super) const CAR: &str = "Car";
 /// Текст надписи.
 pub(super) const WORDS: &str = "Гость";
 
@@ -86,6 +89,38 @@ impl Start {
         start.project.add_clip(track, clip).unwrap();
         start.street = Some(source);
         start
+    }
+
+    /// В том же видео известна машина. Полсекунды её не видно: с первой секунды файла, а это третья секунда монтажа.
+    pub(super) fn with_a_lost_car() -> Self {
+        let start = Self::with_street();
+        let street = start.street.expect("видео");
+        let point = |frame: u32| {
+            json!({
+                "from": format!("{frame}/30s"),
+                "pose": { "place": { "x": 0.0, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
+                "surface": [
+                    { "x": -0.125, "y": -0.0625 },
+                    { "x": 0.125, "y": -0.0625 },
+                    { "x": 0.125, "y": 0.0625 },
+                    { "x": -0.125, "y": 0.0625 },
+                ],
+                "is_surface_sure": true,
+                "trust": if (30..45).contains(&frame) { "hidden" } else { "sure" },
+            })
+        };
+        let car = json!({
+            "name": CAR,
+            "source": format!("media:{}", street.value()),
+            "drawn_at": "0s",
+            "outline": {
+                "center": { "x": 0.0, "y": 0.0 },
+                "size": { "x": 0.25, "y": 0.125 },
+                "rotation": 0.0,
+            },
+            "path": (0..60).map(point).collect::<Vec<_>>(),
+        });
+        start.prepared(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
     }
 
     /// Номер дорожки клипа таким, каким её называют в просьбах.

@@ -155,6 +155,7 @@ operations::reasons! {
     MODEL_BUSY = "model.busy", "Эту модель уже скачивает другое окно редактора.";
     MODEL_NOT_STORED = "model.not_stored", "Модель не легла на диск. Подробности видит владелец.";
     // Службы: предметы.
+    TRACKING_REPAIRING = "tracking.repairing", "Путь этого предмета уже чинит другая работа, она названа в job. Дождитесь её или остановите.";
     TRACKING_MODEL_ABSENT = "tracking.model_absent", "Названной нейросети на этом компьютере нет. Скачать её — models.fetch, искать без неё — looks: never.";
     TRACKING_NOT_SEARCHING = "tracking.not_searching", "Эта работа сейчас ничего не ищет: стоит в очереди, уже кончилась или занята другим. Готовый путь читают у самого предмета, tracked_object.path.";
 

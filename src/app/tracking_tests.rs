@@ -3,7 +3,7 @@ use super::super::editing_tests::{PRIMARY, Window, seconds};
 use crate::test_support::DirectEdits;
 use crate::{
     editor::DocumentOrigin,
-    engine::to_media_time,
+    engine::{object_tracking::fake::TrackingProgress, to_media_time},
     model::{
         self,
         ids::{ClipId, ObjectId},
@@ -21,7 +21,7 @@ use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::{
     error::EngineError,
-    tracking::{Sighting, TrackOrder, TrackingProgress, Trust},
+    tracking::{Sighting, TrackOrder, Trust},
 };
 use projection::Quad;
 
@@ -584,7 +584,8 @@ fn a_bad_part_is_glided_across_and_a_good_one_can_be_redone_from_here() {
     // Предмет убрали, пока его чинили: находка молча пропадает.
     let remove = TrackingEdit::Remove { object };
     window.app().edit_tracking(remove);
-    finish(&mut window);
+    wait_for_rest(&mut window);
+    assert!(window.app().state.track_tool.searches.is_empty());
     assert!(objects(&window).is_empty());
 }
 

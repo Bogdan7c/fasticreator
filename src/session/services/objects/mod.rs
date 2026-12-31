@@ -3,15 +3,19 @@
 //! | Модуль | Что в нём |
 //! | --- | --- |
 //! | [`search`] | `tracking.object.search`: находит обведённое на всех кадрах и заводит предмет |
+//! | [`repair`] | `tracking.object.repair`: ищет заново плохой кусок пути |
 //! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
+//! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
 //! | [`known_paths`] | Память о том, что нашли идущие поиски |
 //! | [`seeking`] | Кто ищет и чем он связан с работой |
 //! | [`networks`] | Какие нейросети помогают и как часто |
 //!
 //! Кадры, вложения сетей и маски живут в видеопамяти. Сюда приходят только числа: рамка на каждом кадре.
+mod footage;
 mod known_paths;
 pub mod networks;
 mod path;
+pub mod repair;
 pub mod search;
 mod seeking;
 #[cfg(test)]
@@ -26,7 +30,7 @@ use kernel::Waker;
 
 /// Службы этой папки.
 pub(super) fn all() -> Vec<Served> {
-    vec![Served::by(search::Search)]
+    vec![Served::by(search::Search), Served::by(repair::Repair)]
 }
 
 /// Всё, что этим службам нужно сверх общего: кто ищет предметы и что уже найдено. Копия — о том же самом.

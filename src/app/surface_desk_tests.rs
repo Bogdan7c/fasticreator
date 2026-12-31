@@ -9,14 +9,13 @@ use super::{
     },
     *,
 };
-use crate::model::{ids::ObjectId, tracking::projected};
+use crate::{
+    engine::object_tracking::fake::TrackingProgress,
+    model::{ids::ObjectId, tracking::projected},
+};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::{By, Queryable as _};
-use media_engine::{
-    error::EngineError,
-    tracking::{Sighting, TrackingProgress},
-    veils::VeilProgress,
-};
+use media_engine::{error::EngineError, tracking::Sighting, veils::VeilProgress};
 use model_store::Presence;
 use projection::{Projection, Quad};
 

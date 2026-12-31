@@ -154,6 +154,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "media.source.relink" => "Located a missing file".to_owned(),
         "models.fetch" => "Downloaded a model".to_owned(),
         "tracking.object.search" => "Looked for an object".to_owned(),
+        "tracking.object.repair" => "Fixed the path of an object".to_owned(),
         "settings.set" => "Changed the editor settings".to_owned(),
         "settings.reset" => "Reset some editor settings".to_owned(),
         "variant.make" => "Made a variant".to_owned(),

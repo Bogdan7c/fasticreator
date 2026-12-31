@@ -4,8 +4,11 @@ use super::{
     *,
 };
 use crate::{
-    engine::models::fake::FakeModels, model::project::Project, session::works::ModelShelf,
-    ui::inspector::TrackRequest, workspace::tracking::NetworkUse,
+    engine::models::{chosen, fake::FakeModels},
+    model::project::Project,
+    session::works::ModelShelf,
+    ui::inspector::TrackRequest,
+    workspace::tracking::NetworkUse,
 };
 use egui_kittest::kittest::{By, Queryable as _};
 use media_engine::tracking::{LookPace, TrackOrder};
@@ -131,12 +134,14 @@ fn the_settings_file_decides_how_often_the_network_looks() {
             ..Default::default()
         },
     );
+    let catalogue = shelf.known().catalogue();
+    assert_eq!(chosen(&catalogue.tracking, Some("unknown")).id, MODEL);
     let pace = |network_use| {
         let settings = TrackingSettings {
             network: network_use,
             ..Default::default()
         };
-        network.recognition(&settings).map(|it| it.pace)
+        settings.searching().pace
     };
     assert_eq!(pace(NetworkUse::Regular), Some(five()));
     let every_frame = LookPace::Every(NonZeroU32::MIN);

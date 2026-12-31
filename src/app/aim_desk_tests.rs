@@ -10,6 +10,7 @@ use super::{
 use crate::test_support::DirectEdits;
 use crate::{
     editor::EditorAction,
+    engine::object_tracking::fake::TrackingProgress,
     library::{CreativeEntry, LibraryTab},
     model::{
         ids::MediaId,
@@ -21,7 +22,6 @@ use crate::{
 };
 use egui::{Event, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::tracking::TrackingProgress;
 use model_store::Presence;
 use projection::Quad;
 

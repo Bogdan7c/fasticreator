@@ -23,7 +23,6 @@ use crate::{
         made_sounds::MadeSounds,
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
-        object_tracking::{GpuObjectTracking, ObjectTracking},
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
@@ -77,7 +76,6 @@ pub(super) struct EngineServices {
     pub(super) frames_ahead: FrameDesk,
     pub(super) originals: OriginalsDesk,
     pub(super) proxies: ProxyDesk,
-    pub(super) tracker: Box<dyn ObjectTracking>,
     /// Чем предметы ищут службы.
     pub(super) object_tools: Objects,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
@@ -177,8 +175,6 @@ impl EngineServices {
         .context("Не удалось запустить поиск лиц")?;
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
-        let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural.clone())
-            .context("Не удалось запустить слежение за предметами")?;
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
         let trials = EffectTrials::start(judge, gpu.wake.clone())
             .context("Не удалось запустить проверку эффектов")?;
@@ -237,7 +233,6 @@ impl EngineServices {
             frames_ahead,
             originals,
             proxies,
-            tracker: Box::new(tracker),
             object_tools: Objects::default(),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
@@ -344,7 +339,6 @@ impl EngineServices {
             ),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             object_tools: crate::session::works::fake::objects(&tracker),
-            tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),
             trials,

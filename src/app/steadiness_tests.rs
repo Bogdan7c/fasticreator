@@ -5,6 +5,7 @@ use super::super::{
 };
 use crate::{
     editor::{Basis, CommandError, EditorCommand, apply_to},
+    engine::object_tracking::fake::TrackingProgress,
     model::{
         ids::ClipId,
         knowledge::Question,
@@ -18,7 +19,6 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::{
     error::EngineError,
     steady::{Hold, Steadied, SteadyBy, SteadyNeed, SteadyProgress},
-    tracking::TrackingProgress,
 };
 use std::sync::Arc;
 

@@ -1,52 +1,18 @@
-//! Слежение за предметом глазами приложения: кто ищет и как идёт поиск.
+//! Слежение за предметом между документом и движком: что обвели и что по этой рамке нашли.
 use crate::model::{
     ids::MediaId,
     mask::MaskVector,
-    project::TrackPlace,
+    project::{TrackPlace, TrackRepair},
     time::{Time, TimeSpan},
-    tracking::{Corners, MotionPath, Outline, PathPoint, Pose, Trust},
+    tracking::{Corners, Outline, PathPoint, Pose, Trust},
 };
 use media_engine::{
-    Neural,
     time::MediaRange,
-    tracking::{self as engine, Recognition, Sighting, TrackOrder, Tracker, TrackingProgress},
+    tracking::{self as engine, Recognition, Sighting, TrackOrder},
 };
 use std::path::PathBuf;
 
 use super::timeline::{to_media_time, to_project_time};
-
-/// Тот, кто ищет предметы в файлах. Номер заказа выбирает заказчик.
-pub trait ObjectTracking {
-    fn order(&mut self, number: u64, order: TrackOrder);
-    fn forget(&mut self, number: u64);
-    /// `None`: такого заказа нет.
-    fn progress(&self, number: u64) -> Option<TrackingProgress>;
-}
-
-/// Настоящий поиск: на видеокарте окна, в своём потоке.
-pub struct GpuObjectTracking(Tracker);
-
-impl GpuObjectTracking {
-    pub fn new(gpu: gpu::Gpu, neural: Neural) -> std::io::Result<Self> {
-        // Кадров в секунду трекер смотрит десятки, и будить окно каждым незачем: оно
-        // заглядывает само, пока поиск идёт.
-        Tracker::start(gpu, neural, || {}).map(Self)
-    }
-}
-
-impl ObjectTracking for GpuObjectTracking {
-    fn order(&mut self, number: u64, order: TrackOrder) {
-        self.0.order(number, order);
-    }
-
-    fn forget(&mut self, number: u64) {
-        self.0.forget(number);
-    }
-
-    fn progress(&self, number: u64) -> Option<TrackingProgress> {
-        self.0.progress(number)
-    }
-}
 
 /// Что обвели в файле и какую его часть смотреть. От монтажа это не зависит: клип могли подвинуть, а предмет в файле всё там же.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,6 +38,17 @@ impl From<&TrackPlace> for Sought {
             drawn_at,
             outline,
             span,
+        }
+    }
+}
+
+impl From<&TrackRepair> for Sought {
+    fn from(repair: &TrackRepair) -> Self {
+        Self {
+            source: repair.source,
+            drawn_at: repair.drawn_at,
+            outline: repair.outline,
+            span: repair.span,
         }
     }
 }
@@ -102,13 +79,6 @@ pub fn order_for(
     }
 }
 
-/// Путь рамки `outline` для документа. `None` — кадров ещё нет.
-pub fn path_of(progress: &TrackingProgress, outline: &Outline) -> Option<MotionPath> {
-    let points = progress.sightings.iter();
-    let points = points.map(|sighting| point_of(sighting, outline));
-    MotionPath::new(points.collect())
-}
-
 /// Рамка `outline` на одном кадре — словами документа.
 pub fn point_of(sighting: &Sighting, outline: &Outline) -> PathPoint {
     let pose = Pose {
@@ -131,15 +101,27 @@ pub fn point_of(sighting: &Sighting, outline: &Outline) -> PathPoint {
     }
 }
 
-/// Поиск для проверок окна: ничего не считает, а ход работы задаёт тест.
+/// Трекер для проверок: ничего не считает, а ход поиска задаёт тест.
 #[cfg(any(test, feature = "test-support"))]
 #[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
     use super::*;
+    use media_engine::error::Result;
     use std::{
         collections::BTreeMap,
         sync::{Arc, Mutex, MutexGuard},
     };
+
+    /// Как идёт один поиск.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct TrackingProgress {
+        /// Всё, что найдено к этому времени, по порядку времени файла.
+        pub sightings: Vec<Sighting>,
+        /// Готовая доля, от нуля до единицы.
+        pub share: f32,
+        /// `None` — ещё ищет.
+        pub outcome: Option<Result<()>>,
+    }
 
     #[derive(Default)]
     pub struct FakeState {
@@ -160,11 +142,10 @@ pub mod fake {
             self.0.lock().unwrap()
         }
 
-        /// Служба берётся за поиск. Номера у неё свои, чтобы не встретиться с теми, что выбирает окно.
+        /// Служба берётся за поиск.
         pub fn begin(&self, order: TrackOrder) -> u64 {
-            const FIRST: u64 = 1_000;
             let mut state = self.state();
-            let number = FIRST + state.begun;
+            let number = state.begun;
             state.begun += 1;
             let found = state.answers.map(|answers| answers(&order));
             let progress = TrackingProgress {
@@ -175,29 +156,6 @@ pub mod fake {
             state.orders.insert(number, order);
             state.progress.insert(number, progress);
             number
-        }
-    }
-
-    impl ObjectTracking for FakeObjectTracking {
-        fn order(&mut self, number: u64, order: TrackOrder) {
-            let waiting = TrackingProgress {
-                sightings: Vec::new(),
-                share: 0.0,
-                outcome: None,
-            };
-            let mut state = self.state();
-            state.orders.insert(number, order);
-            state.progress.insert(number, waiting);
-        }
-
-        fn forget(&mut self, number: u64) {
-            let mut state = self.state();
-            state.orders.remove(&number);
-            state.progress.remove(&number);
-        }
-
-        fn progress(&self, number: u64) -> Option<TrackingProgress> {
-            self.state().progress.get(&number).cloned()
         }
     }
 }

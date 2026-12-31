@@ -3,7 +3,7 @@ use super::values::Refusal;
 use crate::{
     drawings::{self, ReadDrawing},
     engine::{
-        object_tracking::{order_for, path_of},
+        object_tracking::{order_for, point_of},
         provider::examine,
     },
     media::MediaPath,
@@ -15,7 +15,7 @@ use crate::{
     },
     refusal_words::engine_error_text,
 };
-use media_engine::{Gpu, Neural, Validation, tracking::TrackingProgress};
+use media_engine::{Gpu, Neural, Validation};
 use std::path::{Path, PathBuf};
 
 pub(super) fn media_spec(path: &Path, still_length: Time) -> Result<MediaSourceSpec, Refusal> {
@@ -51,10 +51,8 @@ pub(super) fn follow_object(
     .map_err(|error| engine_error_text(&error))?;
     // Кадры до рамки приходят задом наперёд.
     sightings.sort_by_key(|sighting| sighting.from);
-    let progress = TrackingProgress {
-        sightings,
-        share: 1.0,
-        outcome: Some(Ok(())),
-    };
-    path_of(&progress, &place.outline).ok_or_else(|| "nothing was found in the video".into())
+    let points = sightings.iter();
+    let points = points.map(|sighting| point_of(sighting, &place.outline));
+    let path = MotionPath::new(points.collect());
+    path.ok_or_else(|| "nothing was found in the video".into())
 }

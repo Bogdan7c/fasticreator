@@ -3,16 +3,19 @@ use super::{
     super::editing_tests::{Window, seconds},
     tests::{FRAMES, NOTHING, answer, choose, drag, draw_box, objects, ordered, sightings, titled},
 };
-use crate::model::{
-    ids::{ClipId, ObjectId},
-    mask::MaskVector,
-    project::TrackingEdit,
-    time::Time,
-    tracking::{Corners, FitEdit, projected},
+use crate::{
+    engine::object_tracking::fake::TrackingProgress,
+    model::{
+        ids::{ClipId, ObjectId},
+        mask::MaskVector,
+        project::TrackingEdit,
+        time::Time,
+        tracking::{Corners, FitEdit, projected},
+    },
 };
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::tracking::{Sighting, TrackingProgress};
+use media_engine::tracking::Sighting;
 use projection::{Projection, Quad};
 
 /// Предмет едет вправо и отворачивается: его правый край сжимается к середине.

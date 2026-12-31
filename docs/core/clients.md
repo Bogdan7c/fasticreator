@@ -281,6 +281,7 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place` | `edit_directly` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
@@ -366,6 +367,11 @@ macOS отвечает «connection refused» и живому редактору
   человек в настройках. Названная обязана лежать на диске, иначе `tracking.model_absent`: скачайте её через `models.fetch`. Без сети предмет ищут тоже, обычным
   трекером. Нейросеть на всю программу одна, поэтому поиски идут по очереди.
 - Итог — `object`, номер предмета. Не за что зацепиться — `engine.failed`, в `why` — `nothing_to_track`.
+- **`tracking.object.repair`** ищет заново плохой кусок пути известного предмета и вшивает найденное одной правкой: остальной путь и всё привязанное остаются на месте.
+  `at` — кадр файла, `pose` — где предмет на нём на самом деле, теми же числами, что и точки `tracked_object.path`: относительно первой рамки. Не названо — искать
+  начнут оттуда, где путь его и держит. Какой кусок пересчитать, решает редактор: где предмета не видно или трекер сомневался — ровно это место, а уверенный путь —
+  до конца или до кадра, который человек уже проверил. За краем пути ищут в `within`, без него — до конца файла. Кусок за это время поправили иначе или предмет
+  убрали — `outdated`. Предмет уже чинят — `tracking.repairing`, в `job` — кто.
 - Что уже нашлось, пока ищут, говорит чтение **`tracking.path`** (`{"job": …, "from": …}`, право `read_project`): место, размер, поворот, наклон и доверие на
   каждом кадре, в том порядке, в каком их просмотрели — от рамки до конца, потом от рамки назад. `next` прошлого ответа пришлите в `from`, и повторять
   прочитанное не придётся. Когда поиск кончился, ответ — `tracking.not_searching`: готовый путь читают через `tracked_object.path`.

@@ -7,7 +7,6 @@
 //! | `follower` | Память о виде предмета, доверие к ответу, поиск после потери |
 //! | `surface` | Наклон предмета к камере: где на экране углы его рамки |
 //! | `guide` | Когда спросить нейросеть и что её ответ значит |
-//! | `worker` | Работа в фоне, прогресс и отмена |
 //!
 //! Ответ живёт во времени файла и в долях ширины его картинки, поэтому не зависит ни от монтажа,
 //! ни от размера проекта.
@@ -24,10 +23,8 @@ pub(crate) mod surface;
 mod surface_video_tests;
 #[cfg(test)]
 pub(crate) mod tests;
-mod worker;
 
 pub use guide::{LookPace, Recognition};
-pub use worker::{Tracker, TrackingProgress};
 
 use crate::{
     error::Result,

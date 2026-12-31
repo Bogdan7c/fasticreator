@@ -1,112 +1,17 @@
-//! Слежение за предметами: что на кадре обводят и поправляют рукой и починка пути. Новые предметы ищет [`search_desk`](super::search_desk).
-//!
-//! До конца поиска документ ничего не знает: отмена и автосохранение не видят половины пути.
+//! Слежение за предметами: что на кадре обводят и поправляют рукой. Ищут и чинят службы, а ждут их в [`search_desk`](super::search_desk).
 use super::EditorApp;
 use crate::{
     editor::{EditorAction, EditorCommand},
-    engine::object_tracking::{ObjectTracking, order_for, path_of},
     model::{
-        ids::{ClipId, ObjectId},
-        project::{Clip, Project, TrackFor, TrackPlace, TrackRepair, TrackingEdit},
+        ids::ObjectId,
+        project::{Clip, TrackFor, TrackingEdit},
         tracking::Trust,
     },
-    state::track_tool::Search,
-    ui::{
-        inspector::{LivePreview, TrackRequest},
-        notices,
-    },
+    ui::inspector::{LivePreview, TrackRequest},
 };
 use egui::{Key, Modifiers};
-use media_engine::{
-    error::EngineError,
-    tracking::{Recognition, TrackOrder, TrackingProgress},
-};
-use protocol::VariantId;
 
 const OUT_OF_SIGHT: &str = "Move the playhead over the clip to pick an object.";
-/// Заказ, который ещё ищут.
-struct Job {
-    number: u64,
-    repairing: Repairing,
-}
-
-/// Починка пути предмета, который уже есть.
-pub(super) struct Repairing {
-    pub(super) repair: TrackRepair,
-    /// В какой ветке её попросили: путь у предмета в каждой свой.
-    pub(super) variant: VariantId,
-    pub(super) name: String,
-    /// Клип, с которым её попросили.
-    pub(super) asked_by: ClipId,
-}
-
-impl Job {
-    /// Как починку видят панели.
-    fn shown(&self, progress: &TrackingProgress, document: &Project) -> Search {
-        let Repairing {
-            repair,
-            name,
-            asked_by,
-            ..
-        } = &self.repairing;
-        let found = path_of(progress, &repair.place.outline);
-        let known = document.tracked_objects().get(repair.object);
-        // Пока новых кадров нет, видно прежний путь.
-        let path = found
-            .and_then(|found| document.repaired_path(repair, &found))
-            .or_else(|| known.map(|object| object.path().clone()));
-        Search {
-            number: self.number,
-            subject: TrackFor::Clip(*asked_by),
-            clip: repair.place.clip,
-            name: name.clone(),
-            outline: known.map_or(repair.place.outline, |object| *object.outline()),
-            share: progress.share,
-            path,
-            repairs: Some(repair.object),
-            is_laying: false,
-        }
-    }
-}
-
-pub(super) struct TrackingDesk {
-    tracker: Box<dyn ObjectTracking>,
-    jobs: Vec<Job>,
-    /// Когда окно в последний раз спрашивало, как идёт поиск.
-    asked_at: Option<f64>,
-}
-
-impl TrackingDesk {
-    pub(super) fn new(tracker: Box<dyn ObjectTracking>) -> Self {
-        Self {
-            tracker,
-            jobs: Vec::new(),
-            asked_at: None,
-        }
-    }
-
-    /// Другой проект: прежние поиски ему не нужны.
-    pub(super) fn forget_project(&mut self) {
-        for job in self.jobs.drain(..) {
-            self.tracker.forget(job.number);
-        }
-    }
-
-    fn forget(&mut self, number: u64) -> Option<Job> {
-        self.tracker.forget(number);
-        let index = self.jobs.iter().position(|job| job.number == number)?;
-        Some(self.jobs.remove(index))
-    }
-
-    /// Заказывает починку.
-    pub(super) fn start(&mut self, number: u64, order: TrackOrder, repairing: Repairing) {
-        self.tracker.order(number, order);
-        self.jobs.push(Job { number, repairing });
-        // О новом поиске полоска под клипом говорит сразу.
-        self.asked_at = None;
-    }
-}
-
 impl EditorApp {
     pub(super) fn follow_track_request(&mut self, request: TrackRequest) {
         match request {
@@ -120,12 +25,7 @@ impl EditorApp {
             TrackRequest::NextTrouble(object) => self.go_to_next_trouble(object),
             TrackRequest::Repair(way) => self.repair_track(way),
             TrackRequest::Close => self.state.leave_tracked(),
-            TrackRequest::Cancel(number) if self.stop_search(number) => {}
-            TrackRequest::Cancel(number) => {
-                self.tracking.forget(number);
-                let searches = &mut self.state.track_tool.searches;
-                searches.retain(|search| search.number != number);
-            }
+            TrackRequest::Cancel(number) => self.stop_search(number),
             TrackRequest::FetchNetwork => self.tracking_network.fetch(&self.controller),
             TrackRequest::StopFetching => self.tracking_network.stop_fetching(&self.controller),
         }
@@ -222,82 +122,6 @@ impl EditorApp {
         }
     }
 
-    /// Раз в кадр: обновляет ход починок и забирает готовое.
-    pub(super) fn follow_tracking(&mut self, context: &egui::Context) {
-        self.forget_repairs_of_gone_variants();
-        if self.tracking.jobs.is_empty() {
-            return;
-        }
-        let interval = self.config.background.tracking_interval;
-        context.request_repaint_after(interval);
-        let now = context.input(|input| input.time);
-        let is_early = self.tracking.asked_at.is_some_and(|asked| {
-            // Часы окна могли начаться заново.
-            now >= asked && now - asked < interval.as_secs_f64()
-        });
-        if is_early {
-            return;
-        }
-        self.tracking.asked_at = Some(now);
-        let mut ready = Vec::new();
-        let mut searches = Vec::new();
-        for job in &self.tracking.jobs {
-            let Some(progress) = self.tracking.tracker.progress(job.number) else {
-                continue;
-            };
-            searches.push(job.shown(&progress, self.controller.document()));
-            if progress.outcome.is_some() {
-                ready.push((job.number, progress));
-            }
-        }
-        let shown = &mut self.state.track_tool.searches;
-        shown.retain(|search| search.repairs.is_none());
-        shown.extend(searches);
-        for (number, progress) in ready {
-            self.finish_tracking(number, &progress);
-        }
-    }
-
-    /// Ветку убрали: починенному лечь некуда.
-    fn forget_repairs_of_gone_variants(&mut self) {
-        let is_gone = |job: &&Job| !self.controller.has_variant(job.repairing.variant);
-        let gone = self.tracking.jobs.iter().filter(is_gone);
-        let gone: Vec<u64> = gone.map(|job| job.number).collect();
-        for number in gone {
-            self.tracking.forget(number);
-            let searches = &mut self.state.track_tool.searches;
-            searches.retain(|search| search.number != number);
-        }
-    }
-
-    /// Починка закончена. Новый кусок входит в документ одной правкой.
-    fn finish_tracking(&mut self, number: u64, progress: &TrackingProgress) {
-        let variant = self.controller.variant();
-        // Путь у предмета один на все монтажи ветки.
-        let is_here = |job: &&Job| job.number == number && job.repairing.variant == variant;
-        // Пока рука ведёт другую правку или открыта другая ветка, готовое подождёт.
-        if self.controller.gesture_active() || !self.tracking.jobs.iter().any(|job| is_here(&job)) {
-            return;
-        }
-        let Some(job) = self.tracking.forget(number) else {
-            return;
-        };
-        let searches = &mut self.state.track_tool.searches;
-        searches.retain(|search| search.number != number);
-        if let Some(Err(error)) = &progress.outcome {
-            self.state.notify(notices::engine_error_text(error));
-            return;
-        }
-        let repair = &job.repairing.repair;
-        match path_of(progress, &repair.place.outline) {
-            Some(path) => self.finish_repair(repair, &path),
-            None => {
-                let nothing = EngineError::NothingToTrack;
-                self.state.notify(notices::engine_error_text(&nothing));
-            }
-        }
-    }
-
     pub(super) fn edit_tracking(&mut self, edit: TrackingEdit) {
         let edit = EditorCommand::EditTracking(edit);
         self.apply_actions(vec![EditorAction::Command(edit)]);
@@ -311,18 +135,6 @@ impl EditorApp {
             self.state.track_tool.close_object();
         }
     }
-}
-
-/// Заказ движку. `None` — файла нет.
-pub(super) fn order_in(
-    document: &Project,
-    place: &TrackPlace,
-    recognition: Option<Recognition>,
-) -> Option<TrackOrder> {
-    let source = document.media_source(place.source)?;
-    let file = source.asset_path()?.into();
-    let profile = source.color().profile();
-    Some(order_for(&place.into(), file, profile, recognition))
 }
 
 #[cfg(test)]
