@@ -52,7 +52,9 @@ impl Fetching {
             JobState::Done { .. } => return Fetched::Here,
             JobState::Failed { refusal } => return Fetched::Failed(window.refusal_text(&refusal)),
             JobState::Cancelled | JobState::Outdated => return Fetched::Stopped,
-            JobState::Running { progress } => progress.unwrap_or_default(),
+            JobState::Running { progress } | JobState::Publishing { progress } => {
+                progress.unwrap_or_default()
+            }
             _ => 0.0,
         };
         Fetched::Underway {

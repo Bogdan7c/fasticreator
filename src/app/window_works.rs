@@ -9,14 +9,15 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::Ticket,
+    session::works::{Ticket, Works},
+    state::works::AwaitedWork,
     ui::notices,
 };
 use kernel::ProjectTurn;
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, JobState, OperationId, Refusal, RefusalCode, Request, RequestId, ServerMessage, Value,
-    VariantId,
+    Action, ClientId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
+    ServerMessage, Value, VariantId,
 };
 use serde::Serialize;
 
@@ -46,12 +47,16 @@ impl WindowController {
         // Каждая просьба новая: повторов у окна не бывает.
         let operation = OperationId::new(format!("window:{}", SystemIdentities.fresh()));
         match operation {
-            Ok(operation) => self.clerk.ask(Action {
-                operation,
-                seen: Some(self.sight.event),
-                action: action.to_owned(),
-                input,
-            }),
+            Ok(operation) => {
+                let ticket = self.clerk.ask(Action {
+                    operation,
+                    seen: Some(self.sight.event),
+                    action: action.to_owned(),
+                    input,
+                });
+                self.wanted.add(action, &ticket);
+                ticket
+            }
             Err(error) => failed(format!("{error:?}")),
         }
     }
@@ -59,6 +64,24 @@ impl WindowController {
     /// Как дела у просьбы и у работы, которая из неё вышла.
     pub fn work_state(&self, work: &Ticket) -> JobState {
         work.state(&self.session, self.link)
+    }
+
+    /// Просьбы окна, которые ещё не кончились, в том порядке, в каком их сделали. `name_of` называет чужую программу.
+    pub fn awaited_works(
+        &self,
+        works: &Works,
+        name_of: impl Fn(ClientId) -> String,
+    ) -> Vec<AwaitedWork> {
+        let state = |ticket: &Ticket| self.work_state(ticket);
+        self.wanted
+            .awaited(works, self.link.client(), state, name_of)
+    }
+
+    /// Человек нажал Stop в общей полосе. Узнаёт об этом и тот стол, который работу заказал: она кончится отменой.
+    pub fn stop_wanted(&self, number: u64) {
+        if let Some(work) = self.wanted.find(number) {
+            self.stop_work(&work);
+        }
     }
 
     /// Останавливает работу. Кончилась сама — останавливать нечего.
@@ -117,6 +140,7 @@ impl WindowController {
             .handle(self.link, RequestId(0), Request::Situation)
         {
             ServerMessage::Situation { situation, .. } => {
+                self.wanted.hear_all(&situation.jobs);
                 let ended = situation.jobs.into_iter();
                 self.ended_works = ended.filter(|job| job.state.is_over()).collect();
             }

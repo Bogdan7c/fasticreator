@@ -23,6 +23,17 @@ impl EditorApp {
         }
         self.follow_relinks();
         self.follow_sound_balance();
+        self.show_awaited_works();
+    }
+
+    /// Что говорит полоса внизу окна о работах, которых ждёт человек.
+    fn show_awaited_works(&mut self) {
+        let works = self.engine_ports.works();
+        self.state.works = self.controller.awaited_works(works, |client| {
+            let connector = self.door.connector_of(client);
+            // Программа могла и уйти, а работа её ещё считается.
+            connector.map_or_else(|| "another program".to_owned(), |own| own.name)
+        });
     }
 
     /// Говорит фону, что сейчас на экране: можно ли занимать видеокарту, решает он сам. `now` — время окна в секундах.

@@ -29,10 +29,17 @@ use std::{
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Файл с таким словом в имени читают, пока не остановят.
+pub const ENDLESS: &str = "endless";
+
 /// Настоящий файл читает по-настоящему, а о выдуманном рассказывает по его имени.
 pub fn examine_by_name() -> Examine {
     Arc::new(|path, steps| {
         Examined::reading(path, || {
+            // Чтение, которое не кончается, пока не велят остановиться.
+            while path.as_str().contains(ENDLESS) && !steps.should_stop() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if Path::new(path.as_str()).exists() {
                 let still_duration = Time::from_ticks(TICKS_PER_SECOND);
                 return examine_until(path, still_duration, move || steps.should_stop());

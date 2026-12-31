@@ -462,12 +462,20 @@ fn a_stop_on_the_way_is_remembered() {
             ann.listen(&[Topic::Jobs]);
             let job = order(&ann, "find");
             let run = start(&desk);
+            let half = Report {
+                progress: Some(0.5),
+                memory_bytes: 0,
+            };
+            desk.host.report_job(&run, half);
             desk.host.begin_publishing(&run, &inputs).unwrap();
             let seen = desk.session.job(desk.window, job).unwrap();
-            assert_eq!(seen.state, JobState::Publishing, "случай {case}");
+            let publishing = JobState::Publishing {
+                progress: Some(0.5),
+            };
+            assert_eq!(seen.state, publishing, "случай {case}");
             assert!(seen.can_cancel);
             let news = ann.news();
-            let is_shown = |body: &EventBody| matches!(body, EventBody::Job { job } if job.state == JobState::Publishing);
+            let is_shown = |body: &EventBody| matches!(body, EventBody::Job { job } if job.state == publishing);
             assert!(news.iter().any(is_shown), "{news:?}");
             deed(&desk, &ann, job);
             assert_eq!(run.should_stop(), is_told, "случай {case}");

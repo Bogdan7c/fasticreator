@@ -520,6 +520,8 @@ impl craft::Craft for Helping {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         let mut helper = underway.help(&mut command)?;
+        // Попросили по-хорошему, а он не слышит.
+        drop(helper.input.take());
         for line in BufReader::new(helper.output.take().unwrap()).lines() {
             let line = line.unwrap();
             let numbers = line.split(' ');
@@ -527,6 +529,62 @@ impl craft::Craft for Helping {
             self.processes.lock().unwrap().extend(numbers);
         }
         Err(Refusal::new(RefusalCode::Failed))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Служба обо всём проекте: рассказывает, сколько клипов в какой ветке, а метку ставит в главной.
+pub struct Surveying;
+
+impl craft::Craft for Surveying {
+    type Input = serde_json::Map<String, Value>;
+    /// Сколько меток в каждой ветке, главная первой.
+    type Errand = Vec<usize>;
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "project.survey",
+            summary: "Смотрит все ветки.",
+            acts_on: ActsOn::Whole,
+            rights: &[Right::EditDirectly],
+            ..Listening.described()
+        }
+    }
+
+    fn order(
+        &self,
+        _: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<Vec<usize>>, Refusal> {
+        let everywhere = asking.everywhere().iter();
+        let markers = everywhere.map(|own| own.document.markers().len());
+        Ok(craft::Ordered::about(asking.frozen()?, markers.collect()))
+    }
+
+    fn inputs(&self, _: &Vec<usize>, _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей хватает того, что было в миг просьбы")
+    }
+
+    fn make(
+        &self,
+        markers: &Vec<usize>,
+        _: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        let told = serde_json::Map::from_iter([("markers".to_owned(), json!(markers))]);
+        Ok(craft::Made::edit(craft::Edit {
+            place: Place::MAIN,
+            while_in_hand: WhileInHand::GoesBeside,
+            told: Box::new(move |_| told.clone()),
+            last_look: Box::new(|| Ok(())),
+            commands: Box::new(|batch| {
+                batch.take(EditorCommand::AddMarker { at: Time::ZERO })?;
+                Ok(())
+            }),
+        }))
     }
 
     fn trial(&self) -> proof::Trial {

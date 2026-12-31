@@ -51,7 +51,8 @@ pub struct Placed(Option<PlacedFile>);
 
 struct PlacedFile {
     place: PathBuf,
-    made: Mark,
+    /// Пометка о непринятом уходит вместе с ним.
+    _made: Mark,
 }
 
 impl Placed {
@@ -62,7 +63,6 @@ impl Placed {
 
     /// Готовое приняли.
     pub fn keep(mut self) {
-        // Пометка о непринятом уходит вместе с ним.
         drop(self.0.take());
     }
 }
@@ -182,8 +182,14 @@ impl Draft for ReadyFile {
             }
             Err(error) => return Err(not_written(&place, &error)),
         }
-        sync_folder(draft.place.folder()).map_err(|error| not_written(&place, &error))?;
-        Ok(Placed(Some(PlacedFile { place, made })))
+        // С этого мига файл убирают, если дальше что-нибудь не выйдет, хотя бы и сама запись папки.
+        let not_synced = |error: io::Error| not_written(&place, &error);
+        let placed = Placed(Some(PlacedFile {
+            place: place.clone(),
+            _made: made,
+        }));
+        sync_folder(draft.place.folder()).map_err(not_synced)?;
+        Ok(placed)
     }
 }
 
@@ -191,12 +197,6 @@ impl Draft for ReadyFile {
 pub struct MadeBefore {
     place: PathBuf,
     made: Mark,
-}
-
-impl MadeBefore {
-    pub fn path(&self) -> &Path {
-        &self.place
-    }
 }
 
 impl Draft for MadeBefore {
@@ -207,7 +207,7 @@ impl Draft for MadeBefore {
     fn publish(mut self: Box<Self>) -> Result<Placed, Refusal> {
         Ok(Placed(Some(PlacedFile {
             place: std::mem::take(&mut self.place),
-            made: std::mem::take(&mut self.made),
+            _made: std::mem::take(&mut self.made),
         })))
     }
 }

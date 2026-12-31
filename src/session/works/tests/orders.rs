@@ -1,5 +1,7 @@
 //! Просьбы: чьи они, о чём и когда их ещё можно взять назад.
 use super::*;
+use crate::model::time::TICKS_PER_SECOND;
+use protocol::VariantId;
 
 /// Просьбу окна составляют в стороне: пока её служба думает, окно свободно, а просьба уже видна. Передумали раньше, чем работа получила
 /// номер, — она такой и родится: отменённой, и служба её не увидит.
@@ -247,4 +249,55 @@ fn a_forgotten_result_is_not_called_cancelled() {
     }
     let state = ticket.state(&session, bench.owner);
     assert_eq!(why(&state), reasons::JOB_FORGOTTEN);
+}
+
+/// Служба обо всём проекте получает все ветки такими, какими они были в миг просьбы, а правит одну.
+#[test]
+fn a_service_about_the_whole_project_sees_every_variant() {
+    let bench = Bench::new();
+    let marks = |second: i64| {
+        let at = Time::from_ticks(TICKS_PER_SECOND * second);
+        bench.person(EditorCommand::AddMarker { at });
+    };
+    marks(1);
+    let made = bench.acts(bench.owner, "variant.make", json!({ "name": "Aside" }));
+    let aside = VariantId(made.unwrap()["id"].as_u64().unwrap());
+    marks(2);
+    let job = bench.orders(bench.owner, "project.survey", json!({}));
+    let state = bench.ended(job);
+    let JobState::Done { result } = state else {
+        panic!("{state:?}");
+    };
+    assert_eq!(result.unwrap()["markers"], json!([2, 1]));
+    let session = bench.host.session();
+    let markers = |variant| {
+        let view = session.view_in(bench.owner, variant).unwrap();
+        view.confirmed.markers().len()
+    };
+    assert_eq!([VariantId::MAIN, aside].map(markers), [3, 1]);
+
+    // Права на одну ветку для такой просьбы мало, а права на весь проект хватает и на правку одной.
+    let scoped = |name: &str, scope: Scope| {
+        let connector = ConnectorId::new(name).unwrap();
+        let guest = bench.guest(name, &[]);
+        let grants = [Right::EditDirectly, Right::ReadProject, Right::ReadContent];
+        let grants = grants.map(|right| Grant {
+            right,
+            decision: Decision::Allow,
+            scope: scope.clone(),
+        });
+        let rights = Rights::read(&DiskFiles, grants.to_vec());
+        session.set_rights(bench.owner, &connector, rights).unwrap();
+        bench.acts(guest, "project.survey", json!({}))
+    };
+    let only_main = Scope {
+        variants: vec![VariantId::MAIN],
+        ..Scope::default()
+    };
+    let refused = scoped("narrow", only_main).unwrap_err();
+    assert_eq!(refused.missing_right, Some(Right::EditDirectly));
+    let ordered = scoped("wide", Scope::default()).unwrap();
+    let state = bench.ended(JobId(ordered["job"].as_u64().unwrap()));
+    // До документа правка дошла: отказал уже он, на этом кадре метка есть.
+    assert_eq!(why(&state), "marker.frame_taken");
 }

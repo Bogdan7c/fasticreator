@@ -303,6 +303,14 @@ const CASES: &[Case] = &[
         )],
         expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
     },
+    // Процесс, о котором ряд не знает: убить его, если завис, было бы некому.
+    Breakage {
+        edits: &[(
+            "src/session/works/relink.rs",
+            "\nfn past_the_row(command: &mut std::process::Command) { drop(command.spawn()) }\n",
+        )],
+        expected: &["новое нарушение: service | src/session/works/relink.rs | process.spawn"],
+    },
     Case {
         title: "окно ходит на диск: само, прямо из панели и через полку моделей",
         changes: &[

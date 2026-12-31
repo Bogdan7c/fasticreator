@@ -14,6 +14,9 @@
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
 //! поток работ. Поэтому `fs`, `File` и `canonicalize` в `src/session/works` не пишут. Файлы, где живут сами инструменты, названы здесь.
 //!
+//! И процессы служба заводит только через `underway.help`: такого помощника ряд знает и убьёт, если тот завис. Процесс, заведённый мимо, держал бы поток
+//! до конца программы. Поэтому `spawn()`, `output()` и `status()` стоят в одном файле ([`HELPERS`]).
+//!
 //! Нынешние нарушения в окне перечислены в `exceptions.txt`, и список только убывает. Чего здесь не поймать: чтения готового без таймера и без
 //! потока. Такая служба остановилась бы вместе с кадрами, и это видно сразу.
 
@@ -44,6 +47,10 @@ const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "Fil
 const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
 /// Инструменты служб: здесь диску и место.
 const TOOLS: &[&str] = &["src/session/works/tools.rs", "src/session/works/drafts.rs"];
+/// Где службам заводят процессы.
+const HELPERS: &str = "src/session/works/helpers.rs";
+/// Чем запускают команду. У потока `spawn` всегда с телом, а у команды скобки пусты.
+const STARTS: &[&str] = &["spawn", "output", "status"];
 const PANELS: &str = "src/ui/";
 
 /// Потоки, которые службами не бывают: без них окно не ответит человеку или системе.
@@ -85,8 +92,13 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
             }
         } else if file.path.starts_with(PANELS) {
             scan_for_disk(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
-        } else if file.path.starts_with(WORKS) && !TOOLS.contains(&file.path.as_str()) {
-            scan_for_disk(&file.trees, &[DISK], &mut found);
+        } else if file.path.starts_with(WORKS) {
+            if !TOOLS.contains(&file.path.as_str()) {
+                scan_for_disk(&file.trees, &[DISK], &mut found);
+            }
+            if file.path != HELPERS {
+                scan_for_processes(&file.trees, &mut found);
+            }
         }
         findings.extend(found.into_iter().map(|(target, line)| Finding {
             rule: "service",
@@ -130,6 +142,25 @@ fn scan(trees: &[Tree], file: &str, found: &mut Vec<(String, u32)>) {
                 let executor = trees.get(at + 1).and_then(Tree::ident);
                 if let Some(executor) = executor.filter(|own| !is_named(OWN_EXECUTORS, own)) {
                     found.push((format!("dyn {executor}"), *line));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `command.spawn()` и ему подобное: точка, имя и пустые скобки.
+fn scan_for_processes(trees: &[Tree], found: &mut Vec<(String, u32)>) {
+    for (at, tree) in trees.iter().enumerate() {
+        match tree {
+            Tree::Group { trees, .. } => scan_for_processes(trees, found),
+            Tree::Ident { name, line } if STARTS.contains(&name.as_str()) => {
+                let is_method = at
+                    .checked_sub(1)
+                    .is_some_and(|dot| trees[dot].is_punct("."));
+                let is_bare = matches!(trees.get(at + 1), Some(Tree::Group { trees, .. }) if trees.is_empty());
+                if is_method && is_bare {
+                    found.push((format!("process.{name}"), *line));
                 }
             }
             _ => {}

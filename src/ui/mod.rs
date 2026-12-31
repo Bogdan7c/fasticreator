@@ -23,6 +23,8 @@ pub mod variants;
 /// Подписи о том, на что указали и что открыли чужие программы.
 pub mod program_notes;
 pub mod status_bar;
+mod strip_button;
+mod works_strip;
 // Меню файла проекта в шапке окна: New, Open, Save, Save As и autosave.
 pub mod file_menu;
 // Меню компоновки в шапке окна: панели, масштаб интерфейса и возврат компоновки.

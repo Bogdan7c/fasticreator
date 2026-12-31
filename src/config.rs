@@ -59,6 +59,7 @@ pub struct LayoutConfig {
     pub inspector_rows: InspectorRowsLayout,
     /// На что указывают чужие программы.
     pub pointing: PointingLayout,
+    pub works: WorksLayout,
     pub variants: VariantsLayout,
 }
 
@@ -108,6 +109,16 @@ pub struct PointingLayout {
     pub button_text: f32,
     /// Доля свободного места полосы, которую подпись занимает, пока рядом стоит сообщение.
     pub beside_notice: f32,
+}
+
+/// Работы, которых ждёт человек, в служебной полосе. Кнопки у них те же, что у подписи о чужой программе.
+#[derive(Debug, Clone)]
+pub struct WorksLayout {
+    /// Дальше этого слова обрезаются.
+    pub width: f32,
+    pub gap: f32,
+    /// Сделанное быстрее в полосе не мелькает.
+    pub appears_after: std::time::Duration,
 }
 
 /// Сетка нот под дорожками.
@@ -322,6 +333,11 @@ impl Default for LayoutConfig {
                 tick: 16.0,
                 mark: 2.0,
                 dash: [4.0, 3.0],
+            },
+            works: WorksLayout {
+                width: 340.0,
+                gap: 8.0,
+                appears_after: std::time::Duration::from_millis(400),
             },
             pointing: PointingLayout {
                 line: 2.0,

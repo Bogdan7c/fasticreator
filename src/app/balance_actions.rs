@@ -72,7 +72,9 @@ impl EditorApp {
         let state = self.controller.work_state(&awaited.work);
         if !state.is_over() {
             let share = match state {
-                JobState::Running { progress } => progress.unwrap_or_default(),
+                JobState::Running { progress } | JobState::Publishing { progress } => {
+                    progress.unwrap_or_default()
+                }
                 _ => 0.0,
             };
             self.state.balance_progress = Some(share);

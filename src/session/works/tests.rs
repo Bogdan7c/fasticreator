@@ -39,7 +39,7 @@ use protocol::{
 };
 use serde_json::json;
 use stands::{
-    Deaf, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stumbling, Teaching,
+    Deaf, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stumbling, Surveying, Teaching,
 };
 use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -129,6 +129,7 @@ impl Bench {
         services.push(Arc::new(Of(Helping {
             processes: Arc::clone(&processes),
         })));
+        services.push(Arc::new(Of(Surveying)));
         services.push(Arc::new(Of(Teaching {
             gate: ready.clone(),
         })));

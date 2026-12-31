@@ -128,7 +128,8 @@ fn a_stop_on_the_way_spares_only_what_is_already_placed() {
         let job = bench.orders(bench.owner, "file.write", input);
         bench.ready.open();
         bench.moves.wait_for_work();
-        assert_eq!(bench.job(job).state, JobState::Publishing);
+        let state = bench.job(job).state;
+        assert!(matches!(state, JobState::Publishing { .. }), "{state:?}");
         let session = bench.host.session();
         session.cancel_job(bench.owner, job).unwrap();
         assert_eq!(bench.job(job).state, JobState::Stopping);

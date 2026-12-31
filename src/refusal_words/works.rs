@@ -35,6 +35,21 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::EXECUTORS_STUCK) => {
             "The editor is still waiting for a disk that does not answer. Check it and try again."
         }
+        Some(reasons::JOB_SILENT) => {
+            let seconds = number("seconds").unwrap_or_default();
+            return format!(
+                "The disk or the network gave no answer for {seconds} seconds, and this was stopped. Check it and try again."
+            );
+        }
+        Some(reasons::TOO_MANY_ORDERS) => {
+            "Too many requests are waiting for a disk. Try again when they finish."
+        }
+        Some(reasons::PLACE_TAKEN) => {
+            "Another file is already there. It was left as it is, and nothing was saved."
+        }
+        Some(reasons::HELPER_NOT_STARTED) => {
+            return format!("A helper program could not start{why}.");
+        }
         Some(reasons::CRASHED) => "This work has failed inside the editor. The project is intact.",
         Some(reasons::MODEL_NETWORK) => {
             "The download stopped: check the internet connection. It continues from the same place."
@@ -102,6 +117,7 @@ mod tests {
             let refusal = Refusal::new(RefusalCode::Failed).because(reason);
             let refusal = refusal.with("why", "permission denied");
             refusal
+                .with("seconds", 30)
                 .with("needed", 2_000_000_000_u64)
                 .with("free", 5_000_000)
         };
@@ -111,6 +127,10 @@ mod tests {
             reasons::SOUND_SILENT,
             reasons::ENGINE_FAILED,
             reasons::EXECUTORS_STUCK,
+            reasons::JOB_SILENT,
+            reasons::TOO_MANY_ORDERS,
+            reasons::PLACE_TAKEN,
+            reasons::HELPER_NOT_STARTED,
             reasons::CRASHED,
             reasons::MODEL_NETWORK,
             reasons::MODEL_DAMAGED,
@@ -139,6 +159,7 @@ mod tests {
         }
         assert!(texts.contains(&"Not enough disk space: 2.0 GB needed, 5 MB free.".to_owned()));
         assert!(texts.contains(&"The model could not be saved: permission denied.".to_owned()));
+        assert!(texts.iter().any(|text| text.contains("for 30 seconds")));
     }
 
     /// Отказ движка звучит теми же словами, что и у показа: файл назван, если его узнали.

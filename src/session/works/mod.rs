@@ -24,9 +24,17 @@ pub mod balance;
 mod clerk;
 mod craft;
 mod crew;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
+)]
 mod drafts;
 #[cfg(test)]
 pub mod fake;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "помощника пока не заводит ни одна служба")
+)]
 mod helpers;
 mod known_models;
 pub mod models;

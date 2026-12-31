@@ -16,7 +16,7 @@ use super::{
     files::access_of_all,
     lock::shielded,
     package::{moves_on, report_by_snapshots},
-    state::{Inside, Site, told as numbered},
+    state::{Ground, Inside, Site, told as numbered},
     typed::{refusal_of_own, unexpected},
 };
 use crate::{
@@ -414,17 +414,21 @@ fn check_permitted(
     };
     let held = permit.needs().into_iter().find(|need| {
         matches!(need.right, Right::EditDirectly | Right::EditOwnVariant)
-            && need.variant == Some(variant)
+            && need.variant.is_none_or(|own| own == variant)
     });
     let held = held.ok_or_else(|| lacking(Right::EditDirectly))?;
-    let site = Site::held(variant, held.right);
+    // Работе обо всём проекте право дают без названной ветки. Получить такое труднее: выданного на одну ветку мало, а запрет в любой — запрет.
+    let ground = match held.variant {
+        Some(_) => Ground::One(Site::held(variant, held.right)),
+        None => Ground::Whole,
+    };
     for Access { right, path } in access_of_all(&operations::record(commands)) {
         let is_held = match &path {
             Some(path) => {
                 let path = Path::new(path);
                 own_files.iter().any(|own| own == path) || permit.is_for_file(right, path)
             }
-            None => permit.is_for(&site.need(right)),
+            None => permit.is_for(&ground.need(right)),
         };
         if !is_held {
             return Err(lacking(right));

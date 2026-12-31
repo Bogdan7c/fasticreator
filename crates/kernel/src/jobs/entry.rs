@@ -234,7 +234,12 @@ impl Entry {
                 progress: *progress,
             },
             Stage::Paused => JobState::Paused,
-            Stage::Publishing { then: None, .. } => JobState::Publishing,
+            Stage::Publishing {
+                then: None,
+                progress,
+            } => JobState::Publishing {
+                progress: *progress,
+            },
             Stage::Publishing { then: Some(_), .. } | Stage::Stopping { .. } => JobState::Stopping,
         }
     }

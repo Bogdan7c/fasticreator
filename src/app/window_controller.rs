@@ -13,9 +13,12 @@
 #[path = "window_variants.rs"]
 mod variants;
 /// Просьбы окна к службам.
+#[path = "wanted_works.rs"]
+mod wanted_works;
 #[path = "window_works.rs"]
 mod works;
 pub(super) use variants::NotShown;
+use wanted_works::WantedWorks;
 pub(super) use works::DoneWork;
 
 use crate::editor::{
@@ -94,6 +97,8 @@ pub struct WindowController {
     ended_works: Vec<Job>,
     /// Составляет просьбы к службам: ждать ответа окну нельзя.
     clerk: Clerk,
+    /// Что из них ещё не кончилось.
+    wanted: WantedWorks,
 }
 
 /// Версия документа, которую не спутать ни с такой же в другой ветке, ни с такой же в другом проекте.
@@ -130,6 +135,7 @@ impl WindowController {
             variants: Vec::new(),
             ended_works: Vec::new(),
             clerk,
+            wanted: WantedWorks::default(),
         };
         controller.look_at_variants();
         controller.tell_the_look();
@@ -183,14 +189,14 @@ impl WindowController {
                 Ok(batch) => {
                     has_missed |= batch.gap.is_some();
                     let is_last = batch.events.len() < NEWS_AT_ONCE;
-                    let ended = batch
-                        .events
-                        .into_iter()
-                        .filter_map(|event| match &event.body {
-                            EventBody::Job { job } if job.state.is_over() => Some(Job::clone(job)),
-                            _ => None,
-                        });
-                    self.ended_works.extend(ended);
+                    for event in batch.events {
+                        if let EventBody::Job { job } = &event.body {
+                            self.wanted.hear(job);
+                            if job.state.is_over() {
+                                self.ended_works.push(Job::clone(job));
+                            }
+                        }
+                    }
                     if is_last {
                         break;
                     }

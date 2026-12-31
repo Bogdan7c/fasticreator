@@ -5,8 +5,8 @@ use crate::{
     library::LibraryTab,
     model::ids::MediaId,
     model::sound_care::LoudnessTarget,
-    session::works::fake::{spoken_film, spoken_film_from, voice},
-    state::{player::TransportAction, track_tool::NetworkView},
+    session::works::fake::{ENDLESS, spoken_film, spoken_film_from, voice},
+    state::{player::TransportAction, track_tool::NetworkView, works::WorkStage},
     ui::{file_menu::FileMenuChoice, left_library::TranscriptAction},
 };
 use client::protocol::{Job, JobState, Refusal};
@@ -507,4 +507,158 @@ fn one_permission_is_enough_for_one_balance() {
     let refused = bench.answers(CHANGES, "Don’t allow", order).unwrap_err();
     assert_eq!(refused.refusal().unwrap().code, RefusalCode::Forbidden);
     assert_eq!(master(&mut bench), after);
+}
+
+/// Файл, который читают без конца, в папке, открытой и программе.
+fn endless_file(bench: &Bench, name: &str) -> PathBuf {
+    let file = bench.folder.file(&format!("{name}-{ENDLESS}.wav"));
+    std::fs::copy(voice(), &file).unwrap();
+    file
+}
+
+fn stages(window: &mut Window) -> Vec<WorkStage> {
+    let works = window.app().state.works.iter();
+    works.map(|work| work.stage.clone()).collect()
+}
+
+fn is_told(window: &Window, words: &str) -> bool {
+    window.harness.query_by_label(words).is_some()
+}
+
+const CHECKING: &str = "Checking a replacement file";
+const STOP_CHECKING: &str = "Stop: Checking a replacement file";
+
+/// Человек указал файл, а диск его не отдаёт. Полоса внизу говорит, чего он ждёт, и останавливает это: у самой замены своего места в окне нет.
+#[test]
+fn the_window_shows_what_it_waits_for_and_stops_it() {
+    let mut bench = with_a_voice();
+    let file = endless_file(&bench, "mine");
+    let app = bench.window.app();
+    let media = app.document().media_sources()[0].id();
+    let before = app.document().clone();
+    app.request_relink(media, &file);
+    bench.window.settle();
+    assert_eq!(bench.window.app().state.works.len(), 1);
+    assert!(!is_told(&bench.window, STOP_CHECKING), "мелькнуло");
+    bench.window.wait_until("работа видна", |window| {
+        is_told(window, &format!("{CHECKING}…"))
+    });
+    assert_eq!(
+        stages(&mut bench.window),
+        [WorkStage::Underway { share: None }]
+    );
+    bench.window.click_control(STOP_CHECKING);
+    bench.window.wait_until("остановлена", |window| {
+        window.app().relinks.is_empty() && window.app().state.works.is_empty()
+    });
+    assert!(!is_told(&bench.window, STOP_CHECKING));
+    assert_eq!(*bench.window.app().document(), before);
+}
+
+/// Очередь занята чужой программой. Человек видит, за кем стоит, уходит из очереди, а её работа идёт дальше. Освободилось — дошло и до него.
+#[test]
+fn the_window_says_who_is_ahead() {
+    let mut bench = with_a_voice();
+    let [hers, mine] = ["hers", "mine"].map(|name| endless_file(&bench, name));
+    let media = bench.window.app().document().media_sources()[0].id();
+    let helper = bench.helper();
+    let input = json!({ "media": format!("media:{}", media.value()), "path": hers });
+    let ahead = helper.order("media.source.relink", input).unwrap().job;
+    let deadline = Instant::now() + PATIENCE;
+    let is_running = |job: &Job| job.id == ahead && matches!(job.state, JobState::Running { .. });
+    while !helper.situation().unwrap().jobs.iter().any(is_running) {
+        assert!(Instant::now() < deadline, "чужая работа не началась");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for is_patient in [false, true] {
+        bench.window.app().request_relink(media, &mine);
+        let words = format!("{CHECKING}: waiting for Helper to finish");
+        bench.window.wait_until("сказано, за кем", |window| {
+            is_told(window, &words)
+        });
+        if is_patient {
+            helper.cancel_job(ahead).unwrap();
+            bench.window.wait_until("очередь дошла", |window| {
+                stages(window) == [WorkStage::Underway { share: None }]
+            });
+        }
+        bench.window.click_control(STOP_CHECKING);
+        bench.window.wait_until("остановлена", |window| {
+            window.app().state.works.is_empty()
+        });
+        let job = helper.situation().unwrap().jobs;
+        let job = job.iter().find(|job| job.id == ahead).unwrap();
+        assert_eq!(job.state.is_over(), is_patient, "{job:?}");
+    }
+}
+
+/// Работ две: видна первая, а за числом остальных — список, и останавливают в нём именно ту, на которую нажали.
+#[test]
+fn every_awaited_work_can_be_stopped() {
+    let mut bench = with_a_voice();
+    let file = endless_file(&bench, "mine");
+    let app = bench.window.app();
+    let media = app.document().media_sources()[0].id();
+    app.request_relink(media, &file);
+    app.tracking_network.fetch(&app.controller);
+    app.fake_models.wait_for(HOLDER);
+    bench.window.wait_until("видны обе", |window| {
+        window.harness.query_by_label("1 more running").is_some()
+    });
+    bench.window.click_control("1 more running");
+    bench
+        .window
+        .click_control("Stop: Downloading neural networks");
+    bench.window.wait_until("скачивание остановлено", |window| {
+        window.app().state.works.len() == 1
+    });
+    let left = &bench.window.app().state.works[0];
+    assert_eq!(left.doing, CHECKING);
+    assert!(matches!(left.stage, WorkStage::Underway { .. }));
+    let network = &bench.window.app().state.track_tool.network;
+    assert!(
+        matches!(network, NetworkView::Missing { .. }),
+        "{network:?}"
+    );
+}
+
+/// Модель как раз встаёт на место, и человек это видит: доля не падает до нуля, а Stop на месте.
+#[test]
+fn a_share_does_not_fall_while_the_result_moves_in() {
+    let mut bench = Bench::new();
+    let models = bench.window.app().fake_models.clone();
+    let gate = crate::session::works::fake::Gate::default();
+    models.before_publishing({
+        let gate = gate.clone();
+        move || gate.pass()
+    });
+    let app = bench.window.app();
+    app.tracking_network.fetch(&app.controller);
+    let share = |window: &mut Window| match stages(window)[..] {
+        [WorkStage::Underway { share }] => share.unwrap_or_default(),
+        _ => 0.0,
+    };
+    models.wait_for(HOLDER);
+    models.bring(HOLDER, 30_000_000);
+    bench
+        .window
+        .wait_until("доля видна", |window| share(window) > 0.0);
+    let before = share(&mut bench.window);
+    models.finish(HOLDER, Ok(()));
+    gate.wait_for_work();
+    bench.window.settle();
+    let is_moving = |job: &Job| matches!(job.state, JobState::Publishing { .. });
+    let (session, person) = bench.window.app().controller.line_for_reading();
+    let job = (1..).map(protocol::JobId);
+    let job = job.map_while(|id| session.job(person, id).ok()).last();
+    assert!(job.as_ref().is_some_and(is_moving), "{job:?}");
+    assert!(share(&mut bench.window) >= before);
+    bench.window.wait_until("Stop виден", |window| {
+        is_told(window, "Stop: Downloading neural networks")
+    });
+    gate.open();
+    models.finish(SURFACES, Ok(()));
+    bench
+        .window
+        .wait_until("готово", |window| window.app().state.works.is_empty());
 }

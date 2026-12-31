@@ -7,6 +7,7 @@ mod sound;
 mod speed;
 mod transcript;
 mod voice;
+mod works;
 
 use super::EditorApp;
 use crate::config::AppConfig;
@@ -463,12 +464,18 @@ fn editing_states_raster_regressions() {
 }
 
 #[test]
+fn awaited_works_raster_regressions() {
+    works::gallery(Evidence::Compare);
+}
+
+#[test]
 #[ignore = "Explicit candidate generator; inspect images before copying any accepted golden"]
 fn capture_visual_candidates() {
     size_matrix(Evidence::CaptureCandidates);
     state_gallery(Evidence::CaptureCandidates);
     interaction_gallery(Evidence::CaptureCandidates);
     light_gallery(Evidence::CaptureCandidates);
+    works::gallery(Evidence::CaptureCandidates);
 }
 
 struct ImportPicker;
