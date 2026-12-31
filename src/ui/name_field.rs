@@ -1,4 +1,5 @@
 //! Поле имени во всплывающем окне: так называют стиль титра или набор настроек.
+use crate::widgets::keyboard::take_keyboard;
 use crate::{
     config::AppConfig,
     theme::shape::BUTTON_HEIGHT,
@@ -7,7 +8,7 @@ use crate::{
         control::Availability,
     },
 };
-use egui::{Key, Response, TextEdit, Ui};
+use egui::{Id, Key, Response, TextEdit, Ui};
 
 const NAME_WIDTH: f32 = 180.0;
 
@@ -17,9 +18,19 @@ pub(crate) struct NameField {
     pub(crate) entered: Option<String>,
 }
 
+/// Поле имени с этой подсказкой в этом окне.
+fn field_id(ui: &Ui, hint: &str) -> Id {
+    ui.id().with(hint)
+}
+
+/// Отдаёт клавиатуру полю, которое нарисуют в следующем кадре: так набранное сразу после щелчка не достаётся сочетаниям окна.
+pub(crate) fn open(ui: &Ui, hint: &str) {
+    take_keyboard(ui.ctx(), field_id(ui, hint));
+}
+
 /// `opener` — кнопка, которая открыла окно: каждый раз имя начинают с чистого листа.
 pub(crate) fn show(ui: &mut Ui, opener: &Response, hint: &str, config: &AppConfig) -> NameField {
-    let id = ui.id().with(hint);
+    let id = field_id(ui, hint);
     let mut name = if opener.clicked() {
         String::new()
     } else {
@@ -29,7 +40,7 @@ pub(crate) fn show(ui: &mut Ui, opener: &Response, hint: &str, config: &AppConfi
     let shown = ui.horizontal(|row| {
         // Поле ниже кнопки: без общей высоты строки оно прижалось бы к верху.
         row.set_min_height(BUTTON_HEIGHT);
-        let line = TextEdit::singleline(&mut name).hint_text(hint);
+        let line = TextEdit::singleline(&mut name).id(id).hint_text(hint);
         let field = row.add(line.desired_width(NAME_WIDTH));
         let is_confirmed = field.lost_focus() && row.input(|input| input.key_pressed(Key::Enter));
         let availability = if name.trim().is_empty() {

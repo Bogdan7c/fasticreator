@@ -43,6 +43,7 @@ impl Pass {
             return false;
         };
         self.would_move_the_click(rest)
+            || self.would_type_before_the_click(event)
             || self.would_move_the_drag(event)
             || self.would_hide_the_drag(event)
     }
@@ -105,6 +106,20 @@ impl Pass {
             next,
             Some(Event::PointerButton { pos, pressed: true, .. }) if click.distance(*pos) <= self.reach
         )
+    }
+
+    /// Набранное после щелчка: щелчок мог открыть поле, и буквы должны достаться ему, а не сочетаниям окна.
+    fn would_type_before_the_click(&self, event: &Event) -> bool {
+        let is_typing = matches!(
+            event,
+            Event::Key { pressed: true, .. }
+                | Event::Text(_)
+                | Event::Paste(_)
+                | Event::Copy
+                | Event::Cut
+                | Event::Ime(_)
+        );
+        self.released_at.is_some() && is_typing
     }
 
     /// Нажали и сразу повели: тащить должны то, на чём нажали, а не то, куда уже увели.

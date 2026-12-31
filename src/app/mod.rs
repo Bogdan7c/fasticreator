@@ -10,6 +10,8 @@ mod keys_in_turn;
 mod music_handle_tests;
 #[cfg(test)]
 mod note_tests;
+#[cfg(test)]
+mod open_field_tests;
 mod playback_bridge;
 mod row_desk;
 mod sequences;

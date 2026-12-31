@@ -14,7 +14,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role, ve
 use egui_kittest::kittest::Queryable as _;
 
 /// Клип с размытием, виньеткой и коррекцией — в таком порядке.
-fn graded() -> (Window, ClipId) {
+pub(super) fn graded() -> (Window, ClipId) {
     let mut window = Window::new();
     window.harness.set_size(vec2(1360.0, 1100.0));
     let clip = window.video(0);
@@ -209,13 +209,13 @@ fn the_buttons_add_a_second_correction_or_lead_to_the_effects() {
     assert_eq!(window.app().state.library.tab, LibraryTab::Effects);
 }
 
-fn header(window: &Window, name: &str) -> Rect {
+pub(super) fn header(window: &Window, name: &str) -> Rect {
     let label = format!("{name} folder");
     window.harness.get_by_label(&label).rect()
 }
 
 /// Имена правок; лежащие в папке — с её именем впереди.
-fn layout(window: &Window, clip: ClipId) -> Vec<String> {
+pub(super) fn layout(window: &Window, clip: ClipId) -> Vec<String> {
     let document = window.harness.state().document();
     let stack = document.clip(clip).unwrap().effects();
     let instances = stack.instances().iter();

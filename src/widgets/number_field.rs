@@ -16,8 +16,8 @@
 use core::ops::RangeInclusive;
 
 use egui::{
-    Align, Align2, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Context, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect,
+    Response, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
     text::{CCursor, CCursorRange},
     text_edit::TextEditState,
 };
@@ -410,7 +410,7 @@ impl<'a> NumberField<'a> {
         // или одну его половину до точки, и новое число приписалось бы к остатку старого.
         if !resumed || response.double_clicked() {
             // Выделение ставим в память текстового ввода egui.
-            select_all(ui, id, &text);
+            select_all(ui.ctx(), id, &text);
         }
         // Что произошло со значением в этом кадре.
         let edit = self.finish_editing(ui, id, &response, &text);
@@ -736,12 +736,10 @@ pub(crate) fn parse_value(text: &str) -> Option<f64> {
 }
 
 /// Выделить весь текст поля: первый же ввод заменяет прежнее.
-pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
-    // Состояние текстового ввода egui: у него хранится выделение.
-    let Some(mut state) = TextEdit::load_state(ui.ctx(), id) else {
-        // Без состояния выделять нечего: ввод ещё не создал его.
-        return;
-    };
+pub(crate) fn select_all(context: &Context, id: Id, text: &str) {
+    // Состояние текстового ввода egui: у него хранится выделение. Поля может ещё не быть на экране — тогда состояние заводят здесь,
+    // и поле встретит первые буквы уже с выделением.
+    let mut state = TextEdit::load_state(context, id).unwrap_or_default();
     // Конец строки в символах, а не в байтах: так выделение не разорвёт многобайтный символ.
     let end = CCursor::new(text.chars().count());
     // Выделяем всё число целиком.
@@ -749,7 +747,7 @@ pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
         .cursor
         .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
     // Возвращаем состояние в память egui.
-    TextEdit::store_state(ui.ctx(), id, state);
+    TextEdit::store_state(context, id, state);
 }
 
 #[cfg(test)]

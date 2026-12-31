@@ -377,6 +377,7 @@ fn save_row(
     if !is_naming {
         if menu_row(menu, "Save this curve…", config).clicked() {
             menu.data_mut(|kept| kept.insert_temp(id, true));
+            name_field::open(menu, "Curve name");
         }
         return;
     }

@@ -21,6 +21,7 @@ pub mod control;
 // Числовое поле с вводом текстом, перетаскиванием и единицами измерения.
 /// Клавиши, с которыми щёлкнули.
 pub mod hand;
+pub mod keyboard;
 /// Имя, которое правят на месте.
 pub mod name_field;
 pub mod number_field;
