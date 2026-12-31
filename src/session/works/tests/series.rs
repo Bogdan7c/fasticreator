@@ -138,3 +138,82 @@ fn the_window_sees_one_order() {
     }
     assert_eq!(look().counted, counted(3));
 }
+
+/// Пишет каждое слово в свой файл, под именем по содержимому, и запоминает, по чему его узнают после падения.
+struct Printing {
+    folder: std::path::PathBuf,
+    known: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl craft::Craft for Printing {
+    type Input = Words;
+    type Errand = String;
+
+    fn described(&self) -> Described {
+        Described {
+            id: "words.print",
+            ..Listening.described()
+        }
+    }
+
+    fn yields(&self) -> Yields<Words> {
+        Spelling(Gate::default()).yields()
+    }
+
+    fn order(&self, input: Words, asking: &Asking<'_>) -> Result<craft::Ordered<String>, Refusal> {
+        Spelling(Gate::default()).order(input, asking)
+    }
+
+    fn inputs(&self, _: &String, _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(
+        &self,
+        word: &String,
+        underway: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        let draft = underway.draft(drafts::Place::ByContent {
+            folder: self.folder.clone(),
+            extension: "txt".to_owned(),
+            part: 0,
+        })?;
+        std::fs::write(draft.path(), word).unwrap();
+        let file = draft.seal()?;
+        let words = file.made_for().unwrap().to_owned();
+        self.known.lock().unwrap().push((word.clone(), words));
+        Ok(craft::Made::told(Default::default()).with_files([file]))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Просьба у частей одна, а файлы разные. Узнавай их после падения по одной просьбе — файл первой части сошёл бы за вторую. Повтор той же просьбы узнаёт каждый.
+#[test]
+fn files_of_one_order_are_told_apart() {
+    let place = endings::Place::new("printed-list");
+    let known = Arc::<Mutex<Vec<(String, String)>>>::default();
+    let service = Printing {
+        folder: place.folder(),
+        known: Arc::clone(&known),
+    };
+    let bench = Bench::serving(Arc::new(Of(service)), |tools| tools.drafts = place.book());
+    let print = || {
+        let input = json!({ "words": ["one", "two"] });
+        let told = bench.acts(bench.owner, "words.print", input).unwrap();
+        for job in told["jobs"].as_array().unwrap() {
+            let state = bench.ended(JobId(job.as_u64().unwrap()));
+            assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+        }
+        let mut known = std::mem::take(&mut *known.lock().unwrap());
+        known.sort();
+        known
+    };
+    let first = print();
+    assert_eq!(first.len(), 2);
+    assert_ne!(first[0].1, first[1].1, "два файла под одними словами");
+    assert_eq!(print(), first);
+}
