@@ -8,9 +8,7 @@
 //! которую никто не начнёт.
 use super::service::crashed;
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
-#[cfg(test)]
-use protocol::JobId;
-use protocol::{Action, JobState, Refusal, RefusalCode};
+use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -129,6 +127,22 @@ impl Ticket {
     /// То же без счёта.
     pub fn state(&self, session: &Session, link: Link) -> JobState {
         self.look(session, link).state
+    }
+
+    /// Как дела у каждой из `count` работ заказа, в том порядке, в каком о них просили. Отказали всему заказу — так кончилась каждая.
+    pub fn each(&self, session: &Session, link: Link, count: usize) -> Vec<JobState> {
+        let placed = match *self.fate() {
+            Fate::Taken(PlacedOrder::Series { first, .. }) => Some(first),
+            _ => None,
+        };
+        let Some(first) = placed else {
+            return vec![self.state(session, link); count];
+        };
+        let state = |at: u64| {
+            let job = session.job(link, JobId(first.0 + at));
+            job.map_or_else(|refusal| JobState::Failed { refusal }, |job| job.state)
+        };
+        (0_u64..).take(count).map(state).collect()
     }
 
     /// Больше не нужно, и неважно, успела ли из просьбы выйти работа. Кончилась сама — останавливать нечего.

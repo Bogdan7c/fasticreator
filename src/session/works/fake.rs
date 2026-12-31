@@ -1,6 +1,7 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
-    Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
+    Afresh, Choices, Chosen, DraftBook, Examine, Examined, Followed, ModelShelf, NewDrawing, Tools,
+    attention::Attention,
 };
 use crate::{
     engine::{
@@ -144,6 +145,7 @@ pub fn spoken_film_with_music() -> Project {
 
 /// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
+    let afresh = Afresh::default();
     Tools {
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
@@ -151,7 +153,9 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
-        afresh: Default::default(),
+        pages: Followed::new(afresh.clone()),
+        afresh,
+        fonts: crate::drawings::fonts_with(None),
     }
 }
 
@@ -160,6 +164,13 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        new_drawing: NewDrawing {
+            share: 0.5,
+            length: Time::from_ticks(3 * TICKS_PER_SECOND),
+            follows_file: true,
+        },
+        tables_follow_files: true,
+        files_checked_every: Duration::from_millis(5),
     })
 }
 

@@ -157,6 +157,16 @@ operations::reasons! {
 
     // Службы: файлы и речь.
     CAPTIONS_NONE = "captions.none", "В этом монтаже нет ни одного субтитра, который видит зритель: писать в файл нечего.";
+    MEDIA_FILE_CLOSED = "media.file_closed", "Открыть этот файл системе не разрешено.";
+    MEDIA_NOT_A_FILE = "media.not_a_file", "Под этим именем не файл, а папка, труба или устройство.";
+    MEDIA_FILE_TOO_LARGE = "media.file_too_large", "Файл слишком велик: такие читают целиком, и предел в байтах назван в most.";
+    MEDIA_FILE_RESTLESS = "media.file_restless", "Файл меняется чаще, чем на него смотрят, и прочесть его не выходит. Обновится он, когда успокоится.";
+    MEDIA_DISK_SILENT = "media.disk_silent", "Диск, на котором лежит файл, не отвечает.";
+    MEDIA_NO_FILE = "media.no_file", "Перечитывать нечего: эта вещь сделана в редакторе, а не взята из файла.";
+    MEDIA_NOT_WANTED = "media.not_wanted", "Пока файл читали, того, для чего его просили, не стало.";
+    DRAWING_UNREADABLE = "drawing.unreadable", "Файл — не рисунок SVG, или нарисовать в нём нечего. Что с ним не так, сказано в why.";
+    TABLE_UNREADABLE = "table.unreadable", "Таблица не прочиталась. Что с ней не так, сказано в why.";
+    TABLE_IS_WORKBOOK = "table.is_workbook", "Книги электронных таблиц не читаются. Сохраните её как CSV и ввезите этот файл.";
 
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";

@@ -276,7 +276,11 @@ macOS отвечает «connection refused» и живому редактору
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
 | `captions.export` | `path`, `replaces`, `place` | `read_content`, `write_files` |
+| `drawing.import` | `paths`, `variant` | `edit_directly`, `read_files` |
+| `drawing.refresh` | `graphic`, `path`, `variant` | `edit_directly`, `read_files` |
 | `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
+| `table.import` | `paths`, `variant` | `edit_directly`, `read_files` |
+| `table.refresh` | `table`, `path`, `variant` | `edit_directly`, `read_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -359,6 +363,15 @@ macOS отвечает «connection refused» и живому редактору
   обязана быть: нет её — `export.no_folder`. `place` — чьи субтитры; не назван — главного монтажа ветки, которую вы показываете. Нет ни одного видимого —
   `captions.none`. Место занято — `works.place_taken`: согласны заменить этот файл — пришлите его `lies` в `replaces`. Итог — `captions`, сколько их записано.
   Субтитры поправили, пока файл писался, — `outdated`: закажите ещё раз.
+- **`drawing.import`** и **`table.import`** ввозят рисунки SVG и таблицы CSV. `paths` — полные пути; на каждый файл своя работа и свой шаг отмены, поэтому битый
+  не роняет остальных. Итог рисунка — `graphic`, номер графики в библиотеке, `skipped`, чего в неё взять не вышло, и `replaced_fonts`, шрифты, которых здесь нет.
+  Итог таблицы — `table`, `rows` и `oddities`, что показалось странным: виды и номера строк с нуля. Книги Excel, OpenDocument и Numbers не читаются
+  (`table.is_workbook`): сохраните их как CSV. Файлы крупнее 64 МБ — `media.file_too_large`.
+- **`drawing.refresh`** и **`table.refresh`** перечитывают файл вещи: то же самое содержимое в историю ничего не добавит, `changed` в итоге скажет `false`. С `path`
+  вещь берётся из другого файла и дальше идёт за ним: места на монтаже и правки руками остаются. За файлами, за которыми вещь идёт, редактор смотрит сам, во всех
+  ветках, и просить об этом не нужно. Отменили такую правку — второй раз он её не навяжет, пока файл не сменится снова.
+- Почему файл сейчас не читается, говорят **`drawing.problems`** и **`table.problems`** (право `read_content`): вещь, путь и тот же отказ, каким кончилась бы работа.
+  `media.file_restless` — файл меняется чаще, чем на него смотрят, `media.disk_silent` — диск не отвечает. Сама вещь при этом цела.
 - **`sound.hear`** слушает файл или клип с инструментом. Редактор делает это сам, как только под звук что-нибудь движется, поэтому просить нужно редко: например,
   чтобы звук был готов раньше правки. Итог — `heard`: файла не прочитать, и движения под него стоят — тоже ответ, `false`, а не отказ. У файла без звука отказ
   `media.has_no_sound`, у клипа, в котором нечему играть, — `sound.silent`.

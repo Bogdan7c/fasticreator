@@ -1,15 +1,20 @@
 //! Подставное для служб о файлах и звуке: окно и ряд проверяются с ними без настоящих записей.
 use super::{
+    FilesInput,
     captions::CaptionsInput,
     hear::{Ears, HearInput, path_of},
 };
 use crate::{
+    drawings::{ReadDrawing, fonts_with},
+    editor::{CompoundEdit, EditorCommand},
     media::simulated_waveform,
     model::{
         ear::SoundSpectrum,
+        knowledge::Knowledge,
         media::MediaSource,
-        project::{Place, Project},
-        time::{Time, TimeRange},
+        project::{Place, Project, TableEdit},
+        table::{TableFile, TableSpec},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::works::{
         DraftBook,
@@ -18,8 +23,10 @@ use crate::{
     },
     test_support::{TempDir, performed},
 };
+use document::editor::Rehearsal;
 use media_engine::error::EngineError;
-use protocol::VariantId;
+use operations::wire::ids::Numbered as _;
+use protocol::{Value, VariantId};
 use serde_json::json;
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -113,6 +120,102 @@ pub fn trial_of_hearing() -> Trial {
     Stage::of(film, json!(HearInput::of_clip(drum)))
 }
 
+/// Монтаж с рисунком и таблицей из этих файлов.
+pub fn film_with_pages(drawing: &Path, table: &Path) -> Project {
+    let mut film = spoken_film().0;
+    let read = ReadDrawing::read(drawing, SUN.as_bytes(), &fonts_with(None)).unwrap();
+    let frame = film.settings().frame_size();
+    let table = TableSpec {
+        name: "cities.csv".to_owned(),
+        sheet: sheets::read_file(CITIES.as_bytes()).unwrap().sheet,
+        file: Some(TableFile {
+            path: table.to_string_lossy().into_owned(),
+            is_followed: true,
+        }),
+        mark: None,
+    };
+    let commands = [
+        EditorCommand::Compound(CompoundEdit::AddDrawing {
+            drawing: Box::new(read.fitted(frame, 0.5)),
+            length: Time::from_ticks(TICKS_PER_SECOND),
+        }),
+        EditorCommand::EditTable(TableEdit::Add(table)),
+    ];
+    for command in commands {
+        film =
+            Rehearsal::of(&film, Place::MAIN, vec![command], &Knowledge::default()).into_document();
+    }
+    film
+}
+
+/// Круг на белом листе и таблица из двух городов.
+pub const SUN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+    <circle id="Sun" cx="150" cy="30" r="15" fill="#ff7a3d"/></svg>"##;
+pub const CITIES: &str = "City;People\nKyiv;2 950 000\nLviv;717 000\n";
+
+/// Те же вещи, а файлы у них уже другие: прочитай их служба, документ бы изменился.
+fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
+    let folder = TempDir::new("pages-trial");
+    let (drawing, table) = (folder.file("sun.svg"), folder.file("cities.csv"));
+    std::fs::write(&drawing, SUN.replace("ff7a3d", "0000ff")).unwrap();
+    std::fs::write(&table, "City;People\nOdesa;1 010 000\n").unwrap();
+    let film = film_with_pages(&drawing, &table);
+    let input = input(&film, folder.path());
+    let mut trial = Stage::of(film, input);
+    if let Trial::On(stage) = &mut trial {
+        let every = Duration::from_secs(3600);
+        stage.settings.files_checked_every = every;
+        let pages = &stage.tools.pages;
+        // Держит их сама проверка: вариация с другим путём иначе забыла бы приметы прежнего файла.
+        pages.follow("trial", [drawing, table].into(), every);
+        // Дальше смотреть незачем: приметы известны, и служба знает, чего просить.
+        pages.look_now();
+    }
+    keep(&mut trial, folder);
+    trial
+}
+
+/// Ввезти файл из этой папки.
+fn trial_of_import(file: &str) -> Trial {
+    trial_of_pages(|_, folder| {
+        let path = folder.join(file).to_string_lossy().into_owned();
+        json!(FilesInput::of(vec![path], VariantId::MAIN))
+    })
+}
+
+pub fn trial_of_drawing_import() -> Trial {
+    trial_of_import("sun.svg")
+}
+
+pub fn trial_of_table_import() -> Trial {
+    trial_of_import("cities.csv")
+}
+
+pub fn trial_of_drawing_refresh() -> Trial {
+    trial_of_pages(|film, _| {
+        let graphic = film.drawings().next().unwrap().0.id();
+        json!({ "graphic": graphic.name() })
+    })
+}
+
+pub fn trial_of_table_refresh() -> Trial {
+    trial_of_pages(|film, _| {
+        let table = film.tables().iter().next().unwrap().id();
+        json!({ "table": table.name() })
+    })
+}
+
+/// Папка нужна, пока живы инструменты: у них её и держат.
+fn keep(trial: &mut Trial, folder: TempDir) {
+    if let Trial::On(stage) = trial {
+        let examine = Arc::clone(&stage.tools.examine);
+        stage.tools.examine = Arc::new(move |path, steps| {
+            let _kept = &folder;
+            examine(path, steps)
+        });
+    }
+}
+
 /// Монтаж, где под голосом стоят два субтитра.
 pub fn film_with_captions() -> Project {
     let captions = json!([{"op": "captions.place", "input": {"captions": [
@@ -128,12 +231,7 @@ pub fn trial_of_captions() -> Trial {
     let mut trial = Stage::of(film_with_captions(), json!(input));
     if let Trial::On(stage) = &mut trial {
         stage.tools.drafts = DraftBook::at(folder.file("book"));
-        // Папка нужна, пока живы инструменты: у них её и держат.
-        let examine = Arc::clone(&stage.tools.examine);
-        stage.tools.examine = Arc::new(move |path, steps| {
-            let _kept = &folder;
-            examine(path, steps)
-        });
     }
+    keep(&mut trial, folder);
     trial
 }

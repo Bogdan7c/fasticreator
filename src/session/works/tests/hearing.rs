@@ -15,18 +15,22 @@ use crate::{
 use protocol::ServerMessage;
 
 impl Bench {
-    /// Все работы службы, какие ядро помнит, по порядку.
     fn listenings(&self) -> Vec<Job> {
+        self.jobs_of(HEAR)
+    }
+
+    /// Все работы этой службы, какие ядро помнит.
+    pub(super) fn jobs_of(&self, kind: &str) -> Vec<Job> {
         let session = self.host.session();
         let asked = session.handle(self.owner, RequestId(0), Request::Situation);
         let ServerMessage::Situation { situation, .. } = asked else {
             panic!("ждали положения дел: {asked:?}");
         };
         let jobs = situation.jobs.into_iter();
-        jobs.filter(|job| job.kind == HEAR).collect()
+        jobs.filter(|job| job.kind == kind).collect()
     }
 
-    fn until_so(&self, what: &str, is_so: impl Fn() -> bool) {
+    pub(super) fn until_so(&self, what: &str, is_so: impl Fn() -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !is_so() {
             assert!(Instant::now() < deadline, "не дождались: {what}");

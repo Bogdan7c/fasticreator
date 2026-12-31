@@ -1,12 +1,14 @@
 //! Что в таблице не так. Чинить молча нельзя: человек увидел бы не те числа и не узнал бы об этом.
 use crate::number::NumberReader;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
 
 /// Поимённо называют столько строк, остальные считают.
 const NAMED_ROWS: usize = 5;
 
 /// Странность, с которой таблицу всё же прочитали. Строки нумеруются с нуля.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Oddity {
     /// Кавычку открыли и не закрыли: она проглотила бы весь остаток файла.
     UnclosedQuote,

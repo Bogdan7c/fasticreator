@@ -60,7 +60,7 @@ impl EditorApp {
             self.state.rows.shown = None;
             return;
         };
-        let pause = self.config.background.table_check_interval;
+        let pause = self.workspace.settings().files_checked_every();
         let is_stale = |rows: &RowDesk| rows.checked_at.is_some_and(|at| at.elapsed() > pause);
         let waits_for_files = |plan: &RowPlan| {
             let mut troubles = plan.rows.iter().flat_map(|fill| &fill.troubles);

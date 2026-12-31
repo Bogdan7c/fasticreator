@@ -1,8 +1,12 @@
 //! Просьбы окна к службам, конца которых ждёт тот, кто просил: чего он хотел и чем это кончилось.
 //!
 //! Делают работу службы ядра, а ход её показывает общая полоса ([`works_desk`](super::works_desk)). Здесь — только что сказать человеку и что делать дальше.
-use super::{EditorApp, caption_actions::SubtitlesOrder};
-use crate::session::works::Ticket;
+use super::{
+    EditorApp,
+    asked_files::{AskedFiles, OtherFile},
+    caption_actions::SubtitlesOrder,
+};
+use crate::session::works::{Look, Ticket};
 use kernel::ProjectTurn;
 use protocol::JobState;
 use serde::Serialize;
@@ -19,6 +23,8 @@ pub(super) struct AskedWork {
 #[derive(Debug)]
 pub(super) enum AskedFor {
     Subtitles(SubtitlesOrder),
+    Files(AskedFiles),
+    OtherFile(OtherFile),
 }
 
 /// Чем кончилась просьба.
@@ -40,18 +46,42 @@ impl EditorApp {
 
     /// Раз в кадр: что кончилось с прошлого раза.
     pub(super) fn follow_asked_works(&mut self) {
-        for asked in std::mem::take(&mut self.asked_works) {
-            let state = self.controller.work_state(&asked.work);
-            if !state.is_over() {
+        for mut asked in std::mem::take(&mut self.asked_works) {
+            let Look { state, counted } = self.controller.look_at_work(&asked.work);
+            let is_over = state.is_over();
+            let is_same_project = asked.project == self.controller.project_turn();
+            if let AskedFor::Files(files) = &mut asked.what {
+                // Заказа, который не взяли, никто не считал: кончилось в нём всё разом.
+                let over = counted.map_or(0, |own| own.over);
+                let over = if is_over { files.count() } else { over };
+                let states = |count| self.controller.each_work(&asked.work, count);
+                let ended = files.newly_over(over, states);
+                let place = files.place();
+                if !ended.is_empty() {
+                    // Работа могла кончиться уже после того, как окно в этом кадре прочитало новости: пусть документ её догонит.
+                    self.follow_others();
+                }
+                for (file, state) in ended {
+                    let ending = Ending {
+                        state,
+                        is_same_project,
+                    };
+                    self.end_file(place, &file, ending);
+                }
+            }
+            if !is_over {
                 self.asked_works.push(asked);
                 continue;
             }
             let ending = Ending {
                 state,
-                is_same_project: asked.project == self.controller.project_turn(),
+                is_same_project,
             };
             match asked.what {
                 AskedFor::Subtitles(order) => self.end_subtitles(order, ending),
+                AskedFor::OtherFile(order) => self.end_other_file(&order, ending),
+                // О каждом уже сказано.
+                AskedFor::Files(_) => {}
             }
         }
     }

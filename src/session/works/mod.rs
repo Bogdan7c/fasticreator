@@ -56,10 +56,11 @@ pub use crew::Patience;
 pub use draft_book::DraftBook;
 pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
+pub use media::pages::followed::Followed;
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
+pub use tools::{Afresh, Choices, Chosen, Examine, Heard, NewDrawing, Tools, examine_files};
 
 use craft::About;
 use craft::Asking;

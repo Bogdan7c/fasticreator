@@ -1,32 +1,36 @@
-//! Таблицы проекта: ввоз, обновление вслед за файлом, вставка из буфера и открытая панель.
+//! Таблицы проекта глазами окна: ввоз, вставка из буфера и открытая панель.
 //!
-//! Файлы читает общий поток [`FileWatch`]; документ меняется здесь обычными командами, поэтому и ввоз, и
-//! обновление отменяются.
+//! Читают файлы, следят за ними и правят документ службы `table.import` и `table.refresh`: [`pages`](crate::session::works::media::pages). Здесь — что они нашли
+//! странного, и слова.
 use super::{
-    EditorApp,
-    file_dialogs::FilePurpose,
-    file_requests::{AskedIn, UseOf},
+    EditorApp, asked_files::Imported, file_dialogs::FilePurpose, file_requests::UseOf,
+    window_controller::DoneWork,
 };
 use crate::{
-    editor::{DocumentChange, EditorAction, EditorCommand},
-    file_watch::{FileNews, FileWatch, Wanted},
+    editor::{EditorAction, EditorCommand},
     library::CardKey,
     model::{
         ids::TableId,
         project::{CellEdit, TableEdit},
-        table::{TableFile, TableSpec},
     },
-    state::{last_choice::LastChoice, table_view::CellPlace},
+    session::works::media::pages::{
+        CHANGED,
+        tables::{IMPORT, ODDITIES, REFRESH, TABLE, TableRefreshInput},
+    },
+    state::{
+        last_choice::{ChoiceTurn, LastChoice},
+        table_view::CellPlace,
+    },
     ui::{
         notices,
         tables::{self, TableAction, TableHealth},
     },
     workspace::PanelId,
 };
-use anyhow::Context as _;
-use media_engine::playback::Wake;
-use protocol::VariantId;
-use sheets::{Oddity, ReadSheet, Sheet};
+use operations::wire::ids::Numbered as _;
+use protocol::{Value, VariantId};
+use serde::Deserialize as _;
+use sheets::{Oddity, ReadSheet};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -34,10 +38,6 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct TableDesk {
-    /// `None` — поток не запустили.
-    watch: Option<FileWatch<ReadSheet, AskedIn<TableId>>>,
-    /// Почему файл сейчас не читается.
-    problems: HashMap<PathBuf, String>,
     /// Что показалось странным, когда таблицу читали. Правка ячеек руками этот список снимает. Номера таблиц у веток общие.
     oddities: HashMap<(VariantId, TableId), Vec<Oddity>>,
     /// Таблица стоит на месте таймлайна: спрятанную панель надо показать.
@@ -45,169 +45,93 @@ pub(super) struct TableDesk {
 }
 
 impl TableDesk {
-    /// Номера таблиц у каждого проекта свои: просьбы и пометки прежнего к новому не относятся.
+    /// Номера таблиц у каждого проекта свои: пометки прежнего к новому не относятся.
     pub(super) fn forget_project(&mut self) {
         self.oddities.clear();
         self.wants_panel = false;
-        if let Some(watch) = &mut self.watch {
-            watch.forget_project();
-        }
     }
 }
 
-/// Таблица ли это, судя по имени файла. Книги Excel и других программ тоже сюда: их ещё не читаем,
-/// зато знаем, что посоветовать.
-pub(super) fn is_table(path: &Path) -> bool {
-    has_extension(path, &EXTENSIONS) || is_workbook(path)
+fn table_in(told: &Value) -> Option<TableId> {
+    TableId::of_name(&told[TABLE].as_str()?.parse().ok()?)
 }
-
-fn is_workbook(path: &Path) -> bool {
-    has_extension(path, &WORKBOOKS)
-}
-
-fn has_extension(path: &Path, known: &[&str]) -> bool {
-    let extension = path.extension().and_then(|extension| extension.to_str());
-    extension.is_some_and(|own| known.iter().any(|known| own.eq_ignore_ascii_case(known)))
-}
-
-/// Расширения файлов, которые становятся таблицами.
-pub(super) const EXTENSIONS: [&str; 2] = ["csv", "tsv"];
-/// Книги электронных таблиц. Не настройка: это названия чужих форматов.
-const WORKBOOKS: [&str; 5] = ["xlsx", "xlsm", "xls", "ods", "numbers"];
 
 impl EditorApp {
-    pub(super) fn start_tables(&mut self, wake: Wake) -> anyhow::Result<()> {
-        let every = self.config.background.table_check_interval;
-        let watch = FileWatch::start("tables", every, wake, |_, content| {
-            sheets::read_file(content).map_err(|error| error.to_string())
-        });
-        self.tables.watch = Some(watch.context("Не удалось запустить чтение таблиц")?);
-        Ok(())
-    }
-
     pub(super) fn import_tables(&mut self, files: Vec<PathBuf>, use_of: UseOf) {
-        for file in files {
-            self.read_table(file, self.asked_here(None, use_of));
+        // Совет о книге дают сразу: читать её незачем.
+        let (books, files): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|file| sheets::is_workbook(file));
+        self.ask_to_import(Imported::Tables, files, self.asked_here(use_of));
+        for book in books {
+            self.state.notify(notices::workbook(&book));
         }
     }
 
     /// Таблица `table` берётся теперь из файла `file`.
     pub(super) fn relink_table(&mut self, table: TableId, file: &Path) {
-        let asked = self.asked_here(Some(table), UseOf::Library);
-        self.read_table(file.to_owned(), asked);
+        if sheets::is_workbook(file) {
+            return self.state.notify(notices::workbook(file));
+        }
+        self.ask_for_other_file(REFRESH, file, |path, variant| {
+            TableRefreshInput::from_file(table, path, variant)
+        });
     }
 
-    fn read_table(&mut self, file: PathBuf, asked: AskedIn<TableId>) {
-        if is_workbook(&file) {
-            return self.state.notify(notices::workbook(&file));
+    /// Таблица, о которой просил человек, легла в открытую ветку. Открывается она на месте таймлайна: выбрали с тех пор другое — под ней его не прячут.
+    pub(super) fn show_new_file_of_table(&mut self, turn: Option<ChoiceTurn>, told: &Value) {
+        let Some(table) = self.note_oddities(self.controller.variant(), told) else {
+            return;
+        };
+        if turn == Some(self.state.choice_turn()) {
+            self.show_new_table(table);
+        } else {
+            self.state.notify(notices::TABLE_IS_READY);
         }
-        let watch = self.tables.watch.as_ref();
-        if !watch.is_some_and(|watch| watch.import(file, asked)) {
-            self.state.notify(notices::NO_TABLES);
+        self.tell_oddities(table);
+    }
+
+    /// Запоминает, что в таблице показалось странным.
+    fn note_oddities(&mut self, variant: VariantId, told: &Value) -> Option<TableId> {
+        let table = table_in(told)?;
+        let oddities = Vec::<Oddity>::deserialize(&told[ODDITIES]);
+        let oddities = oddities.unwrap_or_else(|error| {
+            eprintln!("Странности таблицы не разобрать: {error}");
+            Vec::new()
+        });
+        self.tables.oddities.insert((variant, table), oddities);
+        Some(table)
+    }
+
+    /// Таблицу прочитали, кто бы об этом ни просил. Вслед за файлом она изменилась в открытой ветке — говорят и об этом.
+    pub(super) fn follow_read_table(&mut self, done: &DoneWork) {
+        let Some(variant) = done.variant else { return };
+        let Some(table) = self.note_oddities(variant, &done.told) else {
+            return;
+        };
+        let is_import = done.kind == IMPORT;
+        if is_import || variant != self.controller.variant() || done.told[CHANGED] != true {
+            return;
+        }
+        let renewed = self.controller.document().tables().get(table);
+        if let Some(renewed) = renewed {
+            let rows = renewed.sheet().rows().len();
+            let words = notices::table_updated(renewed.name(), rows);
+            self.state.notify(words);
+            self.tell_oddities(table);
         }
     }
 
-    /// Следит за файлами таблиц и применяет то, что прочитано.
+    /// Раз в кадр: жива ли открытая таблица и видна ли её панель.
     pub(super) fn follow_tables(&mut self) {
         if std::mem::take(&mut self.tables.wants_panel) {
             self.workspace.show_panel(PanelId::Timeline);
         }
         let tables = self.controller.document().tables();
-        let followed = tables.iter().filter_map(|table| table.followed_file());
-        let followed = followed.map(Path::to_owned).collect();
-        let is_open_alive = |open: TableId| tables.get(open).is_some();
+        let is_alive = |open: TableId| tables.get(open).is_some();
         // Отмена могла убрать открытую таблицу из проекта.
-        if !self.state.tables.open_table().is_none_or(is_open_alive) {
+        if !self.state.tables.open_table().is_none_or(is_alive) {
             self.state.tables.close();
-        }
-        if let Some(watch) = &mut self.tables.watch {
-            watch.watch(followed);
-        }
-        // Пока клип тянут, документ меняет рука: файл подождёт.
-        if self.controller.gesture_active() {
-            return;
-        }
-        while let Some(news) = self.tables.watch.as_ref().and_then(FileWatch::news) {
-            self.take_table_news(news);
-        }
-    }
-
-    fn take_table_news(&mut self, news: FileNews<ReadSheet, AskedIn<TableId>>) {
-        let FileNews {
-            path,
-            wanted,
-            content,
-        } = news;
-        let read = match content {
-            Ok(read) => read,
-            Err(problem) if wanted == Wanted::Watched => {
-                self.tables.problems.insert(path, problem);
-                return;
-            }
-            Err(problem) => {
-                return self
-                    .state
-                    .notify(notices::unreadable_table(&path, &problem));
-            }
-        };
-        self.tables.problems.remove(&path);
-        match wanted {
-            Wanted::Watched => self.update_tables(&path, &read.sheet, &read.oddities),
-            Wanted::Import(asked) => self.take_asked_table(&path, read, asked),
-        }
-    }
-
-    /// Прочитанное ложится в ту ветку, где о нём просили, даже если открыта уже другая.
-    fn take_asked_table(&mut self, path: &Path, read: ReadSheet, asked: AskedIn<TableId>) {
-        let ReadSheet { sheet, oddities } = read;
-        let AskedIn {
-            variant,
-            turn,
-            thing,
-        } = asked;
-        let is_here = variant == self.controller.variant();
-        let file = |is_followed| TableFile {
-            path: path.to_string_lossy().into_owned(),
-            is_followed,
-        };
-        let table = match thing {
-            Some(table) => {
-                let edits = vec![
-                    TableEdit::Refill { table, sheet },
-                    TableEdit::SetFile {
-                        table,
-                        file: Some(file(true)),
-                    },
-                ];
-                self.edit_tables_in(variant, edits).then_some(table)
-            }
-            None => {
-                let name = path.file_name().unwrap_or(path.as_os_str());
-                let spec = TableSpec {
-                    name: name.to_string_lossy().into_owned(),
-                    sheet,
-                    file: Some(file(self.workspace.settings().tables.follows_file)),
-                    mark: None,
-                };
-                // Таблица открывается на месте таймлайна. Выбрали с тех пор другое — под ней его не прячут.
-                if is_here && turn == Some(self.state.choice_turn()) {
-                    self.add_table(spec)
-                } else {
-                    let added = self.add_table_in(variant, spec);
-                    if is_here && added.is_some() {
-                        self.state.notify(notices::TABLE_IS_READY);
-                    }
-                    added
-                }
-            }
-        };
-        // Отказ уже на экране: ветки или таблицы больше нет.
-        let Some(table) = table else { return };
-        self.tables.oddities.insert((variant, table), oddities);
-        if is_here {
-            self.tell_oddities(table);
-        } else {
-            self.tell_landed_elsewhere(path, variant);
         }
     }
 
@@ -222,10 +146,20 @@ impl EditorApp {
         }
     }
 
-    /// Заводит таблицу и открывает её.
-    pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
-        let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
-        let table = self.add_table_in(self.controller.variant(), spec)?;
+    /// Таблица, которую завела проверка. Сам человек заводит их из файла.
+    #[cfg(test)]
+    pub(super) fn add_table(&mut self, spec: crate::model::table::TableSpec) -> Option<TableId> {
+        let added = self.changed_by(EditorCommand::EditTable(TableEdit::Add(spec)))?;
+        let crate::editor::DocumentChange::TableAdded { table } = *added.change() else {
+            return None;
+        };
+        self.show_new_table(table);
+        Some(table)
+    }
+
+    fn show_new_table(&mut self, table: TableId) {
+        let known = self.controller.document().tables().get(table);
+        let is_followed = known.is_some_and(|own| own.followed_file().is_some());
         self.state.choose_card(CardKey::Table(table));
         self.open_table(table);
         self.state.notify(if is_followed {
@@ -233,16 +167,6 @@ impl EditorApp {
         } else {
             notices::TABLE_IS_OPEN
         });
-        Some(table)
-    }
-
-    fn add_table_in(&mut self, variant: VariantId, spec: TableSpec) -> Option<TableId> {
-        let command = EditorCommand::EditTable(TableEdit::Add(spec));
-        let done = self.carry_out_at(self.seat_in(variant), command)?;
-        match *done.change() {
-            DocumentChange::TableAdded { table } => Some(table),
-            _ => None,
-        }
     }
 
     pub(super) fn open_table(&mut self, table: TableId) {
@@ -253,32 +177,6 @@ impl EditorApp {
     /// На место таблицы возвращается монтаж, и клавиши снова его.
     pub(super) fn close_table(&mut self) {
         self.state.leave_table();
-    }
-
-    /// Файл изменился: меняются все таблицы, которые за ним идут.
-    fn update_tables(&mut self, path: &Path, sheet: &Sheet, oddities: &[Oddity]) {
-        let tables = self.controller.document().tables().iter();
-        let followers = tables.filter(|table| table.followed_file() == Some(path));
-        let followers: Vec<_> = followers.map(|table| table.id()).collect();
-        let variant = self.controller.variant();
-        for table in &followers {
-            let table = (variant, *table);
-            self.tables.oddities.insert(table, oddities.to_vec());
-        }
-        let tables = self.controller.document().tables().iter();
-        let stale =
-            tables.filter(|table| table.followed_file() == Some(path) && table.sheet() != sheet);
-        let stale: Vec<_> = stale
-            .map(|table| (table.id(), table.name().to_owned()))
-            .collect();
-        for (table, name) in stale {
-            let sheet = sheet.clone();
-            let rows = sheet.rows().len();
-            if self.edit_tables(vec![TableEdit::Refill { table, sheet }]) {
-                self.state.notify(notices::table_updated(&name, rows));
-                self.tell_oddities(table);
-            }
-        }
     }
 
     fn edit_tables(&mut self, edits: Vec<TableEdit>) -> bool {
@@ -322,7 +220,8 @@ impl EditorApp {
     fn problem_of_open_table(&self) -> Option<String> {
         let tables = self.controller.document().tables();
         let table = tables.get(self.state.tables.open_table()?)?;
-        self.tables.problems.get(table.followed_file()?).cloned()
+        let refusal = self.engine_ports.pages().trouble(table.followed_file()?)?;
+        Some(notices::file_trouble_text(&refusal))
     }
 
     pub(super) fn apply_table_actions(&mut self, actions: Vec<TableAction>) {

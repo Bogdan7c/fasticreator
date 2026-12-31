@@ -3,12 +3,13 @@
 use super::{
     ClientSettings,
     works::{
-        Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
-        examine_files,
+        Afresh, Choices, DraftBook, Followed, Heard, KnownModels, ModelShelf, Tools, Works,
+        attention::Attention, examine_files,
     },
 };
 use crate::{
     black_box::BlackBox,
+    drawings::fonts_with,
     engine::{
         models::StoredModels,
         ports::{
@@ -58,6 +59,7 @@ impl EnginePorts {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        let afresh = Afresh::default();
         let tools = Tools {
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
@@ -66,7 +68,9 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
-            afresh: Default::default(),
+            pages: Followed::new(afresh.clone()),
+            afresh,
+            fonts: fonts_with(None),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -80,6 +84,11 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Почему не читаются файлы, за которыми идут вещи проекта.
+    pub fn pages(&self) -> &Followed {
+        &self.works.tools().pages
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

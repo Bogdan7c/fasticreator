@@ -43,10 +43,6 @@ impl ReadDrawing {
         })
     }
 
-    pub(crate) fn path(&self) -> &str {
-        &self.path
-    }
-
     pub(crate) const fn print(&self) -> u64 {
         self.print
     }

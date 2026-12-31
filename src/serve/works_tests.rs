@@ -208,6 +208,62 @@ fn a_program_saves_captions() {
     assert_eq!(why(&job), "right.outside_folders");
 }
 
+/// Окна нет, а таблица ввезена и идёт за своим файлом. Файл пропал — причина читается, а таблица цела.
+#[test]
+fn a_program_imports_a_table_that_follows_its_file() {
+    let bench = Bench::new();
+    let client = bench.connect();
+    let file = bench.folder.file("cities.csv");
+    let write = |content: &str| std::fs::write(&file, content).unwrap();
+    write("City;People\nKyiv;2 950 000\nLviv;717 000\n");
+    let drawing = bench.folder.file("sun.svg");
+    std::fs::write(&drawing, crate::session::works::media::fake::SUN).unwrap();
+    let lost = bench.folder.file("lost.csv");
+    let ended = |action: &str, paths: &[&std::path::PathBuf]| -> Vec<Job> {
+        let ordered = client.order_all(action, json!({ "paths": paths })).unwrap();
+        let jobs = ordered.jobs.into_iter();
+        jobs.map(|job| client.wait_for_job(job, |_| ()).unwrap())
+            .collect()
+    };
+    let jobs = ended("table.import", &[&file, &lost]);
+    assert_eq!(why(&jobs[1]), "media.file_missing");
+    let JobState::Done { result } = &jobs[0].state else {
+        panic!("таблица не ввезена: {:?}", jobs[0]);
+    };
+    let told = result.as_ref().unwrap();
+    assert_eq!(told["rows"], 2);
+    let jobs = ended("drawing.import", &[&drawing]);
+    assert!(matches!(jobs[0].state, JobState::Done { .. }), "{jobs:?}");
+
+    let read = |query: &str, input: serde_json::Value| -> Vec<serde_json::Value> {
+        let pages = client.pages(query, input, Place::root(VariantId::MAIN));
+        let pages: Result<Vec<_>, _> = pages.collect();
+        let items = pages.unwrap().into_iter();
+        items
+            .flat_map(|page| page.items.as_array().unwrap().clone())
+            .collect()
+    };
+    let rows = || read("table.rows", json!({ "table": told["table"] })).len();
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert_eq!(rows(), 2);
+    write("City;People\nOdesa;1 010 000\n");
+    until("новой таблицы", &|| rows() == 1);
+    std::fs::remove_file(&file).unwrap();
+    until("беды с файлом", &|| {
+        let problems = read("table.problems", json!({}));
+        problems.first().is_some_and(|own| {
+            own["table"] == told["table"] && own["refusal"]["reason"] == "media.file_missing"
+        })
+    });
+    assert_eq!(rows(), 1);
+}
+
 /// Программа ушла — её скачивание ни к чему.
 #[test]
 fn a_program_that_leaves_takes_its_work_with_it() {

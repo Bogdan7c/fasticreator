@@ -1,7 +1,9 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
 use super::{
-    attention::Attention, draft_book::DraftBook, known_models::ModelShelf, underway::Steps,
+    attention::Attention, draft_book::DraftBook, known_models::ModelShelf,
+    media::pages::followed::Followed, underway::Steps,
 };
+use crate::drawings::SpareFonts;
 use crate::{
     engine::{
         automation::Hearing, ports::Workshop, provider::examine_until, shelves::FootageLooks,
@@ -103,6 +105,10 @@ pub struct Tools {
     pub drafts: DraftBook,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
+    /// Файлы, за которыми идут рисунки и таблицы проекта.
+    pub pages: Followed,
+    /// Чем набирать надписи рисунков.
+    pub fonts: SpareFonts,
 }
 
 /// Настройки, по которым службы работают. Файл настроек стоит выше служб: он о них знает, а они о нём нет. Поэтому набор здесь свой, а заполняет его хозяин
@@ -115,6 +121,22 @@ pub struct Chosen {
     pub calm: Duration,
     /// Как улучшают кадры файлов.
     pub looks: FootageLooks,
+    /// Каким ложится рисунок, который только что ввезли.
+    pub new_drawing: NewDrawing,
+    /// Идёт ли новая таблица за своим файлом.
+    pub tables_follow_files: bool,
+    /// Как часто смотреть, не сменились ли файлы рисунков и таблиц.
+    pub files_checked_every: Duration,
+}
+
+/// Каким ложится новый рисунок.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewDrawing {
+    /// Какую долю кадра он занимает.
+    pub share: f32,
+    /// Сколько длится его клип.
+    pub length: Time,
+    pub follows_file: bool,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.
@@ -167,6 +189,11 @@ impl Afresh {
         let mut told = self.told();
         *told.each.entry(action.to_owned()).or_default() += 1;
         told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Спросить службы ещё раз, ничего не забывая: у них самих появились новости.
+    pub fn ask_again(&self) {
+        self.told().waker.iter().for_each(Waker::wake);
     }
 
     /// Сколько раз это говорили такой службе.

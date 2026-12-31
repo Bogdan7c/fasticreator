@@ -44,8 +44,11 @@ const WHOLE: [&str; 23] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 19] = [
+const ONE_VARIANT: [&str; 25] = [
     "captions.export",
+    "drawing.import",
+    "drawing.problems",
+    "drawing.refresh",
     "engine.physics",
     "export.video",
     "history.list",
@@ -57,6 +60,9 @@ const ONE_VARIANT: [&str; 19] = [
     "shelf.put",
     "sound.balance",
     "sound.hear",
+    "table.import",
+    "table.problems",
+    "table.refresh",
     "variant.accept",
     "variant.choose",
     "variant.compare",

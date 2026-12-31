@@ -18,7 +18,6 @@ use egui::{Event, Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use std::{
     path::PathBuf,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -33,8 +32,9 @@ impl Studio {
     fn new() -> Self {
         let mut window = Window::new();
         window.harness.set_size(Vec2::new(1700.0, 1000.0));
-        window.app().config.background.table_check_interval = Duration::from_millis(5);
-        window.app().start_tables(Arc::new(|| {})).unwrap();
+        window
+            .app()
+            .change_settings(|own| own.files_checked_milliseconds = 20);
         window.settle();
         Self {
             window,
@@ -318,8 +318,11 @@ fn a_file_asked_for_in_a_variant_lands_there() {
         let app = studio.window.harness.state();
         app.controller.read_from(here).unwrap()
     };
-    studio.wait("таблица в своей ветке", move |studio| {
-        there(studio).tables().iter().count() == 2
+    // Просьбы две, и кончиться они могут в любом порядке: ждут обеих.
+    studio.wait("таблиц в своей ветке", move |studio| {
+        let own = there(studio);
+        let relinked = own.tables().get(table).unwrap();
+        relinked.sheet().rows().len() == 1 && own.tables().iter().count() == 2
     });
     let names: Vec<_> = studio.tables().map(Table::name).collect();
     assert_eq!(names, ["cities.csv"], "чужая таблица в открытой ветке");
@@ -374,8 +377,9 @@ fn a_removed_table_closes_its_panel() {
 #[test]
 fn a_lonely_table_is_seen_in_the_library() {
     let mut studio = Studio::new();
-    let empty = crate::model::project::Project::new(Default::default());
-    studio.window.app().controller = super::window_controller::WindowController::of(empty);
+    let empty = Project::new(ProjectSettings::default());
+    let app = studio.window.app();
+    app.replace_document(empty, DocumentOrigin::New);
     studio.write(CITIES);
     studio.import();
     let cards = studio
@@ -561,9 +565,11 @@ fn a_new_project_reads_a_file_the_former_one_followed() {
     let closed = studio.window.app().document().clone();
     studio.write("City;People\nKyiv;3 000 000\n");
     studio.wait("новое число", |studio| studio.rows().len() == 2);
+    let stale = closed.tables().iter().next().unwrap();
+    assert_eq!(stale.sheet().rows().len(), 2, "в закрытом проекте прежнее");
+    // Перечитать его могут раньше первого же кадра: кадров служба не ждёт.
     let app = studio.window.app();
     app.replace_document(closed, DocumentOrigin::New);
-    assert_eq!(studio.rows().len(), 3);
     studio.wait("свежее содержимое", |studio| {
         studio.rows().len() == 2
     });

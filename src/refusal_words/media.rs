@@ -2,14 +2,60 @@
 use super::works::work_refusal_text;
 use kernel::reasons;
 use protocol::{Refusal, Value};
-use std::io::ErrorKind;
+use std::{io::ErrorKind, path::Path};
 
 /// Слова к причине, если она отсюда.
 pub(super) fn words_for(reason: &str) -> Option<&'static str> {
     Some(match reason {
         reasons::CAPTIONS_NONE => "There are no visible subtitles here.",
+        reasons::MEDIA_NO_FILE => "This was made in the editor and has no file to read again.",
+        reasons::TABLE_IS_WORKBOOK => {
+            "Workbooks cannot be read. Save it as CSV and import that file."
+        }
         _ => return None,
     })
+}
+
+/// Что с файлом не так: продолжение фразы «файл не читается: …». `None` — беда не с ним.
+fn file_trouble(refusal: &Refusal) -> Option<String> {
+    let number = |name: &str| refusal.details.get(name).and_then(Value::as_u64);
+    let why = refusal.details.get("why").and_then(Value::as_str);
+    let words = match refusal.reason.as_deref()? {
+        reasons::MEDIA_FILE_MISSING => "it was moved, renamed or deleted",
+        reasons::MEDIA_FILE_CLOSED => "there is no permission to open it",
+        reasons::MEDIA_NOT_A_FILE => "it is not a file",
+        reasons::MEDIA_FILE_TOO_LARGE => {
+            let most = number("most").unwrap_or_default() / (1024 * 1024);
+            return Some(format!("it is larger than {most} MB"));
+        }
+        reasons::MEDIA_FILE_CHANGED => "it changed while it was being read. Try again",
+        reasons::MEDIA_FILE_RESTLESS => "it keeps changing",
+        reasons::MEDIA_DISK_SILENT => "its disk does not answer",
+        reasons::MEDIA_NOT_WANTED => "what it was meant for is gone",
+        reasons::DRAWING_UNREADABLE
+        | reasons::TABLE_UNREADABLE
+        | reasons::MEDIA_FILE_UNREADABLE => why.unwrap_or("the disk could not read it"),
+        _ => return None,
+    };
+    Some(words.to_owned())
+}
+
+/// Почему не читается файл, за которым идёт вещь проекта.
+pub(crate) fn file_trouble_text(refusal: &Refusal) -> String {
+    file_trouble(refusal).unwrap_or_else(|| work_refusal_text(refusal, None))
+}
+
+/// Почему файл не лёг в проект.
+pub(crate) fn not_imported_text(file: &Path, refusal: &Refusal) -> String {
+    let name = file.file_name().unwrap_or(file.as_os_str());
+    let name = name.to_string_lossy();
+    match file_trouble(refusal) {
+        Some(trouble) => format!("{name} was not imported: {trouble}."),
+        None => format!(
+            "{name} was not imported. {}",
+            work_refusal_text(refusal, None)
+        ),
+    }
 }
 
 /// Почему субтитры не легли в файл.
@@ -42,10 +88,33 @@ mod tests {
     #[test]
     fn every_reason_of_a_media_service_has_its_own_words() {
         let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
-        let reason = reasons::CAPTIONS_NONE;
-        let refusal = Refusal::new(RefusalCode::Failed).because(reason);
-        let text = work_refusal_text(&refusal, None);
-        assert!(!text.contains(common), "{reason}: {text}");
+        for reason in [
+            reasons::CAPTIONS_NONE,
+            reasons::MEDIA_NO_FILE,
+            reasons::TABLE_IS_WORKBOOK,
+        ] {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reason);
+            let text = work_refusal_text(&refusal, None);
+            assert!(!text.contains(common), "{reason}: {text}");
+        }
+    }
+
+    /// Беда с файлом договаривает фразу: человек узнаёт и который файл, и что с ним.
+    #[test]
+    fn a_file_that_did_not_come_in_is_named_with_its_trouble() {
+        let text = |reason: &str| {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reason);
+            not_imported_text(Path::new("/films/cities.csv"), &refusal)
+        };
+        assert_eq!(
+            text(reasons::MEDIA_FILE_MISSING),
+            "cities.csv was not imported: it was moved, renamed or deleted."
+        );
+        let large = Refusal::new(RefusalCode::Failed).because(reasons::MEDIA_FILE_TOO_LARGE);
+        let large = file_trouble_text(&large.with("most", 64 * 1024 * 1024));
+        assert_eq!(large, "it is larger than 64 MB");
+        let stuck = text(reasons::EXECUTORS_STUCK);
+        assert!(stuck.contains("disk that does not answer"), "{stuck}");
     }
 
     #[test]

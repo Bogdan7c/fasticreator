@@ -1,224 +1,377 @@
-//! Поток, который читает файлы проекта и замечает, что они изменились: рисунки SVG, таблицы.
+//! Чужие файлы, за которыми идёт проект: рисунки SVG, таблицы. Здесь их читают целиком и замечают, что они изменились.
 //!
-//! Файлы обходят по времени, а не по событиям файловой системы: их единицы, а обход одинаково работает на
-//! сетевых дисках и когда программа подменяет файл целиком.
-use media_engine::playback::Wake;
+//! Файлы обходят по времени, а не по событиям файловой системы: их единицы, а обход одинаково работает на сетевых дисках и когда программа подменяет файл
+//! целиком. О переменах наблюдатель только помнит и звонит: читать и править — дело того, кому он звонит.
+use document::file_stamp::FileStamp;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read as _},
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    time::{Duration, SystemTime},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread::Builder,
+    time::{Duration, Instant},
 };
 
-/// Крупнее файл не читают: он целиком лёг бы в память. Не настройка, а предохранитель от случайно выбранной
-/// выгрузки или видео с чужим расширением.
-const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// Крупнее файл не читают: он целиком лёг бы в память. Не настройка, а предохранитель от случайно выбранной выгрузки или видео с чужим расширением.
+pub(crate) const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// По стольку читают за раз: между кусками спрашивают, не пора ли бросить.
+const CHUNK: u64 = 1024 * 1024;
 
-/// Что прочитали или почему не вышло. Слова — для человека.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FileNews<T, Asked> {
-    pub(crate) path: PathBuf,
-    pub(crate) wanted: Wanted<Asked>,
-    pub(crate) content: Result<T, String>,
-}
-
-/// Зачем файл читали.
+/// Почему файла не прочесть.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wanted<Asked> {
-    /// Его просили прочитать. Чего от него ждут, помнит просивший: пока файл читали, на экране могло стать другое.
-    Import(Asked),
-    /// Он уже в проекте, и за ним следят.
-    Watched,
+pub(crate) enum Unreadable {
+    Missing,
+    NoPermission,
+    /// Папка, труба или устройство под именем файла: читать такое можно без конца.
+    NotAFile,
+    TooLarge,
+    /// Его меняли, пока читали: прочитанному веры нет.
+    Changed,
+    Stopped,
+    Disk(io::ErrorKind),
 }
 
-enum Order<Asked> {
-    Import(PathBuf, Asked),
-    /// Файлы, за которыми следить с этого мига.
-    Watch(Vec<PathBuf>),
-    /// Открыли другой проект: всё известное о файлах забыто, и дальше новости относятся к этой очереди.
-    Forget(ProjectTurn),
-}
-
-/// Который по счёту проект открыт. Файл читают в другом потоке, и прочитанное могло прийти уже после смены проекта.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ProjectTurn(u64);
-
-pub(crate) struct FileWatch<T, Asked> {
-    orders: Sender<Order<Asked>>,
-    news: Receiver<(ProjectTurn, FileNews<T, Asked>)>,
-    /// За чем поток следит сейчас.
-    watched: Vec<PathBuf>,
-    turn: ProjectTurn,
-}
-
-impl<T: Send + 'static, Asked: Send + 'static> FileWatch<T, Asked> {
-    /// `every` — как часто смотреть, не изменился ли файл; `read` превращает содержимое файла в то, что нужно
-    /// проекту, или говорит, что с ним не так; `wake` будит окно.
-    pub(crate) fn start(
-        name: &str,
-        every: Duration,
-        wake: Wake,
-        read: impl Fn(&Path, &[u8]) -> Result<T, String> + Send + 'static,
-    ) -> io::Result<Self> {
-        let (orders, inbox) = channel();
-        let (outbox, news) = channel();
-        std::thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || {
-                let mut watched = Watched::default();
-                let mut turn = ProjectTurn::default();
-                let read = |path: PathBuf, wanted: Wanted<Asked>| {
-                    let content = read_whole(&path);
-                    let content = content.and_then(|content| read(&path, &content));
-                    FileNews {
-                        path,
-                        wanted,
-                        content,
-                    }
-                };
-                loop {
-                    let fresh = match inbox.recv_timeout(every) {
-                        Ok(Order::Import(path, asked)) => vec![read(path, Wanted::Import(asked))],
-                        Ok(Order::Watch(paths)) => {
-                            watched.keep(paths);
-                            watched.look(&read)
-                        }
-                        Ok(Order::Forget(next)) => {
-                            turn = next;
-                            watched = Watched::default();
-                            Vec::new()
-                        }
-                        Err(RecvTimeoutError::Timeout) => watched.look(&read),
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    };
-                    for news in fresh {
-                        if outbox.send((turn, news)).is_err() {
-                            return;
-                        }
-                        wake();
-                    }
-                }
-            })?;
-        Ok(Self {
-            orders,
-            news,
-            watched: Vec::new(),
-            turn: ProjectTurn::default(),
-        })
-    }
-
-    /// Открыли другой проект. Файлы, о которых просили прежний, к нему не относятся, даже если их ещё читают, а файл, за которым
-    /// следят оба, читается заново.
-    pub(crate) fn forget_project(&mut self) {
-        self.turn = ProjectTurn(self.turn.0 + 1);
-        self.watched.clear();
-        // Поток погиб — новостей не будет и так; о самой беде скажет следующая просьба прочитать файл.
-        let _ = self.orders.send(Order::Forget(self.turn));
-    }
-
-    /// `false` — поток погиб, и читать некому.
-    pub(crate) fn import(&self, path: PathBuf, asked: Asked) -> bool {
-        self.orders.send(Order::Import(path, asked)).is_ok()
-    }
-
-    /// Следит ровно за этими файлами. Каждый новый читается сразу: пока проект был закрыт, он мог
-    /// измениться.
-    pub(crate) fn watch(&mut self, mut paths: Vec<PathBuf>) {
-        paths.sort_unstable();
-        paths.dedup();
-        if paths != self.watched && self.orders.send(Order::Watch(paths.clone())).is_ok() {
-            self.watched = paths;
+impl From<io::Error> for Unreadable {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::Missing,
+            io::ErrorKind::PermissionDenied => Self::NoPermission,
+            other => Self::Disk(other),
         }
     }
-
-    pub(crate) fn news(&self) -> Option<FileNews<T, Asked>> {
-        let mut fresh = self.news.try_iter();
-        let own = fresh.find(|(turn, _)| *turn == self.turn);
-        own.map(|(_, news)| news)
-    }
 }
 
-fn read_whole(path: &Path) -> Result<Vec<u8>, String> {
-    let words = |error: io::Error| plain_words(&error);
-    let file = fs::File::open(path).map_err(words)?;
-    // Папка или устройство с именем таблицы: читать устройство можно без конца.
-    if !file.metadata().map_err(words)?.is_file() {
-        return Err("it is not a file".to_owned());
+/// Читает файл целиком. `should_stop` спрашивают на каждом куске.
+pub(crate) fn read_whole(
+    path: &Path,
+    should_stop: impl Fn() -> bool,
+) -> Result<Vec<u8>, Unreadable> {
+    // Раньше открытия: трубу само открытие ждало бы вечно.
+    let before = fs::metadata(path)?;
+    if !before.is_file() {
+        return Err(Unreadable::NotAFile);
     }
+    let file = fs::File::open(path)?;
     let mut content = Vec::new();
     // Байт сверх предела отличает файл ровно в предел от того, что больше: пока его читают, он растёт.
-    let mut limited = file.take(MOST_BYTES + 1);
-    limited.read_to_end(&mut content).map_err(words)?;
+    let mut limited = (&file).take(MOST_BYTES + 1);
+    loop {
+        if should_stop() {
+            return Err(Unreadable::Stopped);
+        }
+        if (&mut limited).take(CHUNK).read_to_end(&mut content)? == 0 {
+            break;
+        }
+    }
     if content.len() as u64 > MOST_BYTES {
-        let most = MOST_BYTES / (1024 * 1024);
-        return Err(format!("it is larger than {most} MB"));
+        return Err(Unreadable::TooLarge);
+    }
+    if FileStamp::at(path) != Some(FileStamp::of(&before)) {
+        return Err(Unreadable::Changed);
     }
     Ok(content)
 }
 
-/// Размер и время правки файла. `None` — файла нет.
-type Stamp = Option<(u64, Option<SystemTime>)>;
+/// После стольких обходов о файле говорят вслух: он всё ещё меняется, или диск о нём молчит. Не настройка: сам срок задаёт частота обходов, а это — чтобы не пугать
+/// каждой записью.
+const LOOKS_BEFORE_WORD: u32 = 20;
+/// Столько смотрящих ждут молчащих дисков, прежде чем нового не дадут: каждый держит поток, пока диск не отзовётся.
+const MOST_SILENT: usize = 4;
 
-fn stamp_of(path: &Path) -> Stamp {
-    let facts = fs::metadata(path).ok()?;
-    Some((facts.len(), facts.modified().ok()))
+/// Каким стоит файл, когда его никто не трогает.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Here(FileStamp),
+    /// Файла нет.
+    Gone,
 }
 
-/// Что известно о файле, за которым следят.
-#[derive(Clone, Copy, Default)]
-struct Known {
-    /// Приметы при последнем чтении. `None` — ещё не читали.
-    read: Option<Stamp>,
-    /// Приметы, замеченные в прошлый обход: файл сменился, но, может быть, его ещё пишут.
-    seen: Option<Stamp>,
+impl Standing {
+    fn at(path: &Path) -> Self {
+        FileStamp::at(path).map_or(Self::Gone, Self::Here)
+    }
+
+    /// Одной строкой, чтобы сравнивать.
+    pub(crate) fn written_out(&self) -> String {
+        match self {
+            Self::Here(stamp) => stamp.written_out(),
+            Self::Gone => "gone".to_owned(),
+        }
+    }
+}
+
+/// Почему о файле пока нечего сказать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsettled {
+    /// Он меняется чаще, чем на него смотрят.
+    KeepsChanging,
+    /// Диск на вопрос о нём не отвечает.
+    DiskIsSilent,
 }
 
 #[derive(Default)]
-struct Watched(HashMap<PathBuf, Known>);
+struct Known {
+    /// Каким он стоял, когда перестал меняться.
+    settled: Option<Standing>,
+    /// Каким его видели в прошлый обход: он сменился, но, может быть, его ещё пишут.
+    seen: Option<Standing>,
+    /// Сколько обходов подряд он другой.
+    changes: u32,
+    is_silent: bool,
+}
 
-impl Watched {
-    fn keep(&mut self, paths: Vec<PathBuf>) {
-        let mut before = std::mem::take(&mut self.0);
-        let kept = paths.into_iter().map(|path| {
-            let known = before.remove(&path).unwrap_or_default();
-            (path, known)
-        });
-        self.0 = kept.collect();
+impl Known {
+    /// Запоминает взгляд. Ответ — есть ли что рассказать. Программы пишут файл не мигом, и половина таблицы выглядела бы как исчезнувшие строки, поэтому перемене верят
+    /// со второго взгляда. Первому верят сразу: пока проект был закрыт, файл мог измениться.
+    fn look(&mut self, now: Standing) -> bool {
+        let before = (self.settled, self.unsettled());
+        self.is_silent = false;
+        let is_settled = self.settled.is_none() || self.seen == Some(now);
+        self.seen = Some(now);
+        if is_settled {
+            self.settled = Some(now);
+            self.changes = 0;
+        } else {
+            self.changes = self.changes.saturating_add(1);
+        }
+        before != (self.settled, self.unsettled())
     }
 
-    /// Читает всё, что изменилось с прошлого раза и перестало меняться. Программы пишут файл не мигом, и половина
-    /// таблицы выглядела бы как исчезнувшие строки.
-    fn look<T, Asked>(
-        &mut self,
-        read: &impl Fn(PathBuf, Wanted<Asked>) -> FileNews<T, Asked>,
-    ) -> Vec<FileNews<T, Asked>> {
-        let mut fresh = Vec::new();
-        for (path, known) in &mut self.0 {
-            let now = stamp_of(path);
-            let is_settled = known.read.is_none() || known.seen == Some(now);
-            known.seen = Some(now);
-            if known.read == Some(now) || !is_settled {
-                continue;
-            }
-            let news = read(path.clone(), Wanted::Watched);
-            // Файл дописали, пока его читали: прочитанному веры нет, посмотрим в следующий раз.
-            if stamp_of(path) == now {
-                known.read = Some(now);
-                fresh.push(news);
-            }
+    fn unsettled(&self) -> Option<Unsettled> {
+        if self.is_silent {
+            Some(Unsettled::DiskIsSilent)
+        } else if self.changes >= LOOKS_BEFORE_WORD {
+            Some(Unsettled::KeepsChanging)
+        } else {
+            None
         }
-        fresh
     }
 }
 
-/// Обычные беды с файлом — без кодов и терминов системы.
-fn plain_words(error: &io::Error) -> String {
-    match error.kind() {
-        io::ErrorKind::NotFound => "it was moved, renamed or deleted".to_owned(),
-        io::ErrorKind::PermissionDenied => "there is no permission to open it".to_owned(),
-        _ => error.to_string(),
+#[derive(Default)]
+struct State {
+    files: BTreeMap<PathBuf, Known>,
+    every: Duration,
+    /// На какой файл смотрят прямо сейчас и с каких пор.
+    at: Option<(PathBuf, Instant)>,
+    /// Который по счёту смотрит. Прежний, завис он или нет, своё дело доделает и уйдёт.
+    looker: u64,
+    /// Сколько смотрящих ждут молчащих дисков.
+    silent: usize,
+    /// Смотреть некому: нового не дали. Место займёт первый, кого отпустит диск.
+    is_vacant: bool,
+    is_over: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    moved: Condvar,
+    ring: Box<dyn Fn() + Send + Sync>,
+    #[cfg(test)]
+    before_look: Mutex<Option<BeforeLook>>,
+}
+
+#[cfg(test)]
+type BeforeLook = Arc<dyn Fn(&Path) + Send + Sync>;
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn look_at(&self, path: &Path) -> Standing {
+        #[cfg(test)]
+        {
+            let hook = self.before_look.lock().unwrap().clone();
+            hook.iter().for_each(|hook| hook(path));
+        }
+        Standing::at(path)
+    }
+}
+
+/// Наблюдатель. Поток, который зависнет вместе с диском, держит один файл, а за остальными смотрит следующий.
+pub(crate) struct FileWatch(Arc<Shared>);
+
+impl FileWatch {
+    /// `ring` зовут из чужого потока, когда о каком-нибудь файле есть что сказать.
+    pub(crate) fn start(ring: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
+        let shared = Arc::new(Shared {
+            state: Mutex::default(),
+            moved: Condvar::new(),
+            ring: Box::new(ring),
+            #[cfg(test)]
+            before_look: Mutex::default(),
+        });
+        let watch = Self(Arc::clone(&shared));
+        start_looker(&shared, 0)?;
+        let guard = Builder::new().name("files-guard".to_owned());
+        guard.spawn(move || guard_lookers(&shared))?;
+        Ok(watch)
+    }
+
+    /// Следит ровно за этими файлами и смотрит на каждый раз в `every`. На новый — сразу. Диска здесь нет: зовут откуда угодно.
+    pub(crate) fn keep(&self, paths: &BTreeSet<PathBuf>, every: Duration) {
+        let mut state = self.0.state();
+        let is_same = state.every == every && state.files.keys().eq(paths);
+        if is_same {
+            return;
+        }
+        state.every = every;
+        state.files.retain(|path, _| paths.contains(path));
+        for path in paths {
+            if !state.files.contains_key(path) {
+                state.files.insert(path.clone(), Known::default());
+            }
+        }
+        drop(state);
+        self.0.moved.notify_all();
+    }
+
+    /// Каким он стоит. `None` — на него ещё не смотрели.
+    pub(crate) fn settled(&self, path: &Path) -> Option<Standing> {
+        self.0.state().files.get(path)?.settled
+    }
+
+    pub(crate) fn unsettled(&self, path: &Path) -> Option<Unsettled> {
+        self.0.state().files.get(path)?.unsettled()
+    }
+
+    /// Смотрит на всё сейчас же, в этом потоке.
+    #[cfg(test)]
+    pub(crate) fn look_now(&self) {
+        let paths: Vec<PathBuf> = self.0.state().files.keys().cloned().collect();
+        for path in paths {
+            let now = Standing::at(&path);
+            if let Some(known) = self.0.state().files.get_mut(&path) {
+                known.look(now);
+            }
+        }
+    }
+
+    /// Каждый взгляд на диск начнётся с этого: так он зависает.
+    #[cfg(test)]
+    pub(crate) fn before_look(&self, deed: impl Fn(&Path) + Send + Sync + 'static) {
+        *self.0.before_look.lock().unwrap() = Some(Arc::new(deed));
+    }
+}
+
+impl Drop for FileWatch {
+    /// Ждать потоки незачем: они могли зависнуть, а терять им нечего.
+    fn drop(&mut self) {
+        self.0.state().is_over = true;
+        self.0.moved.notify_all();
+    }
+}
+
+fn start_looker(shared: &Arc<Shared>, number: u64) -> io::Result<()> {
+    let shared = Arc::clone(shared);
+    let thread = Builder::new().name("files-watch".to_owned());
+    thread.spawn(move || look_around(&shared, number)).map(drop)
+}
+
+/// Обходит файлы, пока его не сменят.
+fn look_around(shared: &Shared, mut number: u64) {
+    loop {
+        let round: Vec<PathBuf> = {
+            let state = shared.state();
+            let files = state.files.iter();
+            // О молчащем спрашивает тот, кто на нём завис.
+            let files = files.filter(|(_, known)| !known.is_silent);
+            files.map(|(path, _)| path.clone()).collect()
+        };
+        for path in round {
+            {
+                let mut state = shared.state();
+                if state.is_over || state.looker != number {
+                    return;
+                }
+                if !state.files.contains_key(&path) {
+                    continue;
+                }
+                state.at = Some((path.clone(), Instant::now()));
+            }
+            let now = shared.look_at(&path);
+            let mut state = shared.state();
+            let mut is_replaced = state.looker != number;
+            if is_replaced {
+                state.silent -= 1;
+                if std::mem::take(&mut state.is_vacant) {
+                    number = state.looker;
+                    is_replaced = false;
+                }
+            } else {
+                state.at = None;
+            }
+            let has_news = state.files.get_mut(&path).is_some_and(|own| own.look(now));
+            drop(state);
+            if has_news {
+                (shared.ring)();
+            }
+            if is_replaced {
+                return;
+            }
+        }
+        let state = shared.state();
+        if state.is_over || state.looker != number {
+            return;
+        }
+        let known: Vec<PathBuf> = state.files.keys().cloned().collect();
+        let every = state.every;
+        let is_calm = |state: &mut State| {
+            !state.is_over && state.looker == number && state.files.keys().eq(&known)
+        };
+        // Следить не за чем — спят, пока не появится.
+        let waited = if known.is_empty() {
+            let state = shared.moved.wait_while(state, is_calm);
+            state.unwrap_or_else(PoisonError::into_inner)
+        } else {
+            let waited = shared.moved.wait_timeout_while(state, every, is_calm);
+            waited.unwrap_or_else(PoisonError::into_inner).0
+        };
+        drop(waited);
+    }
+}
+
+/// Замечает, что смотрящий завис на каком-то файле, и ставит к остальным другого.
+fn guard_lookers(shared: &Arc<Shared>) {
+    let mut state = shared.state();
+    while !state.is_over {
+        // Диск, который молчит дольше стольких обходов, ответит нескоро.
+        let patience = state.every * LOOKS_BEFORE_WORD;
+        let left = state
+            .at
+            .as_ref()
+            .map(|(_, since)| patience.saturating_sub(since.elapsed()));
+        if left != Some(Duration::ZERO) || state.files.is_empty() {
+            // Пока смотреть не на что, спят до первой перемены; дальше заглядывают не чаще, чем кончается терпение.
+            state = if state.files.is_empty() {
+                let waited = shared.moved.wait(state);
+                waited.unwrap_or_else(PoisonError::into_inner)
+            } else {
+                let nap = left.unwrap_or(patience).max(state.every);
+                let waited = shared.moved.wait_timeout(state, nap);
+                waited.unwrap_or_else(PoisonError::into_inner).0
+            };
+            continue;
+        }
+        let Some((path, _)) = state.at.take() else {
+            continue;
+        };
+        if let Some(known) = state.files.get_mut(&path) {
+            known.is_silent = true;
+        }
+        state.silent += 1;
+        state.looker += 1;
+        state.is_vacant = state.silent > MOST_SILENT;
+        let (number, is_vacant) = (state.looker, state.is_vacant);
+        drop(state);
+        eprintln!("Диск не отвечает о файле {}", path.display());
+        (shared.ring)();
+        if !is_vacant && let Err(error) = start_looker(shared, number) {
+            eprintln!("За файлами проекта дальше смотреть некому: {error}");
+        }
+        state = shared.state();
     }
 }
 
@@ -226,51 +379,125 @@ fn plain_words(error: &io::Error) -> String {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+    use std::sync::mpsc::channel;
 
-    fn look(watched: &mut Watched) -> Vec<Result<String, String>> {
-        let read = |path: PathBuf, wanted: Wanted<()>| FileNews {
-            content: read_whole(&path).map(|bytes| String::from_utf8(bytes).unwrap()),
-            path,
-            wanted,
-        };
-        let fresh = watched.look(&read).into_iter();
-        fresh.map(|news| news.content).collect()
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    fn here(path: &Path) -> Option<Standing> {
+        Some(Standing::Here(FileStamp::at(path).unwrap()))
     }
 
     #[test]
-    fn a_file_is_read_only_when_it_stops_changing() {
+    fn a_change_is_believed_when_it_stops_changing() {
         let folder = TempDir::new("watch");
         let file = folder.file("cities.csv");
         fs::write(&file, "one").unwrap();
-        let mut watched = Watched::default();
-        watched.keep(vec![file.clone()]);
-        assert_eq!(
-            look(&mut watched),
-            [Ok("one".to_owned())],
-            "первый раз — сразу"
-        );
-        assert!(look(&mut watched).is_empty());
+        let mut known = Known::default();
+        assert!(known.look(Standing::at(&file)), "первый раз — сразу");
+        let first = known.settled;
+        assert_eq!(first, here(&file));
+        assert!(!known.look(Standing::at(&file)));
         for half in ["", "one, tw", "one, two, th"] {
             fs::write(&file, half).unwrap();
-            assert!(look(&mut watched).is_empty(), "ещё пишут: {half:?}");
+            assert!(!known.look(Standing::at(&file)), "ещё пишут: {half:?}");
+            assert_eq!(known.settled, first);
         }
-        assert_eq!(look(&mut watched), [Ok("one, two, th".to_owned())]);
+        assert!(known.look(Standing::at(&file)));
+        assert_eq!(known.settled, here(&file));
         // Пропал насовсем — об этом говорят, но не с первого взгляда: его могли просто подменять.
         fs::remove_file(&file).unwrap();
-        assert!(look(&mut watched).is_empty());
-        assert!(look(&mut watched)[0].is_err());
+        assert!(!known.look(Standing::at(&file)));
+        assert!(known.look(Standing::at(&file)));
+        assert_eq!(known.settled, Some(Standing::Gone));
+    }
+
+    /// Файл пишут чаще, чем на него смотрят. Прочесть его нельзя, но и молчать об этом нельзя; успокоился — всё как обычно.
+    #[test]
+    fn a_file_that_never_rests_is_told_about() {
+        let folder = TempDir::new("watch-restless");
+        let file = folder.file("log.csv");
+        let mut known = Known::default();
+        let mut told = 0;
+        for size in 0..=LOOKS_BEFORE_WORD as usize {
+            fs::write(&file, "x".repeat(size)).unwrap();
+            told += u32::from(known.look(Standing::at(&file)));
+        }
+        assert_eq!(told, 2, "сначала первый взгляд, потом беда");
+        assert_eq!(known.unsettled(), Some(Unsettled::KeepsChanging));
+        assert!(known.look(Standing::at(&file)));
+        assert_eq!(known.unsettled(), None);
+        assert_eq!(known.settled, here(&file));
+    }
+
+    /// Диск одного файла завис. О нём говорят, а за остальными смотрят и дальше; ожил — виден и он.
+    #[test]
+    fn a_dead_disk_holds_only_its_own_file() {
+        let folder = TempDir::new("watch-dead");
+        let (dead, alive) = (folder.file("dead.csv"), folder.file("live.csv"));
+        fs::write(&dead, "1").unwrap();
+        fs::write(&alive, "1").unwrap();
+        let (ring, rung) = channel();
+        let watch = FileWatch::start(move || {
+            let _ = ring.send(());
+        })
+        .unwrap();
+        let (wake, asleep) = channel::<()>();
+        let asleep = Mutex::new(asleep);
+        watch.before_look(move |path| {
+            if path.ends_with("dead.csv") {
+                let _ = asleep.lock().unwrap().recv();
+            }
+        });
+        let every = Duration::from_millis(5);
+        watch.keep(&BTreeSet::from([dead.clone(), alive.clone()]), every);
+        let until = |what: &str, is_so: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(Instant::now() < deadline, "не дождались: {what}");
+                let _ = rung.recv_timeout(every);
+            }
+        };
+        until("слова о диске", &|| {
+            watch.unsettled(&dead) == Some(Unsettled::DiskIsSilent)
+        });
+        until("соседа", &|| watch.settled(&alive) == here(&alive));
+        fs::write(&alive, "12").unwrap();
+        until("перемены соседа", &|| {
+            watch.settled(&alive) == here(&alive)
+        });
+        assert_eq!(watch.settled(&dead), None);
+        // Диск отпустил: и зависший, и все следующие взгляды проходят.
+        drop(wake);
+        until("ожившего", &|| {
+            watch.settled(&dead) == here(&dead) && watch.unsettled(&dead).is_none()
+        });
     }
 
     #[test]
     fn what_is_not_a_plain_file_is_refused() {
         let folder = TempDir::new("watch-odd");
-        assert!(read_whole(folder.path()).is_err());
+        let read = |path: &Path| read_whole(path, || false);
+        assert_eq!(read(folder.path()), Err(Unreadable::NotAFile));
+        assert_eq!(read(&folder.file("none.csv")), Err(Unreadable::Missing));
         let huge = folder.file("huge.csv");
         // Дырявый файл: на диске места не занимает.
-        fs::File::create(&huge)
-            .unwrap()
-            .set_len(MOST_BYTES + 1)
-            .unwrap();
-        assert!(read_whole(&huge).unwrap_err().contains("larger"));
+        let size = fs::File::create(&huge).unwrap().set_len(MOST_BYTES + 1);
+        size.unwrap();
+        assert_eq!(read(&huge), Err(Unreadable::TooLarge));
+        assert_eq!(read_whole(&huge, || true), Err(Unreadable::Stopped));
+        let own = folder.file("own.csv");
+        fs::write(&own, "a,b").unwrap();
+        assert_eq!(read(&own), Ok(b"a,b".to_vec()));
+    }
+
+    /// Труба под именем файла не вешает того, кто за неё взялся.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_not_waited_for() {
+        let folder = TempDir::new("watch-pipe");
+        let pipe = folder.file("pipe.csv");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        assert_eq!(read_whole(&pipe, || false), Err(Unreadable::NotAFile));
     }
 }

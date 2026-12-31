@@ -83,6 +83,7 @@ use presentation::FramePresentation;
 // Импортируем кэш library media presentation.
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
+mod asked_files;
 mod asked_works;
 mod balance_actions;
 mod black_box_desk;
@@ -229,7 +230,7 @@ use crate::session::{
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     window::WindowPort,
-    works::{ModelShelf, Tools, attention::Attention},
+    works::{Afresh, Followed, ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
@@ -303,7 +304,6 @@ pub struct EditorApp {
     /// Папка эффектов, какой её в последний раз взяла библиотека.
     effects_seen: Arc<crate::effect_library::Snapshot>,
     effect_tiles: effect_tiles::EffectTiles,
-    drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
@@ -472,8 +472,6 @@ impl EditorApp {
         app.restore_notes();
         app.data_folder = crate::font_shelf::data_folder();
         app.keep_copies_in(SafePlaces::usual());
-        app.start_drawings(wake.clone())?;
-        app.start_tables(wake.clone())?;
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
@@ -596,12 +594,16 @@ impl EditorApp {
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let asked = as_asked(workspace.home(), lent_card.clone());
+        let afresh = Afresh::default();
+        let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
-            afresh: Default::default(),
+            pages: Followed::new(afresh.clone()),
+            afresh,
+            fonts: crate::drawings::fonts_with(fonts),
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());
@@ -637,6 +639,7 @@ impl EditorApp {
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
+        engine_ports.pages().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -719,7 +722,6 @@ impl EditorApp {
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
-            drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
             variants: variant_desk::VariantDesk::default(),
@@ -869,7 +871,6 @@ impl EditorApp {
         self.rows = Default::default();
         self.tables.forget_project();
         self.variants.forget_project();
-        self.drawings.forget_project();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.

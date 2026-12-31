@@ -6,6 +6,7 @@ use super::{
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    drawings::fonts_with,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
         models::{ModelLibrary, StoredModels},
@@ -24,7 +25,10 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         window::NoWindow,
-        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
+        works::{
+            Afresh, DraftBook, Examine, Followed, ModelShelf, Tools, attention::Attention,
+            examine_files,
+        },
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -143,6 +147,7 @@ impl Service {
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let afresh = Afresh::default();
         let tools = Tools {
             workshop: card,
             models: ModelShelf::new(models),
@@ -150,7 +155,9 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            afresh: Default::default(),
+            pages: Followed::new(afresh.clone()),
+            afresh,
+            fonts: fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned)),
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);

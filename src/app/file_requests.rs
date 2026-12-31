@@ -1,7 +1,6 @@
 //! Файлы, которые выбирает человек: материал, замена потерянного источника, таблица цвета
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
 use super::file_dialogs::FilePurpose;
-use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
 use crate::library::CardKey;
@@ -11,20 +10,18 @@ use crate::template_shelf::is_template;
 use crate::ui::variants::{MAIN, name_of};
 use crate::ui::{confirm, notices};
 use protocol::VariantId;
+use sheets::is_table;
 use std::path::{Path, PathBuf};
 
 const DROP_HINT_INSET: f32 = 10.0;
 const DROP_HINT_RADIUS: f32 = 8.0;
 
-/// Где и ради чего просили прочитать файл. Пока его читают, могут открыть другую ветку, а номера вещей у веток общие: прочитанное
-/// достаётся той, где о нём просили.
+/// Где просили прочитать файл. Пока его читают, могут открыть другую ветку: прочитанное достаётся той, где о нём просили.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AskedIn<Thing> {
+pub(super) struct AskedIn {
     pub(super) variant: VariantId,
     /// На каком ходу выбора просили. `None` — прочитанное нужно другой вещи, и выбранным оно не станет.
     pub(super) turn: Option<ChoiceTurn>,
-    /// Что теперь берут из этого файла. `None` — он ляжет в проект новым.
-    pub(super) thing: Option<Thing>,
 }
 
 /// Куда человек ввозит файл.
@@ -38,11 +35,10 @@ pub(super) enum UseOf {
 
 impl EditorApp {
     /// Просьба из открытой ветки.
-    pub(super) fn asked_here<Thing>(&self, thing: Option<Thing>, use_of: UseOf) -> AskedIn<Thing> {
+    pub(super) fn asked_here(&self, use_of: UseOf) -> AskedIn {
         AskedIn {
             variant: self.controller.variant(),
             turn: (use_of == UseOf::Library).then(|| self.state.choice_turn()),
-            thing,
         }
     }
 

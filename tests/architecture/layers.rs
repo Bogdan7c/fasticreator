@@ -17,11 +17,12 @@ const ORDER: &[&str] = &[
     "preferences",
     // Чистое о чужих файлах: этим пользуются и службы сессии.
     "captions",
+    "drawings",
+    "file_watch",
     // Документ и его клиенты: окно, сервис и чужие программы подключаются сюда.
     "session",
     // Будущий крейт `core`: полки, библиотека, сценарии.
     "personal_file",
-    "file_watch",
     "refusal_words",
     // Конец работы одинаков у окна и у службы.
     "ending",
@@ -33,7 +34,6 @@ const ORDER: &[&str] = &[
     "effect_presets",
     "effect_library",
     "library",
-    "drawings",
     "scene",
     // Программа с окном.
     "theme",
