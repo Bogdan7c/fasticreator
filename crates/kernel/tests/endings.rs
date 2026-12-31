@@ -274,10 +274,11 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let folder = Folder::new("entered-files");
     let film_file = folder.file("film.mp4", "film");
     let link = folder.link("link.mp4", "film.mp4");
+    let neighbour = folder.file("other.mp4", "other");
     let (desk, _, _) = desk();
     let ann = desk.editor("ann");
     let before = desk.document();
-    for wrong in [link.as_str(), "/films/other.mp4"] {
+    for wrong in [&link, &neighbour] {
         let job = order(&ann, wrong);
         let run = start(&desk);
         desk.host.enter_file(&run, Right::ReadFiles, &link).unwrap();
@@ -297,10 +298,11 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let refusal = blind.act("find", FIND, json!({})).unwrap_err();
     assert_eq!(refusal.missing_right, Some(Right::ReadFiles));
 
-    // Право только на другую папку: заказать можно, а войти нельзя.
+    // Право только на другую папку: заказать можно, а войти нельзя. Папка настоящая: придуманное «/films» на Windows не полный путь, там нужен диск.
+    let foreign = Folder::new("entered-elsewhere");
     let elsewhere = Grant {
         scope: Scope {
-            folders: vec!["/films".to_owned()],
+            folders: vec![foreign.place().display().to_string()],
             ..Scope::default()
         },
         ..allow(Right::ReadFiles)
@@ -311,9 +313,10 @@ fn the_right_is_for_the_file_the_work_has_entered() {
     let run = start(&desk);
     let refused = desk.host.enter_file(&run, Right::ReadFiles, &film_file);
     assert_eq!(refused.unwrap_err().code, RefusalCode::Forbidden);
-    // Остановленной входить некуда.
+    // Остановленной входить некуда, даже туда, куда право есть.
     desk.host.close_jobs(&[FIND]);
-    let refused = desk.host.enter_file(&run, Right::ReadFiles, "/films/a.mp4");
+    let allowed = foreign.file("a.mp4", "a");
+    let refused = desk.host.enter_file(&run, Right::ReadFiles, &allowed);
     assert_eq!(refused.unwrap_err().code, RefusalCode::Cancelled);
     drop(run);
 }
