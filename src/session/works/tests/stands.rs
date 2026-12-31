@@ -664,49 +664,6 @@ impl craft::Craft for Surveying {
     }
 }
 
-/// Служба, которая забыла назвать вход: рассказывает имя дорожки, а о нём молчит.
-pub struct Forgetful;
-
-impl craft::Craft for Forgetful {
-    type Input = serde_json::Map<String, Value>;
-    type Errand = String;
-
-    fn described(&self) -> craft::Described {
-        craft::Described {
-            id: "track.tell",
-            summary: "Рассказывает о дорожке.",
-            ..Listening.described()
-        }
-    }
-
-    fn order(
-        &self,
-        _: Self::Input,
-        asking: &Asking<'_>,
-    ) -> Result<craft::Ordered<String>, Refusal> {
-        let frozen = asking.frozen()?;
-        let track = frozen.document.tracks().first();
-        let name = track.map(|track| track.name().to_owned());
-        Ok(craft::Ordered::about(frozen, name.unwrap_or_default()))
-    }
-
-    fn inputs(&self, _: &String, document: &Project, known: &Knowledge) -> craft::Inputs {
-        let Some(track) = document.tracks().first() else {
-            return craft::Inputs::none("дорожек нет");
-        };
-        Listening.inputs(&track.id(), document, known)
-    }
-
-    fn make(&self, name: &String, _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
-        let told = serde_json::Map::from_iter([("name".to_owned(), json!(name))]);
-        Ok(craft::Made::told(told))
-    }
-
-    fn trial(&self) -> proof::Trial {
-        proof::Stage::of(spoken_film().0, json!({}))
-    }
-}
-
 /// Служба, которую никто не просит: заготавливает что-нибудь для каждого клипа и заказывает это себе сама. Дело зовётся именем клипа.
 pub struct Stocking(pub Arc<Stock>);
 

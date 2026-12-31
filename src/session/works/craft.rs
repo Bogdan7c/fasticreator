@@ -2,7 +2,11 @@
 //!
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
-use super::{drafts::Draft, standing::Situation, underway::Underway};
+use super::{
+    drafts::{Draft, Replacement},
+    standing::Situation,
+    underway::Underway,
+};
 use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
@@ -266,6 +270,18 @@ impl Made {
         Self::of(End::Learned(answers))
     }
 
+    /// Файл поверх прежнего, и больше ничего: ни правки, ни других файлов рядом. Прежнего не вернуть, поэтому после такого переезда отказывать уже некому.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
+    )]
+    pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
+        Self {
+            files: vec![file.into_draft()],
+            end: End::Told(told),
+        }
+    }
+
     fn of(end: End) -> Self {
         let files = Vec::new();
         Self { files, end }
@@ -273,6 +289,7 @@ impl Made {
 
     #[must_use]
     pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
+        assert!(self.files.is_empty(), "рядом с заменой файлов не ставят");
         Self {
             files: files.into_iter().collect(),
             ..self

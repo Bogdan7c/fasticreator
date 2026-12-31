@@ -12,6 +12,7 @@ use kernel::{ProjectTurn, Waker};
 use media_engine::error::EngineError;
 use std::{
     collections::HashMap,
+    fs::File,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -40,6 +41,16 @@ impl FileLook {
 
     pub(super) fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Каким открытый файл лежит здесь: даже если его имя тем временем занял другой.
+    pub(super) fn of(path: PathBuf, file: &File) -> Self {
+        let stamp = file.metadata().ok().as_ref().map(FileStamp::of);
+        Self { path, stamp }
+    }
+
+    pub(super) const fn is_there(&self) -> bool {
+        self.stamp.is_some()
     }
 
     /// Тот ли это ещё файл. Смотрит на диск, поэтому зовут из потока работ.

@@ -77,6 +77,12 @@ impl HeardSounds {
         }))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::model) fn in_words(&self) -> impl Iterator<Item = String> {
+        let sounds = self.0.sounds.iter();
+        sounds.map(|(key, sound)| format!("{key:?}: {sound:?}"))
+    }
+
     /// Услышанное здесь вместе с тем, что выяснила служба, глядя на `seen`: принесла она `told`. `None` — нового ничего.
     pub(in crate::model) fn joined_by(&self, seen: &Self, told: &Self) -> Option<Self> {
         let listed = |own: &Self| -> Vec<(SoundKey, Option<Arc<dyn SoundSpectrum>>)> {

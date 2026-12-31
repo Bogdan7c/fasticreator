@@ -176,6 +176,12 @@ impl SteadyPictures {
             .map_or(Told::NotReady, |(_, told)| told.clone())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::model) fn in_words(&self) -> impl Iterator<Item = String> {
+        let known = self.0.iter();
+        known.map(|(question, told)| format!("{question:?}: {told:?}"))
+    }
+
     /// Эти ответы вместе с тем, что выяснила служба, глядя на `seen`: принесла она `told`. `None` — нового ничего.
     pub(in crate::model) fn joined_by(&self, seen: &Self, told: &Self) -> Option<Self> {
         let joining = Joining {

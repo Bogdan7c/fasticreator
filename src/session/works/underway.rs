@@ -1,6 +1,6 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    drafts::{self, Draft, DraftFile, MadeBefore, Place, Placed},
+    drafts::{self, Draft, DraftFile, FileSeen, MadeBefore, OverDraft, Place, Placed},
     helpers::{Helper, Helpers},
     service::own_files,
     tools::Tools,
@@ -12,6 +12,7 @@ use kernel::{
 use protocol::{InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
 use std::{
     collections::HashMap,
+    path::PathBuf,
     process::Command,
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -52,6 +53,13 @@ pub struct Steps {
 }
 
 impl Steps {
+    pub(super) fn of(run: &JobRun) -> Self {
+        Self {
+            stop: run.stop_flag(),
+            pulse: run.pulse(),
+        }
+    }
+
     /// Стоит двух атомиков: спрашивать можно хоть тысячу раз в секунду.
     pub fn should_stop(&self) -> bool {
         self.pulse.beat();
@@ -116,6 +124,10 @@ impl<'a> Underway<'a> {
 
     /// Флаг для расчёта, который о работах ничего не знает: поднят — отменили, отобрали право, открыли другой проект, программа
     /// заканчивает или устарел вход.
+    #[expect(
+        dead_code,
+        reason = "первой понадобится службе, расчёт которой смотрит на атомик"
+    )]
     pub fn stop_flag(&self) -> StopFlag {
         self.run.stop_flag()
     }
@@ -131,10 +143,7 @@ impl<'a> Underway<'a> {
 
     /// То же для расчёта, который о работах не знает, и для обратных вызовов: [`Steps`].
     pub fn steps(&self) -> Steps {
-        Steps {
-            stop: self.stop_flag(),
-            pulse: self.pulse.clone(),
-        }
+        Steps::of(self.run)
     }
 
     /// Файл, который назвал заказчик: куда на самом деле ведёт путь и пускают ли его туда. Открывать и называть в правке дальше надо ответ, а не
@@ -150,7 +159,19 @@ impl<'a> Underway<'a> {
         expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
     )]
     pub fn draft(&self, place: Place, made_for: &str) -> Result<DraftFile, Refusal> {
-        self.tools().drafts.draft(place, made_for)
+        let steps = Some(self.steps());
+        self.tools().drafts.draft(place, made_for, steps)
+    }
+
+    /// Черновик файла, который встанет поверх лежащего. `agreed` — вид, на который согласился заказчик: он пришёл во входе, и на диск за ним не ходят. Не было там
+    /// ничего — это обычный [`draft`](Self::draft) на [`Place::Exactly`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
+    )]
+    pub fn draft_over(&self, place: PathBuf, agreed: FileSeen) -> Result<OverDraft, Refusal> {
+        let steps = Some(self.steps());
+        self.tools().drafts.draft_over(place, agreed, steps)
     }
 
     /// Файл, который для того же самого уже сделали. Спрашивают раньше, чем браться за долгое.
@@ -159,7 +180,8 @@ impl<'a> Underway<'a> {
         expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
     )]
     pub fn made_before(&self, made_for: &str) -> Option<MadeBefore> {
-        self.tools().drafts.made_before(made_for)
+        let steps = self.steps();
+        self.tools().drafts.made_before(made_for, Some(&steps))
     }
 
     /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
@@ -182,19 +204,24 @@ impl<'a> Underway<'a> {
     pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
         let begin = || self.host.begin_publishing(self.run, self.inputs);
-        let done = drafts::publish(drafts, begin, || self.run.placed_one());
+        let should_stop = || self.should_stop();
+        let done = drafts::publish(drafts, begin, || self.run.placed_one(), should_stop);
         match done {
             Err(NotPublished::Outdated) => {
                 self.leave_outdated();
                 Err(left())
             }
-            Err(NotPublished::Stopped) => Err(left()),
+            Err(NotPublished::Stopped) => {
+                // Остановить могли и посреди переезда.
+                self.host.end_publishing(self.run);
+                Err(left())
+            }
             Err(NotPublished::Refused(why)) => {
                 self.host.end_publishing(self.run);
                 Err(why)
             }
             Ok(placed) => {
-                placed.into_iter().for_each(Placed::keep);
+                Placed::keep_all(placed);
                 self.host.end_publishing(self.run);
                 Ok(())
             }

@@ -7,7 +7,6 @@
 use super::{
     craft::Occupation,
     crew::{Crew, Hand, Patience, Post},
-    drafts::Placed,
     service::{Held, Service, crashed},
     tools::Tools,
     underway::Desk,
@@ -296,22 +295,10 @@ impl Shared {
 
     fn turn_away_held(&self, host: &Host) {
         let held = std::mem::take(&mut *lock(&self.held));
-        let files = held.into_iter();
-        let files = files.flat_map(|held| held.turn_away(host, without_hands()));
-        leave_files(files.collect());
+        for held in held {
+            held.turn_away(Some(host), without_hands());
+        }
     }
-}
-
-/// Убирает файлы, которых не дождались. В своём потоке: диск мог и зависнуть, а ждать его некому.
-fn leave_files(files: Vec<Placed>) -> Option<JoinHandle<()>> {
-    if files.is_empty() {
-        return None;
-    }
-    let thread = Builder::new().name("works-cleanup".to_owned());
-    let thread = thread.spawn(move || drop(files));
-    thread
-        .inspect_err(|error| eprintln!("Лишние файлы убрать некому: {error}"))
-        .ok()
 }
 
 /// Все, кто делает такое, зависли, а новых больше не заводят.
@@ -410,15 +397,12 @@ impl Drop for Row {
         }
         let held = std::mem::take(&mut *lock(&self.shared.held));
         let ending = Refusal::new(RefusalCode::Unavailable).because(reasons::SESSION_CLOSING);
-        let files = held.into_iter().flat_map(|held| match &host {
-            Some(host) => held.turn_away(host, ending.clone()),
-            None => held.leave(),
-        });
-        let Some(cleanup) = leave_files(files.collect()) else {
-            return;
-        };
+        for held in held {
+            held.turn_away(host.as_ref(), ending.clone());
+        }
+        let drafts = &self.shared.tools.drafts;
         let until = Instant::now() + CLEAN_WITHIN;
-        while !cleanup.is_finished() && Instant::now() < until {
+        while !drafts.is_tidy() && Instant::now() < until {
             std::thread::sleep(LOOKS_EVERY);
         }
     }

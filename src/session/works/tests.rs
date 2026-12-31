@@ -101,6 +101,19 @@ impl Bench {
     }
 
     fn within(limits: ClientSettings, change: impl FnOnce(&mut Tools)) -> Self {
+        Self::made_of(limits, None, change)
+    }
+
+    /// Рядом со всеми работает ещё одна служба.
+    fn serving(service: Arc<dyn Service>, change: impl FnOnce(&mut Tools)) -> Self {
+        Self::made_of(ClientSettings::default(), Some(service), change)
+    }
+
+    fn made_of(
+        limits: ClientSettings,
+        more: Option<Arc<dyn Service>>,
+        change: impl FnOnce(&mut Tools),
+    ) -> Self {
         let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
@@ -108,6 +121,7 @@ impl Bench {
         change(&mut tools);
         let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
         let mut services = all();
+        services.extend(more);
         services.push(Arc::new(Of(Listening)));
         services.push(Arc::new(Of(Doubling)));
         services.push(Arc::new(Of(Stumbling::default())));

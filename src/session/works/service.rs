@@ -89,14 +89,18 @@ impl Held {
         if run.should_stop() {
             // Передумали: ни на что смотреть уже не надо, и на диск тоже.
             finish_as(host, run, Outcome::Stopped);
+            Placed::take_back_all(placed);
             return None;
         }
         match finish(host, run) {
             Finished::Settled(Settled::Accepted) => {
-                placed.into_iter().for_each(Placed::keep);
+                Placed::keep_all(placed);
                 None
             }
-            Finished::Settled(_) => None,
+            Finished::Settled(_) => {
+                Placed::take_back_all(placed);
+                None
+            }
             Finished::NotNow(run) => Some(Self {
                 run,
                 finish,
@@ -105,15 +109,12 @@ impl Held {
         }
     }
 
-    /// Сдавать некому, и ждать этого незачем: работа честно кончается отказом. Ответ — её файлы: убирают их там, где можно зависнуть.
-    pub fn turn_away(self, host: &Host, why: Refusal) -> Vec<Placed> {
-        finish_as(host, self.run, Outcome::Failed(why));
-        self.placed
-    }
-
-    /// То же, когда ядра уже нет.
-    pub fn leave(self) -> Vec<Placed> {
-        self.placed
+    /// Сдавать некому, и ждать этого незачем: работа честно кончается отказом. Ядра могло уже и не быть.
+    pub fn turn_away(self, host: Option<&Host>, why: Refusal) {
+        if let Some(host) = host {
+            finish_as(host, self.run, Outcome::Failed(why));
+        }
+        Placed::take_back_all(self.placed);
     }
 }
 
@@ -281,7 +282,9 @@ impl<Own: Craft> Service for Of<Own> {
             learned: learned.as_ref(),
         };
         if host.finish_job_with(run, &end) == Settled::Accepted {
-            placed.into_iter().for_each(Placed::keep);
+            Placed::keep_all(placed);
+        } else {
+            Placed::take_back_all(placed);
         }
         None
     }
@@ -298,7 +301,7 @@ fn place(
     }
     own_files(host, &run, &files);
     let begin = || host.begin_publishing(&run, inputs);
-    match drafts::publish(files, begin, || run.placed_one()) {
+    match drafts::publish(files, begin, || run.placed_one(), || run.should_stop()) {
         Ok(placed) => return Some((run, placed)),
         Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
         Err(NotPublished::Outdated) => finish_outdated(host, run),

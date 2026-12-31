@@ -8,7 +8,7 @@
 //!
 //! За каждую пометку кто-то отвечает: работа, пока идёт, или запуск, пока жив. Чужого не берут и не убирают: файл, которого ждёт соседняя работа,
 //! пропал бы у неё из-под рук. Берут только то, что осталось от мёртвых.
-use super::drafts::not_written;
+use super::{drafts::not_written, tools::FileLook, underway::Steps};
 use document::atomic_file;
 use protocol::Refusal;
 use serde::{Deserialize, Serialize};
@@ -17,18 +17,21 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     fs::{self, File, TryLockError},
-    io,
+    io::{self, Read as _},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
+    thread::Builder,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 /// С этого начинается имя всякого черновика, а дальше в нём страница его запуска и номер. Номер процесса система раздаёт снова, а страница не повторяется
 /// никогда. Уборка трогает только черновики своей страницы, что бы ни говорила пометка.
 const DRAFT: &str = ".fasticreator-draft-";
+/// Сколько байт читать за раз, когда считают сумму.
+const CHUNK: usize = 1 << 20;
 /// Файл, замок на котором держит живая программа.
 const LOCK: &str = "lock";
 /// Папка пометок о поставленном, но ещё не принятом.
@@ -45,7 +48,15 @@ struct Book {
     last: AtomicU64,
     /// Пометки о поставленном, за которые сейчас отвечает чья-то работа.
     held: Mutex<HashSet<PathBuf>>,
+    /// Файлы, названные по содержимому, которые поставил этот запуск, какими они встали. Вторая работа о том же узнаёт по ним своё, не читая файла заново.
+    by_content: Mutex<HashMap<PathBuf, FileLook>>,
+    /// Места, у которых прямо сейчас что-то делают.
     spots: Mutex<HashMap<PathBuf, Weak<Spot>>>,
+    /// Сколько дел с диском ещё делают в стороне.
+    chores: AtomicUsize,
+    /// Проверка стоит в начале каждого такого дела: так зависает диск.
+    #[cfg(test)]
+    before_chore: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,9 +93,13 @@ pub(super) struct Mark {
 }
 
 impl Mark {
-    /// Готовое приняли, или его и нет: помнить больше нечего.
+    /// Готовое приняли, или его и нет: помнить больше нечего. Ходит на диск.
     pub fn erase(self) {
         remove(&self.path);
+    }
+
+    pub fn book(&self) -> DraftBook {
+        self.book.clone()
     }
 }
 
@@ -102,63 +117,44 @@ struct Made {
     size: u64,
     /// Время записи, наносекунды от начала 1970 года. Переезд его не меняет.
     written: Option<u64>,
+    /// Сумма содержимого. Размер и время совпадают и у чужого файла.
+    sum: String,
 }
 
-/// Место, где лежит готовое, которого ещё не приняли. Ждать приёма могут сразу несколько работ: у одинакового содержимого и имя одно.
-pub(super) struct Spot {
-    place: PathBuf,
-    claims: Mutex<Claims>,
-}
-
-#[derive(Default)]
-struct Claims {
-    /// Сколько работ ещё ждут, примут ли у них этот файл.
-    waiting: usize,
-    /// Хоть у одной приняли.
-    is_kept: bool,
-}
-
-/// Одна из таких работ. Бросили — ей файл не нужен, и если он не нужен никому, его убирают.
-pub(super) struct Claim(Arc<Spot>);
-
-impl Claim {
-    pub fn keep(self) {
-        lock(&self.0.claims).is_kept = true;
-    }
-}
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        let mut claims = lock(&self.0.claims);
-        claims.waiting -= 1;
-        if claims.waiting == 0 && !claims.is_kept {
-            // Под замком этого места: иначе сосед успел бы решить, что файл уже лежит.
-            remove(&self.0.place);
+impl Made {
+    /// Лежит ли там до сих пор то самое, и каким его застали.
+    fn is_still_there(&self, steps: Option<&Steps>) -> io::Result<Option<FileLook>> {
+        let look = FileLook::at(self.place.clone());
+        let found = match fs::metadata(&self.place) {
+            Ok(found) => found,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // Читать гигабайты ради заведомо другого незачем.
+        if found.len() != self.size || written_at(&found) != self.written {
+            return Ok(None);
         }
+        let sum = sum_of(File::open(&self.place)?, steps)?;
+        Ok((sum == self.sum && look.is_same()).then_some(look))
     }
 }
+
+/// Место, куда ставят файлы. Каждое своё: мёртвый диск держит только того, кто пришёл на него же.
+#[derive(Default)]
+pub(super) struct Spot(Mutex<()>);
 
 impl Spot {
-    /// Ставит сюда черновик. `None` — тот же файл лежал здесь и раньше, и убирать его не нам. Занято другим — ошибка `AlreadyExists`. `is_same` решает,
-    /// тот ли это файл, и спрашивают его, только если место занято.
-    pub fn occupy(
-        self: Arc<Self>,
-        draft: &Path,
-        is_same: impl FnOnce() -> bool,
-    ) -> io::Result<Option<Claim>> {
-        let mut claims = lock(&self.claims);
-        match atomic_file::settle(draft, &self.place) {
-            Ok(_) => claims.is_kept = false,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && is_same() => {
-                if claims.waiting == 0 {
-                    return Ok(None);
-                }
-            }
-            Err(error) => return Err(error),
-        }
-        claims.waiting += 1;
-        drop(claims);
-        Ok(Some(Claim(self)))
+    pub fn enter(&self) -> MutexGuard<'_, ()> {
+        lock(&self.0)
+    }
+}
+
+/// Дело с диском в стороне.
+struct Chore(Arc<Book>);
+
+impl Drop for Chore {
+    fn drop(&mut self) {
+        self.0.chores.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -169,8 +165,64 @@ impl DraftBook {
             page: Mutex::default(),
             last: AtomicU64::new(0),
             held: Mutex::default(),
+            by_content: Mutex::default(),
             spots: Mutex::default(),
+            chores: AtomicUsize::new(0),
+            #[cfg(test)]
+            before_chore: Mutex::default(),
         }))
+    }
+
+    /// Делает это в стороне. Работа уже кончена, и ждать диска здесь некому: ни предел молчания, ни смотритель зависшего поверх неё не заметят. Своя
+    /// нить у каждого дела: одно, вставшее на мёртвом диске, не держит остальных. Не вышло или не успели — лишняя пометка безвредна, а лишний файл лучше пропавшего.
+    pub(super) fn aside(&self, chore: impl FnOnce() + Send + 'static) {
+        self.0.chores.fetch_add(1, Ordering::AcqRel);
+        let counted = Chore(Arc::clone(&self.0));
+        let thread = Builder::new().name("works-cleanup".to_owned());
+        let thread = thread.spawn(move || {
+            #[cfg(test)]
+            {
+                let stop = lock(&counted.0.before_chore).clone();
+                stop.iter().for_each(|stop| stop());
+            }
+            chore();
+            drop(counted);
+        });
+        if let Err(error) = thread {
+            eprintln!("Лишнее на диске убрать некому: {error}");
+        }
+    }
+
+    /// Все такие дела сделаны.
+    pub(super) fn is_tidy(&self) -> bool {
+        self.0.chores.load(Ordering::Acquire) == 0
+    }
+
+    /// Каждое следующее дело начнёт с этого.
+    #[cfg(test)]
+    pub fn before_chores(&self, deed: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.0.before_chore) = Some(Arc::new(deed));
+    }
+
+    /// Дверь к этому месту. Сверить файл и тут же убрать или заменить его — два шага, и работа, вставшая между ними, потеряла бы своё.
+    pub(super) fn spot(&self, place: &Path) -> Arc<Spot> {
+        let mut spots = lock(&self.0.spots);
+        spots.retain(|_, spot| spot.strong_count() > 0);
+        let known = spots.get(place).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let spot = Arc::<Spot>::default();
+            spots.insert(place.to_owned(), Arc::downgrade(&spot));
+            spot
+        })
+    }
+
+    /// Файл с таким именем поставил этот же запуск, и вот каким.
+    pub(super) fn known_at(&self, place: &Path) -> Option<FileLook> {
+        lock(&self.0.by_content).get(place).cloned()
+    }
+
+    pub(super) fn remember(&self, place: &Path, look: FileLook) {
+        lock(&self.0.by_content).insert(place.to_owned(), look);
     }
 
     fn next(&self) -> u64 {
@@ -211,20 +263,6 @@ impl DraftBook {
         Ok(folder)
     }
 
-    pub(super) fn spot(&self, place: &Path) -> Arc<Spot> {
-        let mut spots = lock(&self.0.spots);
-        spots.retain(|_, spot| spot.strong_count() > 0);
-        let known = spots.get(place).and_then(Weak::upgrade);
-        known.unwrap_or_else(|| {
-            let spot = Arc::new(Spot {
-                place: place.to_owned(),
-                claims: Mutex::default(),
-            });
-            spots.insert(place.to_owned(), Arc::downgrade(&spot));
-            spot
-        })
-    }
-
     /// Новое имя пометки о таком заказе. Запуск в нём назван, чтобы было видно, чья она.
     fn mark_of(&self, order: &str) -> io::Result<PathBuf> {
         let page = self.page()?;
@@ -234,12 +272,18 @@ impl DraftBook {
     }
 
     /// Помечает файл, который вот-вот встанет на место. Упадёт программа между ними — пометка ни на что не укажет, и это безвредно.
-    pub(super) fn mark(&self, made_for: &str, draft: &Path, place: &Path) -> Result<Mark, Refusal> {
+    pub(super) fn mark(
+        &self,
+        made_for: &str,
+        (draft, sum): (&Path, &str),
+        place: &Path,
+    ) -> Result<Mark, Refusal> {
         let marked = fs::metadata(draft).and_then(|found| {
             let made = Made {
                 place: place.to_owned(),
                 size: found.len(),
                 written: written_at(&found),
+                sum: sum.to_owned(),
             };
             fs::create_dir_all(self.0.folder.join(MADE))?;
             let mark = self.hold(self.mark_of(&order_of(made_for))?);
@@ -255,8 +299,13 @@ impl DraftBook {
         Mark { path, book }
     }
 
-    /// Файл, который для того же самого поставил мёртвый запуск и не успел принять, вместе с пометкой. Изменился с тех пор — это уже не он.
-    pub(super) fn left_for(&self, made_for: &str) -> Option<(PathBuf, Mark)> {
+    /// Файл, который для того же самого уже поставили, но не приняли, вместе с пометкой. Читает его целиком: стал другим — это чужой файл, и ни брать, ни трогать
+    /// его нельзя. `steps` спрашивают на каждом куске.
+    pub(super) fn left_for(
+        &self,
+        made_for: &str,
+        steps: Option<&Steps>,
+    ) -> Option<(FileLook, Mark)> {
         let order = order_of(made_for);
         let marks = fs::read_dir(self.0.folder.join(MADE)).ok()?;
         for mark in marks.flatten() {
@@ -269,16 +318,15 @@ impl DraftBook {
             };
             let made = fs::read(&mark.path).ok();
             let made = made.and_then(|known| serde_json::from_slice::<Made>(&known).ok());
-            let found = made.as_ref().map(|made| fs::metadata(&made.place));
-            match (made, found) {
-                (Some(made), Some(Ok(found)))
-                    if found.len() == made.size && written_at(&found) == made.written =>
-                {
-                    return Some((made.place, mark));
-                }
-                // Диск не ответил: пропал ли файл, неизвестно.
-                (_, Some(Err(error))) if error.kind() != io::ErrorKind::NotFound => drop(mark),
-                _ => mark.erase(),
+            let Some(made) = made else {
+                mark.erase();
+                continue;
+            };
+            match made.is_still_there(steps) {
+                Ok(Some(look)) => return Some((look, mark)),
+                Ok(None) => mark.erase(),
+                // Диск не ответил или велели остановиться: тот ли это файл, неизвестно.
+                Err(_) => drop(mark),
             }
         }
         None
@@ -439,11 +487,27 @@ fn draft_named_in(mark: &Path, own: &str) -> Option<PathBuf> {
     name.starts_with(own).then_some(draft)
 }
 
+/// Сумма содержимого. Читает целиком, и на каждом куске спрашивает, не пора ли бросить: ответ тогда — ошибка `Interrupted`.
+pub(super) fn sum_of(mut file: File, steps: Option<&Steps>) -> io::Result<String> {
+    let mut sum = Sha256::new();
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        if steps.is_some_and(Steps::should_stop) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(hex(&sum.finalize()));
+        }
+        sum.update(&chunk[..read]);
+    }
+}
+
 fn order_of(made_for: &str) -> String {
     hex(&Sha256::digest(made_for))
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

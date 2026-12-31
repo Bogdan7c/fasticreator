@@ -30,7 +30,7 @@ use document::{
 use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
 use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 /// На чём проверять службу.
 pub enum Trial {
@@ -60,8 +60,20 @@ impl Stage {
     }
 }
 
-/// Итог, каким его увидят: документ после правки и рассказ о ней. Отказ сравнивают по причине.
-type Laid = Result<(Project, Map<String, Value>), Option<String>>;
+/// Итог, каким его увидят. Отказ сравнивают по причине.
+type Laid = Result<Outcome, Option<String>>;
+
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    /// Документ после правки.
+    document: Project,
+    /// Рассказ о ней.
+    told: Map<String, Value>,
+    /// Что документ узнал о своих файлах, по строке на ответ.
+    answers: Vec<String>,
+    /// Готовые файлы: куда встанут и что внутри. `None` — о себе файл такого не говорит.
+    files: Vec<(Option<PathBuf>, Option<Vec<u8>>)>,
+}
 
 /// Падает, если служба прочитала то, чего не назвала. В сообщении — какое поле.
 pub fn prove<Own: Craft>(service: &Own) {
@@ -278,9 +290,26 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
     fn lay_on(&self, document: &Project, knowledge: &Knowledge) -> Laid {
         let why = |refusal: &Refusal| refusal.reason.as_deref().map(str::to_owned);
         let made = self.made.as_ref().map_err(why)?;
+        let files = made.files.iter();
+        let mut laid = Outcome {
+            document: document.clone(),
+            told: Map::new(),
+            answers: Vec::new(),
+            files: files
+                .map(|file| (file.place().map(PathBuf::from), file.content()))
+                .collect(),
+        };
         let edit = match &made.end {
-            End::Told(told) => return Ok((document.clone(), told.clone())),
-            End::Learned(answers) => return Ok((document.clone(), answers.told.clone())),
+            End::Told(told) => {
+                laid.told = told.clone();
+                return Ok(laid);
+            }
+            End::Learned(answers) => {
+                laid.told = answers.told.clone();
+                let known = knowledge.joined_by(&answers.seen, &answers.known);
+                laid.answers = known.told_in_words();
+                return Ok(laid);
+            }
             End::Edit(edit) => edit,
         };
         let mut batch = Batch::over(document, edit.place, Basis::AsShown(knowledge)).unwrap();
@@ -290,8 +319,8 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
             NotMade::ByDocument(error) => Some(format!("{error:?}")),
         })?;
         let commands = batch.commands().to_vec();
-        let after = Rehearsal::of(document, edit.place, commands, knowledge).into_document();
-        let told = (edit.told)(&after);
-        Ok((after, told))
+        laid.document = Rehearsal::of(document, edit.place, commands, knowledge).into_document();
+        laid.told = (edit.told)(&laid.document);
+        Ok(laid)
     }
 }
