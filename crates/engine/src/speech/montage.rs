@@ -2,7 +2,7 @@
 use crate::model::{
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
-    project::{ClipContent, ClipMotion, CutPlace, TrackKind},
+    project::{ClipContent, ClipMotion, CutPlace, Project, SequenceId, TrackKind},
     sound_care::SoundRole,
     speech_fixes::{SpeechFix, SpeechFixes},
     time::{Time, TimeRange},
@@ -20,9 +20,68 @@ use media_engine::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     path::Path,
     rc::Rc,
 };
+
+/// Есть ли в монтаже, что слушать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechMaterial {
+    Present,
+    OnlyMusic,
+    Absent,
+}
+
+impl SpeechMaterial {
+    /// `needs` — что в этом монтаже нужно текстом.
+    pub fn of(montage: &SpokenMontage<'_>, needs: &[SpeechNeed]) -> Self {
+        if !needs.is_empty() {
+            Self::Present
+        } else if montage.has_music() {
+            Self::OnlyMusic
+        } else {
+            Self::Absent
+        }
+    }
+}
+
+/// Примета всего, от чего зависит, какую речь слушать: дорожки со звуком, их занятие, клипы, их места в файлах и сами файлы. Где клип стоит, чем покрашен и какой громкости,
+/// тексту не важно. Считают её после каждой правки, поэтому плана здесь нет. Лишнее в ней безвредно: план соберут заново и увидят, что всё уже известно.
+pub fn speech_print(document: &Project) -> u64 {
+    let mut print = DefaultHasher::new();
+    let insides = document.compounds().iter();
+    let insides = insides.map(|inside| SequenceId::Compound(inside.id()));
+    document.open_sequence().hash(&mut print);
+    for place in std::iter::once(SequenceId::Root).chain(insides) {
+        let Some(montage) = document.montage(place) else {
+            continue;
+        };
+        place.hash(&mut print);
+        for track in montage.tracks() {
+            (track.id(), track.muted(), track.mix().role).hash(&mut print);
+            let clips = track.clips().iter();
+            for clip in clips.filter(|clip| clip.stream() == MediaKind::Audio) {
+                let range = clip.source_range();
+                (clip.id(), clip.enabled(), clip.motion() == ClipMotion::Hold).hash(&mut print);
+                (range.start(), range.end(), clip.media_source()).hash(&mut print);
+                if let ClipContent::Compound(inside) = clip.content() {
+                    inside.hash(&mut print);
+                    // Копия ставит внутрь своё: и другой файл, и другую длину.
+                    if clip.dressing().is_some() {
+                        format!("{:?}/{:?}", clip.outside(), clip.content_length())
+                            .hash(&mut print);
+                    }
+                }
+            }
+        }
+    }
+    for source in document.media_sources() {
+        (source.id(), source.asset_path()).hash(&mut print);
+        source.content_key().revision().value().hash(&mut print);
+    }
+    print.finish()
+}
 
 /// Монтаж, в котором ищут речь.
 ///

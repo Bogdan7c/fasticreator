@@ -30,6 +30,8 @@ pub(super) enum First {
 
 /// Держит предмет от кадра к кадру. Кадры ему показывают подряд.
 pub(super) trait Holder {
+    /// Клеток в стороне формы, которую он отдаёт.
+    fn side(&self) -> u32;
     /// Первый кадр: предмет показывает человек.
     fn show(&mut self, picture: &Texture, first: First, is_wanted: IsWanted<'_>) -> Result<Cover>;
     /// Следующий кадр. Предмет, которого не видно, не занимает ни одной точки.
@@ -48,11 +50,17 @@ pub(super) trait Edger {
     ) -> Result<Cover>;
 }
 
-/// Заводит обе роли: у каждого направления свой трекер, а рисовальщик края один.
+/// Заводит обе роли: у каждого направления свой трекер, а рисовальщик края один. Модель с диска загружают долго, поэтому и здесь спрашивают, нужна ли работа ещё.
 pub(super) trait Crew {
-    fn holder(&self) -> Result<Box<dyn Holder>>;
+    fn holder(&self, is_wanted: IsWanted<'_>) -> Result<Box<dyn Holder>>;
     /// `size` — размер кадров, `side` — клеток в стороне грубой формы.
-    fn edger(&self, care: &EdgeCare, size: PixelSize, side: u32) -> Result<Box<dyn Edger>>;
+    fn edger(
+        &self,
+        care: &EdgeCare,
+        size: PixelSize,
+        side: u32,
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Box<dyn Edger>>;
 }
 
 /// Настоящие сети.
@@ -64,9 +72,11 @@ pub(super) struct Networks<'a> {
 }
 
 impl Crew for Networks<'_> {
-    fn holder(&self) -> Result<Box<dyn Holder>> {
+    fn holder(&self, is_wanted: IsWanted<'_>) -> Result<Box<dyn Holder>> {
         let folder = self.cutout.follower.clone();
-        let lookout = Lookout::open(self.gpu.clone(), self.neural.clone(), folder)?;
+        let (gpu, neural) = (self.gpu.clone(), self.neural.clone());
+        let lookout = Lookout::open_while_wanted(gpu, neural, folder, is_wanted)?;
+        let lookout = lookout.ok_or(EngineError::Cancelled)?;
         Ok(Box::new(NetworkHolder {
             lookout,
             urgency: self.urgency,
@@ -75,17 +85,20 @@ impl Crew for Networks<'_> {
         }))
     }
 
-    fn edger(&self, care: &EdgeCare, size: PixelSize, side: u32) -> Result<Box<dyn Edger>> {
-        let retoucher = Retoucher::open(
-            self.gpu.clone(),
-            self.neural.clone(),
+    fn edger(
+        &self,
+        care: &EdgeCare,
+        PixelSize { width, height }: PixelSize,
+        side: u32,
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Box<dyn Edger>> {
+        let retoucher = Retoucher::open_while_wanted(
+            (self.gpu.clone(), self.neural.clone()),
             care.model.clone(),
-            Size {
-                width: size.width,
-                height: size.height,
-            },
-            side,
+            (Size { width, height }, side),
+            is_wanted,
         )?;
+        let retoucher = retoucher.ok_or(EngineError::Cancelled)?;
         Ok(Box::new(NetworkEdger {
             retoucher,
             band: care.band,
@@ -142,6 +155,10 @@ impl NetworkHolder {
 }
 
 impl Holder for NetworkHolder {
+    fn side(&self) -> u32 {
+        self.lookout.shape_side()
+    }
+
     fn show(&mut self, picture: &Texture, first: First, is_wanted: IsWanted<'_>) -> Result<Cover> {
         let hint = match first {
             First::Hint(hint) => hint,

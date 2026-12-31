@@ -13,7 +13,7 @@
 //! | `findings` | Что в проекте не в порядке (`project.problems`) и что слышат движения (`motion.heard`) |
 //! | `noted` | Путь цвета последнего кадра: тот же вопрос второй раз не рисуют |
 //! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
-//! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
+//! | [`exports`] | Видео в файл: работы ядра поверх общей очереди экспорта, повтор и список заказанного |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //! | `chains` | Путь от просьбы до показа |
 //! | `reports` | Отчёт о происшествии: состав и запись |
@@ -45,7 +45,9 @@ mod workshop;
 pub use findings::Findings;
 pub use frames::SharedFrame;
 pub use montages::names_of_lacks;
-pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop};
+pub use workshop::{
+    AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop,
+};
 
 use crate::black_box::{BlackBox, NoAnswer, Witness};
 use frames::FrameCraft;

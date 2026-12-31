@@ -102,17 +102,17 @@ pub use letters::{LetterPlace, letter_places};
 
 use crate::{
     decode::stream::{DecodePath, Footage},
-    error::Result,
+    error::{EngineError, Result},
     journal::{self, Lookups},
     playback::ViewTag,
     snaps::{FrameSnaps, SnapPoint},
     stacks::Lack,
     surface::SharedSurface,
-    time::{MediaRange, MediaTime},
+    time::{Frames, MediaRange, MediaTime},
     timeline::{
         BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material, Matter,
-        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, TextContent, Timeline,
-        VisualClip, VisualContent, VisualStyle, VisualTrack,
+        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, Shot, TextContent,
+        Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -120,7 +120,8 @@ pub use colour_path::{
     ColourDomain, ColourGround, ColourPath, ColourStage, ColourStep, Conversion, Development,
     Known, SourceColour, WrittenColour,
 };
-use exposure::Shutter;
+pub(crate) use exposure::BLENDS_AHEAD;
+pub(crate) use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
 use geometry::{MaskSpace, Placement};
@@ -128,6 +129,7 @@ pub use glance::Glance;
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 pub use handout::{Handout, MostPoints};
 use layers::{Blending, Layer};
+pub(crate) use object_film::QUIET_NEIGHBOURS;
 use passes::{PassRequest, Passes, TRANSPARENT, canvas};
 pub(crate) use proxy::{Detail, FootageFrame, fitted};
 use readers::{OpenReader, Reading};
@@ -155,7 +157,7 @@ const ENCODER_FRAME_PATIENCE: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerIssue {
     pub clip: u64,
-    pub error: crate::error::EngineError,
+    pub error: EngineError,
 }
 
 /// Готовый кадр в видеопамяти.
@@ -299,6 +301,8 @@ pub struct FrameRenderer {
     is_rough: bool,
     /// Чего не хватило кадру, который сейчас собирают. Называет это тот, кто не нашёл и нарисовал по-другому.
     lacking: BTreeSet<Lack>,
+    /// Кадры останутся, и предмет без своего расчёта в них — ошибка: см. [`Self::demand_counted_physics`].
+    demands_physics: bool,
     /// Ради чего сейчас рисуют.
     trace: FrameTrace,
     /// Сколько раз кадр файла уже лежал в видеопамяти.
@@ -337,6 +341,13 @@ struct Scene<'timeline> {
 }
 
 impl Scene<'_> {
+    const fn shot(&self) -> Shot {
+        Shot {
+            at: self.at,
+            frame: self.frame,
+        }
+    }
+
     /// Показанный момент вместе с часами монтажей снаружи.
     fn now(&self) -> Moment<'_> {
         Moment::inside(self.at, &self.above, 0.0)
@@ -381,7 +392,7 @@ impl Assembly<'_> {
         self.scene.inside.first().copied().unwrap_or(clip)
     }
 
-    fn report(&mut self, clip: u64, error: crate::error::EngineError) {
+    fn report(&mut self, clip: u64, error: EngineError) {
         let clip = self.outermost(clip);
         self.issues.push(LayerIssue { clip, error });
     }
@@ -414,10 +425,19 @@ impl FrameRenderer {
             detail: Detail::Exact,
             is_rough: false,
             lacking: BTreeSet::new(),
+            demands_physics: false,
             trace: FrameTrace::UNKNOWN,
             pictures_seen: Lookups::default(),
             snaps: snaps::Snapper::default(),
         }
+    }
+
+    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а пока накидки нет — открытым. Здесь это вернуло
+    /// бы фон, который человек убрал, и потеряло бы руку перед наклейкой, поэтому такой кадр — ошибка:
+    /// [`NotCutOut`](EngineError::NotCutOut) или [`NotCovered`](EngineError::NotCovered). Последнее слово за рисованием, что бы ни говорила проверка заранее.
+    pub const fn demand_ready_masks(&mut self) {
+        self.objects.demand_ready();
+        self.veils.demand_ready();
     }
 
     /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
@@ -425,6 +445,12 @@ impl FrameRenderer {
     pub fn work_for(&mut self, frame: FrameTrace) {
         self.trace = frame;
         self.passes.work_for(frame);
+    }
+
+    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показу довольно и предметов, вставших там, где сорвался их расчёт, а
+    /// здесь такой кадр — ошибка [`EngineError::PhysicsBroke`]: последнее слово за тем, кто рисует, а не за тем, кто предсказывал.
+    pub(crate) const fn demand_counted_physics(&mut self) {
+        self.demands_physics = true;
     }
 
     /// Собирает кадр момента `at`. Недоступный слой не отменяет кадр, а попадает в `issues`.
@@ -604,6 +630,9 @@ impl FrameRenderer {
     ) -> Result<(Image, Assembly<'timeline>)> {
         let mut assembly = self.begin(timeline, at, output);
         let canvas = self.draw_montage(&mut assembly)?;
+        if let Some((clip, trouble)) = self.veils.take_trouble() {
+            assembly.report(clip, trouble);
+        }
         Ok((canvas, assembly))
     }
 
@@ -663,16 +692,16 @@ impl FrameRenderer {
             canvas = self.draw_track(assembly, canvas, track)?;
         }
         if assembly.scene.inside.is_empty() {
-            self.look_for_broken_physics(timeline, assembly.scene.at, lowest);
+            self.look_for_broken_past(timeline, assembly.scene.at, lowest);
         }
         Ok(canvas)
     }
 
-    /// Сорвался ли расчёт, по которому стоят предметы этого кадра. О вложенных монтажах отвечает внешний. Спрашивают после дорожек: рисуя,
-    /// кадр ждал своих поз, и сорваться расчёт мог как раз тогда.
-    fn look_for_broken_physics(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
-        let moment = MediaRange::new(at, at.saturating_add(MediaTime::from_ticks(1)));
-        let needed = timeline.picture_from(lowest, moment);
+    /// Опирается ли кадр на сорвавшийся расчёт там, где сам он сейчас ничего не рисовал: облако частиц помнит, обо что они бились раньше.
+    /// О нарисованном уже сказал [`Self::draw_clip`]. О вложенных монтажах отвечает внешний.
+    fn look_for_broken_past(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
+        let frame = Frames::exactly(at, timeline.frame_rate);
+        let needed = timeline.picture_from(lowest, &frame);
         if needed.iter().any(|own| own.broken().is_some()) {
             self.lacking.insert(Lack::Physics);
         }
@@ -695,6 +724,7 @@ impl FrameRenderer {
                     notes.enter(assembly.path_to(clip.id));
                 }
                 let adjusted = self.adjust(assembly, canvas, clip);
+                self.check_physics(assembly, clip);
                 if let Some(notes) = &mut self.passes.notes {
                     // Слой не ложится на холст, а правит его.
                     notes.leave(None);
@@ -718,13 +748,11 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Result<Image> {
         let outer = assembly.scene.clone();
-        let offset = outer.at.saturating_sub(clip.range.start);
-        let is_within = clip.range.contains(outer.at);
-        let at = montage.shown_moment(segment.source_time(offset), is_within);
+        let Shot { at, frame } = clip.shot_inside(segment, outer.shot(), montage);
         assembly.scene = Scene {
             timeline: montage,
             at,
-            frame: segment.frame_inside(offset, outer.frame, montage.frame_rate.frame_start(1)),
+            frame,
             above: outer.with_itself(),
             output,
             backdrop: Backdrop::Unknown,
@@ -770,13 +798,28 @@ impl FrameRenderer {
         }
         if clip.veil.is_some() && self.veils.awaits(clip.id) {
             self.lacking.insert(Lack::Cover);
+            if self.veils.is_strict() {
+                assembly.report(clip.id, EngineError::NotCovered { clip: clip.id });
+            }
         }
+        self.check_physics(assembly, clip);
         match drawn {
             Ok(drawn) => drawn,
             Err(error) => {
                 assembly.report(clip.id, error);
                 canvas
             }
+        }
+    }
+
+    /// Стоит ли только что нарисованный клип там, где ему велел расчёт.
+    fn check_physics(&mut self, assembly: &mut Assembly<'_>, clip: &VisualClip) {
+        if !clip.is_torn(assembly.scene.shot()) {
+            return;
+        }
+        self.lacking.insert(Lack::Physics);
+        if self.demands_physics {
+            assembly.report(clip.id, EngineError::PhysicsBroke);
         }
     }
 
@@ -932,16 +975,20 @@ impl FrameRenderer {
                 )
             }
         };
-        let objects = self.objects.prepare(
+        let needed = object_mask::needed(clip, assembly.scene.now());
+        let mut objects = self.objects.prepare(
             &mut self.passes,
             &mut assembly.graph,
-            &object_mask::needed(clip, assembly.scene.now()),
+            &needed,
             &moments,
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
-        if self.objects.take_unfinished() {
+        if objects.is_unfinished(&needed) {
             self.lacking.insert(Lack::ObjectMask);
+        }
+        if let Some(trouble) = objects.take_trouble(clip.id) {
+            assembly.report(clip.id, trouble);
         }
         let is_plate = matches!(clip.content, VisualContent::Plate(_));
         if is_plate && objects.awaits(&clip.masks.at(assembly.scene.now())) {

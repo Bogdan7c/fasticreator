@@ -1,8 +1,7 @@
 //! То, что карта вызывает из своего потока. Опоздать здесь нельзя: ни ждать, ни выделять память,
 //! ни освобождать её. За этим следит сторож в тестах.
-use super::{CHANNELS, dial::Dial};
+use super::{dial::Dial, intake::Intake};
 use crate::playback::clock::AudioClock;
-use rtrb::Consumer;
 use std::{
     sync::{
         Arc,
@@ -138,7 +137,7 @@ impl Envelope {
 /// Часть, которая живёт внутри вызова звуковой карты.
 pub(super) struct Callback {
     pub(super) control: Arc<CardControl>,
-    pub(super) consumer: Consumer<f32>,
+    pub(super) intake: Intake,
     pub(super) dial: Arc<Dial>,
     generation: u64,
     played: u64,
@@ -150,7 +149,7 @@ pub(super) struct Callback {
 impl Callback {
     pub(super) fn new(
         control: Arc<CardControl>,
-        consumer: Consumer<f32>,
+        intake: Intake,
         dial: Arc<Dial>,
         sample_rate: u32,
         device_channels: usize,
@@ -158,7 +157,7 @@ impl Callback {
         Self {
             generation: control.generation(),
             control,
-            consumer,
+            intake,
             dial,
             played: 0,
             sample_rate,
@@ -173,6 +172,7 @@ impl Callback {
     /// Заполняет буфер карты; звук прозвучит через `latency`.
     pub(super) fn fill(&mut self, output: &mut [f32], latency: Duration) {
         self.control.calls.fetch_add(1, Ordering::Relaxed);
+        self.dial.note_latency(latency);
         output.fill(0.0);
         let edge = self.dial.soft_edge();
         self.envelope.set_length(edge.frames(self.sample_rate));
@@ -186,6 +186,7 @@ impl Callback {
         if self.dial.is_muted() {
             output.fill(0.0);
         }
+        self.intake.report();
         self.control.progress.store(self.generation, self.played);
         // Старый звук сначала стихает и только потом выбрасывается, иначе прыжок щёлкал бы.
         if is_stale && self.envelope.is_silent() {
@@ -195,7 +196,7 @@ impl Callback {
 
     fn play(&mut self, output: &mut [f32], latency: Duration) {
         let wanted = output.len() / self.device_channels;
-        let ready = self.ready_frames();
+        let ready = self.intake.ready();
         let frames = wanted.min(ready);
         if frames < wanted {
             self.dial.count_shortage(wanted - frames);
@@ -218,7 +219,7 @@ impl Callback {
 
     /// Доигрывает волну до тишины: её ещё хватает в буфере.
     fn fade_away(&mut self, output: &mut [f32]) {
-        let ready = self.ready_frames();
+        let ready = self.intake.ready();
         let frames = self.envelope.frames_to_silence().min(ready);
         let given = frames.min(output.len() / self.device_channels);
         for target in output.chunks_exact_mut(self.device_channels).take(given) {
@@ -231,16 +232,9 @@ impl Callback {
         self.played += given as u64;
     }
 
-    fn ready_frames(&self) -> usize {
-        self.consumer.slots() / CHANNELS
-    }
-
     /// Выбрасывает старый звук и отвечает потоку звука, что буфер пуст.
     fn start_generation(&mut self, generation: u64) {
-        let stale = self.consumer.slots();
-        if let Ok(chunk) = self.consumer.read_chunk(stale) {
-            chunk.commit_all();
-        }
+        self.intake.discard();
         self.generation = generation;
         self.played = 0;
         self.control.clock.reset();
@@ -252,8 +246,8 @@ impl Callback {
 
     /// Раздаёт один отсчёт по каналам карты.
     fn give(&mut self, target: &mut [f32], level: f32) {
-        for channel in 0..CHANNELS {
-            let sample = self.consumer.pop().unwrap_or(0.0) * level;
+        for (channel, sample) in self.intake.take().into_iter().enumerate() {
+            let sample = sample * level;
             // У моноустройства второй канал идёт в тот же динамик.
             let speaker = channel.min(self.device_channels - 1);
             target[speaker] += if self.device_channels == 1 {

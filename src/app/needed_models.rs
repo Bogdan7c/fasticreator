@@ -13,12 +13,6 @@ use model_store::{Catalogue, Model, Presence};
 use protocol::JobState;
 use std::path::PathBuf;
 
-/// Модель из настроек. Нет такой или не выбирали — берётся первая в каталоге.
-pub(super) fn chosen<'a>(models: &'a [Model], name: Option<&str>) -> &'a Model {
-    let known = name.and_then(|name| models.iter().find(|model| model.id == name));
-    known.unwrap_or(&models[0])
-}
-
 /// Скачивание, которое заказали из окна. Моделей в нём бывает несколько, а для человека оно одно.
 #[derive(Debug)]
 pub(super) struct Fetching {
@@ -61,6 +55,11 @@ impl Fetching {
             done: (f64::from(share) * self.bytes as f64) as u64,
             total: self.bytes,
         }
+    }
+
+    /// Само скачивание: просьбу, которой нужны эти модели, ставят за ним.
+    pub(super) const fn work(&self) -> &Ticket {
+        &self.work
     }
 
     /// Скачанное остаётся на диске, и в другой раз продолжат с того же места.

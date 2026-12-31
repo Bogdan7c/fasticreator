@@ -52,12 +52,16 @@ fn seen() -> Seen {
             events: vec![json!({ "event": "undone" })],
             shelves,
         }),
+        told: json!({ "checked": ["0s"] }),
     }
 }
 
 type Spoil = (&'static str, fn(&mut Seen));
 
-const SPOILS: [Spoil; 18] = [
+const SPOILS: [Spoil; 19] = [
+    ("чтение рассказало другое", |seen| {
+        seen.told["checked"] = json!(["1s"]);
+    }),
     ("полка потеряла содержимое", |seen| {
         seen.shelves.files.clear();
     }),

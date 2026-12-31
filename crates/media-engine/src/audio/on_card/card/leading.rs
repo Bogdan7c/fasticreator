@@ -471,7 +471,8 @@ impl CardSide {
         let trace = walk.line.trace_of(voyage.as_deref());
         match answer {
             Ok(Answer::Taken) => {
-                graph.meter().card_answered(block, trace, waited);
+                let ready = || walk.line.ready_after(card, block.first_frame);
+                graph.meter().card_answered(block, trace, waited, ready);
                 if std::mem::take(&mut self.is_returning) {
                     graph.meter().card_returned();
                 }

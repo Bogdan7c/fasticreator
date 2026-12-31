@@ -1,5 +1,7 @@
 //! Как вырезать предметы: раздел `[object_masks]` файла настроек.
-use crate::preferences::described::described;
+use crate::{
+    preferences::described::described, session::services::objects::masks::cutting::Cutting,
+};
 use media_engine::cutouts::MakingOrder;
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
@@ -88,6 +90,22 @@ impl ObjectMaskSettings {
             let band = if band.is_finite() { band } else { usual };
             band.clamp(*Self::BANDS.start(), *Self::BANDS.end()) / 100.0
         })
+    }
+
+    /// Как вырезать предметы: это нужно службам и окну. `holder` — сеть, которая держит предмет: её выбирают вместе со слежением.
+    pub(crate) fn cutting(&self, holder: Option<&str>) -> Cutting {
+        let [soft_reach, hair_reach] = self.bands();
+        Cutting {
+            starts_at_once: self.start_at_once,
+            order: self.order.making(),
+            holder: holder.map(str::to_owned),
+            edge: self.model.clone(),
+            detail: self.edge_size(),
+            soft_reach,
+            hair_reach,
+            hardness: self.hardness(),
+            fix_blend: self.fix_blend(),
+        }
     }
 
     /// Ширина кисти в процентах высоты кадра.

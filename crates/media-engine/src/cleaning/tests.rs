@@ -6,11 +6,7 @@ use super::{
 use crate::{audio::AudioMixer, error::EngineError, test_support::*, timeline::*};
 use std::{
     path::PathBuf,
-    sync::{
-        LazyLock,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
-    time::{Duration, Instant},
+    sync::{LazyLock, atomic::AtomicBool},
 };
 
 const SECOND: i64 = RATE as i64;
@@ -188,18 +184,6 @@ fn neural() -> neural::Neural {
     NEURAL.clone()
 }
 
-/// Ждёт, пока `answer` не станет не пустым.
-fn wait_for<T>(answer: impl Fn() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        if let Some(answer) = answer() {
-            return answer;
-        }
-        assert!(Instant::now() < deadline, "не дождались");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 fn loudness(samples: &[f32]) -> f32 {
     let power: f32 = samples.iter().map(|sample| sample * sample).sum();
     10.0 * (power / samples.len() as f32).log10()
@@ -222,16 +206,22 @@ fn noise_of_a_clip_is_removed_by_the_network() {
         )
     };
     let before = loudness(&second(&timeline));
-    static NEWS: AtomicU32 = AtomicU32::new(0);
-    let cleaner = VoiceCleaner::start(neural(), u64::MAX, || {
-        NEWS.fetch_add(1, Ordering::Relaxed);
-    })
-    .unwrap();
-    assert_eq!(cleaner.progress(1), None);
     let needs = timeline.voices_to_clean(crate::time::MediaTime::ZERO);
-    cleaner.want(needs.clone());
-    wait_for(|| (cleaner.progress(1)? == CleaningProgress::Ready).then_some(()));
-    wait_for(|| (NEWS.load(Ordering::Relaxed) == 1).then_some(()));
+    let voice = &needs[0].voice;
+    assert_eq!(needs[0].minutes(), [0]);
+    assert!(!is_clean(voice, 0));
+    let mut shares = Vec::new();
+    let mut watch = |share| {
+        shares.push(share);
+        true
+    };
+    let clean = clean_minute(&neural(), voice, 0, &mut watch).unwrap();
+    assert!(!is_clean(voice, 0), "на полку кладут отдельно");
+    // Пока считали, полку очистили, а вместе с ней и папку этого файла: вычищенное от этого не пропадает.
+    std::fs::remove_dir_all(voice.shelf.folder()).ok();
+    clean.keep(u64::MAX).unwrap();
+    assert!(is_clean(voice, 0) && !shares.is_empty());
+    assert!(shares.is_sorted() && shares.iter().all(|share| (0.0..=1.0).contains(share)));
     let after = loudness(&second(&timeline));
     assert!(
         after < before - 15.0,
@@ -239,34 +229,34 @@ fn noise_of_a_clip_is_removed_by_the_network() {
     );
     let never = |_| panic!("всё уже лежит готовым");
     clean_now(&neural(), &needs, &AtomicBool::new(false), &mut { never }).unwrap();
-    // Клип больше не просит очистки: и спрашивать не о чем.
-    cleaner.want(Vec::new());
-    assert_eq!(cleaner.progress(1), None);
 }
 
-/// Пропавший файл не вешает работника: о нём известно, а остальные чистятся.
+/// О пропавшем файле говорят прямо, и чистым он не считается.
 #[test]
-fn failure_of_one_file_is_reported_and_does_not_stop_others() {
+fn a_missing_file_is_named() {
     let shelf = shelf("cleaning-failure");
     let missing = PathBuf::from("/nonexistent/voice.wav");
     let mut broken = cleaned(missing.clone(), &shelf, 1.0);
     broken.range = range(0.0, 5.0);
-    let mut fine = cleaned(hiss(), &shelf, 1.0);
-    fine.id = 2;
-    fine.range = range(5.0, 6.0);
-    let mut timeline = montage(broken);
-    timeline.audio_clips.push(fine);
-    let needs = timeline.voices_to_clean(crate::time::MediaTime::ZERO);
-    let cleaner = VoiceCleaner::start(neural(), u64::MAX, || {}).unwrap();
-    cleaner.want(needs.clone());
-    wait_for(|| (cleaner.progress(2)? == CleaningProgress::Ready).then_some(()));
-    let error = EngineError::SourceMissing(missing);
-    assert_eq!(
-        cleaner.progress(1),
-        Some(CleaningProgress::Failed(error.clone()))
-    );
+    let needs = montage(broken).voices_to_clean(crate::time::MediaTime::ZERO);
+    let voice = &needs[0].voice;
+    let error = Err(EngineError::SourceMissing(missing));
+    let minute = clean_minute(&neural(), voice, 0, &mut |_| true);
+    assert_eq!(minute.map(|_| ()), error);
+    assert!(!is_clean(voice, 0));
     let now = clean_now(&neural(), &needs, &AtomicBool::new(false), &mut |_| {});
-    assert_eq!(now, Err(error));
+    assert_eq!(now, error);
+}
+
+/// Минуту бросили на полпути: на полке от неё не остаётся ничего, и попросить о ней можно снова.
+#[test]
+fn a_minute_nobody_waits_for_is_dropped() {
+    let shelf = shelf("cleaning-drop");
+    let clip = cleaned(hiss(), &shelf, 1.0);
+    let voice = &clip.cleaning.as_ref().unwrap().voice;
+    let dropped = clean_minute(&neural(), voice, 0, &mut |_| false);
+    assert_eq!(dropped.map(|_| ()), Err(EngineError::Cancelled));
+    assert!(!is_clean(voice, 0));
 }
 
 /// Экспорт бросает очистку сразу после отмены, и недоделанный кусок на диск не попадает.

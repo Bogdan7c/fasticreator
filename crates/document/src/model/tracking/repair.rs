@@ -358,7 +358,7 @@ fn contains(span: TimeSpan, at: Time) -> bool {
 
 impl Pose {
     /// Положение, отсчитанное от рамки `start`, — от того же, от чего отсчитана она сама.
-    fn counted_from(self, start: &Self) -> Self {
+    pub fn counted_from(self, start: &Self) -> Self {
         Self {
             // Место трекер и так отсчитывает от середины картинки.
             place: self.place,

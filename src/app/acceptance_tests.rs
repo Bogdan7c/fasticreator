@@ -138,6 +138,8 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     std::fs::write(&source, b"synthetic source").unwrap();
     let project_path = directory.file("acceptance.fcreator");
     let mut app = EditorApp::for_tests(AppConfig::default());
+    app.fake_files
+        .answer(crate::session::works::fake::FileAnswer::Named);
     app.attach_save_flow(
         Box::new(AtomicProjectWriter::new()),
         Box::new(AcceptancePicker {
@@ -156,7 +158,9 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
         .max_by(|a, b| a.x.total_cmp(&b.x))
         .expect("import action is painted to the right of the sidebar");
     input.click(&mut app, import);
-    for _ in 0..8 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !app.asked_works.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "файл не прочитан");
         input.frame(&mut app, Vec::new());
     }
     assert_eq!(app.document().media_sources().len(), 1);
@@ -291,12 +295,16 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let texture = frame.texture().id;
     let output = input.settle(&mut app);
     assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
+    app.gets_ready_to_export();
+    let montage = app.document().clone();
     input.label(&mut app, "Export");
     app.export_ui.set_output(&directory.path().join("film.mp4"));
     input.label(&mut app, "Export video");
-    assert_eq!(app.exports.queue().jobs()[0].snapshot().project(), &saved);
+    app.waits_for_exports();
+    assert_eq!(app.exports.queue().jobs()[0].snapshot().project(), &montage);
     app.fake_exports.send(RunEvent::Progress(0.5));
     app.fake_exports.send(RunEvent::Finished);
+    app.waits_for_exports();
     let shown = labels(&input.settle(&mut app));
     assert_eq!(
         *app.exports.queue().jobs()[0].phase(),
@@ -310,11 +318,14 @@ fn export_cancel_button_waits_for_executor_confirmation() {
     let mut app = EditorApp::for_tests(AppConfig::default());
     let home = TempDir::new("export-cancel");
     let mut input = Interaction::new();
+    app.gets_ready_to_export();
     input.label(&mut app, "Export");
     app.export_ui.set_output(&home.path().join("film.mp4"));
     input.label(&mut app, "Export video");
+    app.waits_for_exports();
     let document = app.document().clone();
     app.fake_exports.send(RunEvent::Progress(0.2));
+    app.waits_for_exports();
     input.settle(&mut app);
     input.label(&mut app, "Cancel");
     input.settle(&mut app);
@@ -323,6 +334,7 @@ fn export_cancel_button_waits_for_executor_confirmation() {
         ExportPhase::Cancelling
     );
     app.fake_exports.send(RunEvent::Cancelled);
+    app.waits_for_exports();
     let shown = labels(&input.settle(&mut app));
     assert_eq!(
         *app.exports.queue().jobs()[0].phase(),

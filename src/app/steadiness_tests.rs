@@ -5,6 +5,10 @@ use super::super::{
 };
 use crate::{
     editor::{Basis, CommandError, EditorCommand, apply_to},
+    engine::{
+        object_tracking::fake::TrackingProgress,
+        steady_making::{SteadyAsk, fake::SteadyProgress},
+    },
     model::{
         ids::ClipId,
         knowledge::Question,
@@ -12,31 +16,80 @@ use crate::{
         steadiness::{Steadiness, SteadyMode},
         tracking::scene,
     },
+    session::services::objects::steady::SteadyState,
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::{
     error::EngineError,
-    steady::{Hold, Steadied, SteadyBy, SteadyNeed, SteadyProgress},
-    tracking::TrackingProgress,
+    steady::{Hold, Steadied, SteadyBy, SteadyNeed},
 };
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 fn steadiness(window: &Window, clip: ClipId) -> Option<Steadiness> {
     let document = window.harness.state().document();
     document.clip(clip).unwrap().steadiness().copied()
 }
 
-fn wanted(window: &mut Window) -> Vec<SteadyNeed> {
-    window.app().fake_steady.state().wanted.clone()
+fn asks(window: &mut Window) -> Vec<SteadyAsk> {
+    SteadyAsk::all_of(window.app().document())
+}
+
+/// О чём просит документ, когда служба об этом уже узнала.
+pub(in crate::app) fn wanted(window: &mut Window) -> Vec<SteadyNeed> {
+    let needs = |window: &mut Window| {
+        let asks = asks(window).into_iter();
+        asks.map(|ask| ask.need).collect::<Vec<_>>()
+    };
+    let needs = needs(window);
+    until("службы, которая взялась", || {
+        let state = window.app().fake_steady.state();
+        needs.iter().all(|need| state.asked.contains(need))
+    });
+    needs
+}
+
+/// Ждёт службу, не рисуя окна: с каждым кадром у него проходит время, и правки успели бы стихнуть.
+fn until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !is_so() {
+        assert!(Instant::now() < deadline, "не дождались: {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn ready(zoom: f64, hold_zoom: Option<f64>) -> SteadyProgress {
     SteadyProgress::Ready(Arc::new(Steadied::shifted([0.05, 0.0], zoom, hold_zoom)))
 }
 
-fn reply(window: &mut Window, progress: SteadyProgress) {
-    window.app().fake_steady.answer(progress);
+/// Служба отвечает на всё, о чём просит документ, и на то, на что уже отвечала.
+pub(in crate::app) fn reply(window: &mut Window, progress: SteadyProgress) {
+    wanted(window);
+    let app = window.app();
+    app.fake_steady.state().progress = Some(progress.clone());
+    app.engine_ports.objects().steady().begins_anew();
+    app.engine_ports.afresh().ask_again();
+    let asks = asks(window);
+    let app = window.app();
+    let host = app.controller.host().clone();
+    let steady = app.engine_ports.objects().steady().clone();
+    until("ответа службы", || {
+        let known = &host.everywhere().documents[0].knowledge;
+        asks.iter().all(|ask| {
+            let state = steady.state_of(ask, known);
+            match (&state, &progress) {
+                (SteadyState::Ready(path), SteadyProgress::Ready(given)) => {
+                    Arc::ptr_eq(path, given)
+                }
+                (SteadyState::Failed(error), SteadyProgress::Failed(given)) => error == given,
+                (SteadyState::Working(share), SteadyProgress::Working(given)) => share == given,
+                _ => false,
+            }
+        })
+    });
     window.settle();
 }
 
@@ -168,8 +221,10 @@ fn an_object_is_drawn_and_held_in_one_go() {
 fn an_earlier_path_is_shown_but_never_confirmed() {
     let (mut window, clip) = opened();
     window.click("Smooth");
-    window.app().fake_steady.state().earlier =
-        Some(Arc::new(Steadied::shifted([0.05, 0.0], 1.0, None)));
+    reply(&mut window, ready(1.0, None));
+    // Попросили другого: на него ещё не ответили.
+    window.app().fake_steady.state().progress = Some(SteadyProgress::Working(0.5));
+    window.click("Tripod");
     reply(&mut window, SteadyProgress::Working(0.5));
     let is_shown = {
         let state = window.app().fake_playback().state();

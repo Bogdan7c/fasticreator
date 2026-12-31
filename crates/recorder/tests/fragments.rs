@@ -7,8 +7,7 @@ use common::{
     wait_until, write_steps,
 };
 use recorder::{
-    DiskState, FragmentId, FragmentNotReady, LossReason, PinRefused, Settings, TriggerKind,
-    WhenFull,
+    FragmentId, FragmentNotReady, LossReason, PinRefused, Settings, TriggerKind, WhenFull,
 };
 use std::time::Duration;
 use trace::{Label, Level, Subsystem, Value, Window, Writer};
@@ -239,13 +238,16 @@ fn automatic_fragments_do_not_stop_the_disk() {
             .losses()
             .iter()
             .any(|loss| loss.reason == LossReason::Removed);
-        let is_fresh = steps(&story).last() == Some(&39_999);
-        (stand.flight.status().disk.state, is_fresh, is_told)
+        // Хвостик последней порции влез бы и в остаток полной квоты: свежее — это вся порция.
+        let newest: Vec<u64> = (39_000..40_000).collect();
+        let is_fresh = steps(&story).ends_with(&newest);
+        let is_refused = stand.flight.status().disk.skipped_records > 0;
+        (is_refused, is_fresh, is_told)
     };
     let replaced = record(WhenFull::ReplaceAutomatic);
-    assert_eq!(replaced, (DiskState::Writing, true, true));
+    assert_eq!(replaced, (false, true, true));
     let kept = record(WhenFull::KeepAll);
-    assert_eq!(kept, (DiskState::QuotaHeld, false, false));
+    assert_eq!(kept, (true, false, false));
 }
 
 #[test]

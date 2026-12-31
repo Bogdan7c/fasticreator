@@ -2,7 +2,7 @@
 use super::{
     Films,
     drift::{Drift, Order, Seen},
-    film::{AFTER_ALL, BEFORE_ALL, Cover, FilmWriter},
+    film::{AFTER_ALL, BEFORE_ALL, Cover, Damaged, FilmWriter, OpenFilm},
     marks::Marks,
     scouts::{Crew, Edger, First, Holder, IsWanted},
     walk::{Shown, Walk, part},
@@ -14,9 +14,10 @@ use crate::{
     timeline::{Cutout, CutoutNeed, EdgeCare, FixedShape, PixelSize, Start},
 };
 use gpu::{Gpu, Size};
+use std::path::Path;
 
 /// Одному трекеру крупнее не нужно: он всё равно сжимает кадр в квадрат 1024 × 1024.
-const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
+pub(super) const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
 /// Какую долю всей работы занимает первый проход, когда сначала идёт одна форма.
 const ROUGH_SHARE: f32 = 0.25;
 
@@ -28,6 +29,16 @@ pub enum MakingOrder {
     Whole,
     /// Сначала форма на весь отрезок, потом край.
     RoughFirst,
+}
+
+/// Насколько верить тому, что на плёнках уже лежит.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Check {
+    /// Оглавлению: в нём видно, какие кадры есть. Обычно этого довольно, а сверка читала бы плёнку целиком.
+    #[default]
+    Index,
+    /// Ничему: каждый кадр читают и сверяют, и испорченный считают заново. Так готовят файл, и так чинят плёнку, порчу которой заметил показ.
+    EveryFrame,
 }
 
 /// Кто следит за работой.
@@ -42,13 +53,12 @@ pub(super) fn make(
     gpu: &Gpu,
     crew: &dyn Crew,
     need: &CutoutNeed,
-    order: MakingOrder,
+    (order, check): (MakingOrder, Check),
     watch: &Watch<'_>,
 ) -> Result<()> {
     let CutoutNeed { cutout, span } = need;
     let films = Films::of(cutout)?;
-    let mut rough = FilmWriter::open(&films.rough)?;
-    let care = cutout.edge.as_ref().zip(films.fine.as_ref());
+    let care = cutout.edge.as_ref().zip(films.fine.as_deref());
     if order == MakingOrder::RoughFirst && care.is_some() {
         let report = |share: f32| (watch.report)(share * ROUGH_SHARE);
         let watch = Watch {
@@ -56,7 +66,7 @@ pub(super) fn make(
             report: &report,
         };
         // Сдвиги нужны плёнке, которую покажут последней, а это не она.
-        Pass::new(gpu, crew, cutout, *span, &watch).run(&mut rough, None, None)?;
+        Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, None, Moves::Needless)?;
     }
     let passed = match order {
         MakingOrder::RoughFirst if care.is_some() => ROUGH_SHARE,
@@ -67,28 +77,66 @@ pub(super) fn make(
         is_wanted: watch.is_wanted,
         report: &report,
     };
-    let pass = Pass::new(gpu, crew, cutout, *span, &watch);
-    let mut moves = FilmWriter::open(&films.moves)?;
-    let Some((care, path)) = care else {
-        return pass.run(&mut rough, None, Some(&mut moves));
-    };
-    let mut fine = FilmWriter::open(path)?;
-    pass.run(
-        &mut rough,
-        Some(Edges {
-            film: &mut fine,
-            care,
-            edger: None,
-        }),
-        Some(&mut moves),
-    )
+    Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, care, Moves::Wanted)
 }
 
-/// Плёнка мягкого края и тот, кто его рисует. Сеть заводим, только когда дошло до дела.
-struct Edges<'a> {
-    film: &'a mut FilmWriter,
-    care: &'a EdgeCare,
+/// Записывать ли сдвиги между соседними кадрами.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moves {
+    Wanted,
+    Needless,
+}
+
+/// Плёнка мягкого края и тот, кто его рисует. `None` — весь край на отрезке уже есть.
+struct Edges {
+    film: FilmWriter,
     edger: Option<Box<dyn Edger>>,
+}
+
+/// Что на плёнках было до начала. Читают их без замка.
+struct Known {
+    /// `None` — плёнки ещё нет.
+    rough: Option<OpenFilm>,
+    /// Внешнее `None` — край не нужен вовсе.
+    fine: Option<Option<OpenFilm>>,
+}
+
+/// Кадры, которые на плёнках есть, но прочесть их нельзя.
+#[derive(Default)]
+struct Spoiled {
+    rough: Vec<Damaged>,
+    fine: Vec<Damaged>,
+}
+
+impl Known {
+    /// Сверяет каждый кадр отрезка: испорченного всё равно что нет.
+    fn check(&mut self, span: MediaRange, is_wanted: IsWanted<'_>) -> Result<Spoiled> {
+        let check = |film: Option<&mut OpenFilm>| {
+            let damaged = film.map(|film| film.forget_damaged(span, is_wanted));
+            damaged.transpose().map(Option::unwrap_or_default)
+        };
+        Ok(Spoiled {
+            rough: check(self.rough.as_mut())?,
+            fine: check(self.fine.as_mut().and_then(Option::as_mut))?,
+        })
+    }
+
+    fn has_shape(&self, part: MediaRange) -> bool {
+        let rough = self.rough.as_ref();
+        rough.is_some_and(|film| film.covers(part))
+    }
+
+    fn has_edge(&self, part: MediaRange) -> bool {
+        self.fine
+            .as_ref()
+            .is_none_or(|film| film.as_ref().is_some_and(|film| film.covers(part)))
+    }
+
+    /// Клеток в стороне готовой формы.
+    fn cells_at(&self, moment: MediaTime) -> Result<Option<u32>> {
+        let shape = self.rough.as_ref().map(|film| film.cover_at(moment));
+        Ok(shape.transpose()?.flatten().map(|cover| cover.width))
+    }
 }
 
 /// Один проход по отрезку: в обе стороны по очереди, чтобы готовое росло вокруг показанного кадра.
@@ -97,6 +145,7 @@ struct Pass<'a> {
     crew: &'a dyn Crew,
     cutout: &'a Cutout,
     span: MediaRange,
+    check: Check,
     watch: &'a Watch<'a>,
 }
 
@@ -107,6 +156,8 @@ struct Side {
     part: MediaRange,
     /// `None` — форма в этой стороне уже есть вся.
     holder: Option<Box<dyn Holder>>,
+    /// Есть ли в этой стороне что рисовать по краю.
+    lacks_edge: bool,
     is_started: bool,
     is_over: bool,
     /// Измеритель сдвигов; `None` — они не нужны.
@@ -123,8 +174,8 @@ impl<'a> Pass<'a> {
     fn new(
         gpu: &'a Gpu,
         crew: &'a dyn Crew,
-        cutout: &'a Cutout,
-        span: MediaRange,
+        (cutout, span): (&'a Cutout, MediaRange),
+        check: Check,
         watch: &'a Watch<'a>,
     ) -> Self {
         Self {
@@ -132,61 +183,118 @@ impl<'a> Pass<'a> {
             crew,
             cutout,
             span,
+            check,
             watch,
         }
     }
 
-    fn run(
-        &self,
-        rough: &mut FilmWriter,
-        mut edges: Option<Edges<'_>>,
-        mut moves: Option<&mut FilmWriter>,
-    ) -> Result<()> {
+    /// `care` — каким быть краю и на какую плёнку его писать; `None` — нужна одна форма.
+    ///
+    /// Сети и файл открывают раньше плёнок: модель с диска загружается и две минуты, а плёнку всё это время ждал бы экспорт. По дороге её мог дописать кто-то другой, и
+    /// готовые кадры просто пропустят.
+    fn run(&self, films: &Films, care: Option<(&EdgeCare, &Path)>, moves: Moves) -> Result<()> {
+        let mut known = Known {
+            rough: OpenFilm::open(&films.rough),
+            fine: care.map(|(_, path)| OpenFilm::open(path)),
+        };
+        let spoiled = match self.check {
+            Check::Index => Spoiled::default(),
+            Check::EveryFrame => {
+                // Предмет ведут от показанного кадра, поэтому нужны и кадры между ним и отрезком.
+                let from = self.span.start.min(self.cutout.at);
+                // И сам показанный: с него начинают обе стороны.
+                let shown = self.cutout.at.saturating_add(MediaTime::from_ticks(1));
+                let to = self.span.end.max(shown);
+                known.check(MediaRange::new(from, to), self.watch.is_wanted)?
+            }
+        };
         let mut sides = Vec::new();
         for direction in [StudyDirection::Later, StudyDirection::Earlier] {
-            let mut side = self.side(direction, rough, edges.as_ref())?;
-            if let Some(side) = side.as_mut().filter(|_| moves.is_some()) {
+            let mut side = self.side(direction, &known, care.map(|(care, _)| care))?;
+            if let Some(side) = side.as_mut().filter(|_| moves == Moves::Wanted) {
                 let PixelSize { width, height } = side.walk.size();
                 side.drift = Some(Drift::new(self.gpu.clone(), Size { width, height })?);
             }
             sides.extend(side);
         }
+        if sides.is_empty() {
+            return Ok(());
+        }
+        let edger = care.map(|(care, _)| self.edger(care, &sides, &known));
+        let edger = edger.transpose()?.flatten();
+        drop(known);
+        let is_wanted = self.watch.is_wanted;
+        let mut rough = FilmWriter::open(&films.rough, is_wanted)?;
+        rough.forget(&spoiled.rough);
+        let moves = (moves == Moves::Wanted).then(|| FilmWriter::open(&films.moves, is_wanted));
+        let mut moves = moves.transpose()?;
+        let fine = care.map(|(_, path)| FilmWriter::open(path, is_wanted));
+        let mut edges = fine.transpose()?.map(|mut film| {
+            film.forget(&spoiled.fine);
+            Edges { film, edger }
+        });
         while sides.iter().any(|side| !side.is_over) {
             for side in sides.iter_mut().filter(|side| !side.is_over) {
-                if !(self.watch.is_wanted)() {
+                if !is_wanted() {
                     return Err(EngineError::Cancelled);
                 }
-                self.step(side, rough, edges.as_mut(), moves.as_deref_mut())?;
+                self.step(side, &mut rough, edges.as_mut(), moves.as_mut())?;
             }
             (self.watch.report)(progress(&sides));
         }
         Ok(())
     }
 
+    /// `None` — рисовать нечего: край есть весь.
+    fn edger(
+        &self,
+        care: &EdgeCare,
+        sides: &[Side],
+        known: &Known,
+    ) -> Result<Option<Box<dyn Edger>>> {
+        let lacks_edge = sides.iter().any(|side| side.lacks_edge);
+        let Some(side) = sides.first().filter(|_| lacks_edge) else {
+            return Ok(None);
+        };
+        let holder = sides.iter().find_map(|side| side.holder.as_ref());
+        let cells = match holder {
+            Some(holder) => holder.side(),
+            // Форма уже есть вся, и её клетки те же, что были у трекера.
+            None => known
+                .cells_at(self.cutout.at)?
+                .ok_or(EngineError::NothingToTrack)?,
+        };
+        let ready = self
+            .crew
+            .edger(care, side.walk.size(), cells, self.watch.is_wanted);
+        ready.map(Some)
+    }
+
     /// `None` — в этой стороне всё готово.
     fn side(
         &self,
         direction: StudyDirection,
-        rough: &FilmWriter,
-        edges: Option<&Edges<'_>>,
+        known: &Known,
+        care: Option<&EdgeCare>,
     ) -> Result<Option<Side>> {
         let Some(part) = part(self.cutout.at, self.span, direction) else {
             return Ok(None);
         };
-        let has_shape = rough.covers(part);
+        let has_shape = known.has_shape(part);
         // Край нужен только на самом отрезке: у половинки разрезанного клипа предмет показали не в ней.
         let wanted = MediaRange::new(part.start.max(self.span.start), part.end.min(self.span.end));
-        let has_edge = edges.is_none_or(|edges| edges.film.covers(wanted));
+        let has_edge = known.has_edge(wanted);
         if has_shape && has_edge {
             return Ok(None);
         }
-        let fit = edges.map_or(HOLDER_FIT, |edges| StudyFit::Shortest(edges.care.detail));
+        let fit = care.map_or(HOLDER_FIT, |care| StudyFit::Shortest(care.detail));
         let holder = if has_shape {
             None
         } else {
-            Some(self.crew.holder()?)
+            Some(self.crew.holder(self.watch.is_wanted)?)
         };
-        let walk = Walk::open(self.gpu, self.cutout, direction, fit)?;
+        // С кадра, на котором показали предмет, начинают обе стороны.
+        let walk = Walk::open(self.gpu, self.cutout, self.cutout.at, direction, fit)?;
         let marks = match &self.cutout.start {
             Start::Hint(_) => &[][..],
             Start::Fixed(fixed) => &fixed.marks,
@@ -197,6 +305,7 @@ impl<'a> Pass<'a> {
             direction,
             part,
             holder,
+            lacks_edge: !has_edge,
             is_started: false,
             is_over: false,
             drift: None,
@@ -209,7 +318,7 @@ impl<'a> Pass<'a> {
         &self,
         side: &mut Side,
         rough: &mut FilmWriter,
-        mut edges: Option<&mut Edges<'_>>,
+        mut edges: Option<&mut Edges>,
         moves: Option<&mut FilmWriter>,
     ) -> Result<()> {
         let Some(shown) = side.walk.next()? else {
@@ -246,7 +355,7 @@ impl<'a> Pass<'a> {
         if let Some(moves) = moves {
             // Лучшая маска кадра: она и её плёнка.
             let (film, cover) = match &edges {
-                Some(edges) => (&*edges.film, edge.as_ref()),
+                Some(edges) => (&edges.film, edge.as_ref()),
                 None => (&*rough, Some(&shape)),
             };
             // Раньше самой маски: после обрыва по готовой маске видно, что сдвиги к ней уже есть.
@@ -321,21 +430,9 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn edge(
-        &self,
-        side: &Side,
-        shown: &Shown,
-        shape: &Cover,
-        edges: &mut Edges<'_>,
-    ) -> Result<Cover> {
-        let edger = match &mut edges.edger {
-            Some(edger) => edger,
-            None => {
-                let size = side.walk.size();
-                let ready = self.crew.edger(edges.care, size, shape.width)?;
-                edges.edger.insert(ready)
-            }
-        };
+    fn edge(&self, side: &Side, shown: &Shown, shape: &Cover, edges: &mut Edges) -> Result<Cover> {
+        // Пока открывали файл, готовый край могли испортить или убрать: возьмутся снова.
+        let edger = edges.edger.as_mut().ok_or(EngineError::NothingToTrack)?;
         if side.marks.is_empty() {
             return edger.draw(&shown.picture, shape, &[], self.watch.is_wanted);
         }

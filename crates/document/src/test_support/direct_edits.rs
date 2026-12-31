@@ -136,6 +136,7 @@ opened_for_tests! {
         fn set_source_color(&mut self, sources: &[MediaId], color: SourceColor) -> Result<EditOutcome, MediaOpError>;
         fn connect_clip(&mut self, spec: ClipSpec) -> Result<InsertedMedia, ClipOpError>;
         fn add_source(&mut self, spec: MediaSourceSpec) -> Result<MediaId, ModelError>;
+        fn relink_media_source(&mut self, media: MediaId, path: &str) -> Result<EditOutcome, MediaOpError>;
         fn split_clips(&mut self, clips: &[ClipId], at: Time, links: LinkPolicy) -> Result<Vec<ClipId>, ClipOpError>;
         fn remove_all_empty_tracks(&mut self) -> TrackCleanup;
         fn add_drawing(&mut self, drawing: Drawing, length: Time) -> Result<CompoundId, ClipOpError>;

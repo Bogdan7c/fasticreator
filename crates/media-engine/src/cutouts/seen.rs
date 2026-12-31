@@ -53,7 +53,8 @@ fn seen(
     let frame = |cutout: &Cutout| {
         let path = Films::of(cutout).ok().and_then(&choose)?;
         let film = OpenFilm::open(&path)?;
-        film.seen_at(moment).zip(film.cover_at(moment))
+        // Испорченного кадра здесь всё равно что нет, а чинят его, когда он понадобится показу.
+        film.seen_at(moment).zip(film.cover_at(moment).ok()?)
     };
     let mut shown = None;
     let mut sum = vec![0.0_f32; (SIDE * SIDE) as usize];

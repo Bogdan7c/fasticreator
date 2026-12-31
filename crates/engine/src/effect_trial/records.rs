@@ -7,12 +7,16 @@ use std::{
     fs::{File, TryLockError},
     io::{Error, ErrorKind, Result},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 /// Растёт, когда меняются правила пробы, защита шейдеров или вид записи: прежним итогам верить
 /// уже нельзя.
 const RULES_VERSION: u32 = 5;
 const LOCK_FILE: &str = "lock";
+/// Сколько ждать замка, чтобы убрать метку остановленной пробы. Убитый помощник отпускает его сразу, и дольше ждут только чужую пробу.
+const LOCK_IS_FREED_WITHIN: Duration = Duration::from_millis(500);
+const LOCK_CHECK_INTERVAL: Duration = Duration::from_millis(5);
 
 /// Что известно об эффекте.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,7 +52,7 @@ impl Records {
         }
     }
 
-    fn path(&self, effect: Fingerprint) -> PathBuf {
+    pub(super) fn path(&self, effect: Fingerprint) -> PathBuf {
         self.folder.join(format!("{effect}.json"))
     }
 
@@ -75,6 +79,27 @@ impl Records {
         match std::fs::remove_file(self.path(effect)) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
             _ => Ok(()),
+        }
+    }
+
+    /// Пробу остановили на полпути, и её помощника уже нет. Метка от неё значила бы, что эффект сорвал работу, а он ни при чём. Под замком другого помощника её не
+    /// трогают: он мог начать ту же пробу заново, и метка уже его.
+    pub(super) fn forget_mark(&self, effect: Fingerprint) -> Result<()> {
+        let file = self.lock_file()?;
+        let deadline = Instant::now() + LOCK_IS_FREED_WITHIN;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(LOCK_CHECK_INTERVAL);
+                }
+                Err(TryLockError::WouldBlock) => return Ok(()),
+                Err(TryLockError::Error(error)) => return Err(error),
+            }
+        }
+        match self.read(effect)? {
+            Some(Record::Started) => self.forget(effect),
+            Some(Record::Finished(_)) | None => Ok(()),
         }
     }
 

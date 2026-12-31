@@ -209,7 +209,7 @@ impl Diagnostics {
     fn incidents(&self, page: Option<&Page>) -> Result<Reading, Refusal> {
         let incidents = self.witness()?.incidents().map_err(told)?;
         // Место названо самим происшествием: новые, появившиеся сверху, страницу не сдвигают.
-        let start = match after(page)? {
+        let start = match input::after(page)? {
             None => 0,
             Some(last) => {
                 let place = incidents.iter().position(|own| own.id.0 == last);
@@ -588,12 +588,6 @@ fn unknown_name(field: &str, known: impl Iterator<Item = &'static str>) -> Refus
 
 fn broken_page() -> Refusal {
     malformed("after")
-}
-
-fn after(page: Option<&Page>) -> Result<Option<u64>, Refusal> {
-    let place = page.and_then(|page| page.after.as_deref());
-    let place = place.map(|place| place.parse().map_err(|_| broken_page()));
-    place.transpose()
 }
 
 pub(super) fn told(why: NoAnswer) -> Refusal {

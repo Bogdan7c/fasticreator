@@ -7,8 +7,11 @@ use super::{
 };
 use crate::{
     black_box::BlackBox,
+    effect_trial::fake::FakeJudge,
     ending::{Ending, Stop},
-    engine::models::fake::FakeModels,
+    engine::{
+        mask_making::fake::FakeMaskMaking, models::fake::FakeModels, ports::exports::OwnerReads,
+    },
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -22,7 +25,8 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
-        works::fake::examine_by_name,
+        services::{ahead::Makers, objects::ObjectMeans},
+        works::fake::{self, examine_by_name, judging, makers},
     },
     shelves::ShelvesHome,
     test_support::{DirectEdits, TempDir},
@@ -110,6 +114,8 @@ struct Bench {
     runner: FakeRunner,
     /// Вместо сети.
     models: FakeModels,
+    /// Вместо пробы эффектов в отдельном процессе.
+    judge: FakeJudge,
     service: Service,
     address: String,
     entrance: Entrance,
@@ -123,6 +129,27 @@ impl Bench {
     }
 
     fn with(project: Project) -> Self {
+        Self::judging(project, FakeJudge::passing())
+    }
+
+    /// Незнакомые эффекты пробует этот судья.
+    fn judging(project: Project, judge: FakeJudge) -> Self {
+        let hands = (FakeModels::default(), fake::prompt_objects());
+        Self::made_by(project, judge, hands)
+    }
+
+    /// Предметы вырезает этот, и сети у него на месте.
+    fn cutting(project: Project, making: &FakeMaskMaking) -> Self {
+        let objects = ObjectMeans::default().masked_by(fake::masks(making));
+        let hands = (fake::library_for_masks(), objects);
+        Self::made_by(project, FakeJudge::passing(), hands)
+    }
+
+    fn made_by(
+        project: Project,
+        judge: FakeJudge,
+        (models, objects): (FakeModels, ObjectMeans),
+    ) -> Self {
         let folder = TempDir::new("serve-end");
         let film = folder.file("film.fcreator");
         save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
@@ -131,12 +158,21 @@ impl Bench {
         let settings = SettingsHome::in_memory();
         // Последняя запись — забота самой остановки, а не автосохранения.
         settings.change_as_owner(Cause::kernel(), &settings.now(), |own| own.autosave = false);
-        let (runner, models) = (FakeRunner::default(), FakeModels::default());
+        let runner = FakeRunner::default();
+        let cache = crate::engine::cache_care::CacheCare::of(folder.file("cache"));
         let hands = Hands {
             runner: Box::new(runner.clone()),
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
-            drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
+            drafts: crate::session::works::DraftBook::at(folder.file("drafts")),
+            makers: Makers {
+                judging: judging(&judge),
+                ..makers()
+            },
+            cleaner: crate::session::services::media::fake::FakeVoices::default().cleaner(),
+            ear: Arc::new(crate::engine::speech::fake::FakeSpeech::default()),
+            objects,
+            cache,
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
@@ -169,6 +205,7 @@ impl Bench {
             disk,
             runner,
             models,
+            judge,
             service,
             entrance,
             connector,
@@ -199,6 +236,16 @@ impl Bench {
         };
         let local = Local::at(&self.address);
         Client::connect(local, self.entrance.clone(), settings).unwrap()
+    }
+
+    /// Молчащего помощника ждут не дольше этого. Зовут раньше первого заказа: прежний поток экспорта уходит вместе со своим.
+    fn hurries_exports(&mut self, patience: Duration) {
+        let service = &mut self.service;
+        service.silence = patience;
+        service.helper_leaves_within = Duration::from_millis(200);
+        service.engine.hurry_exports(patience);
+        let owner = OwnerReads::TheTerminal;
+        service.engine.carry_exports(&service.host, owner).unwrap();
     }
 
     /// Программа заказала видео и ушла, не дождавшись.
@@ -316,14 +363,26 @@ fn a_service_left_alone_finishes_the_video() {
     writing.join().unwrap();
 }
 
+/// Физику закрепили за проектом. Экспорт без окна берёт её там же, где окно: рядом с файлом. Полки служба собирает раньше, чем узнаёт, какой проект
+/// открыт.
+#[test]
+fn an_export_takes_the_physics_kept_with_the_project() {
+    let bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    let beside = crate::engine::solids::folder_beside(&bench.film);
+    let script = bench.runner.script();
+    assert_eq!(script.started[0].kept_physics(), Some(&*beside));
+}
+
 /// Помощник завис: ни хода, ни конца. Служба ждёт его столько, сколько велено, а потом отменяет и уходит. Пока он подаёт
 /// голос, срок идёт заново.
 #[test]
 fn a_silent_export_does_not_hold_the_service_forever() {
     let mut bench = Bench::with(titled());
     bench.disk.change(|disk| disk.is_free = true);
+    bench.hurries_exports(Duration::from_millis(600));
     bench.leaves_an_export();
-    bench.service.silence = Duration::from_millis(600);
     let runner = bench.runner.clone();
     let talking = std::thread::spawn(move || {
         for step in 1..=4 {

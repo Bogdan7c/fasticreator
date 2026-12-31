@@ -13,7 +13,11 @@ use crate::{
         time::Time,
         tracking::{TrackedObject, Trust},
     },
-    state::{UiState, player::TransportAction, track_tool::Search},
+    state::{
+        UiState,
+        player::TransportAction,
+        track_tool::{Search, SearchStage},
+    },
     theme::{fonts, shape::TINY_ICON},
     ui::inspector::TrackRequest,
     widgets::icons::{IconKind, draw_icon},
@@ -67,7 +71,7 @@ struct Lane<'a> {
 
 #[derive(Clone, Copy)]
 enum LaneKind {
-    Search { number: u64, share: f32 },
+    Search { number: u64, stage: SearchStage },
     Object(ObjectId),
 }
 
@@ -122,7 +126,7 @@ impl<'a> ObjectLanes<'a> {
                 host: span,
                 kind: LaneKind::Search {
                     number: search.number,
-                    share: search.share,
+                    stage: search.stage,
                 },
                 needs_surface: search
                     .repairs
@@ -242,8 +246,8 @@ impl Lane<'_> {
             self.marks(ui, ctx, area, seen);
         }
         match self.kind {
-            LaneKind::Search { number, share } => {
-                self.progress(ui, ctx, area, seen, (number, share), actions);
+            LaneKind::Search { number, stage } => {
+                self.progress(ui, ctx, area, seen, (number, stage), actions);
             }
             LaneKind::Object(object) => {
                 let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -419,14 +423,14 @@ impl Lane<'_> {
         }
     }
 
-    /// Сколько готово и кнопка отмены: посередине видимой части полоски.
+    /// Как идёт поиск и что с ним можно сделать: посередине видимой части полоски.
     fn progress(
         &self,
         ui: &mut Ui,
         ctx: ClipsContext<'_>,
         area: Rect,
         seen: Rangef,
-        (number, share): (u64, f32),
+        (number, stage): (u64, SearchStage),
         actions: &mut Vec<TimelineAction>,
     ) {
         if seen.span() <= 0.0 {
@@ -436,26 +440,44 @@ impl Lane<'_> {
         let font = FontId::proportional(11.0);
         let painter = ui.painter().clone();
         let layout = |text: String, ink| painter.layout_no_wrap(text, font.clone(), ink);
-        let percent = (share * 100.0).floor();
-        let status = layout(format!("Tracking… {percent}%"), theme.text_primary);
-        let cancel = layout("Cancel".to_owned(), theme.accent);
-        let width = status.size().x + cancel.size().x + PLATE_MARGIN * 3.0;
+        let cancel = ("Cancel", "Cancel tracking", TrackRequest::Cancel(number));
+        let (status, choices) = match stage {
+            SearchStage::Looking(share) => {
+                let percent = (share * 100.0).floor();
+                (format!("Tracking… {percent}%"), vec![cancel])
+            }
+            SearchStage::OtherVideo => {
+                let anyway = TrackRequest::SearchAnyway(number);
+                let here = ("Track here", "Track in the new video", anyway);
+                ("Another video now".to_owned(), vec![here, cancel])
+            }
+        };
+        let status = layout(status, theme.text_primary);
+        let choices: Vec<_> = choices
+            .into_iter()
+            .map(|(text, name, request)| (layout(text.to_owned(), theme.accent), name, request))
+            .collect();
+        let widths = choices
+            .iter()
+            .map(|(text, ..)| text.size().x + PLATE_MARGIN);
+        let width = status.size().x + widths.sum::<f32>() + PLATE_MARGIN * 2.0;
         let size = Vec2::new(width, status.size().y + 4.0);
         let middle = Pos2::new(seen.center(), area.center().y);
         let plate = Align2::CENTER_CENTER.anchor_size(middle, size);
         painter.rect_filled(plate, 2.0, theme.lane_bg);
         let left = plate.min + Vec2::new(PLATE_MARGIN, 2.0);
-        let button = Rect::from_min_size(
-            left + Vec2::new(status.size().x + PLATE_MARGIN, 0.0),
-            cancel.size(),
-        );
+        let mut next = left + Vec2::new(status.size().x + PLATE_MARGIN, 0.0);
         painter.galley(left, status, theme.text_primary);
-        painter.galley(button.min, cancel, theme.accent);
-        let id = ui.id().with(("cancel-tracking", number));
-        let response = ui.interact(button.expand(PLATE_MARGIN / 2.0), id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Cancel tracking"));
-        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            actions.push(TimelineAction::Track(TrackRequest::Cancel(number)));
+        for (text, name, request) in choices {
+            let button = Rect::from_min_size(next, text.size());
+            next.x += text.size().x + PLATE_MARGIN;
+            painter.galley(button.min, text, theme.accent);
+            let id = ui.id().with((name, number));
+            let response = ui.interact(button.expand(PLATE_MARGIN / 2.0), id, Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                actions.push(TimelineAction::Track(request));
+            }
         }
     }
 }

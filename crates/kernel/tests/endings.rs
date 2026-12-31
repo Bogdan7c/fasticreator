@@ -204,6 +204,46 @@ fn an_order_is_about_what_was_there_when_it_was_asked() {
     assert_eq!(path_of(&desk.document()), Some("/films/newer.mp4"));
 }
 
+/// Просьба, которой нужна чужая работа, ждёт её сама: спрашивать, кончилась ли та, никому не надо. Кончилась та ничем — эту не начинают вовсе.
+#[test]
+fn an_order_waits_for_the_work_it_needs() {
+    for is_done in [true, false] {
+        let (desk, _, _) = desk();
+        let order = |key| {
+            let action = action(&desk, key);
+            let placing = desk
+                .session
+                .begin_order(desk.window, action, StopFlag::default());
+            placing.unwrap()
+        };
+        let first = order("first").place().unwrap().job().unwrap();
+        let second = order("second").after(first).place().unwrap().job().unwrap();
+        let run = start(&desk);
+        assert_eq!(run.id(), first);
+        assert!(
+            desk.host.start_next_job(&[FIND]).is_none(),
+            "первая ещё идёт"
+        );
+        if is_done {
+            let done = Outcome::Done(None);
+            let settled =
+                desk.host
+                    .finish_job(run, done, &inputs(&desk.document(), &Default::default()));
+            assert_eq!(settled, Settled::Accepted);
+            assert_eq!(start(&desk).id(), second);
+        } else {
+            desk.session.cancel_job(desk.window, first).unwrap();
+            drop(run);
+            assert!(desk.host.start_next_job(&[FIND]).is_none(), "её начали");
+            let refusal = refusal_of(state(&desk.owner(), second));
+            assert_eq!(
+                refusal.reason.as_deref(),
+                Some(reasons::JOB_DEPENDENCY_FAILED)
+            );
+        }
+    }
+}
+
 /// Пока просьбу составляли, открыли другой проект: в очередь такая не встаёт, и считать её зря никто не начнёт.
 #[test]
 fn an_order_of_the_former_project_does_not_queue() {

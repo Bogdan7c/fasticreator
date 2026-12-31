@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used)]
 //! Маска на весь отрезок файла: от чтения кадров до плёнки, которую увидит рендер.
 use super::{
-    Films, MakingOrder, OpenFilm,
-    film::Cover,
+    Check, Films, MakingOrder, OpenFilm,
+    beside::with_neighbours,
+    film::{Cover, FilmWriter},
     making::{Watch, make},
     missing,
     scouts::{Crew, Edger, First, Holder, IsWanted},
@@ -101,6 +102,10 @@ impl Stub {
 }
 
 impl Holder for Stub {
+    fn side(&self) -> u32 {
+        SIDE
+    }
+
     fn show(&mut self, picture: &Texture, first: First, _: IsWanted<'_>) -> Result<Cover> {
         self.first.replace(Some(first));
         Ok(self.cover('п', picture))
@@ -135,11 +140,17 @@ impl Edger for Stub {
 }
 
 impl Crew for Stub {
-    fn holder(&self) -> Result<Box<dyn Holder>> {
+    fn holder(&self, _: IsWanted<'_>) -> Result<Box<dyn Holder>> {
         Ok(Box::new(self.clone()))
     }
 
-    fn edger(&self, _: &EdgeCare, _: PixelSize, side: u32) -> Result<Box<dyn Edger>> {
+    fn edger(
+        &self,
+        _: &EdgeCare,
+        _: PixelSize,
+        side: u32,
+        _: IsWanted<'_>,
+    ) -> Result<Box<dyn Edger>> {
         assert_eq!(side, SIDE);
         Ok(Box::new(self.clone()))
     }
@@ -151,7 +162,7 @@ fn run(stub: &Stub, need: &CutoutNeed, order: MakingOrder) -> Vec<f32> {
         is_wanted: &|| true,
         report: &|share| shares.borrow_mut().push(share),
     };
-    make(&gpu(), stub, need, order, &watch).unwrap();
+    make(&gpu(), stub, need, (order, Check::Index), &watch).unwrap();
     shares.into_inner()
 }
 
@@ -159,7 +170,7 @@ fn run(stub: &Stub, need: &CutoutNeed, order: MakingOrder) -> Vec<f32> {
 fn check(film: &OpenFilm, frames: std::ops::Range<u32>) {
     for frame in frames {
         let moment = seconds((f64::from(frame) + 0.5) / 30.0);
-        let cover = film.cover_at(moment).unwrap();
+        let cover = film.cover_at(moment).unwrap().unwrap();
         let given = f64::from(cover.points[0]);
         assert!(
             // Соседние кадры отличаются на 43.
@@ -181,8 +192,11 @@ fn open(need: &CutoutNeed) -> (OpenFilm, OpenFilm) {
 #[test]
 fn the_mask_spreads_both_ways_from_the_shown_frame() {
     let shelf = Shelf::new("spread");
-    let need = need(&shelf, 0.51, range(0.2, 0.9));
-    assert_eq!(missing(vec![need.clone()]).len(), 1);
+    let shown = need(&shelf, 0.51, range(0.2, 0.9));
+    assert_eq!(missing(vec![shown.clone()], &|| true).unwrap().len(), 1);
+    // Крайним кадрам нужны соседи: один раньше и два позже.
+    let need = with_neighbours(&gpu(), &shown).unwrap();
+    assert_eq!(need.span, range(5.0 / 30.0, 29.0 / 30.0));
     let stub = Stub::default();
     let shares = run(&stub, &need, MakingOrder::Whole);
     assert!(
@@ -193,10 +207,14 @@ fn the_mask_spreads_both_ways_from_the_shown_frame() {
     let order = stub.seen.borrow().clone();
     assert!(order.starts_with("пкпфкфк"), "{order}");
     let (rough, fine) = open(&need);
-    check(&rough, 6..27);
-    check(&fine, 6..27);
-    assert!(fine.cover_at(seconds(1.0)).is_none(), "лишнего не считали");
-    assert!(missing(vec![need.clone()]).is_empty());
+    check(&rough, 5..29);
+    check(&fine, 5..29);
+    assert!(
+        fine.cover_at(seconds(1.0)).unwrap().is_none(),
+        "лишнего не считали"
+    );
+    assert!(missing(vec![shown.clone()], &|| true).unwrap().is_empty());
+    assert_eq!(with_neighbours(&gpu(), &shown).unwrap(), need);
 
     // Второй раз считать нечего.
     let again = Stub::default();
@@ -263,7 +281,13 @@ fn stopped_work_goes_on_where_it_stopped() {
         report: &|_| {},
     };
     let stub = Stub::default();
-    let outcome = make(&gpu(), &stub, &need, MakingOrder::Whole, &watch);
+    let outcome = make(
+        &gpu(),
+        &stub,
+        &need,
+        (MakingOrder::Whole, Check::Index),
+        &watch,
+    );
     assert_eq!(outcome, Err(EngineError::Cancelled));
     let ready = stub.count('к');
     // Готовые кадры уже видны вокруг показанного.
@@ -272,6 +296,54 @@ fn stopped_work_goes_on_where_it_stopped() {
     run(&stub, &need, MakingOrder::Whole);
     assert_eq!(ready + stub.count('к'), 21);
     check(&open(&need).1, 6..27);
+}
+
+/// Сеть, которую загружают с диска, пока её не бросят.
+struct Slow {
+    films: Films,
+}
+
+impl Crew for Slow {
+    fn holder(&self, is_wanted: IsWanted<'_>) -> Result<Box<dyn Holder>> {
+        // Пока она загружается, плёнку берёт экспорт.
+        let of_export = FilmWriter::open(&self.films.rough, &|| false);
+        assert!(of_export.is_ok(), "плёнка занята, хотя писать в неё нечего");
+        while is_wanted() {}
+        Err(EngineError::Cancelled)
+    }
+
+    fn edger(&self, _: &EdgeCare, _: PixelSize, _: u32, _: IsWanted<'_>) -> Result<Box<dyn Edger>> {
+        unreachable!("до края не дошло")
+    }
+}
+
+/// Модель загружается и две минуты. Плёнка всё это время свободна, а передумать можно и посреди загрузки.
+#[test]
+fn a_network_is_loaded_before_the_films_are_taken_and_can_be_dropped() {
+    let shelf = Shelf::new("loading");
+    let need = need(&shelf, 0.51, range(0.2, 0.9));
+    let films = Films::of(&need.cutout).unwrap();
+    let left = Cell::new(3);
+    let watch = Watch {
+        is_wanted: &|| {
+            left.set(left.get() - 1);
+            left.get() > 0
+        },
+        report: &|_| {},
+    };
+    for order in [MakingOrder::Whole, MakingOrder::RoughFirst] {
+        left.set(3);
+        let films = films.clone();
+        let outcome = make(
+            &gpu(),
+            &Slow { films },
+            &need,
+            (order, Check::Index),
+            &watch,
+        );
+        assert_eq!(outcome, Err(EngineError::Cancelled));
+        assert_eq!(left.get(), 0, "спрашивали, пока загружалась");
+    }
 }
 
 #[test]
@@ -289,10 +361,11 @@ fn the_mask_reaches_both_ends_of_the_file() {
     let shelf = Shelf::new("ends");
     // Клип просит больше, чем есть в файле.
     let need = need(&shelf, 0.51, range(0.0, 100.0));
-    run(&Stub::default(), &need, MakingOrder::Whole);
-    assert!(missing(vec![need.clone()]).is_empty());
+    let wide = with_neighbours(&gpu(), &need).unwrap();
+    run(&Stub::default(), &wide, MakingOrder::Whole);
+    assert!(missing(vec![need.clone()], &|| true).unwrap().is_empty());
     let (_, fine) = open(&need);
-    let last = fine.cover_at(seconds(99.0)).unwrap();
+    let last = fine.cover_at(seconds(99.0)).unwrap().unwrap();
     assert!(last.points[0] > 0);
 }
 

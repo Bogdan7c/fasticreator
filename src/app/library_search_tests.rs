@@ -143,11 +143,15 @@ fn a_failed_card_can_be_removed() {
     let mut window = window();
     open_tab(&mut window, LibraryTab::Media);
     let app = window.state_mut();
+    app.fake_files
+        .answer(crate::session::works::fake::FileAnswer::Unreadable);
     app.enqueue_imports(&[crate::media::MediaPath::new("/nowhere/broken.mp4").unwrap()]);
-    let import = app.imports().jobs()[0].id();
-    app.imports
-        .mark_failed(import, crate::media::MediaFailure::DecodeFailed);
-    window.step();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while window.state().imports().jobs()[0].failure().is_none() {
+        assert!(std::time::Instant::now() < deadline, "отказа не дождались");
+        window.step();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     window.step();
     let dismiss = window
         .get_by_label("Remove this file from the list")

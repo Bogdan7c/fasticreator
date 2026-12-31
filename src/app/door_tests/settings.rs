@@ -3,7 +3,6 @@ mod at_the_window;
 
 use super::*;
 use crate::{
-    engine::ports::exports::Finished,
     model::keyframe::Bend,
     theme::{ThemeChoice, ThemeMode},
     workspace::{SettingsHome, UiScale, Workspace, WorkspaceSettings, WorkspaceStore},
@@ -524,11 +523,7 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
     bench.window.app().door.carry_out(trusted).unwrap();
     let app = bench.window.app();
     app.replace_document(title_only(), crate::editor::DocumentOrigin::New);
-    app.card = Some(crate::session::works::fake::card());
-    let host = app.controller.host().clone();
-    app.engine_ports
-        .carry_exports(&host, Finished::StaysListed)
-        .unwrap();
+    app.gets_ready_to_export();
     bench.window.settle();
     // Проект сменили у окна: программа сначала смотрит, что теперь открыто, иначе её заказ был бы о прежнем.
     helper.situation().unwrap();

@@ -8,7 +8,7 @@ use crate::session::works::{
         About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Telling,
     },
     drafts::Ready,
-    known_models::KnownModels,
+    known_models::{KnownModels, ModelState},
     model_draft::not_fetched,
     tools::Memory,
     turns::{Turn, Turns},
@@ -279,6 +279,31 @@ fn described_model() -> Value {
     })
 }
 
+/// Отказ службе, которой не хватает моделей: форма у него одна на всех, а причина — `reason` — своя. В `fetch` лежит готовый вход этого действия, в `bytes` — сколько
+/// осталось скачать. Названы только те, которых на диске нет, а недокачанная весит столько, сколько в ней не хватает.
+pub fn absent<'a>(
+    reason: &str,
+    models: impl IntoIterator<Item = &'a Model>,
+    known: &KnownModels,
+) -> Refusal {
+    let models: Vec<_> = models
+        .into_iter()
+        .map(|model| (model, known.state(model)))
+        .collect();
+    let is_missing = |now: &ModelState| now.presence != Presence::Ready;
+    // Пока писали отказ, могла встать и последняя. Тогда называют все: пустого входа не примут, а готового не качают.
+    let are_all_here = models.iter().all(|(_, now)| !is_missing(now));
+    let missing = models
+        .iter()
+        .filter(|(_, now)| are_all_here || is_missing(now));
+    let fetch = FetchInput::of(missing.map(|(model, _)| *model));
+    let bytes: u64 = models.iter().map(|(_, now)| now.missing).sum();
+    Refusal::new(RefusalCode::NotAllowedHere)
+        .because(reason)
+        .with("fetch", json!(fetch))
+        .with(BYTES, bytes)
+}
+
 /// Описание чтения `models.list`.
 fn listed() -> Telling {
     let mut model = described_model();
@@ -354,5 +379,40 @@ mod tests {
             }
             is_over.store(true, Ordering::Relaxed);
         });
+    }
+
+    /// Чего не хватает, названо готовым входом: присланный как есть, он и докачивает. Скачанную не называют, а у начатой считают остаток.
+    #[test]
+    fn a_refusal_tells_how_to_get_the_missing_models() {
+        let library = FakeModels::default();
+        let shelf = ModelShelf::new(Arc::new(library.clone()));
+        let known = shelf.known();
+        let all = known.catalogue().all().map(|(_, model)| model.clone());
+        let models: [Model; 3] = Vec::from_iter(all.take(3)).try_into().unwrap();
+        let [first, second, third] = &models;
+        library.put(&first.id, Presence::Ready);
+        library.put(&second.id, Presence::Partial { bytes: 1_000 });
+        shelf.look_at_all();
+        let refusal = absent("some.model_absent", &models, known);
+        assert_eq!(refusal.code, RefusalCode::NotAllowedHere);
+        assert_eq!(refusal.reason.as_deref(), Some("some.model_absent"));
+        let ids = json!([second.id, third.id]);
+        assert_eq!(refusal.details["fetch"], json!({ "models": ids }));
+        let left = second.bytes() - 1_000 + third.bytes();
+        assert_eq!(refusal.details[BYTES], json!(left));
+        let input: FetchInput = serde_json::from_value(refusal.details["fetch"].clone()).unwrap();
+        assert_eq!(input.models, [second.id.clone(), third.id.clone()]);
+
+        // Встала и последняя: вход всё равно не пуст, а качать уже нечего.
+        for model in &models {
+            library.put(&model.id, Presence::Ready);
+        }
+        shelf.look_at_all();
+        let refusal = absent("some.model_absent", &models, known);
+        assert_eq!(refusal.details[BYTES], json!(0));
+        assert_eq!(
+            refusal.details["fetch"]["models"].as_array().unwrap().len(),
+            3
+        );
     }
 }

@@ -76,6 +76,19 @@ fn written(
     seconds: Range<f64>,
     waits_for_the_break: bool,
 ) -> (Result<(), Stop>, Vec<String>) {
+    let foretold = |timeline: &Timeline, settings: &ExportSettings| {
+        PhysicsWatch::of_film(timeline, &settings.frames(), settings.range)
+    };
+    written_with(project, seconds, waits_for_the_break, &foretold)
+}
+
+/// То же, но за чем следить заранее, решает `foretell`.
+fn written_with(
+    project: &Project,
+    seconds: Range<f64>,
+    waits_for_the_break: bool,
+    foretell: &dyn Fn(&Timeline, &ExportSettings) -> PhysicsWatch,
+) -> (Result<(), Stop>, Vec<String>) {
     let folder = TempDir::new("export-physics");
     let output = folder.file("film.mp4");
     let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
@@ -96,6 +109,7 @@ fn written(
         ReadyPaths::default(),
         &HashSet::new(),
         &SoundAutomation::default(),
+        &AtomicBool::new(false),
     )
     .unwrap();
     let started = Instant::now();
@@ -104,9 +118,9 @@ fn written(
         std::thread::sleep(Duration::from_millis(1));
     }
     let settings = settings(&task);
-    let physics = PhysicsWatch::of_film(&timeline, settings.range);
+    let physics = foretell(&timeline, &settings);
     let cancel = AtomicBool::new(false);
-    let outcome = write_down(&physics, &cancel, &mut |_| {}, |watch| {
+    let outcome = write_down(project, &physics, &cancel, &mut |_| {}, |watch| {
         export_watched_with_ready_picture(
             ExportErrand::default(),
             &gpu(),
@@ -134,6 +148,18 @@ fn a_film_whose_physics_broke_is_refused_and_leaves_nothing() {
         assert!(is_refused(&outcome), "шаг {step}: {outcome:?}");
         assert_eq!(left, [] as [&str; 0], "шаг {step}");
     }
+}
+
+/// Заранее беды не увидел никто, и о ней говорит само рисование. Для человека это тот же отказ.
+#[test]
+fn the_drawing_itself_refuses_a_film_without_physics() {
+    let unforeseen = |timeline: &Timeline, _: &ExportSettings| {
+        PhysicsWatch::of_sound(timeline, MediaRange::new(MediaTime::ZERO, MediaTime::ZERO))
+    };
+    let project = falling(PHYSICS_STEPS as usize / 2, json!([]));
+    let (outcome, left) = written_with(&project, FIRST_SECONDS, false, &unforeseen);
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert_eq!(left, [] as [&str; 0]);
 }
 
 /// Барабан ждёт удара ещё до первого кадра, а графика прячет падение внутри себя: молчать нельзя и тут.

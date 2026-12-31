@@ -3,7 +3,9 @@ use super::*;
 use crate::app::equivalence_tests::start::{WORDS, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&TITLE, &WIDTH, &BLUR, &EXPOSURE, &KEY, &PHYSICS, &SNOW];
+pub(super) const ALL: &[&Intent] = &[
+    &TITLE, &WIDTH, &BLUR, &SWITCH, &EXPOSURE, &KEY, &PHYSICS, &SNOW,
+];
 
 /// Титр: другой текст.
 const TITLE: Intent = Intent {
@@ -60,6 +62,35 @@ const BLUR: Intent = Intent {
         let kind = json!({ "named": { "name": "gaussian_blur" } });
         let input = json!({ "clip": id(start.shape), "kind": kind });
         ask(speaker, "effect.add", input)
+    },
+    ends: DONE,
+};
+
+/// Эффект выключают, не убирая: точка у его строки.
+const SWITCH: Intent = Intent {
+    name: "выключатель эффекта",
+    covers: &["effect.set_enabled"],
+    start: || {
+        let start = Start::plain();
+        let kind = json!({ "named": { "name": "gaussian_blur" } });
+        let input = json!({ "clip": id(start.shape), "kind": kind });
+        start.prepared(&[("effect.add", input)])
+    },
+    hand: |window, _| {
+        click_chip(window, "Rectangle");
+        window.open_inspector_tab("Color");
+        click_shown(window, "Enable Gaussian blur");
+    },
+    program: |speaker, start| {
+        let mut clips = start.project.clips_everywhere();
+        let clip = clips.find(|own| own.id() == start.shape).expect("фигура");
+        let effect = clip.effects().instances().first().expect("размытие").id();
+        let input = json!({
+            "clip": id(start.shape),
+            "effect": format!("effect:{}", effect.value()),
+            "enabled": false,
+        });
+        ask(speaker, "effect.set_enabled", input)
     },
     ends: DONE,
 };
@@ -157,6 +188,11 @@ fn a_shape_width_is_the_same_by_every_way() {
 #[test]
 fn an_effect_is_the_same_by_every_way() {
     all_ways_agree(&BLUR);
+}
+
+#[test]
+fn an_effect_turned_off_is_the_same_by_every_way() {
+    all_ways_agree(&SWITCH);
 }
 
 #[test]

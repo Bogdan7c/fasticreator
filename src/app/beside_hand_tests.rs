@@ -190,6 +190,7 @@ fn a_clip_that_left_from_under_the_hand_is_told_about() {
 fn the_export_button_accepts_the_open_crop_first() {
     let folder = TempDir::new("export-crop");
     let mut window = Window::new();
+    window.app().gets_ready_to_export();
     let clip = cropping(&mut window);
     fade(&mut window, clip, 40.0);
     window.click("Export");
@@ -201,6 +202,7 @@ fn the_export_button_accepts_the_open_crop_first() {
     app.export_ui.accept();
     window.click("Export video");
     window.app().fake_exports.send(RunEvent::Progress(0.1));
+    window.app().waits_for_exports();
     let montage = window.app().document().clone();
     let exports = &window.app().fake_exports;
     assert_eq!(*exports.script().started[0].project(), montage);

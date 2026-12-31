@@ -5,8 +5,8 @@
 use super::{
     EditorApp,
     object_desk::on_frame,
+    search_desk::{NO_FILE, Quest},
     surface_desk::surfaces_here,
-    tracking_desk::{NO_FILE, NewObject, Purpose, order_in},
 };
 use crate::model::simulation::ParticlePreset;
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
         time::Time,
         tracking::{Corners, Outline, WhenHidden},
     },
+    session::services::objects::search::Subject,
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
         client_view::Seat,
@@ -78,7 +79,7 @@ pub(super) struct Pending {
 /// Предмет, путь которого пора искать.
 pub(super) struct Quarry {
     pub(super) follower: Follower,
-    pub(super) name: &'static str,
+    pub(super) called: Subject,
     pub(super) outline: Outline,
     /// Углы поверхности на картинке, если кладут на неё.
     pub(super) surface: Option<Corners>,
@@ -111,7 +112,7 @@ impl AimDesk {
 
 /// За чем поедет брошенное.
 struct Goal {
-    name: &'static str,
+    called: Subject,
     outline: Outline,
     /// Углы поверхности на картинке, если кладут на неё.
     surface: Option<Corners>,
@@ -517,7 +518,7 @@ impl EditorApp {
         let surface = search.take_picked()?;
         Some(surface.and_then(|surface| {
             Some(Goal {
-                name: "Surface",
+                called: Subject::Surface,
                 outline: spot.outline_of(surface.on_picture)?,
                 surface: Some(surface.on_picture),
                 beside: None,
@@ -538,7 +539,7 @@ impl EditorApp {
             target.first.y -= target.size().y * FOREHEAD;
             let outline = spot.outline_of(face.on_picture);
             return Some(outline.map(|outline| Goal {
-                name: "Face",
+                called: Subject::Face,
                 outline,
                 surface: None,
                 beside: Some(Beside {
@@ -563,7 +564,7 @@ impl EditorApp {
             let (first, size) = (shares.first, shares.size());
             let on_picture = spot.corners_of([first.x, first.y], [size.x, size.y]);
             Some(Goal {
-                name: "Object",
+                called: Subject::Object,
                 outline: spot.outline_of(on_picture)?,
                 surface: None,
                 beside: Some(Beside {
@@ -601,7 +602,7 @@ impl EditorApp {
         }
         let quarry = Quarry {
             follower: Follower::Clip(clip),
-            name: goal.name,
+            called: goal.called,
             outline: goal.outline,
             surface: goal.surface,
             when_hidden: WhenHidden::default(),
@@ -621,28 +622,21 @@ impl EditorApp {
             return;
         };
         let subject = TrackFor::Follower(quarry.follower);
-        let recognition = self
-            .tracking_network
-            .recognition(&self.workspace.settings().tracking);
-        let place = document.place_on(subject, spot, quarry.outline);
-        let order =
-            place.and_then(|place| Some((place, order_in(&document, &place, recognition)?)));
-        let Some((place, order)) = order else {
+        let Some(place) = document.place_on(subject, spot, quarry.outline) else {
             self.state.notify(NO_FILE);
             return;
         };
-        let object = NewObject {
+        self.search(Quest {
             subject,
             seen_from: pending.seat,
             at: pending.moment,
             place,
-            name: self.free_name(&document, quarry.name),
+            called: quarry.called,
             surface: quarry.surface,
-            completes: Some(since),
+            dropped_at: Some(since),
             when_hidden: quarry.when_hidden,
             asked: pending.asked,
-        };
-        self.tracking.start(order, Purpose::New(object));
+        });
     }
 }
 

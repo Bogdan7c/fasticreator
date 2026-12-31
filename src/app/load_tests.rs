@@ -26,6 +26,8 @@ use super::tests::{raw_input, run_frame, run_frame_output};
 use egui::Context;
 // Импортируем задержку: ею настраивается сценарий мока.
 use core::time::Duration;
+
+use std::sync::Arc;
 // Импортируем исход сценария: он задаёт отсутствие ответа.
 use crate::media::mock::MockOutcome;
 // Импортируем разделы работы: сценарий адресует миниатюры и форму волны.
@@ -98,19 +100,27 @@ fn library_work_follows_the_visible_cards() {
     assert!(app.media.statistics().in_flight() <= IN_FLIGHT_CAPACITY);
     // Удержанные ресурсы отображения ограничены ёмкостью кэша, а не числом источников.
     assert!(app.library_media.thumbnail_count() <= super::library_media::THUMBNAIL_CAPACITY);
-    assert!(app.library_media.waveform_count() <= super::library_media::WAVEFORM_CAPACITY);
+    // Волны окно лишь называет, и тоже только видимые. Пока на экране всё то же, список не собирают заново.
+    let sought = app.engine_ports.attention().sounds_sought();
+    assert!(sought.waves.len() <= visible);
+    run_frames(&context, &mut app, 2);
+    let again = app.engine_ports.attention().sounds_sought();
+    assert!(
+        Arc::ptr_eq(&sought, &again),
+        "кадр собрал список звуков заново"
+    );
     // Измерение для отчёта шага.
     eprintln!(
         "библиотека: {catalog} источников, {visible} видимых карточек, {submitted} запросов, \
-         {} миниатюр и {} форм волны в кэше",
+         {} миниатюр в кэше и {} волн на экране",
         app.library_media.thumbnail_count(),
-        app.library_media.waveform_count()
+        sought.waves.len()
     );
 }
 
 // Проверяем, что задержанные ответы мока не растут в бесконечный долг.
 //
-// Сценарий мока не отвечает на миниатюры и форму волны вообще: карточки обязаны остаться
+// Сценарий мока не отвечает на миниатюры вообще: карточки обязаны остаться
 // в состоянии ожидания, а очередь — не пополняться одними и теми же запросами каждый кадр.
 #[test]
 fn delayed_library_answers_do_not_grow_the_queue() {
@@ -118,9 +128,7 @@ fn delayed_library_answers_do_not_grow_the_queue() {
     let mut app = load_app(FixtureId::BigLibrary);
     // Мок не отвечает на визуальные запросы: ответов не будет вовсе.
     app.media = MediaService::new(Box::new(MockMediaProvider::new(
-        MockScenario::default()
-            .with_outcome(MediaFeature::Thumbnails, MockOutcome::PendingForever)
-            .with_outcome(MediaFeature::Waveform, MockOutcome::PendingForever),
+        MockScenario::default().with_outcome(MediaFeature::Thumbnails, MockOutcome::PendingForever),
     )));
     // Контекст кадров один на весь прогон.
     let context = Context::default();
@@ -156,7 +164,7 @@ fn idle_big_document_stops_asking_for_frames() {
     let mut app = load_app(FixtureId::ManyClips);
     // Контекст кадров один на весь прогон.
     let context = Context::default();
-    // Прогреваем окно: запросы кадра, миниатюр и формы волны должны завершиться.
+    // Прогреваем окно: запросы кадра и миниатюр должны завершиться.
     let time = run_frames(&context, &mut app, 30);
     // Ничего больше не ждём: ни кадр превью, ни результат библиотеки.
     assert!(

@@ -86,7 +86,7 @@ fn declared_capabilities_are_reported_with_their_reason() {
     // Исполнитель объявляет кадры превью недоступными: настоящего движка нет.
     let capabilities = MediaCapabilities::all_supported().with(
         // Раздел, который недоступен.
-        MediaFeature::Waveform,
+        MediaFeature::Thumbnails,
         // Причина недоступности.
         Capability::Unsupported(UnavailableReason::EngineMissing),
     );
@@ -94,7 +94,7 @@ fn declared_capabilities_are_reported_with_their_reason() {
     let provider = MockMediaProvider::with_capabilities(capabilities, MockScenario::default());
     // Недоступный раздел отвечает своей причиной.
     assert_eq!(
-        provider.capabilities().of(MediaFeature::Waveform),
+        provider.capabilities().of(MediaFeature::Thumbnails),
         Capability::Unsupported(UnavailableReason::EngineMissing)
     );
     // Остальные разделы остались доступными.
@@ -151,54 +151,4 @@ fn analysis_report_is_simulated_and_follows_the_file_name() {
     );
     // Выдуманная длительность всё же ненулевая: материал у файла есть.
     assert!(reports[0].duration() > at(0.0));
-}
-
-// Форма волны приходит на запрошенный диапазон и с размахом в каждой точке.
-#[test]
-fn waveform_answer_describes_the_requested_range() {
-    // Собираем мок с обычным сценарием.
-    let mut provider = MockMediaProvider::new(MockScenario::default());
-    // Просим форму волны на диапазон источника.
-    provider.submit(
-        &request(
-            // Запрос несёт разрешённый audio source и диапазон.
-            MediaIntent::Waveform {
-                // Provider получает идентификатор и путь без доступа к Project.
-                source: ResolvedMediaSource::new(media(4)).with_asset_path(
-                    MediaPath::new("/media/waveform-4.wav")
-                        .expect("waveform test path is non-empty"),
-                ),
-                // Диапазон источника.
-                range: range(1.0, 3.0),
-            },
-            // Идентификатор запроса.
-            0,
-        ),
-        // Запрос подаётся сразу.
-        clock(0.0),
-    );
-    // Забираем готовый ответ.
-    let mut events = Vec::new();
-    provider.drain(clock(1.0), &mut events);
-    // Форма волны приходит одним ответом на своё время.
-    let (returned_media, waveform) = match events.as_slice() {
-        // Ответ несёт форму волны и адрес запрошенного source.
-        [
-            MediaEvent::WaveformReady {
-                media, waveform, ..
-            },
-        ] => (*media, waveform),
-        // Другой набор событий означает, что мок ответил не тем, чем просили.
-        other => panic!("ожидалась форма волны, а пришло: {other:?}"),
-    };
-    // Мок вернул адрес из descriptor, а не выдуманный или document-derived идентификатор.
-    assert_eq!(returned_media, media(4));
-    // Диапазон ответа совпадает с запрошенным.
-    assert_eq!(waveform.range(), range(1.0, 3.0));
-    // Точки формы волны посчитаны, а не пусты.
-    let peaks = waveform.peaks();
-    // Размах каждой точки идёт от нижней границы к верхней.
-    assert!(!peaks.is_empty());
-    // Ни одна точка не вывернута: нижняя граница меньше верхней.
-    assert!(peaks.iter().all(|peak| peak.min() < peak.max()));
 }

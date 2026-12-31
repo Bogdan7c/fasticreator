@@ -2,7 +2,6 @@
 //! доходит до ядра.
 use super::{settings::title_only, *};
 use crate::{
-    engine::ports::exports::Finished,
     session::door::{ConnectorView, EngineeringLine, RightChoice},
     ui::settings::width as settings_width,
     workspace::SettingsHome,
@@ -594,11 +593,7 @@ fn a_narrowed_role_stops_the_export_it_started() {
         app.door.carry_out(action).unwrap();
     }
     app.replace_document(title_only(), crate::editor::DocumentOrigin::New);
-    app.card = Some(crate::session::works::fake::card());
-    let host = app.controller.host().clone();
-    app.engine_ports
-        .carry_exports(&host, Finished::StaysListed)
-        .unwrap();
+    app.gets_ready_to_export();
     bench.window.settle();
     helper.situation().unwrap();
     let path = bench.folder.file("film.mp4");

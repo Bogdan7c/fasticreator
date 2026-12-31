@@ -7,10 +7,7 @@ use crate::{
     timeline::{AudioFormat, PixelSize, PlaybackSpeed, Timeline},
 };
 use ffmpeg_next::{Rational, codec, color, ffi, format, media};
-use std::{
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::path::Path;
 
 mod bands;
 mod camera;
@@ -163,6 +160,12 @@ const HEARING: AudioFormat = AudioFormat {
     channels: 2,
 };
 
+/// Сколько времени звучит столько прочитанных значений.
+fn time_of(values: usize) -> MediaTime {
+    let frames = i64::try_from(values / usize::from(HEARING.channels)).unwrap_or(i64::MAX);
+    MediaTime::from_samples(frames, HEARING.sample_rate)
+}
+
 /// Что узнали о звуке файла, прослушав его один раз.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeardFile {
@@ -171,16 +174,12 @@ pub struct HeardFile {
     pub loudness: LoudnessProfile,
 }
 
-/// Слушает файл от начала до конца: для картинки волны и для автоматики громкости.
-pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result<HeardFile> {
-    listen_until(path, peaks_per_second, || cancel.load(Ordering::Relaxed))
-}
-
-/// То же, а не пора ли бросить, спрашивают у `should_stop` на каждом куске звука: по этим вопросам и видно, что дело идёт.
-pub fn listen_until(
+/// Слушает файл от начала до конца: для картинки волны и для автоматики громкости. На каждом куске звука у `should_stop` спрашивают, не пора ли бросить, и говорят,
+/// сколько уже прослушано: по этим вопросам и видно, что дело идёт.
+pub fn listen(
     path: &Path,
     peaks_per_second: u32,
-    should_stop: impl Fn() -> bool,
+    should_stop: impl Fn(MediaTime) -> bool,
 ) -> Result<HeardFile> {
     let shape = AudioShape {
         format: HEARING,
@@ -190,11 +189,13 @@ pub fn listen_until(
     let mut peaks = PeakMeter::new(peaks_per_second);
     let mut loudness = ProfileMeter::new(HEARING);
     let mut block = vec![0.0; LISTENING_BLOCK];
+    let mut heard = 0;
     loop {
-        if should_stop() {
+        if should_stop(time_of(heard)) {
             return Err(EngineError::Cancelled);
         }
         let read = reader.read(&mut block)?;
+        heard += read;
         for frame in block[..read].chunks_exact(usize::from(HEARING.channels)) {
             peaks.push(frame);
             loudness.push(frame);
@@ -217,12 +218,12 @@ pub struct HeardMontage {
 }
 
 /// Слушает отрезок `range` монтажа за один раз: и волну, и громкость, и частоты. Время услышанного идёт от начала
-/// отрезка. Монтаж, часть которого не прозвучала, — отказ: по тишине вместо звука судить нельзя.
+/// отрезка. Монтаж, часть которого не прозвучала, — отказ: по тишине вместо звука судить нельзя. Что говорят `should_stop`, сказано у [`listen`].
 pub fn listen_to_montage(
     timeline: &Timeline,
     range: MediaRange,
     peaks_per_second: u32,
-    cancel: &AtomicBool,
+    should_stop: impl Fn(MediaTime) -> bool,
 ) -> Result<HeardMontage> {
     let mut mixer = AudioMixer::new();
     let mut peaks = PeakMeter::new(peaks_per_second);
@@ -230,10 +231,11 @@ pub fn listen_to_montage(
     let mut bands = BandMeter::new(HEARING);
     let channels = usize::from(HEARING.channels);
     let sample = |at: MediaTime| at.to_samples(HEARING.sample_rate);
-    let (mut at, end) = (sample(range.start), sample(range.end));
+    let (start, end) = (sample(range.start), sample(range.end));
+    let mut at = start;
     let mut block = vec![0.0; LISTENING_BLOCK];
     while at < end {
-        if cancel.load(Ordering::Relaxed) {
+        if should_stop(MediaTime::from_samples(at - start, HEARING.sample_rate)) {
             return Err(EngineError::Cancelled);
         }
         let left = usize::try_from(end - at).unwrap_or(usize::MAX);
@@ -383,13 +385,10 @@ mod tests {
             "steps.wav",
             "-f lavfi -i aevalsrc=if(lt(t\\,1)\\,0.1\\,0.8)*sin(2*PI*440*t):s=48000:d=2",
         );
-        let peaks = listen(&path, 50, &AtomicBool::new(false)).unwrap().peaks;
+        let peaks = listen(&path, 50, |_| false).unwrap().peaks;
         assert_eq!(peaks.len(), 100);
         // Один канал расходится на две колонки с той же общей мощностью: множитель 0,707.
         assert!((peaks[20] - 0.0707).abs() < 0.005 && (peaks[80] - 0.566).abs() < 0.01);
-        assert_eq!(
-            listen(&path, 50, &AtomicBool::new(true)),
-            Err(EngineError::Cancelled)
-        );
+        assert_eq!(listen(&path, 50, |_| true), Err(EngineError::Cancelled));
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Имя зависит от исходника, углов во всех кадрах и версии счёта: после любой перемены прежняя
 //! накидка перестаёт находиться и со временем удаляется.
-use super::{CELLS, POINTS, SIDE, flat::Gains, optics::Filming};
+use super::{CELLS, POINTS, flat::Gains, optics::Filming};
 use crate::{
     error::{EngineError, Result},
     fingerprint::Fingerprint,
@@ -12,13 +12,18 @@ use crate::{
 };
 use std::{
     fs, io,
+    ops::Range,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-/// Растёт, когда та же поверхность должна дать другую накидку.
-const VERSION: u32 = 3;
-const MARK: [u8; 4] = *b"FCW2";
+/// Растёт, когда та же поверхность должна дать другую накидку или накидка пишется иначе. Прежние тогда не находятся: их считают заново.
+const VERSION: u32 = 4;
+const MARK: [u8; 4] = *b"FCW3";
+/// Вместо накидки — приговор: узнать закрытое на этой поверхности не по чему.
+const HOPELESS_MARK: [u8; 4] = *b"FCWN";
+/// Сумма всего файла стоит в его конце.
+const SUM: usize = 8;
 /// Кадр в оглавлении: момент файла, где он начинается и какой он мягкий.
 const ENTRY: usize = 24;
 /// Свет одного кадра: по байту на канал каждой клетки. Свет всех кадров стоит сразу за оглавлением.
@@ -33,15 +38,73 @@ const STEPS: u8 = 17;
 pub(super) fn path_of(veil: &Veil) -> Result<PathBuf> {
     let mut name = Fingerprint::of_file(&veil.source)?;
     name.add(&VERSION.to_le_bytes());
-    name.add(format!("{:?}", veil.profile).as_bytes());
-    for frame in veil.frames.iter() {
-        name.add(&frame.from.ticks().to_le_bytes());
-        for side in frame.surface.0.as_flattened() {
-            name.add(&side.to_le_bytes());
-        }
-        name.add(&[u8::from(frame.is_sure)]);
-    }
+    veil.add_shape(&mut name);
     Ok(veil.shelf.folder().join(name.name()))
+}
+
+/// Где лежит приговор этой поверхности. Имя у него своё: готовой накидки по её имени нет.
+fn verdict_of(veil: &Veil) -> Result<PathBuf> {
+    let mut name = Fingerprint::of_file(&veil.source)?;
+    name.add(&VERSION.to_le_bytes());
+    veil.add_shape(&mut name);
+    name.add(&HOPELESS_MARK);
+    Ok(veil.shelf.folder().join(name.name()))
+}
+
+/// Файл, который решает, как выглядит клип над этой поверхностью: накидка или приговор. `None` — её ещё не смотрели.
+pub(super) fn settled_file(veil: &Veil) -> Option<PathBuf> {
+    let files = [path_of(veil).ok()?, verdict_of(veil).ok()?];
+    files.into_iter().find(|file| file.is_file())
+}
+
+/// Почему накидки не будет: в самом ролике нет того, по чему её считают. Второй раз он ответит то же, и смотреть его заново незачем.
+const VERDICTS: [(u8, EngineError); 2] = [
+    (1, EngineError::NothingToTrack),
+    (2, EngineError::SurfaceChanges),
+];
+
+/// Записывает приговор. Прочие неудачи — не о ролике, и в другой раз выйдет: о них здесь не помнят.
+pub(super) fn condemn(veil: &Veil, why: &EngineError) -> Result<()> {
+    let Some((code, _)) = VERDICTS.iter().find(|(_, known)| known == why) else {
+        return Ok(());
+    };
+    write_whole(&verdict_of(veil)?, [&HOPELESS_MARK[..], &[*code]].concat())
+}
+
+fn verdict_on(veil: &Veil) -> Option<EngineError> {
+    let whole = fs::read(verdict_of(veil).ok()?).ok()?;
+    let own = checked(&whole)?.strip_prefix(&HOPELESS_MARK)?;
+    let known = VERDICTS.into_iter().find(|(code, _)| own == [*code]);
+    known.map(|(_, why)| why)
+}
+
+/// Содержимое файла без его суммы. `None` — оно не то, что записали.
+fn checked(whole: &[u8]) -> Option<&[u8]> {
+    let (own, sum) = whole.split_last_chunk::<SUM>()?;
+    (sum_of(own) == *sum).then_some(own)
+}
+
+fn sum_of(own: &[u8]) -> [u8; SUM] {
+    let mut sum = Fingerprint::default();
+    sum.add(own);
+    sum.number().to_le_bytes()
+}
+
+/// Пишет файл целиком или никак. Половина его под своим именем показалась бы готовой.
+fn write_whole(path: &Path, mut whole: Vec<u8>) -> Result<()> {
+    whole.extend(sum_of(&whole));
+    let draft = path.with_extension(format!("{}.draft", std::process::id()));
+    let written = fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
+        .and_then(|()| fs::write(&draft, whole))
+        .and_then(|()| fs::rename(&draft, path));
+    written.map_err(|error| {
+        // Черновик мог и не появиться: главная причина уже известна.
+        let _ = fs::remove_file(&draft);
+        EngineError::Output {
+            path: path.to_owned(),
+            reason: error.to_string(),
+        }
+    })
 }
 
 /// Складывает кадры по порядку и пишет файл целиком или никак.
@@ -66,10 +129,6 @@ impl Weaver {
     /// `filming` — как снят ролик; мягкость в долях ширины картинки, по числу на кадр.
     /// `gains` — во сколько раз светлее обычного каждая клетка каждого кадра.
     pub(super) fn write(&self, path: &Path, filming: &Filming, gains: &[Gains]) -> Result<()> {
-        let failure = |error: io::Error| EngineError::Output {
-            path: path.to_owned(),
-            reason: error.to_string(),
-        };
         let count = self.entries.len() as u32;
         let mut whole = [
             MARK,
@@ -89,22 +148,28 @@ impl Weaver {
             }));
         }
         whole.extend(&self.frames);
-        let draft = path.with_extension(format!("{}.draft", std::process::id()));
-        let written = fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
-            .and_then(|()| fs::write(&draft, whole))
-            .and_then(|()| fs::rename(&draft, path));
-        written.map_err(|error| {
-            // Черновик мог и не появиться: главная причина уже известна.
-            let _ = fs::remove_file(&draft);
-            failure(error)
-        })
+        write_whole(path, whole)
     }
 }
 
 struct Moment {
     from: MediaTime,
-    start: usize,
+    /// Где в точках всех кадров лежат его собственные. Пусто — поверхность на нём не распрямить, и не закрыто ничего.
+    points: Range<usize>,
     softness: f64,
+}
+
+/// Что известно о поверхности.
+pub(crate) enum Laid {
+    Ready(OpenVeil),
+    /// Узнать закрытое не по чему: клип остаётся открытым, и ждать нечего.
+    Hopeless(EngineError),
+}
+
+/// `None` — её ещё не смотрели, а [`EngineError::FilmDamaged`] — накидка испорчена.
+pub(crate) fn laid_on(veil: &Veil) -> Result<Option<Laid>> {
+    let ready = OpenVeil::open(veil)?.map(Laid::Ready);
+    Ok(ready.or_else(|| verdict_on(veil).map(Laid::Hopeless)))
 }
 
 /// Накидка, прочитанная в память: она невелика.
@@ -118,41 +183,52 @@ pub(crate) struct OpenVeil {
 }
 
 impl OpenVeil {
-    /// `None` — её ещё не посчитали или файл испорчен.
-    pub(crate) fn open(veil: &Veil) -> Option<Self> {
-        let path = path_of(veil).ok()?;
-        let whole = fs::read(&path).ok()?;
-        let open = Self::parse(&whole);
-        if open.is_some() {
+    /// `None` — её ещё не посчитали, а [`EngineError::FilmDamaged`] — файл испорчен. Такой убирают: сам он уже не поправится, а место его займёт новый.
+    pub(crate) fn open(veil: &Veil) -> Result<Option<Self>> {
+        let Ok(path) = path_of(veil) else {
+            return Ok(None);
+        };
+        let Ok(whole) = fs::read(&path) else {
+            return Ok(None);
+        };
+        if let Some(open) = Self::parse(&whole) {
             mark_as_used(&path);
-        } else {
-            eprintln!("Накидка {} испорчена", path.display());
-            // Без неё клип виден целиком, а при следующей надобности её посчитают заново.
-            if let Err(error) = fs::remove_file(&path) {
-                eprintln!("Убрать её не удалось: {error}");
-            }
+            return Ok(Some(open));
         }
-        open
+        eprintln!("Накидка {} испорчена", path.display());
+        if let Err(error) = fs::remove_file(&path) {
+            eprintln!("Убрать её не удалось: {error}");
+        }
+        Err(EngineError::FilmDamaged(path))
     }
 
     fn parse(whole: &[u8]) -> Option<Self> {
-        let rest = whole.strip_prefix(&MARK)?;
+        let rest = checked(whole)?.strip_prefix(&MARK)?;
         let (count, rest) = rest.split_first_chunk::<4>()?;
         let (shutter, rest) = rest.split_first_chunk::<4>()?;
         let shutter = f64::from(f32::from_le_bytes(*shutter));
         let entries = (u32::from_le_bytes(*count) as usize).checked_mul(ENTRY)?;
         let (entries, rest) = rest.split_at_checked(entries)?;
         let (gains, frames) = rest.split_at_checked(entries.len() / ENTRY * GAINS)?;
-        let moments = entries.as_chunks::<ENTRY>().0.iter().map(|entry| {
-            let [from, start, softness] = *entry.as_chunks::<8>().0 else {
-                return None;
-            };
-            let start = u64::from_le_bytes(start) as usize;
-            let softness = f64::from_le_bytes(softness);
-            let is_whole = start <= frames.len();
+        let entries = entries.as_chunks::<ENTRY>().0;
+        let start = |number: usize| match entries.get(number) {
+            Some(entry) => {
+                let (_, rest) = entry.split_first_chunk::<8>()?;
+                Some(u64::from_le_bytes(*rest.first_chunk::<8>()?) as usize)
+            }
+            None => Some(frames.len()),
+        };
+        let moments = entries.iter().enumerate().map(|(number, entry)| {
+            let from = i64::from_le_bytes(*entry.first_chunk::<8>()?);
+            let softness = f64::from_le_bytes(*entry.last_chunk::<8>()?);
+            let points = start(number)?..start(number + 1)?;
+            // Кадр полон или пуст: половина покрова открыла бы то, что закрыто.
+            let runs = frames.get(points.clone())?.as_chunks::<2>().0.iter();
+            let count: usize = runs.map(|[_, more]| usize::from(*more) + 1).sum();
+            let is_whole = points.is_empty() || count == POINTS;
             (is_whole && softness.is_finite()).then_some(Moment {
-                from: MediaTime::from_ticks(i64::from_le_bytes(from)),
-                start,
+                from: MediaTime::from_ticks(from),
+                points,
                 softness,
             })
         });
@@ -191,16 +267,12 @@ impl OpenVeil {
 
     /// Насколько закрыта каждая точка кадра. `None` — не закрыто ничего.
     pub(crate) fn cover(&self, frame: usize) -> Option<Vec<u8>> {
-        let start = self.moments.get(frame)?.start;
+        let points = self.moments.get(frame)?.points.clone();
         let mut cover = Vec::with_capacity(POINTS);
-        for [step, more] in self.frames[start..].as_chunks::<2>().0 {
-            if cover.len() >= POINTS {
-                break;
-            }
+        for [step, more] in self.frames[points].as_chunks::<2>().0 {
             let value = step.saturating_mul(STEPS);
-            cover.resize((cover.len() + usize::from(*more) + 1).min(POINTS), value);
+            cover.resize(cover.len() + usize::from(*more) + 1, value);
         }
-        cover.resize(SIDE * SIDE, 0);
         cover.iter().any(|it| *it > 0).then_some(cover)
     }
 }

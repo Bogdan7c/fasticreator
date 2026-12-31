@@ -22,6 +22,12 @@ pub trait ModelLibrary: Send + Sync {
     ) -> Result<Box<dyn ModelDownload>, StoreError>;
 }
 
+/// Модель, которую выбрал человек. Не выбирал или такой в каталоге больше нет — первая.
+pub fn chosen<'a>(models: &'a [Model], name: Option<&str>) -> &'a Model {
+    let known = name.and_then(|name| models.iter().find(|model| model.id == name));
+    known.unwrap_or(&models[0])
+}
+
 /// Сколько байт модели ещё не скачано, если на диске лежит вот столько.
 pub fn missing(model: &Model, presence: Presence) -> u64 {
     match presence {

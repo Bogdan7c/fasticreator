@@ -9,6 +9,7 @@ use crate::{
     ears::hear_for_motions,
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
+    helpers::Alone,
     model::{
         ear::HeardSounds,
         ids::{ClipId, MediaId},
@@ -20,11 +21,14 @@ use crate::{
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
-    steady_making::{ReadyPaths, found, needs_of},
+    steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
 use media_engine::{
-    Gpu, error::EngineError, steady::steady_known, time::MediaRange, timeline::Timeline,
+    Gpu,
+    error::EngineError,
+    time::{Frames, MediaRange},
+    timeline::Timeline,
 };
 use std::{collections::HashSet, sync::atomic::AtomicBool};
 use trace::Causes;
@@ -107,14 +111,9 @@ impl WholeMontage {
             cancel,
             because,
         } = assembly;
-        let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
         // За пределом полки следит тот, кто на неё кладёт.
-        let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
-        let unsteady = wanted.iter().zip(&paths);
-        let unsteady = unsteady.filter(|(_, path)| path.is_none());
-        let unsteady = unsteady.map(|(order, _)| order.source).collect();
-        let ready = wanted.into_iter().zip(paths);
-        let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
+        let steadied = known_paths(&project, knowledge, &steady_shelf(u64::MAX));
+        let unsteady = steadied.waiting().map(|order| order.source).collect();
         let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
         let known = knowledge.heard().clone();
         let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)?;
@@ -124,7 +123,7 @@ impl WholeMontage {
             steadied,
             ..shelves
         };
-        let permits = permits_now(&HelperJudge::new(gpu), &project);
+        let permits = permits_now(&HelperJudge::new(gpu), &project, &Alone::until(cancel));
         let stock = Stock {
             offline: offline.clone(),
             shelves: shelves.clone(),
@@ -163,10 +162,11 @@ impl WholeMontage {
 
     /// На чью физику опирается отрезок: картинке нужны места предметов, а звуку — их удары, в том числе прежние, чей звон ещё слышен.
     pub fn physics_over(&self, within: MediaRange) -> PhysicsWatch {
+        let frames = Frames::of_montage(within, self.timeline.frame_rate);
         match self.side {
-            Side::Picture => PhysicsWatch::of_picture(&self.timeline, within),
+            Side::Picture => PhysicsWatch::of_picture(&self.timeline, &frames),
             Side::Sound => PhysicsWatch::of_sound(&self.timeline, within),
-            Side::Both => PhysicsWatch::of_film(&self.timeline, within),
+            Side::Both => PhysicsWatch::of_film(&self.timeline, &frames, within),
         }
     }
 

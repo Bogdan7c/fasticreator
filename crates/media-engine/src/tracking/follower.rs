@@ -163,7 +163,7 @@ pub(super) struct Position {
     pub(super) trust: Trust,
 }
 
-pub(super) struct Follower {
+pub(super) struct Follower<'a> {
     eye: Eye,
     /// Рамка в первом кадре.
     home: Area,
@@ -178,16 +178,16 @@ pub(super) struct Follower {
     /// Сколько кадров назад предмет в последний раз видели уверенно.
     since_sure: u32,
     /// Нейросеть, если её просили и она узнала предмет.
-    guide: Option<Guide>,
+    guide: Option<Guide<'a>>,
 }
 
-impl Follower {
+impl<'a> Follower<'a> {
     /// Запоминает предмет в первом кадре. `guided` — нейросеть и то, что она увидела в рамке.
     pub(super) fn start(
         eye: Eye,
         picture: &Texture,
         home: Area,
-        guided: Option<(Guide, Shape)>,
+        guided: Option<(Guide<'a>, Shape)>,
     ) -> Result<Self> {
         let memory = eye.memorize(eye.look(picture)?, &home, Reach::Object)?;
         let (guide, shape) = guided.unzip();

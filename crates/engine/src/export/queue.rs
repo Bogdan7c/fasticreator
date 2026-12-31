@@ -1,17 +1,19 @@
 //! Очередь экспортов: снимок монтажа, состояние каждой задачи и порядок запуска.
 //!
-//! Одновременно работает одна задача: видеоблок у видеокарты один.
+//! Одновременно работает одна задача: видеоблок у видеокарты один. Заказывают видео у ядра, и пока до заказа не дошла его очередь,
+//! задача здесь только записана ([`ExportQueue::enlist`]); начать её можно после [`ExportQueue::call`].
 use super::request::{ExportRequest, ExportValidationError};
-use crate::helper_channel::HelperFailure;
 use crate::model::project::Project;
 use crate::{
     cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe,
     sound_graphs::SoundChoices,
 };
+use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
 #[cfg(any(test, feature = "test-support"))]
 use media_engine::export::{IfTaken, Publishing};
-use media_engine::{denoise::NoiseLook, detail::DetailLook, films::FilmStyle};
+use media_engine::{denoise::NoiseLook, detail::DetailLook, export::FolderMark, films::FilmStyle};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -62,6 +64,44 @@ pub struct ExportSnapshot {
 }
 
 impl ExportSnapshot {
+    /// `prepared` — чем писать недостающие кадры, `shelves` — чем и как улучшать всё остальное.
+    pub(crate) fn new(
+        request: ExportRequest,
+        project: Project,
+        prepared: FilmStyle,
+        shelves: &Shelves,
+    ) -> Self {
+        Self {
+            project,
+            request,
+            prepared,
+            recipe: shelves.recipe.as_ref().clone(),
+            smooth: SmoothRecipe::of(&shelves.smooth),
+            sound: *shelves.sounds.choices(),
+            noise: shelves.clean.look(),
+            detail: shelves.detail.look(),
+            kept_physics: shelves.physics.beside_project.clone(),
+        }
+    }
+
+    /// Можно ли начинать такой экспорт прямо сейчас. Ходит на диск, поэтому зовут без замка очереди.
+    pub(crate) fn check(&self) -> Result<(), ExportValidationError> {
+        self.request.validate(&self.project)?;
+        self.check_destination()
+    }
+
+    /// Одно место на диске: остальное с мига заказа не меняется.
+    pub(crate) fn check_destination(&self) -> Result<(), ExportValidationError> {
+        self.request.check_destination(&self.project)
+    }
+
+    /// Тот же заказ ещё раз: меняется только папка, в которую теперь разрешили писать.
+    pub(crate) fn again_in(&self, folder: FolderMark) -> Self {
+        let mut again = self.clone();
+        again.request.publishing.folder = Some(folder);
+        again
+    }
+
     pub const fn request(&self) -> &ExportRequest {
         &self.request
     }
@@ -91,7 +131,7 @@ impl ExportSnapshot {
         &self.recipe
     }
 
-    pub(crate) fn kept_physics(&self) -> Option<&Path> {
+    pub fn kept_physics(&self) -> Option<&Path> {
         self.kept_physics.as_deref()
     }
 
@@ -113,8 +153,20 @@ impl ExportSnapshot {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExportJobId(u64);
+
+impl ExportJobId {
+    /// Номер строки в списке видео: под ним о ней говорят чужие программы.
+    pub(crate) const fn number(self) -> u64 {
+        self.0
+    }
+
+    /// Строка с таким номером. Есть ли она, скажет сама очередь.
+    pub(crate) const fn numbered(number: u64) -> Self {
+        Self(number)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportPhase {
@@ -127,7 +179,7 @@ pub enum ExportPhase {
 }
 
 impl ExportPhase {
-    const fn is_unfinished(&self) -> bool {
+    pub const fn is_unfinished(&self) -> bool {
         matches!(self, Self::Queued | Self::Running { .. } | Self::Cancelling)
     }
 }
@@ -156,9 +208,26 @@ impl Attempt {
 
 pub struct ExportJob {
     id: ExportJobId,
-    snapshot: ExportSnapshot,
+    snapshot: Arc<ExportSnapshot>,
     phase: ExportPhase,
     /// Нынешняя попытка: о ней знает и тот, кто её заказал.
+    attempt: Attempt,
+    turn: Turn,
+    /// Помощник молчал слишком долго, и ждать его перестали. Уйдёт он как остановленный, но для человека это неудача.
+    is_given_up: bool,
+}
+
+/// Дошла ли до задачи очередь ядра.
+enum Turn {
+    /// Ещё нет, и начинать рано. Пропадёт заказ — строка станет такой, какой была до него.
+    Awaited(Option<Former>),
+    Called,
+}
+
+/// Чем была строка до повтора.
+struct Former {
+    snapshot: Arc<ExportSnapshot>,
+    phase: ExportPhase,
     attempt: Attempt,
 }
 
@@ -167,8 +236,20 @@ impl ExportJob {
         self.id
     }
 
-    pub const fn snapshot(&self) -> &ExportSnapshot {
+    pub fn snapshot(&self) -> &ExportSnapshot {
         &self.snapshot
+    }
+
+    /// Можно ли повторить: неудачу и отменённое. Готовое повторять незачем, а незаконченное ещё идёт.
+    const fn can_repeat(&self) -> bool {
+        matches!(self.phase, ExportPhase::Failed(_) | ExportPhase::Cancelled)
+    }
+
+    const fn is_ready(&self) -> bool {
+        matches!(
+            (&self.phase, &self.turn),
+            (ExportPhase::Queued, Turn::Called)
+        )
     }
 
     pub const fn phase(&self) -> &ExportPhase {
@@ -190,6 +271,15 @@ impl ExportJob {
 pub enum ExportNews {
     Finished { file: String },
     Failed { file: String, reason: HelperFailure },
+}
+
+/// Почему повтор не записали.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotEnlisted {
+    /// Этот файл уже пишет другая задача.
+    SameFile,
+    /// Повторять нечего: строки нет, она готова или ещё идёт.
+    Gone,
 }
 
 pub struct ExportQueue {
@@ -227,58 +317,136 @@ impl ExportQueue {
         &self.jobs
     }
 
-    /// Можно ли начинать такой экспорт прямо сейчас.
-    pub fn check(
-        &self,
-        request: &ExportRequest,
-        project: &Project,
-    ) -> Result<(), ExportValidationError> {
-        request.validate(project)?;
-        request.check_destination(project)?;
-        self.check_free(request)
-    }
-
-    /// Ставит экспорт в очередь. Запустит его ближайший [`Self::poll`].
-    pub fn submit(
+    /// Записывает заказанное: всё или ничего. Начинать рано — позовёт [`Self::call`]. Место на диске проверили раньше и без замка, а
+    /// здесь только то, не пишет ли этот файл кто-то ещё. Ошибка — какие по счёту видео делят свой файл с другим: все сразу, чтобы человек исправил их за раз.
+    pub(crate) fn enlist(
         &mut self,
-        request: ExportRequest,
-        project: &Project,
-        prepared: FilmStyle,
-        shelves: &Shelves,
-    ) -> Result<ExportJobId, ExportValidationError> {
-        let begun = self.submit_watched(request, project, prepared, shelves)?;
-        Ok(begun.0)
-    }
-
-    /// То же для того, кто ждёт итога: по попытке он узнает его, что бы с задачей ни делали потом.
-    pub(crate) fn submit_watched(
-        &mut self,
-        request: ExportRequest,
-        project: &Project,
-        prepared: FilmStyle,
-        shelves: &Shelves,
-    ) -> Result<(ExportJobId, Attempt), ExportValidationError> {
-        self.check(&request, project)?;
-        let id = ExportJobId(self.next_id);
-        self.next_id += 1;
-        let attempt = Attempt::begin();
-        self.jobs.push(ExportJob {
-            id,
-            snapshot: ExportSnapshot {
-                project: project.clone(),
-                request,
-                prepared,
-                recipe: shelves.recipe.as_ref().clone(),
-                smooth: SmoothRecipe::of(&shelves.smooth),
-                sound: *shelves.sounds.choices(),
-                noise: shelves.clean.look(),
-                detail: shelves.detail.look(),
-                kept_physics: shelves.physics.beside_project.clone(),
-            },
-            phase: ExportPhase::Queued,
-            attempt: attempt.clone(),
+        snapshots: Vec<Arc<ExportSnapshot>>,
+    ) -> Result<Vec<(ExportJobId, Attempt)>, Vec<usize>> {
+        let mut writers: HashMap<&Path, usize> = HashMap::new();
+        for snapshot in &snapshots {
+            *writers.entry(&snapshot.request.output).or_default() += 1;
+        }
+        let shares = |snapshot: &ExportSnapshot| {
+            let output = &snapshot.request.output;
+            self.is_written(output) || writers[output.as_path()] > 1
+        };
+        let places = snapshots.iter().enumerate();
+        let sharing = places.filter(|(_, snapshot)| shares(snapshot));
+        let sharing: Vec<usize> = sharing.map(|(place, _)| place).collect();
+        if !sharing.is_empty() {
+            return Err(sharing);
+        }
+        let enlisted = snapshots.into_iter().map(|snapshot| {
+            let id = ExportJobId(self.next_id);
+            self.next_id += 1;
+            let attempt = Attempt::begin();
+            self.jobs.push(ExportJob {
+                id,
+                snapshot,
+                phase: ExportPhase::Queued,
+                attempt: attempt.clone(),
+                turn: Turn::Awaited(None),
+                is_given_up: false,
+            });
+            (id, attempt)
         });
-        Ok((id, attempt))
+        Ok(enlisted.collect())
+    }
+
+    /// Снимок, который можно вывести ещё раз. `None` — такой строки уже нет, или она готова, или ещё не кончилась.
+    pub(crate) fn repeatable(&self, id: ExportJobId) -> Option<Arc<ExportSnapshot>> {
+        let job = self.jobs.iter().find(|job| job.id == id)?;
+        job.can_repeat().then(|| Arc::clone(&job.snapshot))
+    }
+
+    /// То же, что [`Self::enlist`], для повтора: строка остаётся на своём месте, а попытка у неё новая. Прежняя остаётся при своём итоге.
+    pub(crate) fn enlist_again(
+        &mut self,
+        id: ExportJobId,
+        snapshot: Arc<ExportSnapshot>,
+    ) -> Result<Attempt, NotEnlisted> {
+        if self.is_written(&snapshot.request.output) {
+            return Err(NotEnlisted::SameFile);
+        }
+        let job = self.jobs.iter_mut().find(|job| job.id == id);
+        let job = job.filter(|job| job.can_repeat());
+        let job = job.ok_or(NotEnlisted::Gone)?;
+        let attempt = Attempt::begin();
+        job.turn = Turn::Awaited(Some(Former {
+            snapshot: std::mem::replace(&mut job.snapshot, snapshot),
+            phase: std::mem::replace(&mut job.phase, ExportPhase::Queued),
+            attempt: std::mem::replace(&mut job.attempt, attempt.clone()),
+        }));
+        job.is_given_up = false;
+        Ok(attempt)
+    }
+
+    /// До заказа дошла очередь ядра: ближайший [`Self::advance`] его начнёт. Ложь — человек успел отменить его и сам.
+    pub(crate) fn call(&mut self, attempt: &Attempt) -> bool {
+        let Some(job) = self.job_of(attempt) else {
+            return false;
+        };
+        job.turn = Turn::Called;
+        job.phase == ExportPhase::Queued
+    }
+
+    /// Заказа больше нет: ядро его не приняло или отозвало. Начатого и того, что отменил человек, это не касается.
+    pub(crate) fn withdraw(&mut self, attempt: &Attempt) {
+        let Some(place) = self.jobs.iter().position(|job| job.attempt.is(attempt)) else {
+            return;
+        };
+        let job = &mut self.jobs[place];
+        if job.phase != ExportPhase::Queued {
+            return;
+        }
+        match std::mem::replace(&mut job.turn, Turn::Called) {
+            Turn::Called => {}
+            Turn::Awaited(None) => {
+                self.jobs.remove(place);
+            }
+            Turn::Awaited(Some(former)) => {
+                job.snapshot = former.snapshot;
+                job.phase = former.phase;
+                job.attempt = former.attempt;
+            }
+        }
+    }
+
+    /// Начать не вышло: пока заказ ждал, его место на диске пропало.
+    pub(crate) fn fail(&mut self, attempt: &Attempt, reason: HelperFailure) {
+        if let Some(id) = self.job_of(attempt).map(|job| job.id) {
+            self.follow(id, RunEvent::Failed(reason));
+        }
+    }
+
+    /// Помощник слишком долго молчит. Дальше его не ждут: он уходит сам, а зависшего останавливает [`Self::advance`].
+    pub(crate) fn give_up(&mut self, attempt: &Attempt) {
+        let Some(job) = self.job_of(attempt) else {
+            return;
+        };
+        if job.phase == ExportPhase::Queued {
+            // Помощника так и не завели: кодер не вернул тот, у кого он был.
+            let silent = HelperFailure::Engine(EngineRefusal::HelperSilent);
+            return self.fail(attempt, silent);
+        }
+        // Уже отменённый человеком уходит как отменённый, сколько бы ни молчал.
+        if !matches!(job.phase, ExportPhase::Running { .. }) {
+            return;
+        }
+        job.is_given_up = true;
+        let id = job.id;
+        self.cancel(id);
+    }
+
+    fn job_of(&mut self, attempt: &Attempt) -> Option<&mut ExportJob> {
+        self.jobs.iter_mut().find(|job| job.attempt.is(attempt))
+    }
+
+    /// Пишет ли этот файл или вот-вот начнёт писать другая задача.
+    fn is_written(&self, output: &Path) -> bool {
+        let mut unfinished = self.jobs.iter().filter(|job| job.phase.is_unfinished());
+        unfinished.any(|job| job.snapshot.request.output == output)
     }
 
     /// Отменяет именно эту попытку. Она уже кончилась, а задачу запустили снова — новой это не касается.
@@ -287,37 +455,6 @@ impl ExportQueue {
         if let Some(id) = job.map(ExportJob::id) {
             self.cancel(id);
         }
-    }
-
-    /// Повторяет неудачный или отменённый экспорт с тем же снимком монтажа.
-    pub fn retry(&mut self, id: ExportJobId) -> Result<(), ExportValidationError> {
-        let Some(place) = self.jobs.iter().position(|job| job.id == id) else {
-            return Ok(());
-        };
-        let job = &self.jobs[place];
-        if !matches!(job.phase, ExportPhase::Failed(_) | ExportPhase::Cancelled) {
-            return Ok(());
-        }
-        // За это время папка могла исчезнуть, а файл — достаться другой задаче.
-        let (project, request) = (&job.snapshot.project, &job.snapshot.request);
-        request.check_destination(project)?;
-        self.check_free(request)?;
-        let job = &mut self.jobs[place];
-        // Прежняя попытка остаётся при своём итоге.
-        job.attempt = Attempt::begin();
-        job.enter(ExportPhase::Queued);
-        Ok(())
-    }
-
-    fn check_free(&self, request: &ExportRequest) -> Result<(), ExportValidationError> {
-        let is_taken = self
-            .jobs
-            .iter()
-            .any(|job| job.phase.is_unfinished() && job.snapshot.request.output == request.output);
-        if is_taken {
-            return Err(ExportValidationError::AlreadyExporting);
-        }
-        Ok(())
     }
 
     pub fn cancel(&mut self, id: ExportJobId) {
@@ -366,16 +503,9 @@ impl ExportQueue {
         self.jobs.iter().any(|job| job.phase.is_unfinished())
     }
 
-    /// [`Self::advance`] и итоги, о которых человеку ещё не сказали.
-    pub fn poll(&mut self) -> Vec<ExportNews> {
-        self.advance();
+    /// Итоги, о которых человеку ещё не сказали.
+    pub fn take_news(&mut self) -> Vec<ExportNews> {
         std::mem::take(&mut self.news)
-    }
-
-    /// Забывает законченную задачу: в списке её никто не увидит.
-    pub fn forget(&mut self, id: ExportJobId) {
-        self.jobs
-            .retain(|job| job.id != id || job.phase.is_unfinished());
     }
 
     /// Забирает события идущего экспорта и запускает следующий. Двигать очередь могут несколько хозяев: итоги дождутся того,
@@ -393,7 +523,7 @@ impl ExportQueue {
         }
         while self.active.is_none() {
             let mut queued = self.jobs.iter_mut();
-            let Some(job) = queued.find(|job| job.phase == ExportPhase::Queued) else {
+            let Some(job) = queued.find(|job| job.is_ready()) else {
                 break;
             };
             match self.runner.start(&job.snapshot) {
@@ -415,6 +545,12 @@ impl ExportQueue {
             return;
         };
         let file = file_label(&job.snapshot.request);
+        let event = match event {
+            RunEvent::Cancelled if job.is_given_up => {
+                RunEvent::Failed(HelperFailure::Engine(EngineRefusal::HelperSilent))
+            }
+            event => event,
+        };
         let (phase, news) = match event {
             // После просьбы остановиться полоса не должна ползти дальше.
             RunEvent::Progress(_) if job.phase == ExportPhase::Cancelling => return,
@@ -434,6 +570,44 @@ impl ExportQueue {
 
     fn job_mut(&mut self, id: ExportJobId) -> Option<&mut ExportJob> {
         self.jobs.iter_mut().find(|job| job.id == id)
+    }
+}
+
+/// Заказ, до которого очередь ядра уже дошла: проверкам самой очереди ядро ни к чему.
+#[cfg(any(test, feature = "test-support"))]
+impl ExportQueue {
+    pub fn submit(
+        &mut self,
+        request: ExportRequest,
+        project: &Project,
+        prepared: FilmStyle,
+        shelves: &Shelves,
+    ) -> Result<ExportJobId, ExportValidationError> {
+        let begun = self.submit_watched(request, project, prepared, shelves)?;
+        Ok(begun.0)
+    }
+
+    pub(crate) fn submit_watched(
+        &mut self,
+        request: ExportRequest,
+        project: &Project,
+        prepared: FilmStyle,
+        shelves: &Shelves,
+    ) -> Result<(ExportJobId, Attempt), ExportValidationError> {
+        let snapshot = ExportSnapshot::new(request, project.clone(), prepared, shelves);
+        snapshot.check()?;
+        let enlisted = self.enlist(vec![Arc::new(snapshot)]);
+        let enlisted = enlisted.map_err(|_| ExportValidationError::AlreadyExporting)?;
+        let begun = enlisted.into_iter().next();
+        let begun = begun.ok_or(ExportValidationError::MissingFileName)?;
+        self.call(&begun.1);
+        Ok(begun)
+    }
+
+    /// [`Self::advance`] и итоги, о которых человеку ещё не сказали.
+    pub fn poll(&mut self) -> Vec<ExportNews> {
+        self.advance();
+        self.take_news()
     }
 }
 
@@ -469,6 +643,11 @@ pub mod fake {
             self.0.lock().unwrap()
         }
 
+        /// Всё ли сказанное уже услышали.
+        pub fn is_heard(&self) -> bool {
+            self.script().events.is_empty()
+        }
+
         pub fn send(&self, event: RunEvent) {
             self.script().events.push_back(event);
         }
@@ -498,222 +677,5 @@ pub mod fake {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::request::tests::{demo, request};
-    use super::{fake::FakeRunner, *};
-    use crate::test_support::DirectEdits;
-
-    fn shelves() -> Shelves {
-        Shelves::within(std::env::temp_dir())
-    }
-
-    fn queue() -> (ExportQueue, FakeRunner) {
-        let runner = FakeRunner::default();
-        (ExportQueue::new(Box::new(runner.clone()), 100), runner)
-    }
-
-    #[test]
-    fn exports_run_one_by_one_with_the_montage_of_their_own_moment() {
-        let (mut queue, runner) = queue();
-        let first = demo();
-        let mut second = first.clone();
-        second.add_marker(crate::model::time::Time::ZERO).unwrap();
-        queue
-            .submit(
-                request(&first, "/tmp/a.mp4"),
-                &first,
-                FilmStyle::default(),
-                &shelves(),
-            )
-            .unwrap();
-        queue
-            .submit(
-                request(&first, "/tmp/b.mp4"),
-                &second,
-                FilmStyle::default(),
-                &shelves(),
-            )
-            .unwrap();
-        assert_eq!(queue.poll(), []);
-        assert_eq!(runner.script().started.len(), 1, "второй ждёт первого");
-        runner.send(RunEvent::Progress(0.5));
-        assert_eq!(queue.poll(), []);
-        assert_eq!(
-            *queue.jobs()[0].phase(),
-            ExportPhase::Running { progress: 0.5 }
-        );
-        runner.send(RunEvent::Finished);
-        let file = "a.mp4".to_owned();
-        assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
-        let started = &runner.script().started;
-        assert_eq!(
-            [started[0].project(), started[1].project()],
-            [&first, &second]
-        );
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
-    }
-
-    /// Отменили, а файл уже на месте: он готов, и это правда — и для окна, и для того, кто следит за попыткой.
-    #[test]
-    fn a_file_written_before_the_cancel_arrived_is_a_success() {
-        let (mut queue, runner) = queue();
-        let project = demo();
-        let request = request(&project, "/tmp/a.mp4");
-        let begun = queue.submit_watched(request, &project, FilmStyle::default(), &shelves());
-        let (id, attempt) = begun.unwrap();
-        queue.poll();
-        queue.cancel(id);
-        assert_eq!(attempt.phase(), ExportPhase::Cancelling);
-        runner.send(RunEvent::Finished);
-        let file = "a.mp4".to_owned();
-        assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
-        assert_eq!(attempt.phase(), ExportPhase::Succeeded);
-        queue.cancel(id);
-        queue.cancel_attempt(&attempt);
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
-    }
-
-    #[test]
-    fn cancel_waits_for_the_runner_and_ignores_late_progress() {
-        let (mut queue, runner) = queue();
-        let project = demo();
-        let id = queue
-            .submit(
-                request(&project, "/tmp/a.mp4"),
-                &project,
-                FilmStyle::default(),
-                &shelves(),
-            )
-            .unwrap();
-        let waiting = queue
-            .submit(
-                request(&project, "/tmp/b.mp4"),
-                &project,
-                FilmStyle::default(),
-                &shelves(),
-            )
-            .unwrap();
-        queue.poll();
-        queue.cancel(waiting);
-        assert_eq!(*queue.jobs()[1].phase(), ExportPhase::Cancelled);
-        assert_eq!(
-            runner.script().cancelled,
-            0,
-            "ждущая задача чужую не трогает"
-        );
-        queue.cancel(id);
-        queue.cancel(id);
-        assert_eq!(runner.script().cancelled, 1);
-        runner.send(RunEvent::Progress(0.9));
-        queue.poll();
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Cancelling);
-        runner.send(RunEvent::Cancelled);
-        queue.poll();
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Cancelled);
-        assert!(!queue.has_work());
-        queue.retry(id).unwrap();
-        queue.poll();
-        assert_eq!(runner.script().started.len(), 2);
-    }
-
-    #[test]
-    fn two_unfinished_exports_never_share_a_file() {
-        let (mut queue, _runner) = queue();
-        let project = demo();
-        let mut submit = || {
-            queue.submit(
-                request(&project, "/tmp/a.mp4"),
-                &project,
-                FilmStyle::default(),
-                &shelves(),
-            )
-        };
-        let first = submit().unwrap();
-        assert_eq!(submit(), Err(ExportValidationError::AlreadyExporting));
-        queue.cancel(first);
-        queue
-            .submit(
-                request(&project, "/tmp/a.mp4"),
-                &project,
-                FilmStyle::default(),
-                &shelves(),
-            )
-            .unwrap();
-        let refused = queue.retry(first);
-        assert_eq!(refused, Err(ExportValidationError::AlreadyExporting));
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Cancelled);
-    }
-
-    #[test]
-    fn refused_start_is_a_failure_and_the_next_job_still_runs() {
-        let (mut queue, runner) = queue();
-        let project = demo();
-        runner.script().refusal = Some("no memory".into());
-        for name in ["/tmp/a.mp4", "/tmp/b.mp4"] {
-            queue
-                .submit(
-                    request(&project, name),
-                    &project,
-                    FilmStyle::default(),
-                    &shelves(),
-                )
-                .unwrap();
-        }
-        let (file, reason) = ("a.mp4".to_owned(), "no memory".to_owned().into());
-        assert_eq!(queue.poll(), [ExportNews::Failed { file, reason }]);
-        assert_eq!(
-            *queue.jobs()[1].phase(),
-            ExportPhase::Running { progress: 0.0 }
-        );
-    }
-    /// Законченные держат снимки проектов, поэтому их помнят не больше, чем велено. Идущего и ждущего предел не касается.
-    #[test]
-    fn finished_exports_do_not_keep_their_projects_forever() {
-        let runner = FakeRunner::default();
-        let mut queue = ExportQueue::new(Box::new(runner.clone()), 2);
-        let project = demo();
-        for number in 0..6 {
-            let request = request(&project, &format!("/tmp/{number}.mp4"));
-            let style = FilmStyle::default();
-            queue.submit(request, &project, style, &shelves()).unwrap();
-        }
-        queue.advance();
-        for _ in 0..4 {
-            runner.send(RunEvent::Finished);
-            queue.advance();
-        }
-        let left: Vec<String> = queue
-            .jobs()
-            .iter()
-            .map(|job| file_label(job.snapshot().request()))
-            .collect();
-        assert_eq!(left, ["2.mp4", "3.mp4", "4.mp4", "5.mp4"]);
-        // Непрочитанных итогов тоже не больше.
-        assert_eq!(queue.poll().len(), 2);
-    }
-
-    /// Попытка провалилась, человек запустил задачу снова. Тот, кто заказал первую, узнаёт о провале, а не о чужом успехе, и
-    /// отменить чужую не может.
-    #[test]
-    fn a_retry_does_not_change_the_fate_of_the_former_attempt() {
-        let (mut queue, runner) = queue();
-        let project = demo();
-        let request = request(&project, "/tmp/a.mp4");
-        let style = FilmStyle::default();
-        let begun = queue.submit_watched(request, &project, style, &shelves());
-        let (id, first) = begun.unwrap();
-        queue.poll();
-        runner.send(RunEvent::Failed("no memory".to_owned().into()));
-        queue.poll();
-        queue.retry(id).unwrap();
-        queue.poll();
-        let failed = ExportPhase::Failed("no memory".to_owned().into());
-        assert_eq!(first.phase(), failed);
-        queue.cancel_attempt(&first);
-        assert_eq!(runner.script().cancelled, 0, "остановили чужую попытку");
-        runner.send(RunEvent::Finished);
-        queue.poll();
-        assert_eq!(first.phase(), failed);
-        assert_eq!(*queue.jobs()[0].phase(), ExportPhase::Succeeded);
-    }
-}
+#[path = "queue_tests.rs"]
+mod tests;

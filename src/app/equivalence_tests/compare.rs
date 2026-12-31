@@ -31,6 +31,8 @@ pub(super) struct Seen {
     pub(super) sounds: Vec<Media>,
     /// Увиденное после одной отмены. Отказ отменять нечего.
     pub(super) undone: Option<Undone>,
+    /// Ответ чтения, если в документе сделанного не видно.
+    pub(super) told: Value,
 }
 
 /// После отмены смотрят заново всё, что она могла тронуть.
@@ -50,10 +52,14 @@ pub(super) struct Before {
     settings: Value,
     pub(super) frames: Vec<Media>,
     pub(super) sound: Media,
+    told: Value,
 }
 
 pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen, Before) {
     let mut stage = Stage::new(way, start);
+    if let Ends::Told { lacks, .. } = intent.ends {
+        stage.may_lack(lacks);
+    }
     stage.dress(look);
     let shelved_before = stage.shelves();
     let mut before = Before {
@@ -64,6 +70,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
             .into_iter()
             .map(|(_, frame)| frame)
             .collect(),
+        told: told(&mut stage, intent, start),
         sound: stage.sound(VariantId::MAIN),
     };
     shelved_before.name_keys(&mut before.document);
@@ -125,8 +132,11 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
                 shelves,
             })
         }
-        Ends::Done { .. } | Ends::Kept | Ends::Refused(_) => None,
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Told { .. } | Ends::Refused(_) => {
+            None
+        }
     };
+    let told = told(&mut stage, intent, start);
     let seen = Seen {
         refusal,
         variants,
@@ -139,8 +149,17 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
         frames,
         sounds,
         undone,
+        told,
     };
     (seen, before)
+}
+
+/// Что о сделанном говорит чтение, если намерение его назвало.
+fn told(stage: &mut Stage, intent: &Intent, start: &Start) -> Value {
+    match intent.ends {
+        Ends::Told { by, about, .. } => stage.reading(by, about(start)),
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Refused(_) => Value::Null,
+    }
 }
 
 /// Что не так с самим звуком, с чем бы его ни сравнивали: хвост меньше отсчёта или не число на его месте.
@@ -258,6 +277,9 @@ pub(super) fn differences(way: Way, hand: &Seen, seen: &Seen) -> Vec<String> {
     if one != other {
         differ(format!("после отмены: {:?}", apart(&one, &other, "")));
     }
+    if seen.told != hand.told {
+        differ(format!("чтение: {}, у руки {}", seen.told, hand.told));
+    }
     found
 }
 
@@ -361,6 +383,28 @@ pub(super) fn all_ways_agree(intent: &Intent) {
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
             assert!(
                 !hand.changed_settings.is_empty(),
+                "{}: рука ничего не сделала",
+                intent.name
+            );
+        }
+        Ends::Outside => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            assert_eq!(hand.documents[0], before, "{}: тронут проект", intent.name);
+        }
+        Ends::Told { lacks, .. } => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            let frames = || hand.frames.iter().flatten();
+            for own in lacks {
+                let is_so = frames().any(|(_, frame)| frame.lacking.iter().any(|it| it == own));
+                assert!(is_so, "{}: {own} есть на всех кадрах", intent.name);
+            }
+            assert_eq!(
+                hand.documents[0], before,
+                "{}: документ не трогают",
+                intent.name
+            );
+            assert_ne!(
+                hand.told, start_of_hand.told,
                 "{}: рука ничего не сделала",
                 intent.name
             );

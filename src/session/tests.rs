@@ -96,14 +96,29 @@ fn everything_outside_the_document_is_in_the_guide() {
         let start = format!("| `{}` |", action.id);
         let row = GUIDE.lines().find(|line| line.starts_with(&start));
         let row = row.unwrap_or_else(|| panic!("в описании нет {}", action.id));
-        for field in action.input["properties"].as_object().unwrap().keys() {
+        // У действия без входа полей нет вовсе.
+        let fields = action.input["properties"].as_object().into_iter();
+        for field in fields.flat_map(|own| own.keys()) {
             assert!(row.contains(&format!("`{field}`")), "нет {field} в: {row}");
         }
     }
     assert!(actions >= 6, "действий мало: {actions}");
     let resources = of_kind(CapabilityKind::Resource);
     let readings = of_kind(CapabilityKind::Query).filter(|one| {
-        let mut owners = ["diagnostics.", "engine.", "models."].into_iter();
+        let mut owners = [
+            "cache.",
+            "diagnostics.",
+            "drawing.problems",
+            "engine.",
+            "media.imports",
+            "models.",
+            "speech.gaps",
+            "speech.status",
+            "speech.words",
+            "table.problems",
+            "voice.status",
+        ]
+        .into_iter();
         owners.any(|owner| one.id.starts_with(owner))
     });
     let named: Vec<&str> = resources

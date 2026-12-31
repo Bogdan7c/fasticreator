@@ -27,29 +27,13 @@ pub mod attention;
 mod clerk;
 pub(super) mod craft;
 mod crew;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod draft_book;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "помощника пока не заводит ни одна служба")
-)]
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod own_draft;
 #[cfg(test)]
 pub(super) mod proof;
@@ -66,24 +50,16 @@ pub(super) mod turns;
 pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
-#[expect(
-    unused_imports,
-    reason = "первым понадобится окну, которое бросает клип на лицо"
-)]
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
-#[expect(
-    unused_imports,
-    reason = "первым понадобится окну, которое заменяет файл"
-)]
 pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 pub(super) use service::Served;
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
+pub use tools::{Afresh, Choices, Chosen, Examine, Heard, Tools, examine_files};
 
 use super::services;
 use craft::About;
@@ -301,6 +277,11 @@ impl Works {
         }
     }
 
+    /// Возьмутся ли сейчас за такую работу. Отказ говорит почему.
+    pub fn ready(&self, action: &str) -> Result<(), Refusal> {
+        Actions::ready(&*self.port, action)
+    }
+
     /// Чем занята такая работа, словами для человека. `None` — это не служба: экспорт рассказывает о себе сам.
     pub fn doing(&self, action: &str) -> Option<&'static str> {
         self.port.service(action).ok().map(Service::doing)
@@ -323,6 +304,13 @@ impl Works {
     fn is_busy(&self, occupation: Occupation) -> bool {
         let row = self.row.as_ref();
         row.is_some_and(|row| row.crew().is_busy(Post::Does(occupation)))
+    }
+
+    /// Занят ли кто-нибудь такой работой.
+    #[cfg(test)]
+    pub(crate) fn is_making(&self, action: &str) -> bool {
+        let service = self.port.service(action);
+        service.is_ok_and(|service| self.is_busy(service.occupation()))
     }
 
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.

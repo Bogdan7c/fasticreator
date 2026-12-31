@@ -46,6 +46,22 @@ pub enum EngineRefusal {
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
+    /// Помощник так долго молчал, что ждать его перестали.
+    HelperSilent,
+    /// Маску вырезает кто-то другой, и дождаться его не вышло.
+    FilmBusy,
+    /// Готовую маску не прочесть с диска.
+    FilmDamaged,
+    /// Предмет вырезан не на всех кадрах, и готовый файл показал бы убранный фон. `clip` — имя клипа, `number` — его номер: имён чужим программам не называют.
+    NotCutOut {
+        clip: String,
+        number: Option<u64>,
+    },
+    /// Клип в готовом файле лёг бы поверх того, что проходит перед ним. `clip` и `number` — те же.
+    NotCovered {
+        clip: String,
+        number: Option<u64>,
+    },
     Cancelled,
 }
 
@@ -74,13 +90,18 @@ impl EngineRefusal {
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
+            Self::HelperSilent => "helper_silent",
+            Self::FilmBusy => "film_busy",
+            Self::FilmDamaged => "film_damaged",
+            Self::NotCutOut { .. } => "not_cut_out",
+            Self::NotCovered { .. } => "not_covered",
             Self::Cancelled => "cancelled",
         }
     }
 }
 
 impl EngineRefusal {
-    /// Отказ по его постоянному имени. `file` — о каком файле речь: заказчику имени не называют, а окно узнаёт его само. `None` — имени
+    /// Отказ по его постоянному имени. `file` — о каком файле или клипе речь: заказчику имени не называют, а окно узнаёт его само. `None` — имени
     /// такого нет или оно о файле, а о каком, неизвестно.
     pub fn named(name: &str, file: Option<&str>) -> Option<Self> {
         let about_file = |own: fn(String) -> Self| file.map(|file| own(file.to_owned()));
@@ -103,6 +124,11 @@ impl EngineRefusal {
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
+            "helper_silent" => Self::HelperSilent,
+            "film_busy" => Self::FilmBusy,
+            "film_damaged" => Self::FilmDamaged,
+            "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
+            "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -138,8 +164,19 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::PlaceTaken(path) => Self::PlaceTaken { file: name(path) },
             EngineError::FolderChanged(_) => Self::FolderChanged,
             EngineError::InvalidRequest(_) => Self::NotPlayable,
+            EngineError::PhysicsBroke => Self::Physics,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
+            EngineError::FilmBusy(_) => Self::FilmBusy,
+            EngineError::FilmDamaged(_) => Self::FilmDamaged,
+            EngineError::NotCutOut { clip } => Self::NotCutOut {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
+            EngineError::NotCovered { clip } => Self::NotCovered {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -172,6 +209,16 @@ mod tests {
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,
+            EngineRefusal::FilmBusy,
+            EngineRefusal::FilmDamaged,
+            EngineRefusal::NotCutOut {
+                clip: file(),
+                number: None,
+            },
+            EngineRefusal::NotCovered {
+                clip: file(),
+                number: None,
+            },
             EngineRefusal::Cancelled,
         ];
         for refusal in all {

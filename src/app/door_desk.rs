@@ -89,8 +89,12 @@ impl EditorApp {
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
         let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
-        let trials = self.cache_desk.trials();
-        self.lent_card.lend(card, self.playback.shelves(), trials);
+        let shelves = self.playback.shelves();
+        if self.lent_card.lend(card, shelves, &self.format_trials) {
+            // Ряд начал работать раньше первого кадра окна, и кому-то карты могло не хватить. Прежний отказ к делу больше не относится.
+            self.engine_ports.objects().card_is_here();
+            self.engine_ports.afresh().all();
+        }
     }
 
     /// Всё, что страница показывает о двери.

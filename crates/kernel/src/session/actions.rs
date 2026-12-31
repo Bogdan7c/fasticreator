@@ -317,6 +317,8 @@ pub(super) struct Begun {
     remembered: Option<Remembered>,
     /// Держится ли просьба за этот проект.
     is_about_project: bool,
+    /// Без чего вышедшую из неё работу не начинать.
+    after: Vec<JobId>,
 }
 
 /// Что вышло из просьбы к службе.
@@ -337,6 +339,15 @@ impl PlacedOrder {
             Self::Job(job) => Some(job),
             Self::Series { .. } => None,
         }
+    }
+
+    /// Все работы заказа.
+    pub fn jobs(self) -> impl Iterator<Item = JobId> {
+        let (first, count) = match self {
+            Self::Job(job) => (job, 1),
+            Self::Series { first, count } => (first, count),
+        };
+        (0..count as u64).map(move |at| JobId(first.0.saturating_add(at)))
     }
 
     fn read(output: &Value) -> Option<Self> {
@@ -370,6 +381,15 @@ enum Rest {
 }
 
 impl Placing {
+    /// Работа из этой просьбы не начнётся, пока не кончится `job`, а кончится та неудачей или отменой — не начнётся вовсе. Говорит это только свой код: на проводе у программы
+    /// есть номер работы и её конец.
+    pub fn after(mut self, job: JobId) -> Self {
+        if let Rest::Compose { begun, .. } = &mut self.0 {
+            begun.after.push(job);
+        }
+        self
+    }
+
     /// Составляет заказ. Ответ — номер работы или нескольких. Просьбу отозвали раньше — такими они и родятся: отменёнными.
     pub fn place(self) -> Result<PlacedOrder, Refusal> {
         let output = match self.0 {
@@ -522,6 +542,7 @@ impl Session {
             frozen,
             remembered,
             is_about_project: seen.is_some(),
+            after: Vec::new(),
         })
     }
 
@@ -540,6 +561,7 @@ impl Session {
             frozen,
             remembered,
             is_about_project,
+            after,
         } = begun;
         let id = action.action.as_str();
         let port = &self.0.ports.actions;
@@ -581,6 +603,7 @@ impl Session {
         let acted = acted.unwrap_or_else(|_| {
             Err(Refusal::new(RefusalCode::OutcomeUnknown).because(reasons::ACTION_CRASHED))
         });
+        let acted = acted.map(|acted| acted.starting_after(&after));
         let ended = Ended::of(acted, stop);
         self.within(|inside, now| inside.end_action(case, action, (admission, ended), now))
     }

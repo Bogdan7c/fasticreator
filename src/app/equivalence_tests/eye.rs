@@ -26,6 +26,8 @@ pub(super) struct Media {
 pub(super) struct Eye {
     pub(super) look: Direct,
     pub(super) host: Host,
+    /// Чего кадру может не хватать. Обычно ничего: сравнивают окончательные кадры.
+    pub(super) may_lack: &'static [&'static str],
 }
 
 impl Eye {
@@ -33,6 +35,7 @@ impl Eye {
         Self {
             look: direct(host, "eye"),
             host: host.clone(),
+            may_lack: &[],
         }
     }
 
@@ -120,7 +123,12 @@ impl Eye {
             }
             other => panic!("ждали {resource}: {other:?}"),
         };
-        assert!(!lease.is_draft, "{lease:?}");
+        let lacking = lease.lacking.iter();
+        let is_expected = lacking
+            .map(String::as_str)
+            .all(|own| self.may_lack.contains(&own));
+        let is_whole = is_expected && lease.is_draft == !lease.lacking.is_empty();
+        assert!(is_whole, "{lease:?}");
         let bytes = self.fetch(lease.id);
         let released = self.look.ask(Request::Release { resource: lease.id });
         released.unwrap();

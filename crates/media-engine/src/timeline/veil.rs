@@ -1,7 +1,7 @@
 //! Накидка в описании монтажа: какая поверхность нужна и в каком кадре файла она где стоит. Самих
 //! вычислений здесь нет, ими занят [`crate::veils`].
 use super::{Material, Timeline, VisualContent};
-use crate::time::MediaTime;
+use crate::{fingerprint::Fingerprint, time::MediaTime};
 use color::Profile;
 use projection::Quad;
 use std::{
@@ -44,6 +44,28 @@ pub struct Veil {
     /// Кадры по порядку.
     pub frames: Arc<[VeilFrame]>,
     pub shelf: VeilShelf,
+}
+
+impl Veil {
+    /// Чем одна накидка отличается от другой, если файл тот же: по нему её узнают, не ходя на диск.
+    pub fn print(&self) -> u64 {
+        let mut print = Fingerprint::default();
+        print.add(self.source.as_os_str().as_encoded_bytes());
+        self.add_shape(&mut print);
+        print.number()
+    }
+
+    /// Всё, что меняет накидку, кроме самого файла.
+    pub(crate) fn add_shape(&self, print: &mut Fingerprint) {
+        print.add(format!("{:?}", self.profile).as_bytes());
+        for frame in self.frames.iter() {
+            print.add(&frame.from.ticks().to_le_bytes());
+            for side in frame.surface.0.as_flattened() {
+                print.add(&side.to_le_bytes());
+            }
+            print.add(&[u8::from(frame.is_sure)]);
+        }
+    }
 }
 
 /// Какой кадр накидки нужен и где в кадре проекта стоит её поверхность.

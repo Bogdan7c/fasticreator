@@ -1,21 +1,17 @@
-//! Фоновая работа с файлами через движок: сведения, миниатюры, форма волны.
+//! Фоновая работа с файлами через движок: сведения и миниатюры.
 //!
-//! У каждого вида работы свой поток: долгая форма волны не задерживает миниатюры,
-//! а миниатюры — разбор новых файлов. Миниатюра остаётся в видеопамяти.
+//! У каждого вида работы свой поток: миниатюры не задерживают разбор новых файлов. Миниатюра остаётся в видеопамяти.
 use crate::model::source_color::SourceColor;
 use crate::{
     media::{
         CancelReason, FramePicture, MediaClock, MediaEvent, MediaFailure, MediaIntent, MediaPath,
-        RequestId, ResolvedMediaSource, SourceReport,
-        capability::MediaCapabilities,
-        payload::{Waveform, WaveformPeak},
-        provider::MediaProvider,
-        request::MediaRequest,
+        RequestId, ResolvedMediaSource, SourceReport, capability::MediaCapabilities,
+        provider::MediaProvider, request::MediaRequest,
     },
     model::{
         media::MediaKind,
         settings::{FrameRate, FrameSize},
-        time::{Time, TimeRange},
+        time::Time,
     },
 };
 use media_engine::{
@@ -40,8 +36,6 @@ use std::{
 
 use super::timeline::{to_media_time, to_project_time};
 
-/// Подробность формы волны: хватает на масштаб, где секунда занимает сотню пикселей.
-pub(super) const WAVEFORM_PEAKS_PER_SECOND: u32 = 100;
 /// Сколько держать файлы открытыми после последней миниатюры.
 const IDLE_SOURCES: Duration = Duration::from_secs(2);
 
@@ -65,7 +59,6 @@ struct Job {
 pub struct EngineMediaProvider {
     analysis: mpsc::Sender<Job>,
     thumbnails: mpsc::Sender<Job>,
-    waveforms: mpsc::Sender<Job>,
     results: mpsc::Receiver<MediaEvent>,
     /// Запросы, ответа на которые ещё ждут.
     active: HashMap<RequestId, Arc<AtomicBool>>,
@@ -87,15 +80,8 @@ impl EngineMediaProvider {
                     }
                 },
             )?,
-            thumbnails: spawn(
-                "fasticreator-thumbnails",
-                replies.clone(),
-                move |jobs, replies| run_thumbnails(&jobs, replies, &gpu),
-            )?,
-            waveforms: spawn("fasticreator-waveforms", replies, |jobs, replies| {
-                for job in jobs {
-                    replies.answer(&job, listen(&job));
-                }
+            thumbnails: spawn("fasticreator-thumbnails", replies, move |jobs, replies| {
+                run_thumbnails(&jobs, replies, &gpu);
             })?,
             results,
             active: HashMap::new(),
@@ -113,7 +99,6 @@ impl MediaProvider for EngineMediaProvider {
         let queue = match request.intent() {
             MediaIntent::AnalyzeSource { .. } => &self.analysis,
             MediaIntent::Thumbnail { .. } => &self.thumbnails,
-            MediaIntent::Waveform { .. } | MediaIntent::SoundBands { .. } => &self.waveforms,
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let job = Job {
@@ -393,45 +378,6 @@ impl StyleSource for PlainLook {
     fn gain_at(&self, _at: MediaTime) -> f32 {
         1.0
     }
-}
-
-fn listen(job: &Job) -> Outcome {
-    job.check_cancelled()?;
-    match &job.intent {
-        MediaIntent::Waveform { source, .. } => draw_waveform(job, source),
-        MediaIntent::SoundBands { source } => Ok(MediaEvent::BandsHeard {
-            request: job.request,
-            media: source.media(),
-            bands: Arc::new(analysis::hear_bands(source_path(source)?, &job.cancelled)?),
-        }),
-        MediaIntent::AnalyzeSource { .. } | MediaIntent::Thumbnail { .. } => Err(wrong_queue()),
-    }
-}
-
-fn draw_waveform(job: &Job, source: &ResolvedMediaSource) -> Outcome {
-    let heard = analysis::listen(
-        source_path(source)?,
-        WAVEFORM_PEAKS_PER_SECOND,
-        &job.cancelled,
-    )?;
-    // Диапазон берём по фактически прочитанному звуку: контейнер мог соврать о длине.
-    let length = heard.peaks.len() as f64 / f64::from(WAVEFORM_PEAKS_PER_SECOND);
-    let end = to_project_time(MediaTime::from_secs_f64(length));
-    let range = TimeRange::new(Time::ZERO, end)
-        .map_err(|_| EngineError::InvalidRequest("в файле нет звука".into()))?;
-    Ok(MediaEvent::WaveformReady {
-        request: job.request,
-        media: source.media(),
-        waveform: Waveform::new(
-            range,
-            heard
-                .peaks
-                .into_iter()
-                .map(|peak| WaveformPeak::new(-peak, peak))
-                .collect(),
-        )
-        .with_loudness(heard.loudness),
-    })
 }
 
 #[cfg(test)]

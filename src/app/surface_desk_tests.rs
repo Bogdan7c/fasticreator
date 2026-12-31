@@ -1,21 +1,22 @@
 //! Поверхность под рукой в настоящем окне: подсветка, щелчок, размер прокруткой, углы сами.
 use super::{
     super::{
+        cutout_desk::tests::heard,
         editing_tests::{PRIMARY, Window, seconds},
         tracking_desk::tests::{
-            FRAMES, NOTHING, answer, choose, draw_box, objects, sightings, titled,
+            FRAMES, NOTHING, answer, choose, draw_box, objects, order_count, ordered, sightings,
+            titled,
         },
     },
     *,
 };
-use crate::model::{ids::ObjectId, tracking::projected};
+use crate::{
+    engine::{mask_making::fake::MakingProgress, object_tracking::fake::TrackingProgress},
+    model::{ids::ObjectId, tracking::projected},
+};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::{By, Queryable as _};
-use media_engine::{
-    error::EngineError,
-    tracking::{Sighting, TrackingProgress},
-    veils::VeilProgress,
-};
+use media_engine::{error::EngineError, timeline::Veil, tracking::Sighting};
 use model_store::Presence;
 use projection::{Projection, Quad};
 
@@ -66,11 +67,7 @@ fn click(window: &mut Window, pos: Pos2) {
 
 /// Поверхность едет вправо вместе с предметом, а рамка трекера — её прямоугольник.
 fn finish(window: &mut Window) {
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        let mut orders = state.orders.values();
-        orders.next().expect("щелчок стал заказом").outline
-    };
+    let outline = ordered(window).outline;
     let sighted = sightings(FRAMES).into_iter().map(|sighting| Sighting {
         surface: Quad::upright(
             [0, 1].map(|axis| outline.center[axis] + sighting.center[axis]),
@@ -98,6 +95,12 @@ fn worst(first: Corners, second: Corners) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// Накидка, которую готовят прямо сейчас.
+fn veiling(window: &mut Window) -> Option<std::sync::Arc<Veil>> {
+    heard(window);
+    window.app().fake_masks.state().veiling.first().cloned()
+}
+
 #[test]
 fn a_click_on_a_surface_tracks_it_and_lays_the_title_there_in_one_undo() {
     let (mut window, title) = ready();
@@ -115,13 +118,10 @@ fn a_click_on_a_surface_tracks_it_and_lays_the_title_there_in_one_undo() {
     // Щёлкнуть можно и раньше, чем кадр разглядят: ответ догонит.
     let middle = middle(&window);
     click(&mut window, middle);
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     window.app().fake_surfaces.state().is_slow = false;
     window.settle();
-    let outline = {
-        let state = window.app().fake_tracker.state();
-        state.orders.values().next().expect("заказ сделан").outline
-    };
+    let outline = ordered(&mut window).outline;
     assert!(
         outline.center[0].abs() < 0.02 && (outline.size[0] - 0.2).abs() < 0.01,
         "{outline:?}"
@@ -219,10 +219,10 @@ fn without_the_model_the_frame_is_left_alone_and_a_box_works() {
     let middle = middle(&window);
     click(&mut window, middle);
     assert!(window.app().fake_surfaces.state().order.is_none());
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     draw_box(&mut window);
     window.settle();
-    assert_eq!(window.app().fake_tracker.state().orders.len(), 1);
+    assert_eq!(order_count(&mut window), 1);
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn a_place_without_a_surface_is_told_and_the_tool_stays() {
     let middle = middle(&window);
     click(&mut window, middle);
     assert!(is_shown(&window, "No flat surface here"));
-    assert!(window.app().fake_tracker.state().orders.is_empty());
+    assert_eq!(order_count(&mut window), 0);
     assert!(window.harness.state().state.track_tool.is_drawing());
 }
 
@@ -293,24 +293,18 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
     let middle = middle(&window);
     click(&mut window, middle);
     finish(&mut window);
-    assert!(
-        window.app().fake_veils.state().wanted.is_empty(),
-        "само не включается"
-    );
+    assert!(veiling(&mut window).is_none(), "само не включается");
 
     window.click("Follow go behind");
     {
-        let state = window.app().fake_veils.state();
-        let [need] = &state.wanted[..] else {
-            panic!("{:?}", state.wanted);
-        };
-        assert_eq!(need.clip, title.value());
-        assert!(need.veil.source.ends_with("street.mp4"));
-        assert_eq!(need.veil.frames.len(), FRAMES as usize);
+        let veil = veiling(&mut window).expect("накидку готовят");
+        assert_eq!(window.app().state.selection().clips(), [title]);
+        assert!(veil.source.ends_with("street.mp4"));
+        assert_eq!(veil.frames.len(), FRAMES as usize);
         // Поверхность — этикетка, по которой щёлкнули, а не рамка трекера.
-        let first = Corners::from(need.veil.frames[0].surface);
+        let first = Corners::from(veil.frames[0].surface);
         assert!(worst(first, LABEL.into()) < 1e-3, "{first:?}");
-        let hidden = need.veil.frames.iter().filter(|frame| !frame.is_sure);
+        let hidden = veil.frames.iter().filter(|frame| !frame.is_sure);
         assert_eq!(
             hidden.count(),
             30,
@@ -318,14 +312,20 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
         );
     }
     assert!(is_shown(&window, "Studying the surface… 0%"));
-    window.app().fake_veils.state().progress =
-        Some(VeilProgress::Failed(EngineError::SurfaceChanges));
-    window.settle();
-    assert!(is_shown(&window, "The surface itself changes here"));
+    let failure = MakingProgress::Failed(EngineError::SurfaceChanges);
+    window.app().fake_masks.state().veil_progress = Some(failure);
+    window.wait_until("причины", |window| {
+        is_shown(window, "The surface itself changes here")
+    });
     let updated = |window: &mut Window| window.app().fake_playback().state().updated;
     let before = updated(&mut window);
-    window.app().fake_veils.state().progress = Some(VeilProgress::Ready);
-    window.settle();
+    window.app().fake_masks.state().veil_progress = Some(MakingProgress::Ready);
+    // Кеш очистили: за накидку берутся заново.
+    window.app().engine_ports.afresh().all();
+    window.wait_until("готовой накидки", |window| {
+        !is_shown(window, "itself changes") && !is_shown(window, "Studying the")
+    });
+    heard(&mut window);
     // Документ прежний, но кадр на экране пора нарисовать заново: иначе рука осталась бы под титром.
     assert_eq!(updated(&mut window), before + 1);
     window.settle();
@@ -333,11 +333,14 @@ fn a_title_goes_behind_what_passes_in_front_of_its_surface() {
     assert!(!is_shown(&window, "Studying the") && !is_shown(&window, "itself changes"));
 
     // Без поверхности закрывать нечего, а выбор остаётся до следующего раза.
+    window.app().fake_masks.state().veil_progress = None;
+    window.app().engine_ports.afresh().all();
+    assert!(veiling(&mut window).is_some());
     window.click("Follow surface");
-    assert!(window.app().fake_veils.state().wanted.is_empty());
+    assert!(veiling(&mut window).is_none());
     window.click("Follow surface");
     window.click("Follow go behind");
-    assert!(window.app().fake_veils.state().wanted.is_empty());
+    assert!(veiling(&mut window).is_none());
 }
 
 /// Сколько клипов плеер рисует в своём монтаже.
@@ -428,13 +431,13 @@ fn a_title_can_match_the_footage_without_going_behind() {
     window.click("Follow match footage");
     window.settle();
     assert_eq!(told(&mut window), Some((false, true)));
-    assert_eq!(window.app().fake_veils.state().wanted.len(), 1);
+    let veil = veiling(&mut window).expect("накидку готовят");
     assert!(is_shown(&window, "Studying the surface… 0%"));
     window.click("Follow go behind");
     window.settle();
     assert_eq!(told(&mut window), Some((true, true)));
     // Обоим нужен один и тот же счёт.
-    assert_eq!(window.app().fake_veils.state().wanted.len(), 1);
+    assert_eq!(veiling(&mut window), Some(veil));
     window.click("Follow match footage");
     window.settle();
     assert_eq!(told(&mut window), Some((true, false)));

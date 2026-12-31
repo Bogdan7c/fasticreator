@@ -3,14 +3,18 @@
 use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
-    engine::models::fake::FakeModels,
+    engine::{cache_care::CacheCare, speech::fake::FakeSpeech},
     export::fake::FakeRunner,
     serve::following::lock,
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{ProjectHome, SafePlaces},
-        works::{DraftBook, fake::examine_by_name},
+        services::media::fake::FakeVoices,
+        works::{
+            DraftBook,
+            fake::{self, examine_by_name},
+        },
     },
     shelves::ShelvesHome,
     test_support::TempDir,
@@ -38,11 +42,17 @@ impl Headless {
         let settings = SettingsHome::in_memory();
         let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
         let homes = (settings, ShelvesHome::in_folder(shelves));
+        let cache = CacheCare::of(folder.file("cache"));
         let hands = Hands {
             runner: Box::new(FakeRunner::default()),
-            models: Arc::new(FakeModels::default()),
+            models: Arc::new(fake::library_for_masks()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
+            makers: fake::makers(),
+            cleaner: FakeVoices::default().cleaner(),
+            ear: Arc::new(FakeSpeech::default()),
+            objects: fake::prompt_objects(),
+            cache,
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

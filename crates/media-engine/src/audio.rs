@@ -39,7 +39,7 @@ mod soft_edge;
 mod strip;
 mod true_peak;
 
-pub use card_report::{CardReport, PlayedRun};
+pub use card_report::{CardReport, Hauled, PlayedRun};
 pub use levels::{Loudness, Peaks, SoundLevels, TrackLevel};
 pub(crate) use loudness::KWeighting;
 pub use loudness::LoudnessMeter;

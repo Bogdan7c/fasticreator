@@ -42,7 +42,6 @@ use egui::{
     Align, Align2, FontId, Id, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2,
     WidgetInfo, WidgetType,
 };
-use media_engine::films::FilmRecipe;
 use model_store::Catalogue;
 use std::path::Path;
 
@@ -87,7 +86,7 @@ pub enum SettingsAction {
     ClearCache(CacheKind),
     SetProxies(Touched<ProxySettings>),
     /// Пробовать запись копий, какой её описали.
-    CheckProxyFormat(FilmRecipe),
+    TryProxyFormat,
     Diagnostics(diagnostics::DiagnosticsAction),
     Connections(ConnectionsAction),
 }
@@ -102,7 +101,7 @@ pub struct SettingsView<'a> {
     /// Идут ли пробы форматов.
     pub measuring: Option<Measuring>,
     /// Последняя проба записи копий.
-    pub check: Option<&'a (FilmRecipe, RecipeCheck)>,
+    pub check: Option<RecipeCheck>,
     /// Папка, с которой работает этот запуск, и папка, которая будет после перезапуска.
     pub cache_home: &'a Path,
     pub next_cache_home: &'a Path,

@@ -15,6 +15,7 @@ mod look;
 mod matte;
 mod matter;
 mod moment;
+mod needed;
 mod pace;
 mod parts;
 mod past;
@@ -23,6 +24,7 @@ mod posture;
 mod reckoning;
 mod retouch;
 mod shape;
+mod shots;
 mod shutter;
 mod sights;
 mod sound;
@@ -35,7 +37,8 @@ pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use copies::CopiesSource;
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
-    Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
+    Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, ShownTakes,
+    Start, Takes, spare_around,
 };
 pub use dust::{
     DUST_COLORS, DustColoring, DustContent, DustForce, DustLanding, DustLook, DustMeeting,
@@ -76,6 +79,7 @@ pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
     ShapeFigure, ShapeInk, ShapeLine, ShapeLook, ShapeSource, ShapeTrack, TrackKnot,
 };
+pub(crate) use shots::Shot;
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sights::TrackSights;
 pub use sound::{AudioTrack, Balance, MasterOutput};

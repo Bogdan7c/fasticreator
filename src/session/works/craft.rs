@@ -38,20 +38,11 @@ pub enum Occupation {
     Sound,
     /// Нейросети. Сами сети считаются по очереди, одной на программу ([`Kit::neural`](crate::engine::ports::Kit::neural)), а здесь — сколько
     /// работ кормят её разом.
-    #[expect(dead_code, reason = "первой понадобится слежению")]
     Networks,
     /// Помощник в отдельном процессе: его ждут и слушают.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     Helpers,
     /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
     /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     Ahead(&'static str),
 }
 
@@ -159,10 +150,6 @@ impl<'a> Asking<'a> {
     /// Все ветки, о которых просили, главная первой, все одного мига.
     ///
     /// Входы и правка у работы всё равно одной ветки. Служба, которая правит сразу несколько, — отдельное решение: пока такой нет.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе обо всём проекте")
-    )]
     pub fn everywhere(&self) -> &[Frozen] {
         &self.asked.frozen
     }
@@ -191,10 +178,6 @@ impl<Errand> Ordered<Errand> {
     }
 
     /// То же, когда никто не ждёт: готовят впрок.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn ahead(frozen: Frozen, errand: Errand) -> Self {
         Self {
             priority: Priority::Background,
@@ -209,10 +192,6 @@ pub enum Yields<Input> {
     One,
     /// Сколько назвали: файлы, ролики. Просьбу делят, и каждая часть становится своей работой: сорвалась одна — остальные дойдут до конца. Заводят их все или ни одной,
     /// а в ответе номера, `jobs`, в том же порядке; того, что служба хотела сказать сразу о каждой, в нём нет.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первым понадобится ввозу файлов")
-    )]
     Many(fn(Input) -> Vec<Input>),
 }
 
@@ -228,10 +207,6 @@ pub struct Wanted<'a, Errand> {
 }
 
 impl<'a, Errand> Wanted<'a, Errand> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
         Self {
             key: key.into(),
@@ -242,10 +217,6 @@ impl<'a, Errand> Wanted<'a, Errand> {
 
     /// Ждать, пока кончится начатое, этому делу нельзя: человек смотрит на него прямо сейчас. Начатое бросают, а когда дойдёт очередь — берутся за него снова, и посчитанного
     /// на полке уже не считают. Остальные дела служба называет по-прежнему: не выйдет это — возьмутся за них.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn overtaking(self) -> Self {
         Self {
             overtakes: true,
@@ -273,10 +244,6 @@ pub struct PriorEdit(Revision);
 impl PriorEdit {
     /// Та, которой кончилась эта команда: так её называет окно. `None` — записи в истории у команды нет: она ничего не изменила или была шагом жеста. Версию ей вернули
     /// прежнюю, от чужой правки, и дописывать к ней нечего.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первым понадобится броску на лицо или предмет")
-    )]
     pub fn of(outcome: &CommandOutcome) -> Option<Self> {
         let own = outcome.is_recorded().then(|| outcome.revision());
         own.map(|revision| Self(Revision(revision.value())))
@@ -313,10 +280,6 @@ pub struct Answers {
 pub(super) enum End {
     /// Посчитанное целиком в ответе.
     Told(Map<String, Value>),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится разбору звука и физике")
-    )]
     Learned(Answers),
     Edit(Edit),
 }
@@ -352,19 +315,11 @@ impl Made {
         Self::of(End::Edit(edit))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится разбору звука и физике")
-    )]
     pub fn learned(answers: Answers) -> Self {
         Self::of(End::Learned(answers))
     }
 
     /// Файл поверх прежнего, и больше ничего: ни правки, ни других файлов рядом. Прежнего не вернуть, поэтому после такого переезда отказывать уже некому.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
-    )]
     pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
         Self(Goods::Replacing { told, file })
     }

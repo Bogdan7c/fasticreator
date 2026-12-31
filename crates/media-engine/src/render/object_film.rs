@@ -10,7 +10,13 @@ use crate::{
     timeline::Cutout,
 };
 use gpu::{Draw, Format, Gpu, Graph, Image, Purpose, Size, Texture};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// По скольким соседним кадрам с каждой стороны успокаивают край. По этому числу маски и готовят.
+pub(crate) const QUIET_NEIGHBOURS: usize = 1;
 
 /// Столько показов картинка ждёт, что понадобится снова: следующий кадр берёт почти все те же.
 const SPARE_SHOWS: u64 = 2;
@@ -25,7 +31,17 @@ pub(super) struct Known {
     tables: Vec<Table>,
     /// Кадры лучшей плёнки, распакованные заранее.
     unpacked: Vec<(MediaRange, Cover)>,
+    /// Плёнка с кадром, который понадобился и не прочёлся.
+    damaged: Option<PathBuf>,
     used_at: u64,
+}
+
+/// Маска одного кадра в видеопамяти.
+pub(super) struct Pictured {
+    pub(super) image: Image,
+    pub(super) size: Size,
+    /// Лучше уже не будет.
+    pub(super) is_final: bool,
 }
 
 /// Маска одного кадра файла.
@@ -58,6 +74,7 @@ impl Known {
             frames: Vec::new(),
             tables: Vec::new(),
             unpacked: Vec::new(),
+            damaged: None,
             used_at: 0,
         }
     }
@@ -77,26 +94,35 @@ impl Known {
         self.tables.retain(|it| it.used_at + SPARE_SHOWS >= show);
     }
 
-    /// Маска одного кадра файла и её размер. `quiet` — насколько успокоить край. `None` — предмет здесь ещё не
-    /// вырезан.
+    /// Плёнка, кадр которой понадобился с прошлого вопроса и не прочёлся.
+    pub(super) fn take_damaged(&mut self) -> Option<PathBuf> {
+        self.damaged.take()
+    }
+
+    /// Маска одного кадра файла. `quiet` — насколько успокоить край. `None` — предмет здесь ещё не вырезан.
     pub(super) fn picture(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
         moment: MediaTime,
         quiet: f64,
-    ) -> Result<Option<(Image, Size)>> {
+    ) -> Result<Option<Pictured>> {
         let gpu = passes.gpu().clone();
         let Some(own) = self.frame(&gpu, moment)? else {
             return Ok(None);
         };
         let size = own.texture.size();
         let plain = graph.external(&own.texture);
+        let pictured = |image| Pictured {
+            image,
+            size,
+            is_final: own.is_final,
+        };
         if quiet <= 0.0 || !own.is_final {
-            return Ok(Some((plain, size)));
+            return Ok(Some(pictured(plain)));
         }
         let Some((before, after, table)) = self.around(&gpu, &own)? else {
-            return Ok(Some((plain, size)));
+            return Ok(Some(pictured(plain)));
         };
         let nodes = [table.nodes.width as f32, table.nodes.height as f32];
         // Сдвиги записаны в ширинах кадра. Клетки сетки квадратные, поэтому стороны кадра видны по ней.
@@ -118,7 +144,7 @@ impl Known {
             places: Vec::new(),
         };
         passes.add_inputs(graph, request)?;
-        Ok(Some((target, size)))
+        Ok(Some(pictured(target)))
     }
 
     /// Распаковывает кадры этих моментов все сразу: распаковка стоит дороже всего остального, а кадры друг от друга
@@ -149,18 +175,13 @@ impl Known {
             let threads: Vec<_> = wanted
                 .into_iter()
                 .map(|(seen, moment)| {
-                    scope.spawn(move || Some((seen, film.cover_at(moment)?.shrunk(side))))
+                    // О порче скажет сам кадр, когда до него дойдёт очередь.
+                    scope.spawn(move || Some((seen, film.cover_at(moment).ok()??.shrunk(side))))
                 })
                 .collect();
             let read = threads.into_iter().filter_map(|thread| thread.join().ok()?);
             self.unpacked.extend(read);
         });
-    }
-
-    /// Лежит ли в видеопамяти окончательный кадр этого момента, а не форма, которую показывают, пока край считается.
-    pub(super) fn is_final_at(&self, moment: MediaTime) -> bool {
-        let mut known = self.frames.iter();
-        known.any(|frame| frame.is_final && frame.seen.contains(moment))
     }
 
     /// Кадр плёнки в видеопамяти: готовый с мягким краем или хотя бы форма.
@@ -171,25 +192,26 @@ impl Known {
             known.used_at = show;
             return Ok(Some(known.clone()));
         }
-        let best = self.films.fine.as_deref();
-        let fine = best.and_then(|path| Some((opened(&mut self.fine, path, moment)?, true)));
-        let found = match fine {
-            Some(fine) => Some(fine),
-            None => {
-                let rough = opened(&mut self.rough, &self.films.rough, moment);
-                rough.map(|film| (film, best.is_none()))
-            }
-        };
-        let Some((film, is_final)) = found else {
-            return Ok(None);
-        };
         let ready = self.unpacked.iter();
-        let ready = ready.clone().position(|(seen, _)| seen.contains(moment));
-        let found = match ready.filter(|_| is_final) {
-            Some(place) => Some(self.unpacked.swap_remove(place)),
-            None => film.seen_at(moment).zip(film.cover_at(moment)),
+        let ready = ready
+            .clone()
+            .position(|(seen, _)| seen.contains(moment))
+            .map(|place| self.unpacked.swap_remove(place));
+        let (rough, spoiled) = (&self.films.rough, &mut self.damaged);
+        let (best, film) = match &self.films.fine {
+            Some(fine) => (fine, &mut self.fine),
+            None => (rough, &mut self.rough),
         };
-        let Some((seen, cover)) = found else {
+        let found = match ready.or_else(|| read(film, best, moment, spoiled)) {
+            Some(best) => Some((best, true)),
+            // Пока край не готов, видна хотя бы форма.
+            None if self.films.fine.is_some() => {
+                let rough = read(&mut self.rough, rough, moment, spoiled);
+                rough.map(|rough| (rough, false))
+            }
+            None => None,
+        };
+        let Some(((seen, cover), is_final)) = found else {
             return Ok(None);
         };
         let size = Size::new(cover.width, cover.height);
@@ -235,8 +257,11 @@ impl Known {
             known.used_at = show;
             return Ok(Some(known.clone()));
         }
-        let mut grid =
-            |moment| opened(&mut self.moves, &self.films.moves, moment)?.cover_at(moment);
+        // Без сдвигов край просто не успокаивают: предмет от этого не меняется.
+        let mut grid = |moment| {
+            let film = opened(&mut self.moves, &self.films.moves, moment)?;
+            film.cover_at(moment).ok()?
+        };
         let Some((nodes, bytes)) = grid(before)
             .zip(grid(own))
             .and_then(|(before, own)| moves_table(&before, &own))
@@ -255,19 +280,50 @@ impl Known {
     }
 }
 
-/// Плёнка, на которой есть этот момент. Её, возможно, ещё пишут.
-fn opened<'a>(
+/// Плёнка, дочитанная до этого момента, если он на ней уже есть. Её, возможно, ещё пишут.
+fn caught_up<'a>(
     film: &'a mut Option<OpenFilm>,
     path: &Path,
     moment: MediaTime,
-) -> Option<&'a OpenFilm> {
+) -> Option<&'a mut OpenFilm> {
     if film.is_none() {
         *film = OpenFilm::open(path);
     }
     let open = film.as_mut()?;
     if open.seen_at(moment).is_none() && !open.catch_up() {
         *film = None;
-        return None;
     }
-    film.as_ref().filter(|film| film.seen_at(moment).is_some())
+    film.as_mut()
+}
+
+/// Плёнка, на которой есть этот момент.
+fn opened<'a>(
+    film: &'a mut Option<OpenFilm>,
+    path: &Path,
+    moment: MediaTime,
+) -> Option<&'a OpenFilm> {
+    let film = caught_up(film, path, moment)?;
+    film.seen_at(moment).is_some().then_some(film)
+}
+
+/// Кадр с плёнки. Испорченный — всё равно что неготовый, но сам он уже не появится, и о нём говорят через `damaged`.
+fn read(
+    film: &mut Option<OpenFilm>,
+    path: &Path,
+    moment: MediaTime,
+    damaged: &mut Option<PathBuf>,
+) -> Option<(MediaRange, Cover)> {
+    let open = caught_up(film, path, moment)?;
+    let found = match open.cover_at(moment) {
+        // Его могли уже посчитать заново.
+        Err(_) if open.look_again() => open.cover_at(moment),
+        found => found,
+    };
+    match found {
+        Ok(cover) => open.seen_at(moment).zip(cover),
+        Err(_) => {
+            *damaged = Some(path.to_owned());
+            None
+        }
+    }
 }

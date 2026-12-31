@@ -82,7 +82,7 @@ fn the_shutter_the_focus_and_the_light_are_read_from_the_picture() {
     let folder = Folder::new("filming");
     let veil = veil(&folder);
     make(&veil).unwrap();
-    let open = OpenVeil::open(&veil).unwrap();
+    let open = OpenVeil::open(&veil).unwrap().unwrap();
     println!("затвор {:.2}", open.shutter);
     assert!((open.shutter - SHUTTER).abs() < 0.12, "{}", open.shutter);
     let gain = |frame: i32| {

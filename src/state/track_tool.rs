@@ -10,7 +10,16 @@ use crate::model::{
     tracking::{Corners, MotionPath, Outline, Pose},
 };
 
-/// Идущий поиск глазами панелей.
+/// Что с поиском сейчас.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SearchStage {
+    /// Ищут. Готовая доля, от нуля до единицы.
+    Looking(f32),
+    /// Видео на месте прежнего оказалось другим: рамку обводили не на нём, и искать ли её здесь, решает человек.
+    OtherVideo,
+}
+
+/// Поиск глазами панелей.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Search {
     /// По этому номеру поиск отменяют.
@@ -20,8 +29,7 @@ pub struct Search {
     pub clip: ClipId,
     pub name: String,
     pub outline: Outline,
-    /// Готовая доля, от нуля до единицы.
-    pub share: f32,
+    pub stage: SearchStage,
     /// Что уже найдено. `None` — ещё ни одного кадра.
     pub path: Option<MotionPath>,
     /// Предмет документа, чей путь чинят. `None` — ищут новый.
@@ -158,7 +166,9 @@ impl TrackTool {
     /// Клип, картинку которого сейчас прячут: его кладут на поверхность, и пока её выбирают и ищут,
     /// он бы сам её закрывал. Спрятанный клип не берут и мышью: рамки и ручек у него нет.
     pub fn covering_clip(&self) -> Option<ClipId> {
-        let mut laying = self.searches.iter().filter(|search| search.is_laying);
+        let is_going = |search: &&Search| matches!(search.stage, SearchStage::Looking(_));
+        let searches = self.searches.iter().filter(is_going);
+        let mut laying = searches.filter(|search| search.is_laying);
         let laid = self.subject.or_else(|| Some(laying.next()?.subject));
         match laid.and_then(TrackFor::follower) {
             Some(Follower::Clip(clip)) => Some(clip),
@@ -299,6 +309,11 @@ impl TrackTool {
         if let Some(fixing) = &mut self.fixing {
             fixing.moved = None;
         }
+    }
+
+    /// Рамка, поставленная рукой, и момент монтажа, в который её поставили.
+    pub fn moved_anywhere(&self) -> Option<(Time, Pose)> {
+        self.fixing.as_ref()?.moved
     }
 
     /// Куда поставили рамку на кадре `at`.

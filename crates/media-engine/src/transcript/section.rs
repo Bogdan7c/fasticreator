@@ -2,7 +2,7 @@
 use super::Spoken;
 use crate::{
     decode::audio::{AudioReader, AudioShape},
-    error::Result,
+    error::{EngineError, Result},
     time::{MediaRange, MediaTime},
     timeline::{AudioFormat, PlaybackSpeed},
 };
@@ -17,6 +17,9 @@ use std::{
 const SECONDS: i64 = 120;
 /// Насколько граница вправе отойти, чтобы попасть в паузу.
 const MARGIN_SECONDS: i64 = 10;
+
+/// Столько звука читают, не спрашивая, нужен ли он ещё.
+const PORTION_SECONDS: usize = 10;
 
 /// Номер участка от начала файла.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -61,8 +64,8 @@ impl Section {
         sections
     }
 
-    /// Читает участок и режет его на куски. За концом файла кусков нет.
-    pub(super) fn read(self, source: &Path) -> Result<Vec<Piece>> {
+    /// Читает участок и режет его на куски. За концом файла кусков нет. `go_on` спрашивают после каждой порции звука: читать дальше или бросить.
+    pub(super) fn read(self, source: &Path, go_on: &mut dyn FnMut() -> bool) -> Result<Vec<Piece>> {
         let rate = i64::from(RATE);
         let number = i64::try_from(self.0).unwrap_or(i64::MAX / (rate * SECONDS * 2));
         let margin = MARGIN_SECONDS * rate;
@@ -82,7 +85,18 @@ impl Section {
             reader.seek(MediaTime::from_samples(from, RATE))?;
         }
         let mut sound = vec![0.0; (to - from) as usize];
-        let heard = reader.read(&mut sound)?;
+        let mut heard = 0;
+        for portion in sound.chunks_mut(PORTION_SECONDS * RATE as usize) {
+            if !go_on() {
+                return Err(EngineError::Cancelled);
+            }
+            let read = reader.read(portion)?;
+            heard += read;
+            if read < portion.len() {
+                // Файл кончился.
+                break;
+            }
+        }
         sound.truncate(heard);
         let edges = edges(&sound, self, 2 * margin as usize);
         let pieces = speech::cut(&sound[edges.clone()]).into_iter();

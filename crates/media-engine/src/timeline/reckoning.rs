@@ -4,10 +4,11 @@
 //! верить ли готовому ролику, поэтому ответ один на всех: содержимое составного клипа видно не целиком, а тем куском, который ему
 //! оставили обрезка, скорость и переходы.
 use super::{
-    AfterEnd, AudioEffect, AudioFormat, Effects, LayerMatte, Material, MediaSegment, Plate,
-    Timeline, VisualClip, VisualContent, VisualTrack,
+    AudioEffect, AudioFormat, Effects, LayerMatte, Material, MediaSegment, Plate, Timeline,
+    VisualClip, VisualContent, VisualTrack,
+    shots::{Shot, Shots},
 };
-use crate::time::{MediaRange, MediaTime};
+use crate::time::{Frames, MediaRange, MediaTime};
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 /// Докуда дошёл расчёт. Отвечает сразу: спрашивающий как раз и решает, стоит ли ждать.
@@ -75,7 +76,8 @@ impl Leaning {
         pieces.find_map(|piece| self.reckoning.broken_within(*piece))
     }
 
-    fn is_done(&self) -> bool {
+    /// Дошёл ли расчёт до всего нужного. Сорвавшийся дальше не пойдёт, и ждать от него нечего.
+    pub fn is_done(&self) -> bool {
         self.reckoning.is_done_until(self.whole.end)
     }
 }
@@ -85,9 +87,18 @@ impl Leaning {
 struct Found {
     all: Vec<Leaning>,
     places: HashMap<*const (), usize>,
+    /// Куски ближе этого друг к другу — один кусок: рисуют кадрами, и у соседних клипов между ними всегда щель.
+    gap: MediaTime,
 }
 
 impl Found {
+    fn with_gaps_of(gap: MediaTime) -> Self {
+        Self {
+            gap,
+            ..Self::default()
+        }
+    }
+
     fn add(&mut self, reckoning: &Arc<dyn Reckoning>, within: MediaRange) {
         let place = self.places.entry(Arc::as_ptr(reckoning).cast());
         let place = *place.or_insert_with(|| {
@@ -102,7 +113,10 @@ impl Found {
         known.whole = known.whole.joined_with(within);
         // Соседи по дорожке чаще всего стоят подряд, а в одном кадре у всех и отрезок один.
         match known.pieces.last_mut() {
-            Some(last) if last.end >= within.start && within.end >= last.start => {
+            Some(last)
+                if last.end.saturating_add(self.gap) >= within.start
+                    && within.end.saturating_add(self.gap) >= last.start =>
+            {
                 *last = last.joined_with(within);
             }
             _ => known.pieces.push(within),
@@ -111,40 +125,31 @@ impl Found {
 }
 
 impl Timeline {
-    /// Известно ли всё, что рисуется до момента `at`.
-    pub fn is_known_until(&self, at: MediaTime) -> bool {
-        let shown = MediaRange::new(MediaTime::ZERO, at);
-        self.picture_leans_on(shown).iter().all(Leaning::is_done)
+    /// Хватит ли посчитанного, чтобы нарисовать эти кадры. О прошлом не спрашивают: кадру всё равно, что было до него, и ответ стоит
+    /// одинаково в любом месте монтажа.
+    pub fn is_known_for(&self, frames: &Frames) -> bool {
+        self.picture_leans_on(frames).iter().all(Leaning::is_done)
     }
 
-    /// На какие расчёты опирается картинка отрезка `span`.
-    pub fn picture_leans_on(&self, span: MediaRange) -> Vec<Leaning> {
-        self.picture_from(0, span)
+    /// На какие расчёты опирается картинка этих кадров.
+    pub fn picture_leans_on(&self, frames: &Frames) -> Vec<Leaning> {
+        self.picture_from(0, frames)
     }
 
     /// То же для дорожек не ниже `lowest`: те, что под ними, взяты готовыми, и расчёт им уже не нужен.
-    pub(crate) fn picture_from(&self, lowest: usize, span: MediaRange) -> Vec<Leaning> {
-        let mut found = Found::default();
-        if span.start >= span.end {
-            return found.all;
-        }
-        let span = self.drawn_within(span);
+    pub(crate) fn picture_from(&self, lowest: usize, frames: &Frames) -> Vec<Leaning> {
         let frame = self.frame_rate.frame_start(1);
-        for track in self.visual_tracks.iter().skip(lowest) {
-            track.add_pictures(span, frame, &mut found);
+        let mut found = Found::with_gaps_of(frame);
+        let shot = |number| Shot {
+            at: frames.moment(number),
+            frame,
+        };
+        if let Some(shots) = Shots::of(frames.numbers(), &shot) {
+            for track in self.visual_tracks.iter().skip(lowest) {
+                track.add_pictures(&shots, &mut found);
+            }
         }
         found.all
-    }
-
-    /// Отрезок без хвоста после последнего кадра. Кадр рисуют по одному моменту, и сбой между этим моментом и концом отрезка ему не помеха.
-    fn drawn_within(&self, span: MediaRange) -> MediaRange {
-        let rate = self.frame_rate;
-        let last = span.end.saturating_sub(MediaTime::from_ticks(1));
-        // Экспорт отсчитывает кадры от начала отрезка, а окно — от начала монтажа. Верят тому, чей последний кадр позже.
-        let inside = rate.frame_index(last.saturating_sub(span.start));
-        let by_film = span.start.saturating_add(rate.frame_start(inside));
-        let by_montage = rate.frame_start(rate.frame_index(last));
-        at_least_a_moment(span.start, by_film.max(by_montage))
     }
 
     /// На какие расчёты опирается звук отрезка `span`. Предмет ударился раньше, а звон ещё слышен, поэтому и время здесь бывает раньше.
@@ -154,10 +159,9 @@ impl Timeline {
         found.all
     }
 
-    /// `frame` — сколько времени этого монтажа проходит за один показанный кадр.
-    fn add_pictures(&self, span: MediaRange, frame: MediaTime, found: &mut Found) {
+    fn add_pictures(&self, shots: &Shots<'_>, found: &mut Found) {
         for track in &self.visual_tracks {
-            track.add_pictures(span, frame, found);
+            track.add_pictures(shots, found);
         }
     }
 
@@ -215,55 +219,37 @@ impl Timeline {
     fn whole(&self) -> MediaRange {
         MediaRange::new(MediaTime::ZERO, self.duration)
     }
-
-    /// Какое время этого монтажа видно снаружи, пока клип `outer` показывает его в отрезке `seen`. `None` — монтаж там уже кончился.
-    fn shown_through(
-        &self,
-        (outer, segment): (&VisualClip, &MediaSegment),
-        seen: MediaRange,
-    ) -> Option<MediaRange> {
-        let sides = [
-            (MediaRange::new(MediaTime::ZERO, outer.range.start), false),
-            (outer.range, true),
-            (MediaRange::new(outer.range.end, MediaTime::MAX), false),
-        ];
-        let shown = sides.into_iter().filter_map(|(side, is_within)| {
-            let own = segment.moments_of(outer.range.start, side.common_with(seen)?);
-            if is_within && self.after_end == AfterEnd::Empty {
-                return own.common_with(self.whole());
-            }
-            // Дальше края стоит крайний кадр.
-            let last = own.end.saturating_sub(MediaTime::from_ticks(1));
-            let [first, last] = [own.start, last].map(|at| self.shown_moment(at, is_within));
-            Some(at_least_a_moment(first, last))
-        });
-        shown.reduce(MediaRange::joined_with)
-    }
 }
 
 impl VisualTrack {
-    fn add_pictures(&self, span: MediaRange, frame: MediaTime, found: &mut Found) {
-        for (clip, seen) in self.leaning_within(span) {
-            clip.add_pictures(seen, frame, found);
+    fn add_pictures(&self, shots: &Shots<'_>, found: &mut Found) {
+        for (clip, seen) in self.leaning_within(shots.span()) {
+            if let Some(shots) = shots.within(seen) {
+                clip.add_pictures(&shots, found);
+            }
         }
     }
 }
 
 impl VisualClip {
-    /// `seen` — когда клип видно.
-    fn add_pictures(&self, seen: MediaRange, frame: MediaTime, found: &mut Found) {
-        // Затвор открыт и до кадра, и после него.
-        let open = self.shutter.map_or(0.0, |own| own.share.max(0.0) / 2.0);
-        let open = MediaTime::from_ticks((frame.ticks() as f64 * open).round() as i64);
-        let mut needed = MediaRange::new(
-            seen.start.saturating_sub(open).max(MediaTime::ZERO),
-            seen.end.saturating_add(open),
-        );
+    /// `shots` — миги, в которые клип видно.
+    fn add_pictures(&self, shots: &Shots<'_>, found: &mut Found) {
+        let ends = shots.ends();
+        let [first, last] = ends.map(|shot| self.exposed(shot));
+        let mut needed = first.joined_with(last);
         if let VisualContent::Dust(dust) = &self.content {
-            // Облако помнит всё с первой частицы: обо что они бились и откуда вылетели.
+            // Облако помнит всё с первой частицы: обо что они бились и откуда вылетели. Считают его по шагам, и между кадрами тоже.
             needed.start = needed.start.min(self.range.start);
-            for track in dust.neighbours().all() {
-                track.add_pictures(needed, frame, found);
+            let [_, Shot { frame, .. }] = ends;
+            let every = |tick| Shot {
+                at: MediaTime::from_ticks(tick),
+                frame,
+            };
+            let all = needed.start.ticks()..needed.end.ticks();
+            if let Some(all) = Shots::of(all, &every) {
+                for track in dust.neighbours().all() {
+                    track.add_pictures(&all, found);
+                }
             }
         }
         if let Some(own) = &self.reckoning {
@@ -271,20 +257,24 @@ impl VisualClip {
         }
         let masks = self.matte.iter();
         for track in masks.flat_map(|matte: &Arc<LayerMatte>| &matte.tracks) {
-            track.add_pictures(needed, frame, found);
+            track.add_pictures(shots, found);
         }
         let (VisualContent::Media(segment) | VisualContent::Plate(Plate { segment, .. })) =
             &self.content
         else {
             return;
         };
-        if let Material::Montage(inner) = &segment.material
-            && let Some(within) = inner.shown_through((self, segment), needed)
-        {
-            let offset = seen.start.saturating_sub(self.range.start);
-            let usual = inner.frame_rate.frame_start(1);
-            inner.add_pictures(within, segment.frame_inside(offset, frame, usual), found);
+        if let Material::Montage(inner) = &segment.material {
+            shots.each_inside(self, (segment, inner), &mut |shots| {
+                inner.add_pictures(shots, found);
+            });
         }
+    }
+
+    /// Нарисовали ли клип не там, потому что его расчёт сорвался. Спрашивают после рисования: позу ждут, и сорваться расчёт мог как раз тогда.
+    pub(crate) fn is_torn(&self, shot: Shot) -> bool {
+        let own = self.reckoning.as_ref();
+        own.is_some_and(|own| own.broken_within(self.exposed(shot)).is_some())
     }
 }
 

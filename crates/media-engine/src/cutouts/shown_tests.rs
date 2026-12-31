@@ -77,7 +77,7 @@ fn left_half() -> Cover {
 }
 
 fn fine(cutout: &Cutout) -> FilmWriter {
-    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap()).unwrap()
+    FilmWriter::open(&Films::of(cutout).unwrap().fine.unwrap(), &|| true).unwrap()
 }
 
 /// Один и тот же предмет во весь ролик.
@@ -284,7 +284,7 @@ fn a_rough_shape_is_shown_until_the_edge_is_ready() {
     };
     let empty = print();
     assert!(empty.1, "запас кадров ждёт маску");
-    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough).unwrap();
+    let mut rough = FilmWriter::open(&Films::of(&cutout).unwrap().rough, &|| true).unwrap();
     rough.add(range(0.0, 100.0), &left_half()).unwrap();
     assert!(level(0.25) > 250 && level(0.75) < 5);
     // Форма — ещё не готовая маска.
@@ -299,7 +299,7 @@ fn a_rough_shape_is_shown_until_the_edge_is_ready() {
 /// Маска, которая повторяет яркость самой картинки: съехала она — и кадр заметно темнее ожидаемого.
 fn brightness_of_every_frame(cutout: &Cutout) {
     let fit = StudyFit::Shortest(360);
-    let mut walk = Walk::open(&gpu(), cutout, StudyDirection::Later, fit).unwrap();
+    let mut walk = Walk::open(&gpu(), cutout, cutout.at, StudyDirection::Later, fit).unwrap();
     let mut writer = fine(cutout);
     let size = walk.size();
     while let Some(frame) = walk.next().unwrap() {
@@ -464,7 +464,7 @@ fn a_real_object_is_cut_out_of_real_footage() {
     super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
     if let Ok(strokes) = std::env::var("FASTICREATOR_CUTOUT_FIX") {
         let film = super::OpenFilm::open(&Films::of(&cutout).unwrap().rough).unwrap();
-        let seen = film.cover_at(cutout.at).unwrap();
+        let seen = film.cover_at(cutout.at).unwrap().unwrap();
         let mark = |stroke: &str| {
             let mut words = stroke.split_whitespace();
             let reach = words.next().unwrap().parse().unwrap();
@@ -558,10 +558,10 @@ fn a_real_object_is_cut_out_of_real_footage() {
                 .collect();
             save(share, "P5", [size.width, size.height], &shares);
         }
-        let cover = open.cover_at(moment).unwrap();
+        let cover = open.cover_at(moment).unwrap().unwrap();
         save("mask", "P5", [cover.width, cover.height], &cover.points);
         let rough = super::OpenFilm::open(&films.rough).unwrap();
-        let rough = rough.cover_at(moment).unwrap();
+        let rough = rough.cover_at(moment).unwrap().unwrap();
         save("rough", "P5", [rough.width, rough.height], &rough.points);
     }
 }
@@ -582,7 +582,7 @@ impl Short {
         let cutout = cutout(shelf, white);
         let mut film = fine(&cutout);
         let films = Films::of(&cutout).unwrap();
-        let mut moves = FilmWriter::open(&films.moves).unwrap();
+        let mut moves = FilmWriter::open(&films.moves, &|| true).unwrap();
         let seen = |number: u32| range(f64::from(number) / 10.0, f64::from(number + 1) / 10.0);
         for number in 0..6 {
             let own = cover(number);

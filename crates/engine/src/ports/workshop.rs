@@ -1,14 +1,19 @@
 //! Чем считать для клиентов ядра.
 use crate::{
+    cutouts::CutoutRecipe,
     format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
+    solids::folder_beside,
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use gpu::{GpuError, GpuFault};
 use kernel::{Learned, reasons};
 use media_engine::{Gpu, Neural, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Видеокарта, полки готового и чем писать недостающие кадры. Копия стоит нескольких указателей.
 #[derive(Clone)]
@@ -19,6 +24,8 @@ pub struct Kit {
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+    /// С какими форматами кадров эта видеокарта справилась. Таблица у всех одна.
+    pub trials: FormatTrials,
     /// Куда записать то, что пришлось прослушать по дороге.
     pub overheard: Overheard,
 }
@@ -48,9 +55,19 @@ impl Kit {
             gpu,
             shelves: Shelves::within(folder),
             prepared: FilmStyle::default(),
+            trials: FormatTrials::within(folder.join("trials"), "test card"),
             overheard: Overheard::default(),
         }
     }
+}
+
+/// Чем улучшать кадры готового видео. Самой видеокарты здесь нет: пишет его помощник, и карту он открывает себе сам.
+pub struct ForFile {
+    pub shelves: Shelves,
+    /// Чем писать кадры, которых монтажу не хватает впрок.
+    pub prepared: FilmStyle,
+    /// С какими форматами кадров видеокарта справилась.
+    pub trials: FormatTrials,
 }
 
 /// Кто знает, чем сейчас считать. Настройки человек меняет на ходу, поэтому спрашивают перед каждой работой.
@@ -62,9 +79,23 @@ pub trait Workshop: Send + Sync {
     /// звучат они так же.
     fn shelves(&self) -> Result<Shelves, Refusal>;
 
+    /// То, что нужно видео в файл.
+    fn for_file(&self) -> Result<ForFile, Refusal> {
+        self.kit().map(|kit| ForFile {
+            shelves: kit.shelves,
+            prepared: kit.prepared,
+            trials: kit.trials,
+        })
+    }
+
     /// Есть ли надежда, что [`kit`](Self::kit) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// То же о [`for_file`](Self::for_file).
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.ready()
     }
 }
 
@@ -86,9 +117,19 @@ pub trait Card: Send + Sync {
     /// Полки, есть видеокарта или нет.
     fn shelves(&self) -> Result<Shelves, Refusal>;
 
+    /// Полки и то, с какими форматами карта справилась. Держать её саму для этого не нужно.
+    fn for_file(&self) -> Result<(Shelves, FormatTrials), Refusal> {
+        self.on_hand().map(|own| (own.shelves, own.trials))
+    }
+
     /// Есть ли надежда, что [`on_hand`](Self::on_hand) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// То же о [`for_file`](Self::for_file).
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.ready()
     }
 }
 
@@ -105,9 +146,15 @@ struct Lent {
 }
 
 impl LentCard {
-    /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле.
-    pub fn lend(&self, card: Option<(&Gpu, &Neural)>, shelves: &Shelves, trials: &FormatTrials) {
+    /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле. Ответ — появилась ли видеокарта: до этого мига её не было.
+    pub fn lend(
+        &self,
+        card: Option<(&Gpu, &Neural)>,
+        shelves: &Shelves,
+        trials: &FormatTrials,
+    ) -> bool {
         let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let had_card = lent.as_ref().is_some_and(|former| former.card.is_some());
         let choices = *shelves.sounds.choices();
         // Прежние графы собраны на прежней карте. Дали другую, дали впервые или забрали — собирают заново.
         let gpu = card.map(|(gpu, _)| gpu);
@@ -125,6 +172,7 @@ impl LentCard {
             },
             trials: trials.clone(),
         });
+        card.is_some() && !had_card
     }
 
     /// Окно закрывается и забирает своё.
@@ -157,17 +205,40 @@ impl Card for LentCard {
         self.lent(|lent| Some(lent.shelves.clone()))
     }
 
+    fn for_file(&self) -> Result<(Shelves, FormatTrials), Refusal> {
+        self.lent(|lent| Some((lent.shelves.clone(), lent.trials.clone())))
+    }
+
     fn ready(&self) -> Result<(), Refusal> {
         self.on_hand().map(drop)
+    }
+
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.shelves().map(drop)
     }
 }
 
 /// Как человек просит считать прямо сейчас.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Asked {
     pub looks: FootageLooks,
+    /// Чем вырезаны предметы: с другим рецептом их масок на полке не найти.
+    pub recipe: CutoutRecipe,
     /// Чем писать недостающие кадры.
     pub prepared: FilmStyle,
+    /// Файл открытого проекта: рядом с ним лежит закреплённая физика. Полки собирают один раз, а проект открывают какой угодно.
+    pub project: Option<PathBuf>,
+}
+
+impl Asked {
+    /// Полки, какими их просят сейчас.
+    fn applied_to(&self, shelves: Shelves) -> Shelves {
+        let mut shelves = shelves
+            .improving(self.looks)
+            .cutting_by(self.recipe.clone());
+        shelves.physics.beside_project = self.project.as_deref().map(folder_beside);
+        shelves
+    }
 }
 
 /// Мастерская, которая перед каждой работой узнаёт, как человек просит считать. Настройку мог сменить и тот, кто просит кадр,
@@ -197,12 +268,13 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             shelves,
             trials,
         } = self.shop.on_hand()?;
-        let Asked { looks, prepared } = (self.asked)(&trials);
+        let asked = (self.asked)(&trials);
         Ok(Kit {
             gpu,
             neural,
-            shelves: shelves.improving(looks),
-            prepared,
+            shelves: asked.applied_to(shelves),
+            prepared: asked.prepared,
+            trials,
             overheard: Overheard::default(),
         })
     }
@@ -211,8 +283,22 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
         self.shop.shelves()
     }
 
+    fn for_file(&self) -> Result<ForFile, Refusal> {
+        let (shelves, trials) = self.shop.for_file()?;
+        let asked = (self.asked)(&trials);
+        Ok(ForFile {
+            shelves: asked.applied_to(shelves),
+            prepared: asked.prepared,
+            trials,
+        })
+    }
+
     fn ready(&self) -> Result<(), Refusal> {
         self.shop.ready()
+    }
+
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.shop.ready_for_file()
     }
 }
 
@@ -253,7 +339,7 @@ impl Card for OwnCard {
             sounds: SoundGraphs::of_helper(gpu.clone(), self.sound),
             ..Shelves::of_system(self.looks)
         };
-        // Что умеет эта видеокарта, записано на диске и само не меняется.
+        // Что умеет эта видеокарта, записано на диске, а новые пробы меняют эту же таблицу.
         let trials = FormatTrials::of_card(&gpu.card());
         Ok(opened
             .insert(OnHand {
@@ -348,6 +434,32 @@ mod tests {
         assert_eq!(before_any_card.len(), sounds[0].len());
         let mut pairs = before_any_card.iter().zip(&sounds[0]);
         assert!(pairs.all(|(own, card)| (own - card).abs() < 1e-6));
+    }
+
+    /// Видео в файл собирает помощник на своей карте: окну для этого показывать свою не нужно. Закреплённую физику он ищет рядом с тем проектом,
+    /// который открыт сейчас, а не когда собирали полки.
+    #[test]
+    fn a_film_needs_the_shelves_and_not_the_card() {
+        let window = Arc::new(LentCard::default());
+        let project = Arc::new(Mutex::new(Some(PathBuf::from("/films/one.fcreator"))));
+        let opened = Arc::clone(&project);
+        let shop = AsAsked::new(Arc::clone(&window), move |_| Asked {
+            looks: FootageLooks::usual(),
+            recipe: CutoutRecipe::default(),
+            prepared: FilmStyle::default(),
+            project: opened.lock().unwrap().clone(),
+        });
+        assert!(shop.ready_for_file().is_err() && shop.for_file().is_err());
+        let trials = FormatTrials::within("/nonexistent".into(), "test card");
+        window.lend(None, &Shelves::within("/nonexistent"), &trials);
+        shop.ready_for_file().unwrap();
+        assert!(shop.kit().is_err());
+        let beside = || shop.for_file().unwrap().shelves.physics.beside_project;
+        assert_eq!(beside(), Some("/films/one Physics".into()));
+        *project.lock().unwrap() = Some("/films/two.fcreator".into());
+        assert_eq!(beside(), Some("/films/two Physics".into()));
+        *project.lock().unwrap() = None;
+        assert_eq!(beside(), None);
     }
 
     #[test]

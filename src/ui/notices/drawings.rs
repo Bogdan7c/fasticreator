@@ -1,8 +1,6 @@
 //! Что говорится о графике из файлов SVG.
 use crate::{drawings::Skipped, model::drawing::DrawingUpdate};
-use std::{collections::BTreeSet, path::Path};
-
-pub(crate) const NO_DRAWINGS: &str = "SVG files cannot be read right now. Restart the editor.";
+use std::collections::BTreeSet;
 
 /// Чего нет в редакторе, словами из программ для рисования.
 const fn skipped_word(kind: Skipped) -> &'static str {
@@ -49,11 +47,6 @@ pub(crate) fn drawing_added(
         text.push_str(" Click it to put it on the timeline.");
     }
     text
-}
-
-pub(crate) fn unreadable_drawing(path: &Path, problem: &str) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    format!("{} was not imported: {problem}.", name.to_string_lossy())
 }
 
 pub(crate) fn drawing_updated(name: &str, update: &DrawingUpdate) -> String {

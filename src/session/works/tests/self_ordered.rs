@@ -45,7 +45,7 @@ impl Bench {
     }
 
     /// Правка, до которой заготовкам нет дела.
-    fn edits_beside(&self, number: u32) {
+    pub(super) fn edits_beside(&self, number: u32) {
         let volume = Volume::from_db(-1.0 - f64::from(number % 20));
         let document = self.document();
         let track = document.tracks()[0].id();
@@ -114,6 +114,35 @@ fn what_ended_is_not_begun_again_after_every_edit() {
     bench.edits_beside(61);
     bench.is_asked_about_now();
     assert_eq!(bench.begun(), named(&all.repeat(3)));
+}
+
+/// Служба сама узнала, что дел стало больше, и зовёт посмотреть. Правки для этого не нужно, а прежних неудач и сделанного никто не забывает.
+#[test]
+fn a_call_to_look_brings_only_what_is_new() {
+    let bench = Bench::stocking(2);
+    bench.stock().spoiled.lock().unwrap().push("clip-0");
+    let urgent = |names: &[&'static str]| {
+        *bench.stock().urgent.lock().unwrap() = names.to_vec();
+    };
+    urgent(&["clip-0"]);
+    bench.opens_stock();
+    bench.until("неудачи", |stock| {
+        stock.begun.lock().unwrap().len() == 1
+    });
+    bench.is_asked_about_now();
+    urgent(&["clip-0", "clip-1"]);
+    let afresh = &bench.engine.works.tools().afresh;
+    afresh.ask_again();
+    bench.until("нового", |stock| {
+        stock.begun.lock().unwrap().len() == 2
+    });
+    let asked = || bench.stock().asked.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        let before = asked();
+        afresh.ask_again();
+        bench.until("вопроса", |_| asked() > before);
+    }
+    assert_eq!(bench.begun(), named(&["clip-0", "clip-1"]));
 }
 
 /// Одно не вышло, и тут важнее стало другое: называют только его. Вернулись к прежнему — неудачу помнят. А сделанное, о котором перестали говорить, забыто: понадобилось

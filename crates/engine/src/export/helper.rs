@@ -5,7 +5,9 @@ use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
-use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
+use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
+use crate::helpers::Alone;
+use crate::mask_making::{FilmPart, refusal_in};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -47,10 +49,8 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
-
-/// Чаще сообщать незачем: полоса в окне сдвинется меньше чем на точку.
-const PROGRESS_STEP: f64 = 0.005;
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout. `black_box` — что помнить о работе:
 /// при провале это уходит в вывод ошибок.
@@ -93,6 +93,7 @@ impl From<cache_making::Stop> for Stop {
         match stop {
             cache_making::Stop::Cancelled => Self::Cancelled,
             cache_making::Stop::Failed(reason) => Self::Failed(reason),
+            cache_making::Stop::NotStarted(why) => format!("Cannot start: {why}").into(),
         }
     }
 }
@@ -160,12 +161,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     if !lost.is_empty() {
         return Err(Stop::Failed(HelperFailure::MissingFiles(lost)));
     }
-    let mut reported = 0.0;
+    let mut telling = Spoken::default();
     let mut report = |done: f64| {
-        if done - reported < PROGRESS_STEP {
+        let Some(done) = telling.next(done, Instant::now()) else {
             return;
-        }
-        reported = done;
+        };
         if send(&HelperMessage::Progress(done)).is_err() {
             // Редактора больше нет: дописывать файл не для кого.
             cancel.store(true, Ordering::Relaxed);
@@ -188,13 +188,16 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         steadied,
         &offline,
         &automation,
+        cancel,
     )?;
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
     let physics = match settings.sound {
-        SoundTrack::None => PhysicsWatch::of_picture(&timeline, settings.range),
-        SoundTrack::Aac { .. } => PhysicsWatch::of_film(&timeline, settings.range),
+        SoundTrack::None => PhysicsWatch::of_picture(&timeline, &settings.frames()),
+        SoundTrack::Aac { .. } => {
+            PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
+        }
     };
     // Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
     let before = prepared;
@@ -236,14 +239,16 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
     let mut report = |done| report(cleaned + (1.0 - cleaned) * done);
-    write_down(&physics, cancel, &mut report, |watch| {
+    write_down(&project, &physics, cancel, &mut report, |watch| {
         let errand = ExportErrand::default();
         export_for(errand, &gpu, &timeline, &settings, cancel, watch)
     })
 }
 
-/// Пишет файл и бросает его, как только сорвётся физика, на которой он стоит: ролик, где предметы повисли в воздухе, хуже ошибки.
+/// Пишет файл и бросает его, как только сорвётся физика, на которой он стоит: ролик, где предметы повисли в воздухе, хуже ошибки. `project` — монтаж, который пишут: клип, из-за
+/// которого не вышло, человеку называют по имени.
 fn write_down(
+    project: &Project,
     physics: &PhysicsWatch,
     cancel: &AtomicBool,
     report: &mut dyn FnMut(f64),
@@ -260,10 +265,18 @@ fn write_down(
     } else {
         Err(EngineError::Cancelled)
     };
+    // Сорвалась физика — о ней и говорят, даже если не готова и маска: без физики и готовая маска стояла бы не там.
     if telling.physics.has_stopped() {
         return Err(Stop::Failed(EngineRefusal::Physics.into()));
     }
-    Ok(written?)
+    written.map_err(|error| match error {
+        // Номер клипа человеку ничего не говорит.
+        EngineError::NotCutOut { .. } | EngineError::NotCovered { .. } => {
+            eprintln!("export: {error}");
+            Stop::Failed(refusal_in(project, &error).into())
+        }
+        error => error.into(),
+    })
 }
 
 /// Рассказывает редактору, как идёт запись.
@@ -304,6 +317,7 @@ fn assemble(
     steadied: ReadyPaths,
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
+    cancel: &AtomicBool,
 ) -> Result<Assembled, Stop> {
     let shelves = Shelves {
         steadied,
@@ -315,7 +329,7 @@ fn assemble(
         Stop::Failed(EngineRefusal::Physics.into())
     })?;
     // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
-    let permits = permits_now(&HelperJudge::new(gpu), project);
+    let permits = permits_now(&HelperJudge::new(gpu), project, &Alone::until(cancel));
     let stock = Stock {
         offline: offline.clone(),
         shelves: shelves.clone(),
@@ -361,11 +375,21 @@ fn prepare(
     };
     let mut spent = 0.0;
     let (ready, _) = known();
+    let ExportSettings {
+        range, frame_rate, ..
+    } = settings(task);
+    let part = FilmPart::new(range, frame_rate);
     let montage = CacheTask::Montage {
         project: task.project.clone(),
+        part,
         recipe: task.recipe.clone(),
     };
-    if ready.len() < needs.len() || lacks_masks(project, ready, &task.recipe)? {
+    let lacks = |ready| {
+        let is_wanted = || !control.cancel.load(Ordering::Relaxed);
+        let lacks = lacks_masks(part, project, ready, &task.recipe, &is_wanted)?;
+        lacks.ok_or(Stop::Cancelled)
+    };
+    if ready.len() < needs.len() || lacks(ready)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -394,7 +418,7 @@ fn prepare(
     }
     let (ready, _) = known();
     // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
-    if lacks_masks(project, ready.clone(), &task.recipe)? {
+    if lacks(ready.clone())? {
         make(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))
@@ -507,22 +531,34 @@ fn clean_voices(
 
 /// Имена материалов, которые слышны или видны в отрезке, но чьих файлов нет на месте.
 /// Превью такие клипы пропускает, а в готовом файле тихая потеря недопустима.
-pub(crate) fn lost_sources(
+fn lost_sources(
     project: &Project,
     plan: &PlaybackPlan,
     range: TimeRange,
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
-        if !offline.contains(&source) {
-            return;
-        }
+    for source in lost_media(plan, range, offline) {
         let name = project
             .media_source(source)
             .map_or_else(String::new, |source| source.name().to_owned());
         if !lost.contains(&name) {
             lost.push(name);
+        }
+    }
+    lost
+}
+
+/// Они же номерами, каждый один раз.
+pub(crate) fn lost_media(
+    plan: &PlaybackPlan,
+    range: TimeRange,
+    offline: &HashSet<MediaId>,
+) -> Vec<MediaId> {
+    let mut lost = Vec::new();
+    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
+        if offline.contains(&source) && !lost.contains(&source) {
+            lost.push(source);
         }
     });
     lost
@@ -604,8 +640,17 @@ mod tests {
             let (steadied, offline) = (ReadyPaths::default(), HashSet::new());
             let automation = SoundAutomation::default();
             let known = (&project, &Knowledge::default());
-            let Assembled { timeline, shelves } =
-                assemble(&gpu, &heard, known, steadied, &offline, &automation).unwrap();
+            let cancel = AtomicBool::new(false);
+            let Assembled { timeline, shelves } = assemble(
+                &gpu,
+                &heard,
+                known,
+                steadied,
+                &offline,
+                &automation,
+                &cancel,
+            )
+            .unwrap();
             (timeline, shelves)
         });
     }

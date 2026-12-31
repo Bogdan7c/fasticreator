@@ -6,10 +6,19 @@ use super::{
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    drawings::fonts_with,
+    effect_trial::Sought,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
+        ahead::{
+            CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
+        },
+        cache_care::CacheCare,
+        cache_folder::cache_home,
+        frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
-        ports::{OwnCard, exports::Finished},
+        ports::{OwnCard, Workshop as _, exports::OwnerReads},
+        speech::Hearing,
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -24,8 +33,15 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         screen::NoScreen,
+        services::{
+            ahead::{Ahead, Makers},
+            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            objects::{ObjectMeans, Objects},
+        },
         window::NoWindow,
-        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
+        works::{
+            Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
+        },
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -91,6 +107,16 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
+    /// Кто пробует эффекты и пишет плёнки кеша.
+    pub makers: Makers,
+    /// Кто чистит голоса клипов.
+    pub cleaner: Cleaner,
+    /// Кто слушает речь.
+    pub ear: Ear,
+    /// Кеш, на полки которого службы кладут готовое.
+    pub cache: CacheCare,
+    /// Чем службы ищут предметы.
+    pub objects: ObjectMeans,
 }
 
 impl Service {
@@ -99,11 +125,17 @@ impl Service {
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let cache = CacheCare::of(cache_home().clone());
         let hands = Hands {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
+            makers: Makers::of_helpers(),
+            cleaner: by_network(),
+            ear: Arc::new(Hearing::default()),
+            objects: ObjectMeans::default(),
+            cache,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -123,6 +155,11 @@ impl Service {
             models,
             examine,
             drafts,
+            makers,
+            cleaner,
+            ear,
+            cache,
+            objects,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -143,15 +180,48 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
-        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let models = ModelShelf::new(models);
+        let file = home.clone();
+        let card = as_asked(&settings_home, models.known(), Arc::new(card), move || {
+            file.path()
+        });
+        let card = Arc::new(card);
+        let attention = Attention::new(desk.clone());
+        let shop = Arc::clone(&card);
+        let notes: NotesOfCard = Arc::new(move || {
+            let own = shop.for_file().ok()?;
+            Some(CardNotes::beside(own.trials))
+        });
+        let proxies = KnownProxies::of_system(settings.proxies.scale(), notes);
+        let shop = Arc::clone(&card);
+        let costs: CostsOfCard = Arc::new(move || {
+            let own = shop.for_file().ok()?;
+            Some(FrameCosts::of_card(own.trials.card()))
+        });
+        let frames = KnownFrames::new(FrameShelves::of_system(), costs);
+        let ahead = Ahead::new(makers, (proxies, frames), cache.gates(), &attention);
+        let effects = ahead.known.effects.clone();
+        let afresh = Afresh::default();
+        let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
+            ahead,
+            objects: Objects::new(objects, cache.gates()),
             workshop: card,
-            models: ModelShelf::new(models),
+            models,
             examine,
             heard: Default::default(),
-            attention: Attention::new(desk.clone()),
+            attention,
             drafts,
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts,
+                    cache,
+                    cleaner,
+                    ear,
+                },
+                &afresh,
+            ),
+            afresh,
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);
@@ -165,14 +235,16 @@ impl Service {
         black_box.watch_project(&host);
         settings_home.serve(&host);
         shelves_home.serve(&host);
-        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.
-        shelves_home.followed_by(|shelves| {
+        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет. А эффекты из папки сами не пробуют: библиотеки, которая их ждёт, здесь тоже нет, но
+        // попросить проверить их может программа.
+        shelves_home.followed_by(move |shelves| {
+            effects.seek(Sought::Folder, shelves.seen().contents.effects.for_trial());
             for about in shelves.take_complaints() {
                 say(format_args!("{}", not_done(&about)));
             }
         });
         replaces.serve(&host);
-        engine.carry_exports(&host, Finished::IsForgotten)?;
+        engine.carry_exports(&host, OwnerReads::TheTerminal)?;
         engine.start_works(&host)?;
         home.tell_trouble(&host);
         match home.trouble() {
@@ -361,16 +433,17 @@ impl Service {
     }
 
     /// Запустивший нас ушёл, а видео просил дописать и без него. Остальные его экспорты ядро уже остановило. Система просит
-    /// закончить — ждать перестают: недописанное уберёт помощник. Перестают и тогда, когда помощник слишком долго молчит: сам
-    /// по себе зависший не кончится никогда.
+    /// закончить — ждать перестают: недописанное уберёт помощник. За молчащим помощником экспорт смотрит сам, а здесь ждут, чтобы он успел его
+    /// закрыть. Не вышел и тогда — держать из-за него службу незачем.
     fn finish_exports(&self, stop: &Stop) {
+        let patience = self.silence + self.helper_leaves_within;
         let (mut heard, mut since) = (self.engine.exports_heard(), Instant::now());
         while self.engine.has_exports() && !stop.is_asked_again() {
             std::thread::sleep(EXPORT_LOOKS_EVERY);
             let now_heard = self.engine.exports_heard();
             if now_heard != heard {
                 (heard, since) = (now_heard, Instant::now());
-            } else if since.elapsed() >= self.silence {
+            } else if since.elapsed() >= patience {
                 eprintln!(
                     "The export said nothing for {} s, so it was stopped",
                     self.silence.as_secs()

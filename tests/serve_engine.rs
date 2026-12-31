@@ -10,6 +10,16 @@ use client::{
     Client, Error, Picture,
     protocol::{JobState, Place, VariantId},
 };
+use document::{
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::Project,
+        settings::FrameSize,
+        time::Time,
+    },
+    project_file::{AtomicProjectWriter, save_document},
+    test_support::DirectEdits as _,
+};
 use serde_json::json;
 use service::*;
 
@@ -150,4 +160,84 @@ fn a_program_exports_a_video_without_a_window() {
         .unwrap();
     assert!((length - 2.0).abs() < 0.1, "{length}");
     assert!(service.stop().status.success());
+}
+
+/// Узорчатый предмет едет вправо по два пикселя за кадр, а фон под ним — по одному. Три секунды, 640 на 360.
+fn street() -> std::path::PathBuf {
+    let pattern = |size: &str, seed: u32| {
+        format!(
+            "color=gray:s={size}:r=30:d=3,format=gray,noise=c0s=100:c0_seed={seed},gblur=sigma=1.6,eq=contrast=3,format=gbrp"
+        )
+    };
+    let graph = format!(
+        "{}[far];{}[near];color=black:s=640x360:r=30:d=3,format=gbrp[base];\
+         [base][far]overlay=x=-200+n:y=-60:eval=frame:format=gbrp[back];\
+         [back][near]overlay=x=100+2*n:y=100:eval=frame:format=gbrp,\
+         scale=out_color_matrix=bt709,format=yuv420p",
+        pattern("1000x500", 11),
+        pattern("160x120", 5),
+    );
+    media_engine::test_support::media(
+        "serve-street.mkv",
+        &format!(
+            "-filter_complex {graph} -t 3 -c:v ffv1 -g 1 \
+             -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
+        ),
+    )
+}
+
+/// Окна нет, видео настоящее, и ищет настоящий трекер: программа назвала рамку на кадре файла и получила путь, который совпал с движением. Снимает это одна отмена.
+#[test]
+fn a_moving_object_is_found_without_a_window() {
+    let machine = Machine::new("serve-street");
+    let mut project = Project::new(Default::default());
+    let length = Time::try_from_secs_f64(3.0).unwrap();
+    let spec = MediaSourceSpec::new("street", MediaStreams::only(MediaKind::Video), length);
+    let spec = spec.with_video_frame_size(FrameSize::new(640, 360).unwrap());
+    let video = project
+        .add_source(spec.with_path(street().to_str().unwrap()))
+        .unwrap();
+    let film = machine.0.file("street.fcreator");
+    save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
+    let helper = machine.connector(&["--level", "edit"]);
+    let service = machine.serve_on_a_card(Some(&film));
+    let client = service.connect(&helper).unwrap();
+
+    // На тридцатом кадре середина предмета — 240 на 160 пикселей. Место считают от середины картинки, в долях её ширины.
+    let ordered = client.order(
+        "tracking.object.search",
+        json!({
+            "source": format!("media:{}", video.value()),
+            "drawn_at": "1s",
+            "outline": {
+                "center": { "x": -0.125, "y": -0.03125 },
+                "size": { "x": 0.25, "y": 0.1875 },
+                "rotation": 0.0,
+            },
+            "network": { "model": "edgetam", "looks": "never" },
+        }),
+    );
+    let job = client.wait_for_job(ordered.unwrap().job, |_| ()).unwrap();
+    let JobState::Done { result } = &job.state else {
+        panic!("предмета нет: {job:?}");
+    };
+    let object = result.as_ref().unwrap()["object"].clone();
+    let pages = client.pages(
+        "tracked_object.path",
+        json!({ "object": object }),
+        main_montage(),
+    );
+    let pages = pages.map(|page| page.unwrap().items.as_array().unwrap().clone());
+    let points: Vec<_> = pages.flatten().collect();
+    assert_eq!(points.len(), 90, "по точке на кадр, до рамки и после неё");
+    for (frame, point) in points.iter().enumerate() {
+        let x = point["pose"]["place"]["x"].as_f64().unwrap();
+        let expected = (180.0 + 2.0 * frame as f64 - 320.0) / 640.0;
+        assert!((x - expected).abs() < 0.005, "кадр {frame}: {x} {expected}");
+        assert_eq!(point["trust"], "sure", "кадр {frame}");
+    }
+    let revision = client.situation().unwrap().revision;
+    client.undo(VariantId(1), revision).unwrap();
+    let mut left = client.pages("tracked_object.list", json!({}), main_montage());
+    assert_eq!(left.next().unwrap().unwrap().items, json!([]));
 }

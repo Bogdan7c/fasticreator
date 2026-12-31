@@ -1,11 +1,11 @@
 //! Окно настроек в настоящем окне редактора: открыть, поменять, увидеть последствия.
 use super::super::editing_tests::Window;
 use crate::{
-    engine::cache_care::{CacheCare, CacheKind},
+    engine::cache_care::CacheKind,
     state::settings_window::SettingsPage,
     theme::ThemeChoice,
     ui::editor_request::EditorActionRequest,
-    workspace::{CutoutOrder, NetworkUse, OccupiedChoice},
+    workspace::{CutoutOrder, NetworkUse, OccupiedChoice, storage::make_corner_in},
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{By, Queryable as _};
@@ -133,8 +133,7 @@ fn the_storage_page_shows_and_clears_what_is_on_disk() {
     std::fs::create_dir_all(&covers).unwrap();
     let file = covers.join("00000000000000aa");
     std::fs::write(&file, vec![0; 2_500_000]).unwrap();
-    let mut window = Window::new();
-    window.app().cache_care = CacheCare::start(home.clone(), || {}).unwrap();
+    let mut window = Window::with_cache(home.clone());
     let context = window.harness.ctx.clone();
     let open = EditorActionRequest::OpenSettings;
     window.app().invoke_editor_action(open, &context);
@@ -155,6 +154,9 @@ fn the_storage_page_shows_and_clears_what_is_on_disk() {
     // Очистить можно только то, что есть: остальные кнопки выключены.
     window.click("Clear");
     wait(&mut window, 0);
+    window.settle();
+    // Сказано, сколько стёрли на самом деле.
+    window.harness.get_by_label("Cleared 2.5 MB from the disk.");
     assert!(!file.exists());
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -165,13 +167,13 @@ fn a_chosen_folder_gets_its_own_corner_and_waits_for_a_restart() {
     std::fs::create_dir_all(&home).unwrap();
     let mut window = opened();
     window.app().state.settings.page = SettingsPage::Storage;
-    window.app().choose_cache_folder(&home);
+    window.app().choose_cache_folder(make_corner_in(&home));
     let chosen = home.join("fasticreator-cache");
     let folder = window.app().workspace().settings().storage.folder.clone();
     assert_eq!(folder.as_deref(), Some(chosen.as_path()));
     assert!(chosen.is_dir());
     // Ту же папку выбрали ещё раз: матрёшки не выходит.
-    window.app().choose_cache_folder(&chosen);
+    window.app().choose_cache_folder(make_corner_in(&chosen));
     let folder = window.app().workspace().settings().storage.folder.clone();
     assert_eq!(folder.as_deref(), Some(chosen.as_path()));
     window.settle();

@@ -4,7 +4,7 @@
 //! хозяин полок: [`crate::shelves`]. Замок папки держит он же.
 use super::{
     PackError, REMOVED_FOLDER, ShelfPlaces, ShelvedTemplate, Template, TemplateKey,
-    TemplateProblem, free_place, is_template, opening,
+    TemplateProblem, free_place, opening,
     packing::{self, DraftPlace, TemplateDraft},
     place_of,
     store::{Draft, Over},
@@ -397,7 +397,7 @@ fn files(folder: &Path) -> io::Result<Vec<(PathBuf, FileStamp)>> {
         let is_hidden = name_of(&path).starts_with('.');
         // Файл мог исчезнуть между чтением папки и вопросом о нём.
         let facts = fs::metadata(&path).ok().filter(fs::Metadata::is_file);
-        if let Some(facts) = facts.filter(|_| is_template(&path) && !is_hidden) {
+        if let Some(facts) = facts.filter(|_| template_file::is_template(&path) && !is_hidden) {
             files.push((path, FileStamp::of(&facts)));
         }
     }

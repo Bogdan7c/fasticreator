@@ -4,7 +4,7 @@ mod common;
 
 use common::{
     FOLDER, FakeStorages, PATIENCE, files_of, on_disk, read_session, stand, stand_on, steps,
-    write_steps,
+    wait_until, write_steps,
 };
 use recorder::{DiskState, FragmentNotReady, Journal, LossReason, Period, Settings};
 use std::{
@@ -99,10 +99,13 @@ fn when_everything_is_pinned_new_records_are_refused_openly() {
         after: Duration::from_secs(60),
     };
     let id = stand.flight.pin(window).unwrap();
-    let written = pour(&stand, 0, 60);
-    let status = stand.flight.status().disk;
-    assert_eq!(status.state, DiskState::QuotaHeld);
-    assert!(status.skipped_records > 0);
+    let mut written = pour(&stand, 0, 60);
+    // Последний хвостик мог и поместиться, но свободного от этого только меньше.
+    wait_until("квота держит", || {
+        written = pour(&stand, written, 1);
+        stand.flight.status().disk.state == DiskState::QuotaHeld
+    });
+    assert!(stand.flight.status().disk.skipped_records > 0);
     assert!(stand.storages.peak(FOLDER) as u64 <= QUOTA);
     let (story, _) = stand.read_disk();
     assert_eq!(steps(&story)[0], 0, "закреплённое не тронуто");

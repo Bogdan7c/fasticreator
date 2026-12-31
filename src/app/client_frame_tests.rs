@@ -91,7 +91,9 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     let (own, neural) = crate::session::works::fake::card();
     card.lend(Some((&own, &neural)), &shelves, &trials);
-    let card = Arc::new(as_asked(&SettingsHome::in_memory(), card));
+    let models = crate::session::works::fake::known_models();
+    let card = as_asked(&SettingsHome::in_memory(), &models, card, || None);
+    let card = Arc::new(card);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());

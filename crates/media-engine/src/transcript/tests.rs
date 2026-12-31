@@ -1,12 +1,17 @@
 //! Путь от файла до текста: участки, сеть, диск.
 use super::{shelf::TextFolder, *};
 use crate::{error::EngineError, test_support::*};
-use neural::Neural;
 use neural::{
+    Neural,
     speech::{Heard, Phrase},
     timing::Word,
 };
-use std::time::{Duration, Instant};
+use std::{
+    ops::Deref,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -57,8 +62,59 @@ fn need(source: PathBuf, start: f64, end: f64, focus: f64) -> SpeechNeed {
     }
 }
 
+/// Слушает в своём потоке всё, что закажет проверка, пока жив сам.
+struct Transcriber {
+    hearing: Hearing,
+    is_over: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Deref for Transcriber {
+    type Target = Hearing;
+
+    fn deref(&self) -> &Hearing {
+        &self.hearing
+    }
+}
+
+impl Drop for Transcriber {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Release);
+        let ended = self.thread.take().unwrap().join();
+        // Проверка уже падает: вторая паника при уборке остановила бы весь процесс вместе с остальными проверками.
+        if !std::thread::panicking() {
+            ended.unwrap();
+        }
+    }
+}
+
 fn transcriber() -> Transcriber {
-    Transcriber::start(Neural::start(gpu(), || {}).unwrap(), || {}).unwrap()
+    let neural = Neural::start(gpu(), || {}).unwrap();
+    let hearing = Hearing::default();
+    let is_over = Arc::<AtomicBool>::default();
+    let (own, ends) = (hearing.clone(), Arc::clone(&is_over));
+    let listens = move || {
+        let network = || Ok(neural.clone());
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &|write| write(),
+        };
+        while !ends.load(Ordering::Acquire) {
+            own.listen(&means, &mut |sign| {
+                assert!(
+                    sign.is_alive && (0.0..=1.0).contains(&sign.share),
+                    "{sign:?}"
+                );
+                !ends.load(Ordering::Acquire)
+            });
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    Transcriber {
+        hearing,
+        is_over,
+        thread: Some(std::thread::spawn(listens)),
+    }
 }
 
 /// Ждёт, пока заказ не закончится.
@@ -92,7 +148,7 @@ fn sections_meet_in_pauses_without_gaps() {
     let mut end = 0.0;
     let mut heard = 0.0;
     for number in 0..4 {
-        for piece in Section(number).read(&source).unwrap() {
+        for piece in Section(number).read(&source, &mut || true).unwrap() {
             let start = piece.start.as_secs_f64();
             let length = piece.sound.len() as f64 / f64::from(neural::speech::RATE);
             // Кусок пропускает разве что полную тишину перед собой.
@@ -113,6 +169,18 @@ fn sections_meet_in_pauses_without_gaps() {
     }
     assert!((299.9..=300.1).contains(&end), "{end}");
     assert!(heard > 290.0);
+}
+
+/// Участок с медленного диска читают не одну секунду, и бросить его можно посередине.
+#[test]
+fn reading_a_section_can_be_given_up() {
+    let mut portions = 0;
+    let read = Section(0).read(&talk(), &mut || {
+        portions += 1;
+        portions < 3
+    });
+    assert_eq!(read.map(|_| ()), Err(EngineError::Cancelled));
+    assert_eq!(portions, 3);
 }
 
 #[test]
@@ -250,6 +318,35 @@ fn silence_needs_no_network() {
     );
     assert_eq!(wait(&transcriber), SpeechProgress::Ready);
     assert_eq!(transcriber.transcripts().of(&source).count(), 0);
+}
+
+/// Вернулись — значит, узнали всё, что можно. Готовому тексту с диска нейросеть не нужна, а без неё неуслышанное честно названо неудачей.
+#[test]
+fn listening_returns_when_everything_is_known() {
+    let folder = Folder::new("returns");
+    let source = talk();
+    let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
+    shelf.write(Section(0), &[known("раз", 1.0)]).unwrap();
+    let hearing = Hearing::default();
+    let network = || Err(EngineError::Neural("видеокарты нет".into()));
+    let means = ListeningMeans {
+        network: &network,
+        on_shelf: &|write| write(),
+    };
+    let mut go_on = |_| true;
+    hearing.listen(&means, &mut go_on);
+    assert_eq!(hearing.progress(), None, "ничего и не просили");
+    let needs = |end| vec![need(source.clone(), 0.0, end, 0.0)];
+    hearing.want(folder.listener(), needs(60.0), Reach::Everything);
+    hearing.listen(&means, &mut go_on);
+    assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
+    hearing.want(folder.listener(), needs(200.0), Reach::Everything);
+    hearing.listen(&means, &mut go_on);
+    assert!(matches!(
+        hearing.progress(),
+        Some(SpeechProgress::Failed(_))
+    ));
+    assert_eq!(hearing.transcripts().of(&source).count(), 1);
 }
 
 /// Без просьбы слушать берётся только готовое, а сеть и звук не трогаются. Остановка на полпути

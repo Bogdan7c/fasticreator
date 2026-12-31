@@ -8,7 +8,8 @@
 //! | --- | --- |
 //! | `film` | Кадры маски на диске; дописываются, пока их уже смотрят |
 //! | `scouts` | Кто смотрит на кадр: трекер и сеть края |
-//! | `walk` | Файл в обе стороны от кадра, где показали предмет |
+//! | `walk` | Файл в обе стороны от нужного кадра |
+//! | `beside` | Соседние кадры файла, без которых крайний показанный не нарисовать |
 //! | `marks` | Что велят мазки правки и как они едут за картинкой |
 //! | `drift`, `moves` | Куда всё сдвинулось между соседними кадрами |
 //! | `making` | Два слоя вместе: чего не хватает, то и считается |
@@ -16,8 +17,12 @@
 //! | `scout` | Что лежит под мышью на одном кадре |
 //! | `outline` | Гладкая линия вокруг клеток |
 //! | `coverage` | Нарисованный силуэт: какая доля каждой точки занята |
-//! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+//! | `cutting` | Вся маска от начала до конца: по просьбе службы и сразу все, для экспорта |
+mod beside;
 mod coverage;
+mod cutting;
+#[cfg(test)]
+mod damage_tests;
 mod drift;
 mod film;
 mod making;
@@ -33,28 +38,25 @@ mod shown_tests;
 mod tests;
 mod tidy;
 mod walk;
-mod worker;
 
 pub use coverage::CoverageReader;
+pub use cutting::{Manner, NotMade, cut_out, make_now, missing};
 pub(crate) use film::{Cover, OpenFilm};
-pub use making::MakingOrder;
+pub use making::{Check, MakingOrder};
 pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
+pub use neural::Urgency;
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};
 pub use outline::{Coverage, Loops, outline_of, outline_of_coverage};
 pub use scout::{Answer, Candidate, ObjectScout, ObjectView, SceneOrder};
 pub use seen::{SeenShape, edge_at, is_cut_out, pack_shape, shape_at, unpack_shape};
 pub use tidy::tidied;
-pub use worker::{CutoutMaker, CutoutProgress, make_now, missing};
 
-use crate::{
-    error::Result,
-    fingerprint::Fingerprint,
-    timeline::{Cutout, Start},
-};
+use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
 use std::path::PathBuf;
 
-/// Растёт, когда та же подсказка должна дать другую форму.
-const SHAPE_VERSION: u32 = 3;
+/// Растёт, когда та же подсказка должна дать другую форму или плёнка пишется иначе. Прежние плёнки тогда просто не находятся: их считают заново, а место они со временем
+/// освобождают.
+const SHAPE_VERSION: u32 = 4;
 /// Растёт, когда та же форма должна дать другой край.
 const EDGE_VERSION: u32 = 1;
 
@@ -77,24 +79,12 @@ impl Films {
     pub(crate) fn of(cutout: &Cutout) -> Result<Self> {
         let mut mark = Fingerprint::of_file(&cutout.source)?;
         mark.add(&SHAPE_VERSION.to_le_bytes());
-        mark.add(format!("{:?}", cutout.profile).as_bytes());
-        mark.add(&cutout.at.ticks().to_le_bytes());
-        match &cutout.start {
-            Start::Hint(hint) => mark.add(format!("{hint:?}").as_bytes()),
-            Start::Fixed(fixed) => {
-                mark.add(&fixed.side.to_le_bytes());
-                mark.add(&fixed.shares);
-                mark.add(format!("{:?}", fixed.marks).as_bytes());
-            }
-        }
-        mark.add(cutout.follower.as_os_str().as_encoded_bytes());
+        cutout.add_shape(&mut mark);
         let folder = cutout.shelf.folder();
         let rough = folder.join(mark.name());
-        let fine = cutout.edge.as_ref().map(|edge| {
+        let fine = cutout.edge.is_some().then(|| {
             mark.add(&EDGE_VERSION.to_le_bytes());
-            mark.add(edge.model.as_os_str().as_encoded_bytes());
-            mark.add(format!("{:?}", edge.band).as_bytes());
-            mark.add(&edge.detail.to_le_bytes());
+            cutout.add_edge(&mut mark);
             folder.join(mark.name())
         });
         mark.add(b"moves");

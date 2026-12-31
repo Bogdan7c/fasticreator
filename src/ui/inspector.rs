@@ -156,6 +156,8 @@ pub enum TrackRequest {
     Close,
     /// Прекратить поиск с этим номером.
     Cancel(u64),
+    /// Искать то же самое в том видео, которое стоит теперь.
+    SearchAnyway(u64),
     /// Скачать нейросеть, которая помогает искать.
     FetchNetwork,
     StopFetching,

@@ -97,10 +97,9 @@ fn worst_corner(sighting: &Sighting, known: &Quad) -> f64 {
 fn path(file: PathBuf) -> Vec<(i32, Sighting)> {
     let order = order(file, 0.0, [320.0, 180.0], [240.0, 140.0]);
     let mut seen = Vec::new();
-    track(&gpu(), &neural(), &order, &mut |sighting, _| {
+    track(&gpu(), &neural(), &order, &|| true, &mut |sighting, _| {
         let number = (sighting.from.as_secs_f64() / FRAME).round() as i32;
         seen.push((number, sighting));
-        true
     })
     .unwrap();
     seen
