@@ -333,7 +333,7 @@ fn the_result_waits_for_the_hand_of_its_customer() {
     let run = start(&desk);
     ann.begin(1).unwrap();
     ann.show(1, 1, vec![turn(&clip, 5.0)]).unwrap();
-    let mut ear = desk.host.ear_for_executors();
+    let mut ear = desk.host.ear_for_overseers();
     let run = waiting(finish(&desk, run));
     assert_ne!(opacity(&desk), DIMMED as f32);
     assert!(!ear.has_news(), "звать пока рано");
@@ -381,7 +381,7 @@ fn nothing_comes_out_behind_the_last_save() {
         desk.host.refuse_edits(why);
         let run = waiting(finish(&desk, start(&desk)));
         let before = desk.revision();
-        let mut ear = desk.host.ear_for_executors();
+        let mut ear = desk.host.ear_for_overseers();
         desk.host.accept_edits(why);
         assert!(ear.has_news(), "{why:?}");
         // Окно зовёт это каждый кадр. Ничего не изменилось — никого и не будят.

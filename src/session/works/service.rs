@@ -1,17 +1,16 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{Answers, Asking, Craft, Edit, Files, Made, Occupation, Ordered},
-    drafts,
-    tools::Tools,
-    underway::Underway,
+    craft::{About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife},
+    drafts::{self, Draft, Placed},
+    underway::{Desk, Underway},
 };
 use crate::{
     engine::ports::input,
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished, Outcome,
-    ProjectTurn, ResultIs, reasons,
+    Errand, Finished, Host, InputsNow, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished,
+    Outcome, ProjectTurn, ResultIs, Settled, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
@@ -25,10 +24,17 @@ use std::{
 pub(super) trait Service: Send + Sync {
     fn capability(&self) -> Capability;
     fn occupation(&self) -> Occupation;
+    fn signs(&self) -> SignsOfLife;
+    fn about(&self) -> About;
+    /// Чем она занята, словами для человека.
+    fn doing(&self) -> &'static str;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
-    fn work(self: Arc<Self>, host: &Host, run: JobRun, tools: &Tools) -> Option<Held>;
+    fn work(self: Arc<Self>, host: &Host, run: JobRun, desk: &Desk<'_>) -> Option<Held>;
+    /// Называют ли входы всё, что служба прочитала: [`super::proof`].
+    #[cfg(test)]
+    fn prove_its_inputs(&self);
 }
 
 /// Сдаёт готовое ядру.
@@ -38,6 +44,8 @@ type Finish = Box<dyn Fn(&Host, JobRun) -> Finished + Send>;
 pub(super) struct Held {
     run: JobRun,
     finish: Finish,
+    /// Файлы к ней уже на месте. Не примут её — не будет и их.
+    placed: Vec<Placed>,
 }
 
 impl Held {
@@ -46,11 +54,39 @@ impl Held {
     }
 
     pub fn hand_in(self, host: &Host) -> Option<Self> {
-        let Self { run, finish } = self;
-        match finish(host, run) {
-            Finished::Settled(_) => None,
-            Finished::NotNow(run) => Some(Self { run, finish }),
+        let Self {
+            run,
+            finish,
+            placed,
+        } = self;
+        if run.should_stop() {
+            // Передумали: ни на что смотреть уже не надо, и на диск тоже.
+            finish_as(host, run, Outcome::Stopped);
+            return None;
         }
+        match finish(host, run) {
+            Finished::Settled(Settled::Accepted) => {
+                placed.into_iter().for_each(Placed::keep);
+                None
+            }
+            Finished::Settled(_) => None,
+            Finished::NotNow(run) => Some(Self {
+                run,
+                finish,
+                placed,
+            }),
+        }
+    }
+
+    /// Сдавать некому, и ждать этого незачем: работа честно кончается отказом. Ответ — её файлы: убирают их там, где можно зависнуть.
+    pub fn turn_away(self, host: &Host, why: Refusal) -> Vec<Placed> {
+        finish_as(host, self.run, Outcome::Failed(why));
+        self.placed
+    }
+
+    /// То же, когда ядра уже нет.
+    pub fn leave(self) -> Vec<Placed> {
+        self.placed
     }
 }
 
@@ -73,6 +109,7 @@ impl<Own: Craft> Service for Of<Own> {
             reasons::PROJECT_REPLACED,
             reasons::EXECUTORS_STUCK,
             reasons::SESSION_CLOSING,
+            reasons::JOB_SILENT,
         ];
         Capability {
             id: own.id.to_owned(),
@@ -95,6 +132,23 @@ impl<Own: Craft> Service for Of<Own> {
 
     fn occupation(&self) -> Occupation {
         self.0.described().occupation
+    }
+
+    fn signs(&self) -> SignsOfLife {
+        self.0.described().signs
+    }
+
+    fn about(&self) -> About {
+        self.0.described().about
+    }
+
+    fn doing(&self) -> &'static str {
+        self.0.described().doing
+    }
+
+    #[cfg(test)]
+    fn prove_its_inputs(&self) {
+        super::proof::prove(&self.0);
     }
 
     fn variant_of(&self, input: &Value) -> Option<VariantId> {
@@ -133,7 +187,7 @@ impl<Own: Craft> Service for Of<Own> {
         })
     }
 
-    fn work(self: Arc<Self>, host: &Host, mut run: JobRun, tools: &Tools) -> Option<Held> {
+    fn work(self: Arc<Self>, host: &Host, mut run: JobRun, desk: &Desk<'_>) -> Option<Held> {
         let parcel = run
             .take_errand()
             .and_then(Errand::open::<Parcel<Own::Errand>>);
@@ -148,7 +202,7 @@ impl<Own: Craft> Service for Of<Own> {
                 .versions()
         };
         let (made, is_outdated) = {
-            let underway = Underway::new((host, &run), tools, parcel.about, &inputs);
+            let underway = Underway::new((host, &run), desk, parcel.about, &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -159,33 +213,36 @@ impl<Own: Craft> Service for Of<Own> {
             finish_outdated(host, run);
             return None;
         }
-        match made {
-            Ok(Made::Edit(edit)) => {
+        let Made { files, end } = match made {
+            Ok(made) => made,
+            // Служба бросила дело, потому что велели: её отказ здесь ни при чём.
+            Err(_) if run.should_stop() => {
+                finish_as(host, run, Outcome::Stopped);
+                return None;
+            }
+            Err(refusal) => {
+                finish_as(host, run, Outcome::Failed(refusal));
+                return None;
+            }
+        };
+        let (run, placed) = place((host, run), files, &inputs)?;
+        let (told, learned) = match end {
+            End::Edit(edit) => {
+                if !placed.is_empty() {
+                    // Сдавать правку можно и долго: файл на месте, а передумать ещё не поздно.
+                    host.end_publishing(&run);
+                }
                 let finish =
                     Box::new(move |host: &Host, run| self.hand_in_edit(host, run, &parcel, &edit));
-                return Held { run, finish }.hand_in(host);
-            }
-            Ok(Made::Files(Files { drafts, told })) => {
-                match drafts::publish(drafts, || host.begin_publishing(&run, &inputs)) {
-                    Ok(()) => finish_as(host, run, Outcome::Done(Some(Value::Object(told)))),
-                    Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
-                    Err(NotPublished::Outdated) => finish_outdated(host, run),
-                    Err(NotPublished::Refused(why)) => finish_as(host, run, Outcome::Failed(why)),
-                }
-            }
-            // Всё посчитанное — в ответе, и отменённому он ни к чему.
-            Ok(Made::Told(_) | Made::Learned(_)) | Err(_) if run.should_stop() => {
-                finish_as(host, run, Outcome::Stopped);
-            }
-            Ok(Made::Told(told)) => {
-                let end = JobEnd {
-                    told: Some(Value::Object(told)),
-                    inputs: &inputs,
-                    learned: None,
+                let held = Held {
+                    run,
+                    finish,
+                    placed,
                 };
-                let _ = host.finish_job_with(run, &end);
+                return held.hand_in(host);
             }
-            Ok(Made::Learned(Answers { seen, known, told })) => {
+            End::Told(told) => (told, None),
+            End::Learned(Answers { seen, known, told }) => {
                 let Some((about, _)) = parcel.about else {
                     // Ответы бывают только о файлах открытого проекта.
                     finish_as(host, run, Outcome::Failed(crashed()));
@@ -196,17 +253,53 @@ impl<Own: Craft> Service for Of<Own> {
                     seen,
                     told: known,
                 };
-                let end = JobEnd {
-                    told: Some(Value::Object(told)),
-                    inputs: &inputs,
-                    learned: Some(&learned),
-                };
-                let _ = host.finish_job_with(run, &end);
+                if !placed.is_empty() {
+                    // Документ узнаёт ответы, пока их ждут: переезд файла этого не решает.
+                    host.end_publishing(&run);
+                }
+                (told, Some(learned))
             }
-            Err(refusal) => finish_as(host, run, Outcome::Failed(refusal)),
+        };
+        if placed.is_empty() && run.should_stop() {
+            // Всё посчитанное — в ответе, и отменённому он ни к чему.
+            finish_as(host, run, Outcome::Stopped);
+            return None;
+        }
+        let end = JobEnd {
+            told: Some(Value::Object(told)),
+            inputs: &inputs,
+            learned: learned.as_ref(),
+        };
+        if host.finish_job_with(run, &end) == Settled::Accepted {
+            placed.into_iter().for_each(Placed::keep);
         }
         None
     }
+}
+
+/// Ставит файлы работы на место. Не вышло — работа на этом кончена, и ответа нет.
+fn place(
+    (host, run): (&Host, JobRun),
+    files: Vec<Box<dyn Draft>>,
+    inputs: &InputsNow<'_>,
+) -> Option<(JobRun, Vec<Placed>)> {
+    if files.is_empty() {
+        return Some((run, Vec::new()));
+    }
+    own_files(host, &run, &files);
+    match drafts::publish(files, || host.begin_publishing(&run, inputs)) {
+        Ok(placed) => return Some((run, placed)),
+        Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
+        Err(NotPublished::Outdated) => finish_outdated(host, run),
+        Err(NotPublished::Refused(why)) => finish_as(host, run, Outcome::Failed(why)),
+    }
+    None
+}
+
+/// Правка вправе назвать то, что служба сделала сама.
+pub(super) fn own_files(host: &Host, run: &JobRun, files: &[Box<dyn Draft>]) {
+    let places = files.iter().filter_map(|file| file.place());
+    places.for_each(|place| host.own_file(run, place.to_owned()));
 }
 
 /// Кончает работу, входы которой уже сверены или ни к чему: она не вышла, остановлена или её файлы на месте.

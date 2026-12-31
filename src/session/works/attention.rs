@@ -76,7 +76,27 @@ struct Watched {
     trusted_for: Duration,
     seen: Mutex<Option<Seen>>,
     sounding: OnceLock<Sounding>,
-    bell: OnceLock<Waker>,
+    /// Кто ждёт видеокарту прямо сейчас.
+    waiting: Mutex<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    last: u64,
+    wakers: Vec<(u64, Waker)>,
+}
+
+/// Работу будят, когда видеокарта освободилась, пока она держит это.
+pub(super) struct Woken<'a> {
+    attention: &'a Attention,
+    number: u64,
+}
+
+impl Drop for Woken<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.attention.waiting();
+        waiting.wakers.retain(|(own, _)| *own != self.number);
+    }
 }
 
 struct Seen {
@@ -122,7 +142,7 @@ impl Attention {
             trusted_for,
             seen: Mutex::default(),
             sounding: OnceLock::new(),
-            bell: OnceLock::new(),
+            waiting: Mutex::default(),
         }))
     }
 
@@ -132,10 +152,23 @@ impl Attention {
         debug_assert!(is_first, "показ у программы один");
     }
 
-    /// Кого будить, когда видеокарта освободилась. Ряд у программы один.
-    pub(super) fn wakes(&self, bell: Waker) {
-        let is_first = self.0.bell.set(bell).is_ok();
-        debug_assert!(is_first, "ряд у программы один");
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.0
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Кого будить, когда видеокарта освободилась: только тех, кто её ждёт.
+    pub(super) fn wakes(&self, waker: Waker) -> Woken<'_> {
+        let mut waiting = self.waiting();
+        waiting.last += 1;
+        let number = waiting.last;
+        waiting.wakers.push((number, waker));
+        Woken {
+            attention: self,
+            number,
+        }
     }
 
     fn seen(&self) -> MutexGuard<'_, Option<Seen>> {
@@ -163,8 +196,9 @@ impl Attention {
             is_free && before.as_ref().is_some_and(is_held)
         };
         // Каждый кадр будить незачем: покой уснувший отсчитает сам.
-        if let Some(bell) = self.0.bell.get().filter(|_| has_let_go) {
-            bell.wake();
+        if has_let_go {
+            let waiting = self.waiting();
+            waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
         }
     }
 

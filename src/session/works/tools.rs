@@ -1,21 +1,22 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
-use super::{attention::Attention, known_models::ModelShelf};
+use super::{attention::Attention, drafts::DraftBook, known_models::ModelShelf, underway::Steps};
 use crate::{
     engine::{automation::Hearing, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},
     model::time::Time,
 };
 use document::file_stamp::FileStamp;
-use kernel::{ProjectTurn, StopFlag};
+use kernel::ProjectTurn;
 use media_engine::error::EngineError;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске.
+/// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске. Шаги спрашивают на каждом куске: так чтение и
+/// бросают, и отличают от зависшего.
 pub type Examine =
-    Arc<dyn Fn(&MediaPath, StopFlag) -> Result<Examined, EngineError> + Send + Sync + 'static>;
+    Arc<dyn Fn(&MediaPath, Steps) -> Result<Examined, EngineError> + Send + Sync + 'static>;
 
 /// Каким файл застали, когда за него взялись.
 #[derive(Clone, Debug)]
@@ -60,9 +61,9 @@ impl Examined {
 
 /// Чтение настоящих файлов. `still_duration` — сколько в монтаже длится неподвижная картинка.
 pub fn examine_files(still_duration: Time) -> Examine {
-    Arc::new(move |path, stop| {
+    Arc::new(move |path, steps| {
         Examined::reading(path, || {
-            examine_until(path, still_duration, move || stop.is_raised())
+            examine_until(path, still_duration, move || steps.should_stop())
         })
     })
 }
@@ -77,6 +78,8 @@ pub struct Tools {
     pub heard: Heard,
     /// Можно ли сейчас занимать видеокарту и видеоблок.
     pub attention: Attention,
+    /// Черновики файлов, которые службы пишут.
+    pub drafts: DraftBook,
 }
 
 /// Что программа уже услышала в файлах открытого проекта: слушать их второй раз долго. Делятся этим окно, которое слушает ради формы волны, и

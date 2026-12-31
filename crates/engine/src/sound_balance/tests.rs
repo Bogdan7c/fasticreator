@@ -72,8 +72,8 @@ fn balanced(project: &Project, target: LoudnessTarget) -> Result<Balanced, Unbal
 }
 
 fn apply(project: &mut Project, balanced: &Balanced) {
-    for command in &balanced.commands {
-        match command.clone() {
+    for command in balanced.settings.commands_for(project) {
+        match command {
             EditorCommand::SetClipVoiceCare { clip, care } => {
                 project.set_clip_voice_care(clip, care).unwrap();
             }
@@ -109,7 +109,13 @@ fn a_quiet_voice_and_loud_music_come_out_as_ordered() {
         let audio = done.settings().audio();
         assert_eq!(audio.ceiling(), Volume::from_db(-1.0));
         // Нажали второй раз: всё уже стоит как надо.
-        assert_eq!(balanced(&done, target).unwrap().commands, []);
+        assert_eq!(
+            balanced(&done, target)
+                .unwrap()
+                .settings
+                .commands_for(&done),
+            []
+        );
     }
 }
 
@@ -161,7 +167,7 @@ fn music_alone_only_gets_the_right_loudness() {
     let answer = balanced(&project, LoudnessTarget::Podcast).unwrap();
     assert!((answer.loudness + 16.0).abs() < 0.3);
     assert!(matches!(
-        answer.commands[..],
+        answer.settings.commands_for(&project)[..],
         [EditorCommand::EditProjectSettings { .. }]
     ));
 }
@@ -180,7 +186,8 @@ fn effects_and_silenced_tracks_are_left_alone() {
         let mut project = project.clone();
         project.set_track_state(music, state).unwrap();
         let answer = balanced(&project, LoudnessTarget::WebVideo).unwrap();
-        let touched = answer.commands.iter().any(|command| {
+        let commands = answer.settings.commands_for(&project);
+        let touched = commands.iter().any(|command| {
             matches!(command, EditorCommand::SetTrackState { track, .. } if *track == music)
         });
         assert!(!touched, "{state:?}");
@@ -255,7 +262,7 @@ fn solo_does_not_change_the_answer() {
         .set_track_state(music, TrackState::Solo(true))
         .unwrap();
     let soloed = balanced(&project, LoudnessTarget::WebVideo).unwrap();
-    assert_eq!(soloed.commands, usual.commands);
+    assert_eq!(soloed.settings, usual.settings);
 }
 
 /// Испорченный файл молчит и в плеере: остальное балансу он не портит.
@@ -270,5 +277,39 @@ fn a_broken_file_does_not_stop_the_balance() {
     add_file(&mut project, "broken", &broken);
     let answer = balanced(&project, LoudnessTarget::WebVideo);
     std::fs::remove_file(&broken).unwrap();
-    assert_eq!(answer.unwrap().commands, usual.commands);
+    assert_eq!(answer.unwrap().settings, usual.settings);
+}
+
+/// Пока считали, документ ушёл вперёд. Настройки ложатся на нынешний: чего нет, то пропускают, тронутое рукой не трогают, а соседнее остаётся как есть.
+#[test]
+fn the_answer_suits_the_document_of_today() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    add_loud_music(&mut project);
+    let answer = balanced(&project, LoudnessTarget::WebVideo).unwrap();
+    let [voice, music] = [0, 1].map(|index| project.tracks()[index].id());
+    let clip = project.tracks()[0].clips()[0].id();
+    let touches = |project: &Project| {
+        let commands = answer.settings.commands_for(project);
+        let is_clip = |own: &EditorCommand| matches!(own, EditorCommand::SetClipVoiceCare { .. });
+        let is_music = |own: &EditorCommand| matches!(own, EditorCommand::SetTrackState { track, .. } if *track == music);
+        (commands.iter().any(is_clip), commands.iter().any(is_music))
+    };
+    assert_eq!(touches(&project), (true, true));
+
+    let mut locked = project.clone();
+    locked
+        .set_track_state(voice, TrackState::Lock(true))
+        .unwrap();
+    assert_eq!(touches(&locked), (false, true));
+
+    let mut by_hand = project.clone();
+    let care = VoiceCare::default().with_evenness(40.0);
+    by_hand.set_clip_voice_care(clip, care).unwrap();
+    assert_eq!(touches(&by_hand), (false, true));
+
+    let mut without_music = Project::new(Default::default());
+    add_voice(&mut without_music);
+    assert_eq!(touches(&without_music), (true, false));
+    apply(&mut without_music, &answer);
 }

@@ -35,7 +35,10 @@ struct Memory {
 
 #[derive(Default)]
 struct Seen {
-    presence: HashMap<String, Presence>,
+    /// Что о модели знают и который по счёту взгляд это сказал.
+    presence: HashMap<String, (u64, Presence)>,
+    /// Сколько взглядов на диск начали.
+    looks: u64,
     /// Растёт с каждой переменой.
     version: u64,
     /// Сколько раз просили посмотреть и сколько раз посмотрели.
@@ -68,7 +71,7 @@ impl KnownModels {
 
     pub fn presence(&self, model: &Model) -> Presence {
         let known = self.seen().presence.get(&model.id).copied();
-        known.unwrap_or(Presence::Absent)
+        known.map_or(Presence::Absent, |(_, presence)| presence)
     }
 
     /// Сколько байт модели ещё не скачано.
@@ -98,12 +101,24 @@ impl KnownModels {
         debug_assert!(is_first, "окно у программы одно");
     }
 
-    fn learn(&self, news: impl IntoIterator<Item = (String, Presence)>) {
+    /// Взгляд на диск начался. Кто начал позже, тот и знает свежее, когда бы ни закончил: медленный взгляд на всё не затрёт того, что увидели, пока он
+    /// шёл.
+    fn begin_look(&self) -> u64 {
+        let mut seen = self.seen();
+        seen.looks += 1;
+        seen.looks
+    }
+
+    fn learn(&self, look: u64, news: impl IntoIterator<Item = (String, Presence)>) {
         let is_new = {
             let mut seen = self.seen();
             let mut is_new = false;
             for (model, presence) in news {
-                is_new |= seen.presence.insert(model, presence) != Some(presence);
+                let known = seen.presence.get(&model).copied();
+                if known.is_none_or(|(known, _)| known < look) {
+                    is_new |= known.map(|(_, presence)| presence) != Some(presence);
+                    seen.presence.insert(model, (look, presence));
+                }
             }
             seen.version += u64::from(is_new);
             is_new
@@ -135,17 +150,19 @@ impl ModelShelf {
 
     /// Идёт на диск за одной моделью.
     pub(super) fn look_at(&self, model: &Model) -> Presence {
+        let look = self.known.begin_look();
         let presence = self.library.presence(model);
-        self.known.learn([(model.id.clone(), presence)]);
+        self.known.learn(look, [(model.id.clone(), presence)]);
         presence
     }
 
     /// Идёт на диск за всеми.
     pub fn look_at_all(&self) {
+        let look = self.known.begin_look();
         let all = self.known.catalogue().all();
         let all = all.map(|(_, model)| (model.id.clone(), self.library.presence(model)));
         let all: Vec<_> = all.collect();
-        self.known.learn(all);
+        self.known.learn(look, all);
     }
 
     pub(super) fn download(
@@ -215,5 +232,29 @@ fn watch(shelf: &ModelShelf, is_over: &AtomicBool) {
         shelf.look_at_all();
         known.seen().looked = asked;
         known.0.moved.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::models::fake::FakeModels;
+
+    /// Медленный взгляд на всё начался раньше, чем модель встала на место, а кончился позже. Старое он поверх свежего не пишет.
+    #[test]
+    fn a_slow_look_does_not_bring_back_the_past() {
+        let shelf = ModelShelf::new(Arc::new(FakeModels::default()));
+        let known = shelf.known();
+        let model = known.catalogue().tracking[0].clone();
+        let slow = known.begin_look();
+        let quick = known.begin_look();
+        known.learn(quick, [(model.id.clone(), Presence::Ready)]);
+        let version = known.version();
+        known.learn(slow, [(model.id.clone(), Presence::Absent)]);
+        assert_eq!(known.presence(&model), Presence::Ready);
+        assert_eq!(known.version(), version);
+        let last = known.begin_look();
+        known.learn(last, [(model.id.clone(), Presence::Absent)]);
+        assert_eq!(known.presence(&model), Presence::Absent);
     }
 }

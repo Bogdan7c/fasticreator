@@ -3,16 +3,17 @@
 //! Сама программа ничего не качает: просит человек или чужая программа с правом выходить в сеть. Проекта это не касается, и скачанное
 //! остаётся, какой бы ни открыли. Второй заказ того же не качает дважды: дождётся первого и увидит, что всё на месте.
 use super::{
-    craft::{Asking, Craft, Described, Files, Inputs, Made, Occupation, Ordered},
-    drafts::Draft,
+    craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
+    drafts::{Draft, Placed},
     known_models::{KnownModels, ModelShelf},
+    turns::{Turn, Turns},
     underway::{Underway, left},
 };
 use crate::{
     engine::models::FetchedModel,
     model::{knowledge::Knowledge, project::Project},
 };
-use kernel::{Waker, reasons};
+use kernel::reasons;
 use model_store::{Model, Presence, Purpose, StoreError, Terms};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value,
@@ -20,10 +21,7 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::Arc;
 
 pub const FETCH: &str = "models.fetch";
 pub const LIST: &str = "models.list";
@@ -55,36 +53,20 @@ pub struct FetchErrand {
 /// Скачивания одного запуска. Дважды одну модель не качают: второй заказ ждёт первого.
 #[derive(Default)]
 pub(super) struct Fetch {
-    /// Модели, за которыми уже кто-то ходит.
-    taken: Arc<Mutex<HashSet<String>>>,
+    turns: Turns,
 }
 
 /// Эту модель качают здесь. Держат это и само скачивание, и готовое, которое ещё не на месте: отменённое уходит с диска и из сети не сразу, и пока
 /// оно там, вторая работа получила бы отказ, хотя ей хватило бы подождать.
 struct Taken {
-    model: String,
-    all: Arc<Mutex<HashSet<String>>>,
-    /// Кто ждал эту модель, тому пора взглянуть.
-    waker: Waker,
+    turn: Turn,
     /// Сколько скачано, после ушедшего известно только диску.
     known: KnownModels,
 }
 
-impl Taken {
-    /// У скачивания есть новости.
-    fn tell(&self) {
-        self.waker.wake();
-    }
-}
-
 impl Drop for Taken {
     fn drop(&mut self) {
-        {
-            let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
-            all.remove(&self.model);
-        }
         self.known.ask_to_look();
-        self.waker.wake();
     }
 }
 
@@ -97,7 +79,8 @@ struct FetchedDraft {
 }
 
 impl Draft for FetchedDraft {
-    fn publish(self: Box<Self>) -> Result<(), Refusal> {
+    /// Модель общая, и место у неё своё: чем бы работа ни кончилась, встала — останется.
+    fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
         let Self {
             model,
             fetched,
@@ -109,24 +92,9 @@ impl Draft for FetchedDraft {
             .map_err(|error| not_fetched(&model, &error))?;
         // Все узнают о ней раньше, чем о конце работы.
         if shelf.look_at(&model) == Presence::Ready {
-            return Ok(());
+            return Ok(Placed::for_good());
         }
         Err(failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str()))
-    }
-}
-
-impl Fetch {
-    /// `None` — модель уже качают.
-    fn take(&self, model: &Model, underway: &Underway<'_>) -> Option<Arc<Taken>> {
-        let mut all = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        all.insert(model.id.clone()).then(|| {
-            Arc::new(Taken {
-                model: model.id.clone(),
-                all: Arc::clone(&self.taken),
-                waker: underway.waker(),
-                known: underway.tools().models.known().clone(),
-            })
-        })
     }
 }
 
@@ -139,7 +107,10 @@ impl Craft for Fetch {
             id: FETCH,
             summary: "Скачивает модели нейросетей на этот компьютер и сверяет их. Прерванное продолжается с того же места. Лицензию каждой \
                       ответ называет сразу: non_commercial значит, что на сделанном с этой моделью зарабатывать нельзя.",
+            doing: "Downloading neural networks",
             occupation: Occupation::Downloads,
+            signs: SignsOfLife::Given,
+            about: About::Beside,
             rights: &[Right::Network],
             // Модели общие на все проекты.
             acts_on: ActsOn::Whole,
@@ -218,14 +189,13 @@ impl Craft for Fetch {
         let here = errand.models.iter().map(|model| model.id.as_str());
         let here: Vec<&str> = here.collect();
         let told = Map::from_iter([("models".to_owned(), json!(here))]);
-        Ok(match last {
-            Some(draft) => Made::Files(Files {
-                drafts: vec![draft],
-                told,
-            }),
-            // Качать было нечего.
-            None => Made::Told(told),
-        })
+        // Последнюю ставит сам образец, вместе с концом работы. Качать было нечего — и ставить нечего.
+        Ok(Made::told(told).with_files(last))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial {
+        super::proof::Trial::Beside
     }
 }
 
@@ -238,23 +208,19 @@ impl Fetch {
         underway: &Underway<'_>,
     ) -> Result<Option<Box<dyn Draft>>, Refusal> {
         let shelf = &underway.tools().models;
-        let taken = loop {
-            if underway.should_stop() {
-                return Err(left());
-            }
-            if shelf.look_at(model) == Presence::Ready {
-                return Ok(None);
-            }
-            if let Some(taken) = self.take(model, underway) {
-                break taken;
-            }
-            // Чужое скачивание тоже видно по диску.
-            tell(underway, all, None);
-            underway.wait_for_news();
-        };
-        // Место освободится, когда скачивание бросит своего звонаря: раньше его поток с диска не ушёл.
+        let tell_of = |done| tell(underway, all, Some((model, done)));
+        let turn = self.turns.wait_for(&model.id, underway, tell_of)?;
+        // На диск идут, когда очередь дошла: пока качает другой, там всё равно ничего не решить.
+        if shelf.look_at(model) == Presence::Ready {
+            return Ok(None);
+        }
+        let taken = Arc::new(Taken {
+            turn,
+            known: shelf.known().clone(),
+        });
+        // Очередь отпустят, когда скачивание бросит своего звонаря: раньше его поток с диска не ушёл.
         let bell = Arc::clone(&taken);
-        let download = shelf.download(model, Box::new(move || bell.tell()));
+        let download = shelf.download(model, Box::new(move || bell.turn.wake()));
         let download = download.map_err(|error| not_fetched(model, &error))?;
         while !underway.should_stop() {
             if let Some(outcome) = download.poll() {
@@ -266,7 +232,9 @@ impl Fetch {
                     _taken: taken,
                 })));
             }
-            tell(underway, all, Some((model, download.done_bytes())));
+            let done = download.done_bytes();
+            taken.turn.tell(done);
+            tell_of(done);
             underway.wait_for_news();
         }
         // Брошенное скачивание останавливается само, скачанное остаётся на диске.

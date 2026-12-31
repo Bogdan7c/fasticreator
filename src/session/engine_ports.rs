@@ -2,7 +2,10 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    works::{Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention, examine_files},
+    works::{
+        DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
+        examine_files,
+    },
 };
 use crate::{
     black_box::BlackBox,
@@ -44,7 +47,7 @@ impl EnginePorts {
             resources: Arc::new(resources),
             exports: Arc::new(exports),
             diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
-            works: Works::new(tools),
+            works: Works::new(tools, limits.staff().silence),
             desk,
             worker: None,
         }
@@ -62,6 +65,7 @@ impl EnginePorts {
             examine: examine_files(Time::ZERO),
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
+            drafts: DraftBook::at("/nonexistent".into()),
         };
         Ok(Self::new(tools, desk, &limits))
     }
@@ -75,6 +79,11 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.
+    pub fn works(&self) -> &Works {
+        &self.works
     }
 
     /// Какие бывают модели и какие скачаны: память о них, а не сам диск.

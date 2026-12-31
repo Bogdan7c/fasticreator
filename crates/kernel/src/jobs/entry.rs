@@ -2,7 +2,7 @@
 use super::{Customer, JobOrder, JobView, WhenClientLeaves, run::Signal};
 use crate::rights::Permit;
 use protocol::{ClientId, Job, JobCost, JobId, JobState};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 
 pub(super) struct Entry {
     pub id: JobId,
@@ -25,7 +25,23 @@ pub(super) struct Entry {
     pub told_at: Duration,
     /// Когда рассказать о доле, о которой промолчали: говорить было рано. Новых вестей от исполнителя может и не быть.
     pub tell_at: Option<Duration>,
+    heard: Heard,
+    /// Файлы, которые работа сделала сама: права на них у заказчика не спрашивают.
+    pub own_files: Vec<PathBuf>,
 }
+
+/// Когда исполнитель подавал признаки жизни.
+#[derive(Clone, Copy, Debug, Default)]
+struct Heard {
+    /// Сколько их насчитали.
+    beats: u64,
+    at: Duration,
+    /// Когда считали в последний раз. Сам признак ядра не зовёт: их бывают тысячи в секунду.
+    looked_at: Duration,
+}
+
+/// Столько раз за срок прислушиваются. Не настройка: зависшего замечают позже срока не больше чем на такую его часть.
+const LOOKS_PER_SILENCE: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Stage {
@@ -34,9 +50,10 @@ pub(super) enum Stage {
         progress: Option<f32>,
     },
     Paused,
-    /// Ставит готовое на место, и остановить её на этом уже нельзя.
+    /// Ставит готовое на место. Велели остановиться — запоминают: начатый переезд кончится, а остального не сделают.
     Publishing {
         progress: Option<f32>,
+        then: Option<JobState>,
     },
     /// Чем она кончится, когда исполнитель подтвердит остановку.
     Stopping {
@@ -51,7 +68,11 @@ impl Stage {
             (self, next),
             (Self::Queued, Self::Running { .. })
                 | (Self::Running { .. }, Self::Running { .. } | Self::Paused)
-                | (Self::Paused | Self::Publishing { .. }, Self::Running { .. })
+                | (Self::Paused, Self::Running { .. })
+                | (
+                    Self::Publishing { .. },
+                    Self::Running { .. } | Self::Stopping { .. }
+                )
                 | (
                     Self::Running { .. } | Self::Paused,
                     Self::Stopping { .. } | Self::Publishing { .. }
@@ -85,6 +106,8 @@ impl Entry {
             memory_bytes: 0,
             told_at: Duration::ZERO,
             tell_at: None,
+            heard: Heard::default(),
+            own_files: Vec::new(),
         }
     }
 
@@ -113,13 +136,16 @@ impl Entry {
         if is_publishing(&self.stage) != is_publishing(&next) {
             self.signal.turn_publishing();
         }
+        if matches!(next, Stage::Running { .. }) {
+            self.hear(now);
+        }
         self.stage = next;
         // О новом этапе расскажут и так, а прежняя доля уже ни о чём не говорит.
         self.tell_at = None;
         Ok(())
     }
 
-    /// Ещё не остановлена и не ставит готовое на место: её итог можно принять, а её саму — отменить.
+    /// Ещё не остановлена и не ставит готовое на место: её итог можно принять.
     pub fn is_open(&self) -> bool {
         matches!(self.stage, Stage::Running { .. } | Stage::Paused)
     }
@@ -150,6 +176,48 @@ impl Entry {
         is_counted.then(|| now.saturating_add(left))
     }
 
+    fn hear(&mut self, now: Duration) {
+        self.heard = Heard {
+            beats: self.signal.beats(),
+            at: now,
+            looked_at: now,
+        };
+    }
+
+    /// Сколько ей можно молчать прямо сейчас. `None` — сколько угодно: предела нет или она стоит.
+    fn may_be_silent_for(&self) -> Option<Duration> {
+        let limit = self.order.limits.silent_ms.map(Duration::from_millis);
+        limit.filter(|_| matches!(self.stage, Stage::Running { .. }))
+    }
+
+    /// Прислушивается. Ответ есть, если исполнитель молчит дольше дозволенного: сколько ему позволяли.
+    pub fn overdue_silence(&mut self, now: Duration) -> Option<Duration> {
+        let limit = self.may_be_silent_for()?;
+        if self.signal.beats() != self.heard.beats {
+            self.hear(now);
+            return None;
+        }
+        self.heard.looked_at = now;
+        (now.saturating_sub(self.heard.at) >= limit).then_some(limit)
+    }
+
+    /// Когда прислушаться в следующий раз.
+    pub fn listen_at(&self) -> Option<Duration> {
+        let limit = self.may_be_silent_for()?;
+        let soon = self.heard.looked_at + limit / LOOKS_PER_SILENCE;
+        Some(soon.min(self.heard.at.saturating_add(limit)))
+    }
+
+    /// Готовое уже встаёт на место, и остановятся после. Первая причина остаётся. `false` — сейчас ничего не ставят.
+    pub fn stop_after_publishing(&mut self, stopped: JobState) -> bool {
+        let Stage::Publishing { then, .. } = &mut self.stage else {
+            return false;
+        };
+        then.get_or_insert(stopped);
+        self.signal.stop();
+        true
+    }
+
     /// Слово о доле, если его пора сказать.
     pub fn word_due(&mut self, now: Duration) -> Option<JobView> {
         self.tell_at.filter(|at| *at <= now)?;
@@ -162,11 +230,12 @@ impl Entry {
         match &self.stage {
             // Порядок зависит от того, какой исполнитель придёт первым, поэтому места в очереди не обещаем.
             Stage::Queued => JobState::Queued { ahead: None },
-            Stage::Running { progress } | Stage::Publishing { progress } => JobState::Running {
+            Stage::Running { progress } => JobState::Running {
                 progress: *progress,
             },
             Stage::Paused => JobState::Paused,
-            Stage::Stopping { .. } => JobState::Stopping,
+            Stage::Publishing { then: None, .. } => JobState::Publishing,
+            Stage::Publishing { then: Some(_), .. } | Stage::Stopping { .. } => JobState::Stopping,
         }
     }
 
@@ -181,7 +250,7 @@ impl Entry {
             versions: order.versions.clone(),
             after: order.after.clone(),
             priority: order.priority,
-            can_cancel: order.can_cancel && !matches!(self.stage, Stage::Publishing { .. }),
+            can_cancel: order.can_cancel,
             outlives_client: order.when_client_leaves == WhenClientLeaves::Finish,
             limits: order.limits,
             cost: JobCost {

@@ -13,7 +13,7 @@ use crate::{
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
-    personal_home::models_home,
+    personal_home::{drafts_home, models_home},
     project_file::{AtomicProjectWriter, FileTrouble},
     refusal_words::{load_error_text, not_kept_text, write_error_text},
     session::{
@@ -24,7 +24,7 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         window::NoWindow,
-        works::{Examine, ModelShelf, Tools, attention::Attention, examine_files},
+        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -85,6 +85,8 @@ pub(super) struct Hands {
     pub runner: Box<dyn ExportRunner>,
     pub models: Arc<dyn ModelLibrary>,
     pub examine: Examine,
+    /// Где помечают черновики файлов, которые пишут службы.
+    pub drafts: DraftBook,
 }
 
 impl Service {
@@ -97,6 +99,7 @@ impl Service {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
+            drafts: DraftBook::at(drafts_home()),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -115,6 +118,7 @@ impl Service {
             runner,
             models,
             examine,
+            drafts,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -142,6 +146,7 @@ impl Service {
             examine,
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
+            drafts,
         };
         let mut engine = EnginePorts::new(tools, desk, &settings.clients);
         engine.follow(&black_box);

@@ -39,8 +39,8 @@ use crate::{
     export::{ExportRunner, HelperProcess},
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
-    personal_home::models_home,
-    session::works::{Examine, examine_files},
+    personal_home::{drafts_home, models_home},
+    session::works::{DraftBook, Examine, examine_files},
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
@@ -86,6 +86,8 @@ pub(super) struct EngineServices {
     pub(super) models: Arc<dyn ModelLibrary>,
     /// Как читают файл, который просят у служб.
     pub(super) examine: Examine,
+    /// Где помечают черновики файлов, которые пишут службы.
+    pub(super) drafts: DraftBook,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
@@ -240,6 +242,7 @@ impl EngineServices {
             speech: Box::new(speech),
             models: Arc::new(models),
             examine: examine_files(still_duration),
+            drafts: DraftBook::at(drafts_home()),
             #[cfg(test)]
             fake_playback: None,
             #[cfg(test)]
@@ -344,6 +347,7 @@ impl EngineServices {
             speech: Box::new(speech.clone()),
             models: Arc::new(models.clone()),
             examine: crate::session::works::fake::examine_by_name(),
+            drafts: DraftBook::at("/nonexistent/drafts".into()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,

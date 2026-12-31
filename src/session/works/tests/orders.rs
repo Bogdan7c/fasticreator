@@ -68,7 +68,7 @@ fn stuck_orders_do_not_pile_up() {
     let is_refused = |ticket: &&Ticket| state(ticket).is_over();
     let refused = tickets.iter().filter(is_refused).count();
     assert!((1..64).contains(&refused), "{refused}");
-    assert_eq!(why(&state(&tickets[63])), reasons::EXECUTORS_STUCK);
+    assert_eq!(why(&state(&tickets[63])), reasons::TOO_MANY_ORDERS);
     bench.thinks.open();
     let deadline = Instant::now() + PATIENCE;
     while tickets[0].job().is_none() {

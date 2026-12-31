@@ -578,6 +578,7 @@ impl EditorApp {
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
+            drafts: services.drafts,
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());

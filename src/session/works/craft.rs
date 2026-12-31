@@ -55,12 +55,39 @@ impl Occupation {
     }
 }
 
-/// Как служба описана клиентам и ядру.
+/// Подаёт ли работа признаки жизни. Замолчавшую дольше настройки её рода останавливают, а долгой и живой это не мешает.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignsOfLife {
+    /// Доля ([`Underway::report`]), шаг ([`Underway::step`]) или вопрос, не пора ли бросить ([`Underway::steps`]).
+    Given,
+    /// Взять их неоткуда. Причину называют вслух: зависшую такую работу остановит только человек.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "такой службы пока нет, и хорошо бы не было")
+    )]
+    Unknowable(&'static str),
+}
+
+/// О чём служба.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// Об открытом проекте. Открыли другой — просьба и работа к нему не относятся.
+    Project,
+    /// Проект ни при чём: модель одна на все. Просить о таком можно, какой бы ни был открыт.
+    Beside,
+}
+
+/// Как служба описана клиентам, ядру и человеку.
 pub struct Described {
     /// Имя действия, оно же вид работы: «sound.balance».
     pub id: &'static str,
     pub summary: &'static str,
+    /// Чем она занята, для человека, пока он ждёт: «Balancing sound». Больше служба о своей работе в окне не говорит ничего: место, долю, очередь и
+    /// «Stop» рисует образец.
+    pub doing: &'static str,
     pub occupation: Occupation,
+    pub signs: SignsOfLife,
+    pub about: About,
     /// Права, без которых действие не начать. Той, что правит документ, нужно [`Right::EditDirectly`]: в своей ветке клиента его заменит
     /// меньшее. Той, что откроет названный заказчиком файл, — [`Right::ReadFiles`]: на который именно, сверят, когда она до него дойдёт
     /// ([`Underway::enter`]).
@@ -86,18 +113,30 @@ impl<'a> Asking<'a> {
         Self { asked, models }
     }
 
-    /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Нет его только
-    /// у службы, которой до веток нет дела ([`ActsOn::Whole`]).
+    /// Документ той ветки, о которой просили, каким он был в миг просьбы. По нему и считают: вышедшее позже — уже перемена входа. Служба обо всём
+    /// проекте ([`ActsOn::Whole`]) получает здесь главную ветку, а остальные — в [`everywhere`](Self::everywhere). Нет его только у той, которой до
+    /// проекта нет дела ([`About::Beside`]).
     pub fn frozen(&self) -> Result<Frozen, Refusal> {
-        let frozen = self.asked.frozen.clone();
+        let frozen = self.asked.frozen.first().cloned();
         frozen.ok_or_else(|| Refusal::new(RefusalCode::Failed).because(reasons::CRASHED))
+    }
+
+    /// Все ветки, о которых просили, главная первой, все одного мига.
+    ///
+    /// Входы и правка у работы всё равно одной ветки. Служба, которая правит сразу несколько, — отдельное решение: пока такой нет.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе обо всём проекте")
+    )]
+    pub fn everywhere(&self) -> &[Frozen] {
+        &self.asked.frozen
     }
 }
 
 /// Просьба, которую служба поняла. Долгого в ней ещё ничего не делали.
 pub struct Ordered<Errand> {
     pub errand: Errand,
-    /// Документ, для которого считают. `None` — ни документа, ни проекта результат не касается: скачанная модель годится любому.
+    /// Документ, для которого считают. `None` — ни документа, ни проекта результат не касается ([`About::Beside`]).
     pub about: Option<Frozen>,
     /// Что заказчику надо знать сразу.
     pub answer: Map<String, Value>,
@@ -137,12 +176,6 @@ pub struct Edit {
     pub commands: Commands,
 }
 
-/// Готовые файлы. Место им даёт образец, а не служба: под замком сверит входы и отмену, поставит и только тогда скажет «готово».
-pub struct Files {
-    pub drafts: Vec<Box<dyn Draft>>,
-    pub told: Map<String, Value>,
-}
-
 /// Ответы для всех служб: что документ теперь знает о своих файлах.
 pub struct Answers {
     /// Что было известно, когда за дело взялись: [`Frozen::knowledge`].
@@ -153,18 +186,55 @@ pub struct Answers {
 }
 
 /// Чем кончился расчёт.
-///
-/// Нужно и то и другое — по дороге ставят на место файлы ([`Underway::publish`]), а кончают остальным.
-pub enum Made {
-    /// Посчитанное целиком в ответе. На диске и в документе служба ничего не оставила.
+pub enum End {
+    /// Посчитанное целиком в ответе.
     Told(Map<String, Value>),
-    Files(Files),
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "первой понадобится разбору звука и физике")
     )]
     Learned(Answers),
     Edit(Edit),
+}
+
+/// Готовое: конец и файлы к нему. Конец один на всех: не приняли его — нет и файлов.
+///
+/// Место файлам даёт образец, а не служба: под замком сверит входы и отмену, поставит и только тогда сдаст остальное. Файлы, которые нужны и без конца,
+/// ставят по дороге: [`Underway::publish`].
+pub struct Made {
+    pub files: Vec<Box<dyn Draft>>,
+    pub end: End,
+}
+
+impl Made {
+    pub fn told(told: Map<String, Value>) -> Self {
+        Self::of(End::Told(told))
+    }
+
+    pub fn edit(edit: Edit) -> Self {
+        Self::of(End::Edit(edit))
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится разбору звука и физике")
+    )]
+    pub fn learned(answers: Answers) -> Self {
+        Self::of(End::Learned(answers))
+    }
+
+    fn of(end: End) -> Self {
+        let files = Vec::new();
+        Self { files, end }
+    }
+
+    #[must_use]
+    pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
+        Self {
+            files: files.into_iter().collect(),
+            ..self
+        }
+    }
 }
 
 /// От чего зависит результат: имена и версии, «media:7» и 4.
@@ -218,4 +288,9 @@ pub trait Craft: Send + Sync + 'static {
     /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
     /// вернуть после этого, неважно.
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
+
+    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из [`super::all`], а без этого
+    /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial;
 }

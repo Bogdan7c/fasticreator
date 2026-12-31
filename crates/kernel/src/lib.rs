@@ -38,7 +38,7 @@ pub use detail::ToldRefusal;
 pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{
-    Errand, JobOrder, JobRun, NotPublished, Outcome, Report, ResultIs, Settled, StopFlag,
+    Errand, JobOrder, JobRun, NotPublished, Outcome, Pulse, Report, ResultIs, Settled, StopFlag,
     WhenClientLeaves,
 };
 pub use leases::{Offer, Reserved};

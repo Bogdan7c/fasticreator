@@ -3,7 +3,9 @@
 //! Итог — обычные настройки монтажа одной правкой: их видно и можно подвинуть. Считает звуковой поток ряда, а годится посчитанное, только пока
 //! монтаж звучит так же.
 use super::{
-    craft::{Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered},
+    craft::{
+        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+    },
     underway::Underway,
 };
 use crate::{
@@ -66,7 +68,10 @@ impl Craft for Balance {
             id: BALANCE,
             summary: "Выравнивает голоса, кладёт под них музыку и доводит весь ролик до заказанной громкости. Выходит одной правкой: обычные \
                       громкости дорожек, их видно и можно подвинуть. Итог называет громкость, которая вышла, и версию.",
+            doing: "Balancing sound",
             occupation: Occupation::Sound,
+            signs: SignsOfLife::Given,
+            about: About::Project,
             rights: &[Right::EditDirectly],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::OneStep,
@@ -107,15 +112,23 @@ impl Craft for Balance {
         ))
     }
 
-    /// Титр, метка и картинка звуку не мешают, а всё, что слышно, — вход.
+    /// Титр, метка и картинка звуку не мешают, а всё, что слышно, — вход. И замок дорожки с голосом: закрытую ровнее не делают, и мерили её такой.
     fn inputs(&self, _: &BalanceErrand, document: &Project, knowledge: &Knowledge) -> Inputs {
         let print = root_of(document).ok().and_then(|root| {
             // Громкость бывает и ведомой: её ведёт звук соседней дорожки.
             let plan = PlaybackPlan::snapshot(&knowledge.hear(&root));
             Some(plan.ok()?.sound_print())
         });
+        let root = root_of(document).ok();
+        let tracks = root.iter().flat_map(|root| root.tracks());
+        let voices = tracks.filter(|track| track.clips().iter().any(|clip| clip.has_own_voice()));
+        let locks = voices.map(|track| {
+            let name = format!("lock/{}", track.id().value());
+            (name, u64::from(track.locked()))
+        });
         // Монтаж, который не собирается, не назовёт и сам расчёт.
-        Inputs::of([("sound".to_owned(), print.unwrap_or_default())])
+        let sound = [("sound".to_owned(), print.unwrap_or_default())];
+        Inputs::of(sound.into_iter().chain(locks))
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -133,13 +146,13 @@ impl Craft for Balance {
         let balanced = balance(montage, errand.loudness, &mut hearing, &watch);
         // И от брошенного расчёта остаётся то, что уже прослушали.
         tools.heard.learn(errand.project, &hearing);
-        let Balanced { commands, loudness } = balanced.map_err(|why| match why {
+        let Balanced { settings, loudness } = balanced.map_err(|why| match why {
             Unbalanced::Silent => {
                 Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SOUND_SILENT)
             }
             Unbalanced::Failed(error) => input::engine_failed_in(&errand.document, &error),
         })?;
-        Ok(Made::Edit(Edit {
+        Ok(Made::edit(Edit {
             // Общий выход принадлежит всему монтажу, а не составному клипу.
             place: Place::MAIN,
             // Рука может вести ту самую громкость.
@@ -148,12 +161,19 @@ impl Craft for Balance {
             // Файлы расчёт только слушал: в правке их нет.
             last_look: Box::new(|| Ok(())),
             commands: Box::new(move |batch| {
-                for command in &commands {
-                    batch.take(command.clone())?;
+                // Пока считали, в монтаже могли сменить то, чего не слышно: настройки ложатся на то, что есть теперь.
+                for command in settings.commands_for(batch.document()?) {
+                    batch.take(command)?;
                 }
                 Ok(())
             }),
         }))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial {
+        let film = super::fake::spoken_film_with_music();
+        super::proof::Stage::of(film, json!(BalanceInput::of(-16.0, VariantId::MAIN)))
     }
 }
 

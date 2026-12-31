@@ -168,7 +168,7 @@ impl Inside {
             }
             self.spent.leave(hand);
             // Готовый итог работы этого автора ждал, пока он отпустит.
-            self.hub.ring_for_executors();
+            self.hub.ring_for_overseers();
         }
     }
 

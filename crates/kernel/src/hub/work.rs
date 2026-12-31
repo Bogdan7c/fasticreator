@@ -12,6 +12,7 @@ use crate::{
     time::Now,
 };
 use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use std::path::PathBuf;
 
 impl Hub {
     /// Клиент заказывает работу. Она держится на праве `need`: отзовут его — остановится и она.
@@ -186,6 +187,11 @@ impl Hub {
         settled
     }
 
+    /// Этот файл работа сделала сама: [`Host::own_file`](crate::Host::own_file).
+    pub(crate) fn add_own_file(&mut self, run: &JobRun, file: PathBuf) {
+        self.jobs.add_own_file(run, file);
+    }
+
     /// Готовое этой работы пора ставить на место: [`Jobs::begin_publishing`](crate::jobs::Jobs::begin_publishing).
     pub(crate) fn begin_publishing(
         &mut self,
@@ -196,18 +202,26 @@ impl Hub {
         let now = self.advance(now);
         // Право могло кончиться и само, по сроку: такую работу останавливают здесь.
         self.settle_up();
-        self.jobs.begin_publishing(run, current, now.running)
+        let begun = self.jobs.begin_publishing(run, current, now.running);
+        self.settle_up();
+        begun
     }
 
     pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
         let now = self.advance(now);
         self.jobs.end_publishing(run, now.running);
+        self.settle_up();
     }
 
     /// Нынешнее подключение клиента: права спрашивают у него.
     pub(crate) fn link_of(&self, client: ClientId) -> Result<Link, Refusal> {
         let link = self.clients.get(client).map(Client::link);
         link.ok_or_else(|| Refusal::new(RefusalCode::Forbidden).because(reasons::CONNECTION_CLOSED))
+    }
+
+    /// Кончилась ли она: с итогом, без него или давно забыта.
+    pub(crate) fn is_job_over(&self, job: JobId) -> bool {
+        !self.jobs.is_active(job)
     }
 
     /// Работа держится теперь и на этих правах: отзовут любое — остановится и она.

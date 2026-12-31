@@ -136,6 +136,7 @@ impl Bench {
             runner: Box::new(runner.clone()),
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
+            drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));

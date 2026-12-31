@@ -115,7 +115,7 @@ impl Clerk {
     pub fn ask(&self, action: Action) -> Ticket {
         let seat = Seat(Arc::clone(&self.busy));
         if self.busy.fetch_add(1, Ordering::AcqRel) >= AT_ONCE {
-            let busy = Refusal::new(RefusalCode::Busy).because(reasons::EXECUTORS_STUCK);
+            let busy = Refusal::new(RefusalCode::Busy).because(reasons::TOO_MANY_ORDERS);
             return Ticket::refused(busy);
         }
         let stop = StopFlag::default();

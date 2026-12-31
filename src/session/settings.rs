@@ -2,7 +2,7 @@
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
 use super::{
     window::WindowPace,
-    works::{AtOnce, Patience, Staff},
+    works::{AtOnce, Patience, Silence, Staff},
 };
 use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
@@ -93,6 +93,17 @@ limits! {
     networks_at_once: (1..=64), 1;
     /// Сколько помощников в отдельных процессах работают разом.
     helpers_at_once: (1..=64), 1;
+    /// Сколько секунд работа с файлом может не подавать признаков жизни: ни доли, ни шага, ни вопроса от FFmpeg. Замолчала дольше — её остановят, а
+    /// долгой это не мешает.
+    files_silent_seconds: (1..=86_400), 30;
+    /// То же у скачивания. Меньше, чем оно само ждёт ответа сервера, ставить не стоит: тогда причиной назовут молчание, а не сеть.
+    downloads_silent_seconds: (1..=86_400), 90;
+    /// То же у сведения и разбора звука.
+    sounds_silent_seconds: (1..=86_400), 60;
+    /// То же у нейросетей: первый запуск сети бывает долгим.
+    networks_silent_seconds: (1..=86_400), 120;
+    /// То же у помощников.
+    helpers_silent_seconds: (1..=86_400), 60;
     /// Сколько секунд ждать работу, которой велели остановиться. Дольше не останавливается зависший диск: её кончают без него.
     stuck_seconds: (1..=3_600), 10;
     /// Скольких зависших разом заменять новыми потоками. Каждый держит память, пока диск не отзовётся.
@@ -227,6 +238,13 @@ impl ClientSettings {
                 sounds: some(own.sounds_at_once),
                 networks: some(own.networks_at_once),
                 helpers: some(own.helpers_at_once),
+            },
+            silence: Silence {
+                files: seconds(own.files_silent_seconds),
+                downloads: seconds(own.downloads_silent_seconds),
+                sounds: seconds(own.sounds_silent_seconds),
+                networks: seconds(own.networks_silent_seconds),
+                helpers: seconds(own.helpers_silent_seconds),
             },
             patience: Patience {
                 wait: seconds(own.stuck_seconds),

@@ -5,6 +5,8 @@ mod endings;
 mod files;
 mod hands;
 mod orders;
+mod reads;
+mod silence;
 mod sound;
 mod stands;
 
@@ -23,7 +25,7 @@ use crate::{
         time::Time,
     },
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, connect_window,
+        ClientSettings, EnginePorts, Keeper, ProgramPorts, connect_window,
         project::{Errands, ProjectActions},
     },
     test_support::TempDir,
@@ -36,7 +38,9 @@ use protocol::{
     Job, JobId, JobState, OperationId, Priority, Request, RequestId, Right, Scope, ServerMessage,
 };
 use serde_json::json;
-use stands::{Deaf, Drawing, Filing, Lingering, Listening, Pondering, Stumbling, Teaching};
+use stands::{
+    Deaf, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stumbling, Teaching,
+};
 use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, Instant},
@@ -72,6 +76,12 @@ struct Bench {
     /// Ворота, у которых [`Lingering`] смотрит на зависший диск.
     lingers: Gate,
     is_dead: Arc<AtomicBool>,
+    /// Часы ядра: по ним замечают молчание.
+    _keeper: Keeper,
+    /// Сколько файлов сделала [`Filing`].
+    written: Arc<AtomicUsize>,
+    /// Процессы, которые завела [`Helping`].
+    processes: Arc<Mutex<Vec<u32>>>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -109,9 +119,15 @@ impl Bench {
         })));
         let is_dead = Arc::<AtomicBool>::default();
         let (ready, moves, lingers) = (Gate::default(), Gate::default(), Gate::default());
+        let written = Arc::<AtomicUsize>::default();
         services.push(Arc::new(Of(Filing {
             ready: ready.clone(),
             moves: moves.clone(),
+            written: Arc::clone(&written),
+        })));
+        let processes = Arc::<Mutex<Vec<u32>>>::default();
+        services.push(Arc::new(Of(Helping {
+            processes: Arc::clone(&processes),
         })));
         services.push(Arc::new(Of(Teaching {
             gate: ready.clone(),
@@ -120,7 +136,7 @@ impl Bench {
             gate: lingers.clone(),
             is_dead: Arc::clone(&is_dead),
         })));
-        engine.works = Works::of(services, tools);
+        engine.works = Works::of(services, tools, limits.staff().silence);
         let (project, media, track) = spoken_film();
         let actions = ProjectActions::new(Default::default(), Arc::<Errands>::default());
         let host = crate::session::start(
@@ -133,6 +149,7 @@ impl Bench {
         );
         let host = host.unwrap();
         engine.start_works(&host, &limits).unwrap();
+        let keeper = Keeper::of_dues(host.clone()).unwrap();
         Self {
             owner: connect_window(&host.session()).unwrap().link,
             host,
@@ -148,6 +165,9 @@ impl Bench {
             moves,
             lingers,
             is_dead,
+            _keeper: keeper,
+            written,
+            processes,
             asked: Default::default(),
         }
     }

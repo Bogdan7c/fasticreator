@@ -1,15 +1,23 @@
 //! Реестр работ. Он помнит, что заказано и чем кончилось; считают исполнители — столы, помощники, нейросети.
+mod calls;
 mod customer;
 mod entry;
 mod errand;
 mod run;
 
 pub use errand::Errand;
-pub use run::{JobRun, StopFlag};
+pub use run::{JobRun, Pulse, StopFlag};
 
 pub(crate) use customer::Customer;
 
-use crate::{bell::Bell, clients::Standing, limits::QueueLimits, reasons, rights::Permit};
+use crate::{
+    bell::{Bell, Ear},
+    clients::Standing,
+    limits::QueueLimits,
+    reasons,
+    rights::Permit,
+};
+use calls::Calls;
 use customer::Load;
 use entry::{Entry, Stage, WrongStep};
 use protocol::{
@@ -19,6 +27,7 @@ use protocol::{
 use serde_json::Map;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -183,13 +192,16 @@ pub(crate) struct Jobs {
     unstarted: Vec<Errand>,
     /// Виды работ, исполнять которые некому.
     unserved: BTreeMap<String, Unserved>,
-    for_executors: Bell,
+    /// Кого звать за работой.
+    executors: Calls,
+    /// Будит тех, кто смотрит за исполнителями и сдаёт отложенное: работе велено остановиться, или готовое поехало на место.
+    for_overseers: Bell,
     for_tick: Bell,
 }
 
 impl Jobs {
     /// `for_tick` будит сессию, когда исполнитель пропал: сам он об этом уже не скажет.
-    pub fn new(for_executors: Bell, for_tick: Bell) -> Self {
+    pub fn new(for_overseers: Bell, for_tick: Bell) -> Self {
         Self {
             active: BTreeMap::new(),
             finished: VecDeque::new(),
@@ -201,9 +213,15 @@ impl Jobs {
             changes: Vec::new(),
             unstarted: Vec::new(),
             unserved: BTreeMap::new(),
-            for_executors,
+            executors: Calls::default(),
+            for_overseers,
             for_tick,
         }
+    }
+
+    /// Слышит о работах этих видов: появилась готовая, или начатой велено остановиться.
+    pub fn ear_for(&mut self, kinds: &[&str]) -> Ear {
+        self.executors.ear(kinds)
     }
 
     /// Поручения, которые больше никому не нужны. Освобождают их вне замка: внутри бывает целый проект.
@@ -222,6 +240,10 @@ impl Jobs {
             .values()
             .map(move |job| job.view(job.state(), now));
         active.chain(self.finished.iter().cloned())
+    }
+
+    pub fn is_active(&self, id: JobId) -> bool {
+        self.active.contains_key(&id)
     }
 
     pub fn find(&self, id: JobId, now: Duration) -> Result<JobView, Refusal> {
@@ -351,12 +373,13 @@ impl Jobs {
         let entry = Entry::new(id, (order, stop.0), customer, permit, waits_for);
         self.changes.push(entry.view(entry.state(), now));
         let is_recalled = entry.signal.is_stopped();
+        if !is_recalled && entry.is_ready() {
+            self.executors.ring(&entry.order.kind);
+        }
         self.active.insert(id, entry);
         if is_recalled {
             // Передумали, пока просьбу составляли: такой работы не увидит ни один исполнитель.
             self.settle(id, JobState::Cancelled, now);
-        } else {
-            self.for_executors.ring();
         }
         id
     }
@@ -376,7 +399,14 @@ impl Jobs {
         }
     }
 
-    /// Готовое пора ставить на место. С этого мига работу не отменить, поэтому входы сверяют сейчас, а не в конце. Право отдельно не спрашивают:
+    /// Этот файл работа сделала сама, и назвать его в правке она вправе.
+    pub fn add_own_file(&mut self, run: &JobRun, file: PathBuf) {
+        if let Some(entry) = self.entry_of(run) {
+            entry.own_files.push(file);
+        }
+    }
+
+    /// Готовое пора ставить на место. Обратно этого уже не взять, поэтому входы сверяют сейчас, а не в конце. Право отдельно не спрашивают:
     /// отобрали его — остановлена и работа. Отказ — чем она кончится.
     pub fn begin_publishing(
         &mut self,
@@ -393,22 +423,29 @@ impl Jobs {
             Stage::Running { progress } => progress,
             _ => None,
         };
-        let begun = entry.shift(Stage::Publishing { progress }, now);
+        let then = None;
+        let begun = entry.shift(Stage::Publishing { progress, then }, now);
         begun.map_err(|WrongStep| NotPublished::Stopped)?;
+        let told = entry.view(entry.state(), now);
+        self.changes.push(told);
         // Смотрителю пора считать время: диск может зависнуть и на переезде.
-        self.for_executors.ring();
+        self.for_overseers.ring();
         Ok(())
     }
 
-    /// Часть готового на месте, а работа продолжается: дальше её снова можно отменить.
+    /// Часть готового на месте. Дальше работа продолжается, а если за это время ей велели остановиться — останавливается теперь.
     pub fn end_publishing(&mut self, run: &JobRun, now: Duration) {
         let Some(entry) = self.entry_of(run) else {
             return;
         };
-        if let Stage::Publishing { progress } = entry.stage {
-            let resumed = entry.shift(Stage::Running { progress }, now);
-            debug_assert!(resumed.is_ok(), "после переезда работа идёт дальше");
-        }
+        let Stage::Publishing { progress, then } = entry.stage.clone() else {
+            return;
+        };
+        let next = then.map_or(Stage::Running { progress }, |then| Stage::Stopping { then });
+        let moved = entry.shift(next, now);
+        debug_assert!(moved.is_ok(), "переезд кончается всегда");
+        let told = entry.view(entry.state(), now);
+        self.changes.push(told);
     }
 
     /// Срочная работа не должна ждать, пока до её основы дойдёт очередь фоновых. Чужую основу гость не торопит:
@@ -509,7 +546,7 @@ impl Jobs {
             limits: entry.order.limits,
             errand: entry.order.errand.take(),
             signal: Arc::clone(&entry.signal),
-            for_executors: self.for_executors.clone(),
+            for_overseers: self.for_overseers.clone(),
             for_tick: self.for_tick.clone(),
             is_settled: false,
         })
@@ -584,14 +621,9 @@ impl Jobs {
         let Some(entry) = self.active.get(&id) else {
             return Err(self.why_not_active(id));
         };
-        let why = match entry.stage {
-            _ if !entry.order.can_cancel => Some(reasons::JOB_NOT_CANCELLABLE),
-            Stage::Publishing { .. } => Some(reasons::JOB_PUBLISHING),
-            _ => None,
-        };
-        if let Some(why) = why {
+        if !entry.order.can_cancel {
             return Err(Refusal::new(RefusalCode::NotAllowedHere)
-                .because(why)
+                .because(reasons::JOB_NOT_CANCELLABLE)
                 .with("job", id.0));
         }
         self.stop(id, JobState::Cancelled, now);
@@ -605,6 +637,7 @@ impl Jobs {
             customer: entry.customer.clone(),
             permit: entry.permit.clone(),
             operation: entry.order.operation.clone(),
+            own_files: entry.own_files.clone(),
         })
     }
 
@@ -632,17 +665,22 @@ impl Jobs {
         }
     }
 
-    /// Стоящая в очереди кончается сразу, идущая — когда исполнитель подтвердит. Первая причина остаётся.
+    /// Стоящая в очереди кончается сразу, идущая — когда исполнитель подтвердит, а та, что ставит готовое на место, — когда поставит. Первая
+    /// причина остаётся.
     fn stop(&mut self, id: JobId, then: JobState, now: Duration) {
         let Some(entry) = self.active.get_mut(&id) else {
             return;
         };
         if entry.is_queued() {
             self.settle(id, then, now);
-        } else if entry.shift(Stage::Stopping { then }, now).is_ok() {
+            return;
+        }
+        let is_later = entry.stop_after_publishing(then.clone());
+        if is_later || entry.shift(Stage::Stopping { then }, now).is_ok() {
             self.changes.push(entry.view(entry.state(), now));
             // Исполнитель узнаёт сразу: иначе он успел бы записать файл, право на который уже отозвали.
-            self.for_executors.ring();
+            self.executors.ring(&entry.order.kind);
+            self.for_overseers.ring();
         }
     }
 
@@ -670,7 +708,13 @@ impl Jobs {
             (Stage::Publishing { .. }, Outcome::Done(result), _) => {
                 (JobState::Done { result }, Settled::Accepted)
             }
-            (Stage::Stopping { then }, ..) => {
+            (
+                Stage::Stopping { then }
+                | Stage::Publishing {
+                    then: Some(then), ..
+                },
+                ..,
+            ) => {
                 let settled = match then {
                     // Остановили её как раз потому, что считать стало не о чем.
                     JobState::Outdated => Settled::Outdated,
@@ -707,17 +751,21 @@ impl Jobs {
             self.changes.push(told.clone());
             self.finished.push_back(told);
             for waiting in self.active.values_mut() {
-                if waiting.waits_for.remove(&id) && !is_done {
+                if !waiting.waits_for.remove(&id) {
+                    continue;
+                }
+                if !is_done {
                     let refusal = dependency_failed(id);
                     ended.push((waiting.id, JobState::Failed { refusal }));
+                } else if waiting.is_ready() {
+                    self.executors.ring(&waiting.order.kind);
                 }
             }
         }
-        self.for_executors.ring();
     }
 
     /// Исполнителю велено остановиться, а он не отвечает: диск завис и держит чтение. Больше его не ждут, и работа кончается тем, чем
-    /// должна была. Отзовётся позже — сдавать ему уже нечего.
+    /// должна была. Отзовётся позже — сдавать ему уже нечего, и флаг скажет, что дальше делать незачем.
     pub fn stop_waiting_for(&mut self, id: JobId, now: Duration) {
         let Some(entry) = self.active.get(&id) else {
             return;
@@ -733,14 +781,15 @@ impl Jobs {
             _ if entry.signal.is_stopped() => JobState::Outdated,
             _ => return,
         };
+        entry.signal.stop();
         self.settle(id, state, now);
     }
 
-    /// Останавливает просрочивших, закрывает брошенные и говорит о доле тех, о ком промолчали.
+    /// Останавливает просрочивших и замолчавших, закрывает брошенные и говорит о доле тех, о ком промолчали.
     pub fn check_on_executors(&mut self, now: Duration) {
         let mut overdue = Vec::new();
         let mut lost = Vec::new();
-        for entry in self.active.values() {
+        for entry in self.active.values_mut() {
             if entry.signal.is_lost() {
                 let refusal = Refusal::new(RefusalCode::Failed).because(reasons::JOB_EXECUTOR_LOST);
                 lost.push(match &entry.stage {
@@ -748,7 +797,10 @@ impl Jobs {
                     _ => (entry.id, JobState::Failed { refusal }),
                 });
             } else if entry.deadline(now).is_some_and(|deadline| deadline <= now) {
-                overdue.push((entry.id, entry.order.limits.run_ms));
+                let most = entry.order.limits.run_ms;
+                overdue.push((entry.id, over_limit(reasons::JOB_TIME_LIMIT, most)));
+            } else if let Some(silent) = entry.overdue_silence(now) {
+                overdue.push((entry.id, too_silent(silent)));
             }
         }
         let words = self.active.values_mut();
@@ -757,8 +809,7 @@ impl Jobs {
         for (id, state) in lost {
             self.settle(id, state, now);
         }
-        for (id, most) in overdue {
-            let refusal = over_limit(reasons::JOB_TIME_LIMIT, most);
+        for (id, refusal) in overdue {
             self.stop(id, JobState::Failed { refusal }, now);
         }
     }
@@ -773,14 +824,15 @@ impl Jobs {
         self.loads.remove(&client);
     }
 
-    /// Когда прийти в следующий раз: вышло время работы или пора сказать о её доле. Пропавшего исполнителя ждать нечего: его работу пора закрыть
+    /// Когда прийти в следующий раз: вышло время работы, пора сказать о её доле или прислушаться к ней. Пропавшего исполнителя ждать нечего: его работу пора закрыть
     /// сейчас же.
     pub fn next_deadline(&self, now: Duration) -> Option<Duration> {
         let deadlines = self.active.values().filter_map(|entry| {
             if entry.signal.is_lost() {
                 Some(now)
             } else {
-                entry.deadline(now).into_iter().chain(entry.tell_at).min()
+                let due = [entry.deadline(now), entry.tell_at, entry.listen_at()];
+                due.into_iter().flatten().min()
             }
         });
         deadlines.min()
@@ -814,6 +866,8 @@ pub(crate) struct Expected {
     pub permit: Option<Permit>,
     /// Просьба, которой её заказали.
     pub operation: Option<OperationId>,
+    /// Файлы, которые она сделала сама.
+    pub own_files: Vec<PathBuf>,
 }
 
 /// Работа глазами того, кто решает, останавливать ли её.
@@ -838,6 +892,12 @@ fn dependency_failed(id: JobId) -> Refusal {
     Refusal::new(RefusalCode::Failed)
         .because(reasons::JOB_DEPENDENCY_FAILED)
         .with("job", id.0)
+}
+
+fn too_silent(silent: Duration) -> Refusal {
+    Refusal::new(RefusalCode::Failed)
+        .because(reasons::JOB_SILENT)
+        .with("seconds", silent.as_secs().max(1))
 }
 
 fn over_limit(reason: &str, most: Option<u64>) -> Refusal {

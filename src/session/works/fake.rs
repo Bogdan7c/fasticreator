@@ -1,5 +1,5 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
-use super::{Examine, Examined, ModelShelf, Tools, attention::Attention};
+use super::{DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention};
 use crate::{
     engine::{
         models::fake::FakeModels,
@@ -31,11 +31,11 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Настоящий файл читает по-настоящему, а о выдуманном рассказывает по его имени.
 pub fn examine_by_name() -> Examine {
-    Arc::new(|path, stop| {
+    Arc::new(|path, steps| {
         Examined::reading(path, || {
             if Path::new(path.as_str()).exists() {
                 let still_duration = Time::from_ticks(TICKS_PER_SECOND);
-                return examine_until(path, still_duration, move || stop.is_raised());
+                return examine_until(path, still_duration, move || steps.should_stop());
             }
             Ok(simulated_report(path))
         })
@@ -108,6 +108,31 @@ pub fn spoken_film_from(voice: &Path) -> (Project, MediaId, TrackId) {
     (project, media, track)
 }
 
+/// То же, а рядом с голосом громкая музыка: балансу есть что делать с обеими дорожками.
+pub fn spoken_film_with_music() -> Project {
+    let (mut project, _, _) = spoken_film();
+    let song = media(
+        "works-music.wav",
+        "-f lavfi -i aevalsrc='0.4*sin(2*PI*220*t)+0.3*sin(2*PI*330*t)':s=48000:d=12 -ac 2 -c:a pcm_f32le",
+    );
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND * 12)).unwrap();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let spec = MediaSourceSpec::new("music.wav", streams, range.end());
+    let spec = spec.with_path(song.to_str().unwrap());
+    let media = project.add_source(spec).unwrap();
+    let track = project.add_track(TrackKind::Audio, "A2");
+    let clip = ClipSpec::media_stream(
+        "music",
+        media,
+        MediaKind::Audio,
+        range,
+        Time::ZERO,
+        Speed::NORMAL,
+    );
+    project.add_clip(track, clip).unwrap();
+    project
+}
+
 /// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     Tools {
@@ -116,6 +141,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         examine: examine_by_name(),
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
+        drafts: DraftBook::at("/nonexistent/drafts".into()),
     }
 }
 

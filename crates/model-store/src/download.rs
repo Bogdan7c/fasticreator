@@ -236,6 +236,8 @@ impl<F: Fn()> Worker<F> {
         let mut part = self.open_part(file)?;
         let mut failures = 0;
         while part.bytes < file.bytes {
+            // Попытка за попыткой без единого байта — тоже работа, а не молчание.
+            (self.on_change)();
             let before = part.bytes;
             match self.fetch_rest(file, &mut part) {
                 Ok(()) => {}
@@ -256,7 +258,7 @@ impl<F: Fn()> Worker<F> {
     }
 
     /// Открывает недокачанный файл и досчитывает сумму того, что в нём есть.
-    fn open_part(&self, file: &RemoteFile) -> Result<Part, Trouble> {
+    fn open_part(&mut self, file: &RemoteFile) -> Result<Part, Trouble> {
         let path = partial(&self.folder, file);
         let options = OpenOptions::new()
             .read(true)
@@ -277,6 +279,8 @@ impl<F: Fn()> Worker<F> {
             }
             sum.update(&chunk[..count]);
             bytes += count as u64;
+            // Сверять скачанные гигабайты долго.
+            self.report();
         }
         let mut part = Part {
             path,
@@ -331,12 +335,17 @@ impl<F: Fn()> Worker<F> {
             }
             part.append(&chunk[..count])?;
             self.shared.done.fetch_add(count as u64, Ordering::Relaxed);
-            if self.reported.elapsed() >= REPORT_EVERY {
-                self.reported = Instant::now();
-                (self.on_change)();
-            }
+            self.report();
         }
         Ok(())
+    }
+
+    /// Рассказывает о себе, но не слишком часто.
+    fn report(&mut self) {
+        if self.reported.elapsed() >= REPORT_EVERY {
+            self.reported = Instant::now();
+            (self.on_change)();
+        }
     }
 
     fn accept(&self, file: &RemoteFile, part: Part) -> Result<PathBuf, Trouble> {

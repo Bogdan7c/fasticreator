@@ -1,6 +1,6 @@
 //! Работа в руках исполнителя.
 use super::{Errand, are_same_inputs};
-use crate::bell::Bell;
+use crate::bell::{Bell, Ear, Waker};
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
     Arc,
@@ -15,11 +15,21 @@ pub(super) struct Signal {
     lost: AtomicBool,
     /// Сколько раз работа начинала и кончала ставить готовое на место. Нечётное — ставит прямо сейчас.
     publishing: AtomicU64,
+    /// Сколько раз исполнитель подал признак жизни.
+    beats: AtomicU64,
+    /// Звонок этой работы: велено остановиться, или пришло то, чего она сама ждёт.
+    bell: Bell,
 }
 
 impl Signal {
+    /// Будит и того, кто спит посреди этой работы.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
+        self.bell.ring();
+    }
+
+    pub fn beats(&self) -> u64 {
+        self.beats.load(Ordering::Relaxed)
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -66,6 +76,19 @@ impl StopFlag {
     }
 }
 
+/// Признак жизни: исполнитель не завис, а занят. Подают его на каждом шаге, хоть тысячу раз в секунду: замка ядра здесь нет. Доля — тоже признак,
+/// и подавать его рядом с ней незачем.
+///
+/// Остановке это не помощник: подаёт его и работа, которой велено остановиться.
+#[derive(Clone, Debug)]
+pub struct Pulse(Arc<Signal>);
+
+impl Pulse {
+    pub fn beat(&self) {
+        self.0.beats.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Право выполнять работу и обязанность сказать, чем она кончилась: [`Hub::finish_job`](crate::Hub::finish_job).
 /// Второго такого же не бывает. Потерянный исполнителем [`JobRun`] — неудача, а не вечное «считается».
 #[derive(Debug)]
@@ -78,7 +101,8 @@ pub struct JobRun {
     pub(super) limits: JobLimits,
     pub(super) errand: Option<Errand>,
     pub(super) signal: Arc<Signal>,
-    pub(super) for_executors: Bell,
+    /// Кто смотрит за исполнителями.
+    pub(super) for_overseers: Bell,
     pub(super) for_tick: Bell,
     pub(super) is_settled: bool,
 }
@@ -124,10 +148,26 @@ impl JobRun {
         self.stop_flag().is_raised()
     }
 
+    pub fn pulse(&self) -> Pulse {
+        Pulse(Arc::clone(&self.signal))
+    }
+
+    /// Слышит только об этой работе: ей велено остановиться, или её разбудили через [`waker`](Self::waker).
+    pub fn ear(&self) -> Ear {
+        self.signal.bell.ear()
+    }
+
+    /// Будит того, кто спит посреди этой работы: чужой поток принёс то, чего она ждала.
+    pub fn waker(&self) -> Waker {
+        self.signal.bell.waker()
+    }
+
     /// Исполнитель сам велит расчёту остановиться: вход успел устареть, и досчитывать незачем. Чем работа кончилась, он всё равно
     /// обязан сказать.
     pub fn give_up(&self) {
         self.signal.stop();
+        // Зависнуть можно и после этого.
+        self.for_overseers.ring();
     }
 }
 
@@ -135,9 +175,8 @@ impl Drop for JobRun {
     fn drop(&mut self) {
         if !self.is_settled {
             self.signal.lost.store(true, Ordering::Release);
-            // Пропажу заметит тот, кто первым придёт к ядру: сессия со своим `tick` или другой исполнитель.
+            // Закроет её сессия: сама работа об этом уже не скажет.
             self.for_tick.ring();
-            self.for_executors.ring();
         }
     }
 }

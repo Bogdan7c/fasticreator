@@ -52,6 +52,12 @@ pub fn models_home() -> PathBuf {
     Home::Own.folder().unwrap_or_else(std::env::temp_dir)
 }
 
+/// Книга черновиков: по ней убирают то, что осталось после падения программы. Не в кеше: его чистят, и черновики в чужих папках остались бы навсегда.
+pub fn drafts_home() -> PathBuf {
+    let own = Home::Own.folder().unwrap_or_else(std::env::temp_dir);
+    own.join("drafts")
+}
+
 /// Место кеша, пока владелец не выбрал другое.
 pub fn usual_cache() -> PathBuf {
     // Домашней папки нет: временная хуже только тем, что её чистит система.

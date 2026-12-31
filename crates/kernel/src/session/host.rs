@@ -36,6 +36,7 @@ use protocol::{
     Refusal, RefusalCode, Revision, Right, SessionId, VariantId,
 };
 use std::{
+    path::PathBuf,
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
     time::Duration,
 };
@@ -426,8 +427,15 @@ impl Host {
         self.0.within(|inside, _| inside.hub.ear_for_tick())
     }
 
-    pub fn ear_for_executors(&self) -> Ear {
-        self.0.within(|inside, _| inside.hub.ear_for_executors())
+    /// Будит исполнителя, который берётся за работы этих видов: [`Hub::ear_for_executors`](crate::Hub::ear_for_executors).
+    pub fn ear_for_executors(&self, kinds: &[&str]) -> Ear {
+        self.0
+            .within(|inside, _| inside.hub.ear_for_executors(kinds))
+    }
+
+    /// Будит того, кто смотрит за исполнителями и сдаёт отложенное: [`Hub::ear_for_overseers`](crate::Hub::ear_for_overseers).
+    pub fn ear_for_overseers(&self) -> Ear {
+        self.0.within(|inside, _| inside.hub.ear_for_overseers())
     }
 
     /// Программа заводит работу сама.
@@ -476,7 +484,7 @@ impl Host {
         self.0.finish_with(run, end)
     }
 
-    /// Готовый файл пора ставить на место. Можно — с этого мига работу не отменить, а входы сверены; дальше либо
+    /// Готовый файл пора ставить на место. Можно — входы сверены, а велят остановиться теперь — начатый переезд всё равно кончится; дальше либо
     /// [`end_publishing`](Self::end_publishing), либо сам конец работы. Нельзя — готовое никому не нужно, и чем работа кончится, сказано в отказе.
     pub fn begin_publishing(
         &self,
@@ -486,7 +494,7 @@ impl Host {
         self.0.begin_publishing(run, inputs)
     }
 
-    /// Эта часть готового на месте, а работа продолжается. Отменить её снова можно.
+    /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.
     pub fn end_publishing(&self, run: &JobRun) {
         self.0
             .within(|inside, now| inside.hub.end_publishing(run, now));
@@ -498,6 +506,12 @@ impl Host {
     /// Владельца велено спрашивать — отказ приходит с вопросом: заказать ещё раз можно, когда он ответит.
     pub fn enter_file(&self, run: &JobRun, right: Right, path: &str) -> Result<RealPath, Refusal> {
         self.0.enter_file(run, right, path)
+    }
+
+    /// Файл, который работа сделала сама: чужого в нём нет, и назвать его в правке она вправе, не спрашивая. Путь сверят буква в букву.
+    pub fn own_file(&self, run: &JobRun, file: PathBuf) {
+        self.0
+            .within(|inside, _| inside.hub.add_own_file(run, file));
     }
 
     /// То же, когда итог работы — правка документа. Пакет выходит обычной транзакцией от имени заказчика и под тем же замком, под
@@ -518,7 +532,7 @@ impl Host {
         self.0.within(|inside, _| {
             // Готовые итоги работ тоже ждали, чем это кончится. Окно зовёт сюда каждый кадр, и будить без перемены некого.
             if inside.no_edits.remove(&why) {
-                inside.hub.ring_for_executors();
+                inside.hub.ring_for_overseers();
             }
         });
     }
@@ -540,6 +554,11 @@ impl Host {
     /// Исполнители вернулись, и такие работы снова берут. После [`close_jobs`](Self::close_jobs) — уже нет.
     pub fn take_jobs_again(&self, kinds: &[&str]) {
         self.0.within(|inside, _| inside.hub.take_jobs_again(kinds));
+    }
+
+    /// Кончилась ли эта работа. Исполнитель её при этом мог и не уйти: завис вместе с диском.
+    pub fn is_job_over(&self, job: JobId) -> bool {
+        self.0.within(|inside, _| inside.hub.is_job_over(job))
     }
 
     /// Исполнитель, которому велено остановиться, не отвечает: чтение зависло вместе с диском. Работа кончается без него, а то, что он

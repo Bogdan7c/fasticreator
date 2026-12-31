@@ -11,7 +11,9 @@
 //! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
-//! | [`drafts`] | Готовые файлы, которые ждут своего места |
+//! | [`drafts`] | Готовые файлы, которые ждут своего места, и уборка черновиков после падения |
+//! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
+//! | [`turns`] | Очередь к тому, что двоим делать незачем |
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
@@ -25,26 +27,34 @@ mod crew;
 mod drafts;
 #[cfg(test)]
 pub mod fake;
+mod helpers;
 mod known_models;
 pub mod models;
+#[cfg(test)]
+mod proof;
 pub mod relink;
 mod row;
 mod service;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod turns;
 mod underway;
 
 pub use clerk::{Clerk, Ticket};
 pub use crew::Patience;
+pub use drafts::DraftBook;
 pub use known_models::{KnownModels, ModelShelf};
-pub use row::{AtOnce, Staff};
+pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]
 pub use tools::Examined;
 pub use tools::{Examine, Heard, Tools, examine_files};
 
 use craft::Asking;
-use crew::Crew;
+#[cfg(test)]
+use craft::Occupation;
+use craft::{About, SignsOfLife};
+use crew::{Crew, Post};
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
@@ -74,6 +84,8 @@ enum Shift {
 pub(super) struct WorksPort {
     services: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
+    /// Сколько работе каждого рода можно молчать.
+    silence: Silence,
     shift: Mutex<Shift>,
 }
 
@@ -101,7 +113,7 @@ impl Actions for WorksPort {
         let shift = self.shift.lock();
         let shift = shift.unwrap_or_else(PoisonError::into_inner).clone();
         let (code, reason) = match shift {
-            Shift::Working(crew) if crew.serves(self.service(action)?.occupation()) => {
+            Shift::Working(crew) if crew.serves(Post::Does(self.service(action)?.occupation())) => {
                 return Ok(());
             }
             Shift::Working(_) => return Err(without_hands()),
@@ -115,6 +127,12 @@ impl Actions for WorksPort {
         self.service(action).ok()?.variant_of(input)
     }
 
+    /// Скачанная модель годится любому проекту: просить о ней можно, какой бы ни был открыт, и смена проекта просьбе не помеха.
+    fn is_about_project(&self, action: &str, _: &Value) -> bool {
+        let service = self.service(action);
+        service.map_or(true, |service| service.about() == About::Project)
+    }
+
     /// Служба идёт на диск сама, в своём потоке: [`underway::Underway::enter`].
     fn names_files_later(&self, action: &str) -> bool {
         self.service(action).is_ok()
@@ -122,7 +140,12 @@ impl Actions for WorksPort {
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         let asking = Asking::new(asked, self.tools.models.known().catalogue());
-        let order = self.service(action)?.order(input, &asking)?;
+        let service = self.service(action)?;
+        let mut order = service.order(input, &asking)?;
+        if service.signs() == SignsOfLife::Given {
+            let silent = self.silence.of(service.occupation());
+            order.limits.silent_ms = u64::try_from(silent.as_millis()).ok();
+        }
         Ok(Acted::Ordered(Box::new(order)))
     }
 }
@@ -149,17 +172,18 @@ pub struct Works {
 }
 
 impl Works {
-    pub fn new(tools: Tools) -> Self {
-        Self::of(all(), tools)
+    pub fn new(tools: Tools, silence: Silence) -> Self {
+        Self::of(all(), tools, silence)
     }
 
-    fn of(services: Vec<Arc<dyn Service>>, tools: Tools) -> Self {
+    fn of(services: Vec<Arc<dyn Service>>, tools: Tools, silence: Silence) -> Self {
         let services = services.into_iter();
         Self {
             lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
                 tools,
+                silence,
                 shift: Mutex::new(Shift::NotStarted),
             }),
             row: None,
@@ -174,17 +198,38 @@ impl Works {
     pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
         let services = self.port.services.iter();
         let services = services.map(|(_, own)| Arc::clone(own)).collect();
+        self.sweep();
         let row = Row::start(host, services, self.tools().clone(), staff)?;
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
         Ok(())
     }
 
+    /// Убирает черновики запусков, которые кончились не по-хорошему. В своём потоке: папка черновика могла быть на диске, которого больше нет.
+    fn sweep(&self) {
+        let drafts = self.tools().drafts.clone();
+        let thread = std::thread::Builder::new().name("works-sweep".to_owned());
+        if let Err(error) = thread.spawn(move || drafts.sweep()) {
+            eprintln!("Прежние черновики убрать некому: {error}");
+        }
+    }
+
+    /// Чем занята такая работа, словами для человека. `None` — это не служба: экспорт рассказывает о себе сам.
+    pub fn doing(&self, action: &str) -> Option<&'static str> {
+        self.port.service(action).ok().map(Service::doing)
+    }
+
+    /// Стоят ли эти две работы в одной очереди.
+    pub fn share_hands(&self, one: &str, another: &str) -> bool {
+        let of = |action| self.port.service(action).ok().map(Service::occupation);
+        of(one).is_some() && of(one) == of(another)
+    }
+
     /// Занят ли хоть один поток этого рода.
     #[cfg(test)]
-    fn is_busy(&self, occupation: craft::Occupation) -> bool {
+    fn is_busy(&self, occupation: Occupation) -> bool {
         let row = self.row.as_ref();
-        row.is_some_and(|row| row.crew().is_busy(occupation))
+        row.is_some_and(|row| row.crew().is_busy(Post::Does(occupation)))
     }
 
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.

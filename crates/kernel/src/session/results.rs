@@ -41,7 +41,10 @@ use protocol::{
     EventBody, OperationId, Refusal, RefusalCode, Revision, Right, Touched, Value, VariantId,
 };
 use serde_json::Map;
-use std::{cell::RefCell, path::Path};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+};
 
 /// Что делать с готовым итогом, пока заказчик ведёт что-то рукой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +96,7 @@ pub struct JobEdit<'a> {
 pub enum Finished {
     Settled(Settled),
     /// Рука заказчика занята, или человек как раз расстаётся с проектом. Приносят ещё раз, когда прозвенит
-    /// [`Host::ear_for_executors`](super::Host::ear_for_executors).
+    /// [`Host::ear_for_overseers`](super::Host::ear_for_overseers).
     NotNow(JobRun),
 }
 
@@ -374,7 +377,7 @@ impl Session {
             expected, variant, ..
         } = &begun.admitted;
         if let Some(permit) = &expected.permit {
-            check_permitted(permit, *variant, &all)?;
+            check_permitted((permit, &expected.own_files), *variant, &all)?;
         }
         let report = report_by_snapshots(stand.current(), ready.document(), *variant);
         let told = shielded(|| (edit.told)(ready.document()))?;
@@ -396,9 +399,9 @@ impl Session {
 /// раньше, того она и не сделает, кто бы её ни просил.
 ///
 /// Диска здесь нет. Настоящий путь узнали, когда до файла дошли ([`Host::enter_file`](super::Host::enter_file)), и право выдали на него: назвать в
-/// правке можно только его, буква в букву.
+/// правке можно только его, буква в букву, да ещё файл, который работа сделала сама ([`Host::own_file`](super::Host::own_file)).
 fn check_permitted(
-    permit: &Permit,
+    (permit, own_files): (&Permit, &[PathBuf]),
     variant: VariantId,
     commands: &[EditorCommand],
 ) -> Result<(), Refusal> {
@@ -417,7 +420,10 @@ fn check_permitted(
     let site = Site::held(variant, held.right);
     for Access { right, path } in access_of_all(&operations::record(commands)) {
         let is_held = match &path {
-            Some(path) => permit.is_for_file(right, Path::new(path)),
+            Some(path) => {
+                let path = Path::new(path);
+                own_files.iter().any(|own| own == path) || permit.is_for_file(right, path)
+            }
             None => permit.is_for(&site.need(right)),
         };
         if !is_held {

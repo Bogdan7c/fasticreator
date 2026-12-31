@@ -3,7 +3,9 @@
 //! Файл сначала читают и только потом меняют путь: неподходящую замену называют, а проект остаётся прежним. Команда языка `media.relink`
 //! меняет путь не глядя.
 use super::{
-    craft::{Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered},
+    craft::{
+        About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
+    },
     tools::Examined,
     underway::Underway,
 };
@@ -90,7 +92,10 @@ impl Craft for Relink {
             id: RELINK,
             summary: "Читает файл и, если его хватает всем клипам источника, ставит на место прежнего одной правкой. Не подошёл — работа \
                       кончается причиной, а проект не меняется.",
+            doing: "Checking a replacement file",
             occupation: Occupation::Files,
+            signs: SignsOfLife::Given,
+            about: About::Project,
             rights: &[Right::EditDirectly, Right::ReadFiles],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::OneStep,
@@ -143,9 +148,9 @@ impl Craft for Relink {
         let path = real.as_path().to_str();
         let path = path.and_then(|path| MediaPath::new(path).ok());
         let path = path.ok_or_else(|| refused(MEDIA_PATH_EMPTY).in_field("path"))?;
-        let examined = (underway.tools().examine)(&path, underway.stop_flag());
+        let examined = (underway.tools().examine)(&path, underway.steps());
         let Examined { report, look } = examined.map_err(|error| unreadable(&error))?;
-        Ok(Made::Edit(Edit {
+        Ok(Made::edit(Edit {
             place: Place::MAIN,
             // Файл нашёлся сам по себе: жесту он не мешает, и `Escape` его не унесёт.
             while_in_hand: WhileInHand::GoesBeside,
@@ -174,6 +179,14 @@ impl Craft for Relink {
                 Ok(())
             }),
         }))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> super::proof::Trial {
+        let (film, media, _) = super::fake::spoken_film();
+        let found = super::fake::voice().to_string_lossy().into_owned();
+        let input = RelinkInput::of(media, found, VariantId::MAIN);
+        super::proof::Stage::of(film, json!(input))
     }
 }
 

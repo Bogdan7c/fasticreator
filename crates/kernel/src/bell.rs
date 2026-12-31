@@ -22,6 +22,11 @@ impl Rings {
 }
 
 impl Bell {
+    /// Звонок для того, кому его отдают: разбудят им, а о чём, решает тот, кто звонит.
+    pub fn waker(&self) -> Waker {
+        Waker(self.clone())
+    }
+
     pub fn ring(&self) {
         let mut count = self.0.count();
         *count = count.wrapping_add(1);

@@ -2,8 +2,10 @@
 //!
 //! Своего потока у него нет: считает тот, кто позвал, и смотрит за ним через [`Watch`]. Результат — обычные команды монтажа, их видно
 //! и можно подвинуть.
+mod settings;
 mod work;
 
+pub use settings::Settings;
 pub use work::{Balanced, Montage, Unbalanced, balance};
 
 use std::sync::{

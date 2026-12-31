@@ -15,7 +15,10 @@ impl craft::Craft for Listening {
         craft::Described {
             id: "sound.listen",
             summary: "Слушает, пока не остановят.",
+            doing: "Listening",
             occupation: craft::Occupation::Helpers,
+            signs: craft::SignsOfLife::Given,
+            about: craft::About::Project,
             rights: &[Right::ReadProject],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
@@ -45,7 +48,12 @@ impl craft::Craft for Listening {
             underway.report_in_loop(0.5);
             std::thread::sleep(Duration::from_millis(1));
         }
-        Ok(craft::Made::Told(Default::default()))
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -80,7 +88,12 @@ impl craft::Craft for Stumbling {
     fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         self.is_counted
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(craft::Made::Told(Default::default()))
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -111,7 +124,12 @@ impl craft::Craft for Deaf {
 
     fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         self.gate.pass();
-        Ok(craft::Made::Told(Default::default()))
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -156,7 +174,12 @@ impl craft::Craft for Drawing {
             self.gate.pass();
         }
         // Остановленной работе ответ не важен: кончится она отменой.
-        Ok(craft::Made::Told(Default::default()))
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -174,6 +197,7 @@ impl craft::Craft for Pondering {
             id: "sound.ponder",
             summary: "Долго думает над заказом.",
             occupation: craft::Occupation::Files,
+            signs: craft::SignsOfLife::Unknowable("спит, пока не остановят"),
             ..Listening.described()
         }
     }
@@ -191,32 +215,78 @@ impl craft::Craft for Pondering {
         while !underway.should_stop() {
             underway.wait_for_news();
         }
-        Ok(craft::Made::Told(Default::default()))
+        Ok(craft::Made::told(Default::default()))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
-/// Служба, которая пишет файл. Просят о нём так: `place` — куда, `pieces` — сколько кусков (они встают по одному), `is_slow` — стоять ли у ворот и
-/// на самом переезде.
+/// Служба, которая пишет файл. Просят о нём так: `place` — куда, `pieces` — сколько кусков (они встают по одному), `is_slow` — стоять ли на самом
+/// переезде, `by_content` — назвать ли его по содержимому, `relinks` — поставить ли его источнику вместо голоса.
 pub struct Filing {
     pub ready: Gate,
     pub moves: Gate,
+    /// Сколько раз файл делали, а не взяли готовым.
+    pub written: Arc<AtomicUsize>,
 }
 
 pub struct FilingErrand {
     place: PathBuf,
     pieces: u64,
     is_slow: bool,
+    by_content: bool,
+    relinks: Option<MediaId>,
     track: TrackId,
 }
 
-/// Черновик, который переезжает долго.
-struct Slow(drafts::DraftFile, Gate);
+/// Готовое, которое переезжает долго.
+struct Slow(Box<dyn drafts::Draft>, Gate);
 
 impl drafts::Draft for Slow {
-    fn publish(self: Box<Self>) -> Result<(), Refusal> {
+    fn place(&self) -> Option<&std::path::Path> {
+        self.0.place()
+    }
+
+    fn publish(self: Box<Self>) -> Result<drafts::Placed, Refusal> {
         let Self(draft, gate) = *self;
         gate.pass();
-        Box::new(draft).publish()
+        draft.publish()
+    }
+}
+
+impl Filing {
+    fn piece(
+        &self,
+        errand: &FilingErrand,
+        number: u64,
+        underway: &underway::Underway<'_>,
+    ) -> Result<Box<dyn drafts::Draft>, Refusal> {
+        let made_for = format!("{} {number}", errand.place.display());
+        if let Some(made) = underway.made_before(&made_for) {
+            return Ok(Box::new(made));
+        }
+        let mut place = errand.place.clone();
+        place.set_extension(format!("{number}.dat"));
+        let place = if errand.by_content {
+            drafts::Place::ByContent {
+                folder: place.parent().unwrap().to_owned(),
+                extension: "dat".to_owned(),
+            }
+        } else {
+            drafts::Place::Exactly(place)
+        };
+        let draft = underway.draft(place, &made_for)?;
+        self.written.fetch_add(1, Ordering::SeqCst);
+        std::fs::write(draft.path(), format!("piece {number}")).unwrap();
+        let draft = Box::new(draft.seal()?);
+        Ok(if errand.is_slow {
+            Box::new(Slow(draft, self.moves.clone()))
+        } else {
+            draft
+        })
     }
 }
 
@@ -228,6 +298,7 @@ impl craft::Craft for Filing {
         craft::Described {
             id: "file.write",
             summary: "Пишет файлы.",
+            rights: &[Right::EditDirectly],
             ..Listening.described()
         }
     }
@@ -238,10 +309,13 @@ impl craft::Craft for Filing {
         asking: &Asking<'_>,
     ) -> Result<craft::Ordered<FilingErrand>, Refusal> {
         let frozen = asking.frozen()?;
+        let is_asked = |name: &str| input.contains_key(name);
         let errand = FilingErrand {
             place: input["place"].as_str().unwrap().into(),
             pieces: input.get("pieces").and_then(Value::as_u64).unwrap_or(1),
-            is_slow: input.get("is_slow").is_some(),
+            is_slow: is_asked("is_slow"),
+            by_content: is_asked("by_content"),
+            relinks: is_asked("relinks").then(|| frozen.document.media_sources()[0].id()),
             track: frozen.document.tracks()[0].id(),
         };
         Ok(craft::Ordered::about(frozen, errand))
@@ -261,26 +335,33 @@ impl craft::Craft for Filing {
         errand: &FilingErrand,
         underway: &underway::Underway<'_>,
     ) -> Result<craft::Made, Refusal> {
-        let piece = |number: u64| -> Result<Box<dyn drafts::Draft>, Refusal> {
-            let mut name = errand.place.clone();
-            name.set_extension(format!("{number}.dat"));
-            let draft = drafts::DraftFile::beside(&name)?;
-            std::fs::write(draft.path(), format!("piece {number}")).unwrap();
-            Ok(if errand.is_slow {
-                Box::new(Slow(draft, self.moves.clone()))
-            } else {
-                Box::new(draft)
-            })
-        };
         for number in 1..errand.pieces {
-            underway.publish(vec![piece(number)?])?;
+            underway.publish(vec![self.piece(errand, number, underway)?])?;
         }
-        let last = piece(errand.pieces)?;
+        let last = self.piece(errand, errand.pieces, underway)?;
         self.ready.pass();
-        Ok(craft::Made::Files(craft::Files {
-            drafts: vec![last],
-            told: serde_json::Map::from_iter([("pieces".to_owned(), json!(errand.pieces))]),
-        }))
+        let place = last.place().unwrap().to_str().unwrap().to_owned();
+        let told = serde_json::Map::from_iter([("pieces".to_owned(), json!(errand.pieces))]);
+        let made = match errand.relinks {
+            None => craft::Made::told(told),
+            Some(media) => craft::Made::edit(craft::Edit {
+                place: Place::MAIN,
+                while_in_hand: WhileInHand::GoesBeside,
+                told: Box::new(move |_| told.clone()),
+                last_look: Box::new(|| Ok(())),
+                commands: Box::new(move |batch| {
+                    let path = place.clone();
+                    batch.take(EditorCommand::RelinkMediaSource { media, path })?;
+                    Ok(())
+                }),
+            }),
+        };
+        Ok(made.with_files([last]))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -337,11 +418,16 @@ impl craft::Craft for Teaching {
     ) -> Result<craft::Made, Refusal> {
         let heard = errand.known.heard().with(errand.file, None);
         self.gate.pass();
-        Ok(craft::Made::Learned(craft::Answers {
+        Ok(craft::Made::learned(craft::Answers {
             seen: errand.known.clone(),
             known: errand.known.with_heard(heard),
             told: serde_json::Map::from_iter([("files".to_owned(), json!(1))]),
         }))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
     }
 }
 
@@ -359,6 +445,7 @@ impl craft::Craft for Lingering {
         craft::Described {
             id: "file.linger",
             summary: "Долго сдаёт готовое.",
+            rights: &[Right::EditDirectly],
             ..Listening.described()
         }
     }
@@ -373,13 +460,11 @@ impl craft::Craft for Lingering {
 
     fn make(&self, (): &(), _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
         let (gate, is_dead) = (self.gate.clone(), Arc::clone(&self.is_dead));
-        Ok(craft::Made::Edit(craft::Edit {
+        Ok(craft::Made::edit(craft::Edit {
             place: Place::MAIN,
             while_in_hand: WhileInHand::Waits,
             told: Box::new(|_| Default::default()),
             last_look: Box::new(move || {
-                // Сдаёт и в сотый раз тот же род занятости.
-                assert_eq!(std::thread::current().name(), Some("works-helpers"));
                 if is_dead.load(Ordering::SeqCst) {
                     gate.pass();
                 }
@@ -390,5 +475,105 @@ impl craft::Craft for Lingering {
                 Ok(())
             }),
         }))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Служба с помощником: ждёт, что он скажет, а он не скажет ничего и просьбы остановиться не слышит. Завёл он и своего помощника.
+pub struct Helping {
+    /// Номера процессов: помощника и того, кого завёл он.
+    pub processes: Arc<std::sync::Mutex<Vec<u32>>>,
+}
+
+impl craft::Craft for Helping {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "helper.ask",
+            summary: "Спрашивает помощника.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        use std::{
+            io::{BufRead as _, BufReader},
+            process::{Command, Stdio},
+        };
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 600 & echo $$ $!; wait"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut helper = underway.help(&mut command)?;
+        for line in BufReader::new(helper.output.take().unwrap()).lines() {
+            let line = line.unwrap();
+            let numbers = line.split(' ');
+            let numbers = numbers.map(|number| number.parse::<u32>().unwrap());
+            self.processes.lock().unwrap().extend(numbers);
+        }
+        Err(Refusal::new(RefusalCode::Failed))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Служба, которая забыла назвать вход: рассказывает имя дорожки, а о нём молчит.
+pub struct Forgetful;
+
+impl craft::Craft for Forgetful {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = String;
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "track.tell",
+            summary: "Рассказывает о дорожке.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(
+        &self,
+        _: Self::Input,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<String>, Refusal> {
+        let frozen = asking.frozen()?;
+        let track = frozen.document.tracks().first();
+        let name = track.map(|track| track.name().to_owned());
+        Ok(craft::Ordered::about(frozen, name.unwrap_or_default()))
+    }
+
+    fn inputs(&self, _: &String, document: &Project, known: &Knowledge) -> craft::Inputs {
+        let Some(track) = document.tracks().first() else {
+            return craft::Inputs::none("дорожек нет");
+        };
+        Listening.inputs(&track.id(), document, known)
+    }
+
+    fn make(&self, name: &String, _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let told = serde_json::Map::from_iter([("name".to_owned(), json!(name))]);
+        Ok(craft::Made::told(told))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        proof::Stage::of(spoken_film().0, json!({}))
     }
 }

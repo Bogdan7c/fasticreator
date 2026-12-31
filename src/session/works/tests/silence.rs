@@ -1,0 +1,133 @@
+//! Молчание: зависшую работу замечают и тогда, когда останавливать её никто не просил.
+use super::*;
+
+/// Замолчавшей не ждут дольше секунды, и столько же — пока остановится.
+fn soon_noticed() -> ClientSettings {
+    ClientSettings {
+        files_silent_seconds: 1,
+        downloads_silent_seconds: 1,
+        helpers_silent_seconds: 1,
+        stuck_seconds: 1,
+        ..ClientSettings::default()
+    }
+}
+
+/// Файл на диске, который перестал отвечать. Никто ничего не отменял, а следующая замена, с живого диска, дожидается своей очереди: зависшую работу
+/// останавливает само ядро и говорит почему.
+#[test]
+fn a_dead_disk_does_not_hold_the_row_even_if_nobody_stops_it() {
+    let disk = DeadDisk::with(&["dead.wav"]);
+    let bench = Bench::within(soon_noticed(), |tools| tools.examine = disk.examine());
+    let before = bench.document();
+    let dead = bench.orders(bench.owner, relink::RELINK, bench.relink("/found/dead.wav"));
+    disk.wait_for_reader("dead.wav");
+    let voice = fake::voice();
+    let next = bench.relink(voice.to_str().unwrap());
+    let next = bench.orders(bench.owner, relink::RELINK, next);
+    let state = bench.ended(dead);
+    assert_eq!(why(&state), reasons::JOB_SILENT);
+    let JobState::Failed { refusal } = state else {
+        unreachable!()
+    };
+    assert_eq!(refusal.details["seconds"], 1);
+    let state = bench.ended(next);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    disk.wakes("dead.wav");
+    let path = |document: &Project| {
+        let source = document.media_source(bench.media).unwrap();
+        std::fs::canonicalize(source.asset_path().unwrap()).unwrap()
+    };
+    assert_eq!(path(&bench.document()), path(&before), "голос лежит там же");
+}
+
+/// Файл, который диск отдаёт по капле, читают дольше предела молчания, и это не молчание: FFmpeg всё это время спрашивает, не пора ли бросить.
+#[cfg(unix)]
+#[test]
+fn a_slow_file_is_not_silent() {
+    let slow = media_engine::test_support::SlowFile::new("not-silent");
+    let bench = Bench::within(soon_noticed(), |tools| {
+        tools.examine = examine_files(Time::ZERO);
+    });
+    let relinking = bench.relink(slow.path().to_str().unwrap());
+    let relinking = bench.orders(bench.owner, relink::RELINK, relinking);
+    slow.wait_for_reader();
+    std::thread::sleep(Duration::from_millis(2_500));
+    let state = bench.job(relinking).state;
+    assert!(is_running(&state), "{state:?}");
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, relinking).unwrap();
+    assert_eq!(bench.ended(relinking), JobState::Cancelled);
+}
+
+/// Помощник молчит и просьбы остановиться не слышит. Его убивают вместе с тем, кого завёл он сам, а поток, который его ждал, цел и берётся за следующую
+/// работу.
+#[cfg(unix)]
+#[test]
+fn a_silent_helper_is_killed_with_its_children() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    let hands = || bench.engine.works.row.as_ref().unwrap().crew().hands();
+    let before = hands();
+    let job = bench.orders(bench.owner, "helper.ask", json!({}));
+    let deadline = Instant::now() + PATIENCE;
+    let processes = loop {
+        let known = bench.processes.lock().unwrap().clone();
+        if known.len() == 2 {
+            break known;
+        }
+        assert!(Instant::now() < deadline, "помощник не сказал о себе");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(why(&bench.ended(job)), reasons::JOB_SILENT);
+    bench.quiet("helper.ask");
+    let is_alive = |process: &u32| {
+        let state = std::fs::read_to_string(format!("/proc/{process}/stat"));
+        // Убитый, которого ещё не похоронила система, — уже не живой.
+        state.is_ok_and(|state| !state.contains(") Z "))
+    };
+    while processes.iter().any(is_alive) {
+        assert!(
+            Instant::now() < deadline,
+            "процессы остались: {processes:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(hands(), before, "поток ни при чём, и менять его незачем");
+    let next = bench.orders(bench.owner, "sound.listen", json!({}));
+    bench.wait(next, "следующая", is_running);
+}
+
+/// Скачивание замолчало, а его же ждёт второй заказ. Останавливают того, кто молчит, а второй живёт и берётся за дело сам.
+#[test]
+fn a_silent_neighbour_does_not_take_the_waiting_with_it() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.wait_for(HOLDER);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    assert_eq!(why(&bench.ended(first)), reasons::JOB_SILENT);
+    bench.models.finish(HOLDER, Ok(()));
+    let state = bench.ended(second);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    assert_eq!(bench.models.started(), [HOLDER, HOLDER]);
+}
+
+/// Первый ушёл, а место не отпускает: завис вместе с диском. Второй ждёт его, сколько положено, и получает отказ с номером той работы, а не висит без
+/// причины.
+#[test]
+fn a_neighbour_that_never_leaves_is_named() {
+    let bench = Bench::impatient(4);
+    bench.models.leave_slowly();
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.wait_for(HOLDER);
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, first).unwrap();
+    assert_eq!(bench.ended(first), JobState::Cancelled);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    let JobState::Failed { refusal } = bench.ended(second) else {
+        panic!("ждать было некого");
+    };
+    assert_eq!(reason(&refusal), reasons::EXECUTORS_STUCK);
+    assert_eq!(refusal.details["job"], first.0);
+    bench.models.let_go(HOLDER);
+}

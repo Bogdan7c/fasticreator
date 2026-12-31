@@ -100,38 +100,67 @@ fn a_row_without_hands_says_so() {
     disk.wakes("one.wav");
 }
 
-/// Готовое не взяли сразу, а когда понесли снова, завис диск, на который смотрят перед сдачей. Смотритель знает и о таком потоке: работу
-/// отменили — на его место встаёт новый, а остальные роды занятости этого и не заметили.
+/// Готовое, которое не взяли сразу, сдаёт отдельный поток: работа того же рода, которая не кончается никогда, его не задержит.
 #[test]
-fn a_result_handed_in_again_does_not_hold_the_row() {
+fn a_result_handed_in_again_does_not_wait_for_its_kind() {
+    let bench = Bench::new();
+    bench.host.refuse_edits(NoEdits::Parting);
+    let lingering = bench.orders(bench.owner, "file.linger", json!({}));
+    // Следующую работу взяли — значит, прежнюю уже отложили. И держать поток она будет до конца.
+    let endless = bench.orders(bench.owner, "sound.listen", json!({}));
+    bench.wait(endless, "отложили", is_running);
+    assert!(is_running(&bench.job(lingering).state));
+    bench.host.accept_edits(NoEdits::Parting);
+    let state = bench.ended(lingering);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    assert!(is_running(&bench.job(endless).state));
+}
+
+/// Понесли снова, а диск, на который смотрят перед сдачей, завис. Смотритель знает и о таком потоке: работу отменили — на его место встаёт новый и сдаёт
+/// остальное.
+#[test]
+fn a_dead_disk_does_not_hold_other_results() {
     let bench = Bench::impatient(4);
     let session = bench.host.session();
     bench.host.refuse_edits(NoEdits::Parting);
-    let lingering = bench.orders(bench.owner, "file.linger", json!({}));
-    // Следующую работу взяли — значит, прежнюю уже отложили.
+    let [stuck, other] = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    assert!(is_running(&bench.job(lingering).state));
-    // Диск виснет, пока единственный поток занят следующей: сдавать отложенное он ещё не начал.
     bench.is_dead.store(true, Ordering::SeqCst);
-    session.cancel_job(bench.owner, listening).unwrap();
-    bench.lingers.wait_for_work();
     bench.host.accept_edits(NoEdits::Parting);
-    let found = bench.relink(fake::voice().to_str().unwrap());
-    let found = bench.orders(bench.owner, relink::RELINK, found);
-    assert!(matches!(bench.ended(found), JobState::Done { .. }));
-    let began = Instant::now();
-    session.cancel_job(bench.owner, lingering).unwrap();
-    assert_eq!(bench.ended(lingering), JobState::Cancelled);
-    let next = bench.orders(bench.owner, "sound.listen", json!({}));
-    bench.wait(next, "новый поток", is_running);
-    // Прежний поток отпустят и сами ворота, но не скоро.
-    assert!(began.elapsed() < PATIENCE / 2, "нового потока не завели");
+    bench.lingers.wait_for_work();
+    bench.is_dead.store(false, Ordering::SeqCst);
     let before = bench.document();
+    session.cancel_job(bench.owner, stuck).unwrap();
+    assert_eq!(bench.ended(stuck), JobState::Cancelled);
+    let state = bench.ended(other);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    let after = bench.document();
+    assert_ne!(after, before);
     bench.lingers.open();
-    session.cancel_job(bench.owner, next).unwrap();
-    assert_eq!(bench.ended(next), JobState::Cancelled);
-    assert_eq!(bench.document(), before, "брошенный итог не лёг");
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        assert_eq!(bench.document(), after, "брошенный итог лёг");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Сдавать отложенное некому: тот, кто сдаёт, завис, а новых потоков больше не заводят. Готовое не висит вечно, а честно кончается отказом.
+#[test]
+fn a_result_nobody_can_hand_in_ends_honestly() {
+    let bench = Bench::impatient(0);
+    let session = bench.host.session();
+    bench.host.refuse_edits(NoEdits::Parting);
+    let [stuck, other] = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
+    bench.wait(listening, "отложили", is_running);
+    bench.is_dead.store(true, Ordering::SeqCst);
+    bench.host.accept_edits(NoEdits::Parting);
+    bench.lingers.wait_for_work();
+    session.cancel_job(bench.owner, stuck).unwrap();
+    assert_eq!(bench.ended(stuck), JobState::Cancelled);
+    assert_eq!(why(&bench.ended(other)), reasons::EXECUTORS_STUCK);
+    bench.lingers.open();
 }
 
 /// Служба упала — её работа кончилась отказом, а следующую сделает тот же поток.

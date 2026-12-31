@@ -59,7 +59,7 @@ impl Actions for Finder {
     }
 
     fn perform(&self, asked: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
-        let frozen = asked.frozen.as_ref().expect("просили о ветке");
+        let frozen = asked.frozen.first().expect("просили о ветке");
         Ok(Acted::Ordered(Box::new(JobOrder {
             input: Some(JobInput {
                 variant: frozen.variant,
@@ -431,45 +431,91 @@ fn a_file_takes_its_place_only_when_it_is_still_wanted() {
     }
 }
 
-/// Готовое уже переезжает: отменить поздно, и ничто, что случится за это время, не сделает случившееся неслучившимся. Работа, которой ещё есть что
-/// делать, после переезда снова отменяется, как любая.
+/// Остановиться велят, пока готовое встаёт на место. Просьбу принимают всегда: начатый переезд кончается, и если делать больше нечего, работа
+/// сделана, а если есть что — остального не будет. Переезд виден и сам по себе.
 #[test]
-fn a_file_on_its_way_can_not_be_called_back() {
-    let (desk, _, _) = desk();
-    let ann = desk.editor("ann");
-    let job = order(&ann, "find");
-    let run = start(&desk);
-    desk.host.begin_publishing(&run, &inputs).unwrap();
-    let seen = ann.session.job(ann.link, job).unwrap();
-    assert!(matches!(seen.state, JobState::Running { .. }) && !seen.can_cancel);
-    let refusal = desk.session.cancel_job(desk.window, job).unwrap_err();
-    assert_eq!(refusal.reason.as_deref(), Some(reasons::JOB_PUBLISHING));
-    desk.host.open(opened(film())).unwrap();
-    assert!(!run.should_stop());
-    let done = Outcome::Done(Some(json!("file")));
-    let settled = desk.host.finish_job(run, done, &InputVersions::new());
-    assert_eq!(settled, Settled::Accepted);
-    assert!(matches!(state(&ann, job), JobState::Done { .. }));
+fn a_stop_on_the_way_is_remembered() {
+    type Deed = fn(&Desk, &Client, JobId);
+    let cancel: Deed = |desk, _, job| desk.session.cancel_job(desk.window, job).unwrap();
+    let opens: Deed = |desk, _, _| drop(desk.host.open(opened(film())).unwrap());
+    let closes: Deed = |desk, _, _| desk.host.close_jobs(&[FIND]);
+    let forbids: Deed = |desk, _, _| {
+        let connector = ConnectorId::new("ann").unwrap();
+        desk.host
+            .set_rights(&connector, Rights::read(&DiskFiles, Vec::new()));
+    };
+    let silent: Deed = |_, _, _| ();
+    for (case, (deed, ends)) in [
+        (cancel, Some(JobState::Cancelled)),
+        (opens, Some(JobState::Outdated)),
+        (closes, Some(JobState::Cancelled)),
+        (forbids, None),
+        (silent, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let is_told = case < 4;
+        for is_last in [true, false] {
+            let (desk, _, _) = desk();
+            let ann = desk.editor("ann");
+            ann.listen(&[Topic::Jobs]);
+            let job = order(&ann, "find");
+            let run = start(&desk);
+            desk.host.begin_publishing(&run, &inputs).unwrap();
+            let seen = desk.session.job(desk.window, job).unwrap();
+            assert_eq!(seen.state, JobState::Publishing, "случай {case}");
+            assert!(seen.can_cancel);
+            let news = ann.news();
+            let is_shown = |body: &EventBody| matches!(body, EventBody::Job { job } if job.state == JobState::Publishing);
+            assert!(news.iter().any(is_shown), "{news:?}");
+            deed(&desk, &ann, job);
+            assert_eq!(run.should_stop(), is_told, "случай {case}");
+            let owner = desk.owner();
+            if is_told {
+                assert_eq!(state(&owner, job), JobState::Stopping, "случай {case}");
+            }
+            if is_last {
+                let done = Outcome::Done(Some(json!("file")));
+                let settled = desk.host.finish_job(run, done, &InputVersions::new());
+                assert_eq!(settled, Settled::Accepted, "случай {case}");
+                assert!(matches!(state(&owner, job), JobState::Done { .. }));
+                continue;
+            }
+            desk.host.end_publishing(&run);
+            assert_eq!(run.stop_flag().publishing(), None);
+            let next = desk.host.begin_publishing(&run, &inputs);
+            if is_told {
+                assert_eq!(next, Err(NotPublished::Stopped), "случай {case}");
+            } else {
+                next.unwrap();
+                desk.host.end_publishing(&run);
+            }
+            let done = Outcome::Done(Some(json!("rest")));
+            let ordered = run.versions().clone();
+            let settled = desk.host.finish_job(run, done, &ordered);
+            assert_eq!(settled == Settled::Accepted, !is_told, "случай {case}");
+            if let Some(ends) = &ends {
+                assert_eq!(state(&owner, job), *ends, "случай {case}");
+            }
+        }
+    }
+}
 
-    // Кусок за куском: между переездами работу можно и остановить.
-    let (desk, _, _) = self::desk();
-    let ann = desk.editor("ann");
-    let job = order(&ann, "pieces");
+/// Кусок за куском: каждый переезд смотритель считает отдельно.
+#[test]
+fn every_move_is_counted_on_its_own() {
+    let (desk, _, _) = desk();
+    order(&desk.editor("ann"), "pieces");
     let run = start(&desk);
+    let mut overseer = desk.host.ear_for_overseers();
     desk.host.begin_publishing(&run, &inputs).unwrap();
+    assert!(overseer.has_news(), "зависнуть можно и на переезде");
     let first = run.stop_flag().publishing().unwrap();
     desk.host.end_publishing(&run);
     assert_eq!(run.stop_flag().publishing(), None);
     desk.host.begin_publishing(&run, &inputs).unwrap();
     assert_ne!(run.stop_flag().publishing(), Some(first));
-    desk.host.end_publishing(&run);
-    desk.session.cancel_job(desk.window, job).unwrap();
-    assert!(run.should_stop());
-    let refused = desk.host.begin_publishing(&run, &inputs);
-    assert_eq!(refused, Err(NotPublished::Stopped));
-    let _ = desk
-        .host
-        .finish_job(run, Outcome::Stopped, &InputVersions::new());
 }
 
 /// Диск завис прямо на переезде: работу кончают без исполнителя и честно говорят, что чем кончилось, не знает никто. А тот, кого перестали ждать раньше,
@@ -486,6 +532,8 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
         refusal_of(state(&ann, job)).code,
         RefusalCode::OutcomeUnknown
     );
+    // Очнётся — увидит, что дальше делать незачем.
+    assert!(run.should_stop());
     drop(run);
 
     let job = order(&ann, "left");
@@ -528,4 +576,47 @@ fn a_told_result_is_checked_under_the_lock() {
             assert_eq!(settled, expected, "вход {entry}");
         }
     }
+}
+
+/// Служба, которой нужны все ветки сразу, и та, которой до проекта нет дела.
+struct Everywhere(Arc<std::sync::Mutex<Vec<Vec<VariantId>>>>);
+
+impl Actions for Everywhere {
+    fn list(&self) -> Vec<Capability> {
+        let whole = |id| Capability {
+            acts_on: ActsOn::Whole,
+            ..capability(id, CapabilityKind::Job, vec![Right::ReadProject])
+        };
+        vec![whole("project.tidy"), whole("models.fetch")]
+    }
+
+    fn is_about_project(&self, action: &str, _: &Value) -> bool {
+        action == "project.tidy"
+    }
+
+    fn perform(&self, asked: &Asked, action: &str, _: &Value) -> Result<Acted, Refusal> {
+        let seen = asked.frozen.iter().map(|own| own.variant).collect();
+        self.0.lock().unwrap().push(seen);
+        let order = JobOrder::new(action, Priority::Interactive);
+        Ok(Acted::Ordered(Box::new(order)))
+    }
+}
+
+/// Служба обо всём проекте получает все ветки одного мига, главная первой. Той, которой до проекта нет дела, не дают ничего.
+#[test]
+fn a_work_about_the_whole_project_gets_every_variant() {
+    let seen = Arc::default();
+    let (desk, _) = desk_with_cuts(film(), settings(), |own| Ports {
+        actions: Arc::new(Everywhere(Arc::clone(&seen))),
+        ..own
+    });
+    let owner = desk.owner();
+    let made = owner.act("aside", "variant.make", json!({ "name": "Aside" }));
+    let aside = VariantId(made.unwrap()["id"].as_u64().unwrap());
+    owner.act("tidy", "project.tidy", json!({})).unwrap();
+    owner.act("fetch", "models.fetch", json!({})).unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [vec![VariantId::MAIN, aside], vec![]]
+    );
 }

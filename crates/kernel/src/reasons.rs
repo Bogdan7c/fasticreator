@@ -136,6 +136,9 @@ operations::reasons! {
 
     // Службы.
     EXECUTORS_STUCK = "works.stuck", "Диск или другая часть системы не отвечает, и браться за такую работу пока некому. Повторить позже.";
+    HELPER_NOT_STARTED = "works.helper_not_started", "Помощник — отдельный процесс, которым работает служба, — не запустился. Что именно случилось, говорит why.";
+    TOO_MANY_ORDERS = "works.too_many", "Сразу составляют слишком много просьб. Повторить, когда дойдут прежние.";
+    PLACE_TAKEN = "works.place_taken", "Там, куда вставало готовое, уже лежит другой файл. Чужого не заменяют.";
     RESULT_NOT_STORED = "works.not_stored", "Готовое не записалось на диск. Что именно случилось, говорит why.";
     SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
     MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
@@ -213,7 +216,7 @@ operations::reasons! {
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
-    JOB_PUBLISHING = "job.publishing", "Работа уже ставит готовое на место, и отменить её поздно. Это мгновения.";
+    JOB_SILENT = "job.silent", "Работа слишком долго не подавала признаков жизни, и её остановили: чаще всего молчит диск или сеть. Сколько она молчала, говорит seconds.";
     JOB_IS_OVER = "job.is_over", "Работа уже закончена.";
     JOB_NOT_READY = "job.not_ready", "Работа ещё ждёт других.";
     JOB_WRONG_STATE = "job.wrong_state", "Из этого состояния работу так не перевести.";

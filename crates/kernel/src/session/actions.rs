@@ -266,7 +266,7 @@ pub(super) struct Begun {
     project: ProjectTurn,
     work: WorkVersion,
     capability: Capability,
-    frozen: Option<Frozen>,
+    frozen: Vec<Frozen>,
     /// Держится ли просьба за этот проект.
     is_about_project: bool,
 }
@@ -386,8 +386,9 @@ impl Session {
                 inside.check_event(seen)?;
             }
             let frozen = match ground {
-                Ground::One(site) if is_job => Some(inside.frozen(site.variant)?),
-                _ => None,
+                _ if !is_job || seen.is_none() => Vec::new(),
+                Ground::One(site) => vec![inside.frozen(site.variant)?],
+                Ground::Whole => inside.frozen_all(),
             };
             let project = ProjectTurn(inside.world.number);
             Ok::<_, Halted>((ground, project, inside.branches.work_version(), frozen))

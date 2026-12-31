@@ -116,7 +116,7 @@ fn done_means_the_model_is_here() {
     assert!(bench.models.started().is_empty());
 }
 
-/// Модель скачана и как раз встаёт на место. Отменить это поздно, а второй заказ той же ждёт и второй раз за ней не ходит. Узнают о ней раньше, чем
+/// Модель скачана и как раз встаёт на место. Передумали в этот миг — она всё равно встанет, а второй заказ той же ждёт и второй раз за ней не ходит. Узнают о ней раньше, чем
 /// работа скажет «готово».
 #[test]
 fn a_model_on_its_way_is_not_fetched_again() {
@@ -131,8 +131,7 @@ fn a_model_on_its_way_is_not_fetched_again() {
     bench.models.finish(HOLDER, Ok(()));
     gate.wait_for_work();
     let session = bench.host.session();
-    let refused = session.cancel_job(bench.owner, first).unwrap_err();
-    assert_eq!(reason(&refused), reasons::JOB_PUBLISHING);
+    session.cancel_job(bench.owner, first).unwrap();
     let second = bench.orders(bench.owner, models::FETCH, input);
     bench.wait(second, "второй взялся", is_running);
     let known = bench.engine.known_models().clone();
@@ -198,4 +197,54 @@ fn the_window_hears_only_news_about_models() {
     known.ask_to_look();
     assert!(ear.wait_for_news(PATIENCE), "о модели не сказали");
     assert_ne!(known.version(), version);
+}
+
+/// Просили две модели, а передумали, пока первая вставала на место. Она остаётся, а за второй уже не идут.
+#[test]
+fn the_rest_is_not_fetched_after_a_stop_on_the_way() {
+    let bench = Bench::new();
+    let gate = Gate::default();
+    bench.models.before_publishing({
+        let gate = gate.clone();
+        move || gate.pass()
+    });
+    let job = bench.orders(
+        bench.owner,
+        models::FETCH,
+        json!({ "models": [HOLDER, EDGE] }),
+    );
+    bench.models.finish(HOLDER, Ok(()));
+    gate.wait_for_work();
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, job).unwrap();
+    gate.open();
+    assert_eq!(bench.ended(job), JobState::Cancelled);
+    bench.quiet(models::FETCH);
+    assert_eq!(bench.models.started(), [HOLDER]);
+    let shelf = &bench.engine.works.tools().models;
+    let model = shelf.known().catalogue().tracking[0].clone();
+    assert_eq!(
+        (model.id.as_str(), shelf.look_at(&model)),
+        (HOLDER, Presence::Ready)
+    );
+}
+
+/// Модели одни на все проекты: просят о них, не называя, что видели, и смена проекта посреди просьбы ей не помеха.
+#[test]
+fn models_are_not_about_the_project() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let action = |name: &str| Action {
+        operation: OperationId::new(name).unwrap(),
+        seen: None,
+        action: models::FETCH.to_owned(),
+        input: json!({ "models": [HOLDER] }),
+    };
+    let placing = session.begin_order(bench.owner, action("before"), Default::default());
+    let placing = placing.unwrap();
+    bench.host.open(Opened::new(spoken_film().0)).unwrap();
+    let job = placing.place().unwrap();
+    bench.models.finish(HOLDER, Ok(()));
+    let state = bench.ended(job);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
 }
