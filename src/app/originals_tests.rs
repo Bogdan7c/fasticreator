@@ -237,13 +237,40 @@ fn a_repeat_waits_for_what_was_cleared() {
     until(&mut bench.window, "конца отрезка", |_| {
         device.state().phase != PlaybackPhase::Playing
     });
-    assert_ne!(
-        device.state().phase,
-        PlaybackPhase::Playing,
-        "играть нечего"
-    );
     bench.finish();
     until(&mut bench.window, "повтора", |_| {
         device.state().phase == PlaybackPhase::Playing
     });
+}
+
+/// Готовность пересчитывают в своём потоке, и до ответа о ней никто не знает. Прежнее «готово» здесь не повторяют: полку могли и почистить.
+#[test]
+fn readiness_is_not_claimed_while_it_is_counted_again() {
+    let mut bench = Bench::new("originals-recount");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    let is_ready =
+        |window: &mut Window| checked(window).is_some_and(|own| own.work == OriginalsWork::Ready);
+    until(&mut bench.window, "готовности", is_ready);
+    let known = bench.window.app().engine_ports.ahead().clone();
+    until(
+        &mut bench.window,
+        "кадра посреди пересчёта",
+        |window| {
+            known.cleared(CacheKind::Originals);
+            window.harness.step();
+            // Ответа нет и после кадра — не было его и посреди него.
+            if known.frames.settled().is_none() {
+                assert!(!is_ready(window), "готовым назвали непосчитанное");
+                return true;
+            }
+            false
+        },
+    );
+    until(&mut bench.window, "готовности", is_ready);
 }

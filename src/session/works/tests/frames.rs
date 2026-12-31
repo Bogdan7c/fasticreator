@@ -286,6 +286,37 @@ fn what_was_cleared_on_the_way_is_drawn_again() {
     }));
 }
 
+/// Место кончилось посреди отрезка, а перед этим полку успели очистить. И здесь готовым зовут только то, что на ней лежит.
+#[test]
+fn a_range_that_waits_for_room_counts_what_lies_on_the_shelf() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.bench.chosen.lock().unwrap().ahead.in_background = false;
+    lab.shows();
+    let prints: Vec<_> = (0..2).map(|part| lab.print_of(part)).collect();
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "9s"));
+    lab.gets_clean(1);
+    lab.renders(&lab.film_at(2), prints[0]);
+    let second = lab.film_at(3);
+    let clear = json!({ "kinds": ["frames"] });
+    let clearing = lab.bench.orders(lab.bench.owner, CLEAR, clear);
+    assert!(matches!(lab.bench.ended(clearing), JobState::Done { .. }));
+    lab.fills_cache(true);
+    lab.renders(&second, prints[1]);
+    assert_eq!(counts(&lab.row(job)), [1, 2, 0, 0]);
+
+    lab.fills_cache(false);
+    let mut drawn = [4, 5].map(|number| {
+        let task = lab.film_at(number);
+        lab.renders(&task, task.print().unwrap_or(prints[0]));
+        task.part
+    });
+    drawn.sort_unstable();
+    assert_eq!(drawn, [0, 2], "стёртое и недостающее");
+}
+
 /// Отрезка в монтаже нет, готовые кадры выключены, такого монтажа не бывает: отказывают сразу и по имени.
 #[test]
 fn an_impossible_range_is_refused_at_once() {

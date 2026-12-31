@@ -155,7 +155,11 @@ impl EditorApp {
         if has_news {
             self.tell_exports();
         }
-        for export in self.export_ui.in_sight().to_vec() {
+        let in_sight = self.export_ui.in_sight().to_vec();
+        if !in_sight.is_empty() {
+            self.exports_report.saw_the_list();
+        }
+        for export in in_sight {
             self.exports_report.saw(export);
             self.exports.queue().saw(export);
         }

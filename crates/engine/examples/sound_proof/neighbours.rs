@@ -141,6 +141,8 @@ fn write_again(order: Order, enough: &AtomicBool) -> Result<Done, String> {
             match news {
                 ExportNews::Finished { .. } => amount += 1.0,
                 ExportNews::Failed { reason, .. } => outcome = Err(format!("{reason:?}")),
+                // Замер слышит о каждом видео сразу, и забывать ему нечего.
+                ExportNews::Forgotten => {}
             }
         }
         thread::sleep(ASKING);

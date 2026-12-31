@@ -65,17 +65,31 @@ impl Counted {
         }
     }
 
-    /// `share` — готовая доля куска, который рисуют прямо сейчас. Сколько бы она ни была, готов он, только когда ляжет на полку.
-    fn work(&self, share: f32) -> OriginalsWork {
-        if self.has_lost {
+    /// `share` — готовая доля куска, который рисуют прямо сейчас. Сколько бы она ни была, готов он, только когда ляжет на полку. `is_settled` — не пересчитывают ли это прямо сейчас:
+    /// тогда прежнему итогу не верят, полку могли и почистить.
+    fn work(&self, share: f32, is_settled: IsSettled) -> OriginalsWork {
+        if is_settled == IsSettled::No {
+            self.progress(share)
+        } else if self.has_lost {
             OriginalsWork::Failed
         } else if self.count > 0 && self.ready == self.count {
             OriginalsWork::Ready
         } else {
-            let done = self.ready as f32 + share;
-            OriginalsWork::Rendering((done / self.count.max(1) as f32).min(1.0))
+            self.progress(share)
         }
     }
+
+    fn progress(&self, share: f32) -> OriginalsWork {
+        let done = self.ready as f32 + share;
+        OriginalsWork::Rendering((done / self.count.max(1) as f32).min(1.0))
+    }
+}
+
+/// Досчитан ли план монтажа, который на экране.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IsSettled {
+    Yes,
+    No,
 }
 
 impl OriginalsDesk {
@@ -161,6 +175,11 @@ impl EditorApp {
         // Верят только досчитанному плану этой самой версии: прежний назвал бы готовым то, чего в монтаже уже нет.
         let plan = known.frames.settled();
         let plan = plan.filter(|plan| plan.version() == Some(&version));
+        let is_settled = if plan.is_some() {
+            IsSettled::Yes
+        } else {
+            IsSettled::No
+        };
         let is_new = |plan: &Arc<FramesPlan>| {
             let counted = check.counted.as_ref();
             counted.is_none_or(|counted| !Arc::ptr_eq(&counted.plan, plan))
@@ -170,21 +189,20 @@ impl EditorApp {
         }
         let mut strip = ReadyStrip::default();
         let mut work = OriginalsWork::Rendering(0.0);
-        let is_settled = known.frames.settled().is_some();
         if let Some(counted) = &check.counted {
             let now = rendering(&known.preparing, FramesShelf::Originals);
             strip.rendering = now.and_then(|(order, share)| {
                 Some((counted.plan.checked_place_of(&order, range)?, share))
             });
             strip.settled = Arc::clone(&counted.strip);
-            work = counted.work(strip.rendering.map_or(0.0, |(_, share)| share));
+            let share = strip.rendering.map_or(0.0, |(_, share)| share);
+            work = counted.work(share, is_settled);
         }
         self.state.originals = Some(OriginalsCheck {
             range: check.range,
             work,
         });
-        // Полку могли почистить, и план об этом ещё считают: запустить показ по прежнему нельзя.
-        self.play_check(is_settled && work == OriginalsWork::Ready);
+        self.play_check(work == OriginalsWork::Ready);
         Some(strip)
     }
 

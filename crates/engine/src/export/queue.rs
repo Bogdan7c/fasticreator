@@ -341,6 +341,8 @@ pub enum ExportNews {
         file: String,
         reason: HelperFailure,
     },
+    /// Строку, которую никто не видел, пришлось забыть: их набралось слишком много. Повторить её уже нельзя.
+    Forgotten,
 }
 
 /// Почему повтор не записали.
@@ -355,8 +357,8 @@ pub(crate) enum NotEnlisted {
 /// Столько итогов ждут, пока о них расскажут. Рассказывать некому, пока окно свёрнуто, а у службы без окна — никогда, и без конца их не копят. Не настройка: серию такой длины человек не
 /// заказывает, а место это занимает один раз, около мегабайта.
 const NEWS_AT_MOST: usize = 10_000;
-/// Сколько неудач держать, пока их никто не видел. Не настройка: это предел памяти, каждая помнит целый проект.
-const UNSEEN_AT_MOST: usize = 1_000;
+/// Больше законченных строк не держат, даже если их никто не видел, — разве что человек сам велел помнить больше. Не настройка: это предел памяти, каждая помнит целый проект.
+const FINISHED_AT_MOST: usize = 1_000;
 
 pub struct ExportQueue {
     runner: Box<dyn ExportRunner>,
@@ -370,6 +372,8 @@ pub struct ExportQueue {
     next_id: u64,
     /// Сколько раз исполнители подали голос.
     heard: u64,
+    /// Смотреть на список некому.
+    is_unwatched: bool,
 }
 
 impl ExportQueue {
@@ -384,6 +388,7 @@ impl ExportQueue {
             active: None,
             next_id: 1,
             heard: 0,
+            is_unwatched: false,
         }
     }
 
@@ -584,25 +589,27 @@ impl ExportQueue {
         }
     }
 
-    /// Держит столько законченных, сколько велено: каждая помнит целый проект. Неудача, которую ещё не видели, места не уступает: человек узнаёт о ней отсюда.
+    /// Держит столько законченных, сколько велено: каждая помнит целый проект. Предел действует на увиденное. Сорвавшееся и отменённое, которых человек ещё не видел, остаются: о них
+    /// узнают отсюда, и повторяют их отсюда же. Готовое место уступает сразу: повторять в нём нечего.
     fn forget_the_oldest(&mut self) {
-        let is_unseen =
-            |job: &ExportJob| matches!(job.phase, ExportPhase::Failed(_)) && !job.is_seen;
-        let finished = || self.jobs.iter().filter(|job| !job.phase.is_unfinished());
-        let unseen = finished().filter(|job| is_unseen(job)).count();
-        let mut extra = finished().count().saturating_sub(self.kept);
-        // Без человека неудачи копились бы без конца.
-        let mut too_many = unseen.saturating_sub(UNSEEN_AT_MOST);
-        self.jobs.retain(|job| {
-            let limit = if is_unseen(job) {
-                &mut too_many
-            } else {
-                &mut extra
-            };
-            let goes = *limit > 0 && !job.phase.is_unfinished();
-            *limit -= usize::from(goes);
-            !goes
-        });
+        let is_unseen = |job: &ExportJob| {
+            let is_lost = matches!(job.phase, ExportPhase::Failed(_) | ExportPhase::Cancelled);
+            is_lost && !job.is_seen && !self.is_unwatched
+        };
+        let finished = self.jobs.iter().filter(|job| !job.phase.is_unfinished());
+        let (unseen, seen): (Vec<_>, Vec<_>) = finished.partition(|job| is_unseen(job));
+        // Предел общий, и первым уступает увиденное. Человек велел помнить больше — больше и помнят.
+        let limit = FINISHED_AT_MOST.max(self.kept);
+        let kept = self.kept.min(limit.saturating_sub(unseen.len()));
+        let ids = |jobs: &[&ExportJob], extra: usize| -> Vec<ExportJobId> {
+            jobs.iter().take(extra).map(|job| job.id).collect()
+        };
+        let old = ids(&seen, seen.len().saturating_sub(kept));
+        let lost = ids(&unseen, unseen.len().saturating_sub(limit));
+        let goes = |id| old.contains(&id) || lost.contains(&id);
+        self.jobs.retain(|job| !goes(job.id));
+        let told = lost.into_iter().map(|id| (id, ExportNews::Forgotten));
+        self.news.extend(told);
         let old = self.news.len().saturating_sub(NEWS_AT_MOST);
         self.news.drain(..old);
     }
@@ -624,11 +631,9 @@ impl ExportQueue {
         }
     }
 
-    /// То же, если о ней знают по попытке.
-    pub(crate) fn saw_attempt(&mut self, attempt: &Attempt) {
-        if let Some(id) = self.job_of(attempt).map(|job| job.id) {
-            self.saw(id);
-        }
+    /// Списка перед глазами ни у кого нет: владелец читает терминал. Ждать, пока строки увидят, незачем.
+    pub(crate) fn is_never_watched(&mut self) {
+        self.is_unwatched = true;
     }
 
     /// Забирает события идущего экспорта и запускает следующий. Двигать очередь могут несколько хозяев: итоги дождутся того,

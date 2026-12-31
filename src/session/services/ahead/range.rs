@@ -299,6 +299,12 @@ fn one_course(
         let mut say = |share: f32| say(share_of_files + share * (1.0 - share_of_files));
         parts.draw(document, underway, begun, &mut say)?
     };
+    let mut begun = begun;
+    if lack.is_some() {
+        // Просьба остаётся ждать, а полку за это время могли почистить: стёртое ждёт вместе с недостающим.
+        let swept = parts.take_swept(&mut begun.settled, underway);
+        begun.left.extend(swept);
+    }
     rows.push(row_of(asked.shelf, &begun.settled, begun.left.len()));
     Ok(Course {
         rows,

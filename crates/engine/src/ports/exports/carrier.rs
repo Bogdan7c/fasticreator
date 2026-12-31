@@ -74,6 +74,9 @@ impl ExportWorker {
         let mut ear = host.ear_for_executors(&[EXPORT]);
         let waker = ear.waker();
         let is_over = Arc::<AtomicBool>::default();
+        if owner == OwnerReads::TheTerminal {
+            desk.queue().is_never_watched();
+        }
         let mut carrier = Carrier {
             host: host.weak(),
             desk,
@@ -193,7 +196,7 @@ impl Carrier {
                 Some(Outcome::Done(Some(output)))
             }
             ExportPhase::Failed(reason) => {
-                self.tell_the_owner(&reason, &carried.attempt);
+                self.tell_the_owner(&reason);
                 Some(Outcome::Failed(not_written(&reason)))
             }
             ExportPhase::Cancelled => Some(Outcome::Stopped),
@@ -222,11 +225,9 @@ impl Carrier {
 
     /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. В чёрный ящик провал заносят отсюда: журнал
     /// помощника туда не попадает, а кадра, который сделал бы это за нас, у свёрнутого окна нет.
-    fn tell_the_owner(&self, reason: &HelperFailure, attempt: &Attempt) {
+    fn tell_the_owner(&self, reason: &HelperFailure) {
         if self.owner == OwnerReads::TheTerminal {
             eprintln!("Видео не записалось: {reason:?}");
-            // Списка перед глазами у него нет, и держать строку ради него незачем.
-            self.desk.queue().saw_attempt(attempt);
         }
         trace::event(&media_engine::journal::EXPORT_FAILED)
             .about(trace::JobId::fresh())

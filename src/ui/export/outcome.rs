@@ -9,7 +9,11 @@ use crate::{
 };
 
 #[derive(Debug, Default)]
-pub struct ExportsReport(Vec<(ExportJobId, ExportNews)>);
+pub struct ExportsReport {
+    news: Vec<(ExportJobId, ExportNews)>,
+    /// Сколько строк забыли раньше, чем их увидели.
+    forgotten: usize,
+}
 
 /// Строка внизу окна и подробность, которая в неё не поместилась.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,24 +26,53 @@ impl ExportsReport {
     pub fn add(&mut self, export: ExportJobId, news: ExportNews) {
         // Строку повторили: прежний её итог уже ничего не значит.
         self.saw(export);
-        self.0.push((export, news));
+        match news {
+            ExportNews::Forgotten => self.forgotten += 1,
+            news => self.news.push((export, news)),
+        }
     }
 
     /// Человек увидел, чем кончилось это видео.
     pub fn saw(&mut self, export: ExportJobId) {
-        self.0.retain(|(own, _)| *own != export);
+        self.news.retain(|(own, _)| *own != export);
+    }
+
+    /// Человек видел сам список. Забытых строк в нём нет, и больше о них узнать неоткуда.
+    pub fn saw_the_list(&mut self) {
+        self.forgotten = 0;
     }
 
     /// Ждать ли человека. Об одном готовом видео хватит и мелькнувшей строки, а о срыве и об итоге серии он должен узнать, когда бы ни вернулся.
     pub fn waits_for_person(&self) -> bool {
         let has_failed = |(_, news): &(_, ExportNews)| matches!(news, ExportNews::Failed { .. });
-        self.0.len() > 1 || self.0.iter().any(has_failed)
+        self.forgotten > 0 || self.news.len() > 1 || self.news.iter().any(has_failed)
     }
 
     /// `None` — рассказывать не о чем.
     pub fn told(&self) -> Option<Told> {
+        let forgotten = match self.forgotten {
+            0 => return self.told_of_rows(),
+            1 => "1 more video was not exported and is no longer in the list.".to_owned(),
+            count => {
+                format!("{count} more videos were not exported and are no longer in the list.")
+            }
+        };
+        let Some(Told { line, detail }) = self.told_of_rows() else {
+            return Some(Told {
+                line: forgotten,
+                detail: None,
+            });
+        };
+        Some(Told {
+            line: format!("{}. {forgotten}", line.trim_end_matches('.')),
+            detail: detail.map(|own| format!("{own}\n{forgotten}")),
+        })
+    }
+
+    /// О видео, у которых есть имя.
+    fn told_of_rows(&self) -> Option<Told> {
         let (mut ready, mut failed, mut unimproved) = (Vec::new(), Vec::new(), Vec::new());
-        for (_, news) in &self.0 {
+        for (_, news) in &self.news {
             match news {
                 ExportNews::Finished {
                     file,
@@ -51,6 +84,8 @@ impl ExportsReport {
                 ExportNews::Failed { file, reason } => {
                     failed.push((file.as_str(), notices::helper_failure_text(reason)));
                 }
+                // Считают их отдельно: имён у них уже нет.
+                ExportNews::Forgotten => {}
             }
         }
         let left = unimproved_text(&unimproved);
@@ -163,5 +198,24 @@ mod tests {
         both.add(ExportJobId::of_tests(1), ready("b.mp4"));
         assert_eq!(both.told().unwrap().line, "Exported b.mp4");
         assert!(!both.waits_for_person());
+    }
+    /// Строк набралось столько, что часть забыли раньше, чем их увидели. Итог говорит сколько и ждёт человека: в списке их больше нет, и повторить их можно только заново.
+    #[test]
+    fn rows_forgotten_unseen_are_counted() {
+        let mut long = report([failed("a.mp4"), failed("b.mp4"), failed("c.mp4")]);
+        for number in 0..2 {
+            long.add(ExportJobId::of_tests(number), ExportNews::Forgotten);
+        }
+        let told = long.told().unwrap();
+        assert_eq!(
+            told.line,
+            "Export of c.mp4 failed. The disk is full. 2 more videos were not exported and are no longer in the list."
+        );
+        assert!(long.waits_for_person());
+        // Список открыли: больше о них там ничего не увидеть.
+        long.saw_the_list();
+        long.saw(ExportJobId::of_tests(2));
+        assert_eq!(long.told(), None);
+        assert!(!long.waits_for_person());
     }
 }
