@@ -296,13 +296,11 @@ fn switching_one_of_two_clips_of_a_file_tries_again() {
             care: VoiceCare::default().with_cleaning(percent),
         });
     };
-    let rounds = |own: &Studio| own.bench.engine.voices().rounds();
-    let notices = |what: &str| {
-        let before = rounds(&studio);
-        studio.until(what, |own| rounds(own) > before);
+    let notices = |clips: usize, what: &str| {
+        studio.until(what, |own| own.bench.engine.voices().clips_seen() == clips);
     };
     cleans_second(100.0);
-    notices("о втором узнали");
+    notices(2, "о втором узнали");
     assert!(
         studio.is(0, "failed"),
         "сам по себе второй клип ничего не меняет"
@@ -311,7 +309,7 @@ fn switching_one_of_two_clips_of_a_file_tries_again() {
 
     studio.voices.answer(VoiceAnswer::Cleaned);
     cleans_second(0.0);
-    notices("выключили");
+    notices(1, "выключили");
     assert!(studio.is(0, "failed"));
     cleans_second(100.0);
     studio.until("попробовали снова", |own| {
