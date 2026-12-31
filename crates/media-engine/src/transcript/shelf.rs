@@ -6,11 +6,7 @@ use crate::{
     time::{MediaRange, MediaTime},
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    ops::Range,
-    path::PathBuf,
-};
+use std::{fs, io, ops::Range, path::PathBuf};
 
 #[derive(Serialize, Deserialize)]
 struct SpokenFile {
