@@ -2,7 +2,7 @@
 //! терял, затирал или держал в заложниках.
 use super::{
     asked::another_marks,
-    close::{saved_and_edited, wait_for_close},
+    close::{GatedWriter, saved_and_edited, wait_for_close},
     foreign::{foreign, markers_in, neighbour_saves_as, save, writer},
     *,
 };
@@ -69,6 +69,43 @@ fn with_the_rescued_copy(own: &TempDir) -> (EditorApp, PathBuf) {
     next.wait_for_opening();
     assert_eq!(next.document().markers().len(), 1);
     (next, copy)
+}
+
+/// Автосохранение выключено. Метку поставили и отменили: терять нечего, но номер её дописывают в файл. Пока он пишется, вышла ещё одна
+/// правка. Записывать её никто не просил: о ней спрашивают, а файл прежний.
+#[test]
+fn waiting_for_the_numbers_is_not_a_consent_to_save() {
+    let directory = TempDir::new("numbers-consent");
+    let path = directory.file("film.fcreator");
+    let (started, writes) = mpsc::channel();
+    let (proceed, permission) = mpsc::channel();
+    let gated = GatedWriter {
+        started,
+        proceed: permission,
+    };
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(gated));
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save);
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+    writes.recv_timeout(AT_ONCE).unwrap();
+    edit_document(&mut app, 2.0);
+    app.controller.undo().unwrap();
+
+    app.request_close();
+    writes.recv_timeout(AT_ONCE).expect("счёт не дописывают");
+    edit_document(&mut app, 3.0);
+    // Второе разрешение — на случай, если редактор всё-таки возьмётся за документ.
+    proceed.send(()).unwrap();
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+
+    assert_eq!(markers_in(&path), 1, "записали без спроса");
+    assert_eq!(app.save.question(), Some(PendingIntent::CloseWindow));
+    assert!(!app.save.take_close_approval());
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    assert_eq!(markers_in(&path), 1);
 }
 
 /// Диск завис: три попытки открыть тот же файл подряд, и от каждой можно отказаться сразу. Диск ожил, а прежние попытки так и висят, — четвёртая

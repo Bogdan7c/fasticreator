@@ -102,7 +102,7 @@ impl ProjectDesk {
         let is_behind = self.has_file() && person.view().has_unkept_numbers;
         let is_counting = person.view().is_counting;
         if is_counting || is_behind && self.start_write(person, events, Purpose::Counter) {
-            self.after_write = Some(Waiting::writing(intent));
+            self.after_write = Some(Waiting::judging(intent));
         } else {
             self.carry_out(intent, person, events);
         }

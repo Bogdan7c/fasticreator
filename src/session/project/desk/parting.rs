@@ -37,8 +37,8 @@ pub(super) struct Waiting {
 pub(super) enum Leftover {
     /// Записать и их: человек выбрал «Save» или включил автосохранение.
     Write,
-    /// Спросить: согласия на запись никто не давал.
-    Ask,
+    /// Рассудить заново, как будто попросили только что. Ждали чужой записи или одного счёта номеров, и согласия записать документ в этом нет.
+    JudgeAgain,
 }
 
 /// Чем хотели заменить проект.
@@ -56,10 +56,10 @@ impl Waiting {
         }
     }
 
-    const fn asking(intent: PendingIntent) -> Self {
+    pub(super) const fn judging(intent: PendingIntent) -> Self {
         Self {
             intent,
-            leftover: Leftover::Ask,
+            leftover: Leftover::JudgeAgain,
         }
     }
 }
@@ -148,7 +148,7 @@ impl ProjectDesk {
                 self.after_write = Some(match allowed {
                     Unsaved::Save => Waiting::writing(intent),
                     Unsaved::Refuse | Unsaved::Discard(_) | Unsaved::KeepCopy => {
-                        Waiting::asking(intent)
+                        Waiting::judging(intent)
                     }
                 });
             }
@@ -206,8 +206,14 @@ impl ProjectDesk {
                 self.after_write = None;
                 self.request(waiting.intent, person, events);
             }
+            SaveState::Dirty | SaveState::SaveFailed
+                if waiting.leftover == Leftover::JudgeAgain =>
+            {
+                self.after_write = None;
+                self.request(waiting.intent, person, events);
+            }
             // Документ успел измениться: без ещё одной записи пропали бы правки, сделанные во время этой.
-            SaveState::Dirty if has_work && waiting.leftover == Leftover::Write => {
+            SaveState::Dirty if has_work => {
                 if !self.start_write(person, events, Purpose::User) {
                     self.return_to_question();
                 }
