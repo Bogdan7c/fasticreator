@@ -602,6 +602,7 @@ impl EditorApp {
             examine: services.examine,
             drafts: services.drafts,
             afresh: Default::default(),
+            objects: services.object_tools,
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());
@@ -637,6 +638,7 @@ impl EditorApp {
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
+        engine_ports.objects().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,

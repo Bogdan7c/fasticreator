@@ -5,6 +5,7 @@ use super::{
 use crate::{
     engine::{
         models::fake::FakeModels,
+        object_tracking::fake::FakeObjectTracking,
         ports::{Kit, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
@@ -17,10 +18,18 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
+    session::services::objects::{Objects, Seeking, networks::Searching},
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
-use media_engine::{Gpu, Neural, test_support::media};
+use media_engine::{
+    Gpu, Neural,
+    error::EngineError,
+    test_support::media,
+    time::MediaTime,
+    tracking::{Sighting, TrackOrder, Trust},
+};
+use projection::Quad;
 use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
@@ -142,6 +151,77 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
+/// больше не нужен.
+pub fn objects(tracker: &FakeObjectTracking) -> Objects {
+    let tracker = tracker.clone();
+    Objects::sought_by(Arc::new(move |order, seeking| {
+        let number = tracker.begin(order.clone());
+        let ended = follow_fake(&tracker, number, seeking);
+        let mut state = tracker.state();
+        state.orders.remove(&number);
+        state.progress.remove(&number);
+        ended.map_err(|error| seeking.failed(&error))
+    }))
+}
+
+fn follow_fake(
+    tracker: &FakeObjectTracking,
+    number: u64,
+    seeking: &Seeking<'_>,
+) -> Result<(), EngineError> {
+    let mut told = 0;
+    while seeking.is_wanted() {
+        let progress = tracker.state().progress.get(&number).cloned();
+        let progress = progress.ok_or(EngineError::Cancelled)?;
+        for sighting in progress.sightings.iter().skip(told) {
+            seeking.sees(sighting, progress.share);
+        }
+        told = told.max(progress.sightings.len());
+        if let Some(outcome) = progress.outcome {
+            return outcome;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Err(EngineError::Cancelled)
+}
+
+/// Трекер, который отвечает сразу: предмет на каждом кадре там же, где его обвели, только едет вправо на сотую долю картинки в секунду.
+pub fn prompt_tracker() -> FakeObjectTracking {
+    let tracker = FakeObjectTracking::default();
+    answer_at_once(&tracker);
+    tracker
+}
+
+/// То же от трекера, который уже есть у окна.
+pub fn answer_at_once(tracker: &FakeObjectTracking) {
+    tracker.state().answers = Some(sliding);
+}
+
+/// Кадров в секунду у подставного видео.
+const FRAMES_PER_SECOND: i64 = 30;
+
+fn sliding(order: &TrackOrder) -> Vec<Sighting> {
+    let step = media_engine::time::TICKS_PER_SECOND / FRAMES_PER_SECOND;
+    let frames = order.span.start.ticks() / step..order.span.end.ticks() / step;
+    let sighting = |frame| {
+        let from = MediaTime::from_ticks(frame * step);
+        let passed = from.as_secs_f64() - order.at.as_secs_f64();
+        let [x, y] = order.outline.center;
+        let center = [x + 0.01 * passed, y];
+        Sighting {
+            from,
+            center,
+            scale: 1.0,
+            rotation_degrees: 0.0,
+            surface: Quad::upright(center, order.outline.size),
+            is_surface_sure: true,
+            trust: Trust::Sure,
+        }
+    };
+    frames.map(sighting).collect()
+}
+
 /// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     Tools {
@@ -152,6 +232,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         afresh: Default::default(),
+        objects: Default::default(),
     }
 }
 
@@ -160,6 +241,10 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        objects: Searching {
+            network: None,
+            pace: None,
+        },
     })
 }
 

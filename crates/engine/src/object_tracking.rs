@@ -1,13 +1,15 @@
 //! Слежение за предметом глазами приложения: кто ищет и как идёт поиск.
 use crate::model::{
+    ids::MediaId,
     mask::MaskVector,
     project::TrackPlace,
+    time::{Time, TimeSpan},
     tracking::{Corners, MotionPath, Outline, PathPoint, Pose, Trust},
 };
 use media_engine::{
     Neural,
     time::MediaRange,
-    tracking::{self as engine, Recognition, TrackOrder, Tracker, TrackingProgress},
+    tracking::{self as engine, Recognition, Sighting, TrackOrder, Tracker, TrackingProgress},
 };
 use std::path::PathBuf;
 
@@ -46,9 +48,37 @@ impl ObjectTracking for GpuObjectTracking {
     }
 }
 
-/// Заказ движку на то, что обвели в окне. Без `recognition` предмет ищет один обычный трекер.
+/// Что обвели в файле и какую его часть смотреть. От монтажа это не зависит: клип могли подвинуть, а предмет в файле всё там же.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sought {
+    pub source: MediaId,
+    /// Кадр файла, на котором обвели.
+    pub drawn_at: Time,
+    pub outline: Outline,
+    pub span: TimeSpan,
+}
+
+impl From<&TrackPlace> for Sought {
+    fn from(place: &TrackPlace) -> Self {
+        let &TrackPlace {
+            clip: _,
+            source,
+            drawn_at,
+            outline,
+            span,
+        } = place;
+        Self {
+            source,
+            drawn_at,
+            outline,
+            span,
+        }
+    }
+}
+
+/// Заказ движку. Без `recognition` предмет ищет один обычный трекер.
 pub fn order_for(
-    place: &TrackPlace,
+    place: &Sought,
     file: PathBuf,
     profile: Option<color::Profile>,
     recognition: Option<Recognition>,
@@ -74,27 +104,31 @@ pub fn order_for(
 
 /// Путь рамки `outline` для документа. `None` — кадров ещё нет.
 pub fn path_of(progress: &TrackingProgress, outline: &Outline) -> Option<MotionPath> {
-    let points = progress.sightings.iter().map(|sighting| {
-        let pose = Pose {
-            place: MaskVector::new(sighting.center[0] as f32, sighting.center[1] as f32),
-            scale: sighting.scale as f32,
-            rotation: sighting.rotation_degrees as f32,
-        };
-        // Предмет, повёрнутый ребром, может дать сложенные в линию углы: наклона там нет.
-        let surface = Corners::from(sighting.surface).sound();
-        PathPoint {
-            from: to_project_time(sighting.from),
-            pose,
-            surface: surface.unwrap_or_else(|| outline.corners_at(&pose)),
-            is_surface_sure: sighting.is_surface_sure && surface.is_some(),
-            trust: match sighting.trust {
-                engine::Trust::Sure => Trust::Sure,
-                engine::Trust::Doubtful => Trust::Doubtful,
-                engine::Trust::Hidden => Trust::Hidden,
-            },
-        }
-    });
+    let points = progress.sightings.iter();
+    let points = points.map(|sighting| point_of(sighting, outline));
     MotionPath::new(points.collect())
+}
+
+/// Рамка `outline` на одном кадре — словами документа.
+pub fn point_of(sighting: &Sighting, outline: &Outline) -> PathPoint {
+    let pose = Pose {
+        place: MaskVector::new(sighting.center[0] as f32, sighting.center[1] as f32),
+        scale: sighting.scale as f32,
+        rotation: sighting.rotation_degrees as f32,
+    };
+    // Предмет, повёрнутый ребром, может дать сложенные в линию углы: наклона там нет.
+    let surface = Corners::from(sighting.surface).sound();
+    PathPoint {
+        from: to_project_time(sighting.from),
+        pose,
+        surface: surface.unwrap_or_else(|| outline.corners_at(&pose)),
+        is_surface_sure: sighting.is_surface_sure && surface.is_some(),
+        trust: match sighting.trust {
+            engine::Trust::Sure => Trust::Sure,
+            engine::Trust::Doubtful => Trust::Doubtful,
+            engine::Trust::Hidden => Trust::Hidden,
+        },
+    }
 }
 
 /// Поиск для проверок окна: ничего не считает, а ход работы задаёт тест.
@@ -111,6 +145,10 @@ pub mod fake {
     pub struct FakeState {
         pub orders: BTreeMap<u64, TrackOrder>,
         pub progress: BTreeMap<u64, TrackingProgress>,
+        /// Отвечает сам и сразу. `None` — ход поиска задаёт проверка.
+        pub answers: Option<fn(&TrackOrder) -> Vec<Sighting>>,
+        /// Сколько поисков начала служба.
+        begun: u64,
     }
 
     /// Копия указывает на тот же поиск: одна у приложения, другая у теста.
@@ -120,6 +158,23 @@ pub mod fake {
     impl FakeObjectTracking {
         pub fn state(&self) -> MutexGuard<'_, FakeState> {
             self.0.lock().unwrap()
+        }
+
+        /// Служба берётся за поиск. Номера у неё свои, чтобы не встретиться с теми, что выбирает окно.
+        pub fn begin(&self, order: TrackOrder) -> u64 {
+            const FIRST: u64 = 1_000;
+            let mut state = self.state();
+            let number = FIRST + state.begun;
+            state.begun += 1;
+            let found = state.answers.map(|answers| answers(&order));
+            let progress = TrackingProgress {
+                share: if found.is_some() { 1.0 } else { 0.0 },
+                outcome: found.as_ref().map(|_| Ok(())),
+                sightings: found.unwrap_or_default(),
+            };
+            state.orders.insert(number, order);
+            state.progress.insert(number, progress);
+            number
         }
     }
 

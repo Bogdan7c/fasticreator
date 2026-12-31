@@ -2,6 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
+    services::objects::Objects,
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
@@ -67,6 +68,7 @@ impl EnginePorts {
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
             afresh: Default::default(),
+            objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -80,6 +82,11 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Что нашли на картинке поиски, которые ещё идут.
+    pub fn objects(&self) -> &Objects {
+        &self.works.tools().objects
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

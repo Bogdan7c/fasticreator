@@ -40,7 +40,10 @@ use crate::{
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
     personal_home::{drafts_home, models_home},
-    session::works::{DraftBook, Examine, examine_files},
+    session::{
+        services::objects::Objects,
+        works::{DraftBook, Examine, examine_files},
+    },
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
@@ -75,6 +78,8 @@ pub(super) struct EngineServices {
     pub(super) originals: OriginalsDesk,
     pub(super) proxies: ProxyDesk,
     pub(super) tracker: Box<dyn ObjectTracking>,
+    /// Чем предметы ищут службы.
+    pub(super) object_tools: Objects,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
     pub(super) trials: EffectTrials,
@@ -233,6 +238,7 @@ impl EngineServices {
             originals,
             proxies,
             tracker: Box::new(tracker),
+            object_tools: Objects::default(),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
             trials,
@@ -337,6 +343,7 @@ impl EngineServices {
                 crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
             ),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
+            object_tools: crate::session::works::fake::objects(&tracker),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),

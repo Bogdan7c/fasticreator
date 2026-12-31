@@ -10,7 +10,10 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{ProjectHome, SafePlaces},
-        works::{DraftBook, fake::examine_by_name},
+        works::{
+            DraftBook,
+            fake::{self, examine_by_name},
+        },
     },
     shelves::ShelvesHome,
     test_support::TempDir,
@@ -43,6 +46,7 @@ impl Headless {
             models: Arc::new(FakeModels::default()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
+            objects: fake::objects(&fake::prompt_tracker()),
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

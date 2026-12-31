@@ -23,6 +23,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        services::objects::Objects,
         window::NoWindow,
         works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
@@ -90,6 +91,8 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
+    /// Чем службы ищут предметы.
+    pub objects: Objects,
 }
 
 impl Service {
@@ -103,6 +106,7 @@ impl Service {
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
+            objects: Objects::default(),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -122,6 +126,7 @@ impl Service {
             models,
             examine,
             drafts,
+            objects,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -151,6 +156,7 @@ impl Service {
             attention: Attention::new(desk.clone()),
             drafts,
             afresh: Default::default(),
+            objects,
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);

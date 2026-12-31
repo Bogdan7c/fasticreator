@@ -1,14 +1,13 @@
 //! Вырезание предметов: какой кадр разглядеть, что показать под рукой, что сделать с выбранным и как идёт счёт.
 use super::{
-    EditorApp,
-    needed_models::{NeededModels, chosen},
-    object_fix_desk::SceneKey,
+    EditorApp, needed_models::NeededModels, object_fix_desk::SceneKey,
     window_controller::WindowController,
 };
 use crate::{
     editor::{EditorAction, EditorCommand},
     engine::{
         cutouts::{CutoutRecipe, hint_of},
+        models::chosen,
         object_finding::ObjectFinding,
         to_media_time,
     },

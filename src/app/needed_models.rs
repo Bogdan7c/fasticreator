@@ -13,12 +13,6 @@ use model_store::{Catalogue, Model, Presence};
 use protocol::JobState;
 use std::path::PathBuf;
 
-/// Модель из настроек. Нет такой или не выбирали — берётся первая в каталоге.
-pub(super) fn chosen<'a>(models: &'a [Model], name: Option<&str>) -> &'a Model {
-    let known = name.and_then(|name| models.iter().find(|model| model.id == name));
-    known.unwrap_or(&models[0])
-}
-
 /// Скачивание, которое заказали из окна. Моделей в нём бывает несколько, а для человека оно одно.
 #[derive(Debug)]
 pub(super) struct Fetching {

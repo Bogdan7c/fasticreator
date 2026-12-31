@@ -1,13 +1,10 @@
 //! Нейросети для слежения и поверхностей: какие выбраны и что они дают поиску.
 //!
 //! Без них предметы ищет обычный трекер.
-use super::{
-    EditorApp,
-    needed_models::{NeededModels, chosen},
-    window_controller::WindowController,
-};
+use super::{EditorApp, needed_models::NeededModels, window_controller::WindowController};
 use crate::{
-    session::works::KnownModels, state::track_tool::NetworkView, workspace::TrackingSettings,
+    engine::models::chosen, session::works::KnownModels, state::track_tool::NetworkView,
+    workspace::TrackingSettings,
 };
 use media_engine::tracking::Recognition;
 use model_store::{Catalogue, Model};

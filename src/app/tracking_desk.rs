@@ -495,7 +495,7 @@ pub(super) fn order_in(
     let source = document.media_source(place.source)?;
     let file = source.asset_path()?.into();
     let profile = source.color().profile();
-    Some(order_for(place, file, profile, recognition))
+    Some(order_for(&place.into(), file, profile, recognition))
 }
 
 const NOTHING_FOUND: media_engine::error::EngineError =

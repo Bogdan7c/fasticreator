@@ -42,7 +42,7 @@ pub(super) fn follow_object(
     let source = project.media_source(place.source);
     let profile = source.and_then(|source| source.color().profile());
     let mut sightings = Vec::new();
-    let order = order_for(place, file, profile, None);
+    let order = order_for(&place.into(), file, profile, None);
     // Кроме этого, сценарий ничем не занят: ждёт до конца.
     let is_wanted = || true;
     media_engine::tracking::track(&gpu, &neural, &order, &is_wanted, &mut |sighting, _| {

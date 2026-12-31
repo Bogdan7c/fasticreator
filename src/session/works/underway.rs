@@ -139,10 +139,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Видеокарта, нейросети и полки. Кадры файлов улучшают так, как просили в миг заказа. Берут комплект один раз на работу.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с видеокартой")
-    )]
     pub fn kit(&self) -> Result<Kit, Refusal> {
         let kit = self.tools().workshop.kit()?;
         Ok(Kit {

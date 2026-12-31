@@ -409,6 +409,7 @@ impl WorkspaceSettings {
         Chosen {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
+            objects: self.tracking.searching(),
         }
     }
 

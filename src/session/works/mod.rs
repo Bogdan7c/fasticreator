@@ -60,10 +60,6 @@ pub(super) mod turns;
 pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
-#[expect(
-    unused_imports,
-    reason = "первым понадобится окну, которое бросает клип на лицо"
-)]
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;

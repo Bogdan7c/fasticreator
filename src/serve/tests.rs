@@ -22,7 +22,7 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
-        works::fake::examine_by_name,
+        works::fake::{self, examine_by_name},
     },
     shelves::ShelvesHome,
     test_support::{DirectEdits, TempDir},
@@ -137,6 +137,7 @@ impl Bench {
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
             drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
+            objects: fake::objects(&fake::prompt_tracker()),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
