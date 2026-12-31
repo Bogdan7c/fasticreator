@@ -12,8 +12,16 @@ use crate::{
     },
 };
 use egui_kittest::kittest::Queryable as _;
+use media_engine::{
+    test_support::{clip, timeline},
+    time::MediaRange,
+    timeline::{Reckoning, VisualContent, VisualStyle},
+};
 use property::KnobValue;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Окно, где буква падает со второй до шестой секунды и своим именем срывает расчёт.
 fn window_with(name: &str) -> Window {
@@ -203,4 +211,51 @@ fn a_fall_that_is_still_counted_is_awaited() {
     assert!(awaits(&mut window));
     drop(closed);
     window.wait_until("расчёт", |window| !awaits(window));
+}
+
+/// Расчёт, который помнит, сколько раз его спросили. У каждого клипа он свой, а счёт общий.
+#[derive(Debug)]
+struct Asked(Arc<AtomicUsize>);
+
+impl Reckoning for Asked {
+    fn is_done_until(&self, _: MediaTime) -> bool {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+}
+
+/// Пока подключена чужая программа, окно дважды за кадр говорит, ждёт ли оно физику. Стоит это одинаково и в начале длинного проекта, и в
+/// конце: смотрят на тех, кто в кадре, а не на всех, кто был до него.
+#[test]
+fn asking_about_physics_costs_the_same_at_the_end_of_a_long_project() {
+    const CROWD: u32 = 2_000;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let falls = (0..CROWD).map(|number| {
+        let mut clip = clip(
+            number.into(),
+            VisualContent::Missing,
+            VisualStyle::default(),
+        );
+        let start = f64::from(number);
+        clip.range = MediaRange::new(
+            MediaTime::from_secs_f64(start),
+            MediaTime::from_secs_f64(start + 1.0),
+        );
+        clip.reckoning = Some(Arc::new(Asked(asked.clone())));
+        clip
+    });
+    let mut montage = timeline(vec![falls.collect()]);
+    montage.duration = MediaTime::from_secs_f64(f64::from(CROWD));
+    let mut window = window_with("Гость");
+    window.settle();
+    let playback = &mut window.app().playback;
+    playback.replace_montage(montage);
+    let mut cost_at = |second: f64| {
+        playback.position = MediaTime::from_secs_f64(second);
+        asked.store(0, Ordering::Relaxed);
+        playback.awaits();
+        asked.load(Ordering::Relaxed)
+    };
+    let costs = [0.5, 1_000.5, 1_999.5].map(&mut cost_at);
+    assert_eq!(costs, [1, 1, 1]);
 }
