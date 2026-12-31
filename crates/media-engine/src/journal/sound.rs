@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-use trace::{EventId, FrameTrace, JobId, Label, Level, Span, Subsystem, ThisThread, Value};
+use trace::{EventId, FrameTrace, JobId, Label, Level, PlanId, Span, Subsystem, ThisThread, Value};
 
 /// Один кусок сведения. `buffered` — сколько отсчётов оставалось у карты, когда за него взялись.
 pub static BLOCK: Label =
@@ -27,6 +27,9 @@ pub static SOUND_AWAY: Label = Label::new(Subsystem::Sound, Level::Telemetry, "s
 /// прошлого куска: и то, что он не сводил, и кусок, который он готовил.
 pub static STARVED: Label =
     Label::new(Subsystem::Sound, Level::Events, "sound.starved").with_values(&["frames", "times"]);
+/// Первый кусок, сведённый по этому плану монтажа, отдан в запас звуковой карты: отсюда правка пойдёт в звук, как только карта
+/// доиграет уже отданное. Один раз на план. Услышал ли его человек, не знает никто.
+pub static SOUND_HANDED: Label = Label::new(Subsystem::Sound, Level::Events, "sound.handed");
 /// О пропуске сообщила сама карта.
 pub static XRUN: Label =
     Label::new(Subsystem::Sound, Level::Events, "sound.xrun").with_values(&["times"]);
@@ -235,6 +238,10 @@ impl SoundWatch {
     pub(crate) fn forget_clock(&mut self) {
         self.clock_jumps = 0;
     }
+}
+
+pub(crate) fn sound_handed(plan: PlanId) {
+    trace::event(&SOUND_HANDED).about(plan).send();
 }
 
 pub(crate) fn card_opened(format: AudioFormat) {

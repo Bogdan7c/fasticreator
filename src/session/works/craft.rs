@@ -24,7 +24,10 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
 /// не должно держать разбор файла.
@@ -128,14 +131,33 @@ pub struct Asking<'a> {
     /// Настройки человека в миг просьбы. Просьба называет числа сама, а отсюда берут то, чего она не назвала. Дальше их везут с работой:
     /// [`Underway::settings`].
     pub settings: &'a Chosen,
+    /// Которая по счёту эта просьба. Номер выдан в тот миг, когда её приняли: составляют их каждую в своём потоке, и вторая бывает готова раньше первой. Кто решает, чья просьба
+    /// последняя, смотрит сюда.
+    pub number: RequestNumber,
+}
+
+/// Порядок, в котором просили: у принятой позже номер больше. Счёт один на всю программу.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestNumber(u64);
+
+impl RequestNumber {
+    pub fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
 }
 
 impl<'a> Asking<'a> {
-    pub(super) const fn new(asked: &'a Asked, models: &'a Catalogue, settings: &'a Chosen) -> Self {
+    pub(super) const fn new(
+        (asked, number): (&'a Asked, RequestNumber),
+        models: &'a Catalogue,
+        settings: &'a Chosen,
+    ) -> Self {
         Self {
             asked,
             models,
             settings,
+            number,
         }
     }
 

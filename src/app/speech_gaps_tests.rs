@@ -35,9 +35,7 @@ fn heard() -> (Window, FakeSpeech) {
 fn waits_for_the_rest(window: &mut Window) {
     window.wait_until("всё расслышано", |window| {
         let app = window.app();
-        let heard = app.engine_ports.heard();
-        let heard = heard.in_project(app.controller.project_turn()).version();
-        app.transcript.has_heard(&app.controller, heard)
+        app.transcript.has_heard(&app.controller)
     });
     window.settle();
 }

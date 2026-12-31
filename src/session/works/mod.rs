@@ -64,9 +64,9 @@ pub use tools::{Afresh, Choices, Chosen, Examine, Heard, Tools, examine_files};
 
 use super::services;
 use craft::About;
-use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
+use craft::{Asking, RequestNumber};
 use crew::{Crew, Post};
 use kernel::{
     Acted, Actions, Asked, Host, JobOrder, Reading, ReadingAsked, Readings, Remembered, reasons,
@@ -115,6 +115,12 @@ impl WorksPort {
     }
 }
 
+/// Что запомнили о просьбе, когда её приняли.
+struct Accepted {
+    settings: Chosen,
+    number: RequestNumber,
+}
+
 impl Actions for WorksPort {
     fn list(&self) -> Vec<Capability> {
         let services = self.services.iter();
@@ -150,17 +156,21 @@ impl Actions for WorksPort {
         self.service(action).is_ok()
     }
 
-    /// Настройки, какими они были, когда нажали кнопку: составлять просьбу начнут чуть позже, и за это время их могли сменить.
+    /// Каким был миг, когда нажали кнопку: составлять просьбу начнут чуть позже и не по порядку.
     fn remembered(&self, _: &str) -> Option<Remembered> {
-        Some(Arc::new(self.settings.now()))
+        Some(Arc::new(Accepted {
+            settings: self.settings.now(),
+            number: RequestNumber::next(),
+        }))
     }
 
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let settings = asked.remembered.as_ref();
-        let settings = settings.and_then(|own| own.downcast_ref::<Chosen>());
-        // Без них просьба пришла бы мимо ядра, а такой дороги нет.
-        let settings = settings.ok_or_else(crashed)?;
-        let asking = Asking::new(asked, self.tools.models.known().catalogue(), settings);
+        let accepted = asked.remembered.as_ref();
+        let accepted = accepted.and_then(|own| own.downcast_ref::<Accepted>());
+        // Без этого просьба пришла бы мимо ядра, а такой дороги нет.
+        let Accepted { settings, number } = accepted.ok_or_else(crashed)?;
+        let models = self.tools.models.known().catalogue();
+        let asking = Asking::new((asked, *number), models, settings);
         let service = self.service(action)?;
         let mut acted = service.order(input, &asking)?;
         let limit = |order: &mut JobOrder| limit(service, &self.staff.silence, order);

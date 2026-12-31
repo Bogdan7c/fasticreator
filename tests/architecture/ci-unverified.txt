@@ -99,7 +99,6 @@ media-engine::render::catalog_tests::the_trial_finds_the_heaviest_option | на�
 media-engine::render::machine::tests::the_trial_knows_the_price_of_a_step | нагрузка | замеренная цена шага растёт, когда ядра заняты
 media-engine::a_frozen_program_a_lost_window_and_a_silent_card_are_each_told | нагрузка | голодный проигрыватель запинается и там, где его не просили
 media-engine::the_records_name_the_stage_that_was_slow | нагрузка | голодный проигрыватель перескакивает нарочно замедленный кадр
-media-engine::tracking::tests::worker_reports_on_the_way_and_can_be_stopped | нагрузка | фоновый счёт успевает дойти до конца раньше, чем его остановят
 media-engine::transcript::tests::a_heard_file_is_never_heard_again | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание
 media-engine::transcript::tests::closing_at_once_keeps_the_heard_text | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание
 media-engine::transcript::tests::stored_text_is_shown_without_listening | нагрузка | крошечная сеть распознавания на программной карте не укладывается в ожидание
