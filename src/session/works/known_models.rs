@@ -112,6 +112,13 @@ impl KnownModels {
         self.0.moved.notify_all();
     }
 
+    /// Посмотрели столько раз, сколько просили: на диск за этим сейчас не ходит никто.
+    #[cfg(test)]
+    pub(super) fn is_looked_through(&self) -> bool {
+        let seen = self.seen();
+        seen.asked == seen.looked
+    }
+
     /// Кому рассказывать о переменах. Окно у программы одно.
     pub fn tells(&self, window: Waker) {
         let is_first = self.0.told.set(window).is_ok();
