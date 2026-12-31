@@ -83,6 +83,11 @@ impl Writer {
             return Err(trouble);
         }
         if self.storage.is_none() {
+            // Ни одного файла этот запуск не завёл: на диске нет ничего, и пропавшее остаётся пропавшим.
+            let missed = kept
+                .iter()
+                .filter(|hold| self.run.missed.overlaps(hold.period));
+            self.marks.missed = missed.map(|hold| hold.id).collect();
             return Ok(());
         }
         let own = self.pins.iter().filter(|pin| pin.run() == &*run);
@@ -118,6 +123,12 @@ impl Writer {
             self.marks.waiting.push(hold.id);
         }
         Ok(())
+    }
+
+    /// Есть ли сбережённое, о котором ещё ждут главу: дойдёт ли оно до диска, пока неизвестно.
+    pub(super) fn awaits_news_of_kept(&self) -> bool {
+        let kept = self.run.holds.kept();
+        kept.iter().any(|hold| !self.marks.know(hold.id))
     }
 
     fn return_to_pins(&mut self) {
@@ -156,15 +167,11 @@ impl Writer {
         Ok(())
     }
 
-    /// Может ли в папке лежать что-то этого запуска об этом времени. Непрочитанному файлу верят на слово, пока ничего не потеряно; потеряно
-    /// — спрашивают сами файлы, и начинают с нового: закрепляют обычно недавнее.
+    /// Может ли в папке лежать что-то этого запуска об этом времени. Сообщение о том, что оно потеряно, не в счёт. Непрочитанному файлу верят
+    /// на слово, пока ничего не потеряно; потеряно — спрашивают сами файлы, и начинают с нового: закрепляют обычно недавнее.
     fn may_tell_of(&mut self, period: Period) -> bool {
-        let tells = |span: Span| match span {
-            Span::Told(told) => told.is_some_and(|told| told.overlaps(period)),
-            Span::Unread | Span::Unreadable => true,
-        };
         let current = self.current.as_ref();
-        if current.is_some_and(|current| tells(Span::Told(current.period))) {
+        if current.is_some_and(|current| current.telling.recalls(period)) {
             return true;
         }
         let is_in_doubt = self.run.missed.overlaps(period);
@@ -177,7 +184,10 @@ impl Writer {
             if is_in_doubt {
                 self.read_span(index);
             }
-            tells(self.kept[index].span)
+            match &self.kept[index].span {
+                Span::Told(telling) => telling.recalls(period),
+                Span::Unread | Span::Unreadable => true,
+            }
         })
     }
 
@@ -202,25 +212,22 @@ impl Writer {
             return Grip::Free;
         }
         self.read_span(index);
-        let period = match self.kept[index].span {
-            Span::Told(None) => return Grip::Free,
-            Span::Told(Some(period)) => period,
-            // О каком он времени, не узнать: значит, он может быть и о закреплённом.
-            Span::Unread | Span::Unreadable => Period::ALWAYS,
-        };
-        if is_own {
+        let grip_of = |period: Period| {
             let holds = &self.run.holds;
-            return match (holds.keeps(period), holds.covers(period)) {
-                (true, _) => Grip::Firm,
-                (false, true) => Grip::Loose,
-                (false, false) => Grip::Free,
-            };
-        }
-        let mut pins = self.pins.iter().filter(|pin| *pin.run() == *run);
-        if pins.any(|pin| pin.holds(period)) {
-            Grip::Firm
-        } else {
-            Grip::Free
+            let mut pins = self.pins.iter().filter(|pin| *pin.run() == *run);
+            if is_own && holds.keeps(period) || !is_own && pins.any(|pin| pin.holds(period)) {
+                Grip::Firm
+            } else if is_own && holds.covers(period) {
+                Grip::Loose
+            } else {
+                Grip::Free
+            }
+        };
+        match &self.kept[index].span {
+            // И сообщение о потере в сбережённом времени — часть рассказа о нём.
+            Span::Told(telling) => telling.periods().map(grip_of).max().unwrap_or(Grip::Free),
+            // О каком он времени, не узнать: значит, он может быть и о закреплённом.
+            Span::Unread | Span::Unreadable => grip_of(Period::ALWAYS),
         }
     }
 }

@@ -218,6 +218,25 @@ named_kinds! {
     }
 }
 
+impl LossReason {
+    /// Пропала ли целая глава по дороге на диск. В остальных случаях глава об этом времени либо дошла и сама говорит, чего в ней недостаёт,
+    /// либо не дошла по вине читающего или уже лежащего файла.
+    pub(crate) fn is_of_a_chapter_kept_off_the_disk(self) -> bool {
+        match self {
+            Self::QueueFull | Self::StorageFailed | Self::QuotaReached | Self::FolderBusy => true,
+            Self::Displaced
+            | Self::BeingWritten
+            | Self::NoRing
+            | Self::OverMemory
+            | Self::Damaged
+            | Self::CutOff
+            | Self::Removed
+            | Self::NotRecorded
+            | Self::ReadLimit => false,
+        }
+    }
+}
+
 /// Сколько записей не дошло.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

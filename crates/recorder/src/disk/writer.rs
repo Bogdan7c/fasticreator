@@ -6,6 +6,7 @@ use super::{
     Desk, DiskState, Marks, Parcel, Run,
     files::{Kept, Span, file_name, is_ours, kept_files},
     pins::{self, DiskPin},
+    telling::Telling,
 };
 use crate::{
     block::{BlockKind, SIGNATURE, sealed},
@@ -38,7 +39,7 @@ struct Current {
     bytes: u64,
     /// Дошла ли до файла целиком хоть одна глава.
     has_chapter: bool,
-    period: Option<Period>,
+    telling: Telling,
     opened: Instant,
 }
 
@@ -244,6 +245,11 @@ impl Writer {
         let bytes = parcel.content.len();
         let (written, trouble) = if self.is_resting() {
             self.run.missed.add(parcel.period);
+            // Пропала глава о сбережённом — сказать об этом надо сейчас, а не после отдыха. Отметки она уже не требует, и носителю это стоит
+            // самое большее одной попытки ради тех, кто свою ещё ждёт. Откажет папка — о ней сказал тот отказ, после которого отдыхают.
+            if self.awaits_news_of_kept() {
+                let _known_trouble = self.settle_pins();
+            }
             (Err(self.rests_because), None)
         } else {
             let written = self.write(Some(&parcel));
@@ -282,9 +288,14 @@ impl Writer {
     /// Записывает потери, о которых ещё не сказано, и главу, если она есть. Говорит, сколько байт прибавилось.
     fn write(&mut self, parcel: Option<&Parcel>) -> Result<u64, Trouble> {
         let compression = self.settings.compression;
-        let losses = self.losses_block()?;
-        let chapter = parcel.map(|parcel| sealed(BlockKind::Chapter, &parcel.content, compression));
-        let blocks: Vec<Vec<u8>> = losses.into_iter().chain(chapter.transpose()?).collect();
+        let losses = self.losses_chapter();
+        let losses = losses.as_deref();
+        let chapters = losses
+            .into_iter()
+            .chain(parcel.map(|parcel| &*parcel.content));
+        let chapters: Vec<&[u8]> = chapters.collect();
+        let sealed = |chapter: &&[u8]| sealed(BlockKind::Chapter, chapter, compression);
+        let blocks: Vec<Vec<u8>> = chapters.iter().map(sealed).collect::<io::Result<_>>()?;
         let bytes: u64 = blocks.iter().map(|block| block.len() as u64).sum();
         self.open_storage()?;
         self.close_if_full(bytes)?;
@@ -294,26 +305,22 @@ impl Writer {
         };
         let opening_bytes = opening.as_ref().map_or(0, |bytes| bytes.len() as u64);
         self.free_room(bytes + opening_bytes)?;
-        let result = self.append(
-            opening.as_deref(),
-            &blocks,
-            parcel.map(|parcel| parcel.period),
-        );
+        let result = self.append(opening.as_deref(), &blocks);
         if let Err(error) = result {
             // Файл мог оборваться посреди блока: дописывать в него нельзя, начнём новый.
             self.abandon_current();
             return Err(error.into());
         }
+        if let Some(current) = &mut self.current {
+            chapters
+                .iter()
+                .for_each(|chapter| current.telling.add(chapter));
+        }
         self.untold.clear();
         Ok(bytes + opening_bytes)
     }
 
-    fn append(
-        &mut self,
-        opening: Option<&[u8]>,
-        blocks: &[Vec<u8>],
-        period: Option<Period>,
-    ) -> io::Result<()> {
+    fn append(&mut self, opening: Option<&[u8]>, blocks: &[Vec<u8>]) -> io::Result<()> {
         if let Some(opening) = opening {
             let number = self.run.next_file.fetch_add(1, Ordering::Relaxed);
             let name = file_name(&self.run.name, FileNumber(number));
@@ -334,7 +341,7 @@ impl Writer {
                 sink,
                 bytes: 0,
                 has_chapter: false,
-                period: None,
+                telling: Telling::default(),
                 opened: Instant::now(),
             });
             current.put(opening)?;
@@ -348,10 +355,6 @@ impl Writer {
             current.sink.settle()?;
         }
         current.has_chapter = true;
-        current.period = match (current.period, period) {
-            (Some(known), Some(period)) => Some(known.joined(period)),
-            (known, period) => known.or(period),
-        };
         Ok(())
     }
 
@@ -364,19 +367,16 @@ impl Writer {
     }
 
     /// Рассказ о пропущенном отдельной главой: в готовую его уже не вписать.
-    fn losses_block(&self) -> io::Result<Option<Vec<u8>>> {
+    fn losses_chapter(&self) -> Option<Vec<u8>> {
         let periods = self.untold.iter().map(|loss| loss.during);
-        let Some(period) = periods.reduce(Period::joined) else {
-            return Ok(None);
-        };
+        let period = periods.reduce(Period::joined)?;
         let mut chapter = ChapterWriter::default();
         self.untold
             .iter()
             .cloned()
             .for_each(|loss| chapter.lose(loss));
         // О подробности записи эта глава не говорит ничего и рассказу её не убавляет.
-        let content = chapter.finish(period, &Levels::everywhere(Level::Trace), &[]);
-        sealed(BlockKind::Chapter, &content, self.settings.compression).map(Some)
+        Some(chapter.finish(period, &Levels::everywhere(Level::Trace), &[]))
     }
 
     /// Пока диск не отвечает, список потерь не растёт: одинаковые складываются.
@@ -488,7 +488,7 @@ impl Writer {
             name: current.name,
             bytes: current.bytes,
             modified: Some(SystemTime::now()),
-            span: Span::Told(current.period),
+            span: Span::Told(current.telling),
         });
     }
 
