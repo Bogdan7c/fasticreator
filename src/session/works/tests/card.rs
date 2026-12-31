@@ -149,10 +149,11 @@ fn the_kit_improves_frames_as_it_was_ordered() {
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
         tools.workshop = Arc::new(LiveShop(kit));
     });
-    bench.chosen.lock().unwrap().looks.noise.neighbours = 5;
+    let live = bench.chosen.lock().unwrap().looks.noise.neighbours;
+    bench.chosen.lock().unwrap().looks.noise.neighbours = live - 1;
     let job = bench.orders(bench.owner, "frame.clean", json!({}));
     let JobState::Done { result } = bench.ended(job) else {
         panic!("комплекта не дали");
     };
-    assert_eq!(result.unwrap()["neighbours"], 5);
+    assert_eq!(result.unwrap()["neighbours"], live - 1);
 }
