@@ -10,6 +10,16 @@ fn slowly_finished() -> BlackBoxSettings {
     quick(|own| own.triggers.after = Duration::from_millis(300))
 }
 
+/// Поворот колеса: вниз — больше нуля. Меньше восьми точек egui отдаёт сразу, в одном кадре.
+fn wheel(points: f32) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -points),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 /// Страница с раскрытыми признаками беды.
 fn open_problems(bench: &mut Bench) {
     bench.open_page();
@@ -93,12 +103,7 @@ impl Bench {
 
     /// Крутит колесо над курсором: вниз — больше нуля.
     fn turn_wheel(&mut self, points: f32) {
-        self.window.harness.event(Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: Vec2::new(0.0, -points),
-            phase: TouchPhase::Move,
-            modifiers: Modifiers::NONE,
-        });
+        self.window.harness.event(wheel(points));
         for _ in 0..4 {
             self.window.settle();
         }
@@ -150,6 +155,25 @@ fn a_trouble_that_comes_leaves_the_setting_under_the_cursor() {
         after, before,
         "кроме ручки под курсором, ничего не сменилось"
     );
+}
+
+/// Человек крутит колесо в тот самый кадр, когда выше курсора встаёт карточка беды. Страница едет ровно на столько, на сколько он прокрутил.
+#[test]
+fn a_trouble_does_not_eat_the_wheel() {
+    for points in [5.0, -5.0] {
+        let mut bench = Bench::new(quick(|_| {}));
+        open_problems(&mut bench);
+        let (role, label) = (Role::CheckBox, "A device is lost");
+        bench.point_at(role, label);
+        let stood = bench.rect_of(role, label);
+        bench.fail_a_frame();
+        bench.wait_without_frames();
+        bench.window.harness.event(wheel(points));
+        bench.window.harness.step();
+        assert_eq!(bench.cards(), 1, "карточка встала в этом же кадре");
+        let moved = bench.rect_of(role, label).top() - stood.top();
+        assert!((moved + points).abs() < 0.1, "{moved} вместо {}", -points);
+    }
 }
 
 /// Короткой странице прокручиваться некуда, но и на ней первая беда не подсовывает под курсор свои кнопки.
