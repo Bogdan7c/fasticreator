@@ -4,7 +4,11 @@
 //! каждом кадре, программа — чтением, и ни диска, ни замка ядра за этим нет.
 //!
 //! Одну и ту же маску показывают разные клипы и разные ветки, а считают её один раз. Поэтому ход помнят у плёнки, а маски на неё ссылаются.
-use crate::model::ids::{ClipId, MaskId};
+use super::giving_way::Shelf;
+use crate::{
+    engine::cache_gate::Writing,
+    model::ids::{ClipId, MaskId},
+};
 use kernel::{ProjectTurn, Waker};
 use media_engine::error::{EngineError, NeuralFailure};
 use protocol::VariantId;
@@ -81,6 +85,7 @@ pub struct KnownFilms(Arc<Memory>);
 
 struct Memory {
     films: Mutex<Films>,
+    shelf: Shelf,
     /// Растёт, когда на кадре может стать видно больше.
     grown: AtomicU64,
     /// Видна ли плёнка, пока её ещё делают.
@@ -91,6 +96,8 @@ struct Memory {
 
 #[derive(Default)]
 struct Films {
+    /// Полка, какой её видели в последний раз.
+    era: u64,
     project: Option<ProjectTurn>,
     named: Vec<Named>,
     states: HashMap<Print, Known>,
@@ -114,6 +121,8 @@ struct Films {
 
 struct Known {
     state: FilmState,
+    /// Номер полки, на которую легла готовая: полку очистили — готового больше нет.
+    era: u64,
     /// С какого мига.
     since: Instant,
     /// Не вышло у работы, о которой просили. Сами после этого не пробуют: человек уже видит отказ и решает, повторять ли.
@@ -124,6 +133,7 @@ impl Known {
     fn now(state: FilmState) -> Self {
         Self {
             state,
+            era: 0,
             since: Instant::now(),
             is_left_to_ask: false,
         }
@@ -132,18 +142,27 @@ impl Known {
 
 impl KnownFilms {
     /// `is_seen_early` — растёт ли готовое на глазах.
-    pub(super) fn new(is_seen_early: bool) -> Self {
+    pub(super) fn new(shelf: Shelf, is_seen_early: bool) -> Self {
         Self(Arc::new(Memory {
             films: Mutex::default(),
+            shelf,
             grown: AtomicU64::new(0),
             is_seen_early,
             window: OnceLock::new(),
         }))
     }
 
+    /// Всё, что сейчас верно. Готовое с очищенной полки забывают здесь же: чей бы вопрос ни был, «готово» о стёртом не услышит никто.
     fn films(&self) -> MutexGuard<'_, Films> {
         // Под замком только списки: паника соседа их не портит.
-        self.0.films.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut films = self.0.films.lock().unwrap_or_else(PoisonError::into_inner);
+        films.forget_cleared(self.0.shelf.era());
+        films
+    }
+
+    /// Полка, на которой лежат плёнки.
+    pub(super) fn shelf(&self) -> &Shelf {
+        &self.0.shelf
     }
 
     /// Кому рассказывать о ходе.
@@ -352,6 +371,13 @@ impl KnownFilms {
 }
 
 impl Films {
+    fn forget_cleared(&mut self, era: u64) {
+        if std::mem::replace(&mut self.era, era) != era {
+            self.states
+                .retain(|_, own| own.state != FilmState::Ready || own.era == era);
+        }
+    }
+
     fn suspect(&mut self, variant: VariantId) -> bool {
         let named = self.named.iter().filter(|own| own.of.variant == variant);
         let films: HashSet<Print> = named.filter_map(|own| own.film).collect();
@@ -441,14 +467,15 @@ impl OwnFilm {
         }
     }
 
-    /// Кончили.
-    pub fn end(self, outcome: &Result<(), EngineError>) {
+    /// Кончили. Готовое — вместе с занятой полкой: пока о нём говорят, его не сотрут.
+    pub fn end(self, outcome: Result<&Writing, &EngineError>) {
         let state = match outcome {
-            Ok(()) => FilmState::Ready,
+            Ok(_) => FilmState::Ready,
             Err(error) => FilmState::Failed(error.clone()),
         };
         let is_ready = state == FilmState::Ready;
         let known = Known {
+            era: outcome.map_or(0, Writing::era),
             is_left_to_ask: !is_ready && self.cause == Cause::Asked,
             ..Known::now(state)
         };
@@ -501,8 +528,21 @@ impl Drop for OwnFilm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{cache_gate::CacheGates, cache_kind::CacheKind};
 
     const PROJECT: ProjectTurn = ProjectTurn::FIRST;
+
+    fn known(is_seen_early: bool) -> KnownFilms {
+        KnownFilms::new(
+            Shelf::of(&CacheGates::default(), CacheKind::Cutouts),
+            is_seen_early,
+        )
+    }
+
+    /// Полка, занятая на миг, пока о готовом говорят.
+    fn written(known: &KnownFilms) -> Writing {
+        known.shelf().write(&|| false).unwrap()
+    }
 
     fn of(mask: u64) -> FilmOf {
         FilmOf {
@@ -523,7 +563,7 @@ mod tests {
     /// Две маски одной плёнки идут вместе. Кончилось — помнят, пока её называют; бросили на полпути — она снова ждёт своей очереди.
     #[test]
     fn masks_of_one_film_share_its_progress() {
-        let known = KnownFilms::new(true);
+        let known = known(true);
         let state = |mask| known.state_of(PROJECT, of(mask));
         let all = || {
             vec![
@@ -544,20 +584,20 @@ mod tests {
         drop(own);
         assert_eq!(state(2), Some(FilmState::Queued), "за неё возьмутся снова");
         let before = known.grown();
-        known.begin(7, Cause::Ahead).end(&Ok(()));
+        known.begin(7, Cause::Ahead).end(Ok(&written(&known)));
         assert_eq!(state(1), Some(FilmState::Ready));
         assert_eq!(known.grown(), before + 1);
         known.names(PROJECT, all());
         assert_eq!(state(1), Some(FilmState::Ready), "о готовой помнят");
         let (failure, before_failure) = (EngineError::NothingToTrack, Instant::now());
-        known.begin(8, Cause::Ahead).end(&Err(failure.clone()));
+        known.begin(8, Cause::Ahead).end(Err(&failure));
         assert_eq!(state(3), Some(FilmState::Failed(failure.clone())));
         assert_eq!(known.failure_since(8, before_failure), Some(failure));
         assert_eq!(known.failure_since(8, Instant::now()), None);
         assert_eq!(known.failure_since(7, before_failure), None);
         assert!(!known.is_left_to_ask(8), "сама попробует и снова");
         let asked = known.begin(8, Cause::Asked);
-        asked.end(&Err(EngineError::NothingToTrack));
+        asked.end(Err(&EngineError::NothingToTrack));
         assert!(known.is_left_to_ask(8));
         drop(known.begin(8, Cause::Asked));
         assert!(!known.is_left_to_ask(8), "новая просьба, новая попытка");
@@ -570,16 +610,16 @@ mod tests {
     /// Готовое, которого до конца не видно, картинку раньше времени не дёргает; а просьбу человека помнят, пока маска есть.
     #[test]
     fn what_is_seen_only_whole_does_not_disturb_the_picture() {
-        let known = KnownFilms::new(false);
+        let known = known(false);
         let own = known.begin(1, Cause::Ahead);
         *own.told_at.lock().unwrap() = Instant::now() - TELLS_EVERY;
         own.report(0.5);
         assert_eq!(known.grown(), 0);
-        own.end(&Ok(()));
+        own.end(Ok(&written(&known)));
         assert_eq!(known.grown(), 1);
         known
             .begin(1, Cause::Ahead)
-            .end(&Err(EngineError::SurfaceChanges));
+            .end(Err(&EngineError::SurfaceChanges));
         assert_eq!(known.grown(), 1, "и неудача тоже");
 
         known.names(PROJECT, vec![named(1, None, false), named(2, None, false)]);
@@ -591,5 +631,20 @@ mod tests {
         assert!(!known.is_asked(of(1)) && known.is_stopped(of(1)));
         known.ask_for(of(1));
         assert!(known.is_asked(of(1)) && !known.is_stopped(of(1)));
+    }
+    /// Полку очистили — готового на ней нет, и об этом знают сразу. Объявить готовым то, что легло на прежнюю, нельзя.
+    #[test]
+    fn what_was_cleared_is_no_longer_ready() {
+        let gates = CacheGates::default();
+        let known = KnownFilms::new(Shelf::of(&gates, CacheKind::Cutouts), true);
+        known.names(PROJECT, vec![named(1, Some(7), true)]);
+        known.begin(7, Cause::Ahead).end(Ok(&written(&known)));
+        assert_eq!(known.state_of(PROJECT, of(1)), Some(FilmState::Ready));
+        gates.clears(&[CacheKind::Covers], || ());
+        assert_eq!(known.state_of(PROJECT, of(1)), Some(FilmState::Ready));
+        gates.clears(&[CacheKind::Cutouts], || {
+            assert_eq!(known.state_of(PROJECT, of(1)), Some(FilmState::Queued));
+        });
+        assert_eq!(known.state_of(PROJECT, of(1)), Some(FilmState::Queued));
     }
 }

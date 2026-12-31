@@ -6,7 +6,7 @@
 //! | [`cover`] | `tracking.surface.cover`: что проходит перед поверхностью, на которой лежит клип |
 //! | [`survey`] | Какие маски и накидки есть в документе и какие из них показывают |
 //! | [`asks`] | О каких плёнках просят: просьба и собственный почин — одно дело |
-//! | [`giving_way`] | Счёт, который уступает показу и отпускает плёнки перед экспортом |
+//! | [`giving_way`] | Счёт, который уступает показу и отпускает плёнки перед экспортом и очисткой кеша |
 //! | [`known_films`] | Память о том, как идёт каждая |
 //! | [`progress`] | Чтения о ходе |
 //! | [`cutting`] | Чем и как вырезать |
@@ -24,7 +24,11 @@ mod survey;
 pub use known_films::{FilmOf, FilmState, KnownFilms};
 
 use super::Served;
-use crate::session::works::underway::Underway;
+use crate::{
+    engine::{cache_gate::CacheGates, cache_kind::CacheKind},
+    session::works::underway::Underway,
+};
+use giving_way::Shelf;
 use kernel::Waker;
 use media_engine::{
     cutouts::{Manner, cut_out as cut_out_film},
@@ -69,16 +73,6 @@ pub struct MaskMemory {
     pub covers: KnownFilms,
 }
 
-impl Default for MaskMemory {
-    fn default() -> Self {
-        Self {
-            // Готовые кадры маски видны, пока считают остальные, а накидка — только целиком.
-            cutouts: KnownFilms::new(true),
-            covers: KnownFilms::new(false),
-        }
-    }
-}
-
 impl Default for MaskTools {
     /// Настоящие исполнители: на видеокарте и общей очереди нейросетей.
     fn default() -> Self {
@@ -93,9 +87,34 @@ impl MaskTools {
     ) -> Self {
         Self { cut_out, cover_up }
     }
+
+    /// То же, но вырезает вот это: хода и остановки оно не знает.
+    #[cfg(test)]
+    pub(in crate::session) fn cut_by(
+        self,
+        cut: impl Fn(&CutoutNeed) -> Result<(), EngineError> + Clone + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            cut_out: Arc::new(move |_| {
+                let cut = cut.clone();
+                Ok(Box::new(move |need, _, _, _| cut(need)))
+            }),
+            ..self
+        }
+    }
 }
 
 impl MaskMemory {
+    /// `gates` — полки кеша: по ним узнают, что готовое стёрли.
+    pub(super) fn beside(gates: &CacheGates) -> Self {
+        let shelf = |kind| Shelf::of(gates, kind);
+        Self {
+            // Готовые кадры маски видны, пока считают остальные, а накидка — только целиком.
+            cutouts: KnownFilms::new(shelf(CacheKind::Cutouts), true),
+            covers: KnownFilms::new(shelf(CacheKind::Covers), false),
+        }
+    }
+
     pub(super) fn tells(&self, window: &Waker) {
         self.cutouts.tells(window.clone());
         self.covers.tells(window.clone());

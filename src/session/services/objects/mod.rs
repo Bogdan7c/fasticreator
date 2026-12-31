@@ -30,6 +30,7 @@ pub use known_paths::KnownPaths;
 pub(in crate::session) use seeking::{Seek, Seeking};
 
 use super::Served;
+use crate::engine::cache_gate::CacheGates;
 use kernel::Waker;
 use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use networks::Searching;
@@ -55,7 +56,7 @@ pub struct Objects {
 }
 
 /// Что эти службы помнят: спрашивают об этом и окно в каждом кадре, и программы, поэтому ни диска, ни видеокарты здесь нет. Копия — та же самая.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ObjectMemory {
     paths: KnownPaths,
     masks: MaskMemory,
@@ -71,16 +72,25 @@ pub struct ObjectChoices {
 }
 
 impl Default for Objects {
+    /// Кеш, который никто не очищает.
     fn default() -> Self {
-        Self {
-            seek: seeking::on_card(),
-            masks: MaskTools::default(),
-            memory: ObjectMemory::default(),
-        }
+        Self::beside(&CacheGates::default())
     }
 }
 
 impl Objects {
+    /// `gates` — полки кеша, на которые ложится готовое: их бывает и очищают.
+    pub fn beside(gates: &CacheGates) -> Self {
+        Self {
+            seek: seeking::on_card(),
+            masks: MaskTools::default(),
+            memory: ObjectMemory {
+                paths: KnownPaths::default(),
+                masks: MaskMemory::beside(gates),
+            },
+        }
+    }
+
     /// То же, но ищет вот этот.
     #[cfg(test)]
     pub(in crate::session) fn sought_by(seek: Seek) -> Self {

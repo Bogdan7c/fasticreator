@@ -1,6 +1,8 @@
 //! Уход за кешем: сколько места занял каждый вид расчётов, общий предел и очистка по просьбе.
 //!
 //! Диск обходит отдельный поток: окно только спрашивает последний ответ.
+pub use crate::cache_kind::CacheKind;
+
 use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
@@ -13,88 +15,6 @@ use std::{
 const RECENT: Duration = Duration::from_secs(10 * 60);
 /// Длина имени готового расчёта: отпечаток того, из чего он сделан.
 const NAME_LENGTH: usize = 16;
-
-/// Что лежит в кеше.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheKind {
-    CleanVoices,
-    /// Маски вырезанных предметов.
-    Cutouts,
-    Covers,
-    CameraMotion,
-    /// Края кадров из соседних.
-    Edges,
-    /// Файлы, из которых убран шум.
-    CleanFootage,
-    /// Файлы, которым прибавили деталей.
-    DetailedFootage,
-    /// Кадры, нарисованные между кадрами файла.
-    SmoothFrames,
-    /// Готовые кадры монтажа.
-    Frames,
-    /// Кадры для проверки по исходникам.
-    Originals,
-    /// Лёгкие копии тяжёлых файлов.
-    Proxies,
-    Transcripts,
-    /// Физика, посчитанная впрок.
-    Physics,
-}
-
-impl CacheKind {
-    pub const ALL: [Self; 13] = [
-        Self::CleanVoices,
-        Self::Cutouts,
-        Self::Covers,
-        Self::CameraMotion,
-        Self::Edges,
-        Self::CleanFootage,
-        Self::DetailedFootage,
-        Self::SmoothFrames,
-        Self::Frames,
-        Self::Originals,
-        Self::Proxies,
-        Self::Transcripts,
-        Self::Physics,
-    ];
-
-    /// Имя папки внутри кеша.
-    pub const fn folder(self) -> &'static str {
-        match self {
-            Self::CleanVoices => "clean-voices",
-            Self::Cutouts => "cutouts",
-            Self::Covers => "veils",
-            Self::CameraMotion => "camera-motion",
-            Self::Edges => "edges",
-            Self::CleanFootage => "clean-footage",
-            Self::DetailedFootage => "detailed-footage",
-            Self::SmoothFrames => "smooth-frames",
-            Self::Frames => "frames",
-            Self::Originals => "originals",
-            Self::Proxies => "proxies",
-            Self::Transcripts => "transcripts",
-            Self::Physics => "physics",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::CleanVoices => "Clean voices",
-            Self::Cutouts => "Object masks",
-            Self::Covers => "Objects in front of titles",
-            Self::CameraMotion => "Camera motion",
-            Self::Edges => "Filled edges",
-            Self::CleanFootage => "Clean footage",
-            Self::DetailedFootage => "Detailed footage",
-            Self::SmoothFrames => "Smooth frames",
-            Self::Frames => "Rendered frames",
-            Self::Originals => "Checks from originals",
-            Self::Proxies => "Proxies",
-            Self::Transcripts => "Recognized speech",
-            Self::Physics => "Prepared physics",
-        }
-    }
-}
 
 /// Сколько байт занимает каждый вид, в порядке [`CacheKind::ALL`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

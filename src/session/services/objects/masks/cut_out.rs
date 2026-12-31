@@ -326,29 +326,27 @@ impl Craft for CutOut {
             },
         };
         let count = needs.len().max(1) as f32;
-        let mut outcome = Ok(());
-        for (done, need) in needs.iter().enumerate() {
-            let report = |share: f32| {
-                let whole = (done as f32 + share) / count;
-                film.report(whole);
-                underway.report_in_loop(whole);
-            };
-            outcome = giving_way(underway, |is_wanted| {
-                cut_out(need, manner, is_wanted, &report)
-            });
-            if outcome.is_err() {
-                break;
+        let outcome = giving_way(underway, cutouts.shelf(), |is_wanted| {
+            for (done, need) in needs.iter().enumerate() {
+                let report = |share: f32| {
+                    let whole = (done as f32 + share) / count;
+                    film.report(whole);
+                    underway.report_in_loop(whole);
+                };
+                cut_out(need, manner, is_wanted, &report)?;
             }
-        }
-        if outcome == Err(EngineError::Cancelled) {
+            Ok(())
+        });
+        if outcome.as_ref().err() == Some(&EngineError::Cancelled) {
             return Err(left());
         }
-        film.end(&outcome);
-        outcome.map_err(|error| {
+        film.end(outcome.as_ref());
+        // О готовом сказали, и полка снова свободна.
+        drop(outcome.map_err(|error| {
             // Подробности с путями остаются владельцу.
             eprintln!("Маска не вышла: {error}");
             failed(&error, errand.cut.source)
-        })?;
+        })?);
         let parts = shown.spans.iter().map(|span| {
             let [start, end] = [span.start, span.end].map(to_project_time);
             Part::write(TimeSpan::new(start, end))

@@ -81,6 +81,8 @@ const ENGINE_LENT: &[&str] = &[
 const ENGINE_ORDER: &[&str] = &[
     // Место кеша, язык помощников и журнал.
     "cache_folder",
+    "cache_kind",
+    "cache_gate",
     "cache_care",
     "refusal",
     "helper_channel",

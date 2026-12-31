@@ -207,21 +207,22 @@ impl Craft for Cover {
         }
         let film = covers.begin(print, Ask::cause(errand.ask.as_ref()));
         let veil = &errand.covering.veil;
-        let outcome = giving_way(underway, |is_wanted| {
+        let outcome = giving_way(underway, covers.shelf(), |is_wanted| {
             cover_up(veil, &mut |share| {
                 film.report(share);
                 underway.report_in_loop(share);
                 is_wanted()
             })
         });
-        if outcome == Err(EngineError::Cancelled) {
+        if outcome.as_ref().err() == Some(&EngineError::Cancelled) {
             return Err(left());
         }
-        film.end(&outcome);
-        outcome.map_err(|error| {
+        film.end(outcome.as_ref());
+        // О готовом сказали, и полка снова свободна.
+        drop(outcome.map_err(|error| {
             eprintln!("Накидка не вышла: {error}");
             failed(&error, errand.covering.source)
-        })?;
+        })?);
         let mut told = Map::new();
         told.insert("frames".to_owned(), json!(veil.frames.len()));
         Ok(Made::told(told))

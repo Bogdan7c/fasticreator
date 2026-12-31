@@ -2,6 +2,8 @@
 use super::*;
 use crate::{
     engine::{
+        cache_gate::CacheGates,
+        cache_kind::CacheKind,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         shelves::Shelves,
     },
@@ -16,8 +18,9 @@ use crate::{
         time::{TICKS_PER_SECOND, TimeRange},
     },
     session::services::objects::{
+        Objects,
         masks::{
-            FilmOf, FilmState,
+            FilmOf, FilmState, MaskTools,
             cover::COVER,
             cut_out::{CUT_OUT, CutOut},
         },
@@ -46,13 +49,18 @@ impl Studio {
 
     /// `choose` меняет настройки человека раньше, чем откроется монтаж.
     fn choosing(choose: impl FnOnce(&mut Chosen)) -> Self {
+        Self::beside(&CacheGates::default(), choose)
+    }
+
+    /// `gates` — полки, на которые ложится готовое: проверка их очищает.
+    fn beside(gates: &CacheGates, choose: impl FnOnce(&mut Chosen)) -> Self {
         let making = FakeMaskMaking::default();
         // Накидка здесь ни при чём, пока о ней не спросят.
         making.state().veil_progress = Some(MakingProgress::Ready);
         let runner = FakeRunner::default();
         let desk = ExportDesk::new(Box::new(runner.clone()), 1);
         let bench = Bench::with(|tools| {
-            tools.objects = tools.objects.clone().masked_by(fake::masks(&making));
+            tools.objects = Objects::beside(gates).masked_by(fake::masks(&making));
             tools.models = fake::models_for_masks();
             // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
             tools.attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
@@ -552,6 +560,65 @@ fn a_film_the_show_could_not_read_is_checked_and_mended() {
     assert!(suspect(), "после просьбы чинят снова");
     studio.until("новой сверки", || studio.begun() > begun + 2);
     studio.is("ready");
+}
+
+/// Кеш очистили, пока маску считали. Стирать ждут только, пока её отпустят, и во время очистки в неё не пишут, а потом начинают сначала: иначе «готово» сказали бы о файле, которого
+/// нет. И о готовом, которое стёрли, больше так не говорят.
+#[test]
+fn a_cleared_shelf_begins_the_film_anew() {
+    let gates = CacheGates::default();
+    let studio = Studio::beside(&gates, |_| ());
+    studio.is("working");
+    studio.until("вырезания", || studio.is_cutting());
+    gates.clears(&[CacheKind::Cutouts], || {
+        studio.until("отпущенной плёнки", || !studio.is_cutting());
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!studio.is_cutting(), "пишут туда, где стирают");
+    });
+    studio.until("нового начала", || studio.is_cutting());
+    assert_eq!(studio.begun(), 2);
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+
+    studio.makes(MakingProgress::Working(0.5));
+    gates.clears(&[CacheKind::Cutouts], || ());
+    assert_ne!(studio.state(), "ready");
+    // Так о стёртом говорит тот, кто очищал.
+    studio.bench.engine.afresh().all();
+    studio.is("working");
+}
+
+/// Очистка успела между последним кадром и словом «готово»: файла уже нет, и маску считают снова.
+#[test]
+fn a_film_is_ready_only_while_it_lies_on_the_shelf() {
+    let gates = CacheGates::default();
+    let counted = Arc::<AtomicUsize>::default();
+    let (cleared, own) = (gates.clone(), counted.clone());
+    let nobody = fake::masks(&FakeMaskMaking::default());
+    let cutter = MaskTools::cut_by(nobody, move |_| {
+        if own.fetch_add(1, Ordering::SeqCst) == 1 {
+            cleared.clears(&[CacheKind::Cutouts], || ());
+        }
+        Ok(())
+    });
+    let bench = Bench::with(|tools| {
+        tools.objects = Objects::beside(&gates).masked_by(cutter);
+        tools.models = fake::models_for_masks();
+    });
+    let (scene, film, _) = cut_film();
+    bench.host.open(Opened::new(film)).unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let input = json!({ "clip": named(scene.clip) });
+        let told = bench.reads(bench.owner, "masks.progress", input).unwrap();
+        if told[0]["state"] == "ready" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{told}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // У маски два показа, и оба посчитали дважды.
+    assert_eq!(counted.load(Ordering::SeqCst), 4);
 }
 
 /// Сети пропали с диска, и маска ждёт. Скачали снова — берутся сами: прежний отказ был не о маске.

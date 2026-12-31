@@ -16,7 +16,7 @@ use crate::{
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
         time::TimeRange,
     },
-    session::services::objects::masks::MaskMemory,
+    session::services::objects::Objects,
     state::player::TransportAction as Action,
 };
 use media_engine::test_support::{assert_color, counter, counter_gray, gpu, media, read_texture};
@@ -307,7 +307,7 @@ impl RealPlayback {
             bridge: PlaybackBridge::new(
                 device,
                 Box::new(FakeVoiceCleaning::default()),
-                ReadyMasks::of(&MaskMemory::default(), CutoutFrames::default()),
+                ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 EffectTrials::start(Box::new(FakeJudge::default()), Arc::new(|| {})).unwrap(),
