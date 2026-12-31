@@ -48,7 +48,7 @@ impl craft::Craft for Recalling {
         }]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, _: &Tools) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>, _: &tools::Memory) -> Result<Reading, Refusal> {
         Ok(Reading {
             items: json!(format!("{}: {}", self.id, asked.query)),
             next: None,

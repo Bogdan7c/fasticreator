@@ -3,8 +3,12 @@ use super::*;
 use crate::session::works::craft::{Described, Yields};
 use clerk::{Clerk, Counted, Look};
 
-/// Берёт список слов. Слово «broken» не выходит.
-struct Spelling(Gate);
+/// Берёт список слов. Слово «broken» не выходит. Считает, сколько работ составила.
+#[derive(Default)]
+struct Spelling {
+    gate: Gate,
+    composed: Arc<AtomicUsize>,
+}
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct Words {
@@ -30,6 +34,7 @@ impl craft::Craft for Spelling {
     }
 
     fn order(&self, input: Words, asking: &Asking<'_>) -> Result<craft::Ordered<String>, Refusal> {
+        self.composed.fetch_add(1, Ordering::SeqCst);
         let word = input.words.into_iter().next().unwrap_or_default();
         if word.is_empty() {
             return Err(Refusal::new(RefusalCode::Malformed).because("word.empty"));
@@ -42,7 +47,7 @@ impl craft::Craft for Spelling {
     }
 
     fn make(&self, word: &String, _: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
-        self.0.pass();
+        self.gate.pass();
         if word == "broken" {
             return Err(Refusal::new(RefusalCode::Failed).because("word.broken"));
         }
@@ -57,7 +62,65 @@ impl craft::Craft for Spelling {
 }
 
 fn spelling(gate: &Gate) -> Bench {
-    Bench::serving(Arc::new(Of(Spelling(gate.clone()))), |_| ())
+    let service = Spelling {
+        gate: gate.clone(),
+        ..Default::default()
+    };
+    Bench::serving(Arc::new(Of(service)), |_| ())
+}
+
+/// Просьба на пять слов, а возьмут из одной три. Отказывают сразу, и ни одной работы для этого не составляют: на сотне тысяч это стоило бы памяти.
+#[test]
+fn a_list_too_long_is_refused_before_it_is_composed() {
+    let composed = Arc::<AtomicUsize>::default();
+    let service = Spelling {
+        composed: Arc::clone(&composed),
+        ..Default::default()
+    };
+    let limits = ClientSettings {
+        jobs_in_series: 3,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::made_of(limits, Some(Arc::new(Of(service))), |_| ());
+    let ask = |words: &[&str]| bench.acts(bench.owner, "words.spell", json!({ "words": words }));
+    let refusal = ask(&["one"; 5]).unwrap_err();
+    assert_eq!(reason(&refusal), reasons::JOB_SERIES_TOO_LONG);
+    assert_eq!((&refusal.details["most"], &refusal.details["got"]), (&json!(3), &json!(5)));
+    assert_eq!(composed.load(Ordering::SeqCst), 0);
+    assert!(ask(&["one"; 3]).is_ok());
+}
+
+/// Просьба у работ одна на всех, сколько бы их ни вышло: своя копия у каждой заняла бы у большого списка гигабайты.
+#[test]
+fn a_big_order_is_kept_once() {
+    let bench = Bench::new();
+    let open = bench.host.everywhere();
+    let asked = kernel::Asked {
+        client: bench.owner.client(),
+        operation: OperationId::new("big").unwrap(),
+        project: open.project,
+        variant: VariantId::MAIN,
+        frozen: open.documents,
+        remembered: None,
+        files: Vec::new(),
+        jobs_at_most: 100,
+    };
+    let settings = fake::settings().now();
+    let models = bench.engine.works.tools().models.known().clone();
+    let asking = Asking::new(&asked, models.catalogue(), &settings);
+    let input = json!({ "words": vec!["word"; 100] });
+    let composed = service::compose(&Spelling::default(), &input, &asking);
+    let Ok(Acted::OrderedAll(series)) = composed else {
+        panic!("ждали работ");
+    };
+    let requests = series.jobs.into_iter().map(|own| {
+        let parcel = own.order.errand.unwrap();
+        let parcel = parcel.open::<service::Parcel<String>>().unwrap();
+        parcel.request()
+    });
+    let requests: Vec<_> = requests.collect();
+    assert_eq!(requests.len(), 100);
+    assert!(requests.iter().all(|own| Arc::ptr_eq(own, &requests[0])));
 }
 
 /// Одно слово из трёх не вышло, а остальные готовы. Негодное видно сразу — не заводят ни одной.
@@ -157,11 +220,11 @@ impl craft::Craft for Printing {
     }
 
     fn yields(&self) -> Yields<Words> {
-        Spelling(Gate::default()).yields()
+        Spelling::default().yields()
     }
 
     fn order(&self, input: Words, asking: &Asking<'_>) -> Result<craft::Ordered<String>, Refusal> {
-        Spelling(Gate::default()).order(input, asking)
+        Spelling::default().order(input, asking)
     }
 
     fn inputs(&self, _: &String, _: &Project, _: &Knowledge) -> craft::Inputs {
@@ -216,4 +279,8 @@ fn files_of_one_order_are_told_apart() {
     assert_eq!(first.len(), 2);
     assert_ne!(first[0].1, first[1].1, "два файла под одними словами");
     assert_eq!(print(), first);
+    // Тот же проект открыли ещё раз. Каким по счёту он открыт, к файлу не относится: после перезапуска счёт другой.
+    let again = Opened::new(bench.document());
+    drop(bench.host.open(again).unwrap());
+    assert_eq!(print(), first, "в слова попал номер открытия");
 }

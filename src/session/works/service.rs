@@ -5,10 +5,10 @@ use super::{
         SignsOfLife, Telling, Yields,
     },
     drafts::{self, Placed, Ready},
-    recipe::{Order, SourceFiles},
+    recipe::{Order, Origin, Request, SourceFiles},
     row::Silence,
     standing::Situation,
-    tools::{Chosen, Tools},
+    tools::{Chosen, Memory},
     underway::{Desk, Underway},
 };
 use crate::{
@@ -29,6 +29,9 @@ use std::{
     sync::Arc,
 };
 
+/// Под этим именем в итоге готовой работы лежит то, что заказчику стоит знать: `reason` и `why`, как у отказа.
+const WARNING: &str = "warning";
+
 pub(super) trait Service: Send + Sync {
     fn capability(&self) -> Capability;
     fn occupation(&self) -> Occupation;
@@ -40,7 +43,7 @@ pub(super) trait Service: Send + Sync {
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
     /// О чём её спрашивают.
     fn readings(&self) -> Vec<Capability>;
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal>;
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal>;
     /// За что она взялась бы сама.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
@@ -154,15 +157,109 @@ impl Served {
 }
 
 /// То, что работа несёт от заказа к исполнителю.
-struct Parcel<Own> {
-    errand: Own,
+pub(super) struct Parcel<Own> {
+    pub errand: Own,
     about: Option<(ProjectTurn, VariantId)>,
     /// Настройки в миг просьбы.
     settings: Chosen,
-    /// Что просили: вход просьбы или ключ дела, за которое взялись сами.
-    asked: String,
+    origin: Origin,
     /// Файлы библиотеки среди входов.
     files: SourceFiles,
+}
+
+impl<Own> Parcel<Own> {
+    /// Просьба, из которой вышла работа.
+    #[cfg(test)]
+    pub fn request(&self) -> Arc<Request> {
+        match &self.origin {
+            Origin::Asked { request, .. } => Arc::clone(request),
+            Origin::Own { key } => panic!("её не просили: {key}"),
+        }
+    }
+
+    /// Всё, что известно о работе, ещё когда её заказали.
+    pub fn order_of<'a>(&'a self, run: &'a JobRun) -> Order<'a> {
+        Order {
+            service: run.kind(),
+            origin: &self.origin,
+            settings: &self.settings,
+            inputs: run.versions(),
+            files: &self.files,
+        }
+    }
+}
+
+/// Работы, которые выходят из просьбы. Этой дорогой идёт и проверка входов: иначе она проверила бы не то, что закажут.
+pub(super) fn compose<Own: Craft>(
+    own: &Own,
+    input: &Value,
+    asking: &Asking<'_>,
+) -> Result<Acted, Refusal> {
+    let request = Request::of(input);
+    let input = input::read(input)?;
+    let order = |part, input| {
+        let request = Arc::clone(&request);
+        let ordered = own.order(input, asking)?;
+        Ok(job_of(
+            own,
+            ordered,
+            Origin::Asked { request, part },
+            asking.settings,
+        ))
+    };
+    Ok(match own.yields() {
+        Yields::One => Acted::Ordered(Box::new(order(0, input)?)),
+        Yields::Many(split) => {
+            let parts = split(input);
+            // Не возьмут столько — составлять незачем ни одной.
+            asking.asked.admits_jobs(parts.len())?;
+            let orders = parts.into_iter().enumerate();
+            let orders = orders.map(|(part, input)| order(part, input));
+            let orders = orders.collect::<Result<Vec<_>, Refusal>>()?;
+            Acted::OrderedAll(Box::new(JobSeries::of(orders)))
+        }
+    })
+}
+
+/// Работа ядра из просьбы, которую служба поняла.
+fn job_of<Own: Craft>(
+    own: &Own,
+    ordered: Ordered<Own::Errand>,
+    origin: Origin,
+    settings: &Chosen,
+) -> JobOrder {
+    let Ordered {
+        errand,
+        about,
+        answer,
+        priority,
+    } = ordered;
+    let inputs = about.as_ref().map(|frozen| {
+        let (document, knowledge) = (&frozen.document, &frozen.knowledge);
+        own.inputs(&errand, document, knowledge).into_parts()
+    });
+    let (versions, files) = inputs.unwrap_or_default();
+    JobOrder {
+        input: about.as_ref().map(|frozen| JobInput {
+            variant: frozen.variant,
+            revision: frozen.revision,
+        }),
+        versions,
+        result: if about.is_some() {
+            ResultIs::ForItsProject
+        } else {
+            ResultIs::OnItsOwn
+        },
+        errand: Some(Errand::new(Parcel {
+            settings: settings.clone(),
+            origin,
+            files,
+            errand,
+            about: about.map(|frozen| (frozen.project, frozen.variant)),
+        })),
+        answer,
+        ..JobOrder::new(own.described().id, priority)
+    }
 }
 
 impl<Own: Craft> Service for Of<Own> {
@@ -230,41 +327,28 @@ impl<Own: Craft> Service for Of<Own> {
     }
 
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal> {
-        let asked = input.to_string();
-        let input = input::read(input)?;
-        let order = |input, asked| {
-            let ordered = self.0.order(input, asking)?;
-            Ok(self.job_of(ordered, asked, asking.settings))
-        };
-        Ok(match self.0.yields() {
-            Yields::One => Acted::Ordered(Box::new(order(input, asked)?)),
-            Yields::Many(split) => {
-                let parts = split(input).into_iter().enumerate();
-                // Просьба у частей одна, а файлы разные: по номеру и узнают, чей из них остался от упавшего запуска.
-                let orders = parts.map(|(part, input)| order(input, format!("{asked}/{part}")));
-                let orders = orders.collect::<Result<Vec<_>, Refusal>>()?;
-                Acted::OrderedAll(Box::new(JobSeries::of(orders)))
-            }
-        })
+        compose(&self.0, input, asking)
     }
 
     fn readings(&self) -> Vec<Capability> {
         self.0.readings().into_iter().map(capability_of).collect()
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        self.0.read(asked, tools)
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        self.0.read(asked, memory)
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {
         let settings = now.settings;
         let wanted = self.0.wanted(now).into_iter();
         let wanted = wanted.map(|own| {
-            let asked = own.key.clone();
+            let origin = Origin::Own {
+                key: own.key.clone(),
+            };
             WantedOrder {
                 key: own.key,
                 overtakes: own.overtakes,
-                order: Box::new(move || self.job_of((own.order)(), asked, settings)),
+                order: Box::new(move || job_of(&self.0, (own.order)(), origin, settings)),
             }
         });
         wanted.collect()
@@ -285,14 +369,8 @@ impl<Own: Craft> Service for Of<Own> {
                 .versions()
         };
         let (made, is_outdated) = {
-            let order = Order {
-                service: run.kind(),
-                asked: &parcel.asked,
-                settings: &parcel.settings,
-                inputs: run.versions(),
-                files: &parcel.files,
-            };
-            let underway = Underway::new((host, &run), desk, (parcel.about, order), &inputs);
+            let order = (parcel.about, parcel.order_of(&run));
+            let underway = Underway::new((host, &run), desk, order, &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -317,11 +395,13 @@ impl<Own: Craft> Service for Of<Own> {
         };
         let begin = || host.begin_publishing(&run, &inputs);
         let (placed, end) = match goods {
-            Goods::Replacing { told, file } => {
-                // Прежнего файла после этого нет. Входы сверены вместе с разрешением, и новая сверка могла бы только отнять рассказ о том, что уже случилось.
+            Goods::Replacing { mut told, file } => {
+                // Прежнего файла после этого нет. Входы сверены вместе с разрешением, и новая сверка могла бы только отнять рассказ о том, что уже случилось. По той же
+                // причине и сомнения диска — предупреждение, а не отказ.
                 match drafts::publish_over(file, begin) {
                     Ok(replaced) => {
-                        Placed::keep_all(vec![replaced]);
+                        let warning = replaced.warning();
+                        told.extend(warning.map(|warning| (WARNING.to_owned(), warning)));
                         finish_as(host, run, Outcome::Done(Some(Value::Object(told))));
                     }
                     Err(why) => end_unplaced(host, run, why),
@@ -422,42 +502,6 @@ fn finish_outdated(host: &Host, run: JobRun) {
 }
 
 impl<Own: Craft> Of<Own> {
-    /// Работа ядра из просьбы, которую служба поняла.
-    fn job_of(&self, ordered: Ordered<Own::Errand>, asked: String, settings: &Chosen) -> JobOrder {
-        let Ordered {
-            errand,
-            about,
-            answer,
-            priority,
-        } = ordered;
-        let inputs = about.as_ref().map(|frozen| {
-            let (document, knowledge) = (&frozen.document, &frozen.knowledge);
-            self.0.inputs(&errand, document, knowledge).into_parts()
-        });
-        let (versions, files) = inputs.unwrap_or_default();
-        JobOrder {
-            input: about.as_ref().map(|frozen| JobInput {
-                variant: frozen.variant,
-                revision: frozen.revision,
-            }),
-            versions,
-            result: if about.is_some() {
-                ResultIs::ForItsProject
-            } else {
-                ResultIs::OnItsOwn
-            },
-            errand: Some(Errand::new(Parcel {
-                settings: settings.clone(),
-                asked,
-                files,
-                errand,
-                about: about.map(|frozen| (frozen.project, frozen.variant)),
-            })),
-            answer,
-            ..JobOrder::new(self.0.described().id, priority)
-        }
-    }
-
     fn hand_in_edit(
         &self,
         host: &Host,

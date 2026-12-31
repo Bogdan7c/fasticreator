@@ -33,6 +33,14 @@ struct Memory {
     told: OnceLock<Waker>,
 }
 
+/// Что о модели известно на один миг.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelState {
+    pub presence: Presence,
+    /// Сколько байт ещё скачать.
+    pub missing: u64,
+}
+
 #[derive(Default)]
 struct Seen {
     /// Что о модели знают и который по счёту взгляд это сказал.
@@ -69,14 +77,23 @@ impl KnownModels {
         &self.0.catalogue
     }
 
-    pub fn presence(&self, model: &Model) -> Presence {
+    /// Скачана ли модель и сколько осталось. Спрашивают разом: между двумя вопросами память могла и обновиться, и у готовой модели нашёлся бы остаток.
+    pub fn state(&self, model: &Model) -> ModelState {
         let known = self.seen().presence.get(&model.id).copied();
-        known.map_or(Presence::Absent, |(_, presence)| presence)
+        let presence = known.map_or(Presence::Absent, |(_, presence)| presence);
+        ModelState {
+            presence,
+            missing: missing(model, presence),
+        }
+    }
+
+    pub fn presence(&self, model: &Model) -> Presence {
+        self.state(model).presence
     }
 
     /// Сколько байт модели ещё не скачано.
     pub fn missing(&self, model: &Model) -> u64 {
-        missing(model, self.presence(model))
+        self.state(model).missing
     }
 
     /// Папка модели, какая бы она ни была: и та, которую ещё не скачали.

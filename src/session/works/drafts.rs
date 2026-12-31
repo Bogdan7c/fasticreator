@@ -13,6 +13,7 @@
 //! заказ возьмёт его готовым ([`MadeBefore`]).
 use super::{
     draft_book::{Disk, DraftBook, Mark, Noted, remove, sum_of},
+    own_draft::OwnDraft,
     tools::FileLook,
     underway::{Steps, left},
 };
@@ -21,11 +22,12 @@ use kernel::{NotPublished, reasons};
 use protocol::{Refusal, RefusalCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     ffi::OsString,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io,
     path::{Path, PathBuf},
 };
@@ -124,13 +126,10 @@ impl Placed {
         settle_all(placed, Verdict::Refused);
     }
 
-    /// Что после этого надо сделать, на каком диске и чья это книга.
-    fn chore(
-        &mut self,
-        verdict: Verdict,
-    ) -> Option<(DraftBook, Disk, impl FnOnce() + Send + use<>)> {
+    /// Что после этого надо сделать. `None` — ничего.
+    fn chore(&mut self, verdict: Verdict) -> Option<Chore> {
         let pending = std::mem::replace(&mut self.0, Pending::Nothing);
-        let (look, mark) = match (pending, verdict) {
+        let (lies, mark) = match (pending, verdict) {
             // Имя обещает содержимое всем, и такой же файл мог здесь найти и принять кто угодно, в том числе другой запуск. Кто и как его ставил, неважно.
             (Pending::Own { look, sum, .. }, Verdict::Refused)
                 if is_named_by_content(look.path(), &sum) =>
@@ -142,19 +141,25 @@ impl Placed {
             // О непринятом помнят дальше.
             (Pending::Nothing | Pending::Kept(_), _) => return None,
         };
-        let book = mark.book();
-        let disk = look.as_ref().map_or(Disk::OfTheBook, FileLook::disk);
-        let spot = look.as_ref().map(|look| book.spot(look.path()));
-        let chore = move || {
-            if let (Some(look), Some(spot)) = (look, spot) {
-                let _entered = spot.enter();
-                if look.is_there() && look.is_same() {
-                    remove(look.path());
-                }
-            }
-            mark.erase();
-        };
-        Some((book, disk, chore))
+        Some(Chore { lies, mark })
+    }
+}
+
+/// Дело с одним файлом, который дождался решения.
+struct Chore {
+    /// Файл, которого не приняли: убрать. Стал с тех пор другим — уже не наш.
+    lies: Option<FileLook>,
+    mark: Mark,
+}
+
+impl Chore {
+    fn remove_file(&self) {
+        let Some(look) = &self.lies else { return };
+        let spot = self.mark.book().spot(look.path());
+        let _entered = spot.enter();
+        if look.is_there() && look.is_same() {
+            remove(look.path());
+        }
     }
 }
 
@@ -167,21 +172,36 @@ fn is_named_by_content(place: &Path, sum: &str) -> bool {
 
 /// Одно дело на диск, сколько бы файлов работа на него ни поставила.
 fn settle_all(mut placed: Vec<Placed>, verdict: Verdict) {
-    let mut by_disk = HashMap::new();
-    for (book, disk, chore) in placed.iter_mut().filter_map(|own| own.chore(verdict)) {
-        let (_, chores) = by_disk.entry(disk).or_insert_with(|| (book, Vec::new()));
-        chores.push(chore);
+    tidy(placed.iter_mut().filter_map(|own| own.chore(verdict)));
+}
+
+fn tidy(chores: impl IntoIterator<Item = Chore>) {
+    let mut by_disk: HashMap<Disk, Vec<Chore>> = HashMap::new();
+    for chore in chores {
+        let disk = chore.lies.as_ref().map_or(Disk::OfTheBook, FileLook::disk);
+        by_disk.entry(disk).or_default().push(chore);
     }
-    for (disk, (book, chores)) in by_disk {
-        book.aside(disk, move || chores.into_iter().for_each(|chore| chore()));
+    for (disk, chores) in by_disk {
+        let Some(book) = chores.first().map(|chore| chore.mark.book()) else {
+            continue;
+        };
+        let erase = |chores: Vec<Chore>| chores.into_iter().for_each(|chore| chore.mark.erase());
+        if disk == Disk::OfTheBook {
+            book.aside(disk, move || erase(chores));
+            continue;
+        }
+        let own = book.clone();
+        book.aside(disk, move || {
+            chores.iter().for_each(Chore::remove_file);
+            // Пометки лежат на диске самой книги, и зависнуть он может отдельно от этого: пусть держит только своих.
+            own.aside(Disk::OfTheBook, move || erase(chores));
+        });
     }
 }
 
 impl Drop for Placed {
     fn drop(&mut self) {
-        if let Some((book, disk, chore)) = self.chore(Verdict::Refused) {
-            book.aside(disk, chore);
-        }
+        tidy(self.chore(Verdict::Refused));
     }
 }
 
@@ -223,7 +243,9 @@ pub enum Place {
 }
 
 /// Вид файла в тот миг, когда человек или программа согласились его заменить. Строка непрозрачная: приходит в отказе [`reasons::PLACE_TAKEN`], поле `lies`, и
-/// возвращается во входе следующей просьбы. Согласие — на этот самый файл: сменят его, пока работа ждёт или идёт, — нужно новое.
+/// возвращается во входе следующей просьбы. Согласие — на этот самый файл и на этом самом месте: сменят его, пока работа ждёт или идёт, — нужно новое.
+///
+/// Службе он ни к чему: её вход его только принимает, а дальше его находит сам образец ([`Underway::draft_over`](super::underway::Underway::draft_over)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileSeen(String);
 
@@ -242,62 +264,106 @@ impl FileSeen {
 
     /// Каким он лежит сейчас.
     pub(super) fn at(place: &Path) -> Option<Self> {
-        FileStamp::at(place).as_ref().map(Self::of)
-    }
-
-    fn of(stamp: &FileStamp) -> Self {
+        let stamp = FileStamp::at(place)?;
+        // Просят и соглашаются разные программы, и пути у них бывают разные, а место одно.
+        let real = fs::canonicalize(place).ok()?;
         // Приметы называют устройство и номер файла, а чужой программе это ни к чему.
-        let sum = Sha256::digest(stamp.written_out());
-        Self(sum.iter().map(|byte| format!("{byte:02x}")).collect())
+        let sum = Sha256::digest(format!("{}/{real:?}", stamp.written_out()));
+        Some(Self(sum.iter().map(|byte| format!("{byte:02x}")).collect()))
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
-/// Чего черновик дожидается.
-enum Goal {
-    At(Place),
-    /// Встать поверх того файла, на замену которого согласились.
-    Over {
-        place: PathBuf,
-        agreed: FileSeen,
-    },
+/// Место занято. Что там лежит, сказано видом: согласятся заменить — вернут его.
+pub(super) fn taken(place: &Path) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Conflict).because(reasons::PLACE_TAKEN);
+    refusal.with("lies", FileSeen::at(place).map(|seen| seen.0))
 }
 
-impl Goal {
+impl Place {
     fn folder(&self) -> &Path {
         match self {
-            Self::At(Place::ByContent { folder, .. }) => folder,
-            Self::At(Place::Exactly(place)) | Self::Over { place, .. } => {
-                place.parent().unwrap_or(Path::new("."))
-            }
+            Self::ByContent { folder, .. } => folder,
+            Self::Exactly(place) => folder_of(place),
         }
     }
 
     fn extension(&self) -> Option<OsString> {
         match self {
-            Self::At(Place::ByContent { extension, .. }) => Some(extension.into()),
-            Self::At(Place::Exactly(place)) | Self::Over { place, .. } => {
-                place.extension().map(ToOwned::to_owned)
-            }
+            Self::ByContent { extension, .. } => Some(extension.into()),
+            Self::Exactly(place) => place.extension().map(ToOwned::to_owned),
         }
     }
 }
 
-/// Место занято. Что там лежит, сказано видом: согласятся заменить — вернут его.
-fn taken(place: &Path) -> Refusal {
-    let refusal = Refusal::new(RefusalCode::Conflict).because(reasons::PLACE_TAKEN);
-    refusal.with("lies", FileSeen::at(place).map(|seen| seen.0))
+fn folder_of(place: &Path) -> &Path {
+    place.parent().unwrap_or(Path::new("."))
 }
 
-/// Файл, который ещё пишут. Лежит в папке будущего места: переезд между дисками был бы уже копированием. Бросили — его нет.
-pub struct DraftFile {
-    draft: PathBuf,
+/// Черновик, куда бы он потом ни встал. Лежит в папке будущего места: переезд между дисками был бы уже копированием. Бросили — его нет.
+struct Written {
+    file: OwnDraft,
     /// Пометка уходит после самого черновика.
     _noted: Noted,
-    goal: Goal,
     book: DraftBook,
-    made_for: String,
     /// Кому рассказывать, пока считают сумму: у гигабайтов это не мгновение.
     steps: Option<Steps>,
+}
+
+impl Written {
+    fn begin(
+        book: &DraftBook,
+        (folder, extension): (&Path, Option<OsString>),
+        steps: Option<Steps>,
+    ) -> Result<Self, Refusal> {
+        let (file, noted) = book.begin(folder, extension)?;
+        Ok(Self {
+            file,
+            _noted: noted,
+            book: book.clone(),
+            steps,
+        })
+    }
+
+    /// Дописан: данные дошли до диска, и больше он не меняется. `former` — чьи права он возьмёт.
+    fn finish(&mut self, former: Option<&Metadata>) -> io::Result<File> {
+        let file = self.file.open()?;
+        if let Some(former) = former {
+            take_after(&file, former);
+        }
+        file.sync_all()?;
+        // Вид снимают до суммы: допиши кто-нибудь файл, пока её считают, она была бы уже не о нём.
+        let look = FileLook::of(self.file.path().to_owned(), &file);
+        self.file.written(look);
+        Ok(file)
+    }
+
+    fn not_finished(&self, error: &io::Error) -> Refusal {
+        match error.kind() {
+            io::ErrorKind::Interrupted => left(),
+            _ => not_written(self.file.path(), error),
+        }
+    }
+
+    /// Готов ли он встать. Кто-то пишет в него до сих пор — и сумма, и имя уже врут, а подменили его — ставить нечего.
+    fn is_ready_for(&self, place: &Path) -> Result<(), Refusal> {
+        if self.file.is_as_written() {
+            return Ok(());
+        }
+        let why = "черновик меняли после того, как он дописан";
+        let error = io::Error::new(io::ErrorKind::InvalidData, why);
+        Err(not_written(place, &error))
+    }
+}
+
+/// Файл, который ещё пишут.
+pub struct DraftFile {
+    written: Written,
+    goal: Place,
+    made_for: String,
 }
 
 impl DraftBook {
@@ -308,7 +374,11 @@ impl DraftBook {
         made_for: &str,
         steps: Option<Steps>,
     ) -> Result<DraftFile, Refusal> {
-        self.draft_for(Goal::At(place), made_for, steps)
+        Ok(DraftFile {
+            written: Written::begin(self, (place.folder(), place.extension()), steps)?,
+            goal: place,
+            made_for: made_for.to_owned(),
+        })
     }
 
     /// То же, но дописанное встанет поверх лежащего.
@@ -318,24 +388,11 @@ impl DraftBook {
         agreed: FileSeen,
         steps: Option<Steps>,
     ) -> Result<OverDraft, Refusal> {
-        let draft = self.draft_for(Goal::Over { place, agreed }, "", steps)?;
-        Ok(OverDraft(draft))
-    }
-
-    fn draft_for(
-        &self,
-        goal: Goal,
-        made_for: &str,
-        steps: Option<Steps>,
-    ) -> Result<DraftFile, Refusal> {
-        let (draft, noted) = self.begin(goal.folder(), goal.extension())?;
-        Ok(DraftFile {
-            draft,
-            _noted: noted,
-            goal,
-            book: self.clone(),
-            made_for: made_for.to_owned(),
-            steps,
+        let extension = place.extension().map(ToOwned::to_owned);
+        Ok(OverDraft {
+            written: Written::begin(self, (folder_of(&place), extension), steps)?,
+            place,
+            agreed,
         })
     }
 
@@ -347,9 +404,9 @@ impl DraftBook {
 }
 
 impl DraftFile {
-    /// Сюда и пишут. Файл уже есть и пуст.
+    /// Сюда и пишут. Файл уже есть и пуст. Писать надо в него самого: другой файл, переехавший на это имя, — уже не этот черновик, и на место он не встанет.
     pub fn path(&self) -> &Path {
-        &self.draft
+        self.written.file.path()
     }
 
     /// Дописано. Имя обещает, что внутри всё на месте, поэтому сначала данные доходят до диска. Дальше файл не меняют. Здесь же всё долгое: считают сумму, а под
@@ -358,46 +415,25 @@ impl DraftFile {
         self.finish().map(Ready::of)
     }
 
-    fn finish(self) -> Result<ReadyFile, Refusal> {
-        let not_sealed = |error: io::Error| match error.kind() {
-            io::ErrorKind::Interrupted => left(),
-            _ => not_written(&self.draft, &error),
-        };
-        let file = File::open(&self.draft).map_err(not_sealed)?;
-        let steps = self.steps.as_ref();
-        // Вид снимают до суммы: допиши кто-нибудь файл, пока её считают, она была бы уже не о нём.
-        let look_at = |file: &File| FileLook::of(self.draft.clone(), file);
-        let look;
-        let (place, sum, twin) = match &self.goal {
-            Goal::Over { place, .. } => {
-                if let Ok(former) = fs::metadata(place) {
-                    // Права у файла остаются, какие были: заменить просили содержимое.
-                    take_after(&file, &former);
+    fn finish(mut self) -> Result<ReadyFile, Refusal> {
+        let found = self.written.finish(None).and_then(|file| {
+            let steps = self.written.steps.as_ref();
+            let sum = sum_of(file, steps)?;
+            Ok(match &self.goal {
+                Place::Exactly(place) => (place.clone(), sum, None),
+                Place::ByContent {
+                    folder, extension, ..
+                } => {
+                    let place = folder.join(format!("{sum}.{extension}"));
+                    let twin = twin_at(&place, &sum, steps)?;
+                    (place, sum, twin)
                 }
-                file.sync_all().map_err(not_sealed)?;
-                look = look_at(&file);
-                (place.clone(), String::new(), None)
-            }
-            Goal::At(place) => {
-                file.sync_all().map_err(not_sealed)?;
-                look = look_at(&file);
-                let sum = sum_of(file, steps).map_err(not_sealed)?;
-                match place {
-                    Place::Exactly(place) => (place.clone(), sum, None),
-                    Place::ByContent {
-                        folder, extension, ..
-                    } => {
-                        let place = folder.join(format!("{sum}.{extension}"));
-                        let twin = twin_at(&place, &sum, steps).map_err(not_sealed)?;
-                        (place, sum, twin)
-                    }
-                }
-            }
-        };
+            })
+        });
+        let (place, sum, twin) = found.map_err(|error| self.written.not_finished(&error))?;
         Ok(ReadyFile {
             place,
             sum,
-            look,
             twin,
             draft: self,
         })
@@ -407,26 +443,17 @@ impl DraftFile {
 /// Файл с тем же содержимым, который уже лежит на этом месте. Имя обещает то же самое, но файл под ним мог оказаться любым, поэтому его читают.
 fn twin_at(place: &Path, sum: &str, steps: Option<&Steps>) -> io::Result<Option<FileLook>> {
     let look = FileLook::at(place.to_owned());
-    if !look.is_there() {
+    if !look.is_own_file() {
         return Ok(None);
     }
     let own = sum_of(File::open(place)?, steps)?;
     Ok((own == sum && look.is_same()).then_some(look))
 }
 
-impl Drop for DraftFile {
-    /// После переезда по прежнему имени уже пусто.
-    fn drop(&mut self) {
-        remove(&self.draft);
-    }
-}
-
 /// Дописанный файл, который ждёт места.
 struct ReadyFile {
     place: PathBuf,
     sum: String,
-    /// Каким черновик дописали. Стал другим — кто-то пишет в него до сих пор, и сумма с именем уже врут.
-    look: FileLook,
     /// Там уже лежит такой же.
     twin: Option<FileLook>,
     draft: DraftFile,
@@ -441,56 +468,62 @@ impl Draft for ReadyFile {
         let Self {
             place,
             sum,
-            look,
             twin,
             draft,
         } = *self;
-        let spot = draft.book.spot(&place);
+        let DraftFile {
+            mut written,
+            goal,
+            made_for,
+        } = draft;
+        let spot = written.book.spot(&place);
         let _entered = spot.enter();
         let not_placed = |error: io::Error| not_written(&place, &error);
-        if !look.is_same() {
-            let why = "черновик меняли после того, как он дописан";
-            return Err(not_placed(io::Error::new(io::ErrorKind::InvalidData, why)));
-        }
-        let is_by_content = match &draft.goal {
-            Goal::Over { place, agreed } => return replace(&draft.draft, place, agreed),
-            Goal::At(goal) => matches!(goal, Place::ByContent { .. }),
-        };
-        let file = File::open(&draft.draft).map_err(not_placed)?;
+        written.is_ready_for(&place)?;
         // Раньше переезда: упадёт программа между ними — пометка ни на что не укажет, и это безвредно.
-        let made_for = &draft.made_for;
-        let mark = draft.book.mark(made_for, (&draft.draft, &sum), &place)?;
-        if let Err(error) = atomic_file::settle(&draft.draft, &place) {
+        let marked = (written.file.path(), sum.as_str());
+        let mark = written.book.mark(&made_for, marked, &place)?;
+        // Диск самой книги мог и задуматься, а черновик тем временем — уйти вперёд.
+        let held = written.is_ready_for(&place);
+        let held = held.and_then(|()| written.file.open().map_err(not_placed));
+        match held {
+            Ok(file) => written.file.hold(file),
+            Err(refusal) => {
+                mark.erase();
+                return Err(refusal);
+            }
+        }
+        let is_by_content = matches!(goal, Place::ByContent { .. });
+        if let Err(error) = atomic_file::settle(written.file.path(), &place) {
             mark.erase();
             if error.kind() != io::ErrorKind::AlreadyExists {
                 return Err(not_placed(error));
             }
             // Читать лежащее здесь уже некогда: своё узнают по виду, каким его прочли раньше или поставили сами.
-            let twin = twin.or_else(|| draft.book.known_at(&place).filter(|_| is_by_content));
-            return if twin.is_some_and(|look| look.is_same()) {
+            let twin = twin.or_else(|| written.book.known_at(&place).filter(|_| is_by_content));
+            return if twin.is_some_and(|look| look.is_own_file() && look.is_same()) {
                 Ok(Placed::for_good())
             } else {
                 Err(taken(&place))
             };
         }
         // Второе имя у файла, если оно осталось: без него вид у готового уже не изменится.
-        remove(&draft.draft);
-        // Вид — у того самого файла, который переехал, а не у того, что лежит там мгновением позже.
-        let look = FileLook::of(place.clone(), &file);
+        written.file.remove();
+        let look = written.file.look_at(place.clone());
         // С этого мига файл убирают, если дальше что-нибудь не выйдет, хотя бы и сама запись папки.
         let placed = if is_by_content {
-            draft.book.remember(&place, look);
+            written.book.remember(&place, look);
             Placed(Pending::Kept(mark))
         } else {
             Placed(Pending::Own { look, sum, mark })
         };
-        sync_folder(draft.goal.folder()).map_err(not_placed)?;
+        sync_folder(goal.folder()).map_err(not_placed)?;
         Ok(placed)
     }
 
     #[cfg(test)]
     fn content(&self) -> Option<Vec<u8>> {
-        fs::read(&self.draft.draft).ok()
+        fs::read(self.draft.path()).ok()
     }
 
     #[cfg(test)]
@@ -500,53 +533,89 @@ impl Draft for ReadyFile {
 }
 
 /// Черновик файла, который встанет поверх лежащего.
-pub struct OverDraft(DraftFile);
+pub struct OverDraft {
+    written: Written,
+    place: PathBuf,
+    /// Файл, на замену которого согласились.
+    agreed: FileSeen,
+}
 
 impl OverDraft {
-    /// Сюда и пишут. Файл уже есть и пуст.
+    /// Сюда и пишут: [`DraftFile::path`].
     pub fn path(&self) -> &Path {
-        self.0.path()
+        self.written.file.path()
     }
 
-    /// Дописано: [`DraftFile::seal`].
-    pub fn seal(self) -> Result<Replacement, Refusal> {
-        self.0.finish().map(Replacement)
+    /// Дописано: [`DraftFile::seal`]. Права у файла остаются, какие были: заменить просили содержимое.
+    pub fn seal(mut self) -> Result<Replacement, Refusal> {
+        let former = fs::metadata(&self.place).ok();
+        let finished = self.written.finish(former.as_ref());
+        finished.map_err(|error| self.written.not_finished(&error))?;
+        Ok(Replacement(self))
     }
 }
 
 /// Дописанная замена. [`Draft`] ей нарочно не дан: в наборе файлов и рядом с правкой её бы пришлось возвращать назад, а нечем. Поэтому конец у неё свой —
 /// [`Made::replacing`](super::craft::Made::replacing).
-pub struct Replacement(ReadyFile);
+pub struct Replacement(OverDraft);
 
 #[cfg(test)]
 impl Replacement {
     /// Куда она встанет и что внутри: проверка сверяет файлы двух работ.
     pub(super) fn seen(&self) -> (Option<PathBuf>, Option<Vec<u8>>) {
-        (self.0.place().map(PathBuf::from), self.0.content())
+        let content = fs::read(self.0.path()).ok();
+        (Some(self.0.place.clone()), content)
+    }
+}
+
+/// Замена состоялась. Прежнего файла больше нет, и отказывать не в чем, что бы ни случилось дальше.
+#[derive(Debug)]
+#[must_use = "о неподтверждённом рассказывают заказчику"]
+pub(super) struct Replaced {
+    /// Почему диск не подтвердил, что новое имя переживёт обрыв питания.
+    unconfirmed: Option<io::ErrorKind>,
+}
+
+impl Replaced {
+    /// Что добавить к рассказу о готовом. `None` — добавить нечего.
+    pub fn warning(&self) -> Option<Value> {
+        let why = self.unconfirmed?.to_string();
+        Some(json!({ "reason": reasons::REPLACEMENT_UNCONFIRMED, "why": why }))
     }
 }
 
 /// Ставит замену на место, когда разрешит `begin`. В обычный [`Draft`] она не превращается ни здесь, ни где-либо ещё: оттуда ей была бы дорога и в набор файлов.
+///
+/// Пометки о ней нет: убирать её некому, что бы ни случилось дальше. Между взглядом и переездом остаются микросекунды, и чужую замену ровно в них не заметить: так живёт
+/// любой редактор, а система такого переезда — «только если там прежний» — не умеет. Своя работа в этот промежуток не попадёт: место заперто.
 pub(super) fn publish_over(
     file: Replacement,
     begin: impl FnOnce() -> Result<(), NotPublished>,
-) -> Result<Placed, NotPublished> {
+) -> Result<Replaced, NotPublished> {
     begin()?;
-    Box::new(file.0).publish().map_err(NotPublished::Refused)
-}
-
-/// Ставит черновик поверх файла, на замену которого согласились. Пометки о нём нет: убирать его некому, что бы ни случилось дальше.
-///
-/// Между взглядом и переездом остаются микросекунды, и чужую замену ровно в них не заметить: так живёт любой редактор, а система такого переезда — «только если там
-/// прежний» — не умеет. Своя работа в этот промежуток не попадёт: место заперто.
-fn replace(draft: &Path, place: &Path, agreed: &FileSeen) -> Result<Placed, Refusal> {
-    if FileSeen::at(place).as_ref() != Some(agreed) {
-        return Err(taken(place));
+    let OverDraft {
+        written,
+        place,
+        agreed,
+    } = file.0;
+    let spot = written.book.spot(&place);
+    let _entered = spot.enter();
+    let refused = NotPublished::Refused;
+    written.is_ready_for(&place).map_err(refused)?;
+    if FileSeen::at(&place).as_ref() != Some(&agreed) {
+        return Err(refused(taken(&place)));
     }
-    let folder = place.parent().unwrap_or(Path::new("."));
-    let moved = fs::rename(draft, place).and_then(|()| sync_folder(folder));
-    moved.map_err(|error| not_written(place, &error))?;
-    Ok(Placed::for_good())
+    fs::rename(written.file.path(), &place)
+        .map_err(|error| refused(not_written(&place, &error)))?;
+    let confirmed = sync_folder(folder_of(&place)).inspect_err(|error| {
+        eprintln!(
+            "{} заменён, но диск этого не подтвердил: {error}",
+            place.display()
+        );
+    });
+    Ok(Replaced {
+        unconfirmed: confirmed.err().map(|error| error.kind()),
+    })
 }
 
 /// Файл, который ради того же уже поставили, а принять не приняли. Делать второй раз не надо, осталось принять. Не дошло до приёма и в этот раз — и он, и

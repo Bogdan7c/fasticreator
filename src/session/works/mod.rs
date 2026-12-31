@@ -14,6 +14,7 @@
 //! | [`tools`] | Чем службы работают |
 //! | [`drafts`] | Готовые файлы, которые ждут своего места |
 //! | [`recipe`] | Из чего сделан файл: по этому узнают готовое, которое не успели принять |
+//! | [`own_draft`] | Черновик, который знает, что он свой: чужого под его именем не убирают |
 //! | [`draft_book`] | Чьё из написанного ещё не принято и уборка черновиков после падения |
 //! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
 //! | [`turns`] | Очередь к тому, что двоим делать незачем |
@@ -49,6 +50,11 @@ pub(super) mod model_draft;
 pub(super) mod proof;
 #[cfg(test)]
 pub(super) mod proof_kinds;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
+)]
+mod own_draft;
 mod recipe;
 mod row;
 mod service;
@@ -93,6 +99,7 @@ use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
 use service::{Service, crashed, limit};
 use standing::Standing;
+use tools::Memory;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Есть ли кому работать.
@@ -110,6 +117,8 @@ pub(super) struct WorksPort {
     /// Чтения служб: чьё каждое.
     readings: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
+    /// То из них, по чему отвечают на чтения.
+    memory: Memory,
     settings: Choices,
     staff: Staff,
     shift: Mutex<Shift>,
@@ -200,7 +209,7 @@ impl Readings for WorksPort {
         let own = readings.find(|(capability, _)| capability.id == asked.query);
         let (_, service) = own
             .ok_or_else(|| Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))?;
-        service.read(asked, &self.tools)
+        service.read(asked, &self.memory)
     }
 }
 
@@ -252,6 +261,7 @@ impl Works {
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
                 readings,
+                memory: tools.memory(),
                 tools,
                 settings,
                 staff,
@@ -276,7 +286,7 @@ impl Works {
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
         let settings = self.port.settings.clone();
-        let standing = Standing::start(host, services, (self.tools().clone(), settings), staff)?;
+        let standing = Standing::start(host, services, (self.port.memory.clone(), settings), staff)?;
         self.standing = Some(standing);
         Ok(())
     }
