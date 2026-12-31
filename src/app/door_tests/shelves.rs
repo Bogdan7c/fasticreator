@@ -454,6 +454,64 @@ fn a_program_saves_what_stands_in_the_montage() {
     });
 }
 
+/// Графика помнит издание шаблона, из которого пришла, а полка называет то, что лежит на ней сейчас. Шаблон сохранили заново — издания
+/// разошлись, и программа видит это двумя чтениями.
+#[test]
+fn a_program_sees_that_a_template_has_a_new_edition() {
+    let mut bench = Bench::keeping_shelves();
+    let rights = [
+        Right::ChangeShelves,
+        Right::CompileShaders,
+        Right::ReadFiles,
+    ];
+    let (helper, _) = bench.helper_with(rights);
+    let main = Place::root(VariantId(1));
+    let send = |op: &str, input: Value| {
+        let revision = helper.situation().unwrap().revision;
+        let edit = helper.edit(main.clone(), revision).command(op, input);
+        serde_json::to_value(edit.send().unwrap().created).unwrap()
+    };
+    let clip_in = |created: Value| {
+        let mut objects = created.as_array().unwrap().iter().map(|one| &one["object"]);
+        let clip = objects.find(|one| one.as_str().unwrap().starts_with("clip:"));
+        clip.unwrap().clone()
+    };
+    let graphic = |words: &str, start: &str, end: &str| {
+        let title = json!({ "new": {
+            "content": { "text": { "text": words } }, "timeline": { "start": start, "end": end },
+        } });
+        let title = clip_in(send("clip.connect", title));
+        clip_in(send("graphic.fold", json!({ "clips": [title] })))
+    };
+    let save = |from: Value| {
+        let item = json!({
+            "shelf": "templates", "name": "Plate", "from": from, "if_exists": "replace",
+        });
+        helper.act("shelf.put", item).unwrap();
+    };
+    save(graphic("Anna", "1s", "3s"));
+    let template = get(&helper, "templates", "Plate").unwrap()["content"].clone();
+    let place = json!({ "template": template, "delivery": { "place": { "at": "7s" } } });
+    send("template.accept", place);
+    let marks = || {
+        let read = |query: &str, input: Value| {
+            let page = helper.pages(query, input, main.clone()).next();
+            page.unwrap().unwrap().items
+        };
+        let graphics = read("graphic.list", json!({}));
+        let mut graphics = graphics.as_array().unwrap().iter();
+        let own = graphics.find_map(|one| one["template"].is_object().then(|| &one["template"]));
+        let shelved = read("shelf.list", json!({ "shelf": "templates" }));
+        (own.unwrap().clone(), shelved["items"][0]["mark"].clone())
+    };
+    let (own, shelved) = marks();
+    assert_eq!(own, shelved, "графика нового издания и есть");
+    save(graphic("Boris", "4s", "6s"));
+    let (own, shelved) = marks();
+    assert_eq!(own["key"], shelved["key"], "шаблон тот же");
+    assert_ne!(own["edition"], shelved["edition"], "а издание новее");
+}
+
 /// Человек тянет ручку, а программа сохраняет набор: на полку ложится подтверждённое, а не то, что под рукой.
 #[test]
 fn an_unfinished_gesture_never_reaches_a_shelf() {
