@@ -204,7 +204,8 @@ fn put<Why>(
     Ok(SystemTime::now())
 }
 
-// Пишем байты во временный файл и дожидаемся, пока они окажутся на диске.
+// Заводим новый временный файл, пишем в него и дожидаемся, пока байты окажутся на диске. Занятое имя — `AlreadyExists`, и
+// лежащее под ним не тронуто. Заведённый, но не дописанный убираем сами.
 fn write_temporary(
     // Путь временного файла.
     temporary: &Path,
@@ -214,7 +215,7 @@ fn write_temporary(
     look: Option<&Metadata>,
 ) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     // Пока права прежнего файла не выданы, черновика не видит никто, кроме нас: прежний мог быть закрыт от чужих.
     #[cfg(unix)]
     if look.is_some() {
@@ -223,14 +224,19 @@ fn write_temporary(
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
     let mut file = options.open(temporary)?;
     // Пишем содержимое целиком.
-    file.write_all(bytes)?;
-    if let Some(look) = look {
-        crate::file_look::take_after(&file, look);
+    let written = file.write_all(bytes).and_then(|()| {
+        if let Some(look) = look {
+            crate::file_look::take_after(&file, look);
+        }
+        // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
+        file.sync_all()
+    });
+    // Файл закрывается здесь же: дескриптор не должен мешать ни замене, ни уборке.
+    drop(file);
+    if written.is_err() {
+        discard_temporary(temporary);
     }
-    // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
-    file.sync_all()?;
-    // Файл закрывается здесь же: дескриптор не должен мешать замене.
-    Ok(())
+    written
 }
 
 // Убираем временный файл после отказа.
@@ -244,19 +250,22 @@ fn discard_temporary(temporary: &Path) {
 fn write_draft(path: &Path, bytes: &[u8], look: Option<&Metadata>) -> io::Result<PathBuf> {
     // Счётчик различает временные файлы внутри одного процесса.
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    // Номер процесса и счётчик: два процесса не столкнутся на одном имени.
-    let ending = format!(".{}.{}.tmp", std::process::id(), nonce);
     // Начинаем с имени целевого файла: временный файл видно рядом с ним.
     let name = path.file_name().unwrap_or_default();
-    with_sibling(name, "", &ending, |name| {
-        let temporary = path.with_file_name(name);
-        let written = write_temporary(&temporary, bytes, look);
-        if written.is_err() {
-            discard_temporary(&temporary);
+    loop {
+        let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
+        // Номер процесса и счётчик различают живых писателей; имя всё равно может остаться от прежнего падения.
+        let ending = format!(".{}.{}.tmp", std::process::id(), nonce);
+        let written = with_sibling(name, "", &ending, |name| {
+            let temporary = path.with_file_name(name);
+            write_temporary(&temporary, bytes, look).map(|()| temporary)
+        });
+        match written {
+            // Занято чужим: берут следующий номер.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            done => return done,
         }
-        written.map(|()| temporary)
-    })
+    }
 }
 
 // Тесты безопасной замены: файл заменяется целиком, а временных файлов не остаётся.
@@ -403,6 +412,42 @@ mod tests {
         replace(&path, b"second").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    /// Имя черновика уже занято чужим файлом: прежним падением или другим компьютером на общей папке. Черновик берёт другой
+    /// номер, чужие файлы не переписаны и не убраны — ни после записи, ни после отказа.
+    #[test]
+    fn a_draft_never_takes_a_file_that_is_already_there() {
+        let directory = TempDir::new("atomic-draft-taken");
+        let path = directory.file("film.fcreator");
+        // Номера раздаёт счётчик процесса; проверки рядом берут из него немного.
+        let theirs: Vec<PathBuf> = (0..2000)
+            .map(|number| {
+                directory.file(&format!(
+                    "film.fcreator.{}.{number}.tmp",
+                    std::process::id()
+                ))
+            })
+            .collect();
+        for place in &theirs {
+            fs::write(place, b"theirs").unwrap();
+        }
+        let untouched = |when: &str| {
+            let broken = theirs
+                .iter()
+                .filter(|place| !fs::read(place).is_ok_and(|bytes| bytes == b"theirs"));
+            assert_eq!(broken.count(), 0, "{when}");
+        };
+
+        replace(&path, b"first").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        untouched("после записи");
+
+        let refused = replace_if(&path, b"second", || Err(()));
+        assert!(matches!(refused, Err(ReplaceError::Refused(()))));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        untouched("после отказа");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2001);
     }
 
     /// Новый файл занимает только свободное место, а от неудачи следов не остаётся.
