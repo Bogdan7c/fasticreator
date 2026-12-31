@@ -12,7 +12,7 @@ use super::{
     craft::{About, Occupation},
     row::{AtOnce, Silence, Staff},
     service::{Service, WantedOrder, limit},
-    tools::{Choices, Chosen, Tools},
+    tools::{Choices, Chosen, Memory},
 };
 use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost};
 use protocol::RefusalCode;
@@ -46,8 +46,8 @@ const FAILURES_KEPT: usize = 65_536;
 pub struct Situation<'a> {
     pub open: &'a Everywhere,
     pub settings: &'a Chosen,
-    /// Всё, что служба помнит и так: услышанное, скачанное, куда смотрит человек. Полки и видеокарта — дело самой работы.
-    pub tools: &'a Tools,
+    /// Всё, что служба помнит и так: услышанное, скачанное, куда смотрит человек. Полки, диск и видеокарта — дело самой работы.
+    pub memory: &'a Memory,
 }
 
 /// Поток, который их спрашивает. Живёт, пока жив он.
@@ -61,7 +61,7 @@ impl Standing {
     pub fn start(
         host: &Host,
         services: impl IntoIterator<Item = Arc<dyn Service>>,
-        (tools, settings): (Tools, Choices),
+        (memory, settings): (Memory, Choices),
         staff: &Staff,
     ) -> std::io::Result<Self> {
         let ear = host.ear_for_followers();
@@ -73,7 +73,7 @@ impl Standing {
             at_once: staff.at_once,
             silence: staff.silence,
             followers: services.into_iter().map(Follower::of).collect(),
-            tools,
+            memory,
             settings,
         };
         let thread = Builder::new().name("works-standing".to_owned());
@@ -112,15 +112,15 @@ struct Watch {
     silence: Silence,
     /// Первой спрашивают ту, что дольше всех ничего не заказывала.
     followers: Vec<Follower>,
-    tools: Tools,
+    memory: Memory,
     settings: Choices,
 }
 
 impl Watch {
     fn run(mut self, mut ear: Ear) {
-        let tools = self.tools.clone();
-        let _woken = tools.attention.wakes(ear.waker());
-        tools.afresh.wakes(ear.waker());
+        let memory = self.memory.clone();
+        let _woken = memory.attention.wakes(ear.waker());
+        memory.afresh.wakes(ear.waker());
         while !self.is_over.load(Ordering::Acquire) {
             let Some(host) = self.host.upgrade() else {
                 return;
@@ -139,7 +139,7 @@ impl Watch {
         let now = Situation {
             open: &open,
             settings: &settings,
-            tools: &self.tools,
+            memory: &self.memory,
         };
         for follower in &mut self.followers {
             follower.catch_up(&now);
@@ -254,7 +254,7 @@ impl Follower {
             }
         }
         self.note_ends();
-        let afresh = now.tools.afresh.told_to(&self.kind);
+        let afresh = now.memory.afresh.told_to(&self.kind);
         if std::mem::replace(&mut self.afresh, afresh) != afresh {
             self.has_crashed = false;
             self.forget();

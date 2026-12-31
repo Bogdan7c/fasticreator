@@ -2,7 +2,7 @@
 use super::{
     attention::Attention,
     draft_book::{Disk, DraftBook},
-    known_models::ModelShelf,
+    known_models::{KnownModels, ModelShelf},
     underway::Steps,
 };
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
-    session::services::objects::{ObjectChoices, Objects},
+    session::services::objects::{ObjectChoices, ObjectMemory, Objects},
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -65,6 +65,12 @@ impl FileLook {
         self.stamp.is_some()
     }
 
+    /// Лежит ли там сам файл, а не ссылка на него. За ссылкой чужое место: файл оттуда уйдёт, а она останется вести в никуда. Смотрит на диск.
+    pub(super) fn is_own_file(&self) -> bool {
+        let found = std::fs::symlink_metadata(&self.path);
+        self.is_there() && found.is_ok_and(|found| found.is_file())
+    }
+
     /// Тот ли это ещё файл. Смотрит на диск, поэтому зовут из потока работ.
     pub fn is_same(&self) -> bool {
         FileStamp::at(&self.path) == self.stamp
@@ -113,8 +119,39 @@ pub struct Tools {
     pub drafts: DraftBook,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
-    /// Кто ищет предметы на картинке и что уже найдено.
+    /// Кто ищет предметы на картинке и вырезает их.
     pub objects: Objects,
+}
+
+/// То, что службы помнят. Ни диска, ни видеокарты отсюда не достать, и это нарочно: спрашивают их об этом в общем на всех потоке, и один зависший остановил бы остальных.
+///
+/// Память новой службы — новое поле здесь. А её исполнителям, полкам и всему, что умеет зависнуть, место в [`Tools`].
+#[derive(Clone)]
+pub struct Memory {
+    /// Какие модели бывают и какие уже здесь.
+    pub models: KnownModels,
+    #[expect(
+        dead_code,
+        reason = "первой понадобится службе, которая слушает файлы сама"
+    )]
+    pub heard: Heard,
+    pub attention: Attention,
+    /// Что найдено на картинке и как идут маски.
+    pub objects: ObjectMemory,
+    pub(super) afresh: Afresh,
+}
+
+impl Tools {
+    /// Та же самая память, что и у них.
+    pub(super) fn memory(&self) -> Memory {
+        Memory {
+            models: self.models.known().clone(),
+            heard: self.heard.clone(),
+            attention: self.attention.clone(),
+            objects: self.objects.memory().clone(),
+            afresh: self.afresh.clone(),
+        }
+    }
 }
 
 /// Настройки, по которым службы работают. Файл настроек стоит выше служб: он о них знает, а они о нём нет. Поэтому набор здесь свой, а заполняет его хозяин

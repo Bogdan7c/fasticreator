@@ -29,7 +29,7 @@ pub(in crate::session) use seeking::{Seek, Seeking};
 
 use super::Served;
 use kernel::Waker;
-use masks::{MaskTools, cutting::Cutting};
+use masks::{MaskMemory, MaskTools, cutting::Cutting};
 use networks::Searching;
 
 /// Службы этой папки.
@@ -39,14 +39,21 @@ pub(super) fn all() -> Vec<Served> {
     all
 }
 
-/// Всё, что этим службам нужно сверх общего: кто ищет предметы и что уже найдено. Копия — о том же самом.
+/// Всё, что этим службам нужно сверх общего: кто ищет, кто вырезает и что об этом помнят. Копия — о том же самом.
 ///
 /// Умеют они только искать по-настоящему. Подставного ставит `works::fake`, и собирается он лишь с проверками.
 #[derive(Clone)]
 pub struct Objects {
     seek: seeking::Seek,
-    paths: KnownPaths,
     masks: MaskTools,
+    memory: ObjectMemory,
+}
+
+/// Что эти службы помнят: спрашивают об этом и окно в каждом кадре, и программы, поэтому ни диска, ни видеокарты здесь нет. Копия — та же самая.
+#[derive(Clone, Default)]
+pub struct ObjectMemory {
+    paths: KnownPaths,
+    masks: MaskMemory,
 }
 
 /// Как человек просил искать и вырезать, в миг просьбы.
@@ -62,8 +69,8 @@ impl Default for Objects {
     fn default() -> Self {
         Self {
             seek: seeking::on_card(),
-            paths: KnownPaths::default(),
             masks: MaskTools::default(),
+            memory: ObjectMemory::default(),
         }
     }
 }
@@ -84,8 +91,14 @@ impl Objects {
         Self { masks, ..self }
     }
 
-    /// Маски и накидки: кто их делает и как они идут.
-    pub const fn masks(&self) -> &MaskTools {
+    pub const fn memory(&self) -> &ObjectMemory {
+        &self.memory
+    }
+}
+
+impl ObjectMemory {
+    /// Как идут маски и накидки.
+    pub const fn masks(&self) -> &MaskMemory {
         &self.masks
     }
 

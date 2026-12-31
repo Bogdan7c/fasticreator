@@ -8,7 +8,7 @@ use crate::{
     model::{ids::MaskId, project::Clip},
     session::{
         services::objects::masks::{
-            FilmOf, FilmState, KnownFilms, MaskTools,
+            FilmOf, FilmState, KnownFilms, MaskMemory,
             cut_out::{CUT_OUT, CutOutInput},
         },
         works::Ticket,
@@ -27,10 +27,10 @@ pub(super) struct ReadyMasks {
 }
 
 impl ReadyMasks {
-    pub(super) fn of(tools: &MaskTools, frames: CutoutFrames) -> Self {
+    pub(super) fn of(memory: &MaskMemory, frames: CutoutFrames) -> Self {
         Self {
-            cutouts: tools.cutouts.clone(),
-            covers: tools.covers.clone(),
+            cutouts: memory.cutouts.clone(),
+            covers: memory.covers.clone(),
             frames,
         }
     }

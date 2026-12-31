@@ -192,6 +192,7 @@ impl Craft for Repair {
         };
         let own_path = tools
             .objects
+            .memory
             .paths
             .begin_repair(underway.job(), sought, repaired);
         let own_path = own_path.map_err(|busy| {

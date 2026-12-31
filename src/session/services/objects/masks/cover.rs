@@ -16,7 +16,7 @@ use crate::{
             Telling, Wanted,
         },
         standing::Situation,
-        tools::Tools,
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -129,8 +129,8 @@ impl Craft for Cover {
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CoverErrand>> {
-        let films = &now.tools.objects.masks().covers;
-        let models = now.tools.models.known().catalogue();
+        let films = &now.memory.objects.masks().covers;
+        let models = now.memory.models.catalogue();
         let recipe = now.settings.objects.cutting.recipe_by_names(models);
         let mut documents: Vec<&'a Frozen> = now.open.documents.iter().collect();
         documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
@@ -182,15 +182,14 @@ impl Craft for Cover {
     }
 
     fn make(&self, errand: &CoverErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let own = underway.tools().objects.masks();
-        let cover_up = (own.cover_up)(underway)?;
-        let failure = own
-            .covers
-            .failure_since(errand.covering.print, errand.ordered);
+        let own = &underway.tools().objects;
+        let covers = &own.memory.masks.covers;
+        let cover_up = (own.masks.cover_up)(underway)?;
+        let failure = covers.failure_since(errand.covering.print, errand.ordered);
         if let Some(error) = failure {
             return Err(failed(&error, errand.covering.source));
         }
-        let film = own.covers.begin(errand.covering.print, errand.cause);
+        let film = covers.begin(errand.covering.print, errand.cause);
         let veil = &errand.covering.veil;
         let outcome = giving_way(underway, |is_wanted| {
             cover_up(veil, &mut |share| {
@@ -216,8 +215,8 @@ impl Craft for Cover {
         vec![super::progress::of_covers()]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        super::progress::read(asked, &tools.objects.masks().covers, &tools.attention)
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        super::progress::read(asked, &memory.objects.masks().covers, &memory.attention)
     }
 
     #[cfg(test)]

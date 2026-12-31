@@ -31,7 +31,7 @@ use crate::{
             About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, PriorEdit,
             SignsOfLife, Telling,
         },
-        tools::Tools,
+        tools::Memory,
         underway::{Underway, left},
     },
 };
@@ -324,7 +324,7 @@ impl Craft for Search {
             errand.profile,
             recognition.flatten(),
         );
-        let own_path = tools.objects.paths.begin(underway.job(), sought);
+        let own_path = tools.objects.memory.paths.begin(underway.job(), sought);
         let seeking = Seeking {
             underway,
             path: &own_path,
@@ -343,8 +343,8 @@ impl Craft for Search {
         vec![path::described()]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        path::read(asked, &tools.objects.paths)
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        path::read(asked, &memory.objects.paths)
     }
 
     #[cfg(test)]

@@ -25,7 +25,7 @@ use crate::{
                 Telling, Wanted,
             },
             standing::Situation,
-            tools::Tools,
+            tools::{Memory, Tools},
             underway::{Underway, left},
         },
     },
@@ -192,15 +192,15 @@ impl Craft for CutOut {
 
     /// Плёнки, которых не хватает: сначала та, на которую смотрят, потом те, о которых просили, потом остальные; ветка под глазами раньше других.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CutOutErrand>> {
-        let tools = now.tools;
-        let films = &tools.objects.masks().cutouts;
+        let memory = now.memory;
+        let films = &memory.objects.masks().cutouts;
         let cutting = &now.settings.objects.cutting;
-        let known_models = tools.models.known();
+        let known_models = &memory.models;
         let recipe = cutting.recipe_by_names(known_models.catalogue());
         let networks = cutting.networks(known_models.catalogue());
         let mut networks = networks.iter();
         let has_networks = networks.all(|model| known_models.presence(model) == Presence::Ready);
-        let looked_at = tools.attention.looked_at().mask;
+        let looked_at = memory.attention.looked_at().mask;
         let mut documents: Vec<&'a Frozen> = now.open.documents.iter().collect();
         documents.sort_by_key(|frozen| frozen.variant != now.open.shown);
         let open: Vec<_> = documents.iter().map(|frozen| frozen.variant).collect();
@@ -264,13 +264,14 @@ impl Craft for CutOut {
     }
 
     fn make(&self, errand: &CutOutErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let own = underway.tools().objects.masks();
+        let own = &underway.tools().objects;
+        let cutouts = &own.memory.masks.cutouts;
         let shown = with_folders(&errand.cut.shown, underway)?;
-        let cut_out = (own.cut_out)(underway)?;
-        if let Some(error) = own.cutouts.failure_since(errand.cut.print, errand.ordered) {
+        let cut_out = (own.masks.cut_out)(underway)?;
+        if let Some(error) = cutouts.failure_since(errand.cut.print, errand.ordered) {
             return Err(failed(&error, errand.cut.source));
         }
-        let film = own.cutouts.begin(errand.cut.print, errand.cause);
+        let film = cutouts.begin(errand.cut.print, errand.cause);
         let mut needs = shown.needs();
         put_first(&mut needs, &shown, errand, underway.tools());
         let manner = Manner {
@@ -314,8 +315,8 @@ impl Craft for CutOut {
         vec![super::progress::of_masks()]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        super::progress::read(asked, &tools.objects.masks().cutouts, &tools.attention)
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        super::progress::read(asked, &memory.objects.masks().cutouts, &memory.attention)
     }
 
     #[cfg(test)]

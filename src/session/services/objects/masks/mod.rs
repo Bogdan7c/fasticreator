@@ -53,13 +53,28 @@ pub(in crate::session) type Coverer =
 pub(in crate::session) type Hire<Worker> =
     Arc<dyn Fn(&Underway<'_>) -> Result<Worker, Refusal> + Send + Sync>;
 
-/// Кто вырезает и накрывает и что об этом помнят.
+/// Кто вырезает и накрывает.
 #[derive(Clone)]
 pub struct MaskTools {
     cut_out: Hire<Cutter>,
     cover_up: Hire<Coverer>,
+}
+
+/// Как идёт каждая маска и накидка. Копия — та же самая память.
+#[derive(Clone)]
+pub struct MaskMemory {
     pub cutouts: KnownFilms,
     pub covers: KnownFilms,
+}
+
+impl Default for MaskMemory {
+    fn default() -> Self {
+        Self {
+            // Готовые кадры маски видны, пока считают остальные, а накидка — только целиком.
+            cutouts: KnownFilms::new(true),
+            covers: KnownFilms::new(false),
+        }
+    }
 }
 
 impl Default for MaskTools {
@@ -70,16 +85,15 @@ impl Default for MaskTools {
 }
 
 impl MaskTools {
-    pub(in crate::session) fn made_by(cut_out: Hire<Cutter>, cover_up: Hire<Coverer>) -> Self {
-        Self {
-            cut_out,
-            cover_up,
-            // Готовые кадры маски видны, пока считают остальные, а накидка — только целиком.
-            cutouts: KnownFilms::new(true),
-            covers: KnownFilms::new(false),
-        }
+    pub(in crate::session) const fn made_by(
+        cut_out: Hire<Cutter>,
+        cover_up: Hire<Coverer>,
+    ) -> Self {
+        Self { cut_out, cover_up }
     }
+}
 
+impl MaskMemory {
     pub(super) fn tells(&self, window: &Waker) {
         self.cutouts.tells(window.clone());
         self.covers.tells(window.clone());

@@ -324,7 +324,8 @@ impl EditorController {
     ) -> CommandOutcome {
         let Edited { document, change } = edited;
         let before = self.confirmed.clone();
-        if !change.is_unchanged() {
+        let is_new = !change.is_unchanged();
+        if is_new {
             let before_revision = self.revision;
             let foreseen = self.expect(foreseen);
             self.issue(signature, document, foreseen);
@@ -342,7 +343,8 @@ impl EditorController {
         }
         let after = self.confirmed.clone();
         let snapshots = Snapshots { before, after };
-        CommandOutcome::new(self.revision, place, change, snapshots)
+        let outcome = CommandOutcome::new(self.revision, place, change, snapshots);
+        if is_new { outcome.recorded() } else { outcome }
     }
 
     /// Взвешенное заранее отдаёт памяти: им воспользуются и версии, и история.

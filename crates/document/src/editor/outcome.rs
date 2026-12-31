@@ -440,7 +440,14 @@ pub struct CommandOutcome {
     /// Где правка сделана: туда возвращается тот, кто её отменил.
     place: Place,
     change: DocumentChange,
-    snapshots: Box<Snapshots>,
+    past: Box<Past>,
+}
+
+/// Что правка сделала с документом и с историей.
+#[derive(Clone, PartialEq)]
+struct Past {
+    snapshots: Snapshots,
+    is_recorded: bool,
 }
 
 /// Документ до правки и после неё. Неизменённое у них общее.
@@ -461,8 +468,17 @@ impl CommandOutcome {
             revision,
             place,
             change,
-            snapshots: Box::new(snapshots),
+            past: Box::new(Past {
+                snapshots,
+                is_recorded: false,
+            }),
         }
+    }
+
+    /// Правка вышла новой версией, и в истории о ней есть запись.
+    pub(super) fn recorded(mut self) -> Self {
+        self.past.is_recorded = true;
+        self
     }
 
     pub const fn place(&self) -> Place {
@@ -484,11 +500,20 @@ impl CommandOutcome {
         self.change.is_unchanged()
     }
 
+    /// Есть ли в истории запись, которая кончается этой версией. У правки, которая ничего не изменила, и у шага жеста версия чужая: она вышла раньше и из
+    /// другой правки. Дописать к такой значило бы отменить вместе с итогом постороннее.
+    pub const fn is_recorded(&self) -> bool {
+        self.past.is_recorded
+    }
+
     /// Что в документе стало другим, вместе с последствиями: ушедшими дорожками, подвинутой серединой графики,
     /// половинами разрезанных клипов. Один клип в разных видах и форматах — это разные строки. Считается сравнением
     /// документов в тот миг, когда об этом спросили.
     pub fn touched(&self) -> Vec<Touched> {
-        self.snapshots.after.touched_since(&self.snapshots.before)
+        self.past
+            .snapshots
+            .after
+            .touched_since(&self.past.snapshots.before)
     }
 
     /// Всё, чего до правки не было. Мест у созданного бывает несколько, а названо оно один раз.

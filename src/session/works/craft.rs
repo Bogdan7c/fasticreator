@@ -6,7 +6,7 @@ use super::{
     drafts::{Ready, Replacement},
     recipe::SourceFiles,
     standing::Situation,
-    tools::{Chosen, Tools},
+    tools::{Chosen, Memory},
     underway::Underway,
 };
 use crate::model::{
@@ -254,9 +254,11 @@ pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
 pub struct PriorEdit(Revision);
 
 impl PriorEdit {
-    /// Та, которой кончилась эта команда: так её называет окно.
-    pub fn of(outcome: &CommandOutcome) -> Self {
-        Self(Revision(outcome.revision().value()))
+    /// Та, которой кончилась эта команда: так её называет окно. `None` — записи в истории у команды нет: она ничего не изменила или была шагом жеста. Версию ей вернули
+    /// прежнюю, от чужой правки, и дописывать к ней нечего.
+    pub fn of(outcome: &CommandOutcome) -> Option<Self> {
+        let own = outcome.is_recorded().then(|| outcome.revision());
+        own.map(|revision| Self(Revision(revision.value())))
     }
 
     pub(super) const fn revision(self) -> Revision {
@@ -392,7 +394,7 @@ pub struct Inputs {
 
 impl Inputs {
     /// Версия здесь — отпечаток самого содержимого: он тот же и после перезапуска. У файла библиотеки версия другая, счётчик, и называют его через
-    /// [`with_files`](Self::with_files).
+    /// [`with_files`](Self::with_files). Имя «project» занято самим ядром: с ним работу не закажут.
     pub fn of(versions: impl IntoIterator<Item = (String, u64)>) -> Self {
         Self {
             versions: versions.into_iter().collect(),
@@ -490,9 +492,9 @@ pub trait Craft: Send + Sync + 'static {
     }
 
     /// Отвечает на чтение из [`readings`](Self::readings). Права уже проверены, а замка ядра здесь нет. Спросить могут когда угодно и сколько угодно раз, поэтому
-    /// отвечают тем, что помнят: ни диска, ни видеокарты.
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        let _ = tools;
+    /// отвечают тем, что помнят ([`Memory`]): ни диска, ни видеокарты.
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        let _ = memory;
         Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
     }
 

@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::objects::Objects,
+    services::objects::ObjectMemory,
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files, tools::Afresh,
@@ -84,9 +84,9 @@ impl EnginePorts {
         &self.works.tools().heard
     }
 
-    /// Что нашли на картинке поиски, которые ещё идут.
-    pub fn objects(&self) -> &Objects {
-        &self.works.tools().objects
+    /// Что нашли на картинке поиски, которые ещё идут, и как идут маски.
+    pub fn objects(&self) -> &ObjectMemory {
+        self.works.tools().objects.memory()
     }
 
     /// Велит службам взяться за дело заново.

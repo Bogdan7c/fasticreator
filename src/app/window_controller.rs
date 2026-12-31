@@ -500,8 +500,10 @@ impl WindowController {
     }
 
     fn remember_edit(&mut self, done: &Result<CommandOutcome, Refused>) {
-        if let Ok(outcome) = done {
-            self.last_edit = Some((outcome.revision(), PriorEdit::of(outcome)));
+        if let Ok(outcome) = done
+            && let Some(edit) = PriorEdit::of(outcome)
+        {
+            self.last_edit = Some((outcome.revision(), edit));
         }
     }
 
