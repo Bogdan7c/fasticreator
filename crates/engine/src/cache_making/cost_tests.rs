@@ -3,7 +3,8 @@
 //! `FASTICREATOR_COST_PROJECT=<файл> cargo test --release -p engine scene_cost -- --ignored --nocapture`.
 //! Запускать по одному: видеокарта у замеров общая. Чередует сборки, сводит числа и судит `tools/budgets`.
 //!
-//! Части — `start`, `edit`, `frame`, `play` — называет `FASTICREATOR_COST_PARTS`. Прежняя сборка меряет теми же [`clock`] и [`pictures`].
+//! Части называет `FASTICREATOR_COST_PARTS`: `start`, `edit`, `frame`, `play`. Прежняя сборка меряет их теми же [`clock`] и [`pictures`]. Чего
+//! она не знала, лежит в части `new` и идёт отдельным запуском: иначе весь прогон нынешней выходил бы дороже ни за что.
 #![allow(clippy::unwrap_used)]
 mod clock;
 mod pictures;
@@ -121,13 +122,15 @@ fn with_a_look(project: &Project) -> (Project, Place) {
     (editor.document().clone(), place)
 }
 
+fn first_clip(project: &Project) -> ClipId {
+    let mut tracks = project.tracks().iter();
+    let first = tracks.find_map(|track| track.clips().first());
+    first.unwrap().id()
+}
+
 /// Открыть, прочитать, поправить, отменить, потянуть.
 fn edits(clock: &Clock, bytes: &[u8], project: &Project, answer: &mut Answer) {
-    let first = project
-        .tracks()
-        .iter()
-        .find_map(|track| track.clips().first());
-    let clip = first.unwrap().id();
+    let clip = first_clip(project);
     let decode = || crate::project_file::decode(bytes).unwrap();
     answer.times("open", clock.timed(20, |_| drop(decode())));
     let copy = |_| drop(std::hint::black_box(project.clone()));
@@ -137,19 +140,24 @@ fn edits(clock: &Clock, bytes: &[u8], project: &Project, answer: &mut Answer) {
     let plan = |_| drop(PlaybackPlan::snapshot(project).unwrap());
     answer.times("plan", clock.timed(20, plan));
     let mut client = Client::new(project, Place::MAIN);
-    let mut outcomes = Vec::new();
-    let command = |number| outcomes.push(client.turn(clip, number));
+    let command = |number| drop(client.turn(clip, number));
     answer.times("command", clock.timed(200, command));
-    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
-    let touched = |number: usize| assert_eq!(outcomes[number].touched().len(), 1);
-    answer.times("touched", clock.timed(outcomes.len(), touched));
-    drop(outcomes);
     let undo = |_| {
         client.editor.undo().unwrap();
         client.read();
     };
     answer.times("undo", clock.timed(100, undo));
     answer.times("drag", client.dragged(clock, clip));
+}
+
+/// То, чего прежняя сборка не знала: список изменённого, форматы и виды графики.
+fn new_edits(clock: &Clock, project: &Project, answer: &mut Answer) {
+    let clip = first_clip(project);
+    let mut client = Client::new(project, Place::MAIN);
+    let outcomes: Vec<_> = (0..200).map(|number| client.turn(clip, number)).collect();
+    // Список изменённого просят не при каждой правке, поэтому и цена у него своя.
+    let touched = |number: usize| assert_eq!(outcomes[number].touched().len(), 1);
+    answer.times("touched", clock.timed(outcomes.len(), touched));
     let (formatted, vertical) = with_a_format(project);
     let mut client = Client::new(&formatted, vertical);
     answer.times("drag_format", client.dragged(clock, clip));
@@ -184,6 +192,9 @@ fn scene_cost() {
     answer.times("first", vec![first]);
     if is_asked("edit") {
         edits(&clock, &bytes, &project, &mut answer);
+    }
+    if is_asked("new") {
+        new_edits(&clock, &project, &mut answer);
     }
     if is_asked("frame") {
         pictures.warm_up(&clock);

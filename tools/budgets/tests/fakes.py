@@ -32,9 +32,15 @@ if TROUBLE:
 numbers = {"scene": "fake", "ready": spread(80 if is_hot else 400), "first": spread(40)}
 if "frame" in os.environ.get("FASTICREATOR_COST_PARTS", "frame"):
     numbers |= {name: spread(middle) for name, middle in {"frame": 9, "frame_cpu": 3, "play": 10, "command": 0.02}.items()}
-    numbers |= {"frame_late": 0, "play_missed": MISSED, "play_shown": 180 - MISSED}
+    numbers |= {"frame_late": 0, "frame_broken": BROKEN, "play_missed": MISSED, "play_shown": 180 - MISSED}
     if COPIES:
         numbers |= {"copies": 480, "copied_mb": 12.5}
+if "beside_a_branch" in sys.argv[1]:
+    numbers = {"scene": "branches", "closed": spread(20), "open": spread(20 + PANEL), "open_first": spread(300)}
+elif os.environ.get("FASTICREATOR_COST_PARTS") == "new":
+    if not COPIES:
+        sys.exit("прежняя сборка этого не знает")
+    numbers |= {"drag_format": spread(FORMAT), "drag_look": spread(1)}
 print("running 1 test")
 print("COST " + json.dumps(numbers))
 '''
@@ -105,12 +111,12 @@ def script(file, text, **values):
     file.chmod(file.stat().st_mode | stat.S_IXUSR)
 
 
-def build(folder, name, slower=1.0, noise=0.002, missed=0, copies=True, trouble=False, polling=False, holding=0.0):
+def build(folder, name, slower=1.0, noise=0.002, missed=0, broken=0, copies=True, panel=0.5, format=5, trouble=False, polling=False, holding=0.0):
     """Папка сборки, какой её складывает `build.sh`."""
     own = Path(folder) / name
     own.mkdir()
     for file in ("engine-tests", "window-tests"):
-        script(own / file, ENGINE, slower=slower, noise=noise, missed=missed, copies=copies, trouble=trouble)
+        script(own / file, ENGINE, slower=slower, noise=noise, missed=missed, broken=broken, copies=copies, panel=panel, format=format, trouble=trouble)
     script(own / "program", PROGRAM, polling=polling, holding=holding)
     return own
 

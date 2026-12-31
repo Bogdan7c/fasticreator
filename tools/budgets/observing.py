@@ -70,6 +70,7 @@ def _row(key, what, quiet, busy, extra, share, limit):
         change=interval(extra),
         noise=noise.doubt if noise else None,
         blocks=len(extra),
+        is_share=False,
     )
     ceiling = limit and limits.Ceiling(limit.percent, limit.why)
     row = compared(key, what, "мкс", comparison, ceiling)

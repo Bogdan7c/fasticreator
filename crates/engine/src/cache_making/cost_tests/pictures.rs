@@ -25,6 +25,8 @@ pub(super) struct Pictures {
     timeline: Timeline,
     renderer: FrameRenderer,
     frames: usize,
+    /// Кадров, где хоть один слой не нарисовался. Без своего видео сцена легче, и мерили бы уже не её.
+    broken: usize,
 }
 
 impl Pictures {
@@ -35,6 +37,7 @@ impl Pictures {
             gpu,
             frames: usize::try_from(frames).unwrap(),
             timeline,
+            broken: 0,
         }
     }
 
@@ -46,6 +49,7 @@ impl Pictures {
         let started = Instant::now();
         let drawn = self.renderer.render(&self.timeline, at, canvas).unwrap();
         let prepared = started.elapsed();
+        self.broken += usize::from(!drawn.issues.is_empty());
         if let Some(submission) = drawn.submission {
             self.gpu.wait(submission, Duration::from_secs(20)).unwrap();
         }
@@ -61,11 +65,13 @@ impl Pictures {
 
     /// Кадры подряд, без оглядки на темп показа.
     pub(super) fn one_by_one(&mut self, clock: &Clock, answer: &mut Answer) {
+        self.broken = 0;
         let drawn = (0..FRAMES).map(|frame| self.draw(clock, frame));
         let (prepared, whole): (Vec<_>, Vec<_>) = drawn.unzip();
         let lasts = self.timeline.frame_rate.frame_start(1).as_secs_f64();
         let late = whole.iter().filter(|time| time.as_secs_f64() > lasts);
         answer.number("frame_late", late.count() as f64);
+        answer.number("frame_broken", self.broken as f64);
         answer.times("frame_cpu", prepared);
         answer.times("frame", whole);
     }

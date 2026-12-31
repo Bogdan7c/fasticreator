@@ -50,6 +50,29 @@ class Probe(unittest.TestCase):
                 neighbour.kill()
                 neighbour.wait()
 
+    def test_a_stopped_tool_takes_its_program_along(self):
+        """Замер остановили снаружи: ни программы, которую он запустил, ни временных папок после него не остаётся."""
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder)
+            (place / "one").mkdir()
+            words = f"import os, time; open({str(place / 'pid')!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+            for name in ("program", "engine-tests", "window-tests"):
+                (place / "one" / name).write_text(f"#!{sys.executable}\n{words}\n")
+                (place / "one" / name).chmod(0o755)
+            tool = Path(probe.__file__).parent
+            told = [sys.executable, "-B", str(tool), "--before", str(place / "one"), "--after", str(place / "one")]
+            told += ["--only", "window", "--work", str(place / "work"), "--json", str(place / "a.json")]
+            runtime = {**os.environ, "TMPDIR": str(place)}
+            own = subprocess.Popen(told, env=runtime, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            until = time.monotonic() + 30
+            while not (place / "pid").exists() or not (place / "pid").read_text():
+                self.assertLess(time.monotonic(), until, "программу так и не запустили")
+                time.sleep(0.02)
+            own.terminate()
+            self.assertNotEqual(own.wait(20), 0)
+            self.assertFalse(Path(f"/proc/{(place / 'pid').read_text()}").exists(), "программа осталась")
+            self.assertEqual([*(place / "work").iterdir(), *place.glob("fb-*")], [], "остались папки")
+
     def test_a_failure_brings_its_words(self):
         with self.assertRaisesRegex(probe.Unmeasured, "код 3; карта пропала"):
             python("import sys; print('карта пропала', file=sys.stderr); sys.exit(3)")

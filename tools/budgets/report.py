@@ -3,8 +3,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from limits import Ceiling, Limit
-from stats import FEWEST_BLOCKS, blocks_needed
+from limits import Ceiling
+from stats import FEWEST_BLOCKS, blocks_needed, spread_of
 
 FORMAT = 1
 MEASURED, DERIVED, UNKNOWN = "измерено", "выведено", "неизвестно"
@@ -66,7 +66,7 @@ def unknown(key, what, why):
 
 def compared(key, what, unit, comparison, limit=None, note="", known=MEASURED):
     """Строка о двух сборках. Предел в процентах базы, если это `Limit`, и в единицах строки, если `Ceiling`."""
-    is_share = not isinstance(limit, Ceiling)
+    is_share = comparison.is_share
     row = Row(
         key,
         what,
@@ -83,12 +83,12 @@ def compared(key, what, unit, comparison, limit=None, note="", known=MEASURED):
     if limit is None:
         return row
     allowed = limit.allowed(comparison.base) if is_share else limit.most
-    row.limit = f"≤ +{told(allowed)} {row.change_unit}"
-    reasons = [limit.why]
+    row.limit, why = f"≤ +{told(allowed)} {row.change_unit}", limit.why
     if is_share and allowed > limit.percent:
-        reasons = [limit.trifle_why]
+        # Процентов вышло бы на тысячи: говорят о том, что на самом деле держит предел.
+        row.limit, why = f"≤ +{told(limit.trifle)} {unit}", limit.trifle_why
     row.verdict, reason = judge(comparison, allowed)
-    row.note = "; ".join(filter(None, [reason, note, *reasons]))
+    row.note = "; ".join(filter(None, [reason, note, why]))
     return row
 
 
@@ -105,6 +105,15 @@ def judge(comparison, allowed):
     if comparison.noise > allowed or change.doubt > allowed:
         return UNPROVEN, f"разброс больше предела: нужно около {blocks_needed(comparison, allowed)} четвёрок"
     return UNPROVEN, "разница у самого предела: нужно больше прогонов"
+
+
+def repeated(key, what, unit, values, ceiling=None, note=""):
+    """Строка об одной сборке по многим прогонам. Если их мало, предела она не доказывает."""
+    row = measured(key, what, unit, spread_of(values), ceiling, note)
+    if ceiling and len(values) < FEWEST_BLOCKS:
+        row.verdict = UNPROVEN
+        row.note = "; ".join(filter(None, [f"мало прогонов: нужно {FEWEST_BLOCKS}", row.note]))
+    return row
 
 
 def measured(key, what, unit, value, ceiling=None, note="", known=MEASURED, numbers=None):
@@ -144,7 +153,7 @@ def _line(cells):
 class Report:
     """Часть печатают сразу, как готова, и тут же переписывают JSON: повиснет следующая — эта уже не пропадёт."""
 
-    def __init__(self, machine, file, say=print):
+    def __init__(self, machine, file, say):
         self.machine, self.sections = machine, []
         self._file, self._say = Path(file), say
         say("\n".join(f"- {name}: {value}" for name, value in machine.items()) + "\n")
@@ -159,9 +168,10 @@ class Report:
     def count(self, verdict):
         return sum(row.verdict == verdict for section in self.sections for row in section.rows)
 
+    def named(self, verdict):
+        """Чьи строки кончились этим итогом: в длинной таблице их не найти глазами."""
+        return [f"{section.name} — {row.what}" for section in self.sections for row in section.rows if row.verdict == verdict]
+
     @property
     def troubles(self):
         return sum(bool(section.trouble) for section in self.sections)
-
-
-__all__ = ["Ceiling", "Limit", "Report", "Row", "Section", "compared", "judge", "measured", "told", "unknown"]

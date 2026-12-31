@@ -5,8 +5,8 @@ from itertools import count
 import limits
 from guest import MAIN, Guest, Service, let_in
 from probe import Unmeasured
-from report import UNPROVEN, Section, measured
-from stats import FEWEST_BLOCKS, Interval, interval
+from report import Section, repeated
+from stats import FEWEST_BLOCKS
 
 SIZES = (1, 2, 5)
 EDITS = 150
@@ -88,13 +88,7 @@ def rows(seen):
         for size, rounds in seen.items():
             for part, share in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99), ("max", 1.0)):
                 values = [tail(waits[name], share) for waits in rounds]
-                ordered = sorted(values)
-                sure = interval(values)
-                value = sure or Interval(ordered[0], ordered[len(ordered) // 2], ordered[-1])
                 ceiling = limits.CROWD if part == "p99" else None
                 words = f"{what}, клиентов {size}, {'худшее' if part == 'max' else part}"
-                row = measured(f"crowd_{name}.{size}.{part}", words, "мс", value, ceiling)
-                if ceiling and sure is None:
-                    row.verdict = UNPROVEN
-                told.append(row)
+                told.append(repeated(f"crowd_{name}.{size}.{part}", words, "мс", values, ceiling))
     return told

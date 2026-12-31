@@ -54,6 +54,12 @@ def interval(values):
     return Interval(averages[trimmed], median(averages), averages[-1 - trimmed])
 
 
+def spread_of(values):
+    """Промежуток, а когда значений для него мало — от края до края."""
+    ordered = sorted(values)
+    return interval(values) or Interval(ordered[0], median(ordered), ordered[-1])
+
+
 @dataclass(frozen=True)
 class Block:
     """Четыре прогона подряд: база, новая, новая, база. Порядок бывает и обратный, пары от этого не меняются."""
@@ -70,6 +76,8 @@ class Comparison:
     change: Interval | None
     noise: float | None
     blocks: int
+    # В процентах ли базы разница и разброс.
+    is_share: bool = True
 
     @property
     def is_seen(self):
@@ -94,6 +102,7 @@ def compare(blocks, is_share=True):
         change=interval(changes),
         noise=noise and noise.doubt,
         blocks=len(blocks),
+        is_share=is_share,
     )
 
 

@@ -6,12 +6,13 @@ from pathlib import Path
 import limits
 from homes import files_of
 from probe import Unmeasured, run
-from report import SHOWN, Row, Section, compared, unknown
+from report import FINE, RED, SHOWN, Row, Section, compared, repeated, unknown
 from stats import FEWEST_BLOCKS, Block, compare
 
 SCENE_COST = "cache_making::cost_tests::scene_cost"
 EXPORT_TASK = "export::process::tests::export_task_for_a_measurement"
 WINDOW_COST = "app::window_cost_tests::window_cost"
+BRANCH_COST = "app::window_cost_tests::window_cost_beside_a_branch"
 _ALONE = ("--exact", "--ignored", "--nocapture", "--test-threads=1")
 
 # Что показать из ответа замера: имя, слова, предел середины и предел хвостов.
@@ -28,6 +29,11 @@ _TIMES = (
     ("plan", "план монтажа", limits.ANSWER, limits.ANSWER_TAIL),
     ("still", "кадр окна в покое", limits.ANSWER, limits.ANSWER_TAIL),
     ("pointer", "кадр окна под мышью", limits.ANSWER, limits.ANSWER_TAIL),
+)
+# То, чего прежний замер не знал: сравнивать не с чем, и судят само число.
+_ONLY_NOW = (
+    ("drag_format", "шаг ползунка, показан второй формат кадра"),
+    ("drag_look", "шаг ползунка, открыт второй вид графики"),
 )
 _WHOLE = (
     ("processor", "процессор за весь прогон", "с", limits.WORK),
@@ -138,6 +144,15 @@ def time_rows(blocks, prefix=""):
     return rows
 
 
+def new_rows(runs):
+    rows = []
+    for name, what in _ONLY_NOW:
+        for part, ceiling in (("p50", None), ("p95", limits.HAND)):
+            values = [told[name][part] for told in runs]
+            rows.append(repeated(f"{name}.{part}", f"{what}, {part}", "мс", values, ceiling, "прежняя сборка этого не меряла"))
+    return rows
+
+
 def lost_rows(blocks):
     """Пропуски: в процентах кадров, чтобы длинный прогон не выглядел хуже короткого."""
 
@@ -160,6 +175,21 @@ def lost_rows(blocks):
         if picked:
             rows.append(compared(key, what, "% кадров", compare(picked, is_share=False), limits.LOST_FRAMES))
     return rows
+
+
+def broken_row(blocks):
+    """Все ли слои нарисовались у обеих. Считают худший прогон: хватит и одного."""
+    seen = [
+        [numbers["told"].get("frame_broken") for block in blocks for numbers in side(block)]
+        for side in (lambda block: block.base, lambda block: block.new)
+    ]
+    if any(value is None for values in seen for value in values):
+        return []
+    before, after = (max(values) for values in seen)
+    row = Row("frame_broken", "кадров из 240, где слой не нарисовался", "", before=before, after=after)
+    row.limit, row.note = f"≤ {limits.WHOLE_SCENE.most:g}", limits.WHOLE_SCENE.why
+    row.verdict = RED if max(before, after) > limits.WHOLE_SCENE.most else FINE
+    return [row]
 
 
 def copy_rows(blocks):
@@ -200,6 +230,7 @@ class Versions:
     def __init__(self, builds, homes, pace, clock, slower=None):
         self._builds, self._homes, self._pace = builds, homes, pace
         self._pairs = Pairs(pace, clock)
+        self._clock = clock
         # Сборка, которую нарочно замедлили, и на сколько процентов: только для проверки самого инструмента.
         self._slower = slower or {}
 
@@ -219,9 +250,25 @@ class Versions:
         parts = "edit,frame,play" if scene.has_pictures else "edit"
         for build in self._builds:
             self._scene_cost(build, scene, parts)
-        rows_of = lambda blocks: [*time_rows(blocks), *lost_rows(blocks), *copy_rows(blocks), *whole_rows(blocks)]
+        rows_of = lambda blocks: [
+            *broken_row(blocks),
+            *time_rows(blocks),
+            *lost_rows(blocks),
+            *copy_rows(blocks),
+            *whole_rows(blocks),
+        ]
         measure = lambda build: self._scene_cost(build, scene, parts)
-        return Section(f"{scene.what}: до и после", self._pairs.collect(self._builds, measure, rows_of))
+        rows = self._pairs.collect(self._builds, measure, rows_of)
+        # Отдельными запусками: внутри общих они удорожили бы весь прогон одной только нынешней сборки.
+        now = self._only_now(lambda after: self._scene_cost(after, scene, "new"))
+        return Section(f"{scene.what}: до и после", rows + new_rows(now))
+
+    def _only_now(self, measure):
+        """То, чего прежняя сборка не умеет: меряют одну нынешнюю, столько же раз, сколько четвёрок."""
+        runs = []
+        while len(runs) < self._pace.blocks and (not runs or self._clock.has_time()):
+            runs.append(measure(self._builds[-1])["told"])
+        return runs
 
     def start(self, scene):
         """От файла до первого кадра: сперва без кеша, потом с готовым."""
@@ -253,6 +300,20 @@ class Versions:
         for build in self._builds:
             measure(build)
         return Section("окно на 3000 клипов: до и после", self._pairs.collect(self._builds, measure, time_rows))
+
+    def branches(self):
+        """Панель ветки, где поменяли полторы тысячи роликов: закрыта и открыта. Прежняя сборка веток не знала."""
+        runs = self._only_now(lambda after: self._cost(after, BRANCH_COST, after.window))
+        of = lambda name, part: [run[name][part] for run in runs]
+        rows = []
+        for name, what in (("closed", "панель закрыта"), ("open", "панель открыта")):
+            for part in ("p50", "p95", "p99"):
+                rows.append(repeated(f"branches_{name}.{part}", f"кадр окна, {what}, {part}", "мс", of(name, part)))
+        extra = [open_ - closed for open_, closed in zip(of("open", "p50"), of("closed", "p50"))]
+        rows.append(repeated("branches_extra", "панель прибавляет к кадру", "мс", extra, limits.PANEL))
+        first = "вместе с кадрами меню, через которое её открыли"
+        rows.append(repeated("branches_first", "от меню до готовой панели", "мс", of("open_first", "p50"), note=first))
+        return Section("окно на 3000 клипов с панелью веток", rows)
 
     def export(self, scene, folder):
         """Вывод видео. Задание пишет замер, а кодирует готовая программа, отдельным процессом и по одной."""

@@ -173,7 +173,14 @@ def run(command, environment, limit, told=None):
             process.stdin.flush()
         except BrokenPipeError:
             pass  # Программа кончилась раньше: причину скажет её код.
-    _, status, used = os.wait4(process.pid, 0)
+    try:
+        _, status, used = os.wait4(process.pid, 0)
+    except BaseException:
+        # Остановили сам замер: программа не должна его пережить.
+        is_over.set()
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
     seconds = time.monotonic() - began
     process.returncode = os.waitstatus_to_exitcode(status)
     is_over.set()
@@ -185,7 +192,8 @@ def run(command, environment, limit, told=None):
         except BrokenPipeError:
             pass
     output, errors = (words[name].decode(errors="replace") for name in ("out", "err"))
-    name = Path(command[0]).name
+    # Программы обеих сборок зовутся одинаково, различает их папка.
+    name = "/".join(Path(command[0]).parts[-2:])
     if is_late.is_set():
         raise Unmeasured(f"{name}: не уложилась в {limit:.0f} с и остановлена")
     if process.returncode != 0:

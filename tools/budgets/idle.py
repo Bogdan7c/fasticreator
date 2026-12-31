@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import limits
 from guest import Guest, Service, let_in
 from probe import watch
-from report import MEASURED, Section, measured, unknown
-from stats import FEWEST_BLOCKS, Interval, interval
+from report import Section, repeated, unknown
+from stats import FEWEST_BLOCKS
 
 CONNECTORS_NAME = "Budgets idle"
 
@@ -72,20 +72,9 @@ def rows(seen):
         if any(value is None for value in base):
             told.append(unknown(f"idle_{name}", what, "узла видеокарты в /dev/dri не видно"))
             continue
-        told.append(measured(f"idle_{name}.closed", f"{what}: {STATES[0].what}", unit, _whole(base)))
+        told.append(repeated(f"idle_{name}.closed", f"{what}: {STATES[0].what}", unit, base))
         for state in STATES[1:]:
             extra = [getattr(own, name) - before for own, before in zip(seen[state.key], base)]
             key, words = f"idle_{name}.{state.key}", f"{what}: {state.what}, прибавка"
-            sure = interval(extra)
-            if sure is None and ceiling:
-                row = measured(key, words, unit, _whole(extra), note=f"мало кругов: нужно {FEWEST_BLOCKS}", known=MEASURED)
-                row.verdict = "не доказано"
-            else:
-                row = measured(key, words, unit, sure or _whole(extra), ceiling)
-            told.append(row)
+            told.append(repeated(key, words, unit, extra, ceiling))
     return told
-
-
-def _whole(values):
-    ordered = sorted(values)
-    return Interval(ordered[0], ordered[len(ordered) // 2], ordered[-1])

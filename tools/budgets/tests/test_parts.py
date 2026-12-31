@@ -8,12 +8,13 @@ import idle
 import observing
 from guest import Guest, Service, let_in
 from homes import Home
+from limits import DISK
 from probe import Unmeasured
 from report import DERIVED, FINE, RED, UNKNOWN, UNPROVEN, Report, Section, Row, told
 from scenes import Scene
-from stats import FEWEST_BLOCKS, Interval
+from stats import FEWEST_BLOCKS, Block, Interval
 from tests.fakes import AlwaysTime, NoTime, build
-from versions import Build, Pace, Versions
+from versions import Build, Pace, Versions, share_row
 
 
 class Stand(unittest.TestCase):
@@ -64,23 +65,25 @@ class BeforeAndAfter(Stand):
         edit = row(section, "command.p50")
         self.assertEqual(edit.verdict, FINE, edit)
         self.assertIn("сотой доли кадра", edit.note)
+        self.assertEqual(edit.limit, "≤ +0.1 мс")
 
     def test_runs_go_in_turns(self):
         self.versions().scene(self.scene)
         warm, runs = self.order()[:2], self.order()[2:]
         self.assertEqual(warm, ["before", "after"])
         one, other = ["before", "after", "after", "before"], ["after", "before", "before", "after"]
-        self.assertEqual(runs, (one + other) * (FEWEST_BLOCKS // 2))
+        # Последними, отдельно от пар, — запуски того, что умеет одна нынешняя.
+        self.assertEqual(runs, (one + other) * (FEWEST_BLOCKS // 2) + ["after"] * FEWEST_BLOCKS)
 
     def test_an_unproven_row_makes_the_run_longer(self):
         noisy = self.versions(noise=0.05, pace=Pace(most_blocks=FEWEST_BLOCKS + 2))
         section = noisy.scene(self.scene)
-        self.assertEqual(len(self.order()), 2 + 4 * (FEWEST_BLOCKS + 2))
+        self.assertEqual(len(self.order()), 2 + 4 * (FEWEST_BLOCKS + 2) + FEWEST_BLOCKS)
         self.assertEqual(row(section, "frame.p50").verdict, UNPROVEN)
 
     def test_out_of_time_means_not_proven(self):
         section = self.versions(NoTime()).scene(self.scene)
-        self.assertEqual(len(self.order()), 2 + 4)
+        self.assertEqual(len(self.order()), 2 + 4 + 1)
         frame = row(section, "frame.p50")
         self.assertEqual((frame.verdict, frame.change), (UNPROVEN, None))
         self.assertIn("мало прогонов", frame.note)
@@ -89,6 +92,33 @@ class BeforeAndAfter(Stand):
         section = self.versions(missed=9).scene(self.scene)
         self.assertEqual(row(section, "play_missed").verdict, RED)
         self.assertEqual(row(section, "frame_late").verdict, FINE)
+
+    def test_nothing_is_a_share_of_zero(self):
+        """Прежняя ничего не писала на диск: разницу говорят в мегабайтах, а не в процентах от нуля."""
+        written = row(self.versions().scene(self.scene), "frame_late")
+        self.assertEqual((written.before, written.change_unit), (0, "% кадров"))
+        nothing = [Block((0.0, 0.0), (3.0, 3.0))] * FEWEST_BLOCKS
+        own = share_row(nothing, "written_mb", "записано", "МБ", lambda value: value, DISK)
+        self.assertEqual((own.change_unit, own.change["middle"], own.limit), ("МБ", 3.0, "—"))
+
+    def test_a_scene_without_its_film_is_named(self):
+        """Видео не прочиталось: числа вышли бы красивыми, но не об этой сцене."""
+        self.assertEqual(row(self.versions(broken=240).scene(self.scene), "frame_broken").verdict, RED)
+
+    def test_a_whole_scene_is_fine(self):
+        self.assertEqual(row(self.versions().scene(self.scene), "frame_broken").verdict, FINE)
+
+    def test_a_step_longer_than_a_frame_is_seen(self):
+        """Прежний замер этого шага не знал, поэтому судят само число."""
+        section = self.versions(format=60).scene(self.scene)
+        self.assertEqual(row(section, "drag_format.p95").verdict, RED)
+        self.assertEqual(row(section, "drag_look.p95").verdict, FINE)
+
+    def test_a_heavy_panel_is_seen(self):
+        self.assertEqual(row(self.versions(panel=5).branches(), "branches_extra").verdict, RED)
+
+    def test_a_light_panel_is_fine(self):
+        self.assertEqual(row(self.versions().branches(), "branches_extra").verdict, FINE)
 
     def test_what_the_old_program_cannot_say_is_not_zero(self):
         copies = row(self.versions().scene(self.scene), "copies")
@@ -190,6 +220,7 @@ class Words(unittest.TestCase):
             report.add(Section("часть", [Row("a", "кадр | окна", before=1.5, after=1.6, limit="≤ +1 %", verdict=RED, note="хуже")]))
             report.add(Section("другая", trouble="не хватило времени"))
             self.assertEqual((report.count(RED), report.troubles), (1, 1))
+            self.assertEqual(report.named(RED), ["часть — кадр | окна"])
             table = "\n".join(said)
             self.assertIn("| кадр \\| окна | 1.5 мс | 1.6 мс | — | — | измерено | ≤ +1 % | **ПРЕВЫШЕН** | хуже |", table)
             self.assertIn("Не измерено: не хватило времени.", table)

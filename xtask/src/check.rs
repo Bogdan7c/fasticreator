@@ -48,11 +48,11 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
     static_checks(root)?;
     // Правила стерегут код, пока узнают его: переехал владелец, и правило молчит, хотя выглядит зелёным.
     selftest::run(root)?;
-    language::run(root, Purpose::Compare)?;
     // Он зовёт систему, которая бывает только в Linux.
     if cfg!(target_os = "linux") {
         budgets_tool(root)?;
     }
+    language::run(root, Purpose::Compare)?;
     let lint = ["clippy", "--workspace", "--locked"];
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
     // Тесты включают признаки чтения видеопамяти и прячут мёртвый код обычной сборки.

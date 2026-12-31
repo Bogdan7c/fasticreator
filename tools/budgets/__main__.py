@@ -3,6 +3,7 @@
 Зачем и как читать — docs/core/budgets.md. Окон этот инструмент не открывает, настроек, кеша и папок человека не трогает.
 """
 import argparse
+import signal
 import sys
 import tempfile
 import time
@@ -50,7 +51,8 @@ def keys(arguments):
     parser.add_argument("--limit", type=float, default=4 * 3600, help="секунд на всё (%(default)s); новое после срока не начинают")
     parser.add_argument("--json", type=Path, default=Path("target/budgets.json"), help="куда положить JSON (%(default)s)")
     parser.add_argument("--work", type=Path, default=Path("target"), metavar="ПАПКА", help="где складывать проекты и кеш на время замера (%(default)s); на настоящем диске: в памяти холодного кеша не бывает")
-    parser.add_argument("--self-check", action="store_true", help=f"проверить сам инструмент: сборка против себя и против себя, замедленной на {SELF_CHECK_SLOWER} %%")
+    words = f"проверить сам инструмент: сборка против себя и против себя, замедленной на {SELF_CHECK_SLOWER} %%"
+    parser.add_argument("--self-check", action="store_true", help=words)
     parser.add_argument("--watch", type=int, metavar="НОМЕР", help="смерить снаружи уже запущенную программу и выйти")
     parser.add_argument("--name", default="окно", help="как назвать эту программу в отчёте (%(default)s)")
     parser.add_argument("--seconds", type=float, default=30, help="сколько на неё смотреть (%(default)s)")
@@ -82,7 +84,10 @@ def self_check(asked, folder, clock):
     """Сборка против самой себя: разницы быть не должно. Против себя, замедленной нарочно: разница обязана найтись."""
     one, other = Build("one", asked.after).check(), Build("other", asked.after)
     pace = Pace(asked.blocks, asked.most_blocks, asked.run_limit)
-    scene = chosen(asked, folder)[0]
+    # Судят по кадру, поэтому сцена нужна с картинкой.
+    scene = next((scene for scene in chosen(asked, folder) if scene.has_pictures), None)
+    if scene is None:
+        raise SystemExit("для самопроверки нужна сцена с кадрами, например --scenes simple")
     verdicts = {}
     for name, slower in (("сборка против себя", {}), (f"против себя на {SELF_CHECK_SLOWER} % медленнее", {"other": SELF_CHECK_SLOWER})):
         homes = {build.name: Home(folder / f"{name}-{build.name}", asked.models) for build in (one, other)}
@@ -126,6 +131,7 @@ def compare_versions(asked, report, folder, clock, homes):
                 attempt(report, f"{scene.what}: вывод видео", lambda: versions.export(scene, folder))
     if "window" in asked.only:
         attempt(report, "окно на 3000 клипов", versions.window)
+        attempt(report, "окно на 3000 клипов с панелью веток", versions.branches)
 
 
 def main(arguments):
@@ -143,7 +149,7 @@ def main(arguments):
         if asked.before:
             told["до"] = Build("before", asked.before).told()
         told["после"] = Build("after", asked.after).told()
-        report = Report(told, asked.json)
+        report = Report(told, asked.json, lambda words: print(words, flush=True))
         homes = {}
         try:
             if {"versions", "window"} & set(asked.only):
@@ -165,6 +171,8 @@ def main(arguments):
                 own.close()
     print(f"Нагрузка после замера: {machine.told_load()}")
     red, unproven = report.count(RED), report.count(UNPROVEN)
+    for words in report.named(RED):
+        print(f"- превышено: {words}")
     print(f"Превышено: {red}. Не доказано: {unproven}. Не измерено частей: {report.troubles}. JSON: {asked.json}")
     if asked.with_export and not has_card():
         print("Видео не выводили: видеокарты не видно.")
@@ -172,4 +180,6 @@ def main(arguments):
 
 
 if __name__ == "__main__":
+    # Просьба закончить — обычный выход: он останавливает запущенное и убирает папки.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     sys.exit(main(sys.argv[1:]))

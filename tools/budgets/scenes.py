@@ -127,13 +127,13 @@ def _montage(folder, width, height):
     """Видео со звуком и титр."""
     project = _Project(width, height)
     source = project.source(film(folder, width, height), width, height)
-    project.track("text", [project.text("Budgets", height / 9, height * 0.3)])
+    project.track("text", [project.text("Budgets", height // 9, height * 0.3)])
     return project, source
 
 
 def _simple(folder, name, width, height, effects=()):
     project, source = _montage(folder, width, height)
-    graded = [{"id": project._number(), "kind": kind} for kind in effects]
+    graded = [{"id": project._number(), "enabled": True, "kind": kind} for kind in effects]
     project.track("video", [project.footage(source, "video", effects=graded)])
     project.track("audio", [project.footage(source, "audio")])
     return project.write(folder / f"{name}.fcut")
