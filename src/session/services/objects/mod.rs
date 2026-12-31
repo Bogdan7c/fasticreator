@@ -45,13 +45,19 @@ pub(super) fn all() -> Vec<Served> {
     all
 }
 
-/// Всё, что этим службам нужно сверх общего: кто ищет, кто вырезает и что об этом помнят. Копия — о том же самом.
+/// Кто ищет, вырезает и накрывает.
 ///
-/// Умеют они только искать по-настоящему. Подставного ставит `works::fake`, и собирается он лишь с проверками.
+/// Обычные делают это по-настоящему. Подставных ставит `works::fake`, и собирается он лишь с проверками.
 #[derive(Clone)]
-pub struct Objects {
+pub struct ObjectMeans {
     seek: seeking::Seek,
     masks: MaskTools,
+}
+
+/// Всё, что этим службам нужно сверх общего: исполнители и что об их работе помнят. Копия — о том же самом.
+#[derive(Clone)]
+pub struct Objects {
+    means: ObjectMeans,
     memory: ObjectMemory,
 }
 
@@ -72,19 +78,34 @@ pub struct ObjectChoices {
     pub shelf_limit: u64,
 }
 
-impl Default for Objects {
-    /// Кеш, который никто не очищает.
+impl Default for ObjectMeans {
     fn default() -> Self {
-        Self::beside(&CacheGates::default())
+        Self {
+            seek: seeking::on_card(),
+            masks: MaskTools::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl ObjectMeans {
+    /// То же, но ищет вот этот.
+    pub(in crate::session) fn sought_by(self, seek: Seek) -> Self {
+        Self { seek, ..self }
+    }
+
+    /// То же, но вырезают и накрывают вот эти.
+    pub(crate) fn masked_by(self, masks: MaskTools) -> Self {
+        Self { masks, ..self }
     }
 }
 
 impl Objects {
-    /// `gates` — полки кеша, на которые ложится готовое: их бывает и очищают.
-    pub fn beside(gates: &CacheGates) -> Self {
+    /// `gates` — полки того самого кеша, который чистит уборка. Поэтому службы и собирают там же, где он назван, а исполнители приходят без полок: с чужими они не узнали бы, что
+    /// готовое стёрли.
+    pub fn new(means: ObjectMeans, gates: &CacheGates) -> Self {
         Self {
-            seek: seeking::on_card(),
-            masks: MaskTools::default(),
+            means,
             memory: ObjectMemory {
                 paths: KnownPaths::default(),
                 footage: footage::SeenFootage::default(),
@@ -93,16 +114,11 @@ impl Objects {
         }
     }
 
-    /// То же, но ищет вот этот.
+    /// То же, и помнят о том же, но вырезают и накрывают вот эти.
     #[cfg(test)]
-    pub(in crate::session) fn sought_by(self, seek: Seek) -> Self {
-        Self { seek, ..self }
-    }
-
-    /// То же, но вырезают и накрывают вот эти.
-    #[cfg(test)]
-    pub(crate) fn masked_by(self, masks: MaskTools) -> Self {
-        Self { masks, ..self }
+    pub(in crate::session) fn masked_by(self, masks: MaskTools) -> Self {
+        let means = self.means.masked_by(masks);
+        Self { means, ..self }
     }
 
     pub const fn memory(&self) -> &ObjectMemory {

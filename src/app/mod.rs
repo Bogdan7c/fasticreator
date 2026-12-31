@@ -241,6 +241,7 @@ use crate::session::{
     screen::ScreenPort,
     services::ahead::Ahead,
     services::media::{Means, Media},
+    services::objects::Objects,
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
@@ -629,6 +630,7 @@ impl EditorApp {
                 services.cache_care.gates(),
                 &attention,
             ),
+            objects: Objects::new(services.object_means, services.cache_care.gates()),
             workshop: Arc::new(asked),
             models,
             examine: services.examine,
@@ -643,7 +645,6 @@ impl EditorApp {
                 &afresh,
             ),
             afresh,
-            objects: services.object_tools,
             heard: Default::default(),
             attention,
         };

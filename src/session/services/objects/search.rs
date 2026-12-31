@@ -356,7 +356,7 @@ impl Craft for Search {
             source: sought.source,
             share: Default::default(),
         };
-        (tools.objects.seek)(&order, &seeking)?;
+        (tools.objects.means.seek)(&order, &seeking)?;
         file.is_same()?;
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));

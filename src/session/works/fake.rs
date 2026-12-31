@@ -30,7 +30,7 @@ use crate::{
         ahead::{Ahead, Judging, Makers, Making},
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
-            ObjectChoices, Objects, Seeking,
+            ObjectChoices, ObjectMeans, Objects, Seeking,
             masks::{MaskTools, cutting::Cutting},
             networks::Searching,
         },
@@ -240,6 +240,12 @@ pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
     Arc::new(move |_| Ok(Box::new(judge.clone())))
 }
 
+/// Монтаж с вырезанным предметом, и клип, на котором он вырезан.
+pub fn cut_film() -> (Project, ClipId) {
+    let (scene, film, _) = crate::session::services::objects::trials::cut_film();
+    (film, scene.clip)
+}
+
 /// То же, а поверх голоса титр: на звуковой клип эффекта картинки не положить.
 pub fn titled_film() -> (Project, ClipId) {
     let (mut project, _, _) = spoken_film();
@@ -253,13 +259,13 @@ pub fn titled_film() -> (Project, ClipId) {
 /// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
 /// больше не нужен.
 pub fn objects(tracker: &FakeObjectTracking) -> Objects {
-    objects_beside(&CacheGates::default(), tracker)
+    Objects::new(object_means(tracker), &CacheGates::default())
 }
 
-/// То же, а готовое кладут на эти полки кеша: их бывает и очищают.
-pub fn objects_beside(gates: &CacheGates, tracker: &FakeObjectTracking) -> Objects {
+/// То же, но кеш назовёт тот, кто собирает службы.
+pub fn object_means(tracker: &FakeObjectTracking) -> ObjectMeans {
     let tracker = tracker.clone();
-    Objects::beside(gates).sought_by(Arc::new(move |order, seeking| {
+    ObjectMeans::default().sought_by(Arc::new(move |order, seeking| {
         let number = tracker.begin(order.clone());
         let ended = follow_fake(&tracker, number, seeking);
         let mut state = tracker.state();
@@ -327,10 +333,10 @@ pub fn masks(making: &FakeMaskMaking) -> MaskTools {
 }
 
 /// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
-pub fn prompt_objects(gates: &CacheGates) -> Objects {
+pub fn prompt_objects() -> ObjectMeans {
     let making = FakeMaskMaking::default();
     make_at_once(&making);
-    objects_beside(gates, &prompt_tracker()).masked_by(masks(&making))
+    object_means(&prompt_tracker()).masked_by(masks(&making))
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -431,6 +437,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
             cache.gates(),
             &attention,
         ),
+        objects: Objects::new(ObjectMeans::default(), cache.gates()),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
@@ -447,7 +454,6 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
             &afresh,
         ),
         afresh,
-        objects: Default::default(),
     }
 }
 

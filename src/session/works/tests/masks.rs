@@ -18,7 +18,7 @@ use crate::{
         time::{TICKS_PER_SECOND, TimeRange},
     },
     session::services::objects::{
-        Objects,
+        ObjectMeans, Objects,
         masks::{
             FilmOf, FilmState, MaskTools,
             cover::COVER,
@@ -60,7 +60,10 @@ impl Studio {
         let runner = FakeRunner::default();
         let desk = ExportDesk::new(Box::new(runner.clone()), 1);
         let bench = Bench::with(|tools| {
-            tools.objects = Objects::beside(gates).masked_by(fake::masks(&making));
+            tools.objects = Objects::new(
+                ObjectMeans::default().masked_by(fake::masks(&making)),
+                gates,
+            );
             tools.models = fake::models_for_masks();
             // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
             tools.attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
@@ -602,7 +605,7 @@ fn a_film_is_ready_only_while_it_lies_on_the_shelf() {
         Ok(())
     });
     let bench = Bench::with(|tools| {
-        tools.objects = Objects::beside(&gates).masked_by(cutter);
+        tools.objects = Objects::new(ObjectMeans::default().masked_by(cutter), &gates);
         tools.models = fake::models_for_masks();
     });
     let (scene, film, _) = cut_film();

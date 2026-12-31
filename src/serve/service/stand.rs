@@ -51,7 +51,7 @@ impl Headless {
             makers: fake::makers(),
             cleaner: FakeVoices::default().cleaner(),
             ear: Arc::new(FakeSpeech::default()),
-            objects: fake::prompt_objects(cache.gates()),
+            objects: fake::prompt_objects(),
             cache,
         };
         let project = Some(project.to_owned());

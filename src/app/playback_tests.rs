@@ -7,13 +7,16 @@ use crate::{
     app::tests::{raw_input, run_frame},
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
-    engine::playback::{EnginePlayback, PlaybackDevice},
+    engine::{
+        cache_gate::CacheGates,
+        playback::{EnginePlayback, PlaybackDevice},
+    },
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
         time::TimeRange,
     },
-    session::services::objects::Objects,
+    session::services::objects::{ObjectMeans, Objects},
     state::player::TransportAction as Action,
 };
 use media_engine::test_support::{assert_color, counter, counter_gray, gpu, media, read_texture};
@@ -300,10 +303,11 @@ impl RealPlayback {
     }
 
     fn on(device: Box<dyn PlaybackDevice>, project: Project) -> Self {
+        let objects = Objects::new(ObjectMeans::default(), &CacheGates::default());
         let mut playback = Self {
             bridge: PlaybackBridge::new(
                 device,
-                ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
+                ReadyMasks::of(objects.memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 KnownEffects::default(),

@@ -4,7 +4,7 @@ use super::{
     super::{
         cutout_desk::tests::{all_needs, cutting, finishes, makes},
         editing_tests::{PRIMARY, Window},
-        tracking_desk::tests::opened,
+        tracking_desk::tests::opened_in,
     },
     *,
 };
@@ -32,7 +32,12 @@ const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 
 /// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
 pub(in crate::app) fn ready() -> (Window, ClipId) {
-    let (mut window, clip) = opened();
+    ready_in(Window::new())
+}
+
+/// То же в этом окне.
+pub(in crate::app) fn ready_in(window: Window) -> (Window, ClipId) {
+    let (mut window, clip) = opened_in(window);
     for model in MODELS {
         window.app().puts_model(model, Presence::Ready);
     }
@@ -282,7 +287,7 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
 
 #[test]
 fn without_networks_the_window_offers_them_and_downloads_nothing_itself() {
-    let (mut window, clip) = opened();
+    let (mut window, clip) = opened_in(Window::new());
     start_picking(&mut window);
     assert!(is_shown(&window, "Object masks cut people and things"));
     assert!(window.app().fake_models.started().is_empty());

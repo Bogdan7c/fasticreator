@@ -3,11 +3,13 @@
 use crate::{
     app::{
         editing_tests::Window,
-        object_desk::tests::{click, is_shown, middle, ready, start_picking},
+        object_desk::tests::{click, is_shown, middle, ready, ready_in, start_picking},
     },
-    engine::mask_making::fake::MakingProgress,
+    engine::{cache_care::CacheKind, mask_making::fake::MakingProgress},
     session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
-    state::player::PreviewStatus,
+    state::{player::PreviewStatus, settings_window::SettingsPage},
+    test_support::TempDir,
+    ui::editor_request::EditorActionRequest,
 };
 use egui::Modifiers;
 use egui_kittest::kittest::Queryable as _;
@@ -187,5 +189,35 @@ fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {
     let status = window.app().state.player.preview_status();
     assert_ne!(status, PreviewStatus::Failed);
     sees(&mut window, Vec::new());
+    finishes(&mut window);
+}
+
+/// Кеш очистили в настройках, пока маску вырезали. Полки у уборки и у службы одни, поэтому вырезают сначала: иначе «готово» сказали бы о файле, которого уже нет.
+#[test]
+fn clearing_the_cache_while_a_mask_is_cut_begins_it_anew() {
+    let home = TempDir::new("cleared-under-a-mask");
+    let films = home.path().join(CacheKind::Cutouts.folder());
+    std::fs::create_dir_all(&films).unwrap();
+    let film = films.join("00000000000000aa");
+    std::fs::write(&film, vec![0; 2_500_000]).unwrap();
+    let (mut window, _) = ready_in(Window::with_cache(home.path().to_owned()));
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert!(cutting(&mut window).is_some());
+    let begun = |window: &mut Window| window.app().fake_masks.state().begun.len();
+    let before = begun(&mut window);
+
+    let context = window.harness.ctx.clone();
+    let open = EditorActionRequest::OpenSettings;
+    window.app().invoke_editor_action(open, &context);
+    window.app().state.settings.page = SettingsPage::Storage;
+    window.wait_until("кнопки очистки", |window| {
+        window.harness.query_by_label("Clear").is_some()
+    });
+    window.click("Clear");
+    window.wait_until("очистки", |_| !film.exists());
+    window.wait_until("нового начала", |window| begun(window) > before);
+    window.app().state.settings.close();
     finishes(&mut window);
 }

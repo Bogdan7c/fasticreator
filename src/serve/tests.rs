@@ -9,7 +9,9 @@ use crate::{
     black_box::BlackBox,
     effect_trial::fake::FakeJudge,
     ending::{Ending, Stop},
-    engine::{models::fake::FakeModels, ports::exports::OwnerReads},
+    engine::{
+        mask_making::fake::FakeMaskMaking, models::fake::FakeModels, ports::exports::OwnerReads,
+    },
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -23,7 +25,7 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
-        services::ahead::Makers,
+        services::{ahead::Makers, objects::ObjectMeans},
         works::fake::{self, examine_by_name, judging, makers},
     },
     shelves::ShelvesHome,
@@ -132,6 +134,22 @@ impl Bench {
 
     /// Незнакомые эффекты пробует этот судья.
     fn judging(project: Project, judge: FakeJudge) -> Self {
+        let hands = (FakeModels::default(), fake::prompt_objects());
+        Self::made_by(project, judge, hands)
+    }
+
+    /// Предметы вырезает этот, и сети у него на месте.
+    fn cutting(project: Project, making: &FakeMaskMaking) -> Self {
+        let objects = ObjectMeans::default().masked_by(fake::masks(making));
+        let hands = (fake::library_for_masks(), objects);
+        Self::made_by(project, FakeJudge::passing(), hands)
+    }
+
+    fn made_by(
+        project: Project,
+        judge: FakeJudge,
+        (models, objects): (FakeModels, ObjectMeans),
+    ) -> Self {
         let folder = TempDir::new("serve-end");
         let film = folder.file("film.fcreator");
         save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
@@ -140,7 +158,7 @@ impl Bench {
         let settings = SettingsHome::in_memory();
         // Последняя запись — забота самой остановки, а не автосохранения.
         settings.change_as_owner(Cause::kernel(), &settings.now(), |own| own.autosave = false);
-        let (runner, models) = (FakeRunner::default(), FakeModels::default());
+        let runner = FakeRunner::default();
         let cache = crate::engine::cache_care::CacheCare::of(folder.file("cache"));
         let hands = Hands {
             runner: Box::new(runner.clone()),
@@ -153,7 +171,7 @@ impl Bench {
             },
             cleaner: crate::session::services::media::fake::FakeVoices::default().cleaner(),
             ear: Arc::new(crate::engine::speech::fake::FakeSpeech::default()),
-            objects: fake::prompt_objects(cache.gates()),
+            objects,
             cache,
         };
         let service = {
