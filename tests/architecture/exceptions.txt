@@ -32,8 +32,6 @@ service | src/app/services.rs | dyn SteadyMaking | 1 | CORE-05 | исполни�
 service | src/app/services.rs | dyn SurfaceFinding | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/services.rs | dyn VeilMaking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/services.rs | dyn VoiceCleaning | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
-service | src/app/settings_desk.rs | background.cache_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
-service | src/app/settings_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/steadiness.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/tracking_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра

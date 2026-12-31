@@ -8,6 +8,10 @@ use std::{io::ErrorKind, path::Path};
 pub(super) fn words_for(reason: &str) -> Option<&'static str> {
     Some(match reason {
         reasons::CAPTIONS_NONE => "There are no visible subtitles here.",
+        reasons::CACHE_IN_EXPORT => {
+            "The export that is running needs this. Clear it when the export ends."
+        }
+        reasons::CACHE_NOT_CLEARED => "Some of the cache could not be removed from the disk.",
         reasons::MEDIA_NO_FILE => "This was made in the editor and has no file to read again.",
         reasons::MEDIA_IS_TEMPLATE => "This is a graphic template. Import it into Templates.",
         reasons::MEDIA_ONE_PICTURE => "Particles take one picture.",
@@ -92,6 +96,8 @@ mod tests {
     fn every_reason_of_a_media_service_has_its_own_words() {
         let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
         for reason in [
+            reasons::CACHE_IN_EXPORT,
+            reasons::CACHE_NOT_CLEARED,
             reasons::CAPTIONS_NONE,
             reasons::MEDIA_NO_FILE,
             reasons::TABLE_IS_WORKBOOK,

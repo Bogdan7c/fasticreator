@@ -1,0 +1,358 @@
+//! Уборка кеша: `cache.clear` очищает названное, `cache.tidy` держит кеш в пределе из настроек и заказывает себя сама.
+//!
+//! До проекта им дела нет: кеш у всех один. Считать очищенное заново велит `tools.afresh`, а сколько кеш занимает, помнит [`CacheShelf`]: спрашивать об этом диск
+//! не надо ни окну, ни другим службам.
+use crate::{
+    engine::{
+        cache_care::{Allowance, CacheCare, CacheFill, CacheKind, CacheUsage, Swept},
+        cache_gate::CacheGates,
+    },
+    model::{knowledge::Knowledge, project::Project},
+    session::works::{
+        craft::{
+            About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Wanted,
+        },
+        standing::Situation,
+        tools::{Afresh, Tools},
+        underway::{Underway, left},
+    },
+};
+use kernel::{ProjectTurn, reasons};
+use protocol::{ActsOn, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, json};
+use std::{
+    io,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime},
+};
+
+pub const CLEAR: &str = "cache.clear";
+pub const TIDY: &str = "cache.tidy";
+
+/// Сколько кеша держать. Снимок настроек.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheRules {
+    /// Больше этого, в байтах, он не занимает.
+    pub limit: u64,
+    /// Сколько хранить кадры, которые больше не подходят монтажу. `None` — пока есть место.
+    pub keep_outdated: Option<Duration>,
+    /// Сколько хранить то, чем не пользуются. `None` — пока есть место.
+    pub keep_unused: Option<Duration>,
+}
+
+/// Кеш глазами остальных: сколько в нём лежит и не пора ли его прибрать. Самого кеша отсюда не достать. Копия — та же самая память.
+#[derive(Clone)]
+pub struct CacheShelf(Arc<Shelf>);
+
+struct Shelf {
+    fill: CacheFill,
+    /// Сколько раз в кеш положили что-то большое.
+    writes: AtomicU64,
+    gates: CacheGates,
+    choosing: Mutex<Choosing>,
+    services: Afresh,
+}
+
+/// Открыты ли настройки, где выбирают предел. Число на пути к нужному бывает и крошечным, и прибирать по каждому нельзя.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Choosing {
+    #[default]
+    No,
+    /// Их только что открыли: с этого мига действуют те правила, какие были.
+    Began,
+    By(CacheRules),
+}
+
+impl CacheShelf {
+    pub fn new(care: &CacheCare, services: Afresh) -> Self {
+        Self(Arc::new(Shelf {
+            fill: care.fill().clone(),
+            gates: care.gates().clone(),
+            writes: AtomicU64::new(0),
+            choosing: Mutex::default(),
+            services,
+        }))
+    }
+
+    /// Сколько занято, по последнему взгляду. `None` — ещё не смотрели.
+    pub fn usage(&self) -> Option<CacheUsage> {
+        self.0.fill.usage()
+    }
+
+    /// Уборка сделала всё, что могла, а места всё равно нет: готовить впрок дальше — значит выбрасывать нужное.
+    pub fn is_full(&self, limit: u64) -> bool {
+        self.0.fill.is_full(limit)
+    }
+
+    /// В кеш легло что-то большое: уборка пройдёт при первой возможности.
+    pub fn has_grown(&self) {
+        self.0.writes.fetch_add(1, Ordering::AcqRel);
+        self.0.services.ask_again();
+    }
+
+    /// Стало другим — из кеша стирали по просьбе, и на то, что готовое лежит на месте, полагаться нельзя. Стереть могли и половину: работу остановили или не всё отдал диск.
+    pub fn eras(&self) -> u64 {
+        self.0.gates.eras()
+    }
+
+    /// То же об одной полке. С этим номером помнят готовое: у стёртого он уже другой.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "первой понадобится службе, которая помнит о готовом"
+        )
+    )]
+    pub fn era(&self, kind: CacheKind) -> u64 {
+        self.0.gates.era(kind)
+    }
+
+    /// Открыты ли сейчас настройки. Открыли — прибирают ещё раз: пока их не было на экране, кеш мог вырасти, а на странице должно стоять нынешнее. Дальше, что бы там ни
+    /// набирали, действуют прежние правила, а выбранные — когда настройки закроют.
+    pub fn limits_are_chosen(&self, are_chosen: bool) {
+        let mut choosing = self.choosing();
+        if (*choosing != Choosing::No) == are_chosen {
+            return;
+        }
+        *choosing = if are_chosen {
+            Choosing::Began
+        } else {
+            Choosing::No
+        };
+        drop(choosing);
+        if are_chosen {
+            self.has_grown();
+        } else {
+            self.0.services.ask_again();
+        }
+    }
+
+    fn choosing(&self) -> MutexGuard<'_, Choosing> {
+        self.0
+            .choosing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// По каким правилам прибирать, если в настройках сейчас стоят `chosen`.
+    fn rules(&self, chosen: CacheRules) -> CacheRules {
+        let mut choosing = self.choosing();
+        match *choosing {
+            Choosing::No => chosen,
+            Choosing::By(before) => before,
+            Choosing::Began => {
+                *choosing = Choosing::By(chosen);
+                chosen
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn fill(&self) -> &CacheFill {
+        &self.0.fill
+    }
+}
+
+fn told_of(usage: &CacheUsage) -> Value {
+    let kinds = CacheKind::ALL.into_iter().zip(usage.0);
+    let kinds = kinds.map(|(kind, bytes)| (kind.folder().to_owned(), json!(bytes)));
+    Value::Object(kinds.collect())
+}
+
+/// Сколько байт стёрли.
+pub const FREED: &str = "freed";
+const KINDS: &str = "kinds";
+
+/// Кончает работу рассказом о том, сколько освободили и сколько теперь занято.
+fn ended(swept: Swept) -> Result<Made, Refusal> {
+    match swept.left {
+        Ok(usage) => Ok(Made::told(Map::from_iter([
+            ("bytes".to_owned(), told_of(&usage)),
+            (FREED.to_owned(), json!(swept.freed)),
+        ]))),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Err(left()),
+        Err(error) => {
+            eprintln!("Кеш не прибран: {error}");
+            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::CACHE_NOT_CLEARED);
+            Err(refusal
+                .with("why", error.kind().to_string())
+                .with(FREED, swept.freed))
+        }
+    }
+}
+
+/// Экспорт читает и дописывает эти полки другой программой: попросить её отпустить их нельзя, а стереть под ней — оставить видео без маски.
+fn not_in_export(kinds: &[CacheKind], tools: &Tools) -> Result<(), Refusal> {
+    let mut own = kinds.iter().filter(|kind| kind.is_used_by_export());
+    if !tools.attention.is_exporting() || own.next().is_none() {
+        return Ok(());
+    }
+    let refusal = Refusal::new(RefusalCode::NotAllowedHere).because(reasons::CACHE_IN_EXPORT);
+    Err(refusal.in_field(KINDS))
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearInput {
+    /// Что очистить. Всё это можно посчитать снова, а на монтаже ничего не изменится.
+    kinds: Vec<CacheKind>,
+}
+
+impl ClearInput {
+    pub fn of(kind: CacheKind) -> Self {
+        Self { kinds: vec![kind] }
+    }
+}
+
+pub(super) struct Clear;
+
+impl Craft for Clear {
+    type Input = ClearInput;
+    type Errand = ClearInput;
+
+    fn described(&self) -> Described {
+        Described {
+            id: CLEAR,
+            summary: "Стирает из кеша готовое названных видов; сколько занимает каждый, говорит `engine.cache`. Нужное открытому проекту посчитается снова. Туда ещё пишут — ждёт, пока запись кончится, а под идущим экспортом того, что ему нужно, не трогает. Итог — `bytes`, сколько занято \
+                      каждым видом, и `freed`, сколько стёрли на самом деле.",
+            doing: "Clearing the cache",
+            occupation: Occupation::Files,
+            signs: SignsOfLife::Given,
+            about: About::Beside,
+            rights: &[Right::Engineering],
+            acts_on: ActsOn::Whole,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[reasons::CACHE_NOT_CLEARED, reasons::CACHE_IN_EXPORT],
+        }
+    }
+
+    fn order(&self, input: ClearInput, _: &Asking<'_>) -> Result<Ordered<ClearInput>, Refusal> {
+        if input.kinds.is_empty() {
+            return Err(Refusal::new(RefusalCode::Malformed).in_field(KINDS));
+        }
+        Ok(Ordered {
+            errand: input,
+            about: None,
+            answer: Map::new(),
+            priority: Priority::Interactive,
+        })
+    }
+
+    fn inputs(&self, _: &ClearInput, _: &Project, _: &Knowledge) -> Inputs {
+        Inputs::none("кеш один на все проекты")
+    }
+
+    fn make(&self, input: &ClearInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        let tools = underway.tools();
+        not_in_export(&input.kinds, tools)?;
+        let steps = underway.steps();
+        let cache = &tools.media.cache;
+        let swept = cache.clear(&input.kinds, &|| steps.should_stop());
+        // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
+        tools.afresh.all();
+        ended(swept)
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::works::proof::Trial::Beside
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+// Полей нет, и схема обязана сказать это прямо: список полей клиенты читают не проверяя.
+#[schemars(extend("properties" = {}))]
+pub struct TidyInput {}
+
+pub(super) struct TidyErrand(Allowance);
+
+#[derive(Default)]
+pub(super) struct Tidy {
+    /// Какой проект открыт и с каких пор: нужное ему с тех пор отмечено.
+    opened: Mutex<Option<(ProjectTurn, SystemTime)>>,
+}
+
+impl Tidy {
+    fn allowance(&self, rules: CacheRules, project: ProjectTurn) -> Allowance {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = match *opened {
+            Some((known, since)) if known == project => since,
+            _ => opened.insert((project, SystemTime::now())).1,
+        };
+        Allowance {
+            limit: rules.limit,
+            room: Allowance::room_in(rules.limit),
+            opened: since,
+            keep_outdated: rules.keep_outdated,
+            keep_unused: rules.keep_unused,
+        }
+    }
+}
+
+impl Craft for Tidy {
+    type Input = TidyInput;
+    type Errand = TidyErrand;
+
+    fn described(&self) -> Described {
+        Described {
+            id: TIDY,
+            summary: "Прибирает кеш по правилам из настроек: сначала уходит то, что больше не подходит монтажу, потом давно забытое. Идёт и сама: когда открыли проект, \
+                      после большой записи и когда сменился предел.",
+            doing: "Tidying the cache",
+            occupation: Occupation::Ahead("cache"),
+            signs: SignsOfLife::Given,
+            about: About::Beside,
+            rights: &[Right::Engineering],
+            acts_on: ActsOn::Whole,
+            history: HistoryEffect::None,
+            answer: Map::new(),
+            refusals: &[reasons::CACHE_NOT_CLEARED],
+        }
+    }
+
+    fn order(&self, _: TidyInput, asking: &Asking<'_>) -> Result<Ordered<TidyErrand>, Refusal> {
+        let allowance = self.allowance(asking.settings.media.cache, asking.asked.project);
+        Ok(Ordered {
+            errand: TidyErrand(allowance),
+            about: None,
+            answer: Map::new(),
+            priority: Priority::Interactive,
+        })
+    }
+
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, TidyErrand>> {
+        let shelf = &now.memory.media.cache;
+        let (rules, project) = (shelf.rules(now.settings.media.cache), now.open.project);
+        let writes = shelf.0.writes.load(Ordering::Acquire);
+        let key = format!("{project:?}/{writes}/{rules:?}");
+        let allowance = self.allowance(rules, project);
+        vec![Wanted::new(key, move || Ordered {
+            errand: TidyErrand(allowance),
+            about: None,
+            answer: Map::new(),
+            priority: Priority::Background,
+        })]
+    }
+
+    fn inputs(&self, _: &TidyErrand, _: &Project, _: &Knowledge) -> Inputs {
+        Inputs::none("кеш один на все проекты")
+    }
+
+    fn make(&self, errand: &TidyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        let care = &underway.tools().media.cache;
+        let steps = underway.steps();
+        ended(care.tidy(&errand.0, &|| steps.should_stop()))
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::works::proof::Trial::Beside
+    }
+}

@@ -95,7 +95,11 @@ impl EditorApp {
             }
             FilePurpose::ParticlePicture(clip) => self.import_particle_picture(clip, first),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, files, first),
-            FilePurpose::CacheFolder => self.choose_cache_folder(first),
+            FilePurpose::CacheFolder => {
+                if let Some(corner) = answer.cache_corner {
+                    self.choose_cache_folder(corner);
+                }
+            }
             FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first, answer.lies),
             FilePurpose::DiagnosticsFolder => self.choose_diagnostics_folder(first),
             FilePurpose::DoorFolder(connector) => self.open_folder_to(&connector, first),

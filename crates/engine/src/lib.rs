@@ -20,6 +20,8 @@ pub mod automation;
 pub mod black_box;
 pub mod cache_care;
 pub mod cache_folder;
+pub mod cache_gate;
+pub mod cache_kind;
 pub mod cache_making;
 mod copies_guide;
 pub mod cutout_making;

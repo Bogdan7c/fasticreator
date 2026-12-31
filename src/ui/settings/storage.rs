@@ -228,6 +228,14 @@ pub(crate) fn size_text(bytes: u64) -> String {
     }
 }
 
+/// Сколько места дала очистка.
+pub(crate) fn freed_text(bytes: u64) -> String {
+    match bytes {
+        0 => "There was nothing to clear.".to_owned(),
+        _ => format!("Cleared {} from the disk.", size_text(bytes)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::size_text;

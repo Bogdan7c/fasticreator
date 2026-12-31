@@ -418,8 +418,6 @@ pub struct BackgroundProgressConfig {
     pub template_check_interval: std::time::Duration,
     /// Сколько мышь стоит на плитке эффекта, прежде чем он появится в просмотре.
     pub hover_preview_delay: std::time::Duration,
-    /// Как часто смотреть, умещается ли кеш в свой предел.
-    pub cache_check_interval: std::time::Duration,
     /// Сколько ждать следующей перемены настроек, прежде чем записать файл: ползунок под рукой пишет его один раз.
     pub settings_write_delay: std::time::Duration,
     /// Дольше этого перемена настроек файла не ждёт, хоть бы за ней всё время шли новые.
@@ -442,7 +440,6 @@ impl Default for BackgroundProgressConfig {
             effect_folder_interval: std::time::Duration::from_millis(300),
             template_check_interval: std::time::Duration::from_millis(500),
             hover_preview_delay: std::time::Duration::from_millis(250),
-            cache_check_interval: std::time::Duration::from_secs(300),
             settings_write_delay: std::time::Duration::from_secs(1),
             settings_write_deadline: std::time::Duration::from_secs(30),
             settings_check_interval: std::time::Duration::from_millis(500),

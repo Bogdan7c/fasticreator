@@ -1,3 +1,5 @@
+cache.clear	ещё не сделано
+cache.tidy	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
 chart.add	ещё не сделано
@@ -14,14 +16,12 @@ clip.paste_attributes	ещё не сделано
 clip.paste_effects	ещё не сделано
 clip.replace_look	ещё не сделано
 clip.set_blur	ещё не сделано
-clip.set_enabled	ещё не сделано
 clip.set_ends	ещё не сделано
 clip.set_fades	ещё не сделано
 clip.set_matte	ещё не сделано
 clip.set_parent	ещё не сделано
 clip.set_pivot	ещё не сделано
 clip.set_place_axes	ещё не сделано
-clip.set_reversed	ещё не сделано
 clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.set_steadiness	ещё не сделано

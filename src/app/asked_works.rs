@@ -23,6 +23,8 @@ pub(super) struct AskedWork {
 #[derive(Debug)]
 pub(super) enum AskedFor {
     Subtitles(SubtitlesOrder),
+    /// Места на диске.
+    Room,
     Files(AskedFiles),
     OtherFile(OtherFile),
 }
@@ -80,6 +82,7 @@ impl EditorApp {
                 AskedFor::OtherFile(order) => self.end_other_file(&order, ending),
                 // О каждом уже сказано.
                 AskedFor::Files(_) => {}
+                AskedFor::Room => self.end_clearing(ending.state),
             }
         }
     }

@@ -28,7 +28,7 @@ use crate::{
     session::{
         ClientSettings,
         door::DoorSettings,
-        services::media::{ChosenForMedia, NewDrawing},
+        services::media::{ChosenForMedia, NewDrawing, cache::CacheRules},
         works::Chosen,
     },
     spoken::gaps::GapRules,
@@ -429,6 +429,11 @@ impl WorkspaceSettings {
                 },
                 tables_follow_files: self.tables.follows_file,
                 files_checked_every: self.files_checked_every(),
+                cache: CacheRules {
+                    limit: self.storage.limit(),
+                    keep_outdated: self.storage.keep_outdated.period(),
+                    keep_unused: self.storage.keep_unused.period(),
+                },
             },
         }
     }

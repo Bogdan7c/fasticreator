@@ -184,9 +184,7 @@ impl EngineServices {
         let painter = Box::new(GpuTilePainter::new(gpu.gpu.clone(), tile));
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
-        let wake = gpu.wake.clone();
-        let cache_care = CacheCare::start(cache_home().clone(), move || wake())
-            .context("Не удалось запустить уход за кешем")?;
+        let cache_care = CacheCare::of(cache_home().clone());
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let detail_pace = DetailPace::of_card(&gpu.gpu.card());
         let surveyor =
@@ -336,7 +334,7 @@ impl EngineServices {
                 ),
                 crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
             ),
-            cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
+            cache_care: CacheCare::of("/nonexistent".into()),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),

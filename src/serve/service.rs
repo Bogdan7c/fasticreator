@@ -9,6 +9,8 @@ use crate::{
     drawings::fonts_with,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
+        cache_care::CacheCare,
+        cache_folder::cache_home,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, exports::Finished},
     },
@@ -156,7 +158,7 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            media: Media::new(fonts, &afresh),
+            media: Media::new(fonts, CacheCare::of(cache_home().clone()), &afresh),
             afresh,
         };
         let chosen = chosen_in(&settings_home);

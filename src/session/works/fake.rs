@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     engine::{
+        cache_care::CacheCare,
         models::fake::FakeModels,
         ports::{Kit, Workshop},
         provider::examine_until,
@@ -18,7 +19,7 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::media::{ChosenForMedia, Media, NewDrawing},
+    session::services::media::{ChosenForMedia, Media, NewDrawing, cache::CacheRules},
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
@@ -203,7 +204,11 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
-        media: Media::new(crate::drawings::fonts_with(None), &afresh),
+        media: Media::new(
+            crate::drawings::fonts_with(None),
+            CacheCare::of("/nonexistent".into()),
+            &afresh,
+        ),
         afresh,
     }
 }
@@ -226,6 +231,11 @@ pub fn settings() -> Choices {
             },
             tables_follow_files: true,
             files_checked_every: Duration::from_millis(5),
+            cache: CacheRules {
+                limit: u64::MAX,
+                keep_outdated: None,
+                keep_unused: None,
+            },
         },
     })
 }

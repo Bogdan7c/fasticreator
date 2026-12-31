@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::media::{Media, pages::followed::Followed},
+    services::media::{Media, cache::CacheShelf, pages::followed::Followed},
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
         attention::Attention, examine_files,
@@ -12,6 +12,7 @@ use crate::{
     black_box::BlackBox,
     drawings::fonts_with,
     engine::{
+        cache_care::CacheCare,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
@@ -69,7 +70,11 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
-            media: Media::new(fonts_with(None), &afresh),
+            media: Media::new(
+                fonts_with(None),
+                CacheCare::of("/nonexistent".into()),
+                &afresh,
+            ),
             afresh,
         };
         Ok(Self::new(tools, settings, desk, &limits))
@@ -84,6 +89,11 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Сколько занято в кеше и не пора ли его прибрать.
+    pub fn cache(&self) -> &CacheShelf {
+        &self.works.tools().media.memory.cache
     }
 
     /// Почему не читаются файлы, за которыми идут вещи проекта.

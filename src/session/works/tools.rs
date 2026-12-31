@@ -195,10 +195,6 @@ impl Afresh {
     }
 
     /// Всем службам: готовое пропало с диска.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn all(&self) {
         let mut told = self.told();
         told.all += 1;

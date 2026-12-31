@@ -61,16 +61,16 @@ fn outdated_and_forgotten_work_leaves_when_its_time_is_up() {
     let needed = home.put(CacheKind::Frames, "00000000000000cc/film", 100, 0);
     let forgotten = home.put(CacheKind::Covers, "00000000000000dd", 100, 24 * 40);
     let mut allowance = limited(10_000);
-    tidy(&home.0, &allowance).unwrap();
+    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
     assert!(
         old.exists() && forgotten.exists(),
         "места хватает, срока нет"
     );
     allowance.keep_outdated = Some(hours(24));
-    tidy(&home.0, &allowance).unwrap();
+    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
     assert!(!old.exists() && new.exists() && needed.exists() && forgotten.exists());
     allowance.keep_unused = Some(hours(24 * 30));
-    tidy(&home.0, &allowance).unwrap();
+    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
     assert!(new.exists() && !forgotten.exists());
 }
 
@@ -86,7 +86,7 @@ fn room_is_made_from_what_the_open_project_does_not_need() {
         ..limited(400)
     };
     // Занято 300 из 400: до запаса не хватает пятидесяти, и уходит негодное.
-    tidy(&home.0, &allowance).unwrap();
+    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
     assert!(!useless.exists() && foreign.exists());
     tidy(
         &home.0,
@@ -94,6 +94,8 @@ fn room_is_made_from_what_the_open_project_does_not_need() {
             room: 250,
             ..allowance
         },
+        &|| false,
+        &mut 0,
     )
     .unwrap();
     assert!(!foreign.exists() && ours.exists());
@@ -104,6 +106,8 @@ fn room_is_made_from_what_the_open_project_does_not_need() {
             room: 400,
             ..allowance
         },
+        &|| false,
+        &mut 0,
     )
     .unwrap();
     assert!(ours.exists());
@@ -128,27 +132,82 @@ fn the_oldest_goes_first_whatever_it_is_and_fresh_work_stays() {
         [300, 0, 100, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     );
 
-    tidy(&home.0, &limited(850)).unwrap();
+    tidy(&home.0, &limited(850), &|| false, &mut 0).unwrap();
     assert!(!old.exists() && voice.exists() && fresh.exists());
     // Свежее остаётся, даже если предел меньше него.
-    tidy(&home.0, &limited(10)).unwrap();
+    tidy(&home.0, &limited(10), &|| false, &mut 0).unwrap();
     assert!(!voice.exists() && fresh.exists());
     assert!(foreign.exists(), "чужой файл не наш");
 }
 
 #[test]
-fn a_kind_is_cleared_alone_and_the_window_hears_about_it() {
+fn a_kind_is_cleared_alone_and_the_answer_is_remembered() {
     let home = Home::new("clear");
     let covers = home.put(CacheKind::Covers, "00000000000000aa", 100, 0);
     let motion = home.put(CacheKind::CameraMotion, "00000000000000cc", 500, 0);
-    let (tell, told) = channel();
-    let care = CacheCare::start(home.0.clone(), move || tell.send(()).unwrap()).unwrap();
-    assert_eq!(care.news(), None);
-    care.clear(CacheKind::Covers);
-    told.recv().unwrap();
-    assert_eq!(
-        care.news(),
-        Some(CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
-    );
+    let unfinished = home.put(CacheKind::Covers, "00000000000000bb.part", 100, 0);
+    let care = CacheCare::of(home.0.clone());
+    assert_eq!(care.fill().usage(), None);
+    assert!(!care.fill().is_full(1), "пока не смотрели, места хватает");
+    let left = CacheUsage([0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let copy = care.fill().clone();
+    let swept = care.clear(&[CacheKind::Covers], &|| false);
+    assert_eq!((swept.freed, swept.left.unwrap()), (100, left));
+    assert_eq!(copy.usage(), Some(left), "помнит и копия");
+    assert!(copy.is_full(500) && !copy.is_full(1000));
     assert!(!covers.exists() && motion.exists());
+    assert!(unfinished.exists(), "его ещё пишут");
+}
+
+/// Чужая программа называет вид тем же словом, каким чтение `engine.cache` рассказывает, сколько он занимает: это имя папки.
+#[test]
+fn a_kind_has_one_name_everywhere() {
+    for kind in CacheKind::ALL {
+        assert_eq!(serde_json::to_value(kind).unwrap(), kind.folder());
+    }
+}
+
+/// Передумали посреди уборки: дальше ничего не стирают, а прежний ответ остаётся.
+#[test]
+fn a_stopped_clearing_takes_nothing_more() {
+    let home = Home::new("stopped");
+    let covers = home.put(CacheKind::Covers, "00000000000000aa", 100, 0);
+    let care = CacheCare::of(home.0.clone());
+    for done in [
+        care.clear(&[CacheKind::Covers], &|| true),
+        care.tidy(&limited(1), &|| true),
+    ] {
+        assert_eq!(done.left.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(done.freed, 0);
+    }
+    assert!(covers.exists());
+    assert_eq!(care.fill().usage(), None);
+}
+
+/// Очистка застала запись на полпути. Ждёт её, стирает всё, что было до неё, а сделанное после — цело. Освобождённым называют только стёртое.
+#[test]
+fn a_write_and_a_clearing_never_meet() {
+    let home = Home::new("writing");
+    let care = CacheCare::of(home.0.clone());
+    let film = home.put(CacheKind::Cutouts, "00000000000000aa", 100, 0);
+    let writing = care.write(CacheKind::Cutouts, &|| false).unwrap();
+    std::thread::scope(|both| {
+        let clearing = both.spawn(|| care.clear(&[CacheKind::Cutouts], &|| false));
+        // Очистка уже стоит у полки: второй писатель на неё не попадает.
+        while care.write(CacheKind::Cutouts, &|| true).is_some() {
+            std::thread::yield_now();
+        }
+        assert!(film.exists(), "её ещё пишут");
+        fs::write(&film, [0; 300]).unwrap();
+        let before = writing.era();
+        drop(writing);
+        // Полку дадут, только когда на ней уже пусто.
+        let again = care.write(CacheKind::Cutouts, &|| false).unwrap();
+        assert_ne!(again.era(), before);
+        assert!(!film.exists());
+        home.put(CacheKind::Cutouts, "00000000000000aa", 50, 0);
+        drop(again);
+        assert_eq!(clearing.join().unwrap().freed, 300);
+        assert!(film.exists(), "написанное после очистки цело");
+    });
 }

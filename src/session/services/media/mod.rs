@@ -2,10 +2,12 @@
 //!
 //! | Модуль | За что отвечает |
 //! | --- | --- |
+//! | [`cache`] | `cache.clear`, `cache.tidy`: уборка кеша |
 //! | [`captions`] | `captions.export`: субтитры файлом SRT |
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
+pub mod cache;
 pub mod captions;
 #[cfg(test)]
 pub mod fake;
@@ -17,9 +19,11 @@ mod under_import;
 
 use crate::{
     drawings::SpareFonts,
+    engine::cache_care::CacheCare,
     model::time::Time,
     session::works::{Afresh, Served},
 };
+use cache::{CacheRules, CacheShelf};
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
@@ -33,6 +37,8 @@ pub struct Media {
     pub memory: MediaMemory,
     /// Чем набирать надписи рисунков.
     pub fonts: SpareFonts,
+    /// Кеш на диске.
+    pub cache: CacheCare,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
@@ -40,16 +46,20 @@ pub struct Media {
 pub struct MediaMemory {
     /// Файлы, за которыми идут рисунки и таблицы проекта.
     pub pages: Followed,
+    /// Сколько занято в кеше и не пора ли его прибрать.
+    pub cache: CacheShelf,
 }
 
 impl Media {
     /// `afresh` — тот же, что у всех служб: через него будят их, когда на диске что-то сменилось.
-    pub fn new(fonts: SpareFonts, afresh: &Afresh) -> Self {
+    pub fn new(fonts: SpareFonts, cache: CacheCare, afresh: &Afresh) -> Self {
         Self {
             memory: MediaMemory {
                 pages: Followed::new(afresh.clone()),
+                cache: CacheShelf::new(&cache, afresh.clone()),
             },
             fonts,
+            cache,
         }
     }
 }
@@ -63,6 +73,8 @@ pub struct ChosenForMedia {
     pub tables_follow_files: bool,
     /// Как часто смотреть, не сменились ли файлы рисунков и таблиц.
     pub files_checked_every: Duration,
+    /// Сколько кеша держать.
+    pub cache: CacheRules,
 }
 
 /// Каким ложится новый рисунок.
@@ -78,6 +90,8 @@ pub struct NewDrawing {
 pub(super) fn all() -> Vec<Served> {
     vec![
         Served::by(captions::ExportCaptions),
+        Served::by(cache::Clear),
+        Served::by(cache::Tidy::default()),
         Served::by(hear::Hear::default()),
         Served::by(import::Import::default()),
         Served::by(Importing::<Drawings>::new()),

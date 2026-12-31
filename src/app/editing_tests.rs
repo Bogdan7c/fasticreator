@@ -54,6 +54,20 @@ impl Window {
         Self::of(app, 8.0)
     }
 
+    /// То же окно, но кеш у него в этой папке.
+    pub(super) fn with_cache(home: std::path::PathBuf) -> Self {
+        let mut services = super::services::EngineServices::for_tests();
+        services.cache_care = crate::engine::cache_care::CacheCare::of(home);
+        let homes = (SettingsHome::in_memory(), ShelvesHome::in_memory());
+        let app = EditorApp::build(
+            AppConfig::default(),
+            Project::new(Default::default()),
+            homes,
+            services,
+        );
+        Self::of(app.unwrap(), 8.0)
+    }
+
     /// Начало двадцатисекундного файла заданной длины.
     fn with_first_seconds(length: f64) -> Self {
         Self::of(EditorApp::for_tests(AppConfig::default()), length)

@@ -29,7 +29,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
-use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
+use crate::engine::cache_folder::choose_cache_home;
 use crate::model::project::SequenceId;
 use crate::personal_home::usual_cache;
 use crate::state::effect_note::EffectSubject;
@@ -366,8 +366,6 @@ pub struct EditorApp {
     detail: copy_desk::DetailDesk,
     detail_wait: cache_desk::detail_wait::DetailWait,
     smooth: smooth_desk::SmoothDesk,
-    /// Когда открыли проект: нужное ему уборка кеша не трогает.
-    project_opened: std::time::SystemTime,
     #[cfg(test)]
     fake_cache_maker: crate::cache_making::fake::FakeMaker,
     #[cfg(test)]
@@ -429,11 +427,6 @@ pub struct EditorApp {
     picked_diagnostics_folder: Option<std::path::PathBuf>,
     /// Отчёт о происшествии, который собирают, выбирают или пишут.
     report: black_box_desk::ReportDesk,
-    cache_care: CacheCare,
-    /// Когда в последний раз смотрели, умещается ли кеш в предел.
-    cache_checked_at: Option<f64>,
-    /// Владелец попросил очистить кеш, и ответа ещё нет.
-    is_clearing_cache: bool,
 }
 
 impl EditorApp {
@@ -616,7 +609,11 @@ impl EditorApp {
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
-            media: Media::new(crate::drawings::fonts_with(fonts), &afresh),
+            media: Media::new(
+                crate::drawings::fonts_with(fonts),
+                services.cache_care,
+                &afresh,
+            ),
             afresh,
             heard: Default::default(),
             attention: {
@@ -772,7 +769,6 @@ impl EditorApp {
             detail: copy_desk::DetailDesk::default(),
             detail_wait: cache_desk::detail_wait::DetailWait::new(services.detail_pace),
             smooth: smooth_desk::SmoothDesk::default(),
-            project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
             #[cfg(test)]
@@ -815,9 +811,6 @@ impl EditorApp {
             black_box,
             picked_diagnostics_folder: None,
             report: black_box_desk::ReportDesk::default(),
-            cache_care: services.cache_care,
-            cache_checked_at: None,
-            is_clearing_cache: false,
         })
     }
     /// Ставит на место проекта готовый документ, что бы в прежнем ни было.
@@ -864,7 +857,6 @@ impl EditorApp {
         self.frames_ahead.forget_project();
         self.originals.close();
         self.proxies.forget_project();
-        self.project_opened = std::time::SystemTime::now();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -1097,7 +1089,7 @@ impl EditorApp {
         self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
-        self.follow_cache(frame_time);
+        self.follow_cache();
         self.follow_kept_physics(ui.ctx());
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
