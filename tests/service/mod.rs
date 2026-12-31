@@ -11,16 +11,20 @@ use client::{
 };
 use document::{
     model::{
+        clip_style::ClipStyle,
         fixtures::{Fixture, FixtureId},
+        knowledge::Knowledge,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
+        physics::{Physics, PhysicsRole},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed, TrackKind},
-        shape::{Shape, ShapeKind},
+        shape::{Shape, ShapeKind, ShapeKnob},
         time::{Time, TimeRange},
     },
     project_file::{AtomicProjectWriter, load_document, save_document},
     test_support::{DirectEdits as _, TempDir},
 };
 use media_engine::test_support::media;
+use property::KnobValue;
 use serde_json::json;
 use std::{
     io::{BufRead as _, BufReader},
@@ -73,6 +77,31 @@ impl Machine {
         let below = MediaPlace::NewTrack(NewTrackPlace::Bottom);
         project.insert_media(sound, below).unwrap();
         let path = self.0.file("tone.fcreator");
+        save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
+        path
+    }
+
+    /// Две секунды: ящик падает на пол, а пол — препятствие. Файлов в монтаже нет.
+    pub fn film_with_a_fall(&self) -> PathBuf {
+        let range = TimeRange::new(Time::ZERO, Time::try_from_secs_f64(2.0).unwrap()).unwrap();
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T1");
+        let below = project.add_track(TrackKind::Text, "T2");
+        for (track, role, place, width) in [
+            (track, PhysicsRole::Solid, -200.0, 100.0),
+            (below, PhysicsRole::Obstacle, 300.0, 800.0),
+        ] {
+            let mut shape = Shape::new(ShapeKind::Rectangle);
+            shape.set_constant(ShapeKnob::Width.id(), &KnobValue::Number(width));
+            let clip = ClipSpec::shape(shape, range).with_physics(Physics::new(role));
+            let clip = project.add_clip(track, clip).unwrap();
+            let mut style = ClipStyle::default();
+            style.pos_y = place;
+            project
+                .set_clip_style(clip, style, &Knowledge::default())
+                .unwrap();
+        }
+        let path = self.0.file("fall.fcreator");
         save_document(&project, &path, &AtomicProjectWriter::new()).unwrap();
         path
     }

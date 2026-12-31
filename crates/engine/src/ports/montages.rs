@@ -29,6 +29,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
+use trace::{Causes, RevisionId};
 
 /// Какой монтаж нужен.
 pub(super) struct Need {
@@ -137,6 +138,7 @@ impl Montages {
             purpose: need.purpose,
             show: need.show.clone(),
             cancel: stop,
+            because: Causes::UNKNOWN.with(RevisionId::new(need.frozen.revision.0)),
         });
         let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
         if views.len() == VIEWS {

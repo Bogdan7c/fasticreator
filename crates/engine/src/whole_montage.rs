@@ -23,6 +23,7 @@ use crate::{
 };
 use media_engine::{Gpu, error::EngineError, steady::steady_known, timeline::Timeline};
 use std::{collections::HashSet, sync::atomic::AtomicBool};
+use trace::Causes;
 
 /// Что собрать.
 pub(crate) struct Assembly<'a> {
@@ -35,6 +36,8 @@ pub(crate) struct Assembly<'a> {
     pub purpose: Purpose,
     pub show: Show,
     pub cancel: &'a AtomicBool,
+    /// Из-за чего его собирают: журналу, чтобы пересчёт физики было с чем связать.
+    pub because: Causes,
 }
 
 /// Ради чего собирают.
@@ -96,6 +99,7 @@ impl WholeMontage {
             purpose,
             show,
             cancel,
+            because,
         } = assembly;
         let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
         // За пределом полки следит тот, кто на неё кладёт.
@@ -119,7 +123,7 @@ impl WholeMontage {
             permits: permits.clone(),
             purpose,
         };
-        let worlds = Some(solids.maker(stock));
+        let worlds = Some(solids.maker_because(stock, because));
         let plan = PlaybackPlan::snapshot_with(&project, &knowledge, worlds)?;
         let side = show.side();
         let timeline = match show {

@@ -115,6 +115,7 @@ pub(super) fn timeline_of(
         // Звука в этих роликах нет.
         show: Show::Picture(FrameLook::Finished),
         cancel,
+        because: trace::Causes::UNKNOWN,
     });
     let whole = whole.map_err(|error| error.to_string())?;
     Ok(whole.timeline)

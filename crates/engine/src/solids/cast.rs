@@ -163,9 +163,9 @@ pub(super) type Films = HashMap<ClipId, Arc<Film>>;
 #[derive(Debug, Clone, PartialEq, Hash)]
 pub(super) struct LivingForms {
     /// Номер первого кадра.
-    first: i64,
+    pub(super) first: i64,
     /// `None` — на этом кадре предмета не видно.
-    forms: Vec<Option<usize>>,
+    pub(super) forms: Vec<Option<usize>>,
 }
 
 impl LivingForms {

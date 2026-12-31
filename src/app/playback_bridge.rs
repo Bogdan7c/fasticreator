@@ -74,7 +74,7 @@ use media_engine::{
 };
 use protocol::{Refusal, RefusalCode};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
-use trace::{FrameTrace, PlanTrace, RevisionId};
+use trace::{Causes, FrameTrace, PlanTrace, RevisionId};
 
 /// Документ, каким он виден в окне, и то, что о нём посчитано.
 #[derive(Clone, Copy)]
@@ -496,7 +496,10 @@ impl PlaybackBridge {
             permits: self.trials.permits().clone(),
             purpose: crate::engine::plan::Purpose::Editing,
         };
-        let worlds = self.solids.as_ref().map(|solids| solids.maker(stock()));
+        let revision_id = RevisionId::new(revision.value());
+        let because = Causes::UNKNOWN.with(revision_id);
+        let solids = self.solids.as_ref();
+        let worlds = solids.map(|solids| solids.maker_because(stock(), because));
         let plan = match PlaybackPlan::snapshot_with(project, knowledge, worlds) {
             Ok(plan) => Arc::new(plan),
             Err(error) => {
@@ -596,7 +599,7 @@ impl PlaybackBridge {
             timeline,
             views: views.collect(),
         };
-        let trace = PlanTrace::fresh().caused_by(RevisionId::new(revision.value()));
+        let trace = PlanTrace::fresh().caused_by(revision_id);
         let shows = match (&self.trial, preview) {
             (Some(_), _) => Shows::WithoutGaps,
             (None, Some(_)) => Shows::Attempt,

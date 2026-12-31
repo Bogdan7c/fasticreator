@@ -7,9 +7,10 @@ use crate::{
     black_box::{BlackBox, FragmentId, JournalQuestion, NoAnswer, When, Witness, subject_of},
     cache_care::{CacheKind, weigh_cache},
     cache_folder::cache_home,
-    model::project::Place,
+    model::{ids::ClipId, physics::Recount, project::Place, time::Time},
 };
 use kernel::{Frozen, Reading, ReadingAsked, Readings, reasons};
+use operations::wire::ids::Numbered as _;
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Page, Refusal, RefusalCode, Right, Value,
 };
@@ -279,6 +280,7 @@ impl Diagnostics {
         let seen = seen.map_err(|gone| Refusal::from(operations::fault_of_place(gone)))?;
         let bodies = frozen.knowledge.bodies_of(&seen);
         let readiness = bodies.and_then(|bodies| bodies.readiness());
+        let basis = bodies.and_then(|bodies| bodies.basis());
         Ok(json!({
             "is_counted_here": bodies.is_some(),
             "readiness": readiness.map(|own| json!({
@@ -286,9 +288,31 @@ impl Diagnostics {
                 "ready_until_s": own.ready.as_secs_f64(),
                 "ends_s": own.end.as_secs_f64(),
             })),
+            "basis": basis.map(|own| json!({
+                "because": recount_name(own.reason),
+                "kept_until_s": own.kept_until.map(Time::as_secs_f64),
+                "reshaped": names_of(&own.reshaped),
+                "edited": names_of(&own.edited),
+            })),
             "revision": frozen.revision,
         }))
     }
+}
+
+/// Почему физику посчитали заново или не стали: постоянные имена для клиента.
+const fn recount_name(reason: Recount) -> &'static str {
+    match reason {
+        Recount::First => "first_time",
+        Recount::Kept => "read_from_file",
+        Recount::Nothing => "nothing_changed_for_physics",
+        Recount::Steps => "motion_changed",
+        Recount::Bodies => "bodies_changed",
+        Recount::Unfinished => "earlier_was_unfinished",
+    }
+}
+
+fn names_of(clips: &[ClipId]) -> Vec<String> {
+    clips.iter().map(|clip| clip.name()).collect()
 }
 
 /// Сколько весит каждая полка кеша.
@@ -330,7 +354,8 @@ impl Readings for Diagnostics {
             ),
             telemetry(
                 PHYSICS,
-                "Докуда посчитана физика главного монтажа.",
+                "Докуда посчитана физика главного монтажа, что в ней взято готовым и почему остальное считали заново: `reshaped` — \
+                 у кого изменился силуэт, `edited` — кого правили.",
                 nothing(),
             ),
             deep(

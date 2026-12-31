@@ -9,7 +9,10 @@ use super::{
     matter::PourView,
     rig::{Layout, Owner},
 };
-use crate::{model::time::Time, plan::World};
+use crate::{
+    model::{physics::Basis, time::Time},
+    plan::World,
+};
 use media_engine::timeline::{
     BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture, TapePiece, WaveFlow,
 };
@@ -57,6 +60,8 @@ pub(super) struct Progress {
     looked: usize,
     /// Файл, где лежит вся лента: выброшенное берут из него, а не считают.
     kept: Option<Arc<KeptTape>>,
+    /// Что взято из прежнего расчёта и почему не всё.
+    basis: Option<Basis>,
 }
 
 /// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их. `None`
@@ -107,9 +112,16 @@ pub(super) struct Reusable {
     steps: Vec<Counted>,
     tape: Tape,
     kept: Option<Arc<KeptTape>>,
+    /// Нашёлся шаг, который в новом мире другой.
+    pub(super) has_diverged: bool,
 }
 
 impl Reusable {
+    /// Сколько шагов готово.
+    pub(super) const fn length(&self) -> usize {
+        self.steps.len()
+    }
+
     /// Оставляет только то, что было до первого расхождения с записями нового мира длиной `length` шагов.
     pub(super) fn until_differs(
         mut self,
@@ -120,12 +132,14 @@ impl Reusable {
         let common = steps
             .take_while(|(number, step)| print_of(*number) == step.print)
             .count();
+        self.has_diverged = common < self.steps.len().min(length);
         if self.kept.is_some() && common < length {
             // Снимков у ленты из файла нет, продолжить её не с чего.
             return Self {
                 steps: Vec::new(),
                 tape: Tape::blank(),
                 kept: None,
+                ..self
             };
         }
         // Продолжить можно только со снимка: начало неполного куска пройдут заново.
@@ -168,6 +182,7 @@ impl Progress {
             steps: self.steps.clone(),
             tape: self.tape.clone(),
             kept: self.kept.clone().filter(|_| self.is_read()),
+            has_diverged: false,
         })
     }
 
@@ -462,6 +477,10 @@ impl Progress {
         self.is_over || is_there
     }
 
+    pub(super) const fn basis(&self) -> Option<&Basis> {
+        self.basis.as_ref()
+    }
+
     /// Докуда дошёл расчёт.
     pub(super) fn ready(&self) -> Option<Time> {
         let layout = self.layout()?;
@@ -527,6 +546,10 @@ impl Course {
         };
         progress.kept = Some(kept);
         self.advanced.notify_all();
+    }
+
+    pub(super) fn rests_on(&self, basis: Basis) {
+        self.progress().basis = Some(basis);
     }
 
     /// Готовый расчёт записали: теперь и он вернётся с диска.

@@ -1,6 +1,15 @@
 //! Чтение чёрного ящика чужой программой: свои права, страницы и честное «не знаю».
 use super::*;
-use crate::black_box::BlackBox;
+use crate::{
+    black_box::BlackBox,
+    model::{
+        knowledge::Knowledge,
+        time::{Time, TimeRange},
+    },
+    music_tests::{after, clip_named, opened, wire},
+    plan::PlaybackPlan,
+    solids::{SolidsWorks, Stock},
+};
 use recorder::Settings as RecorderSettings;
 use trace::{FrameId, Label, Recorder, Subsystem};
 
@@ -158,6 +167,81 @@ fn physics_is_told_of_the_version_the_rights_were_checked_for() {
     let now = program.read("engine.physics", json!({}), None).unwrap();
     assert_eq!(now.items["revision"], json!(now.revision));
     assert_ne!(now.revision, seen);
+}
+
+/// Окно рассказало ядру о посчитанном мире. Программа одним чтением узнаёт, что взято готовым и чей силуэт изменился.
+#[test]
+fn a_count_tells_what_it_kept_and_whose_silhouette_changed() {
+    let project = opened(json!([
+        {"op": "clip.connect", "as": "load", "input": {"new": {
+            "name": "Ящик", "content": {"shape": {"kind": "rectangle"}},
+            "timeline": {"start": "0s", "end": "1s"}, "look": {"position_y": -400}}}},
+        {"op": "physics.add", "input": {
+            "clip": {"$created": "load"}, "physics": {"values": {"acts": "solid"}}}},
+        {"op": "clip.connect", "as": "floor", "input": {"new": {
+            "name": "Пол", "content": {"shape": {"kind": "rectangle"}},
+            "timeline": {"start": "0s", "end": "1s"}, "look": {"position_y": 400}}}},
+        {"op": "physics.add", "input": {
+            "clip": {"$created": "floor"}, "physics": {"values": {"acts": "obstacle"}}}}
+    ]));
+    let floor = wire(clip_named(&project, "Пол"));
+    let works = SolidsWorks::new(media_engine::test_support::gpu(), Arc::new(|| {})).unwrap();
+    let bench = Bench::without_card(project.clone());
+    let told = |project: &Project| {
+        let knowledge = Knowledge::default();
+        let plan = PlaybackPlan::snapshot_with(project, &knowledge, Some(works.maker(stock())));
+        let bodies = plan.unwrap().bodies().unwrap();
+        let load = clip_named(project, "Ящик");
+        let end = Time::try_from_secs_f64(1.0).unwrap();
+        // Удары ждут весь расчёт: спрашивают после него.
+        bodies.strikes_of(load, TimeRange::new(Time::ZERO, end).unwrap());
+        let mut frozen = bench
+            .host
+            .frozen(bench.host.project_turn(), VariantId(1))
+            .unwrap();
+        frozen.knowledge = knowledge.with_bodies(project, Some(bodies.unhurried()));
+        frozen.document = project.clone();
+        let told = bench.diagnostics.read(&ReadingAsked {
+            client: ClientId(1),
+            query: "engine.physics",
+            content: operations::Content::Shown,
+            input: &json!({}),
+            page: None,
+            frozen,
+        });
+        let told = told.unwrap().items;
+        (told["basis"].clone(), told["readiness"]["ends_s"].clone())
+    };
+    assert_eq!(told(&project).0["because"], "first_time");
+    let edited = |values: Value| {
+        let input = json!({ "clip": floor, "values": values });
+        after(&project, json!([{ "op": "shape.set", "input": input }]))
+    };
+    let red = json!({ "fill_color": { "color": [1.0, 0.0, 0.0, 1.0] } });
+    let (basis, end) = told(&edited(red));
+    assert_eq!(
+        basis,
+        json!({
+            "because": "nothing_changed_for_physics", "kept_until_s": end,
+            "reshaped": [], "edited": [floor],
+        })
+    );
+    assert_eq!(
+        told(&edited(json!({ "width": 900.0 }))).0,
+        json!({
+            "because": "bodies_changed", "kept_until_s": null,
+            "reshaped": [floor], "edited": [floor],
+        })
+    );
+}
+
+fn stock() -> Stock {
+    Stock {
+        offline: Default::default(),
+        shelves: crate::shelves::Shelves::within("/nonexistent"),
+        permits: Default::default(),
+        purpose: crate::plan::Purpose::Final,
+    }
 }
 
 #[test]

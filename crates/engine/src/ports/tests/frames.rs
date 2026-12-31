@@ -99,6 +99,7 @@ fn the_frame_is_the_one_that_goes_into_the_file() {
         purpose: crate::plan::Purpose::Final,
         show: Show::Picture(crate::FrameLook::Finished),
         cancel: &Default::default(),
+        because: trace::Causes::UNKNOWN,
     })
     .unwrap();
     let size = PixelSize {

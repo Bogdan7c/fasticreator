@@ -11,7 +11,7 @@ use crate::model::{
     ids::{ClipId, EffectId},
     knowledge::Told,
     mask::MaskVector,
-    physics::{Bodies, Readiness, Ride, Rings, Strike},
+    physics::{Basis, Bodies, Readiness, Ride, Rings, Strike},
     project::{Clip, ClipSights},
     ruler::is_led_line,
     time::{Time, TimeRange},
@@ -348,6 +348,10 @@ impl Bodies for Fallen {
             }
         }
         strikes
+    }
+
+    fn basis(&self) -> Option<Basis> {
+        self.course.progress().basis().cloned()
     }
 
     fn is_ready_until(&self, at: Time) -> bool {
