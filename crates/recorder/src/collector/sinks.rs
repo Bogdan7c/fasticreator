@@ -1,10 +1,9 @@
 //! Приёмники на диске: когда заводятся, когда кончаются и кому из них говорят о закреплённом.
 use super::Collector;
 use crate::{
-    disk::{DiskSink, DiskState, DiskStatus, FormerFolder, Watching},
+    disk::{DiskSink, DiskState, DiskStatus, FormerFolder, Marks, Watching},
     fragments::FragmentId,
 };
-use std::collections::BTreeSet;
 
 impl Collector {
     pub(super) fn open_disk(&mut self) {
@@ -57,14 +56,31 @@ impl Collector {
         if let Some(disk) = &self.disk {
             disk.pins_changed();
         }
-        if let Some(mut former) = self.former.take() {
-            if !self.is_written_now(&former)
-                && let Err(error) = former.pins_changed(&self.settings, &self.run)
-            {
-                self.without_disk.last_failure = Some(error.kind().to_string());
-            }
-            self.former = Some(former);
+        self.mark_in_the_former_folder(|_| true);
+    }
+
+    /// Отметка, которую в прежней папке поставить не вышло, ждёт: к ней возвращаются по часам. В нынешней это делает сам приёмник.
+    pub(super) fn retry_marks_if_due(&mut self) {
+        let settings = self.settings.clone();
+        self.mark_in_the_former_folder(|former| former.is_time_to_retry(&settings));
+    }
+
+    pub(super) fn awaits_former_marks(&self) -> bool {
+        let former = self.former.as_ref();
+        former.is_some_and(|former| !self.is_written_now(former) && former.awaits_marks())
+    }
+
+    fn mark_in_the_former_folder(&mut self, is_needed: impl FnOnce(&FormerFolder) -> bool) {
+        let Some(mut former) = self.former.take() else {
+            return;
+        };
+        if !self.is_written_now(&former)
+            && is_needed(&former)
+            && let Err(error) = former.pins_changed(&self.settings, &self.run)
+        {
+            self.without_disk.last_failure = Some(error.kind().to_string());
         }
+        self.former = Some(former);
     }
 
     fn is_written_now(&self, former: &FormerFolder) -> bool {
@@ -74,14 +90,11 @@ impl Collector {
 
     /// Что сберегли, а на диске это не отмечено: ни там, куда пишут, ни там, куда писали.
     pub(super) fn unmarked(&self) -> Vec<FragmentId> {
-        let current = self.disk.iter().flat_map(|disk| disk.status().unmarked);
-        let former = self
-            .former
-            .iter()
-            .filter(|former| !self.is_written_now(former));
-        let unmarked = current.chain(former.flat_map(FormerFolder::unmarked));
-        let unmarked: BTreeSet<_> = unmarked.collect();
-        unmarked.into_iter().collect()
+        let current = self.disk.iter().map(DiskSink::marks);
+        let former = self.former.iter();
+        let former = former.filter(|former| !self.is_written_now(former));
+        let folders: Vec<Marks> = current.chain(former.map(FormerFolder::marks)).collect();
+        Marks::unmarked(&folders)
     }
 
     pub(super) fn stop_disk_if_due(&mut self) {

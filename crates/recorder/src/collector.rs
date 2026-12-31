@@ -217,8 +217,9 @@ impl Collector {
         self.read();
         self.flush_if_due();
         self.stop_disk_if_due();
+        self.retry_marks_if_due();
         self.meter.add(began.elapsed(), &self.recorder);
-        if self.reader.is_some() || self.shelf.is_collecting() {
+        if self.reader.is_some() || self.shelf.is_collecting() || self.awaits_former_marks() {
             Rest::For(self.rest)
         } else {
             Rest::UntilWoken

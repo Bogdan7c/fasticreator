@@ -2,6 +2,7 @@
 //! полна она — глава пропущена и посчитана. Диска не ждёт никто, кроме самого пишущего потока.
 mod files;
 mod former;
+mod marks;
 mod pins;
 mod writer;
 
@@ -17,6 +18,7 @@ use crate::{
 };
 pub(crate) use files::{is_journal_file, run_and_number, run_name};
 pub(crate) use former::FormerFolder;
+pub(crate) use marks::{Marks, Missed};
 pub use pins::KeptBefore;
 use serde::Serialize;
 use std::{
@@ -95,7 +97,7 @@ pub struct DiskStatus {
     /// ради одного этого не открывают.
     pub kept_before: Vec<KeptBefore>,
     /// Моменты, которые человек сберёг, а на диске это не отмечено: перезапуска они не переживут. Не вышло поставить отметку — её пробуют
-    /// снова, пока не встанет. Не поместилась сама запись — отмечать нечего.
+    /// снова, пока не встанет. Не поместилась сама запись — отмечать нечего. Считают сразу по всем папкам этого запуска.
     pub unmarked: Vec<FragmentId>,
 }
 
@@ -128,7 +130,7 @@ struct Line {
     /// Просьба стереть прошлые файлы.
     is_clearing: bool,
     /// Сколько раз человек менял закреплённое и сколько из этого пишущий поток уже разобрал. Что отметить не вышло, названо в
-    /// [`unmarked`](DiskStatus::unmarked), и поток вернётся к этому сам.
+    /// [`waiting`](Marks::waiting), и поток вернётся к этому сам.
     pin_changes: u64,
     pins_settled: u64,
     /// Закрепления прошлых запусков, которые разрешили забыть: имена их файлов.
@@ -138,6 +140,7 @@ struct Line {
     is_closed: bool,
     /// Пропущенное из-за полной очереди, о чём ещё не сказано в файле.
     skipped: Option<(u64, Period)>,
+    marks: Marks,
     status: DiskStatus,
 }
 
@@ -164,6 +167,7 @@ pub(crate) struct Run {
     pub next_file: Arc<AtomicU64>,
     pub opening: Opening,
     pub holds: Holds,
+    pub missed: Missed,
 }
 
 impl Run {
@@ -200,6 +204,7 @@ impl DiskSink {
                 is_closing: false,
                 is_closed: false,
                 skipped: None,
+                marks: Marks::default(),
                 status: DiskStatus::resting(DiskState::Writing, &disk),
             }),
             changed: Condvar::new(),
@@ -250,6 +255,10 @@ impl DiskSink {
             queued_bytes: line.bytes as u64,
             ..line.status.clone()
         }
+    }
+
+    pub fn marks(&self) -> Marks {
+        self.desk.line().marks.clone()
     }
 
     /// Просит стереть всё, кроме нынешнего файла и закреплённого.

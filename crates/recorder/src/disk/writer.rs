@@ -3,7 +3,7 @@
 mod holding;
 
 use super::{
-    Desk, DiskState, Parcel, Run,
+    Desk, DiskState, Marks, Parcel, Run,
     files::{Kept, Span, file_name, is_ours, kept_files},
     pins::{self, DiskPin},
 };
@@ -12,7 +12,6 @@ use crate::{
     chapter::ChapterWriter,
     coverage::FileNumber,
     entry::{Loss, LossReason, LostRecords, Period},
-    fragments::FragmentId,
     settings::{Disk, Levels, Survival},
     storage::{Claim, Sink, Storage},
 };
@@ -66,8 +65,8 @@ pub(super) struct Writer {
     kept: Vec<Kept>,
     /// Закрепления, которые лежат в папке: и свои, и прошлых запусков.
     pins: Vec<DiskPin>,
-    /// Что человек сберёг, а на диске не отмечено, и вид отказа, о котором ещё не сказано.
-    unmarked: Vec<FragmentId>,
+    /// Что из сбережённого человеком отмечено и что нет, и вид отказа, о котором ещё не сказано.
+    marks: Marks,
     mark_failure: Option<String>,
     /// Когда вернуться к отметкам, если поставить их не вышло. `None` — возвращаться не к чему.
     pins_retry_at: Option<Instant>,
@@ -78,8 +77,6 @@ pub(super) struct Writer {
     rests_because: LossReason,
     /// Потери, о которых ещё не сказано в файле.
     untold: Vec<Loss>,
-    /// Время глав, не дошедших до диска, от первой до последней.
-    missed: Option<Period>,
     removed_files: u64,
     /// Файлы, которые не удалось удалить.
     stuck: BTreeSet<String>,
@@ -115,14 +112,13 @@ impl Writer {
             storage: None,
             kept: Vec::new(),
             pins: Vec::new(),
-            unmarked: Vec::new(),
+            marks: Marks::default(),
             mark_failure: None,
             pins_retry_at: None,
             current: None,
             rests_until: None,
             rests_because: LossReason::StorageFailed,
             untold: Vec::new(),
-            missed: None,
             removed_files: 0,
             stuck: BTreeSet::new(),
             busy: Duration::ZERO,
@@ -222,7 +218,7 @@ impl Writer {
     /// Пропущенное из-за полной очереди, о чём ещё не сказано в файле.
     fn take_skipped(&mut self, desk: &Desk) {
         if let Some((records, period)) = desk.line().skipped.take() {
-            self.miss(period);
+            self.run.missed.add(period);
             self.untold
                 .push(lost(LossReason::QueueFull, records, period));
         }
@@ -247,12 +243,12 @@ impl Writer {
         self.take_skipped(desk);
         let bytes = parcel.content.len();
         let (written, trouble) = if self.is_resting() {
-            self.miss(parcel.period);
+            self.run.missed.add(parcel.period);
             (Err(self.rests_because), None)
         } else {
             let written = self.write(Some(&parcel));
             if written.is_err() {
-                self.miss(parcel.period);
+                self.run.missed.add(parcel.period);
             }
             // Закрепить можно и то, чего ещё не записали: файл о нём появился только что. А не поместилась глава — отметки
             // нужны тому, что уже лежит: папку она могла и открыть.
@@ -281,11 +277,6 @@ impl Writer {
         };
         self.tell(desk, trouble, Some(delivered));
         desk.changed.notify_all();
-    }
-
-    /// Глава об этом времени до диска не дошла.
-    fn miss(&mut self, period: Period) {
-        self.missed = Some(self.missed.map_or(period, |known| known.joined(period)));
     }
 
     /// Записывает потери, о которых ещё не сказано, и главу, если она есть. Говорит, сколько байт прибавилось.
@@ -635,7 +626,7 @@ impl Writer {
         status.removed_files = self.removed_files;
         status.stuck_files = self.stuck.len() as u64;
         status.kept_before = kept_before;
-        status.unmarked.clone_from(&self.unmarked);
+        line.marks.clone_from(&self.marks);
         if let Some(failure) = self.mark_failure.take() {
             status.last_failure = Some(failure);
         }

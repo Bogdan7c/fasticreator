@@ -464,6 +464,12 @@ fn a_moment_that_never_reached_the_disk_is_told_about() {
     pour(&stand, written, 1);
     assert_eq!(stand.flight.status().disk.unmarked, [lost]);
     assert_eq!(pins(&stand.storages), 1);
+    // Настройки сменили, пишет уже другой приёмник, а потерянное так и не нашлось.
+    let mut settings = small();
+    settings.disk.flush_every = Duration::from_secs(59);
+    stand.flight.apply(settings);
+    stand.flight.flush(PATIENCE);
+    assert_eq!(stand.flight.status().disk.unmarked, [lost]);
 }
 
 /// Запись на диск выключили, кончилось её время или выбрали другую папку, а человек сберегает то, что уже лежит в прежней. Отметка нужна там
@@ -529,6 +535,29 @@ fn a_request_to_keep_is_taken_over_by_the_next_writer() {
     settings.disk.enabled = true;
     stand.flight.apply(settings);
     wait_until("отметка на диске", || {
+        pins(&stand.storages) == 1
+    });
+    wait_until("сказано, что отмечено", || {
+        stand.flight.status().disk.unmarked.is_empty()
+    });
+}
+
+/// Запись ушла из папки, а отметку в ней поставить не дали. К просьбе возвращаются и там: дали — отметка ложится сама.
+#[test]
+fn a_mark_in_the_former_folder_is_tried_again() {
+    let mut settings = small();
+    let stand = stand(settings.clone());
+    let written = pour(&stand, 0, 1);
+    settings.disk.folder = Some("another".into());
+    stand.flight.apply(settings);
+    stand.storages.forbid_creating(Some(".fckept"));
+    let id = stand.flight.pin(AROUND).unwrap();
+    pour(&stand, written, 1);
+    assert_eq!(stand.flight.status().disk.unmarked, [id]);
+    assert_eq!(pins(&stand.storages), 0);
+    stand.storages.forbid_creating(None);
+    wait_until("отметка в прежней папке", || {
+        stand.flight.collect_now();
         pins(&stand.storages) == 1
     });
     wait_until("сказано, что отмечено", || {

@@ -130,6 +130,7 @@ impl FlightRecorder {
             next_file: Arc::new(AtomicU64::new(FileNumber::FIRST.0)),
             opening,
             holds: holds.clone(),
+            missed: Default::default(),
         };
         let requests = Requests::new();
         let captures = CaptureStore::new(&settings.captures, holds);

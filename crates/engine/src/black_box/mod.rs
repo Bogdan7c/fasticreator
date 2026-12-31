@@ -332,7 +332,7 @@ impl BlackBox {
     pub fn is_recording_deeply(&self) -> bool {
         self.live
             .as_ref()
-            .is_some_and(|live| live.flight.settings().is_deep() || live.captures.is_taking())
+            .is_some_and(|live| self.settings.is_deep() || live.captures.is_taking())
     }
 
     /// Собирает черновик отчёта; `story` — рассказ о происшествии для человека. Готовый приходит из [`poll`](Self::poll).
