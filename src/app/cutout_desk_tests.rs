@@ -126,6 +126,39 @@ fn a_stopped_mask_is_left_until_asked_again() {
     assert!(cutting(&mut window).is_some());
 }
 
+/// Сами за маски не берутся, а готовая испортилась. Готовой её больше не называют: видна кнопка, и вырезает снова человек.
+#[test]
+fn a_damaged_mask_shows_its_button_when_nothing_starts_by_itself() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    finishes(&mut window);
+    window
+        .app()
+        .change_settings(|chosen| chosen.object_masks.start_at_once = false);
+    heard(&mut window);
+    assert!(!is_shown(&window, "Cut out"));
+    let clip = window.app().document().tracks()[0].clips()[0].id();
+    let damaged = LayerIssue {
+        clip: clip.value(),
+        error: EngineError::FilmDamaged("/cache/film".into()),
+    };
+    window.app().fake_playback().state().issues = vec![damaged];
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    window.seek(1.0);
+    window.app().fake_playback().state().issues = Vec::new();
+    window.wait_until("кнопки", |window| is_shown(window, "Cut out"));
+    assert_eq!(cutting(&mut window), None, "само ничего не началось");
+    window.click("Cut out");
+    window.wait_until("новой просьбы", |window| {
+        is_shown(window, "Cutting out")
+    });
+    let (_, how) = cutting(&mut window).unwrap();
+    assert_eq!(how.check, Check::EveryFrame);
+    finishes(&mut window);
+}
+
 /// Показ не прочёл кадр готовой маски. Картинка при этом цела, как могла, поэтому плеер ни на что не жалуется, а у маски снова строка счёта.
 #[test]
 fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {

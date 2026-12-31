@@ -531,7 +531,7 @@ fn a_film_the_show_could_not_read_is_checked_and_mended() {
     let films = &studio.bench.engine.objects().masks().cutouts;
     let project = studio.bench.host.everywhere().project;
     let suspect = || {
-        let is_new = films.suspect(project, VariantId::MAIN);
+        let is_new = films.suspect(project, VariantId::MAIN, &[studio.clip].into());
         studio.bench.engine.afresh().look();
         is_new
     };
