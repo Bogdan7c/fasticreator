@@ -22,8 +22,10 @@ use crate::{
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions,
-        services::objects::Objects, window::NoWindow,
+        ClientSettings, EnginePorts, ProgramPorts,
+        project::{ProjectActions, ProjectHome, ReplacesItself},
+        services::objects::Objects,
+        window::NoWindow,
     },
     shelves::{ShelvesHome, ShelvesPort},
     test_support::TempDir,
@@ -483,6 +485,19 @@ impl Drop for Bare {
 }
 
 fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
+    bare_kernel_of(opened, ProjectHome::default(), shelves_home)
+}
+
+/// Голое ядро, которое открыло этот файл и само его пишет.
+pub(super) fn bare_kernel_at(file: &Path, shelves: &Path) -> (Host, Bare) {
+    let home = ProjectHome::default();
+    let (opened, at) = home.read(file.to_owned()).unwrap().split();
+    home.begin_at(at);
+    bare_kernel_of(opened, home, ShelvesHome::in_folder(shelves))
+}
+
+/// `home` знает файл проекта: у проекта из памяти его нет.
+fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) -> (Host, Bare) {
     let lent = Arc::<LentCard>::default();
     let (_, neural) = card();
     let shelves = Shelves::within("/nonexistent");
@@ -505,10 +520,8 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
     let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
-    let actions = ProjectActions::new(
-        Default::default(),
-        Arc::<crate::session::project::Errands>::default(),
-    );
+    let replaces = Arc::new(ReplacesItself::new(home.clone()));
+    let actions = ProjectActions::new(home, replaces.clone());
     let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings.clone())))
         .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
         .and(Arc::new(NoWindow));
@@ -525,6 +538,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     engine.start_works(&host).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
+    replaces.serve(&host);
     let bare = Bare {
         engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),

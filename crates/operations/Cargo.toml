@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Проект, на котором исполняются примеры языка: им пользуются и проверки программы.
+test-support = []
+
 [dependencies]
 # Команды и модель, в которые разбирается присланное.
 document = { path = "../document" }
@@ -37,6 +41,7 @@ base64 = "0.23"
 [dev-dependencies]
 # Готовые монтажи и правки мимо команд.
 document = { path = "../document", features = ["test-support"] }
+operations = { path = ".", features = ["test-support"] }
 
 [lints]
 workspace = true
