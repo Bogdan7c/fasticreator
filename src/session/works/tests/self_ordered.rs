@@ -126,16 +126,21 @@ fn a_failure_is_remembered_while_something_else_is_urgent() {
     };
     urgent(&["clip-0", "clip-1"]);
     bench.opens_stock();
-    bench.until("двух дел", |stock| {
-        stock.begun.lock().unwrap().len() == 2
-    });
-    for (number, name) in (1..).zip(["clip-2", "clip-0", "clip-2", "clip-0"]) {
-        urgent(&[name]);
-        bench.edits_beside(number);
-        bench.is_asked_about_now();
-        // Кончившееся замечают в следующий раз.
-        bench.edits_beside(number + 5);
-        bench.is_asked_about_now();
+    let ended = |count: usize| {
+        bench.until("дел", |stock| stock.begun.lock().unwrap().len() == count);
+        bench.quiet(STOCK);
+    };
+    ended(2);
+    for (round, count) in [(1, 3), (2, 4)] {
+        urgent(&["clip-2"]);
+        bench.edits_beside(round);
+        ended(count);
+        urgent(&["clip-0"]);
+        // Кончившееся замечают в следующий раз, поэтому спрашивают дважды.
+        for number in [round + 5, round + 10] {
+            bench.edits_beside(number);
+            bench.is_asked_about_now();
+        }
     }
     let begun = bench.begun();
     let tries = |name: &str| begun.iter().filter(|own| *own == name).count();

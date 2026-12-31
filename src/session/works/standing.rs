@@ -206,6 +206,8 @@ impl Failures {
 /// Одна служба и всё, за что она взялась сама. Дело узнают по ключу.
 pub(super) struct Follower {
     service: Arc<dyn Service>,
+    /// Имя её работ. Описание службы каждый раз собирают заново, вместе со схемами, а спрашивают её после каждой правки.
+    kind: String,
     occupation: Occupation,
     project: ProjectTurn,
     begun: HashMap<String, OwnJob>,
@@ -221,6 +223,7 @@ pub(super) struct Follower {
 impl Follower {
     pub fn of(service: Arc<dyn Service>) -> Self {
         Self {
+            kind: service.capability().id,
             occupation: service.occupation(),
             service,
             project: ProjectTurn::FIRST,
@@ -251,7 +254,7 @@ impl Follower {
             }
         }
         self.note_ends();
-        let afresh = now.tools.afresh.told_to(&self.service.capability().id);
+        let afresh = now.tools.afresh.told_to(&self.kind);
         if std::mem::replace(&mut self.afresh, afresh) != afresh {
             self.has_crashed = false;
             self.forget();
