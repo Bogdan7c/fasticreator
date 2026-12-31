@@ -822,9 +822,11 @@ macOS отвечает «connection refused» и живому редактору
 ← {"type":"receipt","id":4,"receipt":{"revision":3}}
 → {"type":"request","id":5,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
 ← {"type":"lease","id":5,"lease":{"revision":3,"is_draft":false}}
-→ {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"]},"place":{"variant":1}}
+→ {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"],"seconds":600},"place":{"variant":1}}
 ← {"type":"page","id":6,"page":{"items":{"rows":[{"entry":{"name":"physics.compared","values":[{"name":"because","whole":0},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":2},{"name":"kept_steps","whole":"…"},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":4},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":4}]}}]}}}
 ```
+
+Время в просьбе названо нарочно: без `seconds` журнал отвечает за последние 10 секунд (настройка `story_seconds`), а первый расчёт на слабой машине легко оказывается раньше.
 
 Здесь `clip:4` — пол. Первый расчёт — с нуля (`because` 0), после краски готовым взято всё (2), после сужения — ничего (4), и назван клип, чей силуэт
 изменился. Все коды описаны в [events.md](events.md#физика).
