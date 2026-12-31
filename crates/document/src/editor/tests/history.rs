@@ -916,3 +916,23 @@ fn an_empty_track_lives_while_it_is_tuned() {
     editor.undo().unwrap();
     assert_eq!(*editor.confirmed_document(), kept);
 }
+
+/// Версия в итоге команды есть всегда, а своя запись истории — нет. Команда, которая ничего не изменила, и шаг жеста называют чужую, и продолжать по ней нечего.
+#[test]
+fn an_outcome_says_whether_the_history_has_its_entry() {
+    let mut test = test_document();
+    let track = test.controller.document().tracks()[0].id();
+    let volume = |level: f64| EditorCommand::SetTrackState {
+        track,
+        state: TrackState::Volume(crate::model::sound_mix::Volume::from_db(level)),
+    };
+    let mut apply = |command| test.controller.apply(command).unwrap();
+    let first = apply(volume(-3.0));
+    assert!(first.is_recorded());
+    let same = apply(volume(-3.0));
+    assert!(!same.is_recorded());
+    assert_eq!(same.revision(), first.revision());
+    test.controller.begin_gesture().unwrap();
+    let step = test.controller.apply(volume(-6.0)).unwrap();
+    assert!(!step.is_unchanged() && !step.is_recorded());
+}
