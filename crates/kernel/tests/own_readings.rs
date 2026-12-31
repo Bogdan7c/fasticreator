@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 mod common;
 
-use common::desk::{Client, Desk, MAIN, film, settings};
+use common::desk::{Client, Counted, Desk, MAIN, film, settings};
 use common::*;
 use kernel::*;
 use protocol::*;
@@ -93,6 +93,50 @@ fn read(client: &Client, query: &str, after: Option<String>) -> Result<PageOf, R
         ServerMessage::Page { page, .. } => Ok(page),
         ServerMessage::Refused { refusal, .. } => Err(refusal),
         other => panic!("ждали страницы: {other:?}"),
+    }
+}
+
+/// Имя у чтения одно на весь словарь. Занято оно языком документа, самой сессией или соседним чтением — сессия с такой программой не открывается: иначе отвечал бы тот,
+/// кого спросили первым, а о другом никто бы не узнал.
+#[test]
+fn a_reading_never_takes_a_name_already_given() {
+    struct Named(&'static [&'static str]);
+    impl Readings for Named {
+        fn list(&self) -> Vec<Capability> {
+            let names = self.0.iter();
+            names
+                .map(|name| described(name, Right::ReadTelemetry))
+                .collect()
+        }
+
+        fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+            unreachable!("до чтения не дошло")
+        }
+    }
+    let opens = |names| {
+        let ports = Ports {
+            clock: Arc::new(SystemClock::started_now()),
+            files: Arc::new(DiskFiles),
+            identities: Arc::new(Counted::default()),
+            actions: Arc::new(NothingHere),
+            resources: Arc::new(NothingHere),
+            readings: Arc::new(Named(names)),
+        };
+        let name = SessionId::new("run-1").unwrap();
+        let host = Host::open_session(name, Opened::new(film()), settings(), ports);
+        host.map(|_| ()).map_err(|refusal| {
+            assert_eq!(refusal.reason.as_deref(), Some(reasons::QUERY_NAMED_TWICE));
+            refusal.details["query"].as_str().unwrap().to_owned()
+        })
+    };
+    assert_eq!(opens(&["test.log", "test.other"]), Ok(()));
+    let taken: [(&'static [&'static str], &str); 3] = [
+        (&["test.log", "project.get"], "project.get"),
+        (&["variant.list"], "variant.list"),
+        (&["test.log", "test.other", "test.log"], "test.log"),
+    ];
+    for (names, repeated) in taken {
+        assert_eq!(opens(names), Err(repeated.to_owned()));
     }
 }
 

@@ -26,6 +26,10 @@ enum Through {
     Free,
     /// Не читает ничего, но об этом молчит.
     Silent,
+    /// Называет вход именем, которым ядро зовёт сам проект.
+    Project,
+    /// Открывает файл заказчика уже после первого черновика, а на отказ не смотрит.
+    Late,
 }
 
 /// Служба, которая забыла назвать вход: читает имя дорожки, а о нём молчит. Видно оно в рассказе, в файле или в ответах для всех служб.
@@ -102,6 +106,7 @@ impl craft::Craft for Forgetful {
             Through::Source => craft::Inputs::default().with_files(source),
             Through::Denied | Through::Free => craft::Inputs::none("так сказано"),
             Through::Silent => craft::Inputs::of([]),
+            Through::Project => craft::Inputs::of([("project".to_owned(), 7)]),
             _ => Listening.inputs(&track.id(), document, known),
         }
     }
@@ -114,7 +119,13 @@ impl craft::Craft for Forgetful {
         let nothing = serde_json::Map::new;
         Ok(match self.through {
             Through::Free | Through::Silent => craft::Made::told(nothing()),
-            Through::Told | Through::Denied => {
+            Through::Late => {
+                let draft = underway.draft(drafts::Place::Exactly(self.place.piece(1)))?;
+                let film = fake::voice().to_string_lossy().into_owned();
+                let _ = underway.enter(Right::ReadFiles, &film);
+                craft::Made::told(nothing()).with_files([draft.seal()?])
+            }
+            Through::Told | Through::Denied | Through::Project => {
                 let told = [("name".to_owned(), json!(errand.name))];
                 craft::Made::told(serde_json::Map::from_iter(told))
             }
@@ -200,6 +211,92 @@ fn a_dependence_denied_aloud_is_found() {
 #[should_panic(expected = "входы не заметили ни одной перемены")]
 fn silence_about_the_inputs_is_not_an_answer() {
     prove_forgetful(Through::Silent, "says-nothing");
+}
+
+/// Вход под этим именем ядро не сверило бы, и устаревшее легло бы в монтаж. Настоящей работы с ним не закажут, и проверка обязана сказать об этом раньше.
+#[test]
+#[should_panic(expected = "такой работы ядро не берёт")]
+fn an_input_named_as_the_project_is_found() {
+    prove_forgetful(Through::Project, "names-the-project");
+}
+
+/// Файл, открытый после первого черновика, в слова о нём не попал. Упади программа — сделанное из прежнего файла сошло бы за нынешнее.
+#[test]
+#[should_panic(expected = "файл открыли уже после первого черновика")]
+fn a_file_entered_too_late_is_found() {
+    prove_forgetful(Through::Late, "enters-late");
+}
+
+/// Служба, из просьбы к которой выходят две работы, по одной на дорожку. Первая свой вход называет, а вторая — чужой.
+struct Paired;
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Tracks {
+    tracks: Vec<usize>,
+}
+
+impl craft::Craft for Paired {
+    type Input = Tracks;
+    type Errand = (usize, String);
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "tracks.tell",
+            summary: "Рассказывает о дорожках.",
+            ..Listening.described()
+        }
+    }
+
+    fn yields(&self) -> craft::Yields<Tracks> {
+        craft::Yields::Many(|input| {
+            let tracks = input.tracks.into_iter();
+            tracks
+                .map(|track| Tracks {
+                    tracks: vec![track],
+                })
+                .collect()
+        })
+    }
+
+    fn order(
+        &self,
+        input: Tracks,
+        asking: &Asking<'_>,
+    ) -> Result<craft::Ordered<(usize, String)>, Refusal> {
+        let frozen = asking.frozen()?;
+        let track = input.tracks[0];
+        let own = frozen.document.tracks().get(track);
+        let name = own.map(|own| own.name().to_owned()).unwrap_or_default();
+        Ok(craft::Ordered::about(frozen, (track, name)))
+    }
+
+    fn inputs(&self, _: &(usize, String), document: &Project, _: &Knowledge) -> craft::Inputs {
+        let first = document.tracks().first();
+        let print = first.map(|own| own.name().bytes().map(u64::from).sum());
+        craft::Inputs::of(print.map(|print| ("name".to_owned(), print)))
+    }
+
+    fn make(
+        &self,
+        (_, name): &(usize, String),
+        _: &underway::Underway<'_>,
+    ) -> Result<craft::Made, Refusal> {
+        let told = [("name".to_owned(), json!(name))];
+        Ok(craft::Made::told(serde_json::Map::from_iter(told)))
+    }
+
+    fn trial(&self) -> proof::Trial {
+        let mut stage = stage_of(fake::spoken_film_with_music());
+        stage.input = json!({ "tracks": [0, 1] });
+        proof::Trial::On(stage)
+    }
+}
+
+/// Проверяют каждую работу из просьбы, и той же дорогой, какой её составит настоящий ряд. Забудь свой вход одна вторая — по первой этого не видно.
+#[test]
+#[should_panic(expected = "работа 1: /project/tracks/1/name")]
+fn an_input_forgotten_by_the_second_job_is_found() {
+    proof::prove(&Paired);
 }
 
 /// Служба, у которой о монтаже сказано не то, что в нём есть.

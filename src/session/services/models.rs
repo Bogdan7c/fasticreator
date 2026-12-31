@@ -10,7 +10,7 @@ use crate::session::works::{
     drafts::Ready,
     known_models::KnownModels,
     model_draft::not_fetched,
-    tools::Tools,
+    tools::Memory,
     turns::{Turn, Turns},
     underway::{Underway, left},
 };
@@ -170,9 +170,9 @@ impl Craft for Fetch {
         vec![listed()]
     }
 
-    fn read(&self, _: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+    fn read(&self, _: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         Ok(Reading {
-            items: list(tools.models.known()),
+            items: list(&memory.models),
             next: None,
         })
     }
@@ -304,7 +304,8 @@ fn listed() -> Telling {
 fn list(known: &KnownModels) -> Value {
     known.ask_to_look();
     let models = known.catalogue().all().map(|(own, model)| {
-        let state = match known.presence(model) {
+        let now = known.state(model);
+        let state = match now.presence {
             Presence::Absent => "absent",
             Presence::Partial { .. } => "partial",
             Presence::Ready => "ready",
@@ -313,8 +314,45 @@ fn list(known: &KnownModels) -> Value {
         told["about"] = json!(model.about);
         told["purpose"] = json!(purpose(own));
         told["state"] = json!(state);
-        told["missing_bytes"] = json!(known.missing(model));
+        told["missing_bytes"] = json!(now.missing);
         told
     });
     models.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{engine::models::fake::FakeModels, session::works::ModelShelf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Модель встаёт на место и пропадает, пока о ней рассказывают. Состояние и остаток — всегда об одном и том же миге: готовой нечего докачивать.
+    #[test]
+    fn a_ready_model_never_has_bytes_left() {
+        let models = FakeModels::default();
+        let shelf = ModelShelf::new(Arc::new(models.clone()));
+        let model = shelf.known().catalogue().tracking[0].clone();
+        let is_over = AtomicBool::new(false);
+        std::thread::scope(|both| {
+            both.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    for presence in [Presence::Ready, Presence::Absent] {
+                        models.put(&model.id, presence);
+                        shelf.look_at(&model);
+                    }
+                }
+            });
+            for _ in 0..3_000 {
+                let told = list(shelf.known());
+                let mut told = told.as_array().into_iter().flatten();
+                let own = told.find(|own| own["id"] == model.id.as_str());
+                let own = own.map(|own| (own["state"] == "ready", own["missing_bytes"] == 0));
+                if own.is_none_or(|(is_ready, is_whole)| is_ready != is_whole) {
+                    is_over.store(true, Ordering::Relaxed);
+                    panic!("состояние и остаток о разном: {own:?}");
+                }
+            }
+            is_over.store(true, Ordering::Relaxed);
+        });
+    }
 }

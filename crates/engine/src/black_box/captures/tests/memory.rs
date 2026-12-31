@@ -1,5 +1,6 @@
 //! Сколько памяти держит съёмка, что бывает, когда её мало, и что остаётся после падения её потока.
 use super::*;
+use media_engine::snaps::TapeFormat;
 
 const FRAME: u64 = 64 * 36 * 4;
 
@@ -108,4 +109,32 @@ fn a_crash_of_the_capturing_thread_ends_only_what_was_begun() {
     let asked = bench.captures().ask(&CaptureWish::default()).unwrap();
     (0..3).for_each(|_| bench.show());
     assert_eq!(bench.frames(asked)[0], f64::from(first));
+}
+
+/// Поток снимков упал, а звук этой же беды ещё впереди: его читает другой поток, и он своё доведёт до конца.
+#[test]
+fn a_crash_among_the_frames_leaves_the_sound() {
+    let bench = Bench::new(settings(|own| {
+        own.captures.points = BTreeSet::from([CapturePoint::Frame, CapturePoint::Sound]);
+        own.captures.sound_after = Duration::from_millis(300);
+    }));
+    let captures = bench.captures();
+    let shared = captures.0.clone().unwrap();
+    let asked = captures.ask(&CaptureWish::default()).unwrap();
+    let tape = captures.order().unwrap().sound.clone().unwrap();
+    let format = TapeFormat {
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    tape.hear(&[0.5; 960], 1, format, Instant::now());
+    shared.desk.lock().errands.push_back(Errand::Crash);
+    shared.moved.notify_all();
+    let captured = bench.captured(asked);
+    let points: Vec<_> = captured.iter().map(|piece| piece.note.point).collect();
+    assert_eq!(points, [CapturePoint::Sound]);
+    let status = captures.status();
+    assert_eq!(
+        (status.refused, status.last_refusal),
+        (1, Some(Refusal::Crashed))
+    );
 }

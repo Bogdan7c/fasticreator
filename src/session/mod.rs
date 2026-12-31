@@ -199,5 +199,11 @@ fn connect_owner(
 
 /// Отказ ядра словами журнала запуска. Окна ещё нет, и показать его человеку негде.
 fn told(refusal: Refusal) -> anyhow::Error {
-    anyhow::anyhow!("ядро отказало: {:?} {:?}", refusal.code, refusal.reason)
+    let Refusal {
+        code,
+        reason,
+        details,
+        ..
+    } = refusal;
+    anyhow::anyhow!("ядро отказало: {code:?} {reason:?} {details:?}")
 }

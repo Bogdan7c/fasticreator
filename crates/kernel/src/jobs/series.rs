@@ -133,15 +133,25 @@ impl Jobs {
 
     /// Забывает кончившееся: самые старые заказы, и каждый целиком. Пока у заказа есть незаконченные работы, итоги остальных нужны тому, кто их ждёт.
     pub fn forget_finished(&mut self, most: usize) {
-        while self.finished_orders.len() > most {
-            let going = self.active.values().filter_map(|job| job.series.as_ref());
-            let going: BTreeSet<OrderNumber> = going.map(|series| series.number).collect();
-            let mut oldest = self.finished.iter().map(|told| told.order);
-            let Some(oldest) = oldest.find(|order| !going.contains(order)) else {
-                return;
-            };
-            self.finished.retain(|told| told.order != oldest);
-            self.finished_orders.remove(&oldest);
+        let extra = self.finished_orders.len().saturating_sub(most);
+        if extra == 0 {
+            return;
         }
+        let going = self.active.values().filter_map(|job| job.series.as_ref());
+        let going: BTreeSet<OrderNumber> = going.map(|series| series.number).collect();
+        let mut forgotten = BTreeSet::new();
+        for order in self.finished.iter().map(|told| told.order) {
+            if forgotten.len() == extra {
+                break;
+            }
+            if !going.contains(&order) {
+                forgotten.insert(order);
+            }
+        }
+        // Одним проходом: кончиться разом могли и тысячи.
+        self.finished
+            .retain(|told| !forgotten.contains(&told.order));
+        self.finished_orders
+            .retain(|order| !forgotten.contains(order));
     }
 }

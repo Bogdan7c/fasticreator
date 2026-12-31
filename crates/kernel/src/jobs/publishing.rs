@@ -72,7 +72,7 @@ impl Jobs {
     ) -> Result<(), NotPublished> {
         let entry = self.entry_of(run).filter(|entry| entry.is_open());
         let entry = entry.ok_or(NotPublished::Stopped)?;
-        if !current.are_still(&entry.order.versions) {
+        if !current.are_still(&entry.order) {
             return Err(NotPublished::Outdated);
         }
         let progress = match entry.stage {
