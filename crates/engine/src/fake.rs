@@ -29,7 +29,8 @@ pub struct FakeState {
     pub plays: usize,
     /// `false` — кадры не приходят, как при медленном диске.
     pub delivers_frames: bool,
-    pub(crate) issues: Vec<LayerIssue>,
+    /// Чего рисовальщик не смог на каждом из следующих кадров.
+    pub issues: Vec<LayerIssue>,
     pub device_error: Option<String>,
     pub levels: SoundLevels,
     pub sources: PictureSources,

@@ -48,6 +48,15 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::FilmBusy => {
             "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."
         }
+        EngineRefusal::FilmDamaged => {
+            "The saved mask is damaged on the disk. Cut the object out again."
+        }
+        EngineRefusal::NotCutOut { clip, .. } => {
+            return format!(
+                "The object on “{clip}” is not cut out on every frame, and its background would come back. Select this clip, \
+                 let its mask finish, then try again."
+            );
+        }
         EngineRefusal::Cancelled => "Cancelled.",
     };
     words.to_owned()
@@ -56,6 +65,14 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        engine::mask_making::not_cut_out,
+        model::{
+            project::{ClipSpec, Project, TrackKind},
+            time::{TICKS_PER_SECOND, Time, TimeRange},
+        },
+        test_support::DirectEdits as _,
+    };
     use media_engine::error::StreamKind;
 
     /// Путь отказа тот же, что у настоящего: помощник пишет строку, окно её читает и показывает слова.
@@ -87,6 +104,10 @@ mod tests {
                 "The graphics card could not draw this frame.",
             ),
             (EngineError::Encode(reason()), "Export failed."),
+            (
+                EngineError::FilmDamaged(path()),
+                "The saved mask is damaged on the disk. Cut the object out again.",
+            ),
         ];
         for (error, words) in cases {
             let line = serde_json::to_string(&HelperFailure::from(&error)).unwrap();
@@ -98,6 +119,25 @@ mod tests {
             assert_eq!(helper_failure_text(&heard), words);
             assert_eq!(engine_error_text(&error), words);
         }
+    }
+
+    /// Готовый файл с неготовой маской вернул бы убранный фон. Человек слышит, на каком клипе дело, а не номер.
+    #[test]
+    fn a_mask_that_is_not_ready_is_told_by_the_name_of_its_clip() {
+        let mut project = Project::new(Default::default());
+        let track = project.add_track(TrackKind::Text, "T1");
+        let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND)).unwrap();
+        let clip = project
+            .add_clip(track, ClipSpec::text("Dancer", "Dancer", range))
+            .unwrap();
+        let refusal = not_cut_out(&project, clip.value());
+        let line = serde_json::to_string(&HelperFailure::Engine(refusal)).unwrap();
+        let heard: HelperFailure = serde_json::from_str(&line).unwrap();
+        let words = helper_failure_text(&heard);
+        assert!(
+            words.starts_with("The object on “Dancer” is not cut out"),
+            "{words}"
+        );
     }
 
     /// Файл с именем не в UTF-8 тоже называют: помощник не имеет права замолчать из-за имени.

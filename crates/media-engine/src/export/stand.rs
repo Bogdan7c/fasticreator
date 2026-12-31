@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    render::FrameRenderer,
+    render::{FrameRenderer, RenderedFrame},
     test_support::media,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -41,18 +41,43 @@ pub fn export_with_ready_picture(
         &source,
         cancel,
         &mut OnlyProgress(progress),
-        |muxer| ReadyPicture::open(muxer, time_base),
+        |muxer| ReadyPicture::open(muxer, time_base, |_: &RenderedFrame| ()),
     )
 }
 
-struct ReadyPicture {
+/// То же, а каждый кадр, который ушёл бы кодеру, показывают `look`.
+pub fn export_seen_by(
+    gpu: &gpu::Gpu,
+    timeline: &Timeline,
+    settings: &ExportSettings,
+    look: impl FnMut(&RenderedFrame),
+) -> Result<()> {
+    let source = Source {
+        gpu,
+        timeline,
+        settings,
+    };
+    let frame_rate = settings.frame_rate;
+    let time_base = Rational::new(frame_rate.denominator as i32, frame_rate.numerator as i32);
+    let mut progress = |_| ();
+    export_by(
+        ExportErrand::default(),
+        &source,
+        &AtomicBool::new(false),
+        &mut OnlyProgress(&mut progress),
+        |muxer| ReadyPicture::open(muxer, time_base, look),
+    )
+}
+
+struct ReadyPicture<Look> {
+    look: Look,
     packets: VecDeque<Packet>,
     stream: usize,
     time_base: Rational,
 }
 
-impl ReadyPicture {
-    fn open(muxer: &mut Muxer, time_base: Rational) -> Result<Self> {
+impl<Look> ReadyPicture<Look> {
+    fn open(muxer: &mut Muxer, time_base: Rational, look: Look) -> Result<Self> {
         let file = media(
             "ready-picture.hevc",
             &format!(
@@ -68,6 +93,7 @@ impl ReadyPicture {
         unsafe { (*(*track.as_mut_ptr()).codecpar).codec_tag = 0 }
         let stream = track.index();
         Ok(Self {
+            look,
             packets: file.packets().map(|(_, packet)| packet).collect(),
             stream,
             time_base,
@@ -75,7 +101,7 @@ impl ReadyPicture {
     }
 }
 
-impl PictureTrack for ReadyPicture {
+impl<Look: FnMut(&RenderedFrame)> PictureTrack for ReadyPicture<Look> {
     type Drawn = ();
 
     fn render(
@@ -89,6 +115,7 @@ impl PictureTrack for ReadyPicture {
         if let Some(submission) = frame.submission {
             renderer.gpu().wait(submission, PATIENCE)?;
         }
+        (self.look)(&frame);
         Ok(((), frame.issues))
     }
 

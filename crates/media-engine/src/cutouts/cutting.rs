@@ -1,10 +1,13 @@
 //! Маска от первого до последнего кадра. Своего потока у неё нет: её просит служба ядра, а в готовый файл — экспорт.
 use super::{
-    Films, MakingOrder, OpenFilm,
+    Check, Films, MakingOrder, OpenFilm,
     making::{Watch, make},
     scouts::Networks,
 };
-use crate::{error::Result, timeline::CutoutNeed};
+use crate::{
+    error::{EngineError, Result},
+    timeline::CutoutNeed,
+};
 use gpu::Gpu;
 use neural::{Neural, Urgency};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +18,7 @@ pub struct Manner {
     pub order: MakingOrder,
     /// Ждут ли маску прямо сейчас.
     pub urgency: Urgency,
+    pub check: Check,
 }
 
 /// Досчитывает одну маску, если на плёнках чего-то не хватает. Готовые кадры остаются на диске, чем бы ни кончилось, и в следующий раз начинают с них. Пока идёт счёт, плёнки
@@ -37,7 +41,22 @@ pub fn cut_out(
         cutout: &need.cutout,
         urgency: manner.urgency,
     };
-    make(gpu, &crew, need, manner.order, &Watch { is_wanted, report })
+    let watch = Watch { is_wanted, report };
+    match make(gpu, &crew, need, (manner.order, manner.check), &watch) {
+        // На кадр, который понадобился по дороге, полагаться нельзя, а с ним и на остальные: их сверяют и считают заново.
+        Err(EngineError::FilmDamaged(_)) if manner.check == Check::Index => {
+            make(gpu, &crew, need, (manner.order, Check::EveryFrame), &watch)
+        }
+        outcome => outcome,
+    }
+}
+
+/// Маска, которую не досчитали.
+#[derive(Debug)]
+pub struct NotMade {
+    /// Которая из тех, о ком просили.
+    pub need: usize,
+    pub error: EngineError,
 }
 
 /// Досчитывает всё, чего не хватает, и только потом возвращается: в готовом файле маска обязана быть целой.
@@ -48,29 +67,45 @@ pub fn make_now(
     needs: &[CutoutNeed],
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
-) -> Result<()> {
+) -> std::result::Result<(), NotMade> {
     let count = needs.len() as f32;
     let manner = Manner {
         order: MakingOrder::Whole,
         urgency: Urgency::Interactive,
+        check: Check::EveryFrame,
     };
     for (done, need) in needs.iter().enumerate() {
         let is_wanted = || !cancel.load(Ordering::Relaxed);
         let report = |share: f32| progress((done as f32 + share) / count);
-        cut_out((gpu, neural), need, manner, &is_wanted, &report)?;
+        let made = cut_out((gpu, neural), need, manner, &is_wanted, &report);
+        made.map_err(|error| NotMade { need: done, error })?;
     }
     Ok(())
 }
 
-/// Чего из этого ещё нет на диске.
-pub fn missing(needs: Vec<CutoutNeed>) -> Vec<CutoutNeed> {
-    needs.into_iter().filter(|need| !is_ready(need)).collect()
+/// Чего из этого ещё нет на диске или что там испорчено. Спрашивает экспорт, поэтому читают и сверяют каждый кадр: фон, который человек убрал, в готовый файл попасть не
+/// должен. `None` — передумали.
+pub fn missing(needs: Vec<CutoutNeed>, is_wanted: &dyn Fn() -> bool) -> Option<Vec<CutoutNeed>> {
+    let mut lacking = Vec::new();
+    for need in needs {
+        if !is_ready(&need, is_wanted)? {
+            lacking.push(need);
+        }
+    }
+    Some(lacking)
 }
 
-/// Есть ли на диске вся маска.
-pub fn is_ready(need: &CutoutNeed) -> bool {
+/// Лежит ли на диске вся маска, и цела ли она.
+fn is_ready(need: &CutoutNeed, is_wanted: &dyn Fn() -> bool) -> Option<bool> {
     let films = Films::of(&need.cutout).ok();
     let last = films.map(|films| films.fine.unwrap_or(films.rough));
-    let film = last.as_deref().and_then(OpenFilm::open);
-    film.is_some_and(|film| film.covers(need.span))
+    let Some(mut film) = last.as_deref().and_then(OpenFilm::open) else {
+        return Some(false);
+    };
+    // Чего нет, того и сверять незачем.
+    if !film.covers(need.span) {
+        return Some(false);
+    }
+    let damaged = film.forget_damaged(need.span, is_wanted).ok()?;
+    Some(damaged.is_empty())
 }

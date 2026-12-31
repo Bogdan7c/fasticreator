@@ -26,7 +26,7 @@ use crate::{
     session::works::{craft::Craft as _, standing::Situation},
     test_support::TempDir,
 };
-use media_engine::{error::EngineError, timeline::CutoutNeed};
+use media_engine::{cutouts::Check, error::EngineError, timeline::CutoutNeed};
 
 /// Стенд, где вырезан один предмет, а титр уходит за проходящих перед поверхностью. Делает всё подставной, ход задаёт проверка.
 struct Studio {
@@ -247,7 +247,7 @@ fn reach(need: &CutoutNeed) -> f32 {
 fn a_mask_is_cut_out_without_being_asked() {
     let studio = Studio::new();
     studio.is("working");
-    assert!(studio.is_cutting());
+    studio.until("вырезания", || studio.is_cutting());
     studio.makes(MakingProgress::Working(0.5));
     let share = || studio.progress("masks.progress", studio.clip)[0]["progress"].clone();
     // У маски два показа: щелчок и правка, и первый готов наполовину.
@@ -510,6 +510,47 @@ fn a_failure_is_remembered_while_the_clip_is_off() {
     // Прежняя неудача кончилась вместе с новой попыткой, и о готовой маске по ней не судят.
     turn(false);
     turn(true);
+    studio.is("ready");
+}
+
+/// Показ не прочёл кадр готовой маски. Плёнку сверяют целиком и считают испорченное заново, сколько бы раз на тот же кадр ни наткнулись, пока чинят. А если портится она снова
+/// и снова, дело в диске: дальше решает человек.
+#[test]
+fn a_film_the_show_could_not_read_is_checked_and_mended() {
+    let studio = Studio::new();
+    studio.makes(MakingProgress::Ready);
+    studio.is("ready");
+    let films = &studio.bench.engine.objects().masks().cutouts;
+    let project = studio.bench.host.everywhere().project;
+    let suspect = || {
+        let is_new = films.suspect(project, VariantId::MAIN);
+        studio.bench.engine.afresh().look();
+        is_new
+    };
+    for _ in 0..3 {
+        studio.makes(MakingProgress::Working(0.5));
+        assert!(suspect());
+        studio.is("working");
+        let how = studio.making.state().cutting[0].1;
+        assert_eq!(how.check, Check::EveryFrame);
+        assert!(!suspect(), "её уже чинят");
+        studio.makes(MakingProgress::Ready);
+        studio.is("ready");
+        studio.is_heard();
+    }
+    let begun = studio.begun();
+    assert!(suspect());
+    studio.is("failed");
+    let told = studio.progress("masks.progress", studio.clip);
+    assert_eq!(told[0]["refusal"]["details"]["why"], "film_damaged");
+    studio.is_heard();
+    assert_eq!(studio.begun(), begun);
+    let job = studio.asks();
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    studio.is("ready");
+    studio.is_heard();
+    assert!(suspect(), "после просьбы чинят снова");
+    studio.until("новой сверки", || studio.begun() > begun + 2);
     studio.is("ready");
 }
 

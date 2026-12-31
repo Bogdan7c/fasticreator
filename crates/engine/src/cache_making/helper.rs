@@ -13,6 +13,7 @@ use crate::{
     file_paces::{FileNote, FilePaces},
     format_trials::{FormatTrials, Verdict},
     helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line},
+    mask_making::{clip_cut_by, not_cut_out},
     model::project::Project,
     project_file, recipe_check,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
@@ -323,7 +324,9 @@ fn prepare(
     let ready = wanted.into_iter().zip(paths);
     let ready = ready.map(|(order, path)| (order, settled(path)));
     let ready: ReadyPaths = ready.collect();
-    let needs = masks_to_make(&project, ready, recipe)?;
+    let is_wanted = || !cancel.load(Ordering::Relaxed);
+    let needs = masks_to_make(&project, ready, recipe, &is_wanted)?;
+    let needs = needs.ok_or(Failure::Cancelled)?;
     // Вырезать предмет дольше всего остального вместе взятого.
     let motion = if needs.cutouts.is_empty() {
         MOTION_SHARE
@@ -345,13 +348,21 @@ fn prepare(
         .map_err(|error| format!("The object cannot be cut out: {error}"))?;
     let report = RefCell::new(report);
     let ready = motion + share;
-    Ok(cutouts::make_now(
-        gpu,
-        &neural,
-        &needs.cutouts,
-        cancel,
-        &|done| (report.borrow_mut())(ready + (1.0 - ready) * done),
-    )?)
+    let report = |done: f32| (report.borrow_mut())(ready + (1.0 - ready) * done);
+    let made = cutouts::make_now(gpu, &neural, &needs.cutouts, cancel, &report);
+    made.map_err(|cutouts::NotMade { need, error }| match error {
+        // Занятая плёнка о клипе ничего не говорит: её отпустят, и экспорт получится.
+        EngineError::Cancelled | EngineError::FilmBusy(_) => error.into(),
+        error => {
+            eprintln!("cache: маска не вышла: {error}");
+            let clip = clip_cut_by(&project, &needs.cutouts[need].cutout, recipe);
+            let clip = clip.map(|clip| not_cut_out(&project, clip));
+            clip.map_or_else(
+                || error.into(),
+                |refusal| Failure::Broken(HelperFailure::Engine(refusal)),
+            )
+        }
+    })
 }
 
 fn send(message: &HelperMessage) -> Result<(), String> {

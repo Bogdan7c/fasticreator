@@ -461,7 +461,7 @@ fn a_real_object_is_cut_out_of_real_footage() {
     super::make_now(&gpu(), &neural, &[need], &never, &|_| {}).unwrap();
     if let Ok(strokes) = std::env::var("FASTICREATOR_CUTOUT_FIX") {
         let film = super::OpenFilm::open(&Films::of(&cutout).unwrap().rough).unwrap();
-        let seen = film.cover_at(cutout.at).unwrap();
+        let seen = film.cover_at(cutout.at).unwrap().unwrap();
         let mark = |stroke: &str| {
             let mut words = stroke.split_whitespace();
             let reach = words.next().unwrap().parse().unwrap();
@@ -555,10 +555,10 @@ fn a_real_object_is_cut_out_of_real_footage() {
                 .collect();
             save(share, "P5", [size.width, size.height], &shares);
         }
-        let cover = open.cover_at(moment).unwrap();
+        let cover = open.cover_at(moment).unwrap().unwrap();
         save("mask", "P5", [cover.width, cover.height], &cover.points);
         let rough = super::OpenFilm::open(&films.rough).unwrap();
-        let rough = rough.cover_at(moment).unwrap();
+        let rough = rough.cover_at(moment).unwrap().unwrap();
         save("rough", "P5", [rough.width, rough.height], &rough.points);
     }
 }

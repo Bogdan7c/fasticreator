@@ -19,6 +19,8 @@
 //! | `cutting` | Вся маска от начала до конца: по просьбе службы и сразу все, для экспорта |
 mod coverage;
 mod cutting;
+#[cfg(test)]
+mod damage_tests;
 mod drift;
 mod film;
 mod making;
@@ -36,9 +38,9 @@ mod tidy;
 mod walk;
 
 pub use coverage::CoverageReader;
-pub use cutting::{Manner, cut_out, is_ready, make_now, missing};
+pub use cutting::{Manner, NotMade, cut_out, make_now, missing};
 pub(crate) use film::{Cover, OpenFilm};
-pub use making::MakingOrder;
+pub use making::{Check, MakingOrder};
 pub(crate) use moves::{MOST as LONGEST_MOVE, table as moves_table};
 pub use neural::Urgency;
 pub use neural::follow::{Clue, Hint, MOST_CLUES, Reading, Side, Silhouette};

@@ -6,8 +6,13 @@ use crate::{
     automation::SoundAutomation,
     cutouts::CutoutRecipe,
     effect_permits::EffectPermits,
-    model::{ids::MediaId, knowledge::Knowledge, project::Project},
+    model::{
+        ids::MediaId,
+        knowledge::Knowledge,
+        project::{Clip, Project},
+    },
     plan::PlaybackPlan,
+    refusal::EngineRefusal,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
     timeline::build_timeline,
@@ -78,6 +83,30 @@ pub fn masks_shown(
         cutouts: timeline.takes_to_make(),
         veils: timeline.veils_to_make(),
     })
+}
+
+/// Отказ готовому файлу: на клипе с этим номером предмет вырезан не весь. Клип называют по имени, в каком бы монтаже он ни лежал.
+pub fn not_cut_out(project: &Project, number: u64) -> EngineRefusal {
+    let mut clips = project.sequences().flat_map(|(_, montage)| montage.clips());
+    let clip = clips.find(|clip| clip.id().value() == number);
+    let name = clip.map_or_else(|| format!("clip {number}"), |clip| clip.name().to_owned());
+    EngineRefusal::NotCutOut {
+        clip: name,
+        number: Some(number),
+    }
+}
+
+/// Клип, на котором вырезан этот предмет: по нему человек узнаёт, какая маска не вышла. `recipe` — тот, с которым её искали.
+pub fn clip_cut_by(project: &Project, cutout: &Cutout, recipe: &CutoutRecipe) -> Option<u64> {
+    let shelves = shelves_for(recipe);
+    let is_cut = |clip: &&Clip| {
+        let source = clip.media_source().and_then(|id| project.media_source(id));
+        let objects = clip.all_masks().filter_map(|(_, mask)| mask.object());
+        let mut takes = objects.filter_map(|object| shelves.takes(source?, object));
+        takes.any(|takes| takes.has(cutout))
+    };
+    let mut clips = project.sequences().flat_map(|(_, montage)| montage.clips());
+    clips.find(is_cut).map(|clip| clip.id().value())
 }
 
 /// Полки, с которыми монтаж собирают ради одних масок.

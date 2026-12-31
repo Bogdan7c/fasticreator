@@ -10,6 +10,7 @@ use media_engine::error::{EngineError, NeuralFailure};
 use protocol::VariantId;
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -22,6 +23,9 @@ const TELLS_EVERY: Duration = Duration::from_millis(400);
 
 /// Сколько неудач помнить. Не настройка: это предел памяти, и до него не доходят и на огромном монтаже. Столько же помнит и тот, кто службу спрашивает.
 const FAILURES_KEPT: usize = 65_536;
+
+/// Столько раз за проект одну плёнку чинят сами. Не настройка: если испорченное возвращается и после этого, дело в диске, и новый счёт его не вылечит.
+const MENDS_AT_MOST: u32 = 3;
 
 /// Отпечаток плёнки: из чего, чем и на каком отрезке её делают. Два одинаковых — одна и та же работа.
 pub(in crate::session) type Print = u64;
@@ -98,6 +102,10 @@ struct Films {
     stopped: HashSet<FilmOf>,
     /// Которая по счёту попытка у плёнки. Прежний отказ к новой не относится: попросили заново или нашлось то, чего не хватало.
     turns: HashMap<Print, u64>,
+    /// Показ наткнулся на кадр, который не прочесть: эти плёнки сверят целиком.
+    suspects: HashSet<Print>,
+    /// Сколько раз такую сверку пришлось кончить счётом.
+    mends: HashMap<Print, u32>,
     /// Считать не на чем: сами не берутся, пока видеокарта не найдётся.
     lacks_card: bool,
     #[cfg(test)]
@@ -223,6 +231,8 @@ impl KnownFilms {
                 films.asked.clear();
                 films.stopped.clear();
                 films.turns.clear();
+                films.suspects.clear();
+                films.mends.clear();
                 let Films {
                     states, in_work, ..
                 } = &mut *films;
@@ -252,6 +262,27 @@ impl KnownFilms {
         }
     }
 
+    /// На показе встретился кадр, который есть на плёнке, но не читается. Чья это плёнка, рисовальщик не знает, поэтому сверяют все готовые плёнки ветки: целую — быстро, а у
+    /// испорченной считают заново только эти кадры. Ответ — есть ли что сверять: пока чинят, на тот же кадр натыкаются снова и снова.
+    pub fn suspect(&self, project: ProjectTurn, variant: VariantId) -> bool {
+        let is_new = {
+            let mut films = self.films();
+            if films.project != Some(project) {
+                return false;
+            }
+            films.suspect(variant)
+        };
+        if is_new {
+            self.wake();
+        }
+        is_new
+    }
+
+    /// Надо ли сверить её целиком, прежде чем называть готовой.
+    pub(super) fn is_suspect(&self, film: Print) -> bool {
+        self.films().suspects.contains(&film)
+    }
+
     /// Почему она не вышла, если за неё взялись другие, пока эта работа ждала своей очереди: просьба человека и собственный почин службы приходят вместе, а пробовать дважды подряд
     /// незачем.
     pub(super) fn failure_since(&self, film: Print, ordered: Instant) -> Option<EngineError> {
@@ -278,6 +309,7 @@ impl KnownFilms {
             films.lacks_card = false;
             if cause == Cause::Asked {
                 *films.turns.entry(film).or_default() += 1;
+                films.mends.remove(&film);
             }
             let known = films.states.get(&film).map(|known| &known.state);
             // Готовую чаще всего только проверяют: пока считать не начали, она готова.
@@ -320,6 +352,28 @@ impl KnownFilms {
 }
 
 impl Films {
+    fn suspect(&mut self, variant: VariantId) -> bool {
+        let named = self.named.iter().filter(|own| own.of.variant == variant);
+        let films: HashSet<Print> = named.filter_map(|own| own.film).collect();
+        let mut is_new = false;
+        for film in films {
+            let is_ready =
+                matches!(self.states.get(&film), Some(own) if own.state == FilmState::Ready);
+            if !is_ready || self.suspects.contains(&film) {
+                continue;
+            }
+            is_new = true;
+            if self.mends.get(&film).copied().unwrap_or(0) < MENDS_AT_MOST {
+                self.suspects.insert(film);
+                *self.turns.entry(film).or_default() += 1;
+            } else {
+                let failure = FilmState::Failed(EngineError::FilmDamaged(PathBuf::new()));
+                self.states.insert(film, Known::now(failure));
+            }
+        }
+        is_new
+    }
+
     /// Эта маска и все, у кого с нею одна плёнка.
     fn of_one_film_with(&self, of: FilmOf) -> Vec<FilmOf> {
         let own = self.named.iter().find(|own| own.of == of);
@@ -398,7 +452,19 @@ impl OwnFilm {
             is_left_to_ask: !is_ready && self.cause == Cause::Asked,
             ..Known::now(state)
         };
-        self.known.films().states.insert(self.film, known);
+        {
+            let mut films = self.known.films();
+            let has_counted = matches!(
+                films.states.insert(self.film, known),
+                Some(Known {
+                    state: FilmState::Working(_),
+                    ..
+                })
+            );
+            if films.suspects.remove(&self.film) && has_counted {
+                *films.mends.entry(self.film).or_default() += 1;
+            }
+        }
         if is_ready || self.known.0.is_seen_early {
             self.known.grow();
         }

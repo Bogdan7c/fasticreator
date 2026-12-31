@@ -5,6 +5,7 @@ use crate::black_box::{Errand, Settings};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
+use crate::mask_making::not_cut_out;
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -231,8 +232,15 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         cancel,
     };
     let errand = ExportErrand::default();
-    export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling)?;
-    Ok(())
+    let written = export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling);
+    written.map_err(|error| match error {
+        // Номер клипа человеку ничего не говорит.
+        EngineError::NotCutOut { clip } => {
+            eprintln!("export: {error}");
+            Stop::Failed(HelperFailure::Engine(not_cut_out(&project, clip)))
+        }
+        error => error.into(),
+    })
 }
 
 /// Рассказывает редактору, как идёт запись.
@@ -322,7 +330,12 @@ fn prepare(
         project: task.project.clone(),
         recipe: task.recipe.clone(),
     };
-    if ready.len() < needs.len() || lacks_masks(project, ready, &task.recipe)? {
+    let lacks = |ready| {
+        let is_wanted = || !control.cancel.load(Ordering::Relaxed);
+        let lacks = lacks_masks(project, ready, &task.recipe, &is_wanted)?;
+        lacks.ok_or(Stop::Cancelled)
+    };
+    if ready.len() < needs.len() || lacks(ready)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -351,7 +364,7 @@ fn prepare(
     }
     let (ready, _) = known();
     // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
-    if lacks_masks(project, ready.clone(), &task.recipe)? {
+    if lacks(ready.clone())? {
         make(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))

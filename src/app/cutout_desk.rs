@@ -68,6 +68,7 @@ impl EditorApp {
         let cutting = self.workspace.settings().of_works().objects.cutting;
         let recipe = cutting.recipe(models.catalogue(), |model| models.folder(model));
         self.follow_awaited_cutouts(&recipe);
+        self.follow_damaged_films();
         self.playback.set_cutout_recipe(recipe);
         self.show_cutouts(cutting.starts_at_once);
         self.show_cover();
@@ -116,6 +117,23 @@ impl EditorApp {
                 JobState::Done { .. } | JobState::Outdated => {}
                 _ => self.cutouts.awaited.push(own),
             }
+        }
+    }
+
+    /// Показ наткнулся на испорченный кадр: готовое в открытой ветке сверят, и посчитают заново то, что не читается.
+    fn follow_damaged_films(&mut self) {
+        if !self.playback.take_damaged_film() {
+            return;
+        }
+        let project = self.controller.project_turn();
+        let variant = self.controller.variant();
+        let masks = self.engine_ports.objects().masks();
+        let films = [&masks.cutouts, &masks.covers];
+        if films
+            .map(|films| films.suspect(project, variant))
+            .contains(&true)
+        {
+            self.engine_ports.afresh().look();
         }
     }
 

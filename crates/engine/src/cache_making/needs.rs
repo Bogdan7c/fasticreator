@@ -17,28 +17,32 @@ pub(super) struct MaskNeeds {
     pub(super) cutouts: Vec<CutoutNeed>,
 }
 
-/// `steadied` — готовые пути камеры: накидка лежит в выправленном кадре.
+/// `steadied` — готовые пути камеры: накидка лежит в выправленном кадре. Готовые маски читают и сверяют покадрово; `None` — об этом передумали.
 pub(super) fn masks_to_make(
     project: &Project,
     steadied: ReadyPaths,
     recipe: &CutoutRecipe,
-) -> Result<MaskNeeds, String> {
+    is_wanted: &dyn Fn() -> bool,
+) -> Result<Option<MaskNeeds>, String> {
     // Маска едет за выправленным кадром: пути, которые увидит картинка, обязаны знать и клипы.
     let knowledge = Knowledge::default().with_steady_pictures(steadied.pictures(project));
     let offline = unresolved_sources(project).into_iter().collect();
     let shown = masks_shown(project, &knowledge, &offline, recipe)?;
-    Ok(MaskNeeds {
+    let cutouts = shown.cutouts.iter().flat_map(ShownTakes::needs).collect();
+    let cutouts = missing(cutouts, is_wanted);
+    Ok(cutouts.map(|cutouts| MaskNeeds {
         veils: shown.veils,
-        cutouts: missing(shown.cutouts.iter().flat_map(ShownTakes::needs).collect()),
-    })
+        cutouts,
+    }))
 }
 
-/// Надо ли просить помощника о масках.
+/// Надо ли просить помощника о масках. `None` — передумали.
 pub(crate) fn lacks_masks(
     project: &Project,
     steadied: ReadyPaths,
     recipe: &CutoutRecipe,
-) -> Result<bool, String> {
-    let needs = masks_to_make(project, steadied, recipe)?;
-    Ok(!needs.veils.is_empty() || !needs.cutouts.is_empty())
+    is_wanted: &dyn Fn() -> bool,
+) -> Result<Option<bool>, String> {
+    let needs = masks_to_make(project, steadied, recipe, is_wanted)?;
+    Ok(needs.map(|needs| !needs.veils.is_empty() || !needs.cutouts.is_empty()))
 }

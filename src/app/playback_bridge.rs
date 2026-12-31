@@ -200,6 +200,15 @@ pub(super) struct PlaybackBridge {
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
+    /// На показанном кадре не прочлась готовая маска или накидка.
+    saw_damaged_film: bool,
+}
+
+/// Забирает из бед кадра испорченные плёнки и отвечает, были ли они.
+fn take_damaged(issues: &mut Vec<LayerIssue>) -> bool {
+    let before = issues.len();
+    issues.retain(|issue| !matches!(issue.error, EngineError::FilmDamaged(_)));
+    issues.len() < before
 }
 
 impl PlaybackBridge {
@@ -244,6 +253,7 @@ impl PlaybackBridge {
             to_carry: None,
             reported: Vec::new(),
             unreported: Vec::new(),
+            saw_damaged_film: false,
         }
     }
 
@@ -638,7 +648,9 @@ impl PlaybackBridge {
                 .reported
                 .retain(|error| !matches!(error, EngineError::AudioDevice(_))),
         }
-        if let Some(frame) = frame {
+        if let Some(mut frame) = frame {
+            // Кадр при этом показан как мог, а чинят плёнку службы: человеку скажет строка у маски.
+            self.saw_damaged_film |= take_damaged(&mut frame.issues);
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
             self.is_rough = frame.is_rough;
@@ -911,6 +923,11 @@ impl PlaybackBridge {
             device.seek(stop);
             self.observe(player);
         }
+    }
+
+    /// Встретился ли с прошлого вопроса кадр маски или накидки, который не прочесть с диска.
+    pub(super) fn take_damaged_film(&mut self) -> bool {
+        std::mem::take(&mut self.saw_damaged_film)
     }
 
     fn collect_issues(&mut self, issues: &[LayerIssue]) {

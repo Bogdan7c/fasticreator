@@ -79,7 +79,7 @@ fn the_hand_is_cut_out_along_its_edge() {
         "{:.1} мс на кадр",
         clock.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES)
     );
-    let open = OpenVeil::open(&veil).unwrap();
+    let open = OpenVeil::open(&veil).unwrap().unwrap();
     let square = Quad([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
     let mut worst: f64 = 1.0;
     for frame in (0..FRAMES).step_by(7) {

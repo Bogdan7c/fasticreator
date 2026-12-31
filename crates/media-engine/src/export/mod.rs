@@ -259,6 +259,7 @@ fn write_file(
         SoundTrack::None => None,
     };
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+    renderer.demand_ready_masks();
     let mut mixer = AudioMixer::new();
     let frames = frame_count(settings);
     for index in 0..frames {

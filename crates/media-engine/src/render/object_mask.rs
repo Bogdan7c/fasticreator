@@ -4,13 +4,13 @@ use super::{
     color_mask::soften,
     geometry::{self, MaskSpace},
     mask::MASK_FORMAT,
-    object_film::Known,
+    object_film::{Known, Pictured},
     passes::{Inputs, MaskRequest, Passes, Shader},
     steady,
 };
 use crate::{
     cutouts::Films,
-    error::Result,
+    error::{EngineError, Result},
     steady::Steadied,
     time::MediaTime,
     timeline::{
@@ -18,7 +18,7 @@ use crate::{
     },
 };
 use gpu::{Draw, Graph, Image, Size};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 /// Самая высокая чёткость: при единице переход стал бы бесконечно крутым.
 const CRISPEST: f64 = 0.98;
@@ -34,6 +34,15 @@ pub(super) struct Objects {
     /// Половины сторон картинки клипа в пикселях проекта.
     half: [f64; 2],
     ready: Vec<Ready>,
+    trouble: Option<Trouble>,
+}
+
+/// Почему масками этого кадра нельзя довольствоваться.
+enum Trouble {
+    /// Плёнка с кадром, который не прочесть: сам он уже не появится, и считать его надо заново.
+    Damaged(PathBuf),
+    /// Кадр готовый, а предмет к нему не вырезан.
+    NotReady,
 }
 
 struct Ready {
@@ -41,14 +50,30 @@ struct Ready {
     /// С какой силой успокоен край: у двух масок одного предмета она бывает разная.
     quiet: f64,
     image: Image,
+    /// Все её части вырезаны до конца. Пока считают, вместо них бывает форма без края или соседняя правка.
+    is_final: bool,
 }
 
 impl Objects {
-    fn find(&self, object: &ObjectMask) -> Option<Image> {
+    /// Что сказать о масках клипа. Второй раз о том же не говорят.
+    pub(super) fn take_trouble(&mut self, clip: u64) -> Option<EngineError> {
+        Some(match self.trouble.take()? {
+            Trouble::Damaged(film) => EngineError::FilmDamaged(film),
+            Trouble::NotReady => EngineError::NotCutOut { clip },
+        })
+    }
+
+    fn known(&self, object: &ObjectMask) -> Option<&Ready> {
         let mut ready = self.ready.iter();
-        ready
-            .find(|ready| ready.quiet == object.quiet && ready.takes == object.takes)
-            .map(|ready| ready.image)
+        ready.find(|ready| ready.quiet == object.quiet && ready.takes == object.takes)
+    }
+
+    fn find(&self, object: &ObjectMask) -> Option<Image> {
+        self.known(object).map(|ready| ready.image)
+    }
+
+    fn is_final(&self, object: &ObjectMask) -> bool {
+        self.known(object).is_some_and(|ready| ready.is_final)
     }
 
     /// Есть ли среди масок предмет, который ещё не вырезан на этом кадре. Половина списка масок хуже, чем
@@ -142,9 +167,16 @@ fn is_same(a: &Arc<Cutout>, b: &Arc<Cutout>) -> bool {
 pub(super) struct ObjectCache {
     known: Vec<Known>,
     frame: u64,
+    /// Кадр идёт в готовый файл, и неготовая маска в нём — ошибка.
+    is_strict: bool,
 }
 
 impl ObjectCache {
+    /// Дальше маски обязаны быть готовы на каждом кадре.
+    pub(super) const fn demand_ready(&mut self) {
+        self.is_strict = true;
+    }
+
     pub(super) fn begin_frame(&mut self) {
         self.frame += 1;
         let frame = self.frame;
@@ -170,8 +202,10 @@ impl ObjectCache {
         let mut objects = Objects {
             half: [sides.0 / 2.0, sides.1 / 2.0],
             ready: Vec::new(),
+            trouble: None,
         };
         if moments.is_empty() {
+            objects.trouble = self.trouble(&objects, masks);
             return Ok(objects);
         }
         // У каждого кадра смеси своя тряска. Выправить смесь нельзя, поэтому берём самый заметный кадр.
@@ -187,7 +221,7 @@ impl ObjectCache {
             if objects.find(object).is_some() {
                 continue;
             }
-            let Some(mut image) = self.picture(passes, graph, object, moments)? else {
+            let Some((mut image, is_final)) = self.picture(passes, graph, object, moments)? else {
                 continue;
             };
             if let Some(frame) = steadied.and_then(|steadied| steadied.frame_at(main)) {
@@ -203,9 +237,28 @@ impl ObjectCache {
                 takes: object.takes.clone(),
                 quiet: object.quiet,
                 image,
+                is_final,
             });
         }
+        objects.trouble = self.trouble(&objects, masks);
         Ok(objects)
+    }
+
+    /// Готовому кадру нужны все маски до конца. А показ доволен и тем, что есть, но об испорченной плёнке говорит и он.
+    fn trouble(&mut self, objects: &Objects, masks: &[Mask]) -> Option<Trouble> {
+        let mut seen = masks.iter().filter(|mask| mask.opacity > 0.0);
+        let is_lacking = seen.any(|mask| match &mask.shape {
+            MaskShape::Object(object) => !objects.is_final(object),
+            _ => false,
+        });
+        let mut damaged = None;
+        for known in &mut self.known {
+            damaged = known.take_damaged().or(damaged);
+        }
+        if self.is_strict {
+            return is_lacking.then_some(Trouble::NotReady);
+        }
+        damaged.map(Trouble::Damaged)
     }
 
     /// Готовит сразу много масок: их сейчас попросят одну за другой.
@@ -230,24 +283,30 @@ impl ObjectCache {
     }
 
     /// Маска показанной картинки. На замедлении в ней бывает несколько кадров файла, а между двумя правками — ещё и
-    /// два показа одного предмета. `None` — предмет здесь ещё не вырезан.
+    /// два показа одного предмета. Второе — вырезано ли всё это до конца. `None` — предмет здесь ещё не вырезан.
     fn picture(
         &mut self,
         passes: &mut Passes,
         graph: &mut Graph,
         object: &ObjectMask,
         moments: &Moments,
-    ) -> Result<Option<Image>> {
+    ) -> Result<Option<(Image, bool)>> {
         let mut mixed: Option<(Image, Size)> = None;
+        let mut is_final = true;
         // Доля всего, что уже смешано.
         let mut whole = 0.0;
         for (moment, share) in own_shares(moments) {
             for (cutout, part) in object.takes.at(moment) {
-                let Some(known) = self.known(cutout)? else {
-                    continue;
+                let pictured = match self.known(cutout)? {
+                    Some(known) => known.picture(passes, graph, moment, object.quiet)?,
+                    None => None,
                 };
+                is_final &= pictured.as_ref().is_some_and(|own| own.is_final);
                 // Пока один из двух показов считается, виден другой.
-                let Some((next, size)) = known.picture(passes, graph, moment, object.quiet)? else {
+                let Some(Pictured {
+                    image: next, size, ..
+                }) = pictured
+                else {
                     continue;
                 };
                 whole += share * part;
@@ -263,15 +322,15 @@ impl ObjectCache {
             }
         }
         if let Some((image, _)) = mixed {
-            return Ok(Some(image));
+            return Ok(Some((image, is_final)));
         }
         // Правка ещё считается. Без прежней маски клип мигнул бы целиком.
         let moment = heaviest(moments);
         for cutout in object.takes.stand_ins(moment) {
             if let Some(known) = self.known(&cutout)?
-                && let Some((image, _)) = known.picture(passes, graph, moment, object.quiet)?
+                && let Some(own) = known.picture(passes, graph, moment, object.quiet)?
             {
-                return Ok(Some(image));
+                return Ok(Some((own.image, false)));
             }
         }
         Ok(None)

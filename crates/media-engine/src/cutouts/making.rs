@@ -2,7 +2,7 @@
 use super::{
     Films,
     drift::{Drift, Order, Seen},
-    film::{AFTER_ALL, BEFORE_ALL, Cover, FilmWriter, OpenFilm},
+    film::{AFTER_ALL, BEFORE_ALL, Cover, Damaged, FilmWriter, OpenFilm},
     marks::Marks,
     scouts::{Crew, Edger, First, Holder, IsWanted},
     walk::{Shown, Walk, part},
@@ -31,6 +31,16 @@ pub enum MakingOrder {
     RoughFirst,
 }
 
+/// Насколько верить тому, что на плёнках уже лежит.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Check {
+    /// Оглавлению: в нём видно, какие кадры есть. Обычно этого довольно, а сверка читала бы плёнку целиком.
+    #[default]
+    Index,
+    /// Ничему: каждый кадр читают и сверяют, и испорченный считают заново. Так готовят файл, и так чинят плёнку, порчу которой заметил показ.
+    EveryFrame,
+}
+
 /// Кто следит за работой.
 pub(super) struct Watch<'a> {
     pub(super) is_wanted: IsWanted<'a>,
@@ -43,7 +53,7 @@ pub(super) fn make(
     gpu: &Gpu,
     crew: &dyn Crew,
     need: &CutoutNeed,
-    order: MakingOrder,
+    (order, check): (MakingOrder, Check),
     watch: &Watch<'_>,
 ) -> Result<()> {
     let CutoutNeed { cutout, span } = need;
@@ -56,7 +66,7 @@ pub(super) fn make(
             report: &report,
         };
         // Сдвиги нужны плёнке, которую покажут последней, а это не она.
-        Pass::new(gpu, crew, cutout, *span, &watch).run(&films, None, Moves::Needless)?;
+        Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, None, Moves::Needless)?;
     }
     let passed = match order {
         MakingOrder::RoughFirst if care.is_some() => ROUGH_SHARE,
@@ -67,7 +77,7 @@ pub(super) fn make(
         is_wanted: watch.is_wanted,
         report: &report,
     };
-    Pass::new(gpu, crew, cutout, *span, &watch).run(&films, care, Moves::Wanted)
+    Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, care, Moves::Wanted)
 }
 
 /// Записывать ли сдвиги между соседними кадрами.
@@ -91,7 +101,26 @@ struct Known {
     fine: Option<Option<OpenFilm>>,
 }
 
+/// Кадры, которые на плёнках есть, но прочесть их нельзя.
+#[derive(Default)]
+struct Spoiled {
+    rough: Vec<Damaged>,
+    fine: Vec<Damaged>,
+}
+
 impl Known {
+    /// Сверяет каждый кадр отрезка: испорченного всё равно что нет.
+    fn check(&mut self, span: MediaRange, is_wanted: IsWanted<'_>) -> Result<Spoiled> {
+        let check = |film: Option<&mut OpenFilm>| {
+            let damaged = film.map(|film| film.forget_damaged(span, is_wanted));
+            damaged.transpose().map(Option::unwrap_or_default)
+        };
+        Ok(Spoiled {
+            rough: check(self.rough.as_mut())?,
+            fine: check(self.fine.as_mut().and_then(Option::as_mut))?,
+        })
+    }
+
     fn has_shape(&self, part: MediaRange) -> bool {
         let rough = self.rough.as_ref();
         rough.is_some_and(|film| film.covers(part))
@@ -104,8 +133,9 @@ impl Known {
     }
 
     /// Клеток в стороне готовой формы.
-    fn cells_at(&self, moment: MediaTime) -> Option<u32> {
-        Some(self.rough.as_ref()?.cover_at(moment)?.width)
+    fn cells_at(&self, moment: MediaTime) -> Result<Option<u32>> {
+        let shape = self.rough.as_ref().map(|film| film.cover_at(moment));
+        Ok(shape.transpose()?.flatten().map(|cover| cover.width))
     }
 }
 
@@ -115,6 +145,7 @@ struct Pass<'a> {
     crew: &'a dyn Crew,
     cutout: &'a Cutout,
     span: MediaRange,
+    check: Check,
     watch: &'a Watch<'a>,
 }
 
@@ -143,8 +174,8 @@ impl<'a> Pass<'a> {
     fn new(
         gpu: &'a Gpu,
         crew: &'a dyn Crew,
-        cutout: &'a Cutout,
-        span: MediaRange,
+        (cutout, span): (&'a Cutout, MediaRange),
+        check: Check,
         watch: &'a Watch<'a>,
     ) -> Self {
         Self {
@@ -152,6 +183,7 @@ impl<'a> Pass<'a> {
             crew,
             cutout,
             span,
+            check,
             watch,
         }
     }
@@ -161,9 +193,18 @@ impl<'a> Pass<'a> {
     /// Сети и файл открывают раньше плёнок: модель с диска загружается и две минуты, а плёнку всё это время ждал бы экспорт. По дороге её мог дописать кто-то другой, и
     /// готовые кадры просто пропустят.
     fn run(&self, films: &Films, care: Option<(&EdgeCare, &Path)>, moves: Moves) -> Result<()> {
-        let known = Known {
+        let mut known = Known {
             rough: OpenFilm::open(&films.rough),
             fine: care.map(|(_, path)| OpenFilm::open(path)),
+        };
+        let spoiled = match self.check {
+            Check::Index => Spoiled::default(),
+            Check::EveryFrame => {
+                // Предмет ведут от показанного кадра, поэтому нужны и кадры между ним и отрезком.
+                let from = self.span.start.min(self.cutout.at);
+                let to = self.span.end.max(self.cutout.at);
+                known.check(MediaRange::new(from, to), self.watch.is_wanted)?
+            }
         };
         let mut sides = Vec::new();
         for direction in [StudyDirection::Later, StudyDirection::Earlier] {
@@ -182,10 +223,14 @@ impl<'a> Pass<'a> {
         drop(known);
         let is_wanted = self.watch.is_wanted;
         let mut rough = FilmWriter::open(&films.rough, is_wanted)?;
+        rough.forget(&spoiled.rough);
         let moves = (moves == Moves::Wanted).then(|| FilmWriter::open(&films.moves, is_wanted));
         let mut moves = moves.transpose()?;
         let fine = care.map(|(_, path)| FilmWriter::open(path, is_wanted));
-        let mut edges = fine.transpose()?.map(|film| Edges { film, edger });
+        let mut edges = fine.transpose()?.map(|mut film| {
+            film.forget(&spoiled.fine);
+            Edges { film, edger }
+        });
         while sides.iter().any(|side| !side.is_over) {
             for side in sides.iter_mut().filter(|side| !side.is_over) {
                 if !is_wanted() {
@@ -214,7 +259,7 @@ impl<'a> Pass<'a> {
             Some(holder) => holder.side(),
             // Форма уже есть вся, и её клетки те же, что были у трекера.
             None => known
-                .cells_at(self.cutout.at)
+                .cells_at(self.cutout.at)?
                 .ok_or(EngineError::NothingToTrack)?,
         };
         let ready = self

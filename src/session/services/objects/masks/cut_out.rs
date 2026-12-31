@@ -33,7 +33,7 @@ use crate::{
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
 use media_engine::{
-    cutouts::{Manner, Urgency},
+    cutouts::{Check, Manner, Urgency},
     error::EngineError,
     timeline::{CutoutNeed, ShownTakes},
 };
@@ -318,6 +318,12 @@ impl Craft for CutOut {
         let manner = Manner {
             order: underway.settings().objects.cutting.order,
             urgency: Urgency::Background,
+            // Просят — значит, готовому не верят.
+            check: if errand.ask.is_some() || cutouts.is_suspect(print) {
+                Check::EveryFrame
+            } else {
+                Check::Index
+            },
         };
         let count = needs.len().max(1) as f32;
         let mut outcome = Ok(());

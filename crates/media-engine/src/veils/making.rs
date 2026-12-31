@@ -4,7 +4,7 @@ use super::{
     cover::cover,
     flat::{FlatView, Gains, SAMPLES},
     optics::{Filming, FrameEdges, filming},
-    shelf::{Weaver, path_of, tidy},
+    shelf::{OpenVeil, Weaver, path_of, tidy},
 };
 use crate::{
     error::{EngineError, Result},
@@ -70,7 +70,8 @@ pub fn make_now(
 /// Считает одну накидку, если её ещё нет. `watch` получает готовую долю и отвечает, продолжать ли.
 fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
     let path: PathBuf = path_of(veil)?;
-    if path.is_file() {
+    // Испорченную считают заново: одного имени на полке мало.
+    if matches!(OpenVeil::open(veil), Ok(Some(_))) {
         return Ok(());
     }
     let sure: Vec<VeilFrame> = veil

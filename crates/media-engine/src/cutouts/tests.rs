@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 //! Маска на весь отрезок файла: от чтения кадров до плёнки, которую увидит рендер.
 use super::{
-    Films, MakingOrder, OpenFilm,
+    Check, Films, MakingOrder, OpenFilm,
     film::{Cover, FilmWriter},
     making::{Watch, make},
     missing,
@@ -161,7 +161,7 @@ fn run(stub: &Stub, need: &CutoutNeed, order: MakingOrder) -> Vec<f32> {
         is_wanted: &|| true,
         report: &|share| shares.borrow_mut().push(share),
     };
-    make(&gpu(), stub, need, order, &watch).unwrap();
+    make(&gpu(), stub, need, (order, Check::Index), &watch).unwrap();
     shares.into_inner()
 }
 
@@ -169,7 +169,7 @@ fn run(stub: &Stub, need: &CutoutNeed, order: MakingOrder) -> Vec<f32> {
 fn check(film: &OpenFilm, frames: std::ops::Range<u32>) {
     for frame in frames {
         let moment = seconds((f64::from(frame) + 0.5) / 30.0);
-        let cover = film.cover_at(moment).unwrap();
+        let cover = film.cover_at(moment).unwrap().unwrap();
         let given = f64::from(cover.points[0]);
         assert!(
             // Соседние кадры отличаются на 43.
@@ -192,7 +192,7 @@ fn open(need: &CutoutNeed) -> (OpenFilm, OpenFilm) {
 fn the_mask_spreads_both_ways_from_the_shown_frame() {
     let shelf = Shelf::new("spread");
     let need = need(&shelf, 0.51, range(0.2, 0.9));
-    assert_eq!(missing(vec![need.clone()]).len(), 1);
+    assert_eq!(missing(vec![need.clone()], &|| true).unwrap().len(), 1);
     let stub = Stub::default();
     let shares = run(&stub, &need, MakingOrder::Whole);
     assert!(
@@ -205,8 +205,11 @@ fn the_mask_spreads_both_ways_from_the_shown_frame() {
     let (rough, fine) = open(&need);
     check(&rough, 6..27);
     check(&fine, 6..27);
-    assert!(fine.cover_at(seconds(1.0)).is_none(), "лишнего не считали");
-    assert!(missing(vec![need.clone()]).is_empty());
+    assert!(
+        fine.cover_at(seconds(1.0)).unwrap().is_none(),
+        "лишнего не считали"
+    );
+    assert!(missing(vec![need.clone()], &|| true).unwrap().is_empty());
 
     // Второй раз считать нечего.
     let again = Stub::default();
@@ -273,7 +276,13 @@ fn stopped_work_goes_on_where_it_stopped() {
         report: &|_| {},
     };
     let stub = Stub::default();
-    let outcome = make(&gpu(), &stub, &need, MakingOrder::Whole, &watch);
+    let outcome = make(
+        &gpu(),
+        &stub,
+        &need,
+        (MakingOrder::Whole, Check::Index),
+        &watch,
+    );
     assert_eq!(outcome, Err(EngineError::Cancelled));
     let ready = stub.count('к');
     // Готовые кадры уже видны вокруг показанного.
@@ -320,7 +329,13 @@ fn a_network_is_loaded_before_the_films_are_taken_and_can_be_dropped() {
     for order in [MakingOrder::Whole, MakingOrder::RoughFirst] {
         left.set(3);
         let films = films.clone();
-        let outcome = make(&gpu(), &Slow { films }, &need, order, &watch);
+        let outcome = make(
+            &gpu(),
+            &Slow { films },
+            &need,
+            (order, Check::Index),
+            &watch,
+        );
         assert_eq!(outcome, Err(EngineError::Cancelled));
         assert_eq!(left.get(), 0, "спрашивали, пока загружалась");
     }
@@ -342,9 +357,9 @@ fn the_mask_reaches_both_ends_of_the_file() {
     // Клип просит больше, чем есть в файле.
     let need = need(&shelf, 0.51, range(0.0, 100.0));
     run(&Stub::default(), &need, MakingOrder::Whole);
-    assert!(missing(vec![need.clone()]).is_empty());
+    assert!(missing(vec![need.clone()], &|| true).unwrap().is_empty());
     let (_, fine) = open(&need);
-    let last = fine.cover_at(seconds(99.0)).unwrap();
+    let last = fine.cover_at(seconds(99.0)).unwrap().unwrap();
     assert!(last.points[0] > 0);
 }
 

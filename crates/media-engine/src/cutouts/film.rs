@@ -23,11 +23,11 @@ const LETS_GO_WITHIN: Duration = Duration::from_secs(60);
 /// Как часто смотреть, не отпустили ли. О чужом замке никто не звонит.
 const LOOKS_EVERY: Duration = Duration::from_millis(20);
 
-const MARK: [u8; 8] = *b"FCCUT001";
+pub(super) const MARK: [u8; 8] = *b"FCCUT001";
 const TILE: usize = 8;
 const TILE_POINTS: usize = TILE * TILE;
 /// Перед кадром: начало и конец, стороны, длина и сумма для проверки.
-const HEADER: usize = 32;
+pub(super) const HEADER: usize = 32;
 /// Больше стороны у кадра не бывает: испорченный заголовок не должен занять всю память.
 const LONGEST_SIDE: u32 = 16_384;
 
@@ -184,6 +184,13 @@ struct Entry {
     sum: u32,
 }
 
+/// Кадр, который не прочесть. По месту в файле его отличают от нового с тем же началом.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Damaged {
+    from: i64,
+    start: u64,
+}
+
 /// Оглавление: по нему видно, какие кадры уже готовы.
 #[derive(Debug, Default)]
 struct Index {
@@ -227,6 +234,42 @@ impl Index {
         (moment < entry.until).then_some((MediaTime::from_ticks(*from), entry))
     }
 
+    /// Забывает кадры отрезка, которые не прочесть, и отвечает, какие. На диске они остаются: новый с тем же началом допишут в конец, и виден будет он.
+    fn forget_damaged(
+        &mut self,
+        file: &File,
+        span: MediaRange,
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Vec<Damaged>> {
+        let ahead = self.entries.range(..span.end.ticks());
+        let own = ahead.filter(|(_, entry)| entry.until > span.start);
+        let mut packed = Vec::new();
+        let mut damaged = Vec::new();
+        for (from, entry) in own {
+            if !is_wanted() {
+                return Err(EngineError::Cancelled);
+            }
+            if entry.read_into(&mut packed, file).is_err() {
+                damaged.push(Damaged {
+                    from: *from,
+                    start: entry.start,
+                });
+            }
+        }
+        self.forget(&damaged);
+        Ok(damaged)
+    }
+
+    /// Забывает эти кадры, если их ещё не переписали.
+    fn forget(&mut self, damaged: &[Damaged]) {
+        for own in damaged {
+            let known = self.entries.get(&own.from);
+            if known.is_some_and(|known| known.start == own.start) {
+                self.entries.remove(&own.from);
+            }
+        }
+    }
+
     /// Первый момент отрезка, для которого кадра нет.
     fn first_gap(&self, span: MediaRange) -> Option<MediaTime> {
         let mut moment = span.start;
@@ -264,12 +307,21 @@ impl Entry {
         ))
     }
 
+    /// Читает сложенный кадр и сверяет сумму.
+    fn read_into(&self, packed: &mut Vec<u8>, file: &File) -> io::Result<()> {
+        packed.resize(self.length as usize, 0);
+        file.read_exact_at(packed, self.start)?;
+        if sum(packed) == self.sum {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::InvalidData.into())
+        }
+    }
+
     fn load(&self, file: &File) -> io::Result<Cover> {
-        let mut packed = vec![0; self.length as usize];
-        file.read_exact_at(&mut packed, self.start)?;
-        let cover = (sum(&packed) == self.sum)
-            .then(|| Cover::unpack(self.width, self.height, &packed))
-            .flatten();
+        let mut packed = Vec::new();
+        self.read_into(&mut packed, file)?;
+        let cover = Cover::unpack(self.width, self.height, &packed);
         cover.ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 }
@@ -282,6 +334,8 @@ fn sum(bytes: &[u8]) -> u32 {
 }
 
 /// Плёнка для чтения. Новые кадры появляются в ней после [`Self::catch_up`].
+///
+/// Испорченное она не чинит и не убирает: в этот миг плёнку может дописывать кто-то другой, и убранной оказалась бы и его работа.
 pub(crate) struct OpenFilm {
     path: PathBuf,
     file: File,
@@ -289,7 +343,7 @@ pub(crate) struct OpenFilm {
 }
 
 impl OpenFilm {
-    /// `None` — её ещё нет или она испорчена. Испорченную убираем: её посчитают заново.
+    /// `None` — её ещё нет или она испорчена вся. Такую начнёт заново тот, кто возьмётся писать.
     pub(crate) fn open(path: &Path) -> Option<Self> {
         let file = File::open(path).ok()?;
         let mut film = Self {
@@ -306,7 +360,7 @@ impl OpenFilm {
         match self.index.catch_up(&self.file) {
             Ok(()) => true,
             Err(error) => {
-                self.discard(&error);
+                self.tell(&error);
                 false
             }
         }
@@ -318,28 +372,32 @@ impl OpenFilm {
         Some(MediaRange::new(from, entry.until))
     }
 
-    /// Маска кадра, который виден в этот момент файла.
-    pub(crate) fn cover_at(&self, moment: MediaTime) -> Option<Cover> {
-        let (_, entry) = self.index.at(moment)?;
-        match entry.load(&self.file) {
-            Ok(cover) => Some(cover),
-            Err(error) => {
-                self.discard(&error);
-                None
-            }
-        }
+    /// Маска кадра, который виден в этот момент файла. `None` — её ещё нет, а [`EngineError::FilmDamaged`] — есть, но не прочесть.
+    pub(crate) fn cover_at(&self, moment: MediaTime) -> Result<Option<Cover>> {
+        let entry = self.index.at(moment).map(|(_, entry)| entry);
+        let cover = entry.map(|entry| entry.load(&self.file)).transpose();
+        cover.map_err(|error| {
+            self.tell(&error);
+            EngineError::FilmDamaged(self.path.clone())
+        })
     }
 
-    /// Готов ли весь отрезок.
+    /// Готов ли весь отрезок. Верит оглавлению: сами кадры сверяет [`forget_damaged`](Self::forget_damaged).
     pub(crate) fn covers(&self, span: MediaRange) -> bool {
         self.index.first_gap(span).is_none()
     }
 
-    fn discard(&self, error: &io::Error) {
+    /// Сверяет кадры отрезка и забывает те, что не прочесть: их нет всё равно что не было. Отвечает, какие.
+    pub(super) fn forget_damaged(
+        &mut self,
+        span: MediaRange,
+        is_wanted: IsWanted<'_>,
+    ) -> Result<Vec<Damaged>> {
+        self.index.forget_damaged(&self.file, span, is_wanted)
+    }
+
+    fn tell(&self, error: &io::Error) {
         eprintln!("Плёнка маски {} испорчена: {error}", self.path.display());
-        if let Err(error) = std::fs::remove_file(&self.path) {
-            eprintln!("Убрать её не удалось: {error}");
-        }
     }
 }
 
@@ -423,10 +481,19 @@ impl FilmWriter {
         self.index.first_gap(span).is_none()
     }
 
+    /// Этих кадров всё равно что нет: их напишут снова.
+    pub(super) fn forget(&mut self, damaged: &[Damaged]) {
+        self.index.forget(damaged);
+    }
+
+    /// `None` — кадра ещё нет, а [`EngineError::FilmDamaged`] — есть, но не прочесть.
     pub(super) fn cover_at(&self, moment: MediaTime) -> Result<Option<Cover>> {
         let entry = self.index.at(moment).map(|(_, entry)| entry);
         let cover = entry.map(|entry| entry.load(&self.file)).transpose();
-        cover.map_err(|error| output_error(&self.path, &error))
+        cover.map_err(|error| {
+            eprintln!("Плёнка маски {} испорчена: {error}", self.path.display());
+            EngineError::FilmDamaged(self.path.clone())
+        })
     }
 
     /// Дописывает кадр. Прежний кадр с тем же началом больше не виден.
@@ -527,28 +594,28 @@ mod tests {
         let mut writer = FilmWriter::open(&path, &|| true).unwrap();
         let mut film = OpenFilm::open(&path).unwrap();
         let moment = |seconds| range(seconds, 9.0).start;
-        assert_eq!(film.cover_at(moment(1.0)), None);
+        assert_eq!(film.cover_at(moment(1.0)), Ok(None));
         // Кадры приходят от середины в обе стороны.
         writer.add(range(1.0, 1.5), &circle(10.0)).unwrap();
         writer.add(range(0.5, 1.0), &circle(5.0)).unwrap();
         assert!(film.catch_up());
-        assert_eq!(film.cover_at(moment(1.2)), Some(circle(10.0)));
+        assert_eq!(film.cover_at(moment(1.2)), Ok(Some(circle(10.0))));
         assert_eq!(film.seen_at(moment(0.7)), Some(range(0.5, 1.0)));
         // Дырка — это «ещё не готово», а не соседний кадр.
-        assert_eq!(film.cover_at(moment(1.5)), None);
-        assert_eq!(film.cover_at(moment(0.2)), None);
+        assert_eq!(film.cover_at(moment(1.5)), Ok(None));
+        assert_eq!(film.cover_at(moment(0.2)), Ok(None));
         assert!(film.covers(range(0.6, 1.5)) && !film.covers(range(0.6, 1.6)));
         // Второй раз тот же кадр: виден новый.
         writer.add(range(1.0, 1.5), &circle(30.0)).unwrap();
         assert!(film.catch_up());
-        assert_eq!(film.cover_at(moment(1.0)), Some(circle(30.0)));
+        assert_eq!(film.cover_at(moment(1.0)), Ok(Some(circle(30.0))));
         // Файл кончился с обеих сторон.
         writer.stretch(moment(1.0), AFTER_ALL).unwrap();
         writer.stretch(moment(0.5), BEFORE_ALL).unwrap();
         assert!(film.catch_up());
         assert!(film.covers(range(0.0, 1000.0)));
-        assert_eq!(film.cover_at(moment(0.0)), Some(circle(5.0)));
-        assert_eq!(film.cover_at(moment(0.6)), Some(circle(5.0)));
+        assert_eq!(film.cover_at(moment(0.0)), Ok(Some(circle(5.0))));
+        assert_eq!(film.cover_at(moment(0.6)), Ok(Some(circle(5.0))));
         std::fs::remove_file(path).unwrap();
     }
 
@@ -591,6 +658,52 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Испортился один кадр: читателю он ошибка, а не дырка, соседние целы, и файл никто не трогает. Кто сверил плёнку, тот о нём забыл, а переписанный снова виден.
+    #[test]
+    fn a_spoiled_frame_is_told_from_a_missing_one_and_written_again() {
+        let path = path("spoiled");
+        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
+        for second in 0..3 {
+            let seen = range(f64::from(second), f64::from(second + 1));
+            writer.add(seen, &circle(10.0)).unwrap();
+        }
+        let length = circle(10.0).pack().len() + HEADER;
+        let spoiled = MARK.len() + length + HEADER + 5;
+        writer.file.write_all_at(&[77, 78], spoiled as u64).unwrap();
+        let moment = |second: f64| range(second, 9.0).start;
+        let mut film = OpenFilm::open(&path).unwrap();
+        let damaged = Err(EngineError::FilmDamaged(path.clone()));
+        assert_eq!(film.cover_at(moment(1.5)), damaged);
+        assert_eq!(film.cover_at(moment(0.5)), Ok(Some(circle(10.0))));
+        assert!(path.exists());
+        // Оглавлению порча не видна.
+        assert!(film.covers(range(0.0, 3.0)));
+        let left = film.forget_damaged(range(0.0, 3.0), &|| false).err();
+        assert_eq!(left, Some(EngineError::Cancelled));
+        assert_eq!(
+            film.forget_damaged(range(2.1, 3.0), &|| true)
+                .unwrap()
+                .len(),
+            0
+        );
+        let found = film.forget_damaged(range(0.0, 3.0), &|| true).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(film.cover_at(moment(1.5)), Ok(None));
+        assert!(!film.covers(range(0.0, 3.0)) && film.covers(range(2.0, 3.0)));
+
+        writer.forget(&found);
+        assert!(!writer.has(moment(1.5)));
+        writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
+        writer.forget(&found);
+        assert!(writer.has(moment(1.5)), "переписанный — уже другой");
+        assert!(film.catch_up());
+        assert_eq!(film.cover_at(moment(1.5)), Ok(Some(circle(20.0))));
+        let mut fresh = OpenFilm::open(&path).unwrap();
+        let found = fresh.forget_damaged(range(0.0, 3.0), &|| true).unwrap();
+        assert!(found.is_empty(), "прежний больше не виден");
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn work_goes_on_after_a_crash_in_the_middle_of_a_frame() {
         let path = path("crash");
@@ -610,8 +723,8 @@ mod tests {
         drop(writer);
         // Чужой или испорченный файл: читать нечего, писать начинаем заново.
         std::fs::write(&path, b"something else entirely").unwrap();
-        assert!(OpenFilm::open(&path).is_none() && !path.exists());
-        std::fs::write(&path, b"something else entirely").unwrap();
+        assert!(OpenFilm::open(&path).is_none());
+        assert!(path.exists(), "убирает её только тот, кто пишет");
         let writer = FilmWriter::open(&path, &|| true).unwrap();
         assert!(!writer.has(range(0.5, 1.0).start));
         std::fs::remove_file(path).unwrap();

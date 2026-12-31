@@ -191,6 +191,11 @@ impl Takes {
         Self { blend, ..self }
     }
 
+    /// Есть ли среди них этот.
+    pub fn has(&self, cutout: &Cutout) -> bool {
+        self.takes.iter().any(|own| **own == *cutout)
+    }
+
     /// Те же показы, у каждого поменяли одно и то же: полку или сети.
     #[must_use]
     pub fn each(&self, change: impl Fn(&mut Cutout)) -> Self {

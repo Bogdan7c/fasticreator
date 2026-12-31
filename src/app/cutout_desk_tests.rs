@@ -7,10 +7,16 @@ use crate::{
     },
     engine::mask_making::fake::MakingProgress,
     session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
+    state::player::PreviewStatus,
 };
 use egui::Modifiers;
 use egui_kittest::kittest::Queryable as _;
-use media_engine::{cutouts::Manner, timeline::CutoutNeed};
+use media_engine::{
+    cutouts::{Check, Manner},
+    error::EngineError,
+    render::LayerIssue,
+    timeline::CutoutNeed,
+};
 
 /// Службы узнали обо всём, что уже случилось, и взялись за то, за что берутся. Спрашивают их кругами: круг, начатый после просьбы, видит всё, что было до неё.
 pub(in crate::app) fn heard(window: &mut Window) {
@@ -90,7 +96,7 @@ fn a_stopped_mask_is_left_until_asked_again() {
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
-    let failure = media_engine::error::EngineError::NothingToTrack;
+    let failure = EngineError::NothingToTrack;
     makes(
         &mut window,
         MakingProgress::Failed(failure),
@@ -118,4 +124,35 @@ fn a_stopped_mask_is_left_until_asked_again() {
         is_shown(window, "Cutting out")
     });
     assert!(cutting(&mut window).is_some());
+}
+
+/// Показ не прочёл кадр готовой маски. Картинка при этом цела, как могла, поэтому плеер ни на что не жалуется, а у маски снова строка счёта.
+#[test]
+fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    finishes(&mut window);
+    heard(&mut window);
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    let sees = |window: &mut Window, issues: Vec<LayerIssue>| {
+        window.app().fake_playback().state().issues = issues;
+    };
+    let damaged = LayerIssue {
+        clip: 1,
+        error: EngineError::FilmDamaged("/cache/film".into()),
+    };
+    sees(&mut window, vec![damaged]);
+    window.seek(1.0);
+    window.wait_until("нового счёта", |window| {
+        is_shown(window, "Cutting out…")
+    });
+    let (_, how) = cutting(&mut window).unwrap();
+    assert_eq!(how.check, Check::EveryFrame);
+    assert_eq!(window.app().state.last_notice, None);
+    let status = window.app().state.player.preview_status();
+    assert_ne!(status, PreviewStatus::Failed);
+    sees(&mut window, Vec::new());
+    finishes(&mut window);
 }

@@ -111,21 +111,23 @@ pub(crate) struct OpenVeil {
 }
 
 impl OpenVeil {
-    /// `None` — её ещё не посчитали или файл испорчен.
-    pub(crate) fn open(veil: &Veil) -> Option<Self> {
-        let path = path_of(veil).ok()?;
-        let whole = fs::read(&path).ok()?;
-        let open = Self::parse(&whole);
-        if open.is_some() {
+    /// `None` — её ещё не посчитали, а [`EngineError::FilmDamaged`] — файл испорчен. Такой убирают: сам он уже не поправится, а место его займёт новый.
+    pub(crate) fn open(veil: &Veil) -> Result<Option<Self>> {
+        let Ok(path) = path_of(veil) else {
+            return Ok(None);
+        };
+        let Ok(whole) = fs::read(&path) else {
+            return Ok(None);
+        };
+        if let Some(open) = Self::parse(&whole) {
             mark_as_used(&path);
-        } else {
-            eprintln!("Накидка {} испорчена", path.display());
-            // Без неё клип виден целиком, а при следующей надобности её посчитают заново.
-            if let Err(error) = fs::remove_file(&path) {
-                eprintln!("Убрать её не удалось: {error}");
-            }
+            return Ok(Some(open));
         }
-        open
+        eprintln!("Накидка {} испорчена", path.display());
+        if let Err(error) = fs::remove_file(&path) {
+            eprintln!("Убрать её не удалось: {error}");
+        }
+        Err(EngineError::FilmDamaged(path))
     }
 
     fn parse(whole: &[u8]) -> Option<Self> {
