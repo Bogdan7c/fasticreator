@@ -103,15 +103,10 @@ fn a_video_of_another_project_is_not_ordered_instead() {
         sent: path.clone(),
         real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
     };
-    let parting = bench.host.parting_with_all();
-    let MayLose::Version(work) = parting.may_lose else {
-        panic!("согласились на всё, что есть");
-    };
     let asked = kernel::Asked {
         client: bench.program("maker", &TO_EXPORT).link.client(),
         operation: OperationId::new("one").unwrap(),
-        project: parting.project,
-        work,
+        project: bench.host.project_turn(),
         variant: VariantId::MAIN,
         files: vec![sent],
     };
