@@ -11,7 +11,7 @@ use crate::{
             Telling, Wanted,
         },
         standing::Situation,
-        tools::Tools,
+        tools::Memory,
         underway::Underway,
     },
 };
@@ -117,7 +117,7 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         }
         let paths = followed.iter().map(|(.., path)| path.clone());
         let paths: BTreeSet<PathBuf> = paths.collect();
-        let pages = &now.tools.media.pages;
+        let pages = &now.memory.media.pages;
         pages.follow(
             Kind::REFRESH.id,
             paths,
@@ -146,7 +146,7 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
 
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let thing = errand.thing;
-        let pages = &underway.tools().media.pages;
+        let pages = &underway.tools().media.memory.pages;
         match &errand.from {
             Source::Own(named) => {
                 let real = underway.enter(Right::ReadFiles, &named.to_string_lossy())?;
@@ -210,10 +210,10 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         }]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         let filed = Kind::filed(&asked.frozen.document).into_iter();
         let troubles = filed.filter_map(|(thing, file)| {
-            let refusal = tools.media.pages.trouble(&file.path)?;
+            let refusal = memory.media.pages.trouble(&file.path)?;
             Some(json!({
                 Kind::THING: thing.name(),
                 "path": file.path.display().to_string(),

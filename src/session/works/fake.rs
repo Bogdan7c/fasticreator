@@ -1,6 +1,7 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
     Afresh, Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
+    tools::Memory,
 };
 use crate::{
     engine::{
@@ -205,6 +206,11 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         media: Media::new(crate::drawings::fonts_with(None), &afresh),
         afresh,
     }
+}
+
+/// Память этих инструментов: спрашивают службу над ней.
+pub fn memory(tools: &Tools) -> Memory {
+    tools.memory()
 }
 
 /// Настройки, каких никто не менял.

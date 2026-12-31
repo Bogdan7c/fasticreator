@@ -88,7 +88,7 @@ impl EnginePorts {
 
     /// Почему не читаются файлы, за которыми идут вещи проекта.
     pub fn pages(&self) -> &Followed {
-        &self.works.tools().media.pages
+        &self.works.tools().media.memory.pages
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

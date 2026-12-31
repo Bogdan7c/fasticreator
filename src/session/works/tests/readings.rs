@@ -48,7 +48,7 @@ impl craft::Craft for Recalling {
         }]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, _: &Tools) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>, _: &tools::Memory) -> Result<Reading, Refusal> {
         Ok(Reading {
             items: json!(format!("{}: {}", self.id, asked.query)),
             next: None,
@@ -120,8 +120,14 @@ fn models_are_told_from_memory() {
         holder["state"].clone()
     };
     assert_eq!(state(&bench), "absent");
-    let lookout = bench.engine.works.lookout.take();
-    drop(lookout);
+    // Чтение попросило посмотреть ещё раз, а смотритель своего взгляда не бросает и уходя: дочитай он после того, как файл положат, ответ был бы от него.
+    let known = bench.engine.known_models().clone();
+    let deadline = Instant::now() + PATIENCE;
+    while !known.is_looked_through() {
+        assert!(Instant::now() < deadline, "диск так и не посмотрели");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(bench.engine.works.lookout.take());
     bench.models.put(HOLDER, Presence::Ready);
     assert_eq!(state(&bench), "absent", "за ответом ходили на диск");
     bench.engine.look_at_models();

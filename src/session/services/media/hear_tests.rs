@@ -8,9 +8,10 @@ use crate::{
     },
     session::services::media::fake::film_that_listens,
     session::works::{
-        Chosen, Tools,
+        Chosen,
         attention::SoundsSought,
-        fake::{NoCard, settings, tools},
+        fake::{NoCard, memory, settings, tools},
+        tools::Memory,
     },
     test_support::DirectEdits as _,
 };
@@ -18,10 +19,10 @@ use kernel::{Everywhere, ProjectTurn};
 use protocol::Revision;
 use std::time::{Duration, Instant};
 
-/// Открытый проект и инструменты, над которыми службу спрашивают.
+/// Открытый проект и память, по которой служба отвечает.
 struct Desk {
     open: Everywhere,
-    tools: Tools,
+    memory: Memory,
     settings: Chosen,
 }
 
@@ -41,7 +42,7 @@ impl Desk {
                 }],
                 awaited: Vec::new(),
             },
-            tools: tools(Arc::new(NoCard::default()), &exports),
+            memory: memory(&tools(Arc::new(NoCard::default()), &exports)),
             settings: settings().now(),
         }
     }
@@ -50,7 +51,7 @@ impl Desk {
         let now = Situation {
             open: &self.open,
             settings: &self.settings,
-            tools: &self.tools,
+            memory: &self.memory,
         };
         let wanted = service.wanted(&now).into_iter();
         wanted.map(|own| own.key).collect()
@@ -61,7 +62,7 @@ impl Desk {
             waves: waves.to_vec(),
             ..Default::default()
         };
-        self.tools.attention.seeks_sounds(&Arc::new(sought));
+        self.memory.attention.seeks_sounds(&Arc::new(sought));
     }
 }
 

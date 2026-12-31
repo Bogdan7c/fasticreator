@@ -231,7 +231,7 @@ fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
     if let Trial::On(stage) = &mut trial {
         let every = Duration::from_secs(3600);
         stage.settings.media.files_checked_every = every;
-        let pages = &stage.tools.media.pages;
+        let pages = &stage.tools.media.memory.pages;
         // Держит их сама проверка: вариация с другим путём иначе забыла бы приметы прежнего файла.
         pages.follow("trial", [drawing, table].into(), every);
         // Дальше смотреть незачем: приметы известны, и служба знает, чего просить.

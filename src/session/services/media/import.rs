@@ -23,7 +23,7 @@ use crate::{
                 About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered,
                 SignsOfLife, Telling, Yields,
             },
-            tools::{Examined, Tools},
+            tools::{Examined, Memory},
             underway::Underway,
         },
     },
@@ -263,7 +263,7 @@ impl Craft for Import {
         }]
     }
 
-    fn read(&self, asked: &ReadingAsked<'_>, _: &Tools) -> Result<Reading, Refusal> {
+    fn read(&self, asked: &ReadingAsked<'_>, _: &Memory) -> Result<Reading, Refusal> {
         Ok(Reading {
             items: self.under_import.told(&asked.frozen),
             next: None,

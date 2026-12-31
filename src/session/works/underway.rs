@@ -1,9 +1,9 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready},
+    drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready, taken},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
-    service::own_files,
+    service::{crashed, own_files},
     tools::{Chosen, Tools},
 };
 use crate::{
@@ -81,14 +81,22 @@ pub struct Underway<'a> {
     order: Order<'a>,
     /// Приметы файлов библиотеки среди входов. Снимают их один раз, с первым вопросом о файле.
     sources: OnceLock<Vec<ReadFile>>,
-    /// Файлы заказчика, которые уже открывали.
-    entered: Mutex<Vec<ReadFile>>,
+    entered: Mutex<Entered>,
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
     /// Слышат только об этой работе. У каждого её потока ухо своё: с общим спящий держал бы его под замком, и второй проспал бы «Стоп».
     ears: Mutex<HashMap<ThreadId, Ear>>,
     pulse: Pulse,
+}
+
+/// Файлы заказчика, которые уже открывали. По ним, как и по остальному, узнают готовое после падения, поэтому первый же вопрос о нём список закрывает.
+#[derive(Default)]
+struct Entered {
+    files: Vec<ReadFile>,
+    is_closed: bool,
+    /// Служба открывала файл и после этого.
+    is_late: bool,
 }
 
 /// Когда в последний раз смотрели по сторонам.
@@ -178,21 +186,41 @@ impl<'a> Underway<'a> {
 
     /// Файл, который назвал заказчик: куда на самом деле ведёт путь и пускают ли его туда. Открывать и называть в правке дальше надо ответ, а не
     /// присланное: ссылку могли и перевести. Диск может зависнуть здесь, но держит он только этот поток.
+    ///
+    /// Всё, что читают, открывают раньше первого [`draft`](Self::draft) и [`made_before`](Self::made_before): дальше список прочитанного закрыт, и это отказ. Иначе файл
+    /// остался бы в пометке без одного из своих исходников, и после падения сделанное из прежнего сошло бы за нынешнее.
     pub fn enter(&self, right: Right, path: &str) -> Result<RealPath, Refusal> {
         let real = self.host.enter_file(self.run, right, path)?;
         if right == Right::ReadFiles {
-            lock(&self.entered).push(ReadFile::at(real.as_path()));
+            let read = ReadFile::at(real.as_path());
+            let mut entered = lock(&self.entered);
+            if entered.is_closed {
+                entered.is_late = true;
+                eprintln!(
+                    "{} открывает файл уже после первого черновика",
+                    self.order.service
+                );
+                return Err(crashed());
+            }
+            entered.files.push(read);
         }
         Ok(real)
     }
 
-    /// Из чего и как делают файл для этого места.
+    /// Открывала ли служба файл слишком поздно. Отказ она могла и проглотить, а проверка входов — нет.
+    #[cfg(test)]
+    pub(super) fn has_entered_late(&self) -> bool {
+        lock(&self.entered).is_late
+    }
+
+    /// Из чего и как делают файл для этого места. С этого мига список прочитанного закрыт.
     fn made_for(&self, place: &Place) -> String {
         let sources = self
             .sources
             .get_or_init(|| recipe::look_at(self.order.files));
-        let entered = lock(&self.entered);
-        recipe::words(&self.order, (sources, &entered), place)
+        let mut entered = lock(&self.entered);
+        entered.is_closed = true;
+        recipe::words(&self.order, (sources, &entered.files), place)
     }
 
     /// Заводит черновик файла рядом с местом, где он будет. Из чего и как его делают, образец знает сам: просьба, настройки, входы, прочитанные файлы. По этому повтор
@@ -203,9 +231,13 @@ impl<'a> Underway<'a> {
         self.tools().drafts.draft(place, &made_for, steps)
     }
 
-    /// Черновик файла, который встанет поверх лежащего. `agreed` — вид, на который согласился заказчик: он пришёл во входе, и на диск за ним не ходят. Не было там
-    /// ничего — это обычный [`draft`](Self::draft) на [`Place::Exactly`].
-    pub fn draft_over(&self, place: PathBuf, agreed: FileSeen) -> Result<OverDraft, Refusal> {
+    /// Черновик файла, который встанет поверх лежащего. Согласие на замену должно быть в самой просьбе: заказчик вернул во входе вид того, что лежит на этом месте
+    /// ([`FileSeen`]). Находит его образец, а не служба. Согласия нет, или лежит там уже другое — отказ, в котором нынешний вид. Не было там ничего — это обычный
+    /// [`draft`](Self::draft) на [`Place::Exactly`].
+    pub fn draft_over(&self, place: PathBuf) -> Result<OverDraft, Refusal> {
+        let lies = FileSeen::at(&place);
+        let agreed = lies.filter(|seen| self.order.origin.agrees_to_replace(seen));
+        let agreed = agreed.ok_or_else(|| taken(&place))?;
         let steps = Some(self.steps());
         self.tools().drafts.draft_over(place, agreed, steps)
     }

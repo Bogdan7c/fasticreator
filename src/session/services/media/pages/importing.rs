@@ -80,7 +80,7 @@ pub(in crate::session::services::media) fn page_from<Kind: Page>(
     let path = real.as_path();
     Kind::check_name(path)?;
     let content = Arc::new(taken_from::<Kind>((path, path), underway)?);
-    underway.tools().media.pages.is_read(path);
+    underway.tools().media.memory.pages.is_read(path);
     let (page, chosen) = (Arc::clone(&content), underway.settings().clone());
     Ok(Made::edit(edit::<Kind>(content, None, move |document| {
         Ok(Some(Kind::new_thing(&page, &chosen, document)))

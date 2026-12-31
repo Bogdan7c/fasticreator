@@ -57,6 +57,7 @@ operations::reasons! {
     // Версии и проект.
     REVISION_FORGOTTEN = "revision.forgotten", "Версию, от которой правят или которую читают, ядро уже не помнит. Документ надо перечитать.";
     REVISION_UNKNOWN = "revision.unknown", "Такой версии ещё не было.";
+    QUERY_NAMED_TWICE = "read.named_twice", "Двум чтениям программа дала одно имя. Ответило бы одно, а о другом никто бы не узнал.";
     ONLY_CONFIRMED = "read.only_confirmed", "Это чтение рассказывает о программе: у него нет ни пробы, ни состояния в файле.";
     ONLY_ROOT = "read.only_root", "Это чтение рассказывает о программе, а не о месте в монтаже: адресуют его корню.";
     PAGE_MOVED = "page.moved", "Между страницами список стал другим, а прежнего уже нет. Читать надо сначала.";
@@ -141,6 +142,7 @@ operations::reasons! {
     HELPER_NOT_STARTED = "works.helper_not_started", "Помощник — отдельный процесс, которым работает служба, — не запустился. Что именно случилось, говорит why.";
     TOO_MANY_ORDERS = "works.too_many", "Сразу составляют слишком много просьб. Повторить, когда дойдут прежние.";
     PLACE_TAKEN = "works.place_taken", "Там, куда вставало готовое, уже лежит другой файл. Чужого не заменяют.";
+    REPLACEMENT_UNCONFIRMED = "works.replacement_unconfirmed", "Файл заменён, и работа готова, но диск не подтвердил, что новый переживёт обрыв питания. Это предупреждение в итоге работы, warning, а не отказ. Что именно случилось, говорит why.";
     RESULT_NOT_STORED = "works.not_stored", "Готовое не записалось на диск. Что именно случилось, говорит why.";
     SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
     MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
@@ -233,6 +235,7 @@ operations::reasons! {
     // Работы.
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
     JOB_SERIES_TOO_LONG = "job.series_too_long", "Столько работ в одном заказе не бывает. Предел назван в most: закажите несколькими просьбами.";
+    JOB_INPUT_RESERVED = "job.input_reserved", "Этим именем среди входов работы ядро зовёт сам проект. Входу службы нужно другое.";
     JOB_WAITS_FOR_LATER = "job.waits_for_later", "Работа заказа ждёт той, что стоит в нём позже или самой себя. Ждать можно только названных раньше.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";

@@ -410,8 +410,8 @@ impl Craft for Hear {
     /// Первыми — звуки, которых ждёт чья-то правка, за ними то, без чего стоят движения на экране, потом рисунки и, наконец, движения остальных веток.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, HearErrand>> {
         let documents = &now.open.documents;
-        let sought = now.tools.attention.sounds_sought();
-        let hearing = now.tools.heard.in_project(now.open.project);
+        let sought = now.memory.attention.sounds_sought();
+        let hearing = now.memory.heard.in_project(now.open.project);
         let unheard = self.unheard_in(documents);
         let mut shown = documents.iter();
         let shown = shown.position(|own| own.variant == now.open.shown);

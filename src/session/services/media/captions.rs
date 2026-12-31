@@ -55,7 +55,8 @@ impl CaptionsInput {
 
 pub struct CaptionsErrand {
     path: String,
-    replaces: Option<FileSeen>,
+    /// Согласился ли заказчик заменить лежащее. На что именно, образец находит в самой просьбе.
+    may_replace: bool,
     place: Place,
     file: SrtFile,
 }
@@ -110,7 +111,7 @@ impl Craft for ExportCaptions {
         }
         let errand = CaptionsErrand {
             path: input.path,
-            replaces: input.replaces,
+            may_replace: input.replaces.is_some(),
             place,
             file,
         };
@@ -136,8 +137,8 @@ impl Craft for ExportCaptions {
             written.map_err(|error| not_written(draft, &error))
         };
         let told = Map::from_iter([(CAPTIONS.to_owned(), json!(errand.file.count()))]);
-        if let Some(agreed) = &errand.replaces {
-            let draft = underway.draft_over(place, agreed.clone())?;
+        if errand.may_replace {
+            let draft = underway.draft_over(place)?;
             write(draft.path())?;
             return Ok(Made::replacing(told, draft.seal()?));
         }

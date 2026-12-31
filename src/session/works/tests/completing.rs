@@ -83,11 +83,33 @@ fn a_result_completes_only_the_edit_it_was_ordered_for() {
         } else {
             before
         };
-        let input = json!({ "after": PriorEdit::of(&own) });
+        let input = json!({ "after": PriorEdit::of(&own).unwrap() });
         let job = bench.orders(bench.owner, "marker.attach", input);
         assert!(matches!(bench.ended(job), JobState::Done { .. }));
         assert_ne!(bench.document(), expected);
         bench.undoes();
         assert_eq!(bench.document(), expected, "помешали: {is_interrupted}");
     }
+}
+
+/// Команда ничего не изменила или была шагом жеста: версию ей вернули прежнюю, от чужой ей правки. Продолжить такую нельзя: отмена сняла бы вместе с итогом постороннее.
+#[test]
+fn an_edit_that_changed_nothing_is_never_completed() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let mark = |seconds: i64| EditorCommand::AddMarker {
+        at: Time::from_ticks(seconds * TICKS_PER_SECOND),
+    };
+    let apply = |command| session.apply(bench.owner, Place::MAIN, command).unwrap();
+    let first = apply(mark(1));
+    assert!(PriorEdit::of(&first).is_some());
+    let volume = || EditorCommand::SetTrackState {
+        track: bench.track,
+        state: TrackState::Volume(Volume::from_db(-3.0)),
+    };
+    assert!(PriorEdit::of(&apply(volume())).is_some());
+    let same = apply(volume());
+    let shown = session.view(bench.owner).unwrap().revision.value();
+    assert_eq!(same.revision().value(), shown);
+    assert_eq!(PriorEdit::of(&same), None);
 }

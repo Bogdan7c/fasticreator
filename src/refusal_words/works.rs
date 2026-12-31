@@ -67,6 +67,12 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         }
         Some(reasons::MODEL_NOT_STORED) => return format!("The model could not be saved{why}."),
         Some(reasons::RESULT_NOT_STORED) => return format!("The result could not be saved{why}."),
+        // Не отказ, а предупреждение в итоге готовой работы.
+        Some(reasons::REPLACEMENT_UNCONFIRMED) => {
+            return format!(
+                "The file was replaced, but the disk did not confirm it{why}. Check the file before you unplug the disk."
+            );
+        }
         Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
             "Nobody knows how this work ended. Check the result before you start it again."
         }
@@ -141,6 +147,7 @@ mod tests {
             reasons::MODEL_BUSY,
             reasons::MODEL_NOT_STORED,
             reasons::RESULT_NOT_STORED,
+            reasons::REPLACEMENT_UNCONFIRMED,
             reasons::JOB_FORGOTTEN,
         ] {
             texts.push(work_refusal_text(&told(reason), None));

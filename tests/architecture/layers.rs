@@ -59,6 +59,7 @@ const DOCUMENT_ORDER: &[&str] = &[
     "file_look",
     "atomic_file",
     "file_lock",
+    "file_identity",
     "file_stamp",
     "model",
     "project_file",

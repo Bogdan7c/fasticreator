@@ -1,6 +1,9 @@
 //! Работа в руках исполнителя.
-use super::{Errand, order::are_same_inputs, own::Ending};
-use crate::bell::{Bell, Ear, Waker};
+use super::{Errand, own::Ending};
+use crate::{
+    ProjectTurn,
+    bell::{Bell, Ear, Waker},
+};
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
     Arc, OnceLock,
@@ -124,6 +127,7 @@ pub struct JobRun {
     pub(super) kind: String,
     pub(super) input: Option<JobInput>,
     pub(super) versions: InputVersions,
+    pub(super) project: Option<ProjectTurn>,
     pub(super) limits: JobLimits,
     pub(super) errand: Option<Errand>,
     pub(super) signal: Arc<Signal>,
@@ -146,6 +150,11 @@ impl JobRun {
         self.input
     }
 
+    /// Для какого проекта. `None` — работе до него дела нет.
+    pub fn project(&self) -> Option<ProjectTurn> {
+        self.project
+    }
+
     /// Для каких версий входов считать.
     pub fn versions(&self) -> &InputVersions {
         &self.versions
@@ -154,7 +163,7 @@ impl JobRun {
     /// Те ли это входы, для которых работу заказали: ни один не стал другим, не пропал и не прибавился. Проект среди них сверяет сама
     /// сессия, и называть его здесь незачем.
     pub fn is_still_about(&self, current: &InputVersions) -> bool {
-        are_same_inputs(&self.versions, current)
+        self.versions == *current
     }
 
     pub fn limits(&self) -> JobLimits {
