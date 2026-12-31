@@ -7,7 +7,11 @@ use super::{
 };
 
 /// Кладёт файл с таким содержимым по этой книге. Приём ещё впереди.
-pub(super) fn placed(book: &DraftBook, place: drafts::Place, content: &str) -> Result<Placed, Refusal> {
+pub(super) fn placed(
+    book: &DraftBook,
+    place: drafts::Place,
+    content: &str,
+) -> Result<Placed, Refusal> {
     let draft = book.draft(place, content, None)?;
     std::fs::write(draft.path(), content).unwrap();
     draft.seal()?.publish()

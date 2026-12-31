@@ -46,15 +46,15 @@ pub mod fake;
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;
-#[cfg(test)]
-pub(super) mod proof;
-#[cfg(test)]
-pub(super) mod proof_kinds;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "файлы пока не пишет ни одна служба")
 )]
 mod own_draft;
+#[cfg(test)]
+pub(super) mod proof;
+#[cfg(test)]
+pub(super) mod proof_kinds;
 mod recipe;
 mod row;
 mod service;
@@ -99,8 +99,8 @@ use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
 use service::{Service, crashed, limit};
 use standing::Standing;
-use tools::Memory;
 use std::sync::{Arc, Mutex, PoisonError};
+use tools::Memory;
 
 /// Есть ли кому работать.
 #[derive(Clone)]
@@ -286,7 +286,8 @@ impl Works {
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
         let settings = self.port.settings.clone();
-        let standing = Standing::start(host, services, (self.port.memory.clone(), settings), staff)?;
+        let standing =
+            Standing::start(host, services, (self.port.memory.clone(), settings), staff)?;
         self.standing = Some(standing);
         Ok(())
     }

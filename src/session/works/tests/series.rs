@@ -85,7 +85,10 @@ fn a_list_too_long_is_refused_before_it_is_composed() {
     let ask = |words: &[&str]| bench.acts(bench.owner, "words.spell", json!({ "words": words }));
     let refusal = ask(&["one"; 5]).unwrap_err();
     assert_eq!(reason(&refusal), reasons::JOB_SERIES_TOO_LONG);
-    assert_eq!((&refusal.details["most"], &refusal.details["got"]), (&json!(3), &json!(5)));
+    assert_eq!(
+        (&refusal.details["most"], &refusal.details["got"]),
+        (&json!(3), &json!(5))
+    );
     assert_eq!(composed.load(Ordering::SeqCst), 0);
     assert!(ask(&["one"; 3]).is_ok());
 }

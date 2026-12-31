@@ -24,7 +24,8 @@ fn content(path: &Path) -> Option<String> {
 /// ещё писали.
 #[test]
 fn a_file_put_in_the_place_of_a_draft_stays() {
-    type Goal = fn(&DraftBook, &Place) -> (std::path::PathBuf, Box<dyn FnOnce() -> Option<Refusal>>);
+    type Goal =
+        fn(&DraftBook, &Place) -> (std::path::PathBuf, Box<dyn FnOnce() -> Option<Refusal>>);
     let exactly: Goal = |book, place| {
         let draft = book.draft(drafts::Place::Exactly(place.piece(1)), "own", None);
         let draft = draft.unwrap();
@@ -125,7 +126,10 @@ fn a_draft_is_checked_again_once_it_is_marked() {
     type Meanwhile = fn(&Path);
     let writes: Meanwhile = |path| std::fs::write(path, "half and the rest").unwrap();
     for (case, meanwhile) in [writes, put_other].into_iter().enumerate() {
-        for goal in [|place: &Place| drafts::Place::Exactly(place.piece(1)), by_content] {
+        for goal in [
+            |place: &Place| drafts::Place::Exactly(place.piece(1)),
+            by_content,
+        ] {
             let place = Place::new(&format!("marked-slowly-{case}"));
             let book = place.book();
             let draft = book.draft(goal(&place), "own", None).unwrap();
