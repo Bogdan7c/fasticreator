@@ -1,15 +1,45 @@
 //! Стабилизация глазами окна: какие пути камеры взять для картинки, о чём просит то, что под рукой, и что сказать о выделенном клипе.
 //!
 //! Считает пути служба [`stabilize.study`](crate::session::services::objects::steady::study), и чаще всего сама. Готовые знает документ.
-use super::EditorApp;
+use super::{EditorApp, window_controller::SeenVersion};
 use crate::{
-    engine::steady_making::SteadyAsk,
+    engine::steady_making::{PrintedAsk, SteadyAsk},
+    model::{ids::ClipId, project::Project},
     session::services::objects::steady::SteadyState,
     state::steadiness::{Holding, SteadyView},
     ui::notices,
 };
 
+/// Просьба выделенного клипа. Кадр окна рисуют десятки раз в секунду, а собирать её дорого: у предмета, который держат, в неё входит весь его путь. Поэтому помнят её, пока не
+/// сменились ни документ, ни выделение.
+#[derive(Default)]
+pub(super) struct SelectedSteady(Option<(SeenVersion, ClipId, Option<PrintedAsk>)>);
+
+impl SelectedSteady {
+    /// `None` — стабилизации у клипа нет или считать нечего.
+    fn of(&mut self, document: &Project, version: SeenVersion, clip: ClipId) -> Option<PrintedAsk> {
+        if let Some((seen, own, ask)) = &self.0
+            && (*seen, *own) == (version, clip)
+        {
+            return ask.clone();
+        }
+        let order = document.steady_order_of(clip);
+        let ask = order.and_then(|order| SteadyAsk::of(document, &order));
+        let ask = ask.map(PrintedAsk::from);
+        self.0 = Some((version, clip, ask.clone()));
+        ask
+    }
+}
+
 impl EditorApp {
+    /// О чём просит выделенный клип.
+    pub(super) fn selected_steady(&mut self) -> Option<PrintedAsk> {
+        let document = self.controller.document();
+        let clip = document.sole_subject(self.state.selection().clips())?.id();
+        let version = self.controller.seen_version();
+        self.playback.selected_steady.of(document, version, clip)
+    }
+
     /// Собирает картинку по путям, которые документ уже знает, и рассказывает службе о просьбе под рукой: пока ползунок ведут, в подтверждённом документе её нет, а показать
     /// ответ надо сразу.
     pub(super) fn follow_steady_paths(&mut self) {
@@ -32,10 +62,7 @@ impl EditorApp {
 
     /// Обновляет сведения о выделенном клипе: о других в окне не говорится.
     pub(super) fn follow_steadiness(&mut self) {
-        let document = self.controller.document();
-        let selected = document.sole_subject(self.state.selection().clips());
-        let order = selected.and_then(|clip| document.steady_order_of(clip.id()));
-        let ask = order.and_then(|order| SteadyAsk::of(document, &order));
+        let ask = self.selected_steady();
         let knowledge = self.controller.knowledge();
         let steady = self.engine_ports.objects().steady();
         let state = ask.map(|ask| steady.state_of(&ask, knowledge));

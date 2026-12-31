@@ -36,7 +36,10 @@ pub use edges::{EdgePart, make_edges};
 pub(crate) use grid::{COLUMNS, MOST_BEND, ROWS};
 pub use path::{Hold, SteadyWish};
 pub(crate) use rim::MARGIN as RIM_MARGIN;
-pub use studying::{Records, SteadyShelf, SteadyWatch, Studied, steady_known, steady_now};
+pub use studying::{
+    KnownPath, Measured, Records, SteadyShelf, SteadyWatch, Studied, solve_measured, steady_known,
+    steady_now, watch_camera,
+};
 
 use crate::{
     time::{MediaRange, MediaTime},
@@ -134,6 +137,26 @@ impl SteadyNeed {
             fill.note(&mut print);
         }
         print.finish()
+    }
+}
+
+/// Выправлена ли камера клипа.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum CameraPath {
+    /// Не просили или держаться было не за что. И то и другое — окончательно: клип показывают, как он снят.
+    #[default]
+    AsFilmed,
+    /// Просили, а путь ещё не посчитан. Показ обходится снятым кадром, а готовый файл с таким клипом не пишут.
+    Awaited,
+    Ready(Arc<Steadied>),
+}
+
+impl CameraPath {
+    pub const fn ready(&self) -> Option<&Arc<Steadied>> {
+        match self {
+            Self::Ready(path) => Some(path),
+            Self::AsFilmed | Self::Awaited => None,
+        }
     }
 }
 

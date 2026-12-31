@@ -8,7 +8,8 @@ use super::shown_trail::ShownTrail;
 use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
-    shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
+    shortened::ShortenedMontage, sound_keeper::SoundKeeper, steadiness::SelectedSteady,
+    voice_recording::Heard,
 };
 use crate::engine::journal::{self as engine_journal, WhyRebuilt};
 use crate::session::{
@@ -205,6 +206,8 @@ pub(super) struct PlaybackBridge {
     masks: ReadyMasks,
     /// Для какой версии документа и каких ответов собраны пути камеры без тряски.
     steady_seen: Option<(SeenVersion, SteadyPictures)>,
+    /// О чём просит выделенный клип.
+    pub(super) selected_steady: SelectedSteady,
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
@@ -269,6 +272,7 @@ impl PlaybackBridge {
             builder: TimelineBuilder::default(),
             masks,
             steady_seen: None,
+            selected_steady: SelectedSteady::default(),
             shelves,
             solids: None,
             kept_physics: 0,
@@ -307,6 +311,7 @@ impl PlaybackBridge {
         self.loaded = None;
         self.trial = None;
         self.steady_seen = None;
+        self.selected_steady = SelectedSteady::default();
         self.reported.clear();
         self.unreported.clear();
         // Показ прежнего проекта кончился вместе с ним: новый стоит в начале, с обычной скоростью и без чужой границы.

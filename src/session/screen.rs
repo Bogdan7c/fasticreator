@@ -287,7 +287,10 @@ impl ScreenTold {
             // Сорвавшийся расчёт сам не придёт.
             coming.remove(&Lack::Physics);
             coming.retain(|lack| !self.never_comes.contains(lack));
-            awaits.extend(names_of_lacks(&coming));
+            // О пути камеры знают и плеер, и сам кадр: называют его один раз.
+            let coming = names_of_lacks(&coming).into_iter();
+            let coming: Vec<_> = coming.filter(|name| !awaits.contains(name)).collect();
+            awaits.extend(coming);
         }
         ShownTold {
             place: self.place.clone(),

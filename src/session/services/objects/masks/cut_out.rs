@@ -308,7 +308,9 @@ impl Craft for CutOut {
         let lacks = |lack| move |_: &Refusal| cutouts.lacks(print, lack);
         let shown = with_folders(&errand.cut.shown, underway);
         let shown = shown.inspect_err(lacks(Lack::Networks))?;
-        let cut_out = (own.means.masks.cut_out)(underway).inspect_err(lacks(Lack::Card))?;
+        let visit = cutouts.card_visit();
+        let cut_out = (own.means.masks.cut_out)(underway);
+        let cut_out = cut_out.inspect_err(lacks(Lack::Card(visit)))?;
         if let Some(error) = cutouts.failure_since(print, errand.ordered) {
             return Err(failed(&error, errand.cut.source));
         }

@@ -14,8 +14,8 @@ use super::{
     service::{Service, WantedOrder, limit},
     tools::{Choices, Chosen, Memory},
 };
-use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost};
-use protocol::RefusalCode;
+use kernel::{Ear, Ending, Everywhere, Host, OwnJob, ProjectTurn, Waker, WeakHost, reasons};
+use protocol::{Refusal, RefusalCode};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -347,6 +347,8 @@ impl Follower {
                 Ending::Outdated => {}
                 // Делать было некому, и дело тут ни при чём.
                 Ending::Failed(refusal) if refusal.code == RefusalCode::Busy => {}
+                // Убрали ветку, для которой взялись, а само дело не сорвалось. Нужно ли оно ещё кому-нибудь, решат заново, и закажут его уже для одной из живых.
+                Ending::Failed(refusal) if is_about_a_gone_variant(refusal) => {}
                 Ending::Done => {
                     done.insert(key.clone());
                 }
@@ -355,4 +357,8 @@ impl Follower {
             false
         });
     }
+}
+
+fn is_about_a_gone_variant(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::VARIANT_NOT_FOUND)
 }

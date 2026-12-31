@@ -32,7 +32,7 @@ use crate::{
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
-            masks::{MaskTools, cutting::Cutting},
+            masks::{Coverer, Cutter, Hire, MaskTools, cutting::Cutting},
             networks::Searching,
             steady::{SteadyMeans, Student},
         },
@@ -56,7 +56,10 @@ use projection::Quad;
 use protocol::{Refusal, RefusalCode};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -301,38 +304,56 @@ fn follow_fake(
 
 /// Маски и накидки, которые делает вот этот. Ход задаёт проверка, а служба ведёт себя с ним как с настоящим: слышит долю и спрашивает, нужно ли ещё.
 pub fn masks(making: &FakeMaskMaking) -> MaskTools {
-    let (cutting, covering) = (making.clone(), making.clone());
-    MaskTools::made_by(
-        Arc::new(move |_| {
-            let making = cutting.clone();
-            Ok(Box::new(move |need, manner, is_wanted, report| {
-                {
-                    let mut state = making.state();
-                    state.begun.push(need.clone());
-                    state.cutting.push((need.clone(), manner));
-                }
-                let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
-                    share.into_iter().for_each(report);
-                    making.state().steps += 1;
-                    is_wanted()
-                });
-                making.state().cutting.retain(|(own, _)| own != need);
-                ended
-            }))
-        }),
-        Arc::new(move |_| {
-            let making = covering.clone();
-            Ok(Box::new(move |veil, watch| {
-                let own = Arc::new(veil.clone());
-                making.state().veiling.push(own.clone());
-                let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
-                    watch(share.unwrap_or(0.0))
-                });
-                making.state().veiling.retain(|veil| *veil != own);
-                ended
-            }))
-        }),
-    )
+    MaskTools::made_by(cutter(making), coverer(making))
+}
+
+pub fn cutter(making: &FakeMaskMaking) -> Hire<Cutter> {
+    let making = making.clone();
+    Arc::new(move |_| {
+        let making = making.clone();
+        Ok(Box::new(move |need, manner, is_wanted, report| {
+            {
+                let mut state = making.state();
+                state.begun.push(need.clone());
+                state.cutting.push((need.clone(), manner));
+            }
+            let ended = make_fake(|| making.state().progress.clone(), &mut |share| {
+                share.into_iter().for_each(report);
+                making.state().steps += 1;
+                is_wanted()
+            });
+            making.state().cutting.retain(|(own, _)| own != need);
+            ended
+        }))
+    })
+}
+
+pub fn coverer(making: &FakeMaskMaking) -> Hire<Coverer> {
+    let making = making.clone();
+    Arc::new(move |_| {
+        let making = making.clone();
+        Ok(Box::new(move |veil, watch| {
+            let own = Arc::new(veil.clone());
+            making.state().veiling.push(own.clone());
+            let ended = make_fake(|| making.state().veil_progress.clone(), &mut |share| {
+                watch(share.unwrap_or(0.0))
+            });
+            making.state().veiling.retain(|veil| *veil != own);
+            ended
+        }))
+    })
+}
+
+/// Тот же исполнитель, но первому, кто за ним пришёл, отказывают: видеокарты нет. С отказом тот стоит у ворот, пока проверка их не откроет.
+pub fn refused_once<Worker: 'static>(hire: Hire<Worker>, refusing: &Gate) -> Hire<Worker> {
+    let (refusing, is_refused) = (refusing.clone(), AtomicBool::default());
+    Arc::new(move |underway| {
+        if is_refused.swap(true, Ordering::SeqCst) {
+            return hire(underway);
+        }
+        refusing.pass();
+        Err(Refusal::new(RefusalCode::Failed).because(reasons::ENGINE_NOT_HERE))
+    })
 }
 
 /// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
@@ -384,6 +405,7 @@ impl Student for FakeStudent {
             if !watch(share) {
                 return Err(EngineError::Cancelled);
             }
+            self.0.state().steps += 1;
             std::thread::sleep(Duration::from_millis(1));
         }
     }

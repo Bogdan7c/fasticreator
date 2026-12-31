@@ -94,7 +94,7 @@ pub use waves::{WaveFlow, WaveLook, WaveSource, Waves};
 
 use crate::audio::TrackGraph;
 use crate::effect_cost::EffectCost;
-use crate::steady::Steadied;
+use crate::steady::CameraPath;
 use crate::time::{FrameRate, MediaRange, MediaTime};
 use color::{Lut, LutInput};
 use effect_catalog::Settings;
@@ -221,8 +221,8 @@ pub struct VisualClip {
     /// Картинка другого клипа, которой этот вырезан. Сама собой она не вырезана ни прямо, ни через другие:
     /// за этим следит документ.
     pub matte: Option<Arc<LayerMatte>>,
-    /// Путь камеры без тряски. `None` — кадр показан как снят.
-    pub steady: Option<Arc<Steadied>>,
+    /// Путь камеры без тряски.
+    pub steady: CameraPath,
     pub blend: BlendMode,
     /// Смаз слоя, который движется. `None` — смаз выключен или двигаться слою нечем.
     pub shutter: Option<LayerShutter>,
