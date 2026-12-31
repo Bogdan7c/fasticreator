@@ -226,6 +226,16 @@ impl Bench {
         }
     }
 
+    /// Кто из двух завис, когда его понесли снова, и кто стоит за ним. Отложенное носят по кругу, и первым мог оказаться любой.
+    fn stuck_and_other(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+        let row = self.engine.works.row.as_ref().unwrap();
+        if row.crew().handed_in() == Some(one) {
+            [one, two]
+        } else {
+            [two, one]
+        }
+    }
+
     fn guest(&self, name: &str, rights: &[Right]) -> Link {
         let connector = ConnectorId::new(name).unwrap();
         let grants = rights.iter().map(|right| Grant {

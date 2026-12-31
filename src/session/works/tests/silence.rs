@@ -1,12 +1,17 @@
 //! Молчание: зависшую работу замечают и тогда, когда останавливать её никто не просил.
 use super::*;
 
-/// Замолчавшей не ждут дольше секунды, и столько же — пока остановится.
+/// Сколько секунд здесь можно молчать. Меньше нельзя: на занятой машине и честный поток, бывает, не дождётся своей очереди целую секунду.
+const LIMIT: u32 = 2;
+/// За это время молчащего уже заметили бы.
+const LONG_ENOUGH: Duration = Duration::from_millis(3_500);
+
+/// Замолчавшей не ждут дольше [`LIMIT`], а остановиться велят за секунду.
 fn soon_noticed() -> ClientSettings {
     ClientSettings {
-        files_silent_seconds: 1,
-        downloads_silent_seconds: 1,
-        helpers_silent_seconds: 1,
+        files_silent_seconds: LIMIT,
+        downloads_silent_seconds: LIMIT,
+        helpers_silent_seconds: LIMIT,
         stuck_seconds: 1,
         ..ClientSettings::default()
     }
@@ -29,7 +34,7 @@ fn a_dead_disk_does_not_hold_the_row_even_if_nobody_stops_it() {
     let JobState::Failed { refusal } = state else {
         unreachable!()
     };
-    assert_eq!(refusal.details["seconds"], 1);
+    assert_eq!(refusal.details["seconds"], LIMIT);
     let state = bench.ended(next);
     assert!(matches!(state, JobState::Done { .. }), "{state:?}");
     disk.wakes("dead.wav");
@@ -51,7 +56,7 @@ fn a_slow_file_is_not_silent() {
     let relinking = bench.relink(slow.path().to_str().unwrap());
     let relinking = bench.orders(bench.owner, relink::RELINK, relinking);
     slow.wait_for_reader();
-    std::thread::sleep(Duration::from_millis(2_500));
+    std::thread::sleep(LONG_ENOUGH);
     let state = bench.job(relinking).state;
     assert!(is_running(&state), "{state:?}");
     let session = bench.host.session();
@@ -105,6 +110,11 @@ fn a_silent_neighbour_does_not_take_the_waiting_with_it() {
     bench.models.wait_for(HOLDER);
     let second = bench.orders(bench.owner, models::FETCH, input);
     assert_eq!(why(&bench.ended(first)), reasons::JOB_SILENT);
+    let deadline = Instant::now() + PATIENCE;
+    while bench.models.started().len() < 2 {
+        assert!(Instant::now() < deadline, "второй за дело не взялся");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     bench.models.finish(HOLDER, Ok(()));
     let state = bench.ended(second);
     assert!(matches!(state, JobState::Done { .. }), "{state:?}");
@@ -138,7 +148,7 @@ fn a_ready_result_waits_for_the_person_as_long_as_it_takes() {
     let bench = Bench::within(soon_noticed(), |_| ());
     bench.host.refuse_edits(NoEdits::Parting);
     let job = bench.orders(bench.owner, "file.linger", json!({}));
-    std::thread::sleep(Duration::from_millis(2_500));
+    std::thread::sleep(LONG_ENOUGH);
     let state = bench.job(job).state;
     assert!(is_running(&state), "{state:?}");
     bench.host.accept_edits(NoEdits::Parting);
@@ -151,15 +161,45 @@ fn a_ready_result_waits_for_the_person_as_long_as_it_takes() {
 fn a_dead_disk_at_the_second_try_is_noticed_too() {
     let bench = Bench::within(soon_noticed(), |_| ());
     bench.host.refuse_edits(NoEdits::Parting);
-    let [stuck, other] = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
+    let both = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
     bench.is_dead.store(true, Ordering::SeqCst);
     bench.host.accept_edits(NoEdits::Parting);
     bench.lingers.wait_for_work();
+    let [stuck, other] = bench.stuck_and_other(both);
     bench.is_dead.store(false, Ordering::SeqCst);
     assert_eq!(why(&bench.ended(stuck)), reasons::JOB_SILENT);
     let state = bench.ended(other);
     assert!(matches!(state, JobState::Done { .. }), "{state:?}");
     bench.lingers.open();
+}
+
+/// Предел молчания — самый короткий, какой можно выбрать, а сосед качает дольше. Тот, кто его ждёт, не молчит: ждать живого — тоже дело.
+#[test]
+fn waiting_for_a_neighbour_is_not_silence_at_any_limit() {
+    let limits = ClientSettings {
+        downloads_silent_seconds: 1,
+        ..soon_noticed()
+    };
+    let bench = Bench::within(limits, |_| ());
+    let input = json!({ "models": [HOLDER] });
+    let first = bench.orders(bench.owner, models::FETCH, input.clone());
+    bench.models.wait_for(HOLDER);
+    let second = bench.orders(bench.owner, models::FETCH, input);
+    let until = Instant::now() + LONG_ENOUGH;
+    while Instant::now() < until {
+        // Сосед жив, хотя сделанного не прибавляется: новостей от него у ждущего нет.
+        bench.models.bring(HOLDER, 0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for job in [first, second] {
+        let state = bench.job(job).state;
+        assert!(is_running(&state), "{state:?}");
+    }
+    bench.models.finish(HOLDER, Ok(()));
+    for job in [first, second] {
+        let state = bench.ended(job);
+        assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    }
 }

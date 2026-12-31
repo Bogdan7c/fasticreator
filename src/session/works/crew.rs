@@ -13,7 +13,10 @@ use super::{
 use kernel::{JobRun, StopFlag};
 use protocol::JobId;
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -100,6 +103,8 @@ pub(super) struct Crew {
     most: usize,
     /// Последний выданный номер и сами потоки.
     places: Mutex<(u64, Vec<Place>)>,
+    /// Система не дала нового потока: места есть, а занять их некому.
+    is_denied: AtomicBool,
 }
 
 impl Crew {
@@ -113,6 +118,7 @@ impl Crew {
             wait: staff.patience.wait,
             most: full + staff.patience.replaced,
             places: Mutex::default(),
+            is_denied: AtomicBool::new(false),
         }
     }
 
@@ -193,6 +199,14 @@ impl Crew {
         own.any(|place| place.busy.is_some())
     }
 
+    /// Чем занят тот, кто сдаёт отложенное.
+    #[cfg(test)]
+    pub fn handed_in(&self) -> Option<JobId> {
+        let (_, places) = &*self.places();
+        let mut own = places.iter().filter(|place| place.post == Post::HandsIn);
+        own.find_map(|place| Some(place.busy.as_ref()?.job))
+    }
+
     /// Под какими номерами ходят те, кого ещё ждут.
     #[cfg(test)]
     pub fn hands(&self) -> Vec<Hand> {
@@ -201,9 +215,16 @@ impl Crew {
         here.map(|place| place.hand).collect()
     }
 
-    /// Остался ли здесь хоть кто-то, кто работает.
+    /// Есть ли здесь кому работать. Место зависшего, на которое вот-вот встанет новый, — тоже руки: отказывать из-за мига между ними незачем.
     pub fn serves(&self, post: Post) -> bool {
-        serving(&self.places().1, post) > 0
+        let (_, places) = &*self.places();
+        let can_grow = places.len() < self.most && !self.is_denied.load(Ordering::Acquire);
+        serving(places, post) > 0 || can_grow
+    }
+
+    /// Дала ли система поток, когда просили в последний раз.
+    pub fn set_denied(&self, is_denied: bool) {
+        self.is_denied.store(is_denied, Ordering::Release);
     }
 
     pub fn look(&self, now: Instant) -> Looked {
@@ -259,5 +280,24 @@ const fn hands_at(at_once: AtOnce, post: Post) -> usize {
     match post {
         Post::Does(occupation) => at_once.of(occupation),
         Post::HandsIn => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::ClientSettings;
+
+    /// Зависшего уже не ждут, а новый на его место ещё не встал. Просьбу, которая пришла в этот миг, берут. Не дала система потока — отказывают.
+    #[test]
+    fn a_place_about_to_be_filled_still_serves() {
+        let crew = Crew::new(&ClientSettings::default().staff(), [Occupation::Files]);
+        let files = Post::Does(Occupation::Files);
+        assert_eq!(crew.short_of(), Some(files));
+        assert!(crew.serves(files));
+        crew.set_denied(true);
+        assert!(!crew.serves(files));
+        crew.join(files);
+        assert!(crew.serves(files), "этот поток уже есть");
     }
 }

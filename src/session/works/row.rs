@@ -126,6 +126,7 @@ impl Shared {
                 // Место освободилось, и смотритель мог ждать именно его.
                 shared.for_overseers.wake();
             });
+            self.crew.set_denied(thread.is_err());
             // Не встал — место снова пустое.
             let thread = thread.inspect_err(|_| self.crew.leave(hand))?;
             lock(&self.threads).push((hand, thread));
