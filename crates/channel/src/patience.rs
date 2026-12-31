@@ -107,6 +107,21 @@ fn is_hung_up<S>(_: &S, _: Watch) -> bool {
     false
 }
 
+/// Собеседник, закрывший связь, сроку не помеха. Системы Apple на закрытом с той стороны сокете срок назначить отказываются
+/// (`EINVAL`), а присланное до закрытия в нём ещё лежит: его читают без срока, потому что ждать там уже нечего.
+fn unless_gone(set: io::Result<()>, limit: Option<Duration>) -> io::Result<()> {
+    if cfg!(target_vendor = "apple") && is_refused_to_the_gone(&set, limit) {
+        return Ok(());
+    }
+    set
+}
+
+/// Нулевой срок стандартная библиотека отвергает тем же словом, но это ошибка спросившего.
+fn is_refused_to_the_gone(set: &io::Result<()>, limit: Option<Duration>) -> bool {
+    let is_invalid = |error: &io::Error| error.kind() == ErrorKind::InvalidInput;
+    set.as_ref().is_err_and(is_invalid) && limit != Some(Duration::ZERO)
+}
+
 macro_rules! sockets {
     ($($(#[$when:meta])* $name:ty),+ $(,)?) => {$(
         $(#[$when])*
@@ -116,11 +131,11 @@ macro_rules! sockets {
             }
 
             fn set_reading_limit(&self, limit: Option<Duration>) -> io::Result<()> {
-                self.set_read_timeout(limit)
+                unless_gone(self.set_read_timeout(limit), limit)
             }
 
             fn set_writing_limit(&self, limit: Option<Duration>) -> io::Result<()> {
-                self.set_write_timeout(limit)
+                unless_gone(self.set_write_timeout(limit), limit)
             }
 
             fn shut(&self, how: Shutdown) -> io::Result<()> {
@@ -204,5 +219,33 @@ pub(crate) fn in_one_word(error: io::Error) -> io::Error {
     match error.kind() {
         ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
         _ => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Отказ назначить срок прощают только ушедшему собеседнику: нулевой срок и прочие беды остаются ошибками.
+    #[test]
+    fn only_a_refusal_to_the_gone_is_forgiven() {
+        let refused = |kind: ErrorKind| Err(io::Error::from(kind));
+        let limit = Some(Duration::from_secs(1));
+        for forgiven in [limit, None] {
+            assert!(is_refused_to_the_gone(
+                &refused(ErrorKind::InvalidInput),
+                forgiven
+            ));
+        }
+        assert!(!is_refused_to_the_gone(&Ok(()), limit));
+        assert!(!is_refused_to_the_gone(
+            &refused(ErrorKind::NotConnected),
+            limit
+        ));
+        let zero = Some(Duration::ZERO);
+        assert!(!is_refused_to_the_gone(
+            &refused(ErrorKind::InvalidInput),
+            zero
+        ));
     }
 }

@@ -58,6 +58,19 @@ fn asking_twice_changes_nothing() {
     assert_eq!((state.is_playing, state.at), (false, at));
 }
 
+/// Медленный ответ не проматывает показ: иначе проверки рядом судили бы о монтаже, который успел доиграть.
+#[test]
+fn a_slow_answer_does_not_run_the_film_to_its_end() {
+    let mut desk = Desk::new();
+    desk.done("player.play", json!({}));
+    let slow = || std::thread::sleep(Duration::from_millis(300));
+    desk.bench.while_it_lives(slow);
+    let app = desk.app();
+    assert!(app.state.player.is_playing());
+    let at = app.state.player.playhead();
+    assert!(at < seconds(1.0), "{at:?}");
+}
+
 /// Кусок играют один раз и встают на его конце, в обе стороны.
 #[test]
 fn a_piece_is_played_once() {

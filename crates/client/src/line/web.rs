@@ -28,8 +28,8 @@ impl Web {
 impl Dial for Web {
     fn dial(&self) -> io::Result<Line> {
         let socket = TcpStream::connect_timeout(&self.0, SHAKE_HANDS_WITHIN)?;
-        socket.set_nodelay(true)?;
-        socket.set_read_timeout(Some(SHAKE_HANDS_WITHIN))?;
+        unless_gone(socket.set_nodelay(true))?;
+        unless_gone(socket.set_read_timeout(Some(SHAKE_HANDS_WITHIN)))?;
         let hangup = Socket(socket.try_clone()?);
         let half = Half::reading(socket)?;
         let address = format!("ws://{}/", self.0);
@@ -38,7 +38,7 @@ impl Dial for Web {
             HandshakeError::Failure(error) => plain(error),
             HandshakeError::Interrupted(_) => ErrorKind::TimedOut.into(),
         })?;
-        hangup.0.set_read_timeout(None)?;
+        unless_gone(hangup.0.set_read_timeout(None))?;
         let writing = socket.get_ref().writing_twin();
         let writing = WebSocket::from_raw_socket(writing, Role::Client, Some(config()));
         Ok(Line {
@@ -49,6 +49,17 @@ impl Dial for Web {
             incoming: Box::new(FramesIn(socket)),
             hangup: Box::new(hangup),
         })
+    }
+}
+
+/// Редактор мог отказать и закрыть связь раньше, чем её настроили. Системы Apple настраивать закрытый с той стороны сокет
+/// отказываются (`EINVAL`), а причина отказа в нём уже лежит, и прочитать её важнее.
+fn unless_gone(set: io::Result<()>) -> io::Result<()> {
+    match set {
+        Err(error) if cfg!(target_vendor = "apple") && error.kind() == ErrorKind::InvalidInput => {
+            Ok(())
+        }
+        set => set,
     }
 }
 
