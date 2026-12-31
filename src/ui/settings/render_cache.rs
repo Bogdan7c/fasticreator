@@ -71,7 +71,7 @@ pub(super) fn show(
         config,
         "Used for new frames. What is already made stays as it is.",
     );
-    heading(ui, config, view.measuring, actions);
+    heading(ui, config, (view.formats, view.measuring), actions);
     table(ui, config, view.formats, &mut wanted);
     ui.add_space(6.0);
     ui.colored_label(theme.text_secondary, good_for(style.format));
@@ -164,7 +164,7 @@ fn what(ui: &mut Ui, config: &AppConfig, wanted: &mut RenderCacheSettings) {
 fn heading(
     ui: &mut Ui,
     config: &AppConfig,
-    measuring: Option<Measuring>,
+    (formats, measuring): (&FormatTrials, Option<Measuring>),
     actions: &mut Vec<SettingsAction>,
 ) {
     ui.add_space(4.0);
@@ -177,6 +177,8 @@ fn heading(
             config.theme.text_primary,
         ));
         let text = match measuring {
+            // Все пробы сорвались: чисел нет ни одного.
+            None if formats.is_blank() => "not measured yet".to_owned(),
             None => "measured on this computer".to_owned(),
             Some(Measuring { format: None, .. }) => "waiting for the video card…".to_owned(),
             Some(Measuring {
@@ -217,7 +219,10 @@ fn table(
         wanted.video = None;
     }
     for format in FilmFormat::ALL {
-        let numbers = Numbers::Of(format, formats.of(format));
+        let numbers = match (formats.of(format), formats.broken(format)) {
+            (None, Some(_)) => Numbers::Unfinished(format),
+            (verdict, _) => Numbers::Of(format, verdict),
+        };
         let is_chosen = wanted.video == Some(format);
         if format_row(ui, config, name(format), numbers, is_chosen) {
             wanted.video = Some(format);
@@ -231,6 +236,8 @@ enum Numbers {
     /// Строка Auto: её числа — это числа выбранного ею формата, они есть ниже.
     Hidden,
     Of(FilmFormat, Option<Verdict>),
+    /// Проба сорвалась и ничего о формате не сказала.
+    Unfinished(FilmFormat),
 }
 
 /// Строка таблицы. Отвечает, выбрали ли её.
@@ -278,16 +285,24 @@ fn format_row(
     let clicked = row.clicked();
     if is_broken {
         row.on_hover_text("This computer cannot write or read this format");
+    } else if matches!(numbers, Numbers::Unfinished(_)) {
+        row.on_hover_text(
+            "The check did not finish and says nothing about this format. Measure again",
+        );
     }
     clicked && !is_chosen
 }
 
 fn numbers_text(numbers: Numbers) -> (String, String, String, &'static str) {
-    let Numbers::Of(format, verdict) = numbers else {
-        return Default::default();
+    let dash = || "—".to_owned();
+    let (format, verdict) = match numbers {
+        Numbers::Hidden => return Default::default(),
+        Numbers::Unfinished(format) => {
+            return ("no answer".to_owned(), dash(), dash(), color_of(format));
+        }
+        Numbers::Of(format, verdict) => (format, verdict),
     };
     let color = color_of(format);
-    let dash = || "—".to_owned();
     match verdict {
         Some(Verdict::Works(trial)) => {
             let milliseconds = |time: std::time::Duration| {

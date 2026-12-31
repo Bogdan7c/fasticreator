@@ -4,7 +4,7 @@ use crate::{
     error::{EngineError, Result},
     ff::stream_header::describe_by_first_packet,
 };
-use ffmpeg_next::{Dictionary, Packet, Rational, encoder, ffi, format};
+use ffmpeg_next::{Dictionary, Error, Packet, Rational, encoder, ffi, format};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Muxer {
@@ -53,7 +53,7 @@ impl Muxer {
     pub(crate) fn add_stream(
         &mut self,
         codec: ffmpeg_next::Codec,
-    ) -> std::result::Result<format::stream::StreamMut<'_>, ffmpeg_next::Error> {
+    ) -> std::result::Result<format::stream::StreamMut<'_>, Error> {
         self.output.add_stream(codec)
     }
 
@@ -118,7 +118,11 @@ impl Muxer {
         }
         // Неизвестные контейнеру параметры FFmpeg возвращает обратно: здесь их не бывает.
         let header = self.output.write_header_with(options).map(|_| ());
-        header.map_err(|error| self.failure(error))
+        header.map_err(|error| match error {
+            // Не диск подвёл: такой дорожки в этом контейнере не бывает.
+            Error::InvalidData | Error::Other { errno: ffi::EINVAL } => super::encode_error(error),
+            error => self.failure(error),
+        })
     }
 
     fn write(&mut self, queued: QueuedPacket) -> Result<()> {
@@ -156,8 +160,8 @@ pub(crate) fn drain(
         let mut packet = Packet::empty();
         match encoder.receive_packet(&mut packet) {
             Ok(()) => write(packet)?,
-            Err(ffmpeg_next::Error::Eof) => return Ok(()),
-            Err(ffmpeg_next::Error::Other { errno }) if errno == ffi::EAGAIN => return Ok(()),
+            Err(Error::Eof) => return Ok(()),
+            Err(Error::Other { errno }) if errno == ffi::EAGAIN => return Ok(()),
             Err(error) => return Err(super::encode_error(error)),
         }
     }

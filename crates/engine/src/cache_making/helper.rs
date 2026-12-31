@@ -4,18 +4,16 @@ use super::{
     needs::masks_to_make,
     process::Word,
     task::{CacheTask, EdgesTask},
+    trials,
 };
 use crate::model::knowledge::Knowledge;
 use crate::{
-    cache_folder::{cache_folder, cache_home},
     cutouts::CutoutRecipe,
     ears::hear_for_motions,
-    file_paces::{FileNote, FilePaces},
-    format_trials::{FormatTrials, Verdict},
     helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line},
     mask_making::{clip_cut_by, not_cut_out},
     model::project::Project,
-    project_file, recipe_check,
+    project_file,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
     smooth_frames::SmoothRecipe,
     steady_making::{ReadyPaths, needs_of, settled},
@@ -25,8 +23,8 @@ use media_engine::{
     denoise::{NoiseLook, make_clean},
     detail::{DetailLook, make_detailed},
     error::EngineError,
-    films::{FilmFormat, FilmRecipe, FilmStyle, try_format, try_recipe},
-    proxies::{file_pace, make_proxy},
+    films::FilmStyle,
+    proxies::make_proxy,
     smooth::{SmoothPart, make_smooth},
     steady::{make_edges, steady_now},
     time::MediaTime,
@@ -36,7 +34,6 @@ use media_engine::{
 use std::{
     cell::RefCell,
     io::{BufRead, BufReader, Write},
-    path::Path,
     process::ExitCode,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -189,10 +186,11 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
         CacheTask::Smooth { part, style } => draw_smooth(&gpu, part, *style, orders, &mut report),
         CacheTask::Frames(task) => frames::make(&gpu, task, orders, &mut report),
         CacheTask::Weigh(task) => frames::weigh(&gpu, task, orders, &mut report),
-        CacheTask::Trial { format } => measure(&gpu, *format),
-        CacheTask::Check { recipe } => check(&gpu, recipe),
+        CacheTask::Trial { format } => trials::measure(&gpu, *format, orders, &mut report),
+        CacheTask::Check { recipe } => trials::check(&gpu, recipe, orders, &mut report),
         CacheTask::WeighFile { source, from } => {
-            weigh_file(&gpu, source, MediaTime::from_ticks(*from), orders)
+            let from = MediaTime::from_ticks(*from);
+            trials::weigh_file(&gpu, source, from, orders, &mut report)
         }
         CacheTask::Proxy { part, recipe } => {
             let shelf = proxy_shelf(part.look);
@@ -264,20 +262,8 @@ fn draw_smooth(
     )?)
 }
 
-/// Пробует формат и кладёт итог туда, где его ждёт окно. Просьб не слушает: проба короткая.
-fn measure(gpu: &Gpu, format: FilmFormat) -> Result<(), Failure> {
-    let style = FilmStyle {
-        format,
-        ..FilmStyle::default()
-    };
-    let trial = try_format(gpu, cache_home(), style)?;
-    let trials = FormatTrials::of_card(&gpu.card());
-    trials.remember(format, Verdict::Works(trial));
-    Ok(())
-}
-
 /// Кодер выбрал владелец, и поправить дело может только он: причину он узнаёт словами FFmpeg.
-fn recipe_failure(error: EngineError) -> Failure {
+pub(super) fn recipe_failure(error: EngineError) -> Failure {
     match error {
         EngineError::Encode(reason) | EngineError::InvalidRequest(reason) => {
             eprintln!("cache: {reason}");
@@ -285,21 +271,6 @@ fn recipe_failure(error: EngineError) -> Failure {
         }
         error => error.into(),
     }
-}
-
-/// Пробует запись, которую описал владелец. Ответ ждёт окно.
-fn check(gpu: &Gpu, recipe: &FilmRecipe) -> Result<(), Failure> {
-    let trial = try_recipe(gpu, cache_home(), recipe).map_err(recipe_failure)?;
-    let kept = recipe_check::remember(&cache_folder(recipe_check::FOLDER), recipe, trial);
-    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
-}
-
-fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Result<(), Failure> {
-    let pace = file_pace(gpu, source, from, &orders.is_cancelled)?;
-    let note = pace.map_or(FileNote::NeedsNoProxy, FileNote::Takes);
-    let mut paces = FilePaces::of_card(&gpu.card());
-    let kept = paces.remember(source, note);
-    kept.map_err(|error| Failure::from(format!("The result cannot be saved: {error}")))
 }
 
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.

@@ -6,7 +6,7 @@ use super::recipe::{CONTAINERS, FilmRate, FilmRecipe};
 use crate::{
     error::{EngineError, Result},
     export::{
-        Container, encode_error,
+        Container, Step, encode_error,
         muxer::{Muxer, drain},
     },
     ff::hardware::{EncoderPicture, EncoderSurfaces},
@@ -287,17 +287,18 @@ impl ProcessorTrack {
         ready.set_color_primaries(color::Primaries::BT709);
         ready.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
         self.encoder.send_frame(&ready).map_err(encode_error)?;
-        self.drain(muxer)
+        self.drain(muxer, &mut || Ok(()))
     }
 
-    pub(super) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
+    pub(super) fn finish(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
         self.encoder.send_eof().map_err(encode_error)?;
-        self.drain(muxer)
+        self.drain(muxer, step)
     }
 
-    fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
+    fn drain(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
         drain(&mut self.encoder, |packet| {
-            muxer.write_picture(packet, self.stream, self.time_base)
+            muxer.write_picture(packet, self.stream, self.time_base)?;
+            step()
         })
     }
 }
