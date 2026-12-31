@@ -1,7 +1,6 @@
 //! Тексты о распознавании речи и о моделях для него.
-use super::{engine_error_text, size_text};
+use super::size_text;
 use crate::model::time::Time;
-use media_engine::error::EngineError;
 use model_store::{Model, Terms};
 use std::path::Path;
 
@@ -94,13 +93,4 @@ pub(crate) fn gaps_shortened(count: usize, shorter: Time) -> String {
 
 pub(crate) fn downloaded_text(done: u64, total: u64) -> String {
     format!("{} of {}", size_text(done), size_text(total))
-}
-
-pub(crate) fn speech_error_text(error: &EngineError) -> String {
-    match error {
-        EngineError::Neural(_) => "The speech model could not run on the graphics card. \
-             Close other programs that use it, or choose a smaller model."
-            .to_owned(),
-        other => engine_error_text(other),
-    }
 }

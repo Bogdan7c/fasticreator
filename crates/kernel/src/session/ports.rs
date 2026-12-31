@@ -9,7 +9,7 @@ use crate::{
 use document::model::{identity::IdentitySource, project::Place};
 use operations::{Access, Content};
 use protocol::{
-    Capability, ClientId, Delivery, OperationId, Page, Refusal, RefusalCode, Right, Value,
+    Capability, ClientId, Delivery, JobId, OperationId, Page, Refusal, RefusalCode, Right, Value,
     VariantId,
 };
 use std::{
@@ -74,6 +74,21 @@ pub enum Acted {
     Ordered(Box<JobOrder>),
     /// Дело из нескольких долгих. Заведут все или ни одной, а ответят номерами: `jobs`, в том же порядке.
     OrderedAll(Box<JobSeries>),
+}
+
+impl Acted {
+    /// То же, но ни одной из этих работ не начинать раньше, чем кончатся `jobs`.
+    pub(super) fn starting_after(mut self, jobs: &[JobId]) -> Self {
+        match &mut self {
+            Self::Done(_) => {}
+            Self::Ordered(order) => order.after.extend(jobs),
+            Self::OrderedAll(series) => {
+                let orders = series.jobs.iter_mut();
+                orders.for_each(|own| own.order.after.extend(jobs));
+            }
+        }
+        self
+    }
 }
 
 /// Действия вне документа: сохранить, открыть, вывести, показать, поменять настройку.

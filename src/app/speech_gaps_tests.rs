@@ -250,7 +250,9 @@ fn unheard_speech_is_not_a_pause() {
     let reach = |speech: &FakeSpeech| speech.state().wanted.last().unwrap().reach;
     assert_eq!(reach(&speech), Reach::Stored);
     window.click("Pauses");
-    assert_eq!(reach(&speech), Reach::Everything, "остальное дослушивается");
+    window.wait_until("остальное дослушивается", |_| {
+        reach(&speech) == Reach::Everything
+    });
     speech.state().progress = Some(SpeechProgress::Working(0.5));
     window.settle();
     assert!(!is_shown(&window, "Pause 2.0 s"));

@@ -63,6 +63,11 @@ impl Fetching {
         }
     }
 
+    /// Само скачивание: просьбу, которой нужны эти модели, ставят за ним.
+    pub(super) const fn work(&self) -> &Ticket {
+        &self.work
+    }
+
     /// Скачанное остаётся на диске, и в другой раз продолжат с того же места.
     pub(super) fn stop(&self, window: &WindowController) {
         window.stop_work(&self.work);

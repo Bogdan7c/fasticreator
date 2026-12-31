@@ -34,7 +34,6 @@ service | src/app/services.rs | dyn VeilMaking | 1 | CORE-05 | исполнит�
 service | src/app/steadiness.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/tracking_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
-service | src/app/transcript.rs | background.cleaning_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/variant_comparer.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/veils.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/voice_actions.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

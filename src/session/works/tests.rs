@@ -20,6 +20,7 @@ mod self_ordered;
 mod series;
 mod silence;
 mod sound;
+mod speech;
 mod stands;
 mod voices;
 

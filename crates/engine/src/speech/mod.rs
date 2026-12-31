@@ -7,82 +7,58 @@
 pub mod fake;
 mod montage;
 
-pub use montage::SpokenMontage;
+pub use media_engine::transcript::{Hearing, ListeningMeans};
+pub use montage::{SpeechMaterial, SpokenMontage, speech_print};
+use std::path::Path;
 
-use super::{cache_care::CacheKind, cache_folder::cache_folder};
-use media_engine::{
-    Neural,
-    error::EngineError,
-    transcript::{Listener, Reach, SpeechNeed, SpeechProgress, Transcriber, Transcripts},
-};
-use std::path::PathBuf;
+use media_engine::transcript::{Listener, Reach, Sign, SpeechNeed, SpeechProgress, Transcripts};
 
-const TEXTS_FOLDER: &str = CacheKind::Transcripts.folder();
-
-/// Тот, кто слушает речь открытого монтажа.
-pub trait SpeechListening {
-    /// Папка с готовыми текстами.
-    fn shelf(&self) -> PathBuf;
+/// Речь открытого проекта: что заказано и что уже слышно. Слушает её не тот, кто заказывает, а тот, кто позвал [`listen`](Self::listen).
+pub trait SpeechListening: Send + Sync {
+    /// На месте ли файл: о пропавшем не просят. Ходит на диск.
+    fn is_here(&self, source: &Path) -> bool;
     /// Говорит, что нужно теперь; прежние просьбы забываются. После неудачи пробует снова.
-    fn want(&mut self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach);
-    /// Бросает работу и забывает услышанное: на диске оно остаётся.
-    fn stop(&mut self);
+    fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach);
+    /// Забывает и заказ, и услышанное: на диске оно остаётся.
+    fn stop(&self);
     fn transcripts(&self) -> Transcripts;
     /// `None`: ничего не заказано.
     fn progress(&self) -> Option<SpeechProgress>;
+    /// Слушает заказанное, пока не станет известно всё или пока `watch` не ответит, что хватит.
+    fn listen(&self, means: &ListeningMeans<'_>, watch: &mut dyn FnMut(Sign) -> bool);
 }
 
-/// Настоящее распознавание: нейросеть на видеокарте окна.
-pub struct GpuSpeech {
-    shelf: PathBuf,
-    transcriber: Transcriber,
-}
-
-impl GpuSpeech {
-    /// `wake` будит окно, когда появился новый текст.
-    pub fn new(
-        neural: Neural,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, EngineError> {
-        Self::with_shelf(cache_folder(TEXTS_FOLDER), neural, wake)
+/// Настоящее распознавание: нейросеть на видеокарте.
+impl SpeechListening for Hearing {
+    fn is_here(&self, source: &Path) -> bool {
+        source.exists()
     }
 
-    fn with_shelf(
-        shelf: PathBuf,
-        neural: Neural,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, EngineError> {
-        let transcriber = Transcriber::start(neural, wake)
-            .map_err(|error| EngineError::Neural(error.to_string().into()))?;
-        Ok(Self { shelf, transcriber })
-    }
-}
-
-impl SpeechListening for GpuSpeech {
-    fn shelf(&self) -> PathBuf {
-        self.shelf.clone()
+    fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
+        Self::want(self, listener, needs, reach);
     }
 
-    fn want(&mut self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
-        self.transcriber.want(listener, needs, reach);
-    }
-
-    fn stop(&mut self) {
-        self.transcriber.stop();
+    fn stop(&self) {
+        Self::stop(self);
     }
 
     fn transcripts(&self) -> Transcripts {
-        self.transcriber.transcripts()
+        Self::transcripts(self)
     }
 
     fn progress(&self) -> Option<SpeechProgress> {
-        self.transcriber.progress()
+        Self::progress(self)
+    }
+
+    fn listen(&self, means: &ListeningMeans<'_>, watch: &mut dyn FnMut(Sign) -> bool) {
+        Self::listen(self, means, watch);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache_care::{CacheCare, CacheKind};
     use crate::model::media::{MediaSourceSpec, MediaStreams};
     use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed};
     use crate::model::speech_fixes::SpeechFixes;
@@ -90,7 +66,12 @@ mod tests {
     use crate::test_support::DirectEdits;
     use crate::test_support::TempDir;
     use crate::{automation::SoundAutomation, plan::PlaybackPlan};
-    use media_engine::test_support::{gpu, media, tiny_speech_model, tiny_timing_model};
+    use media_engine::Neural;
+    use media_engine::{
+        error::EngineError,
+        test_support::{gpu, media, tiny_speech_model, tiny_timing_model},
+        time::MediaTime,
+    };
     use std::{
         collections::HashSet,
         time::{Duration, Instant},
@@ -134,24 +115,22 @@ mod tests {
         let words = folder.path().join("words");
         tiny_timing_model(&words);
         let neural = Neural::start(gpu(), || {}).unwrap();
-        let shelf = folder.path().join("texts");
-        let mut speech = GpuSpeech::with_shelf(shelf, neural, || {}).unwrap();
+        let speech = Hearing::default();
         let listener = Listener {
             model: "tiny".into(),
             files,
             words: Some(words),
-            shelf: speech.shelf(),
+            shelf: folder.path().join("texts"),
         };
         speech.want(listener, montage.needs(Time::ZERO), Reach::Everything);
+        let network = || Ok(neural.clone());
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &|write| write(),
+        };
         let start = Instant::now();
-        loop {
-            match speech.progress().unwrap() {
-                SpeechProgress::Ready => break,
-                SpeechProgress::Working(_) => assert!(start.elapsed() < Duration::from_secs(60)),
-                other => panic!("{other:?}"),
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        speech.listen(&means, &mut |_| start.elapsed() < Duration::from_secs(60));
+        assert_eq!(speech.progress(), Some(SpeechProgress::Ready));
         let heard: Vec<_> = speech.transcripts().of(&source).cloned().collect();
         assert!(!heard.is_empty(), "крошечная модель промолчала");
         let lines = montage.text(&speech.transcripts()).lines;
@@ -166,5 +145,61 @@ mod tests {
             assert_eq!(line.words[0].start, line.start);
             assert_eq!(line.words.last().unwrap().end, line.end);
         }
+    }
+
+    /// Тексты стёрли посреди работы. С диска ушло только то, что на нём уже лежало, и сказано об этом честно: другой раз этот участок разбирают снова. Участок, который
+    /// писали следом, цел. Файл молчит: его ответы ложатся на полку так же, а видеокарта для них не нужна.
+    #[test]
+    fn a_cleared_shelf_loses_only_what_was_on_it() {
+        let source = media(
+            "speech-cleared.wav",
+            "-f lavfi -i anullsrc=r=16000:cl=mono -t 300 -c:a pcm_s16le",
+        );
+        let folder = TempDir::new("speech-cleared");
+        let care = CacheCare::of(folder.path().join("cache"));
+        let kind = CacheKind::Transcripts;
+        let listener = Listener {
+            model: "tiny".into(),
+            files: folder.path().join("model"),
+            words: None,
+            shelf: care.folder(kind),
+        };
+        let network = || Err(EngineError::Neural("тишину слушать незачем".into()));
+        let on_shelf = |write: &mut dyn FnMut()| {
+            let _writing = care.write(kind, &|| false);
+            write();
+        };
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &on_shelf,
+        };
+        let need = |end| SpeechNeed {
+            source: source.clone(),
+            start: MediaTime::ZERO,
+            end: MediaTime::from_secs_f64(end),
+            focus: MediaTime::ZERO,
+        };
+        let speech = Hearing::default();
+        speech.want(listener.clone(), vec![need(300.0)], Reach::Everything);
+        let start = Instant::now();
+        let mut freed = 0;
+        speech.listen(&means, &mut |_| {
+            if freed == 0 {
+                // Ничего ещё не дописано — стирать нечего, и пробуют снова.
+                freed = care.clear(&[kind], &|| false).freed;
+            }
+            start.elapsed() < Duration::from_secs(60)
+        });
+        assert!(freed > 0, "на полку так ничего и не легло");
+        assert_eq!(speech.progress(), Some(SpeechProgress::Ready));
+        let again = |reach| {
+            let speech = Hearing::default();
+            speech.want(listener.clone(), vec![need(300.0)], reach);
+            speech.listen(&means, &mut |_| true);
+            speech.progress().unwrap()
+        };
+        assert_eq!(again(Reach::Stored), SpeechProgress::Missing);
+        assert_eq!(again(Reach::Everything), SpeechProgress::Ready);
+        assert_eq!(again(Reach::Stored), SpeechProgress::Ready);
     }
 }

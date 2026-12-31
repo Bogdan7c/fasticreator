@@ -614,6 +614,7 @@ impl EditorApp {
                     fonts: crate::drawings::fonts_with(fonts),
                     cache: services.cache_care,
                     cleaner: services.cleaner,
+                    ear: services.speech,
                 },
                 &afresh,
             ),
@@ -698,7 +699,7 @@ impl EditorApp {
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
-                services.speech,
+                engine_ports.speech().clone(),
                 engine_ports.known_models().clone(),
                 workspace.settings().speech_model.as_deref(),
             ),
@@ -1089,7 +1090,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_tracking(ui.ctx());
-        self.follow_transcript(ui.ctx());
+        self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache();
         self.follow_kept_physics(ui.ctx());

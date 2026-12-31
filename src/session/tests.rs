@@ -109,6 +109,9 @@ fn everything_outside_the_document_is_in_the_guide() {
             "engine.",
             "media.imports",
             "models.",
+            "speech.gaps",
+            "speech.status",
+            "speech.words",
             "table.problems",
             "voice.status",
         ]

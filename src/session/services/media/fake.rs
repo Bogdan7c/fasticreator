@@ -4,11 +4,13 @@ use super::{
     clean_voices::{Cleaner, NotCleaned},
     hear::{Ears, HearInput, path_of},
     import::MediaImportInput,
+    speech::Speech,
     voice::VoiceInput,
 };
 use crate::{
     drawings::{ReadDrawing, fonts_with},
     editor::{CompoundEdit, EditorCommand},
+    engine::{models::fake::FakeModels, speech::fake::FakeSpeech},
     media::simulated_waveform,
     model::{
         ear::SoundSpectrum,
@@ -21,7 +23,7 @@ use crate::{
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::works::{
-        DraftBook,
+        DraftBook, ModelShelf,
         fake::{ENDLESS, spoken_film},
         proof::{Stage, Trial},
         proof_kinds as kinds,
@@ -29,7 +31,8 @@ use crate::{
     test_support::{DirectEdits as _, TempDir, performed},
 };
 use document::editor::Rehearsal;
-use media_engine::error::EngineError;
+use media_engine::{error::EngineError, transcript::SpeechProgress};
+use model_store::Presence;
 use operations::wire::ids::Numbered as _;
 use protocol::{Value, VariantId};
 use serde_json::json;
@@ -407,4 +410,30 @@ pub fn trial_of_voice() -> Trial {
         json!(VoiceInput::of(clip)),
         [&*lacks(&[], kinds::NOTES)],
     )
+}
+
+/// Модели на месте, и всё уже расслышано. Чем кончится просьба, от монтажа не зависит: слова отдаёт чтение.
+pub fn trial_of_speech() -> Trial {
+    let trial = Stage::of(spoken_film().0, json!({}), [&*lacks(&[], kinds::NOTES)]);
+    let Trial::On(mut stage) = trial else {
+        return trial;
+    };
+    let models = FakeModels::default();
+    let shelf = ModelShelf::new(Arc::new(models.clone()));
+    for (_, model) in shelf.known().catalogue().all() {
+        models.put(&model.id, Presence::Ready);
+    }
+    shelf.look_at_all();
+    stage.tools.models = shelf;
+    let ear = FakeSpeech::default();
+    ear.state().at_once = Some(SpeechProgress::Ready);
+    let texts = "/nonexistent/transcripts".into();
+    let afresh = stage.tools.afresh.clone();
+    stage.tools.media.memory.speech = Speech::new(Arc::new(ear), texts, afresh);
+    Trial::On(stage)
+}
+
+/// Перестать слушать можно в любом монтаже.
+pub fn trial_of_stop() -> Trial {
+    Stage::of(spoken_film().0, json!({}), [&*lacks(&[], kinds::NOTES)])
 }

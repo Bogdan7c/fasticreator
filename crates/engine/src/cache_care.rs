@@ -114,6 +114,11 @@ impl CacheCare {
         }
     }
 
+    /// Папка такой полки.
+    pub fn folder(&self, kind: CacheKind) -> PathBuf {
+        self.home.join(kind.folder())
+    }
+
     /// Что о нём известно.
     pub const fn fill(&self) -> &CacheFill {
         &self.fill

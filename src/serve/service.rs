@@ -13,6 +13,7 @@ use crate::{
         cache_folder::cache_home,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, exports::Finished},
+        speech::{Hearing, SpeechListening},
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -98,6 +99,8 @@ pub(super) struct Hands {
     pub drafts: DraftBook,
     /// Кто чистит голоса клипов.
     pub cleaner: Cleaner,
+    /// Кто слушает речь.
+    pub ear: Arc<dyn SpeechListening>,
 }
 
 impl Service {
@@ -112,6 +115,7 @@ impl Service {
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
             cleaner: by_network(),
+            ear: Arc::new(Hearing::default()),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -132,6 +136,7 @@ impl Service {
             examine,
             drafts,
             cleaner,
+            ear,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -167,6 +172,7 @@ impl Service {
                     fonts,
                     cache: CacheCare::of(cache_home().clone()),
                     cleaner,
+                    ear,
                 },
                 &afresh,
             ),

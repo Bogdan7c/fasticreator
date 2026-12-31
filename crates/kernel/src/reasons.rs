@@ -174,6 +174,9 @@ operations::reasons! {
     MEDIA_NOT_WANTED = "media.not_wanted", "Пока файл читали, того, для чего его просили, не стало.";
     DRAWING_UNREADABLE = "drawing.unreadable", "Файл — не рисунок SVG, или нарисовать в нём нечего. Что с ним не так, сказано в why.";
     TABLE_UNREADABLE = "table.unreadable", "Таблица не прочиталась. Что с ней не так, сказано в why.";
+    SPEECH_MODEL_MISSING = "speech.model_missing", "Слушать нечем: моделей на этом компьютере нет. Готовый вход для models.fetch — в fetch, сколько качать — в bytes.";
+    SPEECH_NOT_RUN = "speech.not_run", "Нейросеть не пошла на видеокарте: не хватило памяти или карты нет. Закройте то, что её занимает, или выберите модель поменьше.";
+    SPEECH_STOPPED = "speech.stopped", "Слушать велели перестать: speech.stop. Расслышанное осталось.";
     VOICE_NOT_CLEANED = "voice.not_cleaned", "У этого клипа очистка голоса выключена или голоса из файла у него нет. Включает её clip.set_voice_care.";
     TABLE_IS_WORKBOOK = "table.is_workbook", "Книги электронных таблиц не читаются. Сохраните её как CSV и ввезите этот файл.";
 
@@ -236,7 +239,7 @@ operations::reasons! {
     PLAYER_NOT_LOADED = "player.not_loaded", "Монтаж в проигрыватель ещё не загружен. Повторить немного позже.";
     PLAYER_NOTHING_TO_PLAY = "player.nothing_to_play", "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.";
     PLAYER_SPEED = "player.no_such_speed", "Такой скорости у показа не бывает. Пределы — в least и most, назад играют с тем же числом и минусом.";
-    SPEECH_NOT_HEARD = "speech.not_heard", "Речь монтажа ещё не расслышана целиком: слов в ней не найти. Слушает её человек, кнопкой в окне.";
+    SPEECH_NOT_HEARD = "speech.not_heard", "Речь монтажа ещё не расслышана целиком: слов в ней не найти. Слушает её speech.transcribe или человек, кнопкой в окне.";
     SPEECH_NO_WORDS = "speech.no_words", "В этом отрезке никто не говорит.";
 
     // Работы.

@@ -101,7 +101,6 @@ look.add	ещё не сделано
 look.forget	ещё не сделано
 look.remove	ещё не сделано
 look.rename	ещё не сделано
-marker.add	ещё не сделано
 marker.delete	ещё не сделано
 marker.move	ещё не сделано
 marker.rename	ещё не сделано
@@ -180,6 +179,8 @@ shelf.import	ещё не сделано
 shelf.remove	ещё не сделано
 shelf.rename	ещё не сделано
 sound.hear	нет пути в окне
+speech.stop	ещё не сделано
+speech.transcribe	ещё не сделано
 table.add	ещё не сделано
 table.add_column	та же дорога, что table.write_cell
 table.insert_row	та же дорога, что table.write_cell
@@ -223,7 +224,6 @@ track.set_ducking	ещё не сделано
 track.set_effect_enabled	ещё не сделано
 track.set_locked	та же дорога, что track.set_muted
 track.set_role	ещё не сделано
-track.set_solo	та же дорога, что track.set_muted
 track.set_visible	та же дорога, что track.set_muted
 track.set_volume	ещё не сделано
 tracking.add	ещё не сделано

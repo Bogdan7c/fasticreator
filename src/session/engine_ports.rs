@@ -4,7 +4,7 @@ use super::{
     ClientSettings,
     services::media::{
         Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
-        voice::by_network,
+        speech::Speech, voice::by_network,
     },
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
@@ -23,6 +23,7 @@ use crate::{
             exports::{ExportActions, ExportWorker, Finished},
         },
         shelves::Shelves,
+        speech::Hearing,
     },
     export::{ExportDesk, HelperProcess},
     model::time::Time,
@@ -78,6 +79,7 @@ impl EnginePorts {
                     fonts: fonts_with(None),
                     cache: CacheCare::of("/nonexistent".into()),
                     cleaner: by_network(),
+                    ear: Arc::new(Hearing::default()),
                 },
                 &afresh,
             ),
@@ -100,6 +102,11 @@ impl EnginePorts {
     /// Сколько занято в кеше и не пора ли его прибрать.
     pub fn cache(&self) -> &CacheShelf {
         &self.works.tools().media.memory.cache
+    }
+
+    /// Что расслышано в речи и чего ещё хотят.
+    pub fn speech(&self) -> &Speech {
+        &self.works.tools().media.memory.speech
     }
 
     /// Какие голоса клипов уже чистые.

@@ -10,6 +10,7 @@ use crate::{
         ports::{Kit, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
+        speech::fake::FakeSpeech,
     },
     export::ExportDesk,
     media::simulated_report,
@@ -22,6 +23,7 @@ use crate::{
     session::services::media::{
         ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices,
     },
+    spoken::gaps::GapRules,
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
@@ -211,6 +213,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
                 fonts: crate::drawings::fonts_with(None),
                 cache: CacheCare::of("/nonexistent".into()),
                 cleaner: FakeVoices::default().cleaner(),
+                ear: Arc::new(FakeSpeech::default()),
             },
             &afresh,
         ),
@@ -240,6 +243,13 @@ pub fn settings() -> Choices {
                 limit: u64::MAX,
                 keep_outdated: None,
                 keep_unused: None,
+            },
+            speech_model: None,
+            gaps: GapRules {
+                shortens_pauses: true,
+                longer_than: Time::from_ticks(TICKS_PER_SECOND),
+                leave: Time::from_ticks(TICKS_PER_SECOND / 4),
+                cuts_hums: true,
             },
         },
     })

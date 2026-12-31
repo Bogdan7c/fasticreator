@@ -29,7 +29,7 @@ use crate::{
         shelves::{FootageLooks, Shelves, steady_shelf},
         solids::SolidsWorks,
         sound_graphs::{SoundChoices, SoundGraphs},
-        speech::{GpuSpeech, SpeechListening},
+        speech::{Hearing, SpeechListening},
         steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
         veil_making::{GpuVeilMaking, VeilMaking},
@@ -82,7 +82,8 @@ pub(super) struct EngineServices {
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
-    pub(super) speech: Box<dyn SpeechListening>,
+    /// Кто слушает речь.
+    pub(super) speech: Arc<dyn SpeechListening>,
     /// Каталог моделей. Он один на программу: им же работают службы.
     pub(super) models: Arc<dyn ModelLibrary>,
     /// Как читают файл, который просят у служб.
@@ -147,9 +148,6 @@ impl EngineServices {
         // готовый кусок работы.
         let neural = media_engine::Neural::start(gpu.gpu.clone(), || {})
             .context("Не удалось запустить поток нейросетей")?;
-        let wake = gpu.wake.clone();
-        let speech = GpuSpeech::new(neural.clone(), move || wake())
-            .context("Не удалось запустить распознавание речи")?;
         let models = StoredModels::new(models_home()).context("Не прочитан каталог моделей")?;
         let wake = gpu.wake.clone();
         let veils = GpuVeilMaking::new(gpu.gpu.clone(), cache_limit, move || wake())
@@ -235,7 +233,7 @@ impl EngineServices {
             effect_tiles,
             scopes,
             samples,
-            speech: Box::new(speech),
+            speech: Arc::new(Hearing::default()),
             models: Arc::new(models),
             examine: examine_files(still_duration),
             drafts: DraftBook::at(drafts_home()),
@@ -342,7 +340,7 @@ impl EngineServices {
             effect_tiles,
             scopes: ScopeDesk::absent(),
             samples: SampleDesk::default(),
-            speech: Box::new(speech.clone()),
+            speech: Arc::new(speech.clone()),
             models: Arc::new(models.clone()),
             examine: files.examine(),
             // Файлы окно пишет в проверках по-настоящему, поэтому и книга настоящая. Одна на все: страница у каждого запуска своя.

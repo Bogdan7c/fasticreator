@@ -10,7 +10,7 @@ use super::service::crashed;
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
 use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
 use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError,
+    Arc, Condvar, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -25,6 +25,8 @@ pub struct Ticket(Arc<Own>);
 struct Own {
     stop: StopFlag,
     fate: Mutex<Fate>,
+    /// Просьба решилась: будит тех, кто её ждёт.
+    decided: Condvar,
 }
 
 #[derive(Debug)]
@@ -62,7 +64,12 @@ impl From<JobState> for Look {
 impl Ticket {
     fn of(stop: StopFlag, fate: Fate) -> Self {
         let fate = Mutex::new(fate);
-        Self(Arc::new(Own { stop, fate }))
+        let decided = Condvar::new();
+        Self(Arc::new(Own {
+            stop,
+            fate,
+            decided,
+        }))
     }
 
     /// Просьба, которую и составить не вышло.
@@ -72,6 +79,17 @@ impl Ticket {
 
     fn fate(&self) -> MutexGuard<'_, Fate> {
         self.0.fate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ждёт, пока просьбу составят, и называет её работы. Недолго, но не для окна.
+    fn placed(&self) -> Result<PlacedOrder, Refusal> {
+        let is_underway = |fate: &mut Fate| matches!(fate, Fate::Underway);
+        let fate = self.0.decided.wait_while(self.fate(), is_underway);
+        match &*fate.unwrap_or_else(PoisonError::into_inner) {
+            Fate::Taken(placed) => Ok(*placed),
+            Fate::Refused(refusal) => Err(refusal.clone()),
+            Fate::Underway => Err(crashed()),
+        }
     }
 
     /// Номер работы. `None` — его ещё или уже нет. Самому окну он ни к чему: работу оно знает по своей просьбе.
@@ -210,6 +228,7 @@ impl Drop for InHands {
                 *fate = Fate::Refused(crashed());
             }
         }
+        self.ticket.0.decided.notify_all();
         // Место свободно раньше, чем об ответе узнают.
         self.seat = None;
         self.told.wake();
@@ -228,6 +247,16 @@ impl Clerk {
 
     /// Просит и не ждёт. Просьба — о том, что в документе сейчас, а составится раньше та, что проще.
     pub fn ask(&self, action: Action) -> Ticket {
+        self.ask_then(action, None)
+    }
+
+    /// То же, но начнут работу не раньше, чем кончится `first`. Сорвалась та или её остановили — эта кончится отказом сама: следить за ними некому и не надо, окно может быть и
+    /// свёрнуто.
+    pub fn ask_after(&self, first: &Ticket, action: Action) -> Ticket {
+        self.ask_then(action, Some(first.clone()))
+    }
+
+    fn ask_then(&self, action: Action, first: Option<Ticket>) -> Ticket {
         let seat = Seat(Arc::clone(&self.busy));
         if self.busy.fetch_add(1, Ordering::AcqRel) >= AT_ONCE {
             let busy = Refusal::new(RefusalCode::Busy).because(reasons::TOO_MANY_ORDERS);
@@ -246,7 +275,12 @@ impl Clerk {
         };
         let thread = std::thread::Builder::new().name("works-order".to_owned());
         let thread = thread.spawn(move || {
-            in_hands.end(Placing::place(placing));
+            let first = first.map(|first| first.placed()).transpose();
+            let placed = first.and_then(|first| {
+                let jobs = first.into_iter().flat_map(PlacedOrder::jobs);
+                jobs.fold(placing, Placing::after).place()
+            });
+            in_hands.end(placed);
         });
         if let Err(error) = thread {
             eprintln!("Просьбу некому составить: {error}");

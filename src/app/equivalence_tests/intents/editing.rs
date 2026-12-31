@@ -3,7 +3,7 @@ use super::*;
 use crate::app::equivalence_tests::start::{TONE, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&SPLIT, &DELETE, &DIM, &LOCKED, &OFF, &BACKWARD];
+pub(super) const ALL: &[&Intent] = &[&SPLIT, &DELETE, &DIM, &LOCKED, &OFF, &BACKWARD, &MARKER];
 
 /// Монтаж: разрезать фигуру на второй секунде.
 const SPLIT: Intent = Intent {
@@ -86,6 +86,19 @@ const BACKWARD: Intent = Intent {
     ends: DONE,
 };
 
+/// Метка под плейхедом.
+const MARKER: Intent = Intent {
+    name: "метка",
+    covers: &["marker.add"],
+    start: Start::plain,
+    hand: |window, _| {
+        playhead_at_second(window, 1);
+        window.press(Modifiers::NONE, Key::M);
+    },
+    program: |speaker, _| ask(speaker, "marker.add", json!({ "at": "1s" })),
+    ends: DONE,
+};
+
 /// Отказ: фигура на запертой дорожке не удаляется.
 pub(super) const LOCKED: Intent = Intent {
     name: "удаление с запертой дорожки",
@@ -108,6 +121,11 @@ pub(super) const LOCKED: Intent = Intent {
     },
     ends: Ends::Refused("track.locked"),
 };
+
+#[test]
+fn a_marker_is_put_by_every_way() {
+    all_ways_agree(&MARKER);
+}
 
 #[test]
 fn a_split_is_the_same_by_every_way() {

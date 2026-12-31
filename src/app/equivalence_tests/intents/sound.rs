@@ -25,6 +25,7 @@ pub(super) const ALL: &[&Intent] = &[
     &INSTRUMENT_NAME,
     &CUT_WORD,
     &EVEN_VOICE,
+    &SOLO,
 ];
 
 /// Что звучит в тоне стенда по словам распознавателя: четыре слова по полсекунды с первой секунды.
@@ -39,6 +40,23 @@ const MUTE: Intent = Intent {
     program: |speaker, start| {
         let input = json!({ "track": start.track_of(start.tone), "muted": true });
         ask(speaker, "track.set_muted", input)
+    },
+    ends: DONE,
+};
+
+/// Звук: слушать одну дорожку.
+const SOLO: Intent = Intent {
+    name: "слушать одну дорожку",
+    covers: &["track.set_solo"],
+    start: Start::plain,
+    hand: |window, _| {
+        // Звуковая дорожка в проекте одна, а подпись кнопки кончается её именем.
+        window.harness.get_by_label_contains("Solo ").click();
+        window.settle();
+    },
+    program: |speaker, start| {
+        let input = json!({ "track": start.track_of(start.tone), "solo": true });
+        ask(speaker, "track.set_solo", input)
     },
     ends: DONE,
 };
@@ -236,6 +254,11 @@ const EVEN_VOICE: Intent = Intent {
     },
     ends: DONE,
 };
+
+#[test]
+fn a_track_is_heard_alone_by_every_way() {
+    all_ways_agree(&SOLO);
+}
 
 #[test]
 fn a_voice_is_evened_by_every_way() {

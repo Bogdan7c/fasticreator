@@ -434,6 +434,8 @@ impl WorkspaceSettings {
                     keep_outdated: self.storage.keep_outdated.period(),
                     keep_unused: self.storage.keep_unused.period(),
                 },
+                speech_model: self.speech_model.as_deref().map(Into::into),
+                gaps: self.gaps.rules(),
             },
         }
     }

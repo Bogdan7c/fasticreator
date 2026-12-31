@@ -7,6 +7,7 @@
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
+//! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
@@ -17,14 +18,19 @@ mod files_input;
 pub mod hear;
 pub mod import;
 pub mod pages;
+pub mod speech;
 mod under_import;
 pub mod voice;
 
 use crate::{
     drawings::SpareFonts,
-    engine::cache_care::CacheCare,
+    engine::{
+        cache_care::{CacheCare, CacheKind},
+        speech::SpeechListening,
+    },
     model::time::Time,
     session::works::{Afresh, Served},
+    spoken::gaps::GapRules,
 };
 use cache::{CacheRules, CacheShelf};
 use clean_voices::{CleanVoices, Cleaner};
@@ -32,7 +38,8 @@ use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
 };
-use std::time::Duration;
+use speech::Speech;
+use std::{sync::Arc, time::Duration};
 
 /// Чем работают эти службы. В наборе инструментов это одно поле: у каждой части служб своё, и друг о друге им знать незачем.
 #[derive(Clone)]
@@ -52,6 +59,8 @@ pub struct Means {
     pub fonts: SpareFonts,
     pub cache: CacheCare,
     pub cleaner: Cleaner,
+    /// Кто слушает речь.
+    pub ear: Arc<dyn SpeechListening>,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
@@ -63,6 +72,8 @@ pub struct MediaMemory {
     pub cache: CacheShelf,
     /// Какие голоса уже чистые.
     pub voices: CleanVoices,
+    /// Что расслышано в речи и чего ещё хотят.
+    pub speech: Speech,
 }
 
 impl Media {
@@ -72,12 +83,15 @@ impl Media {
             fonts,
             cache,
             cleaner,
+            ear,
         } = means;
+        let texts = cache.folder(CacheKind::Transcripts);
         let shelf = CacheShelf::new(&cache, afresh.clone());
         Self {
             memory: MediaMemory {
                 pages: Followed::new(afresh.clone()),
                 voices: CleanVoices::new(shelf.clone()),
+                speech: Speech::new(ear, texts, afresh.clone()),
                 cache: shelf,
             },
             fonts,
@@ -88,7 +102,7 @@ impl Media {
 }
 
 /// Настройки этих служб, какими они были в миг просьбы.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChosenForMedia {
     /// Каким ложится рисунок, который только что ввезли.
     pub new_drawing: NewDrawing,
@@ -98,6 +112,10 @@ pub struct ChosenForMedia {
     pub files_checked_every: Duration,
     /// Сколько кеша держать.
     pub cache: CacheRules,
+    /// Какой моделью слушать речь. `None` — самой точной.
+    pub speech_model: Option<Arc<str>>,
+    /// Какие паузы в речи предлагать.
+    pub gaps: GapRules,
 }
 
 /// Каким ложится новый рисунок.
@@ -122,5 +140,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(Importing::<Tables>::new()),
         Served::by(Refreshing::<Tables>::new()),
         Served::by(voice::CleanVoice),
+        Served::by(speech::Transcribe),
+        Served::by(speech::StopListening),
     ]
 }

@@ -9,7 +9,7 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::{Ticket, Works},
+    session::works::{Clerk, Ticket, Works},
     state::works::AwaitedWork,
     ui::notices,
 };
@@ -42,6 +42,22 @@ impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
     /// её не примут.
     pub fn order(&self, action: &str, input: &impl Serialize) -> Ticket {
+        self.order_with(action, input, |clerk, action| clerk.ask(action))
+    }
+
+    /// То же, но начнут её не раньше, чем кончится `first`. Кадров окна для этого не нужно.
+    pub fn order_after(&self, first: &Ticket, action: &str, input: &impl Serialize) -> Ticket {
+        self.order_with(action, input, |clerk, action| {
+            clerk.ask_after(first, action)
+        })
+    }
+
+    fn order_with(
+        &self,
+        action: &str,
+        input: &impl Serialize,
+        ask: impl FnOnce(&Clerk, Action) -> Ticket,
+    ) -> Ticket {
         let failed = |why: String| {
             eprintln!("Окно не заказало {action}: {why}");
             Ticket::refused(Refusal::new(RefusalCode::Failed))
@@ -52,12 +68,15 @@ impl WindowController {
         };
         match new_operation() {
             Ok(operation) => {
-                let ticket = self.clerk.ask(Action {
-                    operation,
-                    seen: Some(self.sight.event),
-                    action: action.to_owned(),
-                    input,
-                });
+                let ticket = ask(
+                    &self.clerk,
+                    Action {
+                        operation,
+                        seen: Some(self.sight.event),
+                        action: action.to_owned(),
+                        input,
+                    },
+                );
                 self.wanted.add(action, &ticket);
                 ticket
             }

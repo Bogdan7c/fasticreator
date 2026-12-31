@@ -138,6 +138,7 @@ impl Bench {
             examine: examine_by_name(),
             drafts: crate::session::works::DraftBook::at(folder.file("drafts")),
             cleaner: crate::session::services::media::fake::FakeVoices::default().cleaner(),
+            ear: Arc::new(crate::engine::speech::fake::FakeSpeech::default()),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));

@@ -3,7 +3,7 @@
 use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
-    engine::models::fake::FakeModels,
+    engine::{models::fake::FakeModels, speech::fake::FakeSpeech},
     export::fake::FakeRunner,
     serve::following::lock,
     session::{
@@ -45,6 +45,7 @@ impl Headless {
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
             cleaner: FakeVoices::default().cleaner(),
+            ear: Arc::new(FakeSpeech::default()),
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

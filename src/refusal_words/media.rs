@@ -14,6 +14,14 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::MEDIA_IS_TEMPLATE => "This is a graphic template. Import it into Templates.",
         reasons::MEDIA_ONE_PICTURE => "Particles take one picture.",
         reasons::MEDIA_NOT_A_PICTURE => "Particles take an image or a video.",
+        reasons::SPEECH_MODEL_MISSING => {
+            "The speech model is not on this computer. Download it first."
+        }
+        reasons::SPEECH_NOT_RUN => {
+            "The speech model could not run on the graphics card. \
+             Close other programs that use it, or choose a smaller model."
+        }
+        reasons::SPEECH_STOPPED => "Transcribing was stopped.",
         reasons::VOICE_NOT_CLEANED => "Turn on Clean voice for this clip first.",
         reasons::TABLE_IS_WORKBOOK => {
             "Workbooks cannot be read. Save it as CSV and import that file."
@@ -121,6 +129,9 @@ mod tests {
             reasons::CACHE_IN_EXPORT,
             reasons::CACHE_NOT_CLEARED,
             reasons::CAPTIONS_NONE,
+            reasons::SPEECH_MODEL_MISSING,
+            reasons::SPEECH_NOT_RUN,
+            reasons::SPEECH_STOPPED,
             reasons::VOICE_NOT_CLEANED,
             reasons::MEDIA_NO_FILE,
             reasons::TABLE_IS_WORKBOOK,
