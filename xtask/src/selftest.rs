@@ -303,11 +303,11 @@ const CASES: &[Case] = &[
         )],
         expected: &["новое нарушение: service | src/session/works/relink.rs | fs"],
     },
-    // Процесс, о котором ряд не знает: убить его, если завис, было бы некому.
-    Breakage {
-        edits: &[(
+    Case {
+        title: "служба, которая заводит процесс мимо ряда: зависшего некому убить",
+        changes: &[Change::Append(
             "src/session/works/relink.rs",
-            "\nfn past_the_row(command: &mut std::process::Command) { drop(command.spawn()) }\n",
+            "\nfn probe(command: &mut std::process::Command) { drop(command.spawn()); }\n",
         )],
         expected: &["новое нарушение: service | src/session/works/relink.rs | process.spawn"],
     },
@@ -335,6 +335,10 @@ const CASES: &[Case] = &[
             Change::Append(
                 "src/session/works/tools.rs",
                 "\nfn probe() { std::thread::Builder::new(); std::fs::metadata(\"film\"); }\n",
+            ),
+            Change::Append(
+                "src/session/works/helpers.rs",
+                "\nfn probe(command: &mut std::process::Command) { drop(command.spawn()); }\n",
             ),
             Change::Append(
                 "src/app/preview.rs",
