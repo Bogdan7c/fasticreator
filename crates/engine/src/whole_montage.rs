@@ -21,13 +21,12 @@ use crate::{
     project_file::unresolved_sources,
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
-    steady_making::{ReadyPaths, found, needs_of},
+    steady_making::known_paths,
     timeline::{build_timeline, build_timeline_in},
 };
 use media_engine::{
     Gpu,
     error::EngineError,
-    steady::steady_known,
     time::{Frames, MediaRange},
     timeline::Timeline,
 };
@@ -112,14 +111,9 @@ impl WholeMontage {
             cancel,
             because,
         } = assembly;
-        let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
         // За пределом полки следит тот, кто на неё кладёт.
-        let (paths, _) = steady_known(&steady_shelf(u64::MAX), &needs);
-        let unsteady = wanted.iter().zip(&paths);
-        let unsteady = unsteady.filter(|(_, path)| path.is_none());
-        let unsteady = unsteady.map(|(order, _)| order.source).collect();
-        let ready = wanted.into_iter().zip(paths);
-        let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
+        let steadied = known_paths(&project, knowledge, &steady_shelf(u64::MAX));
+        let unsteady = steadied.waiting().map(|order| order.source).collect();
         let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
         let known = knowledge.heard().clone();
         let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)?;

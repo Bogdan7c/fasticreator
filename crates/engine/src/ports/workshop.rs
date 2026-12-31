@@ -146,9 +146,15 @@ struct Lent {
 }
 
 impl LentCard {
-    /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле.
-    pub fn lend(&self, card: Option<(&Gpu, &Neural)>, shelves: &Shelves, trials: &FormatTrials) {
+    /// Графы звука у порта свои. Окно не ждёт сборки шейдеров и подменяет её, а здесь ждут, зато отсчёты те же, что в файле. Ответ — появилась ли видеокарта: до этого мига её не было.
+    pub fn lend(
+        &self,
+        card: Option<(&Gpu, &Neural)>,
+        shelves: &Shelves,
+        trials: &FormatTrials,
+    ) -> bool {
         let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let had_card = lent.as_ref().is_some_and(|former| former.card.is_some());
         let choices = *shelves.sounds.choices();
         // Прежние графы собраны на прежней карте. Дали другую, дали впервые или забрали — собирают заново.
         let gpu = card.map(|(gpu, _)| gpu);
@@ -166,6 +172,7 @@ impl LentCard {
             },
             trials: trials.clone(),
         });
+        card.is_some() && !had_card
     }
 
     /// Окно закрывается и забирает своё.

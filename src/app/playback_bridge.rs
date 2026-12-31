@@ -34,15 +34,15 @@ use crate::{
         solids::{
             KeepPlace, KeepReport, KeptShelf, KeptStanding, SolidsWorks, Stock, folder_beside,
         },
-        steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
+        steady_making::{ReadyPaths, SteadyAsk},
         to_media_time, to_project_time,
     },
     model::{
         ear::HeardSounds,
         ids::{ClipId, MediaId, TrackId},
-        knowledge::{Knowledge, Told},
+        knowledge::Knowledge,
         project::Project,
-        steadiness::{SteadyOrder, SteadyPictures},
+        steadiness::SteadyPictures,
         time::Time,
         window_view::PreviewQuality,
     },
@@ -56,7 +56,6 @@ use crate::{
     ui::notices,
 };
 use kernel::reasons;
-use media_engine::steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress};
 use media_engine::{
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
@@ -204,10 +203,8 @@ pub(super) struct PlaybackBridge {
     builder: TimelineBuilder,
     /// Вырезанные предметы и то, что проходит перед поверхностями. Делают их службы.
     masks: ReadyMasks,
-    /// Пути камеры без тряски.
-    steady: Box<dyn SteadyMaking>,
-    /// Для какой версии документа и какого ответа о них спрашивали последний раз.
-    steady_seen: Option<(SeenVersion, u64)>,
+    /// Для какой версии документа и каких ответов собраны пути камеры без тряски.
+    steady_seen: Option<(SeenVersion, SteadyPictures)>,
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
@@ -258,7 +255,6 @@ impl PlaybackBridge {
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
         masks: ReadyMasks,
-        steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
         effects: KnownEffects,
     ) -> Self {
@@ -272,7 +268,6 @@ impl PlaybackBridge {
             trial: None,
             builder: TimelineBuilder::default(),
             masks,
-            steady,
             steady_seen: None,
             shelves,
             solids: None,
@@ -298,7 +293,6 @@ impl PlaybackBridge {
     /// Останавливает потоки проигрывателя и возвращает видеокарте все кадры.
     pub(super) fn shutdown(&mut self) {
         self.device = None;
-        self.steady.want(Vec::new());
         self.arrived = None;
         self.to_carry = None;
         self.to_capture = None;
@@ -325,75 +319,30 @@ impl PlaybackBridge {
 
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.
     pub(super) fn forget_ready_work(&mut self) {
-        self.steady.want(Vec::new());
-        self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
         self.shelves.clean.look_again();
         self.shelves.detail.look_again();
-        self.steady_seen = None;
         self.loaded = None;
     }
 
-    /// Просит пути камеры для этого документа. Отдаёт ответы, если с прошлого раза что-то
-    /// могло измениться. Пока новый путь считается, на экране стоит прежний: такой ответ помечен, и подтвердить по нему
-    /// правку нельзя.
-    fn steady_pictures(
+    /// Берёт пути камеры, которые документ уже знает. Пока новый считают, на экране стоит прежний. Отдаёт просьбы документа, если с прошлого раза что-то изменилось.
+    pub(super) fn take_steady(
         &mut self,
         project: &Project,
         version: SeenVersion,
-    ) -> Option<SteadyPictures> {
-        let seen = Some((version, self.steady.edition()));
+        knowledge: &Knowledge,
+    ) -> Option<Vec<SteadyAsk>> {
+        let known = knowledge.steady_pictures();
+        let seen = Some((version, known.clone()));
         if self.steady_seen == seen {
             return None;
         }
         self.steady_seen = seen;
-        let needs = needs_of(project);
-        self.steady
-            .want(needs.iter().map(|(_, need)| need.clone()).collect());
-        self.awaits_steady = needs.iter().any(|(_, need)| {
-            let progress = self.steady.progress(need);
-            matches!(progress, Some(SteadyProgress::Working(_)))
-        });
-        let shown = needs.into_iter();
-        let told = shown.map(|(order, need)| (order, self.told_of(&need)));
-        self.shelves.steadied = told.collect::<ReadyPaths>();
-        Some(self.shelves.steadied.pictures(project))
-    }
-
-    fn told_of(&self, need: &SteadyNeed) -> Told<Arc<Steadied>> {
-        match self.steady.progress(need) {
-            Some(SteadyProgress::Ready(path)) => settled(Some(path)),
-            Some(SteadyProgress::Failed(_)) => settled(None),
-            Some(SteadyProgress::Working(_)) | None => {
-                let earlier = self.steady.shown(need);
-                earlier.map_or(Told::NotReady, Told::Rough)
-            }
-        }
-    }
-
-    /// Как идёт работа над клипом. `None`: о ней не просили или файла нет на месте.
-    pub(super) fn steady_progress(
-        &self,
-        project: &Project,
-        order: &SteadyOrder,
-    ) -> Option<SteadyProgress> {
-        self.steady.progress(&need_of(project, order)?)
-    }
-
-    /// Куски краёв, без которых стабилизация приближает картинку сильнее.
-    pub(super) fn lacking_edges(&self) -> Vec<EdgePart> {
-        self.steady.lacking_edges()
-    }
-
-    /// Все куски краёв, которые нужны клипу с такой просьбой.
-    pub(super) fn edges_of(&self, project: &Project, order: &SteadyOrder) -> Vec<EdgePart> {
-        let fill = need_of(project, order).and_then(|need| need.fill);
-        fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
-    }
-
-    /// Кусок краёв лёг на диск.
-    pub(super) fn edges_arrived(&self, part: &EdgePart) {
-        self.steady.edges_arrived(part);
+        self.shelves.steadied = ReadyPaths::known_to(project, knowledge);
+        let asks = SteadyAsk::all_of(project);
+        let mut waiting = asks.iter();
+        self.awaits_steady = waiting.any(|ask| known.settled(&ask.question).is_none());
+        Some(asks)
     }
 
     /// Включает пробный монтаж с места документа, где стоит плейхед, или меняет его на ходу.
@@ -789,11 +738,8 @@ impl PlaybackBridge {
     }
 
     /// Ищут ли ещё путь камеры: с ним картинка станет другой.
-    pub(super) fn is_steadying(&self, project: &Project) -> bool {
-        let needs = needs_of(project).into_iter();
-        needs
-            .map(|(_, need)| self.steady.progress(&need))
-            .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
+    pub(super) const fn is_steadying(&self) -> bool {
+        self.awaits_steady
     }
 
     pub(super) const fn trail(&self) -> &ShownTrail {
@@ -1336,12 +1282,7 @@ impl EditorApp {
 
     pub(super) fn sync_playback_plan(&mut self) {
         self.leave_outdated_check();
-        let document = self.controller.document();
-        let version = self.controller.seen_version();
-        if let Some(pictures) = self.playback.steady_pictures(document, version) {
-            let known = self.controller.knowledge();
-            self.controller.learn(known.with_steady_pictures(pictures));
-        }
+        self.follow_steady_paths();
         self.playback.draw_from(self.picture_sources());
         let detail = if self.checks_originals() {
             Detail::Whole

@@ -11,6 +11,7 @@ mod objects;
 mod picture;
 mod project;
 mod sound;
+mod steady;
 
 /// Все намерения стенда: по ним же считают, какие операции языка не проверяет никто.
 /// Намерения, на которых проверяют ещё и отдельный процесс службы и смену вида окна.
@@ -25,6 +26,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
     let areas = [
         editing::ALL,
         objects::ALL,
+        steady::ALL,
         picture::ALL,
         sound::ALL,
         project::ALL,

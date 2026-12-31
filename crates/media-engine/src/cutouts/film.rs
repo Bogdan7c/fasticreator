@@ -2,7 +2,7 @@
 //!
 //! Маска почти вся из одинаковых мест, поэтому кадр поделён на клетки 8 × 8: пустая и сплошная клетка
 //! занимают два бита, остальные лежат как есть, без потерь.
-use super::scouts::IsWanted;
+use super::{beside::Beside, scouts::IsWanted};
 use crate::{
     error::{EngineError, Result},
     time::{MediaRange, MediaTime},
@@ -203,6 +203,10 @@ struct Index {
     end: u64,
     /// Дальше `end` файл не разобрать: заголовок кадра испорчен, а с ним потеряно и место следующего. Всё, что за ним, посчитают заново.
     is_broken: bool,
+    /// Последний кадр лежит не весь. Его, может быть, как раз пишут, а может быть, плёнку обрезали: сама она этого не знает.
+    is_unfinished: bool,
+    /// Докуда файл читался, пока его не обрезали.
+    longest: u64,
     /// Каким был файл, когда его дочитывали.
     read_at: Option<(u64, SystemTime)>,
 }
@@ -214,10 +218,14 @@ impl Index {
         let whole = about.len();
         if whole < self.end {
             // Плёнку обрезали или начали заново: прежние места в ней уже чужие.
-            *self = Self::default();
+            *self = Self {
+                longest: self.longest,
+                ..Self::default()
+            };
         }
         self.read_at = Some((whole, about.modified()?));
         self.is_broken = false;
+        self.is_unfinished = false;
         if self.end == 0 {
             let mut mark = [0; MARK.len()];
             if whole < MARK.len() as u64 {
@@ -243,7 +251,14 @@ impl Index {
             self.entries.insert(from.ticks(), entry);
             self.end = next;
         }
+        self.is_unfinished = !self.is_broken && self.end < whole;
+        self.longest = self.longest.max(self.end);
         Ok(())
+    }
+
+    /// Было ли на плёнке больше, чем на ней видно: тогда кадр, которого нет, мог на ней и стоять.
+    const fn has_lost_frames(&self) -> bool {
+        self.is_broken || self.is_unfinished || self.end < self.longest
     }
 
     /// Перечитывает всё с начала, если файл с прошлого раза менялся: после починки прежние места кадров могут быть уже чужими. `false` — он всё тот же.
@@ -252,7 +267,10 @@ impl Index {
         if self.read_at == Some((about.len(), about.modified()?)) {
             return Ok(false);
         }
-        *self = Self::default();
+        *self = Self {
+            longest: self.longest,
+            ..Self::default()
+        };
         self.catch_up(file)?;
         Ok(true)
     }
@@ -301,6 +319,36 @@ impl Index {
                 self.entries.remove(&own.from);
             }
         }
+    }
+
+    /// Отрезок вместе с соседними кадрами файла. `None` — чего-то из этого ещё нет. Файл кончился — соседей там не бывает: его крайний кадр виден до конца времени.
+    fn reach(&self, span: MediaRange, beside: Beside) -> Option<MediaRange> {
+        const TICK: MediaTime = MediaTime::from_ticks(1);
+        if self.first_gap(span).is_some() {
+            return None;
+        }
+        let (mut last, _) = self.at(span.end.saturating_sub(TICK).max(span.start))?;
+        for _ in 0..beside.after {
+            if last.end >= AFTER_ALL {
+                break;
+            }
+            (last, _) = self.at(last.end)?;
+        }
+        let (mut first, _) = self.at(span.start)?;
+        for _ in 0..beside.before {
+            if first.start <= MediaTime::ZERO {
+                break;
+            }
+            (first, _) = self.at(first.start.saturating_sub(TICK))?;
+        }
+        // Крайний кадр тянется до конца времени, а нужен от него один миг.
+        let end = if last.end >= AFTER_ALL {
+            last.start.max(MediaTime::ZERO).saturating_add(TICK)
+        } else {
+            last.end
+        };
+        let start = first.start.max(MediaTime::ZERO);
+        Some(MediaRange::new(start.min(span.start), end.max(span.end)))
     }
 
     /// Первый момент отрезка, для которого кадра нет.
@@ -419,10 +467,12 @@ impl OpenFilm {
     }
 
     /// Маска кадра, который виден в этот момент файла. `None` — её ещё нет, а [`EngineError::FilmDamaged`] — была, но не прочесть.
+    ///
+    /// Кадр в хвосте, лежащем не целиком, тоже зовут испорченным, хотя его могут и дописывать. Различить их здесь нечем, а путаницы не выйдет: о маске, которую ещё считают, готовой никто
+    /// не говорил, и чинить у неё нечего.
     pub(crate) fn cover_at(&self, moment: MediaTime) -> Result<Option<Cover>> {
         let entry = self.index.at(moment).map(|(_, entry)| entry);
-        if entry.is_none() && self.index.is_broken {
-            // Кадр мог стоять за испорченным заголовком, и сам он оттуда уже не появится.
+        if entry.is_none() && self.index.has_lost_frames() {
             return Err(EngineError::FilmDamaged(self.path.clone()));
         }
         let cover = entry.map(|entry| entry.load(&self.file)).transpose();
@@ -435,6 +485,11 @@ impl OpenFilm {
     /// Готов ли весь отрезок. Верит оглавлению: сами кадры сверяет [`forget_damaged`](Self::forget_damaged).
     pub(crate) fn covers(&self, span: MediaRange) -> bool {
         self.index.first_gap(span).is_none()
+    }
+
+    /// То же вместе с соседними кадрами. Отвечает, докуда они тянутся. `None` — готово не всё.
+    pub(super) fn reach(&self, span: MediaRange, beside: Beside) -> Option<MediaRange> {
+        self.index.reach(span, beside)
     }
 
     /// Сверяет кадры отрезка и забывает те, что не прочесть: их нет всё равно что не было. Отвечает, какие.

@@ -6,8 +6,8 @@ use super::{
     make_edges,
     rim::{Donor, MARGIN, RimPainter, Seen},
     steady_now,
+    studying::measure,
     video_tests::{FRAMES, NOBODY, camera, film, filmed, moment},
-    worker::measure,
 };
 use crate::{
     films::FilmStyle,

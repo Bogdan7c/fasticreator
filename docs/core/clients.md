@@ -305,6 +305,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 | `export.retry` | `export` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
+| `stabilize.study` | `clip`, `variant` | `read_project` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -465,6 +466,12 @@ macOS отвечает «connection refused» и живому редактору
 - Как идёт каждая маска клипа, говорит чтение **`masks.progress`** (`{"clip": …}`, право `read_project`), а о поверхности — **`tracking.surface.progress`**. `state` бывает
   `waiting` (само не начнётся: ждёт просьбы, сетей, видеокарты или того, чтобы её показали), `queued`, `working` с `progress`, `paused`, `ready` и `failed` с причиной в `refusal`.
   О только что заведённой маске узнают через мгновение, а неудачу помнят, даже если клип на время выключили: сами её не повторяют, поможет просьба. Кадр, где маска ещё не готова, показывает клип без неё.
+- **`stabilize.study`** изучает, как шла камера, и убирает тряску у клипа, у которого стабилизация включена (`clip.set_steadiness`). Просить об этом обычно не нужно: редактор берётся за
+  это сам, и показ эту работу не останавливает. Просьба ставит клип первым и мерит заново, если в прошлый раз не вышло. Измеряют файл один раз: сменили силу — пересчитывается только путь.
+  Работа кончается `done`, и когда убрать тряску не вышло: `studied` — `false`, причина в `refusal`, клип тогда показывают, как он снят. Вышло — в `path` приближение `zoom`, без которого
+  были бы видны края, `hold_zoom`, если штативу его не хватило, и `unseen` — доля кадров, где держаться было не за что. Стабилизация выключена — `clip.not_steadied`.
+- То же о клипе в любой миг говорит чтение **`stabilize.progress`** (`{"clip": …}`, право `read_project`): `state` — `queued`, `working` с `progress`, `ready` с теми же числами или `failed`
+  с причиной. Правка, которой нужен путь камеры, дожидается его сама. Пока новый путь считают, на кадре стоит прежний.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео

@@ -225,11 +225,6 @@ impl Afresh {
         told.waker.iter().for_each(Waker::wake);
     }
 
-    /// Только посмотреть, чего не хватает теперь: прежнего ни одна не забывает. Нужно тому, кто сам решил, что дело стало другим.
-    pub fn look(&self) {
-        self.told().waker.iter().for_each(Waker::wake);
-    }
-
     /// Одной, по имени её действия.
     #[cfg_attr(
         not(test),
@@ -241,7 +236,7 @@ impl Afresh {
         told.waker.iter().for_each(Waker::wake);
     }
 
-    /// Спросить службы ещё раз, ничего не забывая: у них самих появились новости.
+    /// Спросить службы ещё раз, ничего не забывая: у них самих появились новости или дело стало другим.
     pub fn ask_again(&self) {
         self.told().waker.iter().for_each(Waker::wake);
     }

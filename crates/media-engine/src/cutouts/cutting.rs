@@ -1,6 +1,7 @@
 //! Маска от первого до последнего кадра. Своего потока у неё нет: её просит служба ядра, а в готовый файл — экспорт.
 use super::{
-    Check, Films, MakingOrder, OpenFilm,
+    Check, MakingOrder,
+    beside::{BESIDE, last_film, with_neighbours},
     making::{Watch, make},
     scouts::Networks,
 };
@@ -22,7 +23,7 @@ pub struct Manner {
 }
 
 /// Досчитывает одну маску, если на плёнках чего-то не хватает. Готовые кадры остаются на диске, чем бы ни кончилось, и в следующий раз начинают с них. Пока идёт счёт, плёнки
-/// под замком: писать в них может кто-то один.
+/// под замком: писать в них может кто-то один. Вместе с просимым считают и соседние кадры, без которых крайний не нарисовать.
 ///
 /// `is_wanted` спрашивают перед каждым кадром и всё время, пока ждут сеть или плёнку; ответ «нет» — [`EngineError::Cancelled`]. Отвечать можно и не сразу: пока он
 /// молчит, счёт стоит. `report` слышит готовую долю, от нуля до единицы.
@@ -35,6 +36,7 @@ pub fn cut_out(
     is_wanted: &dyn Fn() -> bool,
     report: &dyn Fn(f32),
 ) -> Result<()> {
+    let need = &with_neighbours(gpu, need)?;
     let crew = Networks {
         gpu,
         neural,
@@ -95,17 +97,15 @@ pub fn missing(needs: Vec<CutoutNeed>, is_wanted: &dyn Fn() -> bool) -> Option<V
     Some(lacking)
 }
 
-/// Лежит ли на диске вся маска, и цела ли она.
+/// Лежит ли на диске вся маска вместе с соседними кадрами, и цела ли она.
 fn is_ready(need: &CutoutNeed, is_wanted: &dyn Fn() -> bool) -> Option<bool> {
-    let films = Films::of(&need.cutout).ok();
-    let last = films.map(|films| films.fine.unwrap_or(films.rough));
-    let Some(mut film) = last.as_deref().and_then(OpenFilm::open) else {
+    let Some(mut film) = last_film(&need.cutout) else {
         return Some(false);
     };
     // Чего нет, того и сверять незачем.
-    if !film.covers(need.span) {
+    let Some(span) = film.reach(need.span, BESIDE) else {
         return Some(false);
-    }
-    let damaged = film.forget_damaged(need.span, is_wanted).ok()?;
+    };
+    let damaged = film.forget_damaged(span, is_wanted).ok()?;
     Some(damaged.is_empty())
 }

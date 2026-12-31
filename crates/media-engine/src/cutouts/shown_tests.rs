@@ -299,7 +299,7 @@ fn a_rough_shape_is_shown_until_the_edge_is_ready() {
 /// Маска, которая повторяет яркость самой картинки: съехала она — и кадр заметно темнее ожидаемого.
 fn brightness_of_every_frame(cutout: &Cutout) {
     let fit = StudyFit::Shortest(360);
-    let mut walk = Walk::open(&gpu(), cutout, StudyDirection::Later, fit).unwrap();
+    let mut walk = Walk::open(&gpu(), cutout, cutout.at, StudyDirection::Later, fit).unwrap();
     let mut writer = fine(cutout);
     let size = walk.size();
     while let Some(frame) = walk.next().unwrap() {
