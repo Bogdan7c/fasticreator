@@ -1,5 +1,5 @@
 //! Пятый перебор: вещь выбрали, а потом она ушла с экрана. Чего не видно, того Delete не трогает, и прежний выбор на его место не встаёт.
-use super::{Bench, Kind, TABLE};
+use super::{Bench, Kind, TABLE, row};
 use crate::{
     app::editing_tests::seconds,
     editor::EditorCommand,
@@ -8,6 +8,7 @@ use crate::{
     state::key_desk::KeyView,
     workspace::{PanelId, scopes::ScopeSettings},
 };
+use egui::{Key, Modifiers};
 
 /// Дорога, после которой выбранного на экране нет.
 type Road = (&'static str, fn(&mut Bench));
@@ -152,4 +153,36 @@ fn delete_leaves_alone_what_is_out_of_sight() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Щёлкнули и тут же нажали Delete: подсветить выбранное ещё не успели, но выбрал его человек, и стирают его.
+#[test]
+fn delete_does_not_wait_until_the_choice_is_drawn() {
+    let mut bench = Bench::new();
+    for kind in [Kind::Marker, Kind::Card] {
+        let (own, hosts) = (row(kind), bench.hosts);
+        let was = (own.count)(bench.app(), &hosts);
+        (own.choose)(&mut bench);
+        bench.window.press(Modifiers::NONE, Key::Delete);
+        assert_eq!((own.count)(bench.app(), &hosts), was - 1, "{kind:?}");
+    }
+}
+
+/// Вырезать невидимое тоже нельзя: клипы целы, а окно говорит почему.
+#[test]
+fn what_is_out_of_sight_is_not_cut() {
+    let mut bench = Bench::new();
+    for (road, hide) in roads(Kind::Clips) {
+        (row(Kind::Clips).choose)(&mut bench);
+        bench.window.settle();
+        hide(&mut bench);
+        bench.window.settle();
+        let before = bench.document().clone();
+        bench.app().state.last_notice = None;
+        bench.window.press(Modifiers::CTRL, Key::X);
+        assert!(*bench.document() == before, "{road}");
+        assert!(bench.app().clipboard.is_none(), "{road}");
+        assert!(bench.app().state.last_notice.is_some(), "{road}");
+        bench.unfold();
+    }
 }

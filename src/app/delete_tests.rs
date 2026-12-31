@@ -624,6 +624,12 @@ fn delete_takes_the_last_choice_whatever_was_chosen_before() {
             bench.app().state.last_notice = None;
             bench.window.press(Modifiers::NONE, Key::Delete);
             let left = bench.counts();
+            let told = bench.app().state.last_notice.clone().unwrap_or_default();
+            if told.contains("out of sight") {
+                wrong.push(format!(
+                    "{first:?}, {second:?}: вещь на экране, а окно её не видит"
+                ));
+            }
             // Второе нажатие стирает разве что следующую точку того же контура: прежний выбор целью не становится.
             bench.window.press(Modifiers::NONE, Key::Delete);
             for ((kind, was), (_, is)) in left.iter().zip(bench.counts()) {

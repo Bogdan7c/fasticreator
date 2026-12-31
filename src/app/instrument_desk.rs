@@ -16,7 +16,7 @@ use crate::{
     state::last_choice::LastChoice,
     timeline::note_rows::step_from,
     ui::editor_request::{EditPoint, EditorActionRequest},
-    workspace::{NoteGrid, PanelId},
+    workspace::NoteGrid,
 };
 use property::Id;
 use sound::{Anchor, Beat, ProjectTime};
@@ -68,17 +68,10 @@ impl EditorApp {
         })
     }
 
-    /// Сетка свёрнута или не поместилась, спрятан таймлайн, вместо него таблица — выбранных нот не видно, и клавиши не о них.
-    fn shows_notes(&self) -> bool {
-        self.state.timeline.notes.is_drawn
-            && self.workspace.memory().panel_visible(PanelId::Timeline)
-            && self.state.tables.open_table().is_none()
-    }
-
     /// Ноты выбраны — и клавиши правки относятся к ним, а не к клипу под сеткой. `false` — эта клавиша не про них.
     pub(super) fn edit_selected_notes(&mut self, action: EditorActionRequest) -> bool {
-        // После нот выбрали что-то ещё: клавиши уже о нём.
-        if self.state.last_choice() != LastChoice::Notes || !self.shows_notes() {
+        // После нот выбрали что-то ещё: клавиши уже о нём. Сетка свёрнута, не поместилась или спрятана — нот не видно, и клавиши не о них.
+        if self.state.last_choice() != LastChoice::Notes || !self.state.is_choice_in_sight() {
             return false;
         }
         let selected = self.state.timeline.notes.selected();

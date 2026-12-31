@@ -124,9 +124,8 @@ pub(super) fn show(
     ui.painter().hline(area.x_range(), header.top(), edge);
     header::show(ui, header, state, &score, actions);
     let body = Rect::from_min_max(Pos2::new(area.min.x, header.max.y), area.max);
-    let desk = &mut state.timeline.notes;
-    desk.is_drawn = desk.choices.open && body.height() >= config.layout.notes.row;
-    if !desk.is_drawn {
+    // Свёрнутую сетку и ту, которой не хватило высоты, не рисуют.
+    if !state.timeline.notes.choices.open || body.height() < config.layout.notes.row {
         return;
     }
     state.see(LastChoice::Notes);
