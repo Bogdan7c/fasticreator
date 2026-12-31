@@ -25,7 +25,7 @@ pub use print::{FramePrint, Lack};
 pub(crate) use print::Printer;
 
 use crate::{
-    time::{FrameRate, MediaRange, MediaTime},
+    time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{BlendMode, Timeline, VisualContent},
 };
 
@@ -74,11 +74,12 @@ impl StackGrid {
 
     /// Начала кадров куска `part`. Последний кусок кончается вместе с монтажом.
     pub(crate) fn moments(&self, part: i64, duration: MediaTime) -> Vec<MediaTime> {
-        let first = part * self.frames;
-        (first..first + self.frames)
-            .map(|frame| self.rate.frame_start(frame))
-            .take_while(|at| *at < duration)
-            .collect()
+        self.frames_of(part, duration).moments().collect()
+    }
+
+    /// Сами эти кадры.
+    pub(crate) fn frames_of(&self, part: i64, duration: MediaTime) -> Frames {
+        Frames::of_montage(self.range(part, duration), self.rate)
     }
 
     pub fn range(&self, part: i64, duration: MediaTime) -> MediaRange {

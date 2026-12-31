@@ -195,8 +195,10 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
     let physics = match settings.sound {
-        SoundTrack::None => PhysicsWatch::of_picture(&timeline, settings.range),
-        SoundTrack::Aac { .. } => PhysicsWatch::of_film(&timeline, settings.range),
+        SoundTrack::None => PhysicsWatch::of_picture(&timeline, &settings.frames()),
+        SoundTrack::Aac { .. } => {
+            PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range)
+        }
     };
     // Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
     let before = prepared;
