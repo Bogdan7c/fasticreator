@@ -48,7 +48,7 @@ fn a_program_captures_a_frame_from_inside_a_service() {
     let film = machine.film_with_a_tone();
     let doctor = machine.connector(&["--level", "edit", "--diagnostics"]);
     let stranger = machine.connector(&["--level", "edit"]);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&doctor).unwrap();
     frame(&client);
     // Служба уже нарисовала кадр, но снимков в нём нет: о них никто не просил.
@@ -92,7 +92,7 @@ fn a_chain_leads_from_an_edit_to_every_frame_it_changed() {
     machine.write_settings(QUICK);
     let film = machine.film_with_a_tone();
     let doctor = machine.connector(&["--level", "edit", "--diagnostics"]);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&doctor).unwrap();
     // Длительности и просьбы пишут, только если человек их включил.
     let revision = mark(&client, "1s").unwrap().revision.0;
@@ -153,7 +153,7 @@ fn a_report_of_a_service_is_checked_without_the_service() {
         folder.to_str().unwrap(),
     ];
     let doctor = machine.connector(&allowed);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&doctor).unwrap();
     frame(&client);
     let taken = client.act("diagnostics.capture", json!({})).unwrap();
