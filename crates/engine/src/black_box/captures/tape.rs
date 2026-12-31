@@ -2,10 +2,45 @@
 //! замка.
 use media_engine::snaps::{SnapRoom, SoundTape};
 use std::{mem, sync::Arc, time::Duration};
+use trace::Moment;
 
 /// Звук считают по этой частоте и числу каналов: настоящие узнают, только когда карта открыта.
 const RATE: f64 = 96_000.0;
 const CHANNELS: f64 = 2.0;
+
+/// Звук вокруг беды. Кадров он не ждёт: лента пишется дальше и скоро забудет то, ради чего снимают.
+#[derive(Clone, Copy)]
+pub(super) enum Hearing {
+    Unwanted,
+    /// Раньше этого мига он ещё не кончился.
+    Until(Moment),
+    Taken,
+}
+
+impl Hearing {
+    pub const fn deadline(self) -> Option<Moment> {
+        match self {
+            Self::Until(until) => Some(until),
+            Self::Unwanted | Self::Taken => None,
+        }
+    }
+
+    /// Дальше звука не будет: хватит того, что есть.
+    pub fn finish(&mut self, now: Moment) {
+        if let Self::Until(until) = self {
+            *until = (*until).min(now);
+        }
+    }
+
+    /// Настал ли его срок. Отвечает «да» один раз.
+    pub fn is_due(&mut self, now: Moment) -> bool {
+        let is_due = self.deadline().is_some_and(|until| now >= until);
+        if is_due {
+            *self = Self::Taken;
+        }
+        is_due
+    }
+}
 
 pub(super) enum Tape {
     /// Звук никому не нужен.

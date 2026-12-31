@@ -122,6 +122,68 @@ fn the_window_does_not_copy_the_tape() {
     assert!(Arc::ptr_eq(own, &tape));
 }
 
+/// Кадров ждут долго, а звук нужен лишь за полсекунды вокруг беды. Его забирают в свой срок: пока придут кадры, лента уйдёт далеко вперёд.
+/// Заказ от этого прежний: новый велел бы на паузе перерисовать кадр.
+#[test]
+fn the_sound_does_not_wait_for_the_frames() {
+    for is_ready in [true, false] {
+        let mut bench = Bench::new(settings(|own| {
+            own.captures.enabled = is_ready;
+            own.captures.points = BTreeSet::from([CapturePoint::Frame, CapturePoint::Sound]);
+            own.captures.sound_before = Duration::from_millis(500);
+            own.captures.sound_after = Duration::from_millis(500);
+            own.captures.wait = Duration::from_secs(5);
+        }));
+        let captures = bench.captures();
+        let asked = captures.ask(&CaptureWish::default()).unwrap();
+        let order = captures.order().unwrap();
+        let tape = order.sound.clone().unwrap();
+        tape.hear(&vec![0.25; 9600], RUN, STEREO, Instant::now());
+        let witness = bench.black_box.witness();
+        let is_sound = |piece: &Captured| piece.note.point == CapturePoint::Sound;
+        let deadline = Instant::now() + PATIENCE;
+        while !witness.captured(asked).unwrap().iter().any(is_sound) {
+            assert!(Instant::now() < deadline, "звука нет");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(captures.status().taking, 1, "звук ждал кадров");
+        assert!(Arc::ptr_eq(&captures.order().unwrap(), &order));
+        // Лента пошла дальше и о беде уже не помнит.
+        for _ in 0..100 {
+            tape.hear(&vec![0.75; 9600], RUN, STEREO, Instant::now());
+        }
+        (0..3).for_each(|_| bench.show());
+        let captured = bench.captured(asked);
+        let sound: Vec<_> = captured.iter().filter(|piece| is_sound(piece)).collect();
+        assert_eq!((sound.len(), captured.len()), (1, 4));
+        assert_eq!(sound[0].content[..4], 0.25_f32.to_le_bytes());
+    }
+}
+
+/// Звук читают раньше кадров, которые уже ждут чтения: видеокарта держит их сколько угодно, а лента тем временем пишется дальше.
+#[test]
+fn the_sound_is_read_before_the_waiting_frames() {
+    let mut bench = Bench::new(settings(|own| {
+        own.captures.enabled = true;
+        own.captures.points = BTreeSet::from([CapturePoint::Frame, CapturePoint::Sound]);
+    }));
+    (0..3).for_each(|_| bench.show());
+    let shared = bench.captures().0.unwrap();
+    let mut desk = shared.desk.lock();
+    let now = shared.journal.now();
+    desk.begin(FragmentId(1), now, now, &CaptureWish::default());
+    desk.settle(now + RecorderSettings::default().captures.sound_after);
+    let left: Vec<_> = desk.errands.drain(..).collect();
+    assert!(
+        matches!(
+            left.as_slice(),
+            [Errand::Sound { .. }, Errand::Frame { .. }, ..]
+        ),
+        "поручений {}",
+        left.len()
+    );
+}
+
 /// Под ленту не хватило места: об этом сказано один раз, а кадры снимают и без звука.
 #[test]
 fn a_tape_that_does_not_fit_is_refused_aloud() {
