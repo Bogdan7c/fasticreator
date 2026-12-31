@@ -5,12 +5,14 @@ use super::witness::maybe_milliseconds;
 use recorder::{Entry, Explanation, Fired, FragmentId, Signal, Story, TriggerKind};
 use serde::Serialize;
 use std::time::Duration;
+use trace::{FrameId, Id, PlanId};
 
 /// Причина названа, только если на неё приходится не меньше этой доли опоздания. Не настройка: это граница
 /// между «вот из-за чего» и «ни один шаг опоздание не объясняет».
 const LEADING_SHARE: u32 = 4;
 
-/// Насколько порознь пишут об одной заминке. Не настройка: столько занимает догоняющая отправка после неё.
+/// Насколько порознь пишут об одной заминке. Не настройка: столько занимает догоняющая отправка после неё. Близость сама ничего не
+/// доказывает: по ней только ищут, на что это похоже.
 const BESIDE: Duration = Duration::from_millis(250);
 
 /// Одна строка списка «что пошло не так».
@@ -64,6 +66,10 @@ pub enum Happening {
     ExportFailed,
     CardRefused,
     MemoryRanOut,
+    /// Видеопамять почти кончилась: занята такая доля дозволенной, в процентах. `None` — сама запись уже вытеснена.
+    MemoryAlmostFull {
+        percent: Option<u32>,
+    },
     SomethingFailed,
     DeviceLost,
     AskedByPerson,
@@ -88,7 +94,10 @@ pub enum Cause {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
+    /// Видеокарта долго рисовала: так говорят её собственные часы.
     Drawing,
+    /// Процессор ждал драйвер или саму видеокарту. Чем она была занята, эти записи не говорят.
+    DriverWait,
     CardBusy,
     NewEffect,
     ReadingFile,
@@ -111,7 +120,9 @@ pub enum Step {
 impl Step {
     pub(super) fn of(label: &str) -> Self {
         match label {
-            "card.pass" | "card.submit" | "card.wait" => Self::Drawing,
+            // Время видеокарты берут только из её отметок, а стоял ли кто из-за неё, знает процессор.
+            "card.pass" | "card.unnamed" => Self::Drawing,
+            "card.submit" | "card.wait" | "card.read_marks" => Self::DriverWait,
             "card.queued" => Self::CardBusy,
             "card.pipeline" => Self::NewEffect,
             "decoding.read" | "decoding.decode" => Self::ReadingFile,
@@ -127,6 +138,20 @@ impl Step {
     }
 }
 
+impl Happening {
+    /// Всё, что можно сказать, зная один только вид беды.
+    pub const fn of(kind: TriggerKind) -> Self {
+        match kind {
+            TriggerKind::Manual => Self::AskedByPerson,
+            TriggerKind::Error => Self::SomethingFailed,
+            TriggerKind::LongFrame => Self::Stumble { by: None },
+            TriggerKind::Desynchronization => Self::PictureBehindSound { by: None },
+            TriggerKind::MemoryShortage => Self::MemoryAlmostFull { percent: None },
+            TriggerKind::DeviceLost => Self::DeviceLost,
+        }
+    }
+}
+
 /// То, что о беде говорит рассказ: меняется вместе с ним, а не со временем.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Told {
@@ -138,16 +163,8 @@ pub(super) struct Told {
 impl Told {
     /// Пока рассказа нет, известен только вид беды.
     pub fn only(kind: TriggerKind) -> Self {
-        let happening = match kind {
-            TriggerKind::Manual => Happening::AskedByPerson,
-            TriggerKind::Error => Happening::SomethingFailed,
-            TriggerKind::LongFrame => Happening::Stumble { by: None },
-            TriggerKind::Desynchronization => Happening::PictureBehindSound { by: None },
-            TriggerKind::MemoryShortage => Happening::MemoryRanOut,
-            TriggerKind::DeviceLost => Happening::DeviceLost,
-        };
         Self {
-            happening,
+            happening: Happening::of(kind),
             cause: Cause::NotSought,
             has_gaps: false,
         }
@@ -187,20 +204,55 @@ impl Told {
             "playback.frame.failed" => told.happening = Happening::FrameFailed,
             "export.failed" => told.happening = Happening::ExportFailed,
             "card.refused" => told.happening = Happening::CardRefused,
+            "memory.exhausted" => told.happening = Happening::MemoryRanOut,
+            "memory.filled" => {
+                let percent = share(entry).map(|share| (share * 100.0).round() as u32);
+                told.happening = Happening::MemoryAlmostFull { percent };
+            }
             _ => {}
         }
-        if matches!(told.cause, Cause::NoSingleStep | Cause::NeedsTimings)
-            && let Some(stumble) = same_hitch(story, entry)
-        {
-            let by = length(stumble, "by");
-            let cause = cause_of_stumble(story, stumble, by);
-            if matches!(cause, Cause::Step { .. }) {
-                told.happening = Happening::Stumble { by };
-                told.cause = cause;
-            }
+        if matches!(told.cause, Cause::NoSingleStep | Cause::NeedsTimings) {
+            told.learn_from(story, same_hitch(story, entry));
         }
         told
     }
+
+    /// Берёт причину у заминки, о которой написал проигрыватель.
+    fn learn_from(&mut self, story: &Story, hitch: Option<Hitch>) {
+        let Some(Hitch { stumble, kinship }) = hitch else {
+            return;
+        };
+        let by = length(stumble, "by");
+        let Cause::Step { step, is_certain } = cause_of_stumble(story, stumble, by) else {
+            return;
+        };
+        match kinship {
+            Kinship::SameFrame => {
+                self.happening = Happening::Stumble { by };
+                self.cause = Cause::Step { step, is_certain };
+            }
+            // Могли быть и две разные беды подряд: говорят о той, что записана, а о причине — предположительно.
+            Kinship::SamePlan => {
+                self.cause = Cause::Step {
+                    step,
+                    is_certain: false,
+                };
+            }
+        }
+    }
+}
+
+/// Заминка, частью которой была другая запись.
+struct Hitch<'a> {
+    stumble: &'a Entry,
+    kinship: Kinship,
+}
+
+enum Kinship {
+    /// Обе записи — об одном кадре: это одно происшествие.
+    SameFrame,
+    /// Кадры разные, но одного плана и рядом по времени: похоже на одно, а доказать нечем.
+    SamePlan,
 }
 
 /// Запись, закрепившая фрагмент: рекордер называет временем срабатывания время её написания. `None` — её вытеснили или
@@ -224,15 +276,54 @@ fn length(entry: &Entry, name: &str) -> Option<Duration> {
     }
 }
 
+/// Доля дозволенного из записи о видеопамяти.
+fn share(entry: &Entry) -> Option<f64> {
+    match entry.value("share")?.number {
+        trace::Number::Real(share) => Some(share),
+        trace::Number::Whole(_) => None,
+    }
+}
+
 /// Заминка, частью которой был этот кадр. Об одной заморозке пишут и видеокарта, и проигрыватель, а закрепляет фрагмент
-/// тот, кто успел раньше: знает причину чаще второй.
-fn same_hitch<'a>(story: &'a Story, entry: &Entry) -> Option<&'a Entry> {
-    let mut entries = story.entries().iter();
-    entries.find(|stumble| {
+/// тот, кто успел раньше: знает причину чаще второй. Общее у их записей — номер кадра, а не время.
+fn same_hitch<'a>(story: &'a Story, entry: &Entry) -> Option<Hitch<'a>> {
+    let frame = frame_of(entry)?;
+    let entries = story.entries().iter();
+    let stumbles = entries.filter(|other| other.name() == "playback.stumbled");
+    let of_this_frame = stumbles.clone().find(|own| frame_of(own) == Some(frame));
+    if let Some(stumble) = of_this_frame {
+        let kinship = Kinship::SameFrame;
+        return Some(Hitch { stumble, kinship });
+    }
+    let plan = plan_of(story, frame)?;
+    let is_of_plan =
+        |own: &&Entry| frame_of(own).and_then(|frame| plan_of(story, frame)) == Some(plan);
+    let beside = stumbles.filter(is_of_plan).filter_map(|stumble| {
         let around = length(stumble, "by").unwrap_or_default() + BESIDE;
         let apart = stumble.written.since(entry.written);
-        let apart = apart.or_else(|| entry.written.since(stumble.written));
-        stumble.name() == "playback.stumbled" && apart.is_some_and(|apart| apart <= around)
+        let apart = apart.or_else(|| entry.written.since(stumble.written))?;
+        (apart <= around).then_some((apart, stumble))
+    });
+    let (_, stumble) = beside.min_by_key(|(apart, _)| *apart)?;
+    let kinship = Kinship::SamePlan;
+    Some(Hitch { stumble, kinship })
+}
+
+fn frame_of(entry: &Entry) -> Option<FrameId> {
+    entry.subjects().find_map(|own| match own {
+        Id::Frame(frame) => Some(frame),
+        _ => None,
+    })
+}
+
+/// План, по которому кадр заказали. `None` — записи о заказе уже нет.
+fn plan_of(story: &Story, frame: FrameId) -> Option<PlanId> {
+    let mut entries = story.entries().iter();
+    let ordered = entries
+        .find(|entry| entry.name() == "playback.frame.ordered" && frame_of(entry) == Some(frame))?;
+    ordered.causes().find_map(|cause| match cause {
+        Id::Plan(plan) => Some(plan),
+        _ => None,
     })
 }
 
@@ -264,10 +355,15 @@ fn cause_of(story: &Story, entry: &Entry, late: Option<Duration>) -> Cause {
     };
     let explanation: Explanation = story.explain(about);
     let needed = late.unwrap_or_default() / LEADING_SHARE;
-    match explanation.delays.first() {
-        Some(top) if Duration::from_nanos(top.own_ns) >= needed => Cause::Step {
-            step: Step::of(top.entry.name()),
-            is_certain: explanation.is_certain(),
+    // Шаг бывает и из многих отрезков: десять проходов по 3 мс держали кадр дольше, чем одно чтение в 5.
+    let steps = explanation.time_by(|entry| Step::of(entry.name()));
+    let longest = explanation.delays.first();
+    let longest = longest.map(|delay| Step::of(delay.entry.name()));
+    match steps.first() {
+        Some((step, length)) if Duration::from_nanos(*length) >= needed => Cause::Step {
+            step: *step,
+            // Уверенность рекордера — о самом долгом отрезке: за другой шаг он не ручался.
+            is_certain: explanation.is_certain() && longest == Some(*step),
         },
         None if !explanation.blind.is_empty() => Cause::NeedsTimings,
         _ => Cause::NoSingleStep,

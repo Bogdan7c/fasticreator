@@ -12,7 +12,7 @@ use crate::{
     status::Status,
     storage::Storages,
     story::Story,
-    trigger::{COLLECTOR, Fired, Pinned, Requests, Signal, TriggerKind},
+    trigger::{COLLECTOR, Fired, Pinned, Requests, Signal, TriggerKind, WhoCaptures},
 };
 use std::{
     collections::BTreeSet,
@@ -205,7 +205,20 @@ impl FlightRecorder {
     /// Закрепляет фрагмент сразу: к возврату прошлое уже забрано и не вытеснится. Для кнопки, а не для
     /// потока картинки: подождать может один проход рекордера.
     pub fn pin(&self, window: Window) -> Result<FragmentId, PinRefused> {
-        let pinned = self.shared.act(|collector| collector.pin(window));
+        self.pin_and_tell(window, WhoCaptures::TheListener)
+    }
+
+    /// То же, но снимать этот миг будет сам вызвавший: слушатель закреплений съёмки не начнёт.
+    pub fn pin_to_capture(&self, window: Window) -> Result<FragmentId, PinRefused> {
+        self.pin_and_tell(window, WhoCaptures::WhoeverPinned)
+    }
+
+    fn pin_and_tell(
+        &self,
+        window: Window,
+        captures: WhoCaptures,
+    ) -> Result<FragmentId, PinRefused> {
+        let pinned = self.shared.act(|collector| collector.pin(window, captures));
         self.collector.unpark();
         pinned
     }
@@ -213,12 +226,12 @@ impl FlightRecorder {
     /// Оставляет фрагмент до освобождения, даже если его завёл сам рекордер: место другому он больше не
     /// уступит. `false` — такого уже нет.
     pub fn keep(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.shelf.keep(id))
+        self.shared.act(|collector| collector.keep(id))
     }
 
     /// Освобождает фрагмент. `false` — такого уже нет.
     pub fn release(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.shelf.release(id))
+        self.shared.act(|collector| collector.release(id))
     }
 
     /// Отдаёт захваченный кусок на хранение в памяти. Он живёт, пока жив хоть один из `fragments`.
@@ -299,6 +312,14 @@ impl FlightRecorder {
     pub fn clear_disk(&self) -> bool {
         let collector = locked(&self.shared.collector);
         collector.disk().map(DiskSink::clear).is_some()
+    }
+
+    /// Разрешает стереть момент, сбережённый в прошлый запуск: имя — из [`DiskStatus::kept_before`](crate::DiskStatus::kept_before).
+    /// Сами файлы уходят потом, как и прочие: по квоте, сроку или уборке. `false` — такого не держат.
+    pub fn forget_kept_before(&self, name: &str) -> bool {
+        let collector = locked(&self.shared.collector);
+        let disk = collector.disk();
+        disk.is_some_and(|disk| disk.forget_kept_before(name))
     }
 
     /// Состояние сейчас, а посреди прохода — на конец прошлого: индикатор прохода не ждёт.

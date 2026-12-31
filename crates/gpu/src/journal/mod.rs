@@ -18,7 +18,7 @@ use crate::{
     clock::TickScale,
     error::{GpuError, GpuFault, Result},
     lane::Lane,
-    memory::Purpose,
+    memory::{Allowance, Purpose},
     queue::{Gpu, Readiness, Submission},
     timing::Whole,
     transfers::{Transfer, TransferDirection},
@@ -62,6 +62,9 @@ pub static REFUSED: Label =
 pub static LOST: Label = Label::new(Subsystem::Card, Level::Events, "card.lost");
 pub static EXHAUSTED: Label = Label::new(Subsystem::Memory, Level::Events, "memory.exhausted")
     .with_values(&["purpose", "wanted", "taken"]);
+/// Какая доля дозволенной видеопамяти занята. Пишется, когда занятое заметно изменилось, а не при каждом выделении.
+pub static FILLED: Label = Label::new(Subsystem::Memory, Level::Events, "memory.filled")
+    .with_values(&["share", "used", "budget"]);
 pub static EVICTED: Label = Label::new(Subsystem::Memory, Level::Telemetry, "memory.evicted")
     .with_values(&["wanted", "released"]);
 /// Окно ждёт свободную картинку у системы показа.
@@ -102,6 +105,7 @@ pub fn declare() {
         &REFUSED,
         &LOST,
         &EXHAUSTED,
+        &FILLED,
         &EVICTED,
         &WINDOW_WAIT,
         &PRESENT_SENT,
@@ -330,6 +334,17 @@ pub(crate) fn exhausted(purpose: Option<Purpose>, wanted: u64, taken: u64) {
         .value(Value::code(purpose))
         .value(Value::bytes(wanted))
         .value(Value::bytes(taken))
+        .send();
+}
+
+pub(crate) fn filled(allowance: Allowance) {
+    let Some(share) = allowance.share() else {
+        return;
+    };
+    trace::event(&FILLED)
+        .value(Value::ratio(share))
+        .value(Value::bytes(allowance.used))
+        .value(Value::bytes(allowance.budget))
         .send();
 }
 

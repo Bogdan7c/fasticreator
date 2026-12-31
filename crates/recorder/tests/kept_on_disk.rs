@@ -1,0 +1,293 @@
+//! Закреплённое человеком лежит на диске рядом с записью: его не отнимают ни смена настроек, ни перезапуск программы, ни квота, ни
+//! срок, ни уборка, пока он сам не разрешит забыть.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod common;
+
+use common::{
+    FAILED, FOLDER, FakeStorages, PATIENCE, Stand, on_disk, read_session, stand, stand_on, steps,
+    wait_until, write_steps,
+};
+use recorder::{FragmentId, KeptBefore, Settings, TriggerKind, WhenFull};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trace::Window;
+
+const QUOTA: u64 = 256 << 10;
+const AROUND: Window = Window {
+    before: Duration::from_secs(60),
+    after: Duration::ZERO,
+};
+
+fn small() -> Settings {
+    let mut settings = on_disk();
+    settings.disk.quota_bytes = QUOTA;
+    settings.disk.segment_bytes = 64 << 10;
+    settings.disk.block_bytes = 4 << 10;
+    settings.disk.compression = 0;
+    settings
+}
+
+fn pour(stand: &Stand, from: u64, portions: u64) -> u64 {
+    let writer = stand.writer();
+    for portion in 0..portions {
+        write_steps(&writer, from + portion * 1000..from + (portion + 1) * 1000);
+        stand.flight.flush(PATIENCE);
+    }
+    from + portions * 1000
+}
+
+/// Сколько первых шагов этого запуска ещё лежит на диске.
+fn left_of(storages: &FakeStorages, session: &str, marked: u64) -> u64 {
+    let names = storages.names(FOLDER);
+    if !names.iter().any(|name| name.starts_with(session)) {
+        return 0;
+    }
+    let (story, _) = read_session(storages, session);
+    let steps = steps(&story).into_iter();
+    steps.filter(|step| *step < marked).count() as u64
+}
+
+fn pins(storages: &FakeStorages) -> usize {
+    let names = storages.names(FOLDER);
+    names
+        .iter()
+        .filter(|name| name.ends_with(".fckept"))
+        .count()
+}
+
+/// Запуск, который записал `marked` шагов, сберёг их рукой и кончился.
+fn a_launch_that_kept_something(settings: Settings, storages: &FakeStorages) -> (String, u64) {
+    let stand = stand_on(settings, storages.clone());
+    let marked = pour(&stand, 0, 2);
+    stand.flight.pin(AROUND).unwrap();
+    let session = stand.flight.session().to_owned();
+    stand.flight.stop();
+    (session, marked)
+}
+
+/// Настройки диска поменяли — пишет уже другой писатель. Закреплённое он не видел, но стереть не вправе.
+#[test]
+fn a_kept_moment_survives_a_change_of_disk_settings() {
+    for is_memory_on in [false, true] {
+        let mut settings = small();
+        settings.memory.enabled = is_memory_on;
+        let stand = stand(settings.clone());
+        let marked = pour(&stand, 0, 2);
+        let id = stand.flight.pin(AROUND).unwrap();
+        settings.disk.compression = 1;
+        stand.flight.apply(settings.clone());
+        let written = pour(&stand, marked, 40);
+        settings.disk.keep_for = Some(Duration::from_secs(3600));
+        settings.disk.compression = 0;
+        stand.flight.apply(settings);
+        let written = pour(&stand, written, 60);
+        assert!(stand.flight.clear_disk());
+        pour(&stand, written, 1);
+        let session = stand.flight.session().to_owned();
+        let left = left_of(&stand.storages, &session, marked);
+        assert_eq!(left, marked, "память {is_memory_on}");
+        assert!(stand.flight.status().disk.removed_files > 0);
+        // Свой момент виден среди происшествий, а не среди прежних.
+        assert_eq!(stand.flight.status().disk.kept_before, []);
+
+        assert!(stand.flight.release(id));
+        pour(&stand, written, 60);
+        assert_eq!(left_of(&stand.storages, &session, marked), 0);
+        assert_eq!(pins(&stand.storages), 0, "забыли и на диске");
+    }
+}
+
+/// Программу закрыли и открыли. Сбережённое цело при квоте, сроке и уборке, о нём сказано, а «забыть» его отпускает.
+#[test]
+fn a_kept_moment_survives_a_restart_until_it_is_forgotten() {
+    let storages = FakeStorages::default();
+    let (session, marked) = a_launch_that_kept_something(small(), &storages);
+    // Прошёл год: срок хранения давно вышел.
+    let long_ago = SystemTime::now() - Duration::from_secs(365 * 24 * 3600);
+    for (name, bytes) in common::files_of(&storages, FOLDER) {
+        storages.put(FOLDER, &name, bytes, long_ago);
+    }
+    let stand = stand_on(small(), storages.clone());
+    let written = pour(&stand, 0, 60);
+    assert!(stand.flight.clear_disk());
+    let written = pour(&stand, written, 1);
+    assert_eq!(left_of(&storages, &session, marked), marked);
+    assert!(stand.storages.peak(FOLDER) as u64 <= QUOTA);
+    let status = stand.flight.status().disk;
+    let [kept] = &status.kept_before[..] else {
+        panic!("{status:?}");
+    };
+    assert_eq!(kept.kind, Some(TriggerKind::Manual));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let ago = now.as_millis() as i64 - kept.fired_unix_ms.unwrap();
+    assert!((0..600_000).contains(&ago), "{ago}");
+
+    assert!(!stand.flight.forget_kept_before("diary.fckept"));
+    assert!(stand.flight.forget_kept_before(&kept.name));
+    stand.flight.flush(PATIENCE);
+    assert_eq!(stand.flight.status().disk.kept_before, []);
+    pour(&stand, written, 60);
+    assert_eq!(left_of(&storages, &session, marked), 0);
+    assert_eq!(pins(&storages), 0);
+}
+
+/// Сберегли одно мгновение, а не весь запуск: файлы о другом времени уходят и в следующем запуске.
+#[test]
+fn only_the_files_of_the_kept_time_are_held() {
+    let storages = FakeStorages::default();
+    let first = stand_on(small(), storages.clone());
+    let marked = pour(&first, 0, 12);
+    let session = first.flight.session().to_owned();
+    std::thread::sleep(Duration::from_millis(20));
+    let now = Window {
+        before: Duration::from_millis(1),
+        after: Duration::ZERO,
+    };
+    first.flight.pin(now).unwrap();
+    first.flight.stop();
+    let of_first = |ending: &str| {
+        let names = storages.names(FOLDER).into_iter();
+        let own = names.filter(|name| name.starts_with(&session) && name.ends_with(ending));
+        own.count()
+    };
+    assert!(of_first(".fcjournal") > 1);
+    let second = stand_on(small(), storages.clone());
+    pour(&second, 0, 1);
+    assert!(second.flight.clear_disk());
+    pour(&second, 1000, 1);
+    assert_eq!((of_first(".fcjournal"), of_first(".fckept")), (1, 1));
+    let left = left_of(&storages, &session, marked);
+    assert!(left > 0 && left < marked, "{left} из {marked}");
+}
+
+/// Чего человек не сберегал, того следующий запуск не держит: рекордер свои находки уступает. «Не уступать» — держит и он.
+#[test]
+fn only_what_must_not_yield_is_kept_for_the_next_launch() {
+    for (when_full, is_kept) in [
+        (WhenFull::ReplaceAutomatic, false),
+        (WhenFull::KeepAll, true),
+    ] {
+        let storages = FakeStorages::default();
+        let mut settings = small();
+        settings.triggers.when_full = when_full;
+        let first = stand_on(settings, storages.clone());
+        pour(&first, 0, 1);
+        first.writer().event(&FAILED).send();
+        first.flight.flush(PATIENCE);
+        drop(first);
+        assert_eq!(pins(&storages) > 0, is_kept, "{when_full:?}");
+        // Оставить рукой найденное рекордером — то же, что сберечь.
+        let mut settings = small();
+        settings.triggers.when_full = when_full;
+        let second = stand_on(settings, FakeStorages::default());
+        pour(&second, 0, 1);
+        second.writer().event(&FAILED).send();
+        second.flight.flush(PATIENCE);
+        let id = second.flight.status().fragments[0].id;
+        assert!(second.flight.keep(id));
+        second.flight.flush(PATIENCE);
+        assert_eq!(pins(&second.storages), 1);
+    }
+}
+
+/// Сберегают и то, чего на диске ещё нет: отметка появляется вместе с записью, а без записи её нет.
+#[test]
+fn a_moment_is_marked_as_soon_as_there_is_something_to_keep() {
+    let mut settings = small();
+    settings.disk.enabled = false;
+    let stand = stand(settings.clone());
+    let id: FragmentId = stand.flight.pin(AROUND).unwrap();
+    settings.disk.enabled = true;
+    settings.triggers.after = Duration::from_secs(60);
+    stand.flight.apply(settings);
+    std::thread::sleep(Duration::from_millis(5));
+    pour(&stand, 0, 1);
+    assert_eq!(
+        pins(&stand.storages),
+        0,
+        "о том времени на диске ничего нет"
+    );
+    assert!(stand.flight.release(id));
+    let lasting = Window {
+        before: Duration::ZERO,
+        after: Duration::from_secs(60),
+    };
+    stand.flight.pin(lasting).unwrap();
+    pour(&stand, 1000, 1);
+    assert_eq!(pins(&stand.storages), 1);
+}
+
+/// Отметку испортили или записала её другая версия: держится весь её запуск, и человек видит, что отпустить.
+#[test]
+fn a_damaged_mark_keeps_its_whole_launch() {
+    let storages = FakeStorages::default();
+    let (session, marked) = a_launch_that_kept_something(small(), &storages);
+    let names = storages.names(FOLDER);
+    let mark = names.iter().find(|name| name.ends_with(".fckept")).unwrap();
+    let mut bytes = common::files_of(&storages, FOLDER)[mark].clone();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    storages.put(FOLDER, mark, bytes, SystemTime::now());
+    let stand = stand_on(small(), storages.clone());
+    pour(&stand, 0, 60);
+    assert_eq!(left_of(&storages, &session, marked), marked);
+    let spoiled = KeptBefore {
+        name: mark.clone(),
+        kind: None,
+        fired_unix_ms: None,
+    };
+    assert_eq!(stand.flight.status().disk.kept_before, [spoiled]);
+}
+
+/// Файлы запуска убрали руками: держать нечего, и отметка уходит сама.
+#[test]
+fn a_mark_without_files_is_taken_away() {
+    let storages = FakeStorages::default();
+    let (session, _) = a_launch_that_kept_something(small(), &storages);
+    for name in storages.names(FOLDER) {
+        if name.starts_with(&session) && name.ends_with(".fcjournal") {
+            storages.delete(FOLDER, &name);
+        }
+    }
+    assert_eq!(pins(&storages), 1);
+    let stand = stand_on(small(), storages.clone());
+    pour(&stand, 0, 1);
+    assert_eq!(pins(&storages), 0);
+    assert_eq!(stand.flight.status().disk.kept_before, []);
+}
+
+/// Отметка ложится на носитель сразу, а не когда придёт следующая глава: программа может погибнуть в любой миг.
+#[test]
+fn a_mark_reaches_the_disk_without_waiting_for_a_chapter() {
+    let stand = stand(small());
+    pour(&stand, 0, 1);
+    stand.flight.pin(AROUND).unwrap();
+    wait_until("отметка на диске", || {
+        pins(&stand.storages) == 1
+    });
+    let marks = stand.storages.unsettled(FOLDER);
+    assert!(marks.iter().all(|name| !name.ends_with(".fckept")));
+}
+
+/// Файлы прошлого запуска на время перестали открываться. Чьи они и о чём, не узнать, и ничего из них не стирают: ни записей, ни
+/// отметки, даже если её разрешили забыть.
+#[test]
+fn what_cannot_be_read_now_is_left_for_later() {
+    let storages = FakeStorages::default();
+    let (session, marked) = a_launch_that_kept_something(small(), &storages);
+    let names = storages.names(FOLDER);
+    storages.forbid_opening(names.clone());
+    let blind = stand_on(small(), storages.clone());
+    let written = pour(&blind, 0, 60);
+    let kept = blind.flight.status().disk.kept_before;
+    assert_eq!(kept.len(), 1, "отметка видна и так");
+    assert!(blind.flight.forget_kept_before(&kept[0].name));
+    pour(&blind, written, 1);
+    assert!(blind.flight.status().disk.stuck_files > 0);
+    drop(blind);
+    storages.forbid_opening(Vec::new());
+    let left = storages.names(FOLDER);
+    assert!(names.iter().all(|name| left.contains(name)));
+    let seeing = stand_on(small(), storages.clone());
+    pour(&seeing, 0, 60);
+    assert_eq!(left_of(&storages, &session, marked), marked);
+}

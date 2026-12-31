@@ -116,22 +116,14 @@ fn since(from: i64, until: i64) -> Duration {
     Duration::from_nanos(u64::try_from(until.saturating_sub(from)).unwrap_or(0))
 }
 
-/// Одинаковые шаги складываются: десять проходов видеокарты — один ответ, а не десять.
+/// Одинаковые шаги — один ответ, а не десять: десять проходов видеокарты подряд складываются, а то, что шло одновременно, считается
+/// один раз.
 fn delays(story: &Story, about: Id) -> Vec<(Step, Duration)> {
-    let explanation = story.explain(about);
-    let mut steps: Vec<(Step, Duration)> = Vec::new();
-    for delay in &explanation.delays {
-        let step = Step::of(delay.entry.name());
-        let own = Duration::from_nanos(delay.own_ns);
-        match steps.iter_mut().find(|(known, _)| *known == step) {
-            Some((_, whole)) => *whole += own,
-            None => steps.push((step, own)),
-        }
-    }
-    steps.retain(|(_, length)| !length.is_zero());
-    steps.sort_by_key(|(_, length)| std::cmp::Reverse(*length));
-    steps.truncate(MOST_DELAYS);
-    steps
+    let steps = story.explain(about);
+    let steps = steps.time_by(|entry| Step::of(entry.name())).into_iter();
+    let steps = steps.map(|(step, length)| (step, Duration::from_nanos(length)));
+    let steps = steps.filter(|(_, length)| !length.is_zero());
+    steps.take(MOST_DELAYS).collect()
 }
 
 /// Те же признаки, по которым рекордер завёл происшествие.

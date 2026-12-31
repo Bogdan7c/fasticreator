@@ -32,6 +32,12 @@ const NUMBERS_GROUP: u32 = 64;
 const MOST_GROUPS: u32 = 65_535;
 const WORD: u64 = 4;
 
+#[cfg(test)]
+thread_local! {
+    /// Сколько адресов клипов сложили ради снимков в этом потоке.
+    pub(super) static PATHS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Буфер, в который лёг снимок, и занятое им место. Не вышло снять — место возвращается само.
 type Taken = Result<(Buffer, TakenRoom), SnapRefusal>;
 
@@ -50,12 +56,17 @@ impl Snapper {
         self.refused.clear();
     }
 
-    fn wants(&self, point: SnapPoint, clip: &[u64]) -> bool {
-        let Some(order) = &self.order else {
-            return false;
-        };
-        let is_own = order.clip.is_none_or(|own| clip.contains(&own));
-        order.points.contains(&point) && (is_own || point == SnapPoint::Frame)
+    /// Полный адрес клипа, если снять его здесь просили. Складывают адрес только после этого вопроса: пока захват никому не нужен, он не
+    /// берёт памяти вовсе.
+    fn wanted(&self, point: SnapPoint, assembly: &Assembly<'_>, clip: u64) -> Option<ClipPath> {
+        let order = self.order.as_ref()?;
+        let is_own = |own| own == clip || assembly.scene.inside.contains(&own);
+        let is_wanted = order.points.contains(&point) && order.clip.is_none_or(is_own);
+        is_wanted.then(|| {
+            #[cfg(test)]
+            PATHS_MADE.set(PATHS_MADE.get() + 1);
+            assembly.path_to(clip)
+        })
     }
 
     /// Место под снимок, если оно ещё есть.
@@ -195,10 +206,9 @@ impl FrameRenderer {
         clip: u64,
         source: &SourcePicture,
     ) {
-        let path = assembly.path_to(clip);
-        if !self.snaps.wants(SnapPoint::Source, &path) {
+        let Some(path) = self.snaps.wanted(SnapPoint::Source, assembly, clip) else {
             return;
-        }
+        };
         let (width, height) = source.stored_size();
         let side = |length: f64| (length.round() as u32).max(1);
         let size = PixelSize {
@@ -228,8 +238,10 @@ impl FrameRenderer {
         (point, clip): (SnapPoint, u64),
         image: Option<Image>,
     ) {
-        let path = assembly.path_to(clip);
-        let Some(image) = image.filter(|_| self.snaps.wants(point, &path)) else {
+        let Some(image) = image else {
+            return;
+        };
+        let Some(path) = self.snaps.wanted(point, assembly, clip) else {
             return;
         };
         let colour = match point {
@@ -250,8 +262,10 @@ impl FrameRenderer {
         clip: u64,
         matter: Option<&Matter>,
     ) {
-        let path = assembly.path_to(clip);
-        let Some(matter) = matter.filter(|_| self.snaps.wants(SnapPoint::Matter, &path)) else {
+        let Some(matter) = matter else {
+            return;
+        };
+        let Some(path) = self.snaps.wanted(SnapPoint::Matter, assembly, clip) else {
             return;
         };
         let (what, moments) = match matter {
@@ -291,7 +305,8 @@ impl FrameRenderer {
 
     /// Готовый кадр, каким его получит окно.
     pub(super) fn snap_frame(&mut self, graph: &mut Graph, screen: Image) {
-        if self.snaps.wants(SnapPoint::Frame, &[]) {
+        let order = self.snaps.order.as_ref();
+        if order.is_some_and(|order| order.points.contains(&SnapPoint::Frame)) {
             self.snaps.picture(
                 (&mut self.passes, graph),
                 (SnapPoint::Frame, ClipPath::new()),

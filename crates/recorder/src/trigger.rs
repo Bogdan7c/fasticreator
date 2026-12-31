@@ -60,6 +60,16 @@ pub struct Fired {
 pub struct Pinned {
     pub fragment: FragmentId,
     pub fired: Fired,
+    pub captures: WhoCaptures,
+}
+
+/// Кому снимать закреплённый миг.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhoCaptures {
+    /// Слушателю, если настройки велят снимать при такой беде.
+    TheListener,
+    /// Тому, кто закрепил: он снимает сам и по-своему, и вторая съёмка того же мига ему помешала бы.
+    WhoeverPinned,
 }
 
 /// Как по записи понять, насколько плохо дело.

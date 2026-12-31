@@ -9,16 +9,28 @@ license.workspace = true
 
 [dependencies]
 trace = { path = "../trace" }
+# Готовый пакет встаёт на место, только если оно свободно в этот самый миг.
+free-place = { path = "../free-place" }
 # Настройки хранит вызывающий, ответы на запросы уходят наружу: и то и другое — обычные структуры.
 serde = { version = "1", features = ["derive"] }
 # Опись и причины в пакете инцидента: их читают и человек, и чужая программа без этого крейта.
 serde_json = "1"
 # Сжатие блоков журнала и их контрольные суммы.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+# Имя недописанного пакета, которого не угадать: под ним ничего не подложат заранее.
+getrandom = { version = "0.4", features = ["std"] }
+
+# Открыть файл, не пойдя по ссылке и не встав на именованном канале, стандартная библиотека без чисел системы не умеет.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 
 [dev-dependencies]
 # Тем же форматом программа хранит настройки: проверяется, что они переживают запись и чтение.
 toml = "0.9"
+
+# Именованный канал под именем журнала: рекордер не должен на нём встать.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 
 [lints]
 workspace = true

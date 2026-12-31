@@ -1,5 +1,7 @@
 //! Приёмник на диске: своя очередь и свой поток. Собирающий поток только кладёт готовую главу в очередь;
 //! полна она — глава пропущена и посчитана. Диска не ждёт никто, кроме самого пишущего потока.
+mod files;
+mod pins;
 mod writer;
 
 use crate::{
@@ -11,6 +13,8 @@ use crate::{
     storage::Storages,
     trigger::DISK_WRITER,
 };
+pub(crate) use files::{is_journal_file, run_and_number};
+pub use pins::KeptBefore;
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -21,7 +25,6 @@ use std::{
     time::{Duration, Instant},
 };
 use writer::Writer;
-pub(crate) use writer::{is_journal_file, run_and_number};
 
 /// Готовая глава на пути к диску.
 pub(crate) struct Parcel {
@@ -82,6 +85,9 @@ pub struct DiskStatus {
     pub last_failure: Option<String>,
     /// Какую долю времени пишущий поток занят, в тысячных.
     pub busy_permille: u32,
+    /// Моменты, сбережённые в прошлые запуски: их файлы в папке не стирают, пока не разрешат забыть. Пусто и до первой записи: папку
+    /// ради одного этого не открывают.
+    pub kept_before: Vec<KeptBefore>,
 }
 
 impl DiskStatus {
@@ -101,6 +107,7 @@ impl DiskStatus {
             stuck_files: 0,
             last_failure: None,
             busy_permille: 0,
+            kept_before: Vec::new(),
         }
     }
 }
@@ -110,6 +117,11 @@ struct Line {
     bytes: usize,
     /// Просьба стереть прошлые файлы.
     is_clearing: bool,
+    /// Сколько раз человек менял закреплённое и сколько из этого уже видно на диске.
+    pin_changes: u64,
+    pins_settled: u64,
+    /// Закрепления прошлых запусков, которые разрешили забыть: имена их файлов.
+    forgotten: Vec<String>,
     is_closing: bool,
     /// Поток закончил и отпустил файлы.
     is_closed: bool,
@@ -163,6 +175,9 @@ impl DiskSink {
                 parcels: VecDeque::new(),
                 bytes: 0,
                 is_clearing: false,
+                pin_changes: 0,
+                pins_settled: 0,
+                forgotten: Vec::new(),
                 is_closing: false,
                 is_closed: false,
                 skipped: None,
@@ -224,6 +239,25 @@ impl DiskSink {
         self.desk.changed.notify_all();
     }
 
+    /// Закрепили, оставили или отпустили фрагмент: на диске должно стать так же.
+    pub fn pins_changed(&self) {
+        self.desk.line().pin_changes += 1;
+        self.desk.changed.notify_all();
+    }
+
+    /// Разрешает забыть момент из прошлого запуска. `false` — такого не держат.
+    pub fn forget_kept_before(&self, name: &str) -> bool {
+        let mut line = self.desk.line();
+        let is_known = line.status.kept_before.iter().any(|own| own.name == name);
+        if is_known {
+            line.forgotten.push(name.to_owned());
+            line.pin_changes += 1;
+            drop(line);
+            self.desk.changed.notify_all();
+        }
+        is_known
+    }
+
     /// Просит дописать очередь и закончить. Сама просьба ничего не ждёт.
     pub fn ask_to_close(&self) {
         self.desk.line().is_closing = true;
@@ -245,7 +279,8 @@ impl Watching {
     /// ждут до закрытия файла: после него он ещё удаляет старые. `false` — диск не успел.
     pub fn wait_until_idle(&self, patience: Duration) -> bool {
         self.wait(patience, |line| {
-            line.is_closed || (line.bytes == 0 && !line.is_closing)
+            let is_idle = line.bytes == 0 && line.pin_changes == line.pins_settled;
+            line.is_closed || (is_idle && !line.is_closing)
         })
     }
 

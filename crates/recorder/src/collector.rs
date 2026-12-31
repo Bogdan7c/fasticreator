@@ -12,7 +12,7 @@ use crate::{
     history::LevelHistory,
     settings::{Levels, Settings, milliseconds_of},
     status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable},
-    trigger::{Fired, Pinned, Requests, Signal, TriggerKind, Watch, is_own},
+    trigger::{Fired, Pinned, Requests, Signal, TriggerKind, Watch, WhoCaptures, is_own},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -110,10 +110,15 @@ impl Collector {
         self.listener = Some(listener);
     }
 
-    fn tell(&self, fragment: FragmentId, fired: Fired) {
+    fn tell(&self, fragment: FragmentId, fired: Fired, captures: WhoCaptures) {
         if let Some(listener) = &self.listener {
             let holds = &self.shelf.holds;
-            listener(Pinned { fragment, fired }, &|id| holds.has(id));
+            let pinned = Pinned {
+                fragment,
+                fired,
+                captures,
+            };
+            listener(pinned, &|id| holds.has(id));
         }
     }
 
@@ -331,7 +336,8 @@ impl Collector {
             .shelf
             .fire(fired, repeats, &self.recorder, &self.settings);
         if let Outcome::Pinned(fragment) = outcome {
-            self.tell(fragment, fired);
+            self.tell(fragment, fired, WhoCaptures::TheListener);
+            self.pins_changed();
         }
         if outcome != Outcome::Refused(PinRefused::RecordingIsOff) && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
@@ -339,7 +345,7 @@ impl Collector {
         }
     }
 
-    pub fn pin(&mut self, window: Window) -> Result<FragmentId, PinRefused> {
+    pub fn pin(&mut self, window: Window, captures: WhoCaptures) -> Result<FragmentId, PinRefused> {
         let fired = Fired {
             kind: TriggerKind::Manual,
             at: self.recorder.now(),
@@ -348,13 +354,35 @@ impl Collector {
             .shelf
             .pin(fired, window, &self.recorder, &self.settings);
         if let Ok(fragment) = pinned {
-            self.tell(fragment, fired);
+            self.tell(fragment, fired, captures);
+            self.pins_changed();
         }
         if pinned.is_ok() && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
             self.outbox.waiting_since.get_or_insert(fired.at);
         }
         pinned
+    }
+
+    pub fn keep(&mut self, id: FragmentId) -> bool {
+        let is_kept = self.shelf.keep(id);
+        self.pins_changed();
+        is_kept
+    }
+
+    /// Диск выключен — закрепление в папке остаётся: снимет его следующий приёмник этого запуска, а в следующем запуске оно
+    /// окажется среди сбережённых раньше.
+    pub fn release(&mut self, id: FragmentId) -> bool {
+        let is_released = self.shelf.release(id);
+        self.pins_changed();
+        is_released
+    }
+
+    /// Закреплённое лежит и рядом с журналом: приёмник на диске приводит его там к нынешнему.
+    fn pins_changed(&self) {
+        if let Some(disk) = &self.disk {
+            disk.pins_changed();
+        }
     }
 
     fn flush_if_due(&mut self) {

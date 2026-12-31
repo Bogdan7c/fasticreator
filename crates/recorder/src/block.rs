@@ -37,11 +37,13 @@ pub(crate) enum BlockKind {
     Chapter = 2,
     /// Файл закончен как положено. Последний блок.
     Closing = 3,
+    /// Закреплённый момент: единственный блок своего файла.
+    Pin = 4,
 }
 
 impl BlockKind {
     fn from_code(code: u8) -> Option<Self> {
-        [Self::Opening, Self::Chapter, Self::Closing]
+        [Self::Opening, Self::Chapter, Self::Closing, Self::Pin]
             .into_iter()
             .find(|kind| *kind as u8 == code)
     }

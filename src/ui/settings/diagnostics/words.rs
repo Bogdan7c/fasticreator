@@ -11,8 +11,8 @@ use crate::{
     ui::settings::storage::size_text,
 };
 use recorder::{
-    CapturePoint, Item, Metric, Missing, PinRefused, Size, Total, TriggerKind, Unavailable,
-    WhyUnavailable,
+    CapturePoint, Item, KeptBefore, Metric, Missing, PinRefused, Size, Total, TriggerKind,
+    Unavailable, WhyUnavailable,
 };
 use std::{
     io,
@@ -28,6 +28,21 @@ pub(super) const ABOUT: &str = "The editor remembers its last minutes: which fra
 const SMALLEST_SHOWN: u64 = 100_000;
 
 pub(super) const NOTHING_WRONG: &str = "Nothing has gone wrong since the editor started.";
+pub(super) const EARLIER: &str = "Kept before the editor was restarted";
+
+/// Что известно о моменте, сбережённом в прошлый запуск.
+pub(super) fn earlier(own: &KeptBefore, now: SystemTime) -> String {
+    let when = own.fired_unix_ms.and_then(|at| u64::try_from(at).ok());
+    let when = when.map(|at| {
+        let happened = UNIX_EPOCH + Duration::from_millis(at);
+        // Часы компьютера могли и перевести назад: тогда это «только что».
+        ago_text(now.duration_since(happened).unwrap_or_default())
+    });
+    let mut parts = vec![when.unwrap_or_else(|| "The mark is damaged".to_owned())];
+    parts.extend(own.kind.map(|kind| title(Happening::of(kind))));
+    parts.push("Its records stay on the disk until you forget it".to_owned());
+    parts.join(" \u{b7} ")
+}
 
 /// Промежуток так, как его читают: миллисекунды, секунды.
 pub(super) fn length_text(length: Duration) -> String {
@@ -42,11 +57,14 @@ pub(super) fn length_text(length: Duration) -> String {
 }
 
 fn ago_text(ago: Duration) -> String {
+    const DAY: u64 = 24 * 60;
+    const TWO_DAYS: u64 = 2 * DAY;
     let minutes = ago.as_secs() / 60;
     match minutes {
         0 => "Just now".to_owned(),
         1..60 => format!("{minutes} min ago"),
-        _ => format!("{} h {} min ago", minutes / 60, minutes % 60),
+        60..TWO_DAYS => format!("{} h {} min ago", minutes / 60, minutes % 60),
+        _ => format!("{} days ago", minutes / DAY),
     }
 }
 
@@ -72,6 +90,10 @@ pub(super) fn title(happening: Happening) -> String {
         Happening::ExportFailed => "An export failed".to_owned(),
         Happening::CardRefused => "The video card refused some work".to_owned(),
         Happening::MemoryRanOut => "The video card ran out of memory".to_owned(),
+        Happening::MemoryAlmostFull {
+            percent: Some(percent),
+        } => format!("Video memory was {percent}% full"),
+        Happening::MemoryAlmostFull { percent: None } => "Video memory was almost full".to_owned(),
         Happening::SomethingFailed => "Something failed".to_owned(),
         Happening::DeviceLost => "A device stopped responding".to_owned(),
         Happening::AskedByPerson => "You kept this moment".to_owned(),
@@ -81,6 +103,7 @@ pub(super) fn title(happening: Happening) -> String {
 pub(super) fn step_text(step: Step) -> &'static str {
     match step {
         Step::Drawing => "The video card took long to draw it",
+        Step::DriverWait => "The editor waited for the video card and its driver",
         Step::CardBusy => "The video card was busy with other work",
         Step::NewEffect => "The video card was preparing a new effect",
         Step::ReadingFile => "Reading the video file took long",
@@ -91,7 +114,7 @@ pub(super) fn step_text(step: Step) -> &'static str {
         Step::PictureThreadAway => "The editor was busy with something else",
         Step::Sound => "Preparing the sound took long",
         Step::Export => "The export took long",
-        Step::FrameTookLong => "Drawing the next frame took long",
+        Step::FrameTookLong => "The next frame took long to get ready",
         Step::SoundStopped => "The sound ran out and the picture waited for it",
         Step::EditorStood => "The whole editor stood still: window and sound stopped together",
         Step::Other => "One step of the work took unusually long",

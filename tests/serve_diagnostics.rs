@@ -9,7 +9,12 @@ use client::{
 };
 use serde_json::json;
 use service::*;
-use std::{fs, path::Path, process::Output};
+use std::{
+    fs,
+    path::Path,
+    process::Output,
+    time::{Duration, Instant},
+};
 
 fn main_montage() -> Place {
     Place::root(VariantId(1))
@@ -161,7 +166,7 @@ fn a_report_of_a_service_is_checked_without_the_service() {
     assert_eq!(code, Some(0), "{told}");
     for words in [
         "The report is whole and every file in it can be read.",
-        "Structure of the project, without names, texts and paths",
+        "Structure of the project, without names, texts, drawings and paths",
         "Left out by the person who saved it:",
         "What this report cannot tell:",
     ] {
@@ -201,4 +206,33 @@ fn a_report_of_a_service_is_checked_without_the_service() {
     assert!(told.contains("The report is damaged."), "{told}");
     let (code, told) = checked(&machine, &folder);
     assert_eq!(code, Some(2), "{told}");
+}
+
+/// Чужая «папка отчёта» из каналов и ссылок. Настоящая программа не встаёт на канале, по ссылке не идёт и отвечает кодом.
+#[test]
+fn a_folder_made_to_hang_the_check_does_not_hang_it() {
+    use std::os::unix::fs::symlink;
+    let machine = Machine::new("check-report-traps");
+    let folder = machine.film_with_a_tone().with_file_name("report");
+    let pipe = |name: &str| {
+        use rustix::fs::{CWD, FileType, Mode, mknodat};
+        let mode = Mode::RUSR | Mode::WUSR;
+        mknodat(CWD, folder.join(name), FileType::Fifo, mode, 0).unwrap();
+    };
+    fs::create_dir(&folder).unwrap();
+    pipe("seal.json");
+    let asked = Instant::now();
+    let (code, words) = checked(&machine, &folder);
+    assert_eq!(code, Some(2), "{words}");
+    assert!(words.contains("not a regular file"), "{words}");
+    // Печать — ссылка на настоящую печать рядом: по ней не ходят.
+    fs::remove_file(folder.join("seal.json")).unwrap();
+    let outside = folder.with_file_name("outside.json");
+    fs::write(&outside, r#"{"manifest_bytes":2,"manifest_crc32":0}"#).unwrap();
+    symlink(&outside, folder.join("seal.json")).unwrap();
+    pipe("manifest.json");
+    let (code, words) = checked(&machine, &folder);
+    assert_eq!(code, Some(2), "{words}");
+    // Время вышло бы только через минуту: ответ пришёл не из-за него.
+    assert!(asked.elapsed() < Duration::from_secs(30));
 }

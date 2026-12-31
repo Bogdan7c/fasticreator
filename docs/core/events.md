@@ -90,6 +90,7 @@
 | `card.present.dropped` | events | событие | — | frame | — | Система показа выбросила принятый кадр |
 | `card.present.unknown` | events | событие | — | frame | — | Судьбу принятого кадра узнать нельзя |
 | `memory.exhausted` | events | событие | purpose: code, wanted: bytes, taken: bytes | — | — | Видеопамяти не хватило и после того, как запасы подвинулись |
+| `memory.filled` | events | событие | share: ratio, used: bytes, budget: bytes | — | — | Какая доля дозволенной видеопамяти занята. Пишется при первом выделении и дальше, когда занятое программой изменилось на сотую бюджета. Молчит, если драйвер о бюджете не говорит |
 | `memory.evicted` | telemetry | событие | wanted: bytes, released: bytes | — | — | Запасы уступили место живой работе |
 
 ## Звук

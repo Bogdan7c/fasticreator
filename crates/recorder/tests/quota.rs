@@ -119,12 +119,13 @@ fn old_runs_count_and_leave_first_but_other_files_are_not_touched() {
     let storages = FakeStorages::default();
     let now = SystemTime::now();
     let name = |run: u32| format!("{run:014}-1-1-000001.fcjournal");
+    // Своим файл делает подпись, а не имя.
+    let signed = |length: usize| [&b"FCREC\r\n\x1a"[..], &vec![0; length]].concat();
     for run in 1..=3 {
-        let bytes = vec![0; 60 << 10];
-        storages.put(FOLDER, &name(run), bytes, now);
+        storages.put(FOLDER, &name(run), signed(60 << 10), now);
     }
     let long_ago = now - Duration::from_secs(400 * 24 * 3600);
-    storages.put(FOLDER, &name(4), vec![0; 10], long_ago);
+    storages.put(FOLDER, &name(4), signed(10), long_ago);
     storages.put(FOLDER, "diary.txt", vec![7; 300 << 10], long_ago);
     storages.forbid_removing(&name(1));
     let stand = stand_on(small(), storages);

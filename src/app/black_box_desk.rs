@@ -131,6 +131,7 @@ impl EditorApp {
                 }
             }
             DiagnosticsAction::Forget(id) => self.black_box.forget(id),
+            DiagnosticsAction::ForgetEarlier(name) => self.black_box.forget_kept_before(&name),
             DiagnosticsAction::Open(id) => self.black_box.open_incident(id),
             DiagnosticsAction::Close => self.black_box.close_incident(),
             DiagnosticsAction::CaptureNow => self.capture_now(),

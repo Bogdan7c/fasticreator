@@ -20,6 +20,8 @@ struct Inner {
     panics: bool,
     /// Удаление этих файлов не удаётся.
     undeletable: Vec<String>,
+    /// Эти файлы не открываются.
+    unreadable: Vec<String>,
     /// Обращения любого рода.
     calls: usize,
     /// Папки, в которые сейчас пишут.
@@ -73,6 +75,11 @@ impl FakeStorages {
 
     pub fn forbid_removing(&self, name: &str) {
         self.change(|inner| inner.undeletable.push(name.to_owned()));
+    }
+
+    /// С этого мига не открываются только названные файлы.
+    pub fn forbid_opening(&self, names: Vec<String>) {
+        self.change(|inner| inner.unreadable = names.clone());
     }
 
     pub fn calls(&self) -> usize {
@@ -282,6 +289,9 @@ impl Storage for Folder {
 
     fn open(&mut self, name: &str) -> io::Result<Box<dyn Read>> {
         self.storages.call(&mut |inner| {
+            if inner.unreadable.iter().any(|own| own == name) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let folder = inner.folders.get(&self.path).ok_or_else(not_found)?;
             let file = folder.get(name).ok_or_else(not_found)?;
             Ok(Box::new(io::Cursor::new(file.bytes.clone())) as Box<dyn Read>)
@@ -314,17 +324,36 @@ impl Storages for FakeStorages {
         self.call(&mut |inner| Ok(inner.folders.contains_key(path)))
     }
 
+    fn create_folder(&self, path: &Path) -> io::Result<Box<dyn Storage>> {
+        self.call(&mut |inner| {
+            if inner.folders.contains_key(path) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            inner.folders.insert(path.to_path_buf(), BTreeMap::new());
+            Ok(())
+        })?;
+        self.folder(path)
+    }
+
     fn publish(&self, ready: &Path, target: &Path) -> io::Result<()> {
         self.call(&mut |inner| {
+            if inner.folders.contains_key(target) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
             let folder = inner.folders.remove(ready).ok_or_else(not_found)?;
             inner.folders.insert(target.to_path_buf(), folder);
             Ok(())
         })
     }
 
-    fn discard(&self, path: &Path) -> io::Result<()> {
+    fn remove_empty(&self, path: &Path) -> io::Result<()> {
         // Уборка удаётся и на полном носителе.
-        self.change(|inner| inner.folders.remove(path));
-        Ok(())
+        self.change(|inner| match inner.folders.get(path) {
+            Some(files) if !files.is_empty() => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+            _ => {
+                inner.folders.remove(path);
+                Ok(())
+            }
+        })
     }
 }

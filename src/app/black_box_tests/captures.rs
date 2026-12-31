@@ -315,7 +315,7 @@ fn a_report_with_every_kind_of_capture_is_checked_and_its_clips_are_named() {
     tick(&mut bench.window, "Sound sent to the sound card, 0.1 s");
     reports::save(&mut bench);
 
-    assert_eq!(crate::report_check::verdict(&target), 0);
+    assert_eq!(crate::report_check::verdict(&target, PATIENCE), 0);
     let mut package = Package::open(&Folders, &target).unwrap();
     let taken: Vec<_> = package
         .files()
@@ -343,7 +343,7 @@ fn a_report_with_every_kind_of_capture_is_checked_and_its_clips_are_named() {
     let mut content = std::fs::read(&path).unwrap();
     content[0] ^= 1;
     std::fs::write(&path, content).unwrap();
-    assert_eq!(crate::report_check::verdict(&target), 1);
+    assert_eq!(crate::report_check::verdict(&target, PATIENCE), 1);
 }
 
 /// Отмечает строку состава: до неё сначала прокручивают.

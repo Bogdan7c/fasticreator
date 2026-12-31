@@ -282,6 +282,13 @@ impl BlackBox {
         }
     }
 
+    /// Отпускает момент, сбережённый в прошлый запуск: имя — из [`DiskStatus::kept_before`](recorder::DiskStatus::kept_before).
+    pub fn forget_kept_before(&self, name: &str) {
+        if let Some(live) = &self.live {
+            live.flight.forget_kept_before(name);
+        }
+    }
+
     /// Раскрывает происшествие: его путь разбирают в фоне, а готовое отдаёт [`opened`](Self::opened).
     pub fn open_incident(&mut self, id: FragmentId) {
         let Some(live) = &mut self.live else {

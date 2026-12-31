@@ -1,5 +1,6 @@
 //! Страница «Diagnostics»: что редактор помнит о себе и что за это время пошло не так.
 
+mod earlier;
 mod journey;
 mod problems;
 mod recording;
@@ -62,6 +63,8 @@ impl DiagnosticsView {
 pub enum DiagnosticsAction {
     KeepLast,
     Forget(FragmentId),
+    /// Отпустить момент, сбережённый в прошлый запуск: имя его закрепления на диске.
+    ForgetEarlier(String),
     /// Раскрыть происшествие: что из чего выросло.
     Open(FragmentId),
     Close,
@@ -191,7 +194,7 @@ fn trouble_list(
     ui.add_space(4.0);
     if view.incidents.is_empty() {
         ui.colored_label(theme.text_secondary, words::NOTHING_WRONG);
-        return;
+        ui.add_space(4.0);
     }
     for incident in &view.incidents {
         // Кнопки одинаковы у всех строк: без номера строки egui спутал бы их.
@@ -206,6 +209,7 @@ fn trouble_list(
         });
         ui.add_space(4.0);
     }
+    earlier::show(ui, config, view, asked);
 }
 
 /// Сколько на самом деле заберёт кнопка: не больше, чем помнит память. Меньше секунды недостачи — это шаг записей,

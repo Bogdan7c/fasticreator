@@ -141,6 +141,25 @@ fn a_problem_the_person_does_not_care_about_is_not_kept() {
     assert_eq!(settings(&mut bench).triggers.when_full, WhenFull::KeepAll);
 }
 
+/// Порог видеопамяти — настоящий: пока его не понизили, девять десятых не беда.
+#[test]
+fn the_share_of_video_memory_from_the_page_decides_what_is_trouble() {
+    let mut bench = Bench::new(quick(|_| {}));
+    let fill = |bench: &Bench| {
+        let mut filled = bench.writer.event(&gpu::journal::FILLED);
+        filled.value(Value::ratio(0.9)).send();
+    };
+    fill(&bench);
+    bench.open_page();
+    open_part(&mut bench, "Problems and kept moments");
+    enter(&mut bench, "Memory taken: 95%", "85");
+    let over = settings(&mut bench).triggers.memory_shortage.over_percent;
+    assert_eq!(over, 85);
+    fill(&bench);
+    bench.wait_for_words("Video memory was 90% full");
+    assert_eq!(bench.incidents().len(), 1, "первая запись бедой не была");
+}
+
 /// Число из поля доходит до рекордера, а нелепое встаёт на край.
 #[test]
 fn numbers_reach_the_recorder_and_stop_at_their_limits() {
@@ -201,6 +220,73 @@ fn old_records_leave_the_disk_when_asked() {
     });
     let notice = bench.window.app().state.last_notice.clone();
     assert_eq!(notice.as_deref(), Some("Old records are being deleted"));
+}
+
+const KEPT_EARLIER: &str = "Kept before the editor was restarted";
+
+fn files_with(folder: &Path, ending: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = files.map(|file| file.path());
+    let is_own = |own: &PathBuf| own.extension().is_some_and(|own| own == ending);
+    files.filter(is_own).collect()
+}
+
+/// Пишет то, что бедой не считается, и ждёт, пока это ляжет на диск.
+fn write_to_disk(bench: &mut Bench) {
+    let written = |window: &mut Window| {
+        let status = window.app().black_box.status().unwrap();
+        status.disk.written_records
+    };
+    let before = written(&mut bench.window);
+    let mut ordered = bench.writer.event(&engine::ORDERED);
+    ordered.about(FrameId::new(48)).send();
+    bench.wait("запись на диске", |window| {
+        written(window) > before
+    });
+}
+
+/// Человек сберёг момент и перезапустил редактор. Рядом — файлы, в которых тот момент лежит.
+fn restarted_with_a_kept_moment(folder: &Path) -> (Bench, Vec<PathBuf>) {
+    let on_disk = quick(|own| {
+        own.disk.enabled = true;
+        own.disk.folder = Some(folder.to_owned());
+        own.disk.flush_every = Duration::from_millis(20);
+    });
+    let mut former = Bench::new(on_disk.clone());
+    write_to_disk(&mut former);
+    former.open_page();
+    former.window.click("Keep the last minute");
+    former.wait("отметка на диске", |_| {
+        !files_with(folder, "fckept").is_empty()
+    });
+    former.wait_for_words("You kept this moment");
+    let is_earlier = shows(&mut former.window, KEPT_EARLIER);
+    assert!(!is_earlier, "этот запуск ещё идёт");
+    former.window.app().black_box.stop();
+    let old = files_with(folder, "fcjournal");
+    assert!(!old.is_empty());
+    let mut bench = Bench::new(on_disk);
+    write_to_disk(&mut bench);
+    bench.open_page();
+    bench.wait_for_words(KEPT_EARLIER);
+    (bench, old)
+}
+
+/// Сбережённое в прошлый запуск видно и в этом: уборка его не трогает, а «Forget» отпускает.
+#[test]
+fn a_moment_kept_before_a_restart_is_listed_and_can_be_forgotten() {
+    let home = TempDir::new("black-box-kept");
+    let folder = home.path().join("journal");
+    let (mut bench, old) = restarted_with_a_kept_moment(&folder);
+    assert!(shows(&mut bench.window, "You kept this moment"));
+    open_part(&mut bench, "Disk");
+    press(&mut bench.window, "Delete old records");
+    // Следующая запись легла после уборки: поток диска просьбу уже исполнил.
+    write_to_disk(&mut bench);
+    assert!(old.iter().all(|file| file.exists()), "сбережённое стёрли");
+    press(&mut bench.window, "Forget");
+    bench.wait("отпущено", |window| !shows(window, KEPT_EARLIER));
+    assert_eq!(files_with(&folder, "fckept"), Vec::<PathBuf>::new());
 }
 
 /// Замок папки — не запись: он остаётся за тем, кто пишет.
@@ -409,6 +495,11 @@ fn diagnostics_gallery() {
     let words = "Shows something of your work or files";
     bench.window.harness.get_by_label(words).scroll_to_me();
     shoot(&mut bench, "7-captured-report");
+    let (mut bench, _) = restarted_with_a_kept_moment(&home.path().join("journal"));
+    bench.window.harness.set_size(Vec2::new(1360.0, 780.0));
+    bench.late_frame(50);
+    bench.wait_for_words("A frame came 130 ms late");
+    shoot(&mut bench, "8-kept-earlier");
 }
 
 /// Заголовок раздела: у таблицы уровней есть столбцы с такими же именами.

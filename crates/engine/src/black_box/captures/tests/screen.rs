@@ -252,3 +252,27 @@ fn a_frame_without_the_named_clip_does_not_count() {
     assert_eq!(bench.frames(present), [0.0]);
     assert_eq!(bench.frames(absent), Vec::<f64>::new());
 }
+
+/// Съёмка разрешена и по кнопке «сберечь», а просит клиент. Снимают его кадры, как он просил, а не то, что в этот миг в окне.
+#[test]
+fn a_client_gets_its_own_frames_even_when_kept_moments_are_captured_too() {
+    let mut bench = Bench::new(patient(|own| {
+        own.captures.enabled = true;
+        own.captures.on_trouble = BTreeSet::from([TriggerKind::Manual]);
+    }));
+    (0..3).for_each(|_| bench.show());
+    let asked = bench.ask(CaptureWish {
+        whose: Whose::Client(ClientId(5)),
+        after_frames: Some(2),
+        ..CaptureWish::default()
+    });
+    assert_eq!(bench.captures().status().taking, 1);
+    (0..3).for_each(|_| bench.show());
+    // Кадры 6 и 7: первые шесть забрало окно.
+    (0..3).for_each(|_| bench.serve(asked_by(5)));
+    assert_eq!(bench.frames(asked), [6.0, 7.0]);
+    // Сама кнопка снимает по-прежнему: то, что в окне.
+    let kept = bench.black_box.keep_last(Duration::ZERO).unwrap();
+    (0..4).for_each(|_| bench.show());
+    assert!(bench.frames(kept).len() >= 3);
+}

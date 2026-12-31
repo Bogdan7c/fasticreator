@@ -46,7 +46,11 @@
 //! освободится, и говорит об этом ([`DiskState::FolderBusy`]). Кому нужны два журнала сразу, называет две папки.
 //!
 //! **Место под фрагменты.** Закреплённое человеком лежит до освобождения. Заведённое самим рекордером может
-//! уступить место новой беде, если та не легче, и просьбе человека: [`WhenFull`], [`FlightRecorder::keep`].
+//! уступить место новой беде, если та не легче, и просьбе человека: [`WhenFull`], [`FlightRecorder::keep`]. На диске рядом с
+//! журналом лежит отметка о каждом закреплённом человеком: она переживает и смену настроек, и перезапуск программы
+//! ([`DiskStatus::kept_before`]).
+//!
+//! **Чужого не стирают.** Своё рекордер узнаёт по подписи внутри файла, а не по имени; ссылок и каналов не открывает.
 //!
 //! **Никто не ждёт.** Пишущие потоки о рекордере не знают. Собирающий поток складывает готовое в
 //! ограниченную очередь, и только пишущий поток ждёт диск. Медленный или полный диск — это пропуски,
@@ -89,7 +93,7 @@ pub use captures::{
     DrawnFor, Reduction,
 };
 pub use chain::{Arrival, Chain, ChainLink, Kin, Lived};
-pub use disk::{DiskState, DiskStatus};
+pub use disk::{DiskState, DiskStatus, KeptBefore};
 pub use entry::{
     Clock, Entry, IdText, Kind, Link, Loss, LossReason, LostBy, LostRecords, Period, ProcessorTime,
 };
@@ -112,4 +116,4 @@ pub use settings::{
 pub use status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable};
 pub use storage::{Claim, Folders, Sink, Storage, Storages, StoredFile};
 pub use story::Story;
-pub use trigger::{Fired, Pinned, Reading, Signal, TriggerKind};
+pub use trigger::{Fired, Pinned, Reading, Signal, TriggerKind, WhoCaptures};

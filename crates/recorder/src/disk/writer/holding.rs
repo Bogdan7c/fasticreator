@@ -1,0 +1,147 @@
+//! Что в папке держит человек. Закрепления лежат рядом с журналом ([`pins`]), и перед удалением файла смотрят, не о закреплённом ли он.
+use super::{Trouble, Writer, not_opened};
+use crate::{
+    disk::{
+        files::{Span, is_ours, run_and_number, span_of},
+        pins::{self, DiskPin},
+    },
+    entry::Period,
+};
+use std::io::{ErrorKind, Write as _};
+
+/// Насколько крепко держат файл.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Grip {
+    Free,
+    /// Держит фрагмент, который завёл сам рекордер: уступит, если иначе места нет.
+    Loose,
+    /// Держит человек.
+    Firm,
+}
+
+impl Writer {
+    /// Убирает закрепления прошлых запусков, чьих файлов в папке уже нет: держать там нечего. Смотрят на имена, а не на прочитанное: файл
+    /// мог не открыться и на время.
+    pub(super) fn remove_idle_pins(&mut self) {
+        let files = self.storage.as_mut().map(|own| own.storage.files());
+        let Some(Ok(files)) = files else {
+            return;
+        };
+        let runs: Vec<&str> = files
+            .iter()
+            .filter_map(|file| run_and_number(&file.name).map(|(run, _)| run))
+            .collect();
+        let has_files = |pin: &DiskPin| runs.contains(&pin.run());
+        let idle = self.pins.iter().filter(|pin| !has_files(pin));
+        let idle: Vec<String> = idle.map(|pin| pin.name.clone()).collect();
+        self.forget(&idle);
+    }
+
+    /// Снимает закрепления с этими именами: файлы журнала, которые они держали, становятся обычными. Само закрепление стирают, только если
+    /// оно и сейчас наше.
+    pub(super) fn forget(&mut self, names: &[String]) {
+        for name in names {
+            let place = self.pins.iter().position(|pin| pin.name == *name);
+            let (Some(place), Some(claimed)) = (place, &mut self.storage) else {
+                continue;
+            };
+            let removed = match is_ours(&mut *claimed.storage, name) {
+                Ok(true) => claimed.storage.remove(name),
+                Ok(false) => Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            };
+            if removed.is_ok() {
+                self.stuck.remove(name);
+                self.pins.remove(place);
+            } else {
+                self.stuck.insert(name.clone());
+            }
+        }
+    }
+
+    /// Приводит свои закрепления на диске к тем, что держит человек. Пока в папке нет ничего нашего, записывать нечего.
+    pub(super) fn settle_pins(&mut self) -> Result<(), Trouble> {
+        if self.storage.is_none() {
+            return Ok(());
+        }
+        let run = self.run.name.clone();
+        let kept = self.run.holds.kept();
+        let own = self.pins.iter().filter(|pin| pin.run() == &*run);
+        let released = own.filter(|pin| !kept.iter().any(|hold| pin.is_of(&run, hold.id)));
+        let released: Vec<String> = released.map(|pin| pin.name.clone()).collect();
+        self.forget(&released);
+        for hold in kept {
+            let is_written = self.pins.iter().any(|pin| pin.is_of(&run, hold.id));
+            if is_written || !self.may_tell_of(hold.period) {
+                continue;
+            }
+            let (name, content) = pins::written(&run, self.run.opening, &hold)?;
+            self.free_room(content.len() as u64)?;
+            let claimed = self.storage.as_mut().ok_or_else(not_opened)?;
+            let mut sink = claimed.storage.create(&name)?;
+            let written = sink.write_all(&content).and_then(|()| sink.settle());
+            if let Err(error) = written {
+                drop(sink);
+                // Оборванное закрепление держало бы весь запуск. Не убралось — так и будет: это лучше потери.
+                let _ = claimed.storage.remove(&name);
+                return Err(error.into());
+            }
+            self.pins.push(DiskPin::just_written(name, &content));
+        }
+        Ok(())
+    }
+
+    /// Может ли в папке лежать что-то этого запуска об этом времени. Ради ответа файлы не читают.
+    fn may_tell_of(&self, period: Period) -> bool {
+        let run = Some(&*self.run.name);
+        let own = self.kept.iter().filter(|file| file.run() == run);
+        let mut spans = own.map(|file| file.span).chain(
+            self.current
+                .iter()
+                .map(|current| Span::Told(current.period)),
+        );
+        spans.any(|span| match span {
+            Span::Told(told) => told.is_some_and(|told| told.overlaps(period)),
+            Span::Unread | Span::Unreadable => true,
+        })
+    }
+
+    /// Держит ли файл кто-нибудь. Время каждого запуска своё, поэтому свои закрепления судят только о файлах этого запуска.
+    pub(super) fn grip(&mut self, index: usize) -> Grip {
+        let file = &self.kept[index];
+        let Some(run) = file.run().map(str::to_owned) else {
+            return Grip::Free;
+        };
+        let is_own = *run == *self.run.name;
+        let is_pinned = self.pins.iter().any(|pin| *pin.run() == *run);
+        if !is_pinned && (!is_own || self.run.holds.is_empty()) {
+            return Grip::Free;
+        }
+        if file.span == Span::Unread
+            && let Some(claimed) = &mut self.storage
+        {
+            self.kept[index].span = span_of(&mut *claimed.storage, &self.kept[index].name);
+        }
+        let period = match self.kept[index].span {
+            Span::Told(None) => return Grip::Free,
+            Span::Told(Some(period)) => period,
+            // О каком он времени, не узнать: значит, он может быть и о закреплённом.
+            Span::Unread | Span::Unreadable => Period::ALWAYS,
+        };
+        if is_own {
+            let holds = &self.run.holds;
+            return match (holds.keeps(period), holds.covers(period)) {
+                (true, _) => Grip::Firm,
+                (false, true) => Grip::Loose,
+                (false, false) => Grip::Free,
+            };
+        }
+        let mut pins = self.pins.iter().filter(|pin| *pin.run() == *run);
+        if pins.any(|pin| pin.holds(period)) {
+            Grip::Firm
+        } else {
+            Grip::Free
+        }
+    }
+}

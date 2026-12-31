@@ -213,8 +213,10 @@ fn without_an_order_nothing_is_taken_and_nothing_is_added() {
         labels.map(|span| span.label.clone()).collect::<Vec<_>>()
     };
     let before = gpu.transfers();
+    PATHS_MADE.set(0);
     let plain = draw(&gpu, &timeline, None);
     assert!(plain.snaps.is_none());
+    assert_eq!(PATHS_MADE.get(), 0, "без заказа память не берут и на адрес");
     let usual = passes(&plain);
     assert!(!usual.is_empty());
     assert_eq!(gpu.memory().used(Purpose::Capture), 0);
@@ -222,6 +224,7 @@ fn without_an_order_nothing_is_taken_and_nothing_is_added() {
     assert_eq!(moved.total(TransferDirection::FromCard).count, 0);
 
     let snapped = draw(&gpu, &timeline, Some(order(&[SnapPoint::Clip])));
+    assert_eq!(PATHS_MADE.get(), 1, "а с заказом — один адрес на снимок");
     let more = passes(&snapped);
     let without: Vec<_> = more.iter().filter(|label| *label != "Snapshot").collect();
     assert_eq!(more.len(), usual.len() + 1);

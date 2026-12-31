@@ -4,7 +4,7 @@ use crate::{
     error::{GpuError, GpuFault, Result, Stage},
     journal,
     lane::{Lane, QueuePlaces},
-    memory::{BUDGET_EXTENSION, Evictors, Ledger, Purpose},
+    memory::{BUDGET_EXTENSION, Evictors, Fullness, Ledger, Purpose},
     seat::{Ranking, Ranks},
     transfers::TransferLedger,
     validation::{Complaints, LAYER, Validation},
@@ -125,6 +125,7 @@ pub(crate) struct Device {
     pub(crate) ledger: Ledger,
     /// Кого просить освободить память, когда её не хватает.
     pub(crate) evictors: Evictors,
+    pub(crate) fullness: Fullness,
     pub(crate) reports_budget: bool,
     pub(crate) transfers: TransferLedger,
     pub(crate) instance: ash::Instance,
@@ -225,6 +226,7 @@ impl Device {
             vulkan: version_words(candidate.properties.api_version),
             ledger: Ledger::default(),
             evictors: Evictors::default(),
+            fullness: Fullness::default(),
             reports_budget: candidate.reports_budget,
             transfers: TransferLedger::default(),
             instance,
@@ -270,6 +272,7 @@ impl Device {
                 GpuError::OutOfMemory(format!("{}: {error}", purpose.label()))
             })?;
         self.ledger.add(purpose, allocation.size());
+        self.note_fullness();
         Ok(allocation)
     }
 

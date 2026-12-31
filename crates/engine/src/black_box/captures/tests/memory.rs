@@ -3,7 +3,8 @@ use super::*;
 
 const FRAME: u64 = 64 * 36 * 4;
 
-/// Кадр ждёт и наготове, и на чтение — а занимает место один раз: поток съёмки не отстаёт, и отказывать не в чем.
+/// Кадр ждёт и наготове, и на чтение — а занимает место один раз: поток съёмки не отстаёт, и отказывать не в чем. Происшествие здесь
+/// настоящее: о выдуманном рекордер ответил бы, что его нет, стоило карте прочитать снимки раньше последней проверки.
 #[test]
 fn a_frame_that_waits_twice_is_counted_once() {
     let mut bench = Bench::new(settings(|own| {
@@ -19,14 +20,20 @@ fn a_frame_that_waits_twice_is_counted_once() {
     (0..most * 2 / 3).for_each(|_| bench.show());
     let (ready, bytes) = locked(&shared.desk).waiting();
     assert_eq!(bytes, ready as u64 * FRAME);
+    let only_now = Window {
+        before: Duration::ZERO,
+        after: Duration::ZERO,
+    };
+    let kept = shared.flight.upgrade().unwrap().pin(only_now).unwrap();
     // Поток съёмки стоит, пока стол держат: все «до» ждут чтения, оставаясь и наготове.
     let mut desk = locked(&shared.desk);
     let now = shared.journal.now();
-    desk.begin(FragmentId(1), now, now, &CaptureWish::default());
-    assert!(!desk.errands.is_empty());
+    desk.begin(kept, now, now, &CaptureWish::default());
+    assert_eq!(desk.errands.len(), 4);
     assert_eq!(desk.waiting().1, bytes);
     drop(desk);
     (0..4).for_each(|_| bench.show());
+    assert_eq!(bench.captured(kept).len(), 8, "четыре до и четыре после");
     assert_eq!(bench.captures().status().last_refusal, None);
 }
 

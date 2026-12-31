@@ -21,6 +21,12 @@ pub(crate) struct Opening {
 }
 
 impl Opening {
+    /// Дата этого момента: миллисекунды от 1970 года.
+    pub fn unix_milliseconds_of(self, moment: Moment) -> i64 {
+        let passed = moment.nanoseconds() - self.moment.nanoseconds();
+        self.unix_milliseconds + passed / 1_000_000
+    }
+
     pub fn encoded(self) -> Vec<u8> {
         let mut to = Vec::new();
         put_signed(&mut to, self.moment.nanoseconds());
@@ -35,6 +41,11 @@ impl Opening {
             unix_milliseconds: input.signed()?,
         })
     }
+}
+
+/// О каком времени глава, если больше из неё ничего не нужно.
+pub(crate) fn period_of(chapter: &[u8]) -> Result<Period, Malformed> {
+    period(&mut Input::new(chapter))
 }
 
 /// Записи за короткое время и всё, что нужно, чтобы их понять.

@@ -28,7 +28,7 @@ use desk::{Desk, Errand, Shown, Wanted};
 use media_engine::snaps::{FrameSnaps, HeardSound, SnapOrder, SnapRefusal, Stretch};
 use recorder::{
     CapturePoint, CaptureRefused, Captured, Captures as Settings, FlightRecorder, FragmentId,
-    PinRefused, Pinned,
+    PinRefused, Pinned, WhoCaptures,
 };
 use serde::Serialize;
 use std::{
@@ -137,6 +137,10 @@ impl Captures {
 
     /// Рекордер закрепил фрагмент. Зовут посреди его прохода: спрашивать его здесь нельзя.
     pub(super) fn trouble(&self, pinned: Pinned) {
+        // Просьба снять закрепляет миг сама и сама же начинает съёмку: клиенту нужны его кадры, а не то, что велят настройки окну.
+        if pinned.captures == WhoCaptures::WhoeverPinned {
+            return;
+        }
         let shared = self.0.as_ref();
         let shared = shared.filter(|own| locked(&own.desk).answers(pinned.fired));
         if let Some(shared) = shared {
@@ -208,7 +212,7 @@ impl Captures {
             after: settings.triggers.after,
         };
         let fired = shared.journal.now();
-        let fragment = flight.pin(window)?;
+        let fragment = flight.pin_to_capture(window)?;
         shared.begin(fragment, fired, wish);
         Ok(fragment)
     }

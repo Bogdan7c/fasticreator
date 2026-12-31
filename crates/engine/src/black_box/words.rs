@@ -10,7 +10,7 @@ pub const fn piece(kind: PieceKind) -> &'static str {
         PieceKind::Driver => "Video card and driver",
         PieceKind::Tools => "Other tools",
         PieceKind::Document => "Your project as it was at that moment",
-        PieceKind::Outline => "Structure of the project, without names, texts and paths",
+        PieceKind::Outline => "Structure of the project, without names, texts, drawings and paths",
         PieceKind::Settings => "Settings",
         PieceKind::Seeds => "Seeds of random motion",
         PieceKind::Inputs => "Source files: kind, size and whether they were in place",

@@ -1,15 +1,21 @@
 //! Пишущий поток: файлы, их смена, квота и срок хранения. Место освобождается до записи блока, поэтому
 //! журнал не перерастает квоту ни на миг.
-use super::{Desk, DiskState, Parcel, Run};
+mod holding;
+
+use super::{
+    Desk, DiskState, Parcel, Run,
+    files::{Kept, Span, file_name, is_ours, kept_files},
+    pins::{self, DiskPin},
+};
 use crate::{
     block::{BlockKind, SIGNATURE, sealed},
     chapter::ChapterWriter,
     coverage::FileNumber,
     entry::{Loss, LossReason, LostRecords, Period},
-    fragments::Holds,
     settings::{Disk, Levels, Survival},
-    storage::{Claim, Sink, Storage, is_flat},
+    storage::{Claim, Sink, Storage},
 };
+use holding::Grip;
 use std::{
     collections::BTreeSet,
     io,
@@ -18,37 +24,6 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use trace::Level;
-
-const EXTENSION: &str = ".fcjournal";
-
-/// Свой ли это файл: чужое в папке журнала не читается, не считается и не удаляется.
-pub(crate) fn is_journal_file(name: &str) -> bool {
-    is_flat(name)
-        && name
-            .strip_suffix(EXTENSION)
-            .is_some_and(|name| !name.is_empty())
-}
-
-/// Имя файла запуска: по алфавиту файлы идут по порядку.
-fn file_name(run: &str, number: FileNumber) -> String {
-    let FileNumber(number) = number;
-    format!("{run}-{number:06}{EXTENSION}")
-}
-
-/// Запуск и номер файла в нём. `None` — имя придумано не здесь.
-pub(crate) fn run_and_number(name: &str) -> Option<(&str, FileNumber)> {
-    let (run, number) = name.strip_suffix(EXTENSION)?.rsplit_once('-')?;
-    Some((run, FileNumber(number.parse().ok()?)))
-}
-
-/// Файл, который уже лежит в папке.
-struct Kept {
-    name: String,
-    bytes: u64,
-    modified: Option<SystemTime>,
-    /// `None` — файл прошлого запуска: его часы с нынешними не связаны.
-    period: Option<Period>,
-}
 
 /// Папка, занятая этим потоком: пока он не кончится, другие в неё не пишут.
 struct Claimed {
@@ -88,6 +63,8 @@ pub(super) struct Writer {
     run: Run,
     storage: Option<Claimed>,
     kept: Vec<Kept>,
+    /// Закрепления, которые лежат в папке: и свои, и прошлых запусков.
+    pins: Vec<DiskPin>,
     current: Option<Current>,
     /// После отказа хранилища новых попыток до этого мига нет.
     rests_until: Option<Instant>,
@@ -114,6 +91,8 @@ struct Delivered {
 enum Errand {
     Write(Parcel),
     Clear,
+    /// Привести закрепления на диске к нынешним; внутри — сколько их перемен уже учтено.
+    Pins(u64),
     /// Ничего нового, но пришло время проверить сроки.
     Rest,
     Close,
@@ -127,6 +106,7 @@ impl Writer {
             run,
             storage: None,
             kept: Vec::new(),
+            pins: Vec::new(),
             current: None,
             rests_until: None,
             rests_because: LossReason::StorageFailed,
@@ -148,6 +128,15 @@ impl Writer {
                 Errand::Clear => {
                     let removed = self.clear();
                     self.report(desk, removed.err());
+                }
+                Errand::Pins(changes) => {
+                    let forgotten = std::mem::take(&mut desk.line().forgotten);
+                    self.forget(&forgotten);
+                    let settled = self.settle_pins();
+                    self.report(desk, settled.err());
+                    // Не вышло — попробует следующая глава: до неё закреплённое держит память.
+                    desk.line().pins_settled = changes;
+                    desk.changed.notify_all();
                 }
                 Errand::Rest => {
                     if self.has_outlived_its_length() {
@@ -178,6 +167,9 @@ impl Writer {
             }
             if let Some(parcel) = line.parcels.pop_front() {
                 return Errand::Write(parcel);
+            }
+            if line.pin_changes != line.pins_settled {
+                return Errand::Pins(line.pin_changes);
             }
             if line.is_closing {
                 return Errand::Close;
@@ -229,7 +221,8 @@ impl Writer {
             (Err(self.rests_because), None)
         } else {
             match self.write(Some(&parcel)) {
-                Ok(written) => (Ok(written), None),
+                // Закрепить можно и то, чего ещё не записали: файл о нём появился только что.
+                Ok(written) => (Ok(written), self.settle_pins().err()),
                 Err(trouble) => {
                     let reason = match &trouble {
                         Trouble::QuotaHeld => LossReason::QuotaReached,
@@ -378,11 +371,13 @@ impl Writer {
             let Claim::Ours(claim) = storage.claim()? else {
                 return Err(Trouble::FolderBusy);
             };
-            self.kept = kept_files(&mut *storage)?;
+            self.kept = kept_files(&mut *storage, &[])?;
+            self.pins = pins::all(&mut *storage)?;
             self.storage = Some(Claimed {
                 storage,
                 _claim: claim,
             });
+            self.remove_idle_pins();
             self.remove_expired();
         }
         Ok(())
@@ -441,17 +436,14 @@ impl Writer {
         // Сколько легло на диск на самом деле, знает только хранилище. Не скажет — остаётся свой счёт,
         // он не меньше настоящего.
         if let Some(claimed) = &mut self.storage
-            && let Ok(mut files) = kept_files(&mut *claimed.storage)
+            && let Ok(files) = kept_files(&mut *claimed.storage, &self.kept)
         {
-            for file in &mut files {
-                let known = self.kept.iter().find(|known| known.name == file.name);
-                file.period = known.and_then(|known| known.period);
-            }
             self.kept = files;
         }
         if let Some((name, number)) = empty {
             let place = self.kept.iter().position(|file| file.name == name);
-            if place.is_none_or(|place| self.remove(place)) {
+            // Подписи в нём может и не быть, но завели его только что здесь.
+            if place.is_none_or(|place| self.remove_certainly_ours(place)) {
                 self.return_number(number);
             }
         }
@@ -462,12 +454,13 @@ impl Writer {
             name: current.name,
             bytes: current.bytes,
             modified: Some(SystemTime::now()),
-            period: current.period,
+            span: Span::Told(current.period),
         });
     }
 
     fn used(&self) -> u64 {
-        self.kept.iter().map(|file| file.bytes).sum()
+        let files = self.kept.iter().map(|file| file.bytes);
+        files.chain(self.pins.iter().map(|pin| pin.bytes)).sum()
     }
 
     /// Освобождает место под столько байт: удаляет самые старые файлы, кроме закреплённых. Если иначе не
@@ -475,16 +468,11 @@ impl Writer {
     fn free_room(&mut self, more: u64) -> Result<(), Trouble> {
         let current = self.current.as_ref().map_or(0, |current| current.bytes);
         let most = self.settings.quota_bytes;
-        let holds = self.run.holds.clone();
-        for is_held in [Holds::covers, Holds::keeps] {
+        for most_held in [Grip::Free, Grip::Loose] {
             let mut index = 0;
-            while self.used() + current + more > most {
-                let Some(file) = self.kept.get(index) else {
-                    break;
-                };
-                let is_held = file.period.is_some_and(|period| is_held(&holds, period));
+            while self.used() + current + more > most && index < self.kept.len() {
                 // Не удалился — следующий по старшинству может оказаться сговорчивее.
-                if is_held || !self.remove(index) {
+                if self.grip(index) > most_held || !self.remove(index) {
                     index += 1;
                 }
             }
@@ -495,13 +483,32 @@ impl Writer {
         Ok(())
     }
 
-    fn is_held(&self, file: &Kept) -> bool {
-        file.period
-            .is_some_and(|period| self.run.holds.covers(period))
+    /// Стирает файл, если он и сейчас наш: за время работы под его именем могло оказаться чужое. `false` — файл держит кто-то
+    /// другой, и он остаётся в счёте: место он занимает.
+    fn remove(&mut self, index: usize) -> bool {
+        let Some(claimed) = &mut self.storage else {
+            return false;
+        };
+        let name = &self.kept[index].name;
+        match is_ours(&mut *claimed.storage, name) {
+            Ok(true) => self.remove_certainly_ours(index),
+            // Его там уже нет или там уже не он: счёту он больше не принадлежит.
+            Ok(false) => {
+                self.kept.remove(index);
+                true
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.kept.remove(index);
+                true
+            }
+            Err(_) => {
+                self.stuck.insert(name.clone());
+                false
+            }
+        }
     }
 
-    /// `false` — файл держит кто-то другой, и он остаётся в счёте: место он занимает.
-    fn remove(&mut self, index: usize) -> bool {
+    fn remove_certainly_ours(&mut self, index: usize) -> bool {
         let Some(claimed) = &mut self.storage else {
             return false;
         };
@@ -541,7 +548,8 @@ impl Writer {
     fn remove_where(&mut self, is_unwanted: impl Fn(&Kept) -> bool) {
         let mut index = 0;
         while let Some(file) = self.kept.get(index) {
-            let is_removed = is_unwanted(file) && !self.is_held(file) && self.remove(index);
+            let is_removed =
+                is_unwanted(file) && self.grip(index) == Grip::Free && self.remove(index);
             if !is_removed {
                 index += 1;
             }
@@ -560,6 +568,9 @@ impl Writer {
             .storage
             .as_mut()
             .and_then(|claimed| claimed.storage.free_bytes());
+        let earlier = self.pins.iter();
+        let earlier = earlier.filter(|pin| *pin.run() != *self.run.name);
+        let kept_before = earlier.map(DiskPin::told).collect();
         let mut line = desk.line();
         let line = &mut *line;
         let is_caught_up = line.skipped.is_none();
@@ -581,6 +592,7 @@ impl Writer {
         status.free_bytes = free_bytes;
         status.removed_files = self.removed_files;
         status.stuck_files = self.stuck.len() as u64;
+        status.kept_before = kept_before;
         let lived = self.started.elapsed().as_micros().max(1);
         let permille = self.busy.as_micros() * 1000 / lived;
         status.busy_permille = u32::try_from(permille).unwrap_or(u32::MAX);
@@ -622,20 +634,4 @@ fn lost(reason: LossReason, records: u64, period: Period) -> Loss {
 
 fn not_opened() -> io::Error {
     io::Error::other("файл журнала не открыт")
-}
-
-/// Файлы журнала, старые раньше новых: время запуска стоит в начале имени.
-fn kept_files(storage: &mut dyn Storage) -> io::Result<Vec<Kept>> {
-    let files = storage.files()?.into_iter();
-    let mut files: Vec<Kept> = files
-        .filter(|file| is_journal_file(&file.name))
-        .map(|file| Kept {
-            name: file.name,
-            bytes: file.bytes,
-            modified: file.modified,
-            period: None,
-        })
-        .collect();
-    files.sort_by(|one, other| one.name.cmp(&other.name));
-    Ok(files)
 }

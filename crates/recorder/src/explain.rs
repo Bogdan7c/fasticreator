@@ -15,7 +15,7 @@ use trace::{EventId, Id, Level, Moment, Phase, Subsystem};
 use waiting::{Naming, Timed, Wait, is_work, wait};
 
 /// Отрезок среди причин.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Delay<'a> {
     /// Начало отрезка; у потерянного начала — его конец.
     pub entry: &'a Entry,
@@ -27,6 +27,9 @@ pub struct Delay<'a> {
     pub own_ns: u64,
     /// На сколько края отрезка могут быть неверны.
     pub error_ns: u64,
+    /// Из чего складывается своё время: куски без ожиданий, по порядку.
+    #[serde(skip)]
+    own: Vec<Period>,
 }
 
 /// Подсистема именем.
@@ -72,6 +75,23 @@ impl Explanation<'_> {
             && self.losses.is_empty()
             && self.blind.is_empty()
             && self.is_lead_beyond_errors()
+    }
+
+    /// Сколько времени заняло каждое дело, самое долгое первым; какое дело за записью, говорит `kind_of`. Отрезки одного дела идут и
+    /// одновременно, поэтому их время не складывается, а накладывается: два чтения рядом по 40 мс — это 40 мс, а не 80.
+    pub fn time_by<Kind: PartialEq>(&self, kind_of: impl Fn(&Entry) -> Kind) -> Vec<(Kind, u64)> {
+        let mut spans: Vec<(Kind, Vec<Period>)> = Vec::new();
+        for delay in &self.delays {
+            let kind = kind_of(delay.entry);
+            match spans.iter_mut().find(|(known, _)| *known == kind) {
+                Some((_, own)) => own.extend(&delay.own),
+                None => spans.push((kind, delay.own.clone())),
+            }
+        }
+        let lengths = spans.into_iter().map(|(kind, own)| (kind, covered(own)));
+        let mut lengths: Vec<_> = lengths.collect();
+        lengths.sort_by_key(|(_, length)| Reverse(*length));
+        lengths
     }
 
     /// Больше ли отрыв первого, чем могли соврать часы. Неверным может быть каждый край отрезка.
@@ -211,12 +231,14 @@ impl Story {
                     Wait::Unclear => unclear.extend(cause.stretch.entry().map(|one| (one.id, one))),
                 }
             }
+            let own = own_time(waiter.period, lived, waited);
             delays.push(Delay {
                 entry,
                 period: waiter.period,
                 length_ns: length(waiter.period),
-                own_ns: own_time(waiter.period, lived, waited),
+                own_ns: own.iter().copied().map(length).sum(),
                 error_ns: waiter.error_ns,
+                own,
             });
         }
         delays.sort_by_key(|delay| (Reverse(delay.own_ns), delay.entry.id));
@@ -320,13 +342,28 @@ fn length(period: Period) -> u64 {
         .max(0) as u64
 }
 
-/// Время отрезка внутри жизни кадра без ожиданий. Ожидания пересекаются, поэтому вычитается их объединение.
-fn own_time(period: Period, lived: Option<Period>, waited: Vec<Period>) -> u64 {
+/// Сколько времени покрыто хотя бы одним куском.
+fn covered(mut spans: Vec<Period>) -> u64 {
+    spans.sort_by_key(|span| span.from);
+    let mut whole = 0;
+    let mut reached: Option<Moment> = None;
+    for span in spans {
+        let from = reached.map_or(span.from, |reached| reached.max(span.from));
+        if span.to > from {
+            whole += length(Period { from, to: span.to });
+        }
+        reached = Some(reached.map_or(span.to, |reached| reached.max(span.to)));
+    }
+    whole
+}
+
+/// Куски отрезка внутри жизни кадра без ожиданий. Ожидания пересекаются, поэтому вычитается их объединение.
+fn own_time(period: Period, lived: Option<Period>, waited: Vec<Period>) -> Vec<Period> {
     // Кадр из одной записи о времени жизни не говорит: тогда берётся весь отрезок.
     let window = match lived.filter(|lived| lived.from < lived.to) {
         Some(lived) => match period.common(lived) {
             Some(window) => window,
-            None => return 0,
+            None => return Vec::new(),
         },
         None => period,
     };
@@ -335,11 +372,11 @@ fn own_time(period: Period, lived: Option<Period>, waited: Vec<Period>) -> u64 {
         .filter_map(|cause| cause.common(window))
         .collect();
     waited.sort_by_key(|cause| cause.from);
-    let mut own = 0;
+    let mut own = Vec::new();
     let mut reached: Moment = window.from;
     for cause in waited {
         if cause.from > reached {
-            own += length(Period {
+            own.push(Period {
                 from: reached,
                 to: cause.from,
             });
@@ -347,7 +384,7 @@ fn own_time(period: Period, lived: Option<Period>, waited: Vec<Period>) -> u64 {
         reached = reached.max(cause.to);
     }
     if window.to > reached {
-        own += length(Period {
+        own.push(Period {
             from: reached,
             to: window.to,
         });
