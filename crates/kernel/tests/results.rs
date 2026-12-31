@@ -760,12 +760,18 @@ fn a_job_does_not_wait_for_a_stuck_executor() {
     let before = desk.document();
     let job = order(&ann, "cancelled", json!({}));
     let run = start(&desk);
-    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::GoesOn);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::GoesOn
+    );
     assert!(matches!(state(&ann, job), JobState::Running { .. }));
     ann.act("cancel", "job.cancel", json!({ "job": job }))
         .unwrap();
     assert_eq!(state(&ann, job), JobState::Stopping);
-    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Cancelled);
     assert_eq!(settled(finish(&desk, run)), Settled::Stopped);
     assert_eq!(desk.document(), before);
@@ -773,7 +779,10 @@ fn a_job_does_not_wait_for_a_stuck_executor() {
     let job = order(&ann, "outdated", json!({}));
     let run = start(&desk);
     run.give_up();
-    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Outdated);
     drop(run);
     assert_eq!(

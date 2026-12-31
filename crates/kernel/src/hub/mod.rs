@@ -51,6 +51,8 @@ pub struct Hub {
     for_overseers: Bell,
     /// Для тех, кто готовит впрок и после перемены решает заново, чего не хватает.
     for_followers: Bell,
+    /// Им отказали, потому что очередь полна. Освободится место — об этом надо сказать: сами они о чужих работах не узнают.
+    owes_followers_a_ring: bool,
     for_tick: Bell,
     /// Забытые ответы и новости. Освобождают их вне замка: правка тысяч клипов оставляет такие же большие следы.
     spent: Spent,
@@ -107,6 +109,7 @@ impl Hub {
             last_question: 0,
             for_overseers,
             for_followers: Bell::default(),
+            owes_followers_a_ring: false,
             for_tick,
             spent: Spent::default(),
         }

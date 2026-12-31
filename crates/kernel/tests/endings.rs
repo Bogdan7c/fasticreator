@@ -492,7 +492,7 @@ fn a_stop_on_the_way_is_remembered() {
                 continue;
             }
             desk.host.end_publishing(&run);
-            assert_eq!(run.stop_flag().publishing(), None);
+            assert_eq!(run.stop_flag().moving(), None);
             let next = desk.host.begin_publishing(&run, &inputs);
             if is_told {
                 assert_eq!(next, Err(NotPublished::Stopped), "случай {case}");
@@ -520,11 +520,39 @@ fn every_move_is_counted_on_its_own() {
     let mut overseer = desk.host.ear_for_overseers();
     desk.host.begin_publishing(&run, &inputs).unwrap();
     assert!(overseer.has_news(), "зависнуть можно и на переезде");
-    let first = run.stop_flag().publishing().unwrap();
+    let first = run.stop_flag().moving().unwrap();
     desk.host.end_publishing(&run);
-    assert_eq!(run.stop_flag().publishing(), None);
+    assert_eq!(run.stop_flag().moving(), None);
     desk.host.begin_publishing(&run, &inputs).unwrap();
-    assert_ne!(run.stop_flag().publishing(), Some(first));
+    assert_ne!(run.stop_flag().moving(), Some(first));
+}
+
+/// Смотритель решил, что переезд завис, а он как раз кончился: следующий уже идёт, и остановился ли он, не знает никто. Прежнее решение на него не
+/// распространяется, где бы работа ни стояла.
+#[test]
+fn a_verdict_on_one_move_does_not_touch_the_next() {
+    let (desk, _, _) = desk();
+    let ann = desk.editor("ann");
+    let job = order(&ann, "many files");
+    let run = start(&desk);
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    let first = Overdue::Move(run.stop_flag().moving().unwrap());
+    let goes_on = |why: &str| {
+        let answer = desk.host.stop_waiting_for_job(job, first);
+        assert_eq!(answer, Unawaited::GoesOn, "{why}");
+        assert!(!run.should_stop(), "{why}");
+    };
+    run.placed_one();
+    goes_on("встал один файл, едет другой");
+    desk.host.end_publishing(&run);
+    goes_on("переезд кончился");
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    goes_on("начался следующий");
+    let answer = desk.host.stop_waiting_for_job(job, Overdue::Stop);
+    assert_eq!(answer, Unawaited::GoesOn, "остановиться не велели");
+    let second = Overdue::Move(run.stop_flag().moving().unwrap());
+    let answer = desk.host.stop_waiting_for_job(job, second);
+    assert_eq!(answer, Unawaited::Over);
 }
 
 /// Диск завис прямо на переезде: работу кончают без исполнителя и честно говорят, что чем кончилось, не знает никто. А тот, кого перестали ждать раньше,
@@ -536,7 +564,8 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "stuck on the way");
     let run = start(&desk);
     desk.host.begin_publishing(&run, &inputs).unwrap();
-    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
+    let moving = Overdue::Move(run.stop_flag().moving().unwrap());
+    assert_eq!(desk.host.stop_waiting_for_job(job, moving), Unawaited::Over);
     assert_eq!(
         refusal_of(state(&ann, job)).code,
         RefusalCode::OutcomeUnknown
@@ -548,7 +577,10 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "left");
     let run = start(&desk);
     desk.session.cancel_job(desk.window, job).unwrap();
-    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
+    assert_eq!(
+        desk.host.stop_waiting_for_job(job, Overdue::Stop),
+        Unawaited::Over
+    );
     assert_eq!(state(&ann, job), JobState::Cancelled);
     let refused = desk.host.begin_publishing(&run, &inputs);
     assert_eq!(refused, Err(NotPublished::Stopped));
