@@ -320,7 +320,10 @@ fn only_the_file_agreed_on_is_replaced() {
 }
 
 /// Служба, которая кладёт файл поверх лежащего: `place` — куда, `agreed` — вид, на который согласились, `greedy` — положить ли рядом ещё один.
-struct Replacing(Gate);
+struct Replacing(Gate, OnInputs);
+
+/// Что случается каждый раз, когда спрашивают её входы: так монтаж правят наперегонки с ней.
+type OnInputs = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
 
 impl craft::Craft for Replacing {
     type Input = ReplacingInput;
@@ -343,6 +346,7 @@ impl craft::Craft for Replacing {
     }
 
     fn inputs(&self, _: &ReplacingInput, _: &Project, _: &Knowledge) -> craft::Inputs {
+        self.1.lock().unwrap().iter().for_each(|happens| happens());
         craft::Inputs::none("ей нечего читать")
     }
 
@@ -396,7 +400,7 @@ fn nothing_goes_beside_a_replacement() {
     std::fs::write(&target, "former").unwrap();
     let gate = Gate::default();
     gate.open();
-    let bench = Bench::serving(Arc::new(Of(Replacing(gate))), |tools| {
+    let bench = Bench::serving(Arc::new(Of(Replacing(gate, Default::default()))), |tools| {
         tools.drafts = place.book();
     });
     let agreed = FileSeen::agreed_by_person(&target);
@@ -406,6 +410,42 @@ fn nothing_goes_beside_a_replacement() {
     bench.quiet("file.replace");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "former");
     assert_eq!(place.files(), ["film.1.dat"]);
+}
+
+/// Файл уже заменён, а монтаж правят и правят: сценарий или другой клиент. Прежнего файла не вернуть, поэтому и отказывать не в чем: работа готова, и рассказ о ней цел.
+#[test]
+fn a_replaced_file_is_told_about_whatever_happens_next() {
+    let place = Place::new("replaced-in-a-storm");
+    let target = place.piece(1);
+    std::fs::write(&target, "former").unwrap();
+    let gate = Gate::default();
+    gate.open();
+    let storm = OnInputs::default();
+    let service = Replacing(gate, Arc::clone(&storm));
+    let bench = Bench::serving(Arc::new(Of(service)), |tools| {
+        tools.drafts = place.book();
+    });
+    let (host, owner, seen) = (bench.host.clone(), bench.owner, target.clone());
+    let turn = AtomicU64::new(0);
+    *storm.lock().unwrap() = Some(Box::new(move || {
+        if std::fs::read_to_string(&seen).unwrap() != "new" {
+            return;
+        }
+        let second = turn.fetch_add(1, Ordering::SeqCst).cast_signed() + 1;
+        let at = Time::from_ticks(second * crate::model::time::TICKS_PER_SECOND);
+        let command = EditorCommand::AddMarker { at };
+        let place = crate::model::project::Place::MAIN;
+        host.session().apply(owner, place, command).unwrap();
+    }));
+    let input = json!({ "place": target, "agreed": FileSeen::at(&target) });
+    let job = bench.orders(bench.owner, "file.replace", input);
+    let state = bench.ended(job);
+    storm.lock().unwrap().take();
+    assert!(
+        matches!(state, JobState::Done { result: Some(_) }),
+        "{state:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
 }
 
 /// Вся дорога согласия. Просьба без него — отказ, а в нём вид лежащего. Согласились, а пока просьба стояла в очереди, файл стал другим — снова отказ, и чужое цело.
@@ -419,7 +459,7 @@ fn consent_belongs_to_the_file_that_was_seen() {
     for step in 0..3 {
         let gate = Gate::default();
         let own = gate.clone();
-        let bench = Bench::serving(Arc::new(Of(Replacing(own))), |tools| {
+        let bench = Bench::serving(Arc::new(Of(Replacing(own, Default::default()))), |tools| {
             tools.drafts = place.book();
         });
         let input = json!({ "place": target, "agreed": agreed });

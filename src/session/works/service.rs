@@ -270,8 +270,15 @@ impl<Own: Craft> Service for Of<Own> {
         let begin = || host.begin_publishing(&run, &inputs);
         let (placed, end) = match goods {
             Goods::Replacing { told, file } => {
-                let placed = drafts::publish_over(file, begin);
-                (placed.map(|placed| vec![placed]), End::Told(told))
+                // Прежнего файла после этого нет. Входы сверены вместе с разрешением, и новая сверка могла бы только отнять рассказ о том, что уже случилось.
+                match drafts::publish_over(file, begin) {
+                    Ok(replaced) => {
+                        Placed::keep_all(vec![replaced]);
+                        finish_as(host, run, Outcome::Done(Some(Value::Object(told))));
+                    }
+                    Err(why) => end_unplaced(host, run, why),
+                }
+                return None;
             }
             Goods::Usual { files, end } if files.is_empty() => (Ok(Vec::new()), end),
             Goods::Usual { files, end } => {
