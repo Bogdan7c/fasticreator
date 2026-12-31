@@ -2,11 +2,11 @@
 use super::{Page, edit, taken_from};
 use crate::{
     model::{knowledge::Knowledge, project::Project},
+    session::services::media::files_input::{FilesInput, NamedFile},
     session::works::{
         craft::{
             About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Yields,
         },
-        media::files_input::{FilesInput, NamedFile},
         underway::Underway,
     },
 };
@@ -15,7 +15,7 @@ use serde_json::Map;
 use std::{marker::PhantomData, sync::Arc};
 
 /// `drawing.import`, `table.import`.
-pub(in crate::session::works::media) struct Importing<Kind>(PhantomData<Kind>);
+pub(in crate::session::services::media) struct Importing<Kind>(PhantomData<Kind>);
 
 impl<Kind> Importing<Kind> {
     pub const fn new() -> Self {
@@ -72,7 +72,7 @@ impl<Kind: Page> Craft for Importing<Kind> {
 }
 
 /// Читает файл и составляет правку: в проекте появится вещь этого вида.
-pub(in crate::session::works::media) fn page_from<Kind: Page>(
+pub(in crate::session::services::media) fn page_from<Kind: Page>(
     file: &NamedFile,
     underway: &Underway<'_>,
 ) -> Result<Made, Refusal> {
@@ -80,7 +80,7 @@ pub(in crate::session::works::media) fn page_from<Kind: Page>(
     let path = real.as_path();
     Kind::check_name(path)?;
     let content = Arc::new(taken_from::<Kind>((path, path), underway)?);
-    underway.tools().pages.is_read(path);
+    underway.tools().media.pages.is_read(path);
     let (page, chosen) = (Arc::clone(&content), underway.settings().clone());
     Ok(Made::edit(edit::<Kind>(content, None, move |document| {
         Ok(Some(Kind::new_thing(&page, &chosen, document)))

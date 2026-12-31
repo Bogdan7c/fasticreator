@@ -1,6 +1,6 @@
 //! Владелец автоматики звука: держит готовые кривые и список того, что окну нужно услышать.
 //!
-//! Слушает файлы и инструменты служба [`sound.hear`](crate::session::works::media::hear), и услышанное у неё с окном общее. Здесь решается только, чего ещё не хватает
+//! Слушает файлы и инструменты служба [`sound.hear`](crate::session::services::media::hear), и услышанное у неё с окном общее. Здесь решается только, чего ещё не хватает
 //! и пора ли пересчитать кривые.
 use super::{EditorApp, window_controller::DoneWork};
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         knowledge::KnowledgeRevision,
         media::{MediaContentKey, MediaKind, PictureKey},
     },
-    session::works::{attention::SoundsSought, media::hear::drawn},
+    session::{services::media::hear::drawn, works::attention::SoundsSought},
     ui::inspector::LivePreview,
 };
 use std::sync::Arc;

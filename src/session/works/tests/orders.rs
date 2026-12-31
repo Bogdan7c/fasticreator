@@ -351,7 +351,7 @@ impl craft::Craft for Choosing {
     }
 }
 
-/// Настройку сменили, пока работа ждала или шла. Считает она по той, при которой просили, а следующая — уже по новой.
+/// Настройку сменили, пока просьбу ещё не начали составлять, пока работа ждала или уже шла. Считает она по той, что была, когда просили, а следующая — уже по новой.
 #[test]
 fn a_work_keeps_the_settings_it_was_ordered_with() {
     let gate = Gate::default();
@@ -362,13 +362,26 @@ fn a_work_keeps_the_settings_it_was_ordered_with() {
         JobState::Done { result } => result.unwrap()["calm"].clone(),
         other => panic!("ждали рассказа: {other:?}"),
     };
+    let session = bench.host.session();
+    // Нажали кнопку, а поток, который составит просьбу, ещё не начал.
+    let press = |name: &str| {
+        let action = Action {
+            operation: OperationId::new(name).unwrap(),
+            seen: Some(session.view(bench.owner).unwrap().event),
+            action: "settings.tell".to_owned(),
+            input: json!({}),
+        };
+        session.begin_order(bench.owner, action, kernel::StopFlag::default())
+    };
     choose(1);
-    let first = bench.orders(bench.owner, "settings.tell", json!({}));
-    gate.wait_for_work();
+    let first = press("first").unwrap();
     choose(2);
-    let second = bench.orders(bench.owner, "settings.tell", json!({}));
+    let first = first.place().unwrap();
+    gate.wait_for_work();
     choose(3);
+    let second = press("second").unwrap().place().unwrap();
+    choose(4);
     gate.open();
-    assert_eq!(told(first), json!([1, 1]));
-    assert_eq!(told(second), json!([2, 2]));
+    assert_eq!(told(first.job().unwrap()), json!([1, 1]));
+    assert_eq!(told(second.job().unwrap()), json!([3, 3]));
 }

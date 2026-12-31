@@ -56,7 +56,7 @@ impl From<DrawingRefreshInput> for Refresh<CompoundId> {
     }
 }
 
-pub(in crate::session::works::media) struct Drawings;
+pub(in crate::session::services::media) struct Drawings;
 
 impl Page for Drawings {
     type Id = CompoundId;
@@ -103,7 +103,7 @@ impl Page for Drawings {
     }
 
     fn read(path: &Path, content: &[u8], tools: &Tools) -> Result<ReadDrawing, Refusal> {
-        ReadDrawing::read(path, content, &tools.fonts).map_err(|error| {
+        ReadDrawing::read(path, content, &tools.media.fonts).map_err(|error| {
             let refusal = Refusal::new(RefusalCode::Failed);
             refusal
                 .because(reasons::DRAWING_UNREADABLE)
@@ -124,7 +124,7 @@ impl Page for Drawings {
     }
 
     fn new_thing(read: &ReadDrawing, chosen: &Chosen, document: &Project) -> EditorCommand {
-        let own = chosen.new_drawing;
+        let own = chosen.media.new_drawing;
         let mut drawing = read.fitted(document.settings().frame_size(), own.share);
         drawing.file.is_followed = own.follows_file;
         EditorCommand::Compound(CompoundEdit::AddDrawing {

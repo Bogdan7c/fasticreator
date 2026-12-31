@@ -13,6 +13,7 @@ use crate::{
         knowledge::Knowledge,
         media::MediaSource,
         project::{Place, Project, TableEdit},
+        settings::ProjectSettings,
         table::{TableFile, TableSpec},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
@@ -20,6 +21,7 @@ use crate::{
         DraftBook,
         fake::{ENDLESS, spoken_film},
         proof::{Stage, Trial},
+        proof_kinds as kinds,
     },
     test_support::{TempDir, performed},
 };
@@ -108,6 +110,22 @@ pub fn film_that_listens() -> Project {
     performed(&film, jumps("Под барабан", &drums)).document
 }
 
+/// Чего нет ни в одном из этих монтажей.
+const USUAL_LACKS: [&[&str]; 5] = [
+    kinds::PICTURE,
+    kinds::BESIDE_THE_FILM,
+    kinds::DRESSED_CLIPS,
+    kinds::SPEECH,
+    &[kinds::ANSWERS],
+];
+
+/// То же, но `present` здесь есть, а `more` нет.
+fn lacks(present: &[&str], more: &[&'static str]) -> Vec<&'static str> {
+    let usual = USUAL_LACKS.concat().into_iter();
+    let usual = usual.filter(|kind| !present.contains(kind));
+    usual.chain(more.iter().copied()).collect()
+}
+
 /// Просят послушать барабан: от документа такой звук зависит весь, а от файла — только его содержимое.
 pub fn trial_of_hearing() -> Trial {
     let film = film_that_listens();
@@ -117,12 +135,20 @@ pub fn trial_of_hearing() -> Trial {
         .unwrap()
         .id();
     drop(clips);
-    Stage::of(film, json!(HearInput::of_clip(drum)))
+    // Чем и как играют, сведено в одну примету звука: `Project::played_key`.
+    let more = [
+        "instruments/state",
+        "music/meters/from_bar",
+        "music/tempos/from_beat",
+        "patterns/parts/notes/expression",
+    ];
+    let lacks = lacks(&["tracks/clips/motions"], &more);
+    Stage::of(film, json!(HearInput::of_clip(drum)), [&*lacks])
 }
 
 /// Монтаж с рисунком и таблицей из этих файлов.
 pub fn film_with_pages(drawing: &Path, table: &Path) -> Project {
-    let mut film = spoken_film().0;
+    let mut film = Project::new(ProjectSettings::default());
     let read = ReadDrawing::read(drawing, SUN.as_bytes(), &fonts_with(None)).unwrap();
     let frame = film.settings().frame_size();
     let table = TableSpec {
@@ -153,6 +179,40 @@ pub const SUN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" he
     <circle id="Sun" cx="150" cy="30" r="15" fill="#ff7a3d"/></svg>"##;
 pub const CITIES: &str = "City;People\nKyiv;2 950 000\nLviv;717 000\n";
 
+/// Главный монтаж здесь пуст, а клипы есть только внутри графики, и это простые фигуры.
+fn lacks_of_pages() -> Vec<String> {
+    let inside = [
+        "chart",
+        "ends",
+        "frame",
+        "looks",
+        "markers",
+        "outside",
+        "template",
+        "transitions",
+        "tracks/balance",
+        "tracks/clips/voice_cleaning",
+        "tracks/clips/voice_evenness",
+        "tracks/ducking_db",
+        "tracks/role",
+        "tracks/solo",
+        "tracks/volume_db",
+    ];
+    let usual = lacks(&["compounds", "tables"], kinds::NOTES);
+    let (of_tracks, around): (Vec<_>, Vec<_>) = usual
+        .into_iter()
+        .partition(|kind| kind.starts_with("tracks/"));
+    let inside = inside.into_iter().chain(of_tracks);
+    let around = around
+        .into_iter()
+        .filter(|kind| !kind.starts_with("sources/"));
+    inside
+        .map(|kind| format!("compounds/{kind}"))
+        .chain(around.map(str::to_owned))
+        .chain(["sources".to_owned(), "tracks".to_owned()])
+        .collect()
+}
+
 /// Те же вещи, а файлы у них уже другие: прочитай их служба, документ бы изменился.
 fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
     let folder = TempDir::new("pages-trial");
@@ -161,11 +221,13 @@ fn trial_of_pages(input: impl FnOnce(&Project, &Path) -> Value) -> Trial {
     std::fs::write(&table, "City;People\nOdesa;1 010 000\n").unwrap();
     let film = film_with_pages(&drawing, &table);
     let input = input(&film, folder.path());
-    let mut trial = Stage::of(film, input);
+    let lacks = lacks_of_pages();
+    let lacks: Vec<_> = lacks.iter().map(String::as_str).collect();
+    let mut trial = Stage::of(film, input, [&*lacks]);
     if let Trial::On(stage) = &mut trial {
         let every = Duration::from_secs(3600);
-        stage.settings.files_checked_every = every;
-        let pages = &stage.tools.pages;
+        stage.settings.media.files_checked_every = every;
+        let pages = &stage.tools.media.pages;
         // Держит их сама проверка: вариация с другим путём иначе забыла бы приметы прежнего файла.
         pages.follow("trial", [drawing, table].into(), every);
         // Дальше смотреть незачем: приметы известны, и служба знает, чего просить.
@@ -228,7 +290,16 @@ pub fn trial_of_captions() -> Trial {
     let folder = TempDir::new("captions-trial");
     let path = folder.file("film.srt").to_string_lossy().into_owned();
     let input = CaptionsInput::of(path, None, (VariantId::MAIN, Place::MAIN));
-    let mut trial = Stage::of(film_with_captions(), json!(input));
+    // В файл уходит только текст и время: вида субтитров он не знает.
+    let look = [
+        "tracks/clips/text_presentation/animation",
+        "tracks/clips/text_presentation/design",
+        "tracks/clips/text_presentation/parts",
+        "tracks/clips/text_presentation/words",
+    ];
+    let more = [kinds::NOTES, &look].concat();
+    let lacks = lacks(&["tracks/clips/text_presentation"], &more);
+    let mut trial = Stage::of(film_with_captions(), json!(input), [&*lacks]);
     if let Trial::On(stage) = &mut trial {
         stage.tools.drafts = DraftBook::at(folder.file("book"));
     }

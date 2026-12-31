@@ -2,8 +2,9 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
+    services::media::{Media, pages::followed::Followed},
     works::{
-        Afresh, Choices, DraftBook, Followed, Heard, KnownModels, ModelShelf, Tools, Works,
+        Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
         attention::Attention, examine_files,
     },
 };
@@ -22,7 +23,7 @@ use crate::{
     export::{ExportDesk, HelperProcess},
     model::time::Time,
 };
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use std::sync::Arc;
@@ -68,9 +69,8 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
-            pages: Followed::new(afresh.clone()),
+            media: Media::new(fonts_with(None), &afresh),
             afresh,
-            fonts: fonts_with(None),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -88,7 +88,7 @@ impl EnginePorts {
 
     /// Почему не читаются файлы, за которыми идут вещи проекта.
     pub fn pages(&self) -> &Followed {
-        &self.works.tools().pages
+        &self.works.tools().media.pages
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.
@@ -227,6 +227,10 @@ impl Actions for AllActions {
         // Чужого здесь нет: остальные действия у самой сессии, а о незнакомом скажут дальше.
         let owner = self.owner_of(action);
         owner.map_or(true, |owner| owner.is_about_project(action, input))
+    }
+
+    fn remembered(&self, action: &str) -> Option<Remembered> {
+        self.owner_of(action).ok()?.remembered(action)
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

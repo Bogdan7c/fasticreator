@@ -28,7 +28,8 @@ use crate::{
     session::{
         ClientSettings,
         door::DoorSettings,
-        works::{Chosen, NewDrawing},
+        services::media::{ChosenForMedia, NewDrawing},
+        works::Chosen,
     },
     spoken::gaps::GapRules,
     theme::ThemeChoice,
@@ -420,13 +421,15 @@ impl WorkspaceSettings {
         Chosen {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
-            new_drawing: NewDrawing {
-                share: self.drawings.share(),
-                length: DEFAULT_TEXT_DURATION,
-                follows_file: self.drawings.follows_file,
+            media: ChosenForMedia {
+                new_drawing: NewDrawing {
+                    share: self.drawings.share(),
+                    length: DEFAULT_TEXT_DURATION,
+                    follows_file: self.drawings.follows_file,
+                },
+                tables_follow_files: self.tables.follows_file,
+                files_checked_every: self.files_checked_every(),
             },
-            tables_follow_files: self.tables.follows_file,
-            files_checked_every: self.files_checked_every(),
         }
     }
 

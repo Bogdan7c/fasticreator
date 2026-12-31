@@ -10,7 +10,7 @@ use crate::{
     },
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
-        drafts::{self, Draft, FileSeen, not_written},
+        drafts::{self, FileSeen, not_written},
         underway::Underway,
     },
 };
@@ -141,12 +141,9 @@ impl Craft for ExportCaptions {
             write(draft.path())?;
             return Ok(Made::replacing(told, draft.seal()?));
         }
-        // Тот же заказ после падения узнает свой файл по содержимому: двух разных под одним именем не бывает.
-        let made_for = format!("{EXPORT_CAPTIONS}:{:x}", errand.file.print());
-        let draft = underway.draft(drafts::Place::Exactly(place), &made_for)?;
+        let draft = underway.draft(drafts::Place::Exactly(place))?;
         write(draft.path())?;
-        let ready: Box<dyn Draft> = Box::new(draft.seal()?);
-        Ok(Made::told(told).with_files([ready]))
+        Ok(Made::told(told).with_files([draft.seal()?]))
     }
 
     #[cfg(test)]

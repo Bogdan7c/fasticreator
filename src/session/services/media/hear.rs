@@ -22,7 +22,6 @@ use crate::{
             About, Answers, Asking, Craft, Described, Inputs, Made, Occupation, Ordered,
             SignsOfLife, Wanted,
         },
-        relink::version_of,
         standing::Situation,
         underway::{Underway, left},
     },
@@ -133,30 +132,24 @@ impl Sought {
     }
 
     /// От чего зависит, что услышат. Пусто — этого в документе больше нет. `under_sound` — он же, но со звуком: ручку инструмента могло вести услышанное.
-    fn versions_in(
-        self,
-        document: &Project,
-        under_sound: impl FnOnce() -> Project,
-    ) -> Vec<(String, u64)> {
+    fn inputs_in(self, document: &Project, under_sound: impl FnOnce() -> Project) -> Inputs {
         match self {
             Self::Drawing(file) | Self::Spectrum(file) => {
-                let source = document.media_source(file.media());
-                let version = source.map(|own| (file.media().name(), version_of(own)));
-                version.into_iter().collect()
+                Inputs::default().with_files(document.media_source(file.media()))
             }
             Self::Played(played) => {
                 let project = under_sound();
                 let Some((_, clip)) = project.player_of(played) else {
-                    return Vec::new();
+                    return Inputs::default();
                 };
                 let mut clips = project.clips_everywhere();
                 let start = clips.find(|own| own.id() == clip).map(Clip::source_start);
                 // Рисунок повторяется, и примета у каждого круга одна, а шум барабана в нём свой: на слух не отличить, но разряды другие.
                 let round = start.unwrap_or_default().ticks().cast_unsigned();
-                vec![
+                Inputs::of([
                     ("sound".to_owned(), played.value()),
                     ("round".to_owned(), round),
-                ]
+                ])
             }
         }
     }
@@ -485,10 +478,10 @@ impl Craft for Hear {
             let under_sound = knowledge.hear(document);
             let mut unheard = under_sound.unheard_sounds(knowledge).into_iter();
             if !unheard.any(|sound| Sought::from(sound) == sought) {
-                return Inputs::of([]);
+                return Inputs::default();
             }
         }
-        Inputs::of(sought.versions_in(document, || knowledge.hear(document)))
+        sought.inputs_in(document, || knowledge.hear(document))
     }
 
     fn make(&self, errand: &HearErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

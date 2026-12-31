@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::ids::TableId,
-    session::works::media::{
+    session::services::media::{
         fake::{CITIES, SUN, film_with_pages},
         pages::{drawings, tables},
     },
@@ -275,7 +275,7 @@ fn a_dead_disk_does_not_hold_the_other_file() {
     let bench = Bench::with({
         let gate = gate.clone();
         move |tools: &mut Tools| {
-            tools.pages.before_look(move |path| {
+            tools.media.pages.before_look(move |path| {
                 if path.extension().is_some_and(|own| own == "svg") {
                     gate.pass();
                 }

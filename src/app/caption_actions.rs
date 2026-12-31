@@ -11,9 +11,9 @@ use crate::{
         ids::ClipId,
         project::{CaptionDress, CaptionEdit, Clip, Project},
     },
-    session::works::{
-        FileSeen,
-        media::captions::{CaptionsInput, EXPORT_CAPTIONS},
+    session::{
+        services::media::captions::{CaptionsInput, EXPORT_CAPTIONS},
+        works::FileSeen,
     },
     state::{client_view::Seat, title_tool::CaptionScope, transcript::SubtitlesView},
     ui::notices,
@@ -38,7 +38,7 @@ pub(super) fn chosen_for_subtitles(chosen: &Path) -> (PathBuf, Option<FileSeen>)
     if chosen.extension().is_none() {
         return (chosen.with_extension(SUBTITLE_EXTENSION), None);
     }
-    (chosen.to_owned(), FileSeen::at(chosen))
+    (chosen.to_owned(), FileSeen::agreed_by_person(chosen))
 }
 
 impl EditorApp {

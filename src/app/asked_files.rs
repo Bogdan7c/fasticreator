@@ -1,13 +1,13 @@
 //! Файлы, которые человек ввозит или даёт прежней вещи: у каждого свой конец, и о каждом говорят отдельно.
 //!
-//! Читают их и правят документ службы ([`pages`](crate::session::works::media::pages)). Здесь — что сказать и что выбрать, когда файл лёг или не лёг.
+//! Читают их и правят документ службы ([`pages`](crate::session::services::media::pages)). Здесь — что сказать и что выбрать, когда файл лёг или не лёг.
 use super::{
     EditorApp,
     asked_works::{AskedFor, Ending},
     file_requests::AskedIn,
 };
 use crate::{
-    session::works::media::{
+    session::services::media::{
         FilesInput,
         pages::{drawings, tables},
     },

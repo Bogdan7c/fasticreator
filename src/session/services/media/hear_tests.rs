@@ -6,11 +6,11 @@ use crate::{
         media::{MediaSourceSpec, MediaStreams},
         time::TICKS_PER_SECOND,
     },
+    session::services::media::fake::film_that_listens,
     session::works::{
         Chosen, Tools,
         attention::SoundsSought,
         fake::{NoCard, settings, tools},
-        media::fake::film_that_listens,
     },
     test_support::DirectEdits as _,
 };

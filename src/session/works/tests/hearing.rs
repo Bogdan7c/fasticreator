@@ -5,11 +5,8 @@ use crate::{
         ear::SoundKey,
         media::{MediaContentKey, MediaKind, MediaSourceSpec, MediaStreams},
     },
-    session::works::{
-        attention::SoundsSought,
-        fake::ENDLESS,
-        media::{fake::film_that_listens, hear::HEAR},
-    },
+    session::services::media::{fake::film_that_listens, hear::HEAR},
+    session::works::{attention::SoundsSought, fake::ENDLESS},
     test_support::DirectEdits as _,
 };
 use protocol::ServerMessage;

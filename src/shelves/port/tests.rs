@@ -70,6 +70,7 @@ impl Desk {
     fn asked_by(&self, client: ClientId) -> Asked {
         Asked {
             frozen: Vec::new(),
+            remembered: None,
             client,
             operation: OperationId::new("one").unwrap(),
             project: self.host.project_turn(),

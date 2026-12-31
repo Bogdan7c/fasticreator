@@ -24,10 +24,10 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        services::media::Media,
         window::NoWindow,
         works::{
-            Afresh, DraftBook, Examine, Followed, ModelShelf, Tools, attention::Attention,
-            examine_files,
+            Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
         },
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
@@ -148,6 +148,7 @@ impl Service {
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
         let afresh = Afresh::default();
+        let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
             workshop: card,
             models: ModelShelf::new(models),
@@ -155,9 +156,8 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            pages: Followed::new(afresh.clone()),
+            media: Media::new(fonts, &afresh),
             afresh,
-            fonts: fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned)),
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);

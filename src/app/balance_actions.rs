@@ -1,10 +1,10 @@
-//! Баланс звука глазами окна: заказать службе [`sound.balance`](crate::session::works::balance), показать ход и сказать, что вышло.
+//! Баланс звука глазами окна: заказать службе [`sound.balance`](crate::session::services::balance), показать ход и сказать, что вышло.
 use super::EditorApp;
 use crate::{
     model::{project::SequenceId, sound_care::LoudnessTarget},
-    session::works::{
-        Ticket,
-        balance::{BALANCE, BalanceInput, LOUDNESS},
+    session::{
+        services::balance::{BALANCE, BalanceInput, LOUDNESS},
+        works::Ticket,
     },
     ui::notices,
 };

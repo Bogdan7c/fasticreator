@@ -71,7 +71,8 @@ impl EditorController {
         })
     }
 
-    /// Выпускает подготовленную отмену. Отказ — документ тем временем ушёл вперёд, и готовить надо заново.
+    /// Выпускает подготовленную отмену. Отказ — документ тем временем ушёл вперёд, и готовить надо заново. Стоит она особняком: среди отменённого могло быть и принятие
+    /// чужой работы, а за ним следят по версии этой записи.
     pub fn release_revert(
         &mut self,
         reverted: Reverted,
@@ -83,7 +84,7 @@ impl EditorController {
             return Err(Outdated);
         }
         self.finish_typing_by(signature.author);
-        let outcome = self.release(ready, signature)?;
+        let outcome = self.release(ready, &signature.clone().standing_alone())?;
         // Обратить их второй раз нечем: документа с ними больше нет.
         self.history.give_up(&edits);
         Ok(outcome)

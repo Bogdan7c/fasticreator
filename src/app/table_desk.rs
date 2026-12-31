@@ -1,6 +1,6 @@
 //! Таблицы проекта глазами окна: ввоз, вставка из буфера и открытая панель.
 //!
-//! Читают файлы, следят за ними и правят документ службы `table.import` и `table.refresh`: [`pages`](crate::session::works::media::pages). Здесь — что они нашли
+//! Читают файлы, следят за ними и правят документ службы `table.import` и `table.refresh`: [`pages`](crate::session::services::media::pages). Здесь — что они нашли
 //! странного, и слова.
 use super::{
     EditorApp, asked_files::Imported, file_dialogs::FilePurpose, file_requests::UseOf,
@@ -13,7 +13,7 @@ use crate::{
         ids::TableId,
         project::{CellEdit, TableEdit},
     },
-    session::works::media::pages::{
+    session::services::media::pages::{
         CHANGED,
         tables::{IMPORT, ODDITIES, REFRESH, TABLE, TableRefreshInput},
     },

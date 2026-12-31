@@ -1,6 +1,6 @@
 //! Графика из файлов SVG глазами окна: что просят у служб `drawing.import` и `drawing.refresh` и что говорят, когда они кончили.
 //!
-//! Читают файлы, следят за ними и правят документ сами службы: [`pages`](crate::session::works::media::pages).
+//! Читают файлы, следят за ними и правят документ сами службы: [`pages`](crate::session::services::media::pages).
 use super::{
     EditorApp, asked_files::Imported, file_dialogs::FilePurpose, file_requests::UseOf,
     window_controller::DoneWork,
@@ -9,7 +9,7 @@ use crate::{
     drawings::skipped_named,
     library::{CardKey, LibraryTab, ShelvedDrawing},
     model::{drawing::DrawingUpdate, ids::CompoundId},
-    session::works::media::pages::{
+    session::services::media::pages::{
         CHANGED,
         drawings::{DrawingRefreshInput, GRAPHIC, REFRESH, REPLACED_FONTS, SKIPPED, UPDATE},
     },

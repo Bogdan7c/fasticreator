@@ -288,7 +288,7 @@ pub struct FilingErrand {
 }
 
 /// Готовое, которое едет столько.
-struct Lazy(Box<dyn drafts::Draft>, Duration);
+struct Lazy(drafts::Ready, Duration);
 
 impl drafts::Draft for Lazy {
     fn place(&self) -> Option<&std::path::Path> {
@@ -302,7 +302,7 @@ impl drafts::Draft for Lazy {
 }
 
 /// Готовое, которое переезжает долго.
-struct Slow(Box<dyn drafts::Draft>, Gate);
+struct Slow(drafts::Ready, Gate);
 
 impl drafts::Draft for Slow {
     fn place(&self) -> Option<&std::path::Path> {
@@ -322,29 +322,29 @@ impl Filing {
         errand: &FilingErrand,
         number: u64,
         underway: &underway::Underway<'_>,
-    ) -> Result<Box<dyn drafts::Draft>, Refusal> {
-        let made_for = format!("{} {number}", errand.place.display());
-        if let Some(made) = underway.made_before(&made_for) {
-            return Ok(Box::new(made));
-        }
+    ) -> Result<drafts::Ready, Refusal> {
         let mut place = errand.place.clone();
         place.set_extension(format!("{number}.dat"));
         let place = if errand.by_content {
             drafts::Place::ByContent {
                 folder: place.parent().unwrap().to_owned(),
                 extension: "dat".to_owned(),
+                part: u32::try_from(number).unwrap(),
             }
         } else {
             drafts::Place::Exactly(place)
         };
-        let draft = underway.draft(place, &made_for)?;
+        if let Some(made) = underway.made_before(&place) {
+            return Ok(made);
+        }
+        let draft = underway.draft(place)?;
         self.written.fetch_add(1, Ordering::SeqCst);
         std::fs::write(draft.path(), format!("piece {number}")).unwrap();
-        let draft = Box::new(draft.seal()?);
+        let draft = draft.seal()?;
         Ok(if errand.is_slow {
-            Box::new(Slow(draft, self.moves.clone()))
+            drafts::Ready::of(Slow(draft, self.moves.clone()))
         } else {
-            Box::new(Lazy(draft, errand.takes))
+            drafts::Ready::of(Lazy(draft, errand.takes))
         })
     }
 }
@@ -686,6 +686,8 @@ pub struct Stock {
     pub is_cursed: AtomicBool,
     /// Кладёт в ключ ревизию: так делать нельзя.
     pub is_fickle: AtomicBool,
+    /// Заготавливает только для дорожек, которые слышно, хотя входом этого не называет: на заготовку это не влияет.
+    pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
     pub is_second: AtomicBool,
     pub asked: AtomicUsize,
@@ -749,7 +751,10 @@ impl craft::Craft for Stocking {
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
         let urgent = stock.urgent.lock().unwrap().clone();
         let overtaking = stock.overtaking.lock().unwrap().clone();
-        let clips = film.document.tracks().iter().flat_map(|own| own.clips());
+        let is_for_audible = stock.is_for_audible.load(Ordering::SeqCst);
+        let tracks = film.document.tracks().iter();
+        let tracks = tracks.filter(|own| !is_for_audible || !own.muted());
+        let clips = tracks.flat_map(|own| own.clips());
         let clips = clips.filter(|clip| urgent.is_empty() || urgent.contains(&clip.name()));
         let wanted = clips.map(|clip| {
             let mut key = clip.name().to_owned();

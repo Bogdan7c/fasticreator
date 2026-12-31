@@ -2,10 +2,8 @@
 use super::*;
 use crate::{
     model::ids::MediaId,
-    session::works::{
-        fake::{short_voice, spoken_film, voice},
-        media::fake::film_with_captions,
-    },
+    session::services::media::fake::film_with_captions,
+    session::works::fake::{short_voice, spoken_film, voice},
 };
 use client::{
     News, Ordered,
@@ -217,7 +215,7 @@ fn a_program_imports_a_table_that_follows_its_file() {
     let write = |content: &str| std::fs::write(&file, content).unwrap();
     write("City;People\nKyiv;2 950 000\nLviv;717 000\n");
     let drawing = bench.folder.file("sun.svg");
-    std::fs::write(&drawing, crate::session::works::media::fake::SUN).unwrap();
+    std::fs::write(&drawing, crate::session::services::media::fake::SUN).unwrap();
     let lost = bench.folder.file("lost.csv");
     let ended = |action: &str, paths: &[&std::path::PathBuf]| -> Vec<Job> {
         let ordered = client.order_all(action, json!({ "paths": paths })).unwrap();

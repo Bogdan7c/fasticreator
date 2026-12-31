@@ -74,7 +74,7 @@ impl TakenTable {
     }
 }
 
-pub(in crate::session::works::media) struct Tables;
+pub(in crate::session::services::media) struct Tables;
 
 impl Page for Tables {
     type Id = TableId;
@@ -155,7 +155,7 @@ impl Page for Tables {
         EditorCommand::EditTable(TableEdit::Add(TableSpec {
             name: name.to_string_lossy().into_owned(),
             sheet: taken.read.sheet.clone(),
-            file: Some(taken.file(chosen.tables_follow_files)),
+            file: Some(taken.file(chosen.media.tables_follow_files)),
             mark: None,
         }))
     }

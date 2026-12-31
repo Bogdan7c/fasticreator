@@ -1,0 +1,77 @@
+//! Файлы, звук и речь.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | [`captions`] | `captions.export`: субтитры файлом SRT |
+//! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
+//! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
+pub mod captions;
+#[cfg(test)]
+pub mod fake;
+mod files_input;
+pub mod hear;
+pub mod pages;
+
+use crate::{
+    drawings::SpareFonts,
+    model::time::Time,
+    session::works::{Afresh, Served},
+};
+pub use files_input::FilesInput;
+use pages::{
+    drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
+    tables::Tables,
+};
+use std::time::Duration;
+
+/// Чем работают эти службы и что они помнят. В наборе инструментов это одно поле: у каждой части служб своё, и друг о друге им знать незачем. Копия — та же самая
+/// память.
+#[derive(Clone)]
+pub struct Media {
+    /// Файлы, за которыми идут рисунки и таблицы проекта.
+    pub pages: Followed,
+    /// Чем набирать надписи рисунков.
+    pub fonts: SpareFonts,
+}
+
+impl Media {
+    /// `afresh` — тот же, что у всех служб: через него будят их, когда на диске что-то сменилось.
+    pub fn new(fonts: SpareFonts, afresh: &Afresh) -> Self {
+        Self {
+            pages: Followed::new(afresh.clone()),
+            fonts,
+        }
+    }
+}
+
+/// Настройки этих служб, какими они были в миг просьбы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChosenForMedia {
+    /// Каким ложится рисунок, который только что ввезли.
+    pub new_drawing: NewDrawing,
+    /// Идёт ли новая таблица за своим файлом.
+    pub tables_follow_files: bool,
+    /// Как часто смотреть, не сменились ли файлы рисунков и таблиц.
+    pub files_checked_every: Duration,
+}
+
+/// Каким ложится новый рисунок.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewDrawing {
+    /// Какую долю кадра он занимает.
+    pub share: f32,
+    /// Сколько длится его клип.
+    pub length: Time,
+    pub follows_file: bool,
+}
+
+pub(super) fn all() -> Vec<Served> {
+    vec![
+        Served::by(captions::ExportCaptions),
+        Served::by(hear::Hear::default()),
+        Served::by(Importing::<Drawings>::new()),
+        Served::by(Refreshing::<Drawings>::new()),
+        Served::by(Importing::<Tables>::new()),
+        Served::by(Refreshing::<Tables>::new()),
+    ]
+}

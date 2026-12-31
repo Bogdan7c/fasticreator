@@ -28,7 +28,7 @@ use std::{
 };
 
 /// `drawing.refresh`, `table.refresh`.
-pub(in crate::session::works::media) struct Refreshing<Kind>(PhantomData<Kind>);
+pub(in crate::session::services::media) struct Refreshing<Kind>(PhantomData<Kind>);
 
 impl<Kind> Refreshing<Kind> {
     pub const fn new() -> Self {
@@ -36,7 +36,7 @@ impl<Kind> Refreshing<Kind> {
     }
 }
 
-pub(in crate::session::works::media) struct RefreshErrand<Id> {
+pub(in crate::session::services::media) struct RefreshErrand<Id> {
     thing: Id,
     from: Source,
 }
@@ -117,8 +117,12 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
         }
         let paths = followed.iter().map(|(.., path)| path.clone());
         let paths: BTreeSet<PathBuf> = paths.collect();
-        let pages = &now.tools.pages;
-        pages.follow(Kind::REFRESH.id, paths, now.settings.files_checked_every);
+        let pages = &now.tools.media.pages;
+        pages.follow(
+            Kind::REFRESH.id,
+            paths,
+            now.settings.media.files_checked_every,
+        );
         // Сначала — ветка, на которую смотрят.
         followed.sort_by_key(|(frozen, ..)| frozen.variant != now.open.shown);
         let wanted = followed.into_iter().filter_map(|(frozen, thing, path)| {
@@ -142,7 +146,7 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
 
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let thing = errand.thing;
-        let pages = &underway.tools().pages;
+        let pages = &underway.tools().media.pages;
         match &errand.from {
             Source::Own(named) => {
                 let real = underway.enter(Right::ReadFiles, &named.to_string_lossy())?;
@@ -209,7 +213,7 @@ impl<Kind: Page> Craft for Refreshing<Kind> {
     fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
         let filed = Kind::filed(&asked.frozen.document).into_iter();
         let troubles = filed.filter_map(|(thing, file)| {
-            let refusal = tools.pages.trouble(&file.path)?;
+            let refusal = tools.media.pages.trouble(&file.path)?;
             Some(json!({
                 Kind::THING: thing.name(),
                 "path": file.path.display().to_string(),

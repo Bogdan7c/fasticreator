@@ -13,22 +13,21 @@
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
 //! | [`drafts`] | Готовые файлы, которые ждут своего места |
+//! | [`recipe`] | Из чего сделан файл: по этому узнают готовое, которое не успели принять |
 //! | [`draft_book`] | Чьё из написанного ещё не принято и уборка черновиков после падения |
 //! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
 //! | [`turns`] | Очередь к тому, что двоим делать незачем |
+//! | [`model_draft`] | Скачанная модель, которая ждёт своего места |
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
-//! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
-//! | [`media`] | Файлы, звук и речь |
-//! | [`models`] | `models.fetch` и чтение `models.list` |
-//! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
+//!
+//! Сами службы живут рядом, в [`services`](super::services): что здесь помечено `pub(super)`, им не видно.
 pub mod attention;
-pub mod balance;
 mod clerk;
-mod craft;
+pub(super) mod craft;
 mod crew;
 mod draft_book;
-mod drafts;
+pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
 #[cfg_attr(
@@ -36,55 +35,53 @@ pub mod fake;
     expect(dead_code, reason = "помощника пока не заводит ни одна служба")
 )]
 mod helpers;
-mod known_models;
-pub mod media;
-pub mod models;
+pub(super) mod known_models;
+pub(super) mod model_draft;
 #[cfg(test)]
-mod proof;
-pub mod relink;
+pub(super) mod proof;
+#[cfg(test)]
+pub(super) mod proof_kinds;
+mod recipe;
 mod row;
 mod service;
-mod standing;
+pub(super) mod standing;
 #[cfg(test)]
 mod tests;
-mod tools;
-mod turns;
-mod underway;
+pub(super) mod tools;
+pub(super) mod turns;
+pub(super) mod underway;
 
 pub use clerk::{Clerk, Counted, Look, Ticket};
+#[expect(
+    unused_imports,
+    reason = "первым понадобится окну, которое бросает клип на лицо"
+)]
+pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
 pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
-pub use media::pages::followed::Followed;
 pub use row::{AtOnce, Silence, Staff};
+pub(super) use service::Served;
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Afresh, Choices, Chosen, Examine, Heard, NewDrawing, Tools, examine_files};
+pub use tools::{Afresh, Choices, Chosen, Examine, Heard, Tools, examine_files};
 
+use super::services;
 use craft::About;
 use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
 use crew::{Crew, Post};
-use kernel::{Acted, Actions, Asked, Host, JobOrder, Reading, ReadingAsked, Readings, reasons};
+use kernel::{
+    Acted, Actions, Asked, Host, JobOrder, Reading, ReadingAsked, Readings, Remembered, reasons,
+};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service, limit};
+use service::{Service, crashed, limit};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Все службы. Новая — модуль рядом и строка здесь.
-fn all() -> Vec<Arc<dyn Service>> {
-    let mut own: Vec<Arc<dyn Service>> = vec![
-        Arc::new(Of(balance::Balance)),
-        Arc::new(Of(models::Fetch::default())),
-        Arc::new(Of(relink::Relink)),
-    ];
-    own.extend(media::all());
-    own
-}
 
 /// Есть ли кому работать.
 #[derive(Clone)]
@@ -155,9 +152,17 @@ impl Actions for WorksPort {
         self.service(action).is_ok()
     }
 
+    /// Настройки, какими они были, когда нажали кнопку: составлять просьбу начнут чуть позже, и за это время их могли сменить.
+    fn remembered(&self, _: &str) -> Option<Remembered> {
+        Some(Arc::new(self.settings.now()))
+    }
+
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let settings = self.settings.now();
-        let asking = Asking::new(asked, self.tools.models.known().catalogue(), &settings);
+        let settings = asked.remembered.as_ref();
+        let settings = settings.and_then(|own| own.downcast_ref::<Chosen>());
+        // Без них просьба пришла бы мимо ядра, а такой дороги нет.
+        let settings = settings.ok_or_else(crashed)?;
+        let asking = Asking::new(asked, self.tools.models.known().catalogue(), settings);
         let service = self.service(action)?;
         let mut acted = service.order(input, &asking)?;
         let limit = |order: &mut JobOrder| limit(service, &self.staff.silence, order);
@@ -222,7 +227,9 @@ pub struct Works {
 
 impl Works {
     pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
-        Self::of(all(), tools, settings, staff)
+        let services = services::all().into_iter();
+        let services = services.map(|own| own.0).collect();
+        Self::of(services, tools, settings, staff)
     }
 
     fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {

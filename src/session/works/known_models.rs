@@ -149,7 +149,7 @@ impl ModelShelf {
     }
 
     /// Идёт на диск за одной моделью.
-    pub(super) fn look_at(&self, model: &Model) -> Presence {
+    pub fn look_at(&self, model: &Model) -> Presence {
         let look = self.known.begin_look();
         let presence = self.library.presence(model);
         self.known.learn(look, [(model.id.clone(), presence)]);
@@ -165,7 +165,7 @@ impl ModelShelf {
         self.known.learn(look, all);
     }
 
-    pub(super) fn download(
+    pub fn download(
         &self,
         model: &Model,
         on_change: OnChange,

@@ -1,12 +1,14 @@
 //! Работы служб в кадре окна: что замечают, когда кончилась чья-нибудь работа, и чем делятся с фоном.
 use super::EditorApp;
-use crate::session::works::{
-    attention::{LookedAt, Sight},
-    media::{
-        hear::HEAR,
-        pages::{drawings, tables},
+use crate::session::{
+    services::{
+        media::{
+            hear::HEAR,
+            pages::{drawings, tables},
+        },
+        relink::RELINK,
     },
-    relink::RELINK,
+    works::attention::{LookedAt, Sight},
 };
 use std::time::Duration;
 

@@ -282,6 +282,10 @@ impl Hub {
         begun
     }
 
+    pub(crate) fn begin_next_file(&mut self, run: &JobRun) -> Result<(), NotPublished> {
+        self.jobs.begin_next_file(run)
+    }
+
     pub(crate) fn end_publishing(&mut self, run: &JobRun, now: Now) {
         let now = self.advance(now);
         self.jobs.end_publishing(run, now.running);

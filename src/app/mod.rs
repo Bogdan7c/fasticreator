@@ -229,8 +229,9 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    services::media::Media,
     window::WindowPort,
-    works::{Afresh, Followed, ModelShelf, Tools, attention::Attention},
+    works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
@@ -601,9 +602,8 @@ impl EditorApp {
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
-            pages: Followed::new(afresh.clone()),
+            media: Media::new(crate::drawings::fonts_with(fonts), &afresh),
             afresh,
-            fonts: crate::drawings::fonts_with(fonts),
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());

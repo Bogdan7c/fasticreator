@@ -88,7 +88,7 @@ pub(super) struct Stuck {
 
 /// Что заметил смотритель.
 pub(super) struct Looked {
-    /// Кого, похоже, больше не ждать. Пока смотрели, он мог и сдвинуться, поэтому решает ядро: [`Crew::give_up_on`].
+    /// Кого, похоже, больше не ждать. Пока смотрели, он мог и сдвинуться, поэтому решает ядро: [`Crew::give_up_on_all`].
     pub stuck: Vec<Stuck>,
     /// Когда посмотреть снова. `None` — никого не ждут.
     pub again_in: Option<Duration>,
@@ -226,7 +226,7 @@ impl Crew {
 
     /// Кончает работу без того, кто на ней стоит, и место его отдаёт другому. `false` — он успел сдвинуться: готовое встало на место, и работа идёт дальше, а он при
     /// ней и под присмотром.
-    pub fn give_up_on(&self, host: &Host, stuck: Stuck) -> bool {
+    fn give_up_on(&self, host: &Host, stuck: Stuck) -> bool {
         if host.stop_waiting_for_job(stuck.job, stuck.overdue) == Unawaited::GoesOn {
             return false;
         }
@@ -242,6 +242,31 @@ impl Crew {
             }
             // Вернулся сам, пока работу кончали.
             _ => false,
+        }
+    }
+
+    /// Бросает тех, кого [`look`](Self::look) счёл зависшими, если ядро согласно. Кто сдвинулся, стоит теперь на другом, и зависнуть может там: его срок считают сразу,
+    /// потому что разбудить ради него будет некому. Ответ — чьи работы бросили и когда посмотреть снова.
+    pub fn give_up_on_all(
+        &self,
+        host: &Host,
+        mut looked: Looked,
+        now: Instant,
+    ) -> (Vec<JobId>, Option<Duration>) {
+        let mut abandoned = Vec::new();
+        loop {
+            let mut has_moved = false;
+            for stuck in looked.stuck {
+                if self.give_up_on(host, stuck) {
+                    abandoned.push(stuck.job);
+                } else {
+                    has_moved = true;
+                }
+            }
+            if !has_moved {
+                return (abandoned, looked.again_in);
+            }
+            looked = self.look(now);
         }
     }
 

@@ -69,7 +69,7 @@ impl Followed {
     }
 
     /// Следит за файлами этой службы и только за ними. Чужих она не трогает.
-    pub(in crate::session::works::media) fn follow(
+    pub(in crate::session::services::media) fn follow(
         &self,
         service: &'static str,
         paths: BTreeSet<PathBuf>,

@@ -6,7 +6,7 @@
 # Будущие крейты документа, ядра и движка называют окно или движок.
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
 
-# Службы, которыми ещё распоряжается окно (services.rs). Уходят, когда служба становится работой ядра: src/session/works.
+# Службы, которыми ещё распоряжается окно (services.rs). Уходят, когда служба становится работой ядра: src/session/services.
 service | src/app/effect_preview.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/file_requests.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/file_requests.rs | symlink_metadata | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

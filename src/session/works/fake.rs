@@ -1,7 +1,6 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
-    Afresh, Choices, Chosen, DraftBook, Examine, Examined, Followed, ModelShelf, NewDrawing, Tools,
-    attention::Attention,
+    Afresh, Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
 };
 use crate::{
     engine::{
@@ -18,6 +17,7 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
+    session::services::media::{ChosenForMedia, Media, NewDrawing},
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
@@ -153,9 +153,8 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
-        pages: Followed::new(afresh.clone()),
+        media: Media::new(crate::drawings::fonts_with(None), &afresh),
         afresh,
-        fonts: crate::drawings::fonts_with(None),
     }
 }
 
@@ -164,13 +163,15 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
-        new_drawing: NewDrawing {
-            share: 0.5,
-            length: Time::from_ticks(3 * TICKS_PER_SECOND),
-            follows_file: true,
+        media: ChosenForMedia {
+            new_drawing: NewDrawing {
+                share: 0.5,
+                length: Time::from_ticks(3 * TICKS_PER_SECOND),
+                follows_file: true,
+            },
+            tables_follow_files: true,
+            files_checked_every: Duration::from_millis(5),
         },
-        tables_follow_files: true,
-        files_checked_every: Duration::from_millis(5),
     })
 }
 

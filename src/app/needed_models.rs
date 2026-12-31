@@ -1,11 +1,11 @@
 //! Нейросети глазами окна: скачаны ли они и как идёт их скачивание. Качает служба
-//! [`models.fetch`](crate::session::works::models), и сама программа её ни о чём не просит. На диск окно не ходит: что там лежит, оно спрашивает у
+//! [`models.fetch`](crate::session::services::models), и сама программа её ни о чём не просит. На диск окно не ходит: что там лежит, оно спрашивает у
 //! памяти службы ([`KnownModels`]).
 use super::window_controller::WindowController;
 use crate::{
-    session::works::{
-        KnownModels, Ticket,
-        models::{FETCH, FetchInput},
+    session::{
+        services::models::{FETCH, FetchInput},
+        works::{KnownModels, Ticket},
     },
     state::track_tool::NetworkView,
 };

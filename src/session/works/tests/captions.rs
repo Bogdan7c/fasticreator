@@ -1,6 +1,6 @@
 //! Субтитры файлом: пишут то, что видит зритель, а чужого файла без согласия не трогают.
 use super::*;
-use crate::session::works::media::{captions::EXPORT_CAPTIONS, fake::film_with_captions};
+use crate::session::services::media::{captions::EXPORT_CAPTIONS, fake::film_with_captions};
 use endings::Place;
 use std::path::Path;
 
