@@ -6,7 +6,7 @@ use super::{
     luts::{LutWatch, OwnLuts},
     reading,
 };
-use effect_catalog::Effect;
+use effect_catalog::{Effect, EffectTarget};
 use std::{
     collections::{BTreeMap, HashMap},
     io,
@@ -32,6 +32,16 @@ pub(crate) struct Snapshot {
     pub(crate) effects: Vec<Found>,
     pub(crate) luts: OwnLuts,
     pub(crate) unreadable: Option<String>,
+}
+
+impl Snapshot {
+    /// Прочитанные эффекты, которым есть что рисовать.
+    pub(crate) fn for_trial(&self) -> Vec<Arc<Effect>> {
+        let effects = self.effects.iter();
+        let effects = effects.filter_map(|found| found.effect.as_ref().ok());
+        let drawn = effects.filter(|effect| effect.target() != EffectTarget::Sound);
+        drawn.cloned().collect()
+    }
 }
 
 /// Папка эффекта между обходами.

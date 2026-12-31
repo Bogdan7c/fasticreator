@@ -17,7 +17,7 @@ use crate::{
     },
     state::{
         last_choice::LastChoice,
-        track_tool::{Search, TrackTool},
+        track_tool::{Search, SearchStage, TrackTool},
     },
     ui::notices,
     widgets::{control::Availability, icons::IconKind},
@@ -75,18 +75,27 @@ pub(super) fn show(
 }
 
 /// Идущий поиск: сколько готово и как его прекратить.
+const TRACK_HERE: &str = "Look for the object in the new video, from the same box";
+
 pub(super) fn search_row(ui: &mut Ui, config: &AppConfig, search: &Search, edits: &mut Edits) {
     let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
         label_column(row, &search.name, config);
-        let percent = (search.share * 100.0).floor();
-        let text = format!("Tracking… {percent}%");
+        let text = match search.stage {
+            SearchStage::Looking(share) => format!("Tracking… {}%", (share * 100.0).floor()),
+            SearchStage::OtherVideo => "Another video now".to_owned(),
+        };
         row.colored_label(config.theme.text_secondary, text);
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             let ready = Availability::enabled();
             if small_button(end, IconKind::Close, "Stop tracking", ready, config) {
                 edits.track = Some(TrackRequest::Cancel(search.number));
+            }
+            if search.stage == SearchStage::OtherVideo
+                && end.button("Track here").on_hover_text(TRACK_HERE).clicked()
+            {
+                edits.track = Some(TrackRequest::SearchAnyway(search.number));
             }
         });
     });

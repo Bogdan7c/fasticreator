@@ -9,6 +9,7 @@ use crate::{
     engine::object_tracking::Sought,
     model::{
         ids::ClipId,
+        media::{MediaContentKey, MediaSource},
         project::{
             DrawnBox, Follower, Place, Project, RepairSpot, TrackFor, TrackPlace, TrackRepair,
         },
@@ -22,14 +23,19 @@ use crate::{
         },
         works::Ticket,
     },
-    state::{client_view::Seat, last_choice::ChoiceTurn, track_tool::Search},
+    state::{
+        client_view::Seat,
+        last_choice::ChoiceTurn,
+        track_tool::{Search, SearchStage},
+    },
 };
-use kernel::ProjectTurn;
-use protocol::{JobState, Value, VariantId};
+use kernel::{ProjectTurn, reasons};
+use protocol::{JobId, JobState, Refusal, Value, VariantId};
 
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
 pub(super) const NO_FILE: &str = "The file of this clip is missing.";
 const CHANGED_MEANWHILE: &str = "This part of the path has changed meanwhile, so it was left alone. Press Track again to look for it anew.";
+const OTHER_VIDEO: &str = "The file holds another video now, so the tracking has stopped. Press Track here to look for the object in it, from the same box.";
 const FOLLOWER_LEFT: &str = "The object is tracked, but there is nothing to attach to it anymore.";
 
 /// Что ищут и ради чего.
@@ -88,11 +94,22 @@ struct Awaited {
     share: f32,
     /// Найденное, каким его видели в последний раз. Служба забывает путь вместе с концом работы, а предмет окно увидит кадром позже.
     path: Option<MotionPath>,
+    /// Файл, в котором обводили. У починки его нет: сама она не повторяется.
+    footage: Option<MediaContentKey>,
+}
+
+/// Поиск, который не повторили: видео на месте прежнего другое.
+struct Unsure {
+    number: u64,
+    project: ProjectTurn,
+    quest: Quest,
 }
 
 #[derive(Default)]
 pub(super) struct SearchDesk {
     awaited: Vec<Awaited>,
+    /// Ждут не работу, а человека: искать ли на новом видео.
+    unsure: Vec<Unsure>,
     last_number: u64,
     /// Какие находки уже прочитаны.
     seen: u64,
@@ -108,6 +125,7 @@ impl SearchDesk {
     /// Другой проект: прежние поиски ядро остановило само.
     pub(super) fn forget_project(&mut self) {
         self.awaited.clear();
+        self.unsure.clear();
     }
 }
 
@@ -129,12 +147,15 @@ impl EditorApp {
                     Wish::Find(quest) => self.show_object_of(quest, result.as_ref()),
                     Wish::Mend(mending) => self.show_mended(mending),
                 },
-                JobState::Failed { refusal } => {
-                    self.state.notify(self.controller.refusal_text(&refusal));
-                }
-                JobState::Outdated => match awaited.wish {
-                    Wish::Find(quest) => self.search_again(awaited.number, quest),
-                    Wish::Mend(mending) => self.leave_as_put(&mending),
+                JobState::Failed { refusal } => match awaited.wish {
+                    Wish::Find(quest) if is_other_video(&refusal) => {
+                        self.ask_about_video(awaited.number, quest);
+                    }
+                    _ => self.state.notify(self.controller.refusal_text(&refusal)),
+                },
+                JobState::Outdated => match &awaited.wish {
+                    Wish::Find(_) => self.search_again(awaited),
+                    Wish::Mend(mending) => self.leave_as_put(mending),
                 },
                 // Остановил сам человек, отсюда или из общей полосы, либо убрали ветку: найденному лечь некуда.
                 JobState::Cancelled => {}
@@ -151,6 +172,7 @@ impl EditorApp {
                 }
             }
         }
+        self.forget_needless_questions();
         self.show_searches();
     }
 
@@ -175,43 +197,48 @@ impl EditorApp {
         let variant = self.controller.variant();
         let mut names: Vec<String> = Vec::new();
         let mut searches = Vec::new();
+        let mut sought = |quest: &Quest, (number, stage), path| {
+            // Имя предмет получит в конце. До тех пор показывают то, какое он получит, если всё останется как есть.
+            let name = quest.called.free_name(|name| {
+                let mut objects = document.tracked_objects().iter();
+                objects.any(|object| object.name() == name) || names.iter().any(|own| own == name)
+            });
+            names.push(name.clone());
+            Search {
+                number,
+                subject: quest.subject,
+                clip: quest.place.clip,
+                name,
+                outline: quest.place.outline,
+                stage,
+                path,
+                repairs: None,
+                is_laying: quest.surface.is_some(),
+            }
+        };
         let own = self.searches.awaited.iter();
         for awaited in own.filter(|own| own.wish.variant() == variant) {
-            let (number, share) = (awaited.number, awaited.share);
+            let (number, stage) = (awaited.number, SearchStage::Looking(awaited.share));
             let path = awaited.path.clone();
             searches.push(match &awaited.wish {
-                Wish::Find(quest) => {
-                    // Имя предмет получит в конце. До тех пор показывают то, какое он получит, если всё останется как есть.
-                    let name = quest.called.free_name(|name| {
-                        let mut objects = document.tracked_objects().iter();
-                        objects.any(|object| object.name() == name)
-                            || names.iter().any(|own| own == name)
-                    });
-                    names.push(name.clone());
-                    Search {
-                        number,
-                        subject: quest.subject,
-                        clip: quest.place.clip,
-                        name,
-                        outline: quest.place.outline,
-                        share,
-                        path,
-                        repairs: None,
-                        is_laying: quest.surface.is_some(),
-                    }
-                }
+                Wish::Find(quest) => sought(quest, (number, stage), path),
                 Wish::Mend(mending) => Search {
                     number,
                     subject: TrackFor::Clip(mending.asked_by),
                     clip: mending.host,
                     name: mending.name.clone(),
                     outline: mending.outline,
-                    share,
+                    stage,
                     path,
                     repairs: Some(mending.repair.object),
                     is_laying: false,
                 },
             });
+        }
+        let unsure = self.searches.unsure.iter();
+        for own in unsure.filter(|own| own.quest.seen_from.variant == variant) {
+            let stage = SearchStage::OtherVideo;
+            searches.push(sought(&own.quest, (own.number, stage), None));
         }
         self.state.track_tool.searches = searches;
     }
@@ -241,10 +268,11 @@ impl EditorApp {
     /// Просит найти предмет. `false` — искать негде, и причина уже на экране.
     pub(super) fn search(&mut self, quest: Quest) -> bool {
         let number = self.searches.next_number();
-        self.order_search(number, quest)
+        self.order_search(number, quest, None)
     }
 
-    fn order_search(&mut self, number: u64, quest: Quest) -> bool {
+    /// `repeats` — работа, которую повторяют: искать станут, только если видео то же, что смотрела она.
+    fn order_search(&mut self, number: u64, quest: Quest, repeats: Option<JobId>) -> bool {
         let Ok(document) = self.controller.read_near(quest.seen_from) else {
             return false;
         };
@@ -253,6 +281,7 @@ impl EditorApp {
             self.state.notify(NO_FILE);
             return false;
         }
+        let footage = source.map(MediaSource::content_key);
         let seat = quest.seen_from;
         let place = (seat.variant, seat.place);
         let completes = quest.dropped_at;
@@ -265,8 +294,12 @@ impl EditorApp {
         });
         let input = SearchInput::of(place, &Sought::from(&quest.place), quest.called);
         let input = input.on_surface(quest.surface).leading(followed);
+        let input = input.repeating(repeats);
         let work = self.controller.order(SEARCH, &input);
         self.await_search(number, work, Wish::Find(quest), None);
+        if let Some(own) = self.searches.awaited.last_mut() {
+            own.footage = footage;
+        }
         true
     }
 
@@ -279,22 +312,76 @@ impl EditorApp {
             wish,
             share: 0.0,
             path,
+            footage: None,
         });
     }
 
-    /// Пока искали, файл сменили или убрали место, где стоит ведомый. Человек предмета всё ещё ждёт: ищут заново, в том, что есть теперь. Обвели его в файле, поэтому
-    /// рамка по-прежнему верна.
-    fn search_again(&mut self, number: u64, quest: Quest) {
+    /// Пока искали, файл сменили или убрали место, где стоит ведомый. Человек предмета всё ещё ждёт. Обвели его в видео: оно на месте — рамка по-прежнему верна, и ищут заново сами.
+    /// Поставили файл из другого места — то же ли в нём видео, узнаёт служба: переехало — ищет, другое — решает человек.
+    fn search_again(&mut self, own: Awaited) {
+        let Awaited {
+            number,
+            work,
+            wish: Wish::Find(quest),
+            footage,
+            ..
+        } = own
+        else {
+            return;
+        };
         // Формат, в котором обводили, могли убрать: место берут из ближайшего.
         let Ok(document) = self.controller.read_near(quest.seen_from) else {
             return;
         };
-        let is_needed = document.media_source(quest.place.source).is_some()
-            && !(quest.is_drop() && quest.has_lost_follower(&document));
-        if is_needed {
-            let seen_from = quest.seen_from.at(document.place());
-            self.order_search(number, Quest { seen_from, ..quest });
+        let source = document.media_source(quest.place.source);
+        let Some(source) = source.filter(|_| quest.is_needed(&document)) else {
+            return;
+        };
+        let is_other_file = footage != Some(source.content_key());
+        let seen_from = quest.seen_from.at(document.place());
+        let quest = Quest { seen_from, ..quest };
+        match work.job() {
+            // Прежний поиск так и не начался: сказать, то ли видео, некому.
+            None if is_other_file => self.ask_about_video(number, quest),
+            job => {
+                let repeats = job.filter(|_| is_other_file);
+                self.order_search(number, quest, repeats);
+            }
         }
+    }
+
+    /// Видео теперь другое, и рамку обводили не на нём. Само окно искать её здесь не станет.
+    fn ask_about_video(&mut self, number: u64, quest: Quest) {
+        self.state.notify(OTHER_VIDEO);
+        self.searches.unsure.push(Unsure {
+            number,
+            project: self.controller.project_turn(),
+            quest,
+        });
+    }
+
+    /// Человек посмотрел и просит искать на новом видео от той же рамки.
+    pub(super) fn search_anyway(&mut self, number: u64) {
+        let unsure = &mut self.searches.unsure;
+        if let Some(place) = unsure.iter().position(|own| own.number == number) {
+            let quest = unsure.remove(place).quest;
+            self.order_search(number, quest, None);
+            self.show_searches();
+        }
+    }
+
+    /// Видео или брошенное убрали, открыли другой проект — спрашивать больше не о чем.
+    fn forget_needless_questions(&mut self) {
+        if self.searches.unsure.is_empty() {
+            return;
+        }
+        let project = self.controller.project_turn();
+        let mut unsure = std::mem::take(&mut self.searches.unsure);
+        unsure.retain(|own| {
+            let document = self.controller.read_near(own.quest.seen_from);
+            own.project == project && document.is_ok_and(|document| own.quest.is_needed(&document))
+        });
+        self.searches.unsure = unsure;
     }
 
     /// Предмет в документе: его сразу видно на кадре.
@@ -324,8 +411,10 @@ impl EditorApp {
 
     /// Останавливает поиск или починку, если они ещё идут.
     pub(super) fn stop_search(&mut self, number: u64) {
+        self.searches.unsure.retain(|own| own.number != number);
         let own = &mut self.searches.awaited;
         let Some(place) = own.iter().position(|own| own.number == number) else {
+            self.show_searches();
             return;
         };
         let stopped = own.remove(place);
@@ -443,10 +532,21 @@ impl EditorApp {
     }
 }
 
+/// Отказала ли служба потому, что в файле уже не то видео.
+fn is_other_video(refusal: &Refusal) -> bool {
+    refusal.reason.as_deref() == Some(reasons::MEDIA_FILE_CHANGED)
+}
+
 impl Quest {
     /// Ищут ради того, что бросили на картинку, а не сам по себе предмет.
     const fn is_drop(&self) -> bool {
         self.dropped_at.is_some()
+    }
+
+    /// Есть ли ещё, где искать и ради чего.
+    fn is_needed(&self, document: &Project) -> bool {
+        document.media_source(self.place.source).is_some()
+            && !(self.is_drop() && self.has_lost_follower(document))
     }
 
     fn has_lost_follower(&self, document: &Project) -> bool {
@@ -459,3 +559,7 @@ impl Quest {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tracking_video_tests.rs"]
+mod tests;

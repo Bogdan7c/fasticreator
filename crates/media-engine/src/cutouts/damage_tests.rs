@@ -16,7 +16,7 @@ use crate::{
     },
     render::{FrameRenderer, LayerIssue, RenderPace},
     test_support::*,
-    time::MediaRange,
+    time::{MediaRange, MediaTime},
     timeline::*,
 };
 use gpu::Texture;
@@ -74,19 +74,74 @@ fn left(share: f64) -> Cover {
 }
 
 fn film(path: &Path, cover: &Cover) {
-    let mut writer = FilmWriter::open(path, &|| true).unwrap();
-    (0..FRAMES).for_each(|frame| writer.add(seen(frame), cover).unwrap());
+    film_of(path, |_| cover.clone());
 }
 
-/// Один байт в точках кадра стал другим: так портится и файл на больном диске. Все кадры плёнки — `cover`.
-fn spoil(path: &Path, cover: &Cover, frame: u32) {
-    let record = (HEADER + cover.pack().len()) as u64;
-    let place = MARK.len() as u64 + record * u64::from(frame) + HEADER as u64;
+fn film_of(path: &Path, cover: impl Fn(u32) -> Cover) {
+    let mut writer = FilmWriter::open(path, &|| true).unwrap();
+    (0..FRAMES).for_each(|frame| writer.add(seen(frame), &cover(frame)).unwrap());
+}
+
+/// Плёнка на диске и место, где в ней начинается запись этого кадра.
+fn record_of(path: &Path, frame: u32) -> (fs::File, u64) {
+    /// Где в заголовке длина сложенного кадра.
+    const LENGTH_AT: u64 = 20;
     let file = fs::File::options().read(true).write(true).open(path);
     let file = file.unwrap();
+    let record = (0..frame).fold(MARK.len() as u64, |start, _| {
+        let mut length = [0; 4];
+        file.read_exact_at(&mut length, start + LENGTH_AT).unwrap();
+        start + HEADER as u64 + u64::from(u32::from_le_bytes(length))
+    });
+    (file, record)
+}
+
+/// Один байт в точках кадра стал другим: так портится и файл на больном диске.
+fn spoil(path: &Path, frame: u32) {
+    let (file, record) = record_of(path, frame);
+    let place = record + HEADER as u64;
     let mut byte = [0];
     file.read_exact_at(&mut byte, place).unwrap();
     file.write_all_at(&[!byte[0]], place).unwrap();
+}
+
+/// Точки кадра целы, а виден он теперь будто бы до этого момента.
+fn stretch_on_disk(path: &Path, frame: u32, until: MediaTime) {
+    /// Где в заголовке конец времени кадра.
+    const UNTIL_AT: u64 = 8;
+    let (file, record) = record_of(path, frame);
+    let until = until.ticks().to_le_bytes();
+    file.write_all_at(&until, record + UNTIL_AT).unwrap();
+}
+
+/// Настройки файла, в который ложится весь ролик.
+fn whole_film(target: &Path, montage: &Timeline) -> ExportSettings {
+    ExportSettings {
+        path: target.to_owned(),
+        publishing: Publishing {
+            if_taken: IfTaken::Refuse,
+            folder: None,
+        },
+        range: MediaRange::new(seen(0).start, seen(FRAMES - 1).end),
+        size: PixelSize {
+            width: 64,
+            height: 36,
+        },
+        frame_rate: montage.frame_rate,
+        container: Container::Mp4,
+        codec: VideoCodec::Hevc,
+        video_bit_rate: 1_000_000,
+        sound: SoundTrack::None,
+    }
+}
+
+/// Чем кончился экспорт и на каких кадрах предмет вырезан.
+fn exported(montage: &Timeline, settings: &ExportSettings) -> (Result<()>, Vec<bool>) {
+    let mut cut = Vec::new();
+    let outcome = export_seen_by(&gpu(), montage, settings, |frame| {
+        cut.push(is_cut(&read_pixels(frame)));
+    });
+    (outcome, cut)
 }
 
 fn montage(cutout: &Arc<Cutout>) -> Timeline {
@@ -129,36 +184,14 @@ fn a_spoiled_frame_never_brings_the_ground_back_into_the_file() {
     film(&fine, &left(0.5));
     let montage = montage(&cutout);
     let target = shelf.0.join("film.mp4");
-    let settings = ExportSettings {
-        path: target.clone(),
-        publishing: Publishing {
-            if_taken: IfTaken::Refuse,
-            folder: None,
-        },
-        range: MediaRange::new(seen(0).start, seen(FRAMES - 1).end),
-        size: PixelSize {
-            width: 64,
-            height: 36,
-        },
-        frame_rate: montage.frame_rate,
-        container: Container::Mp4,
-        codec: VideoCodec::Hevc,
-        video_bit_rate: 1_000_000,
-        sound: SoundTrack::None,
-    };
-    let export = || {
-        let mut cut = Vec::new();
-        let outcome = export_seen_by(&gpu(), &montage, &settings, |frame| {
-            cut.push(is_cut(&read_pixels(frame)));
-        });
-        (outcome, cut)
-    };
+    let settings = whole_film(&target, &montage);
+    let export = || exported(&montage, &settings);
     let whole = (Ok(()), vec![true; FRAMES as usize]);
     assert_eq!(export(), whole);
     fs::remove_file(&target).unwrap();
 
     // Кадр испортился: файла нет, и отказ называет клип.
-    spoil(&fine, &left(0.5), SPOILED);
+    spoil(&fine, SPOILED);
     let (outcome, cut) = export();
     assert_eq!(outcome, Err(EngineError::NotCutOut { clip: 1 }));
     assert_eq!(cut.len(), SPOILED as usize + 1, "дальше не писали");
@@ -192,6 +225,78 @@ fn a_spoiled_frame_never_brings_the_ground_back_into_the_file() {
     assert!(!target.exists());
 }
 
+/// Точки первого кадра целы, а время его испортилось: будто бы виден он до самого конца. Одна маска на весь ролик — тот же вернувшийся фон.
+#[test]
+fn a_spoiled_time_never_holds_one_mask_over_the_file() {
+    let shelf = Shelf::new("spoiled-time");
+    let cutout = cutout(&shelf);
+    let films = Films::of(&cutout).unwrap();
+    let fine = films.fine.clone().unwrap();
+    film(&films.rough, &left(0.5));
+    // На первом кадре предмет занимает его весь.
+    film_of(&fine, |frame| left(if frame == 0 { 1.0 } else { 0.5 }));
+    let montage = montage(&cutout);
+    let target = shelf.0.join("film.mp4");
+    let settings = whole_film(&target, &montage);
+    let mut cut = vec![true; FRAMES as usize];
+    cut[0] = false;
+    assert_eq!(exported(&montage, &settings), (Ok(()), cut));
+    fs::remove_file(&target).unwrap();
+
+    stretch_on_disk(&fine, 0, settings.range.end);
+    let (outcome, _) = exported(&montage, &settings);
+    assert_eq!(outcome, Err(EngineError::NotCutOut { clip: 1 }));
+    let need = CutoutNeed {
+        cutout: cutout.clone(),
+        span: settings.range,
+    };
+    let lacking = missing(vec![need.clone()], &|| true).unwrap();
+    assert_eq!(lacking, std::slice::from_ref(&need));
+    // Показ о такой плёнке тоже говорит: сама она уже не поправится.
+    let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+    let shown = renderer.render(&montage, seen(2).start, CANVAS).unwrap();
+    let damaged = |issue: &LayerIssue| issue.error == EngineError::FilmDamaged(fine.clone());
+    assert!(shown.issues.iter().any(damaged), "{:?}", shown.issues);
+
+    let watch = Watch {
+        is_wanted: &|| true,
+        report: &|_| {},
+    };
+    let how = (MakingOrder::Whole, Check::EveryFrame);
+    make(&gpu(), &Painter::default(), &need, how, &watch).unwrap();
+    assert_eq!(missing(vec![need], &|| true).unwrap(), []);
+    let whole = (Ok(()), vec![true; FRAMES as usize]);
+    assert_eq!(exported(&montage, &settings), whole);
+    // И рисовальщик, который держал прежнюю плёнку открытой, видит новую.
+    let shown = renderer.render(&montage, seen(2).start, CANVAS).unwrap();
+    assert_eq!(shown.issues, vec![]);
+    assert!(is_cut(&read_pixels(&shown)));
+}
+
+/// Предмет показали позже, чем нужна маска, и к ней идут назад — от показанного кадра. Испорчена форма ровно на нём: её тоже сверяют.
+#[test]
+fn the_frame_the_way_back_starts_from_is_checked_too() {
+    let shelf = Shelf::new("spoiled-start");
+    let mut cutout = Cutout::clone(&cutout(&shelf));
+    cutout.at = seen(SPOILED).start;
+    let cutout = Arc::new(cutout);
+    let films = Films::of(&cutout).unwrap();
+    film(&films.rough, &left(0.5));
+    spoil(&films.rough, SPOILED);
+    let need = CutoutNeed {
+        cutout,
+        span: MediaRange::new(seen(0).start, seen(SPOILED - 1).end),
+    };
+    let watch = Watch {
+        is_wanted: &|| true,
+        report: &|_| {},
+    };
+    let how = (MakingOrder::Whole, Check::EveryFrame);
+    let made = make(&gpu(), &Painter::default(), &need, how, &watch);
+    assert_eq!(made, Ok(()));
+    assert_eq!(missing(vec![need], &|| true).unwrap(), []);
+}
+
 /// На показе за испорченный кадр стоит форма без края, и о плёнке говорят. Посчитали кадр заново — рисовальщик видит его сам, и говорить больше не о чем.
 #[test]
 fn a_show_tells_of_the_spoiled_frame_and_sees_the_new_one() {
@@ -201,7 +306,7 @@ fn a_show_tells_of_the_spoiled_frame_and_sees_the_new_one() {
     let fine = films.fine.clone().unwrap();
     film(&films.rough, &left(0.5));
     film(&fine, &left(0.25));
-    spoil(&fine, &left(0.25), SPOILED);
+    spoil(&fine, SPOILED);
     let montage = montage(&cutout);
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut shown = |frame: u32| {
@@ -232,7 +337,7 @@ fn a_spoiled_shape_under_a_new_edge_is_counted_again() {
     let cutout = cutout(&shelf);
     let films = Films::of(&cutout).unwrap();
     film(&films.rough, &left(0.5));
-    spoil(&films.rough, &left(0.5), SPOILED);
+    spoil(&films.rough, SPOILED);
     let need = CutoutNeed {
         cutout,
         span: MediaRange::new(seen(0).start, seen(FRAMES - 1).end),

@@ -490,6 +490,14 @@ impl Host {
         })
     }
 
+    /// Незаконченные работы этих видов по порядку, в каком их заказали: все разом, под одним замком. Исполнитель узнаёт номер работы, только
+    /// взявшись за неё, а рассказать о той, что ещё ждёт, и отозвать её надо раньше. Прав здесь не сверяют: внутреннее чтение, и клиенту из него
+    /// отдают лишь то, что ему и так видно.
+    pub fn unfinished_jobs(&self, kinds: &[&str]) -> Vec<Job> {
+        self.0
+            .within(|inside, now| inside.hub.unfinished_jobs(kinds, now))
+    }
+
     pub fn start_next_job(&self, kinds: &[&str]) -> Option<JobRun> {
         self.0
             .within(|inside, now| inside.hub.start_next_job(kinds, now))

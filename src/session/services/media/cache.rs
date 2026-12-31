@@ -281,6 +281,9 @@ impl Craft for Clear {
         let steps = underway.steps();
         let swept = tools.media.cache.clear(&kinds, &|| steps.should_stop());
         // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
+        for kind in kinds.iter().filter(|kind| !swept.held.contains(kind)) {
+            tools.ahead.known.cleared(*kind);
+        }
         tools.afresh.all();
         let mut told = ended(&swept)?;
         if swept.held.len() == kinds.len() {

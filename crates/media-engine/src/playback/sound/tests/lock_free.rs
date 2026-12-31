@@ -4,15 +4,16 @@
 
 /// Всё, что исполняется внутри вызова карты. Новый файл, который понадобился вызову, вносят сюда
 /// вместе с путём к нему в [`KNOWN`].
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 5] = [
     ("callback.rs", include_str!("../callback.rs")),
+    ("intake.rs", include_str!("../intake.rs")),
     ("dial.rs", include_str!("../dial.rs")),
     ("clock.rs", include_str!("../../clock.rs")),
     ("soft_edge.rs", include_str!("../../../audio/soft_edge.rs")),
 ];
 
 /// Чем этим файлам можно пользоваться. Ничто отсюда не ждёт, а за памятью следит `guard`.
-const KNOWN: [&str; 10] = [
+const KNOWN: [&str; 13] = [
     "std::sync::Arc",
     "std::sync::atomic",
     "std::time",
@@ -22,8 +23,11 @@ const KNOWN: [&str; 10] = [
     "super::CHANNELS",
     "crate::time::MediaTime",
     "crate::audio::CardReport",
-    // Эти три сами лежат в [`SOURCES`].
+    "crate::audio::Hauled",
+    "std::mem::take",
+    // Эти четыре сами лежат в [`SOURCES`].
     "super::dial::Dial",
+    "super::intake::Intake",
     "crate::playback::clock::AudioClock",
     "crate::audio::SoftEdge",
 ];
@@ -31,9 +35,9 @@ const KNOWN: [&str; 10] = [
 /// Чужой код, который приходит и без пути: проверить его здесь нельзя.
 const UNKNOWN_CODE: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
 
-/// Рабочий код файла: без комментариев и без проверок.
-fn working_code(source: &str) -> String {
-    let working = source.split("#[cfg(test)]\nmod tests").next();
+/// Рабочий код файла: без комментариев и без проверок. Проверки, которые лежат в своём файле, рабочего кода не заканчивают.
+pub(super) fn working_code(source: &str) -> String {
+    let working = source.split("#[cfg(test)]\nmod tests {").next();
     let lines = working.unwrap_or_default().lines();
     let lines = lines.map(|line| line.split("//").next().unwrap_or_default());
     lines.collect::<Vec<_>>().join("\n")

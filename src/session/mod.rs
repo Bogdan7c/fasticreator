@@ -138,6 +138,7 @@ pub fn start(
     let mut all_readings: Vec<Arc<dyn Readings>> = vec![
         engine.diagnostics.clone(),
         engine.resources.clone(),
+        engine.exports.clone(),
         Arc::new(Findings),
         works,
     ];

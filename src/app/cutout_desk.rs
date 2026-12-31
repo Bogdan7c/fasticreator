@@ -139,7 +139,8 @@ impl EditorApp {
 
     /// Показ наткнулся на испорченный кадр: готовое в открытой ветке сверят, и посчитают заново то, что не читается.
     fn follow_damaged_films(&mut self) {
-        if !self.playback.take_damaged_film() {
+        let clips = self.playback.take_damaged_clips();
+        if clips.is_empty() {
             return;
         }
         let project = self.controller.project_turn();
@@ -147,7 +148,7 @@ impl EditorApp {
         let masks = self.engine_ports.objects().masks();
         let films = [&masks.cutouts, &masks.covers];
         if films
-            .map(|films| films.suspect(project, variant))
+            .map(|films| films.suspect(project, variant, &clips))
             .contains(&true)
         {
             self.engine_ports.afresh().look();

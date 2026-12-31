@@ -3,11 +3,12 @@
 use super::{
     ClientSettings,
     services::{
+        ahead::{Ahead, KnownAhead},
         media::{
             Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
             speech::Speech, voice::by_network,
         },
-        objects::ObjectMemory,
+        objects::{ObjectMeans, ObjectMemory, Objects},
     },
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
@@ -18,23 +19,24 @@ use crate::{
     black_box::BlackBox,
     drawings::fonts_with,
     engine::{
+        ahead::{KnownFrames, KnownProxies},
         cache_care::CacheCare,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
             diagnostics::Diagnostics,
-            exports::{ExportActions, ExportWorker, Finished},
+            exports::{ExportActions, ExportWorker, OwnerReads},
         },
         shelves::Shelves,
         speech::Hearing,
     },
-    export::{ExportDesk, HelperProcess},
+    export::{ExportDesk, ExportJobId, HelperProcess},
     model::time::Time,
 };
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
-use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
-use std::sync::Arc;
+use protocol::{Capability, JobId, Refusal, RefusalCode, Value, VariantId};
+use std::{sync::Arc, time::Duration};
 
 /// Порты движка и то, что держит их работающими.
 pub struct EnginePorts {
@@ -43,8 +45,10 @@ pub struct EnginePorts {
     pub(super) diagnostics: Arc<Diagnostics>,
     pub(super) works: Works,
     desk: ExportDesk,
-    /// Есть, только пока экспорты клиентов кому-то нести в очередь.
+    /// Есть, только пока экспорты кому-то нести в общую очередь.
     worker: Option<ExportWorker>,
+    /// Сколько помощнику экспорта можно молчать.
+    silent_export: Duration,
 }
 
 impl EnginePorts {
@@ -60,6 +64,7 @@ impl EnginePorts {
             works: Works::new(tools, settings, limits.staff()),
             desk,
             worker: None,
+            silent_export: limits.silent_export(),
         }
     }
 
@@ -68,26 +73,33 @@ impl EnginePorts {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        let attention = Attention::new(desk.clone());
+        let cache = CacheCare::of("/nonexistent".into());
         let afresh = Afresh::default();
         let tools = Tools {
+            ahead: Ahead::of_helpers(
+                (KnownProxies::absent(), KnownFrames::absent()),
+                cache.gates(),
+                &attention,
+            ),
+            objects: Objects::new(ObjectMeans::default(), cache.gates()),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
             examine: examine_files(Time::ZERO),
             heard: Default::default(),
-            attention: Attention::new(desk.clone()),
+            attention,
             drafts: DraftBook::at("/nonexistent".into()),
             media: Media::new(
                 Means {
                     fonts: fonts_with(None),
-                    cache: CacheCare::of("/nonexistent".into()),
+                    cache,
                     cleaner: by_network(),
                     ear: Arc::new(Hearing::default()),
                 },
                 &afresh,
             ),
             afresh,
-            objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -101,6 +113,11 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Что помнят службы, которые готовят и проверяют заранее.
+    pub fn ahead(&self) -> &KnownAhead {
+        &self.works.tools().ahead.known
     }
 
     /// Сколько занято в кеше и не пора ли его прибрать.
@@ -160,10 +177,15 @@ impl EnginePorts {
         self.works.start(host)
     }
 
-    /// Начинает нести экспорты клиентов в общую очередь.
-    pub fn carry_exports(&mut self, host: &Host, finished: Finished) -> std::io::Result<()> {
-        self.worker = Some(ExportWorker::start(host, self.desk.clone(), finished)?);
+    /// Начинает писать заказанные видео. `owner` — где владелец узнаёт подробности провала.
+    pub fn carry_exports(&mut self, host: &Host, owner: OwnerReads) -> std::io::Result<()> {
+        self.worker = Some(self.exports.carry(host, owner, self.silent_export)?);
         Ok(())
+    }
+
+    /// Работа ядра, которая стоит за строкой списка видео.
+    pub fn export_job(&self, export: ExportJobId) -> Option<JobId> {
+        self.exports.job_of(export)
     }
 
     /// О каком чёрном ящике рассказывать.
@@ -172,7 +194,7 @@ impl EnginePorts {
         self.resources.follow(black_box);
     }
 
-    /// Есть ли видео, которые заказали клиенты и которые ещё не кончились.
+    /// Есть ли заказанные видео, которые ещё не кончились.
     pub fn has_exports(&self) -> bool {
         self.exports.has_orders()
     }
@@ -182,7 +204,13 @@ impl EnginePorts {
         self.desk.queue().heard()
     }
 
-    /// Двигает очередь экспорта, как это делало бы окно, и отвечает, осталась ли в ней работа. Без этого после
+    /// Молчащего помощника экспорта ждут не дольше этого.
+    #[cfg(test)]
+    pub(crate) const fn hurry_exports(&mut self, patience: Duration) {
+        self.silent_export = patience;
+    }
+
+    /// Двигает очередь экспорта, как это делал бы её поток, и отвечает, осталась ли в ней работа. Без этого после
     /// [`close`](Self::close) некому добить помощника, который не слышит отмены.
     pub fn is_export_running(&self) -> bool {
         let mut queue = self.desk.queue();
@@ -200,7 +228,7 @@ impl EnginePorts {
         self.resources.resume();
     }
 
-    /// Отменяет экспорты клиентов, останавливает службы, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу —
+    /// Отменяет экспорты, останавливает службы, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу —
     /// отказ.
     pub fn close(&mut self) {
         self.worker = None;

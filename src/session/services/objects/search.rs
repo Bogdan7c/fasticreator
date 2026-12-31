@@ -47,7 +47,7 @@ use operations::{
         tracking as wire,
     },
 };
-use protocol::{ActsOn, HistoryEffect, Refusal, Right, Value, VariantId};
+use protocol::{ActsOn, HistoryEffect, JobId, Refusal, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -143,6 +143,10 @@ pub struct SearchInput {
     network: Option<NetworkInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attach: Option<Attach>,
+    /// Повтор этой работы: пока она искала, видео поставили из другого файла. Искать станут, только если ролик в нём тот же, иначе ответ — `media.file_changed`: рамку обводили не
+    /// на нём.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeats: Option<JobId>,
 }
 
 impl SearchInput {
@@ -159,6 +163,7 @@ impl SearchInput {
             name: None,
             network: None,
             attach: None,
+            repeats: None,
         }
     }
 
@@ -179,6 +184,12 @@ impl SearchInput {
             completes: own.completes,
         });
         Self { attach, ..self }
+    }
+
+    /// Искать, только если ролик тот же, что смотрела эта работа.
+    #[must_use]
+    pub fn repeating(self, repeats: Option<JobId>) -> Self {
+        Self { repeats, ..self }
     }
 }
 
@@ -210,6 +221,7 @@ pub struct SearchErrand {
     /// Где он стоит.
     place: Place,
     variant: VariantId,
+    repeats: Option<JobId>,
 }
 
 pub(super) struct Search;
@@ -297,6 +309,7 @@ impl Craft for Search {
             followed,
             place,
             variant: frozen.variant,
+            repeats: input.repeats,
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -319,6 +332,11 @@ impl Craft for Search {
     fn make(&self, errand: &SearchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
         let sought = errand.sought;
+        // Раньше сетей: чужой ролик узнают сразу, а не через минуту загрузки.
+        let file = Witnessed::before(&errand.file, sought.source);
+        let whose = (underway.job(), errand.repeats);
+        let footage = &tools.objects.memory.footage;
+        footage.look_at(&errand.file, sought.source, whose)?;
         let called = errand.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
@@ -327,7 +345,6 @@ impl Craft for Search {
             errand.profile,
             recognition.flatten(),
         );
-        let file = Witnessed::before(&errand.file, sought.source);
         let own_path = tools.objects.memory.paths.begin(Seeker {
             job: underway.job(),
             variant: errand.variant,
@@ -339,7 +356,7 @@ impl Craft for Search {
             source: sought.source,
             share: Default::default(),
         };
-        (tools.objects.seek)(&order, &seeking)?;
+        (tools.objects.means.seek)(&order, &seeking)?;
         file.is_same()?;
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));

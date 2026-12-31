@@ -1,19 +1,105 @@
-//! Проба незнакомых эффектов глазами окна: пояснение в инспекторе и сообщение об отказе.
+//! Проба незнакомых эффектов глазами окна: пояснение в инспекторе, сообщение об отказе и просьба проверить снова. Пробует их служба `effect.check`, и что она узнала,
+//! окно спрашивает у её памяти ([`KnownEffects`]).
 use super::EditorApp;
 use crate::model::motion::MotionKind;
 use crate::{
-    effect_trial::{EffectStanding, Refusal, unfamiliar_effects},
+    effect_library::Snapshot,
+    effect_trial::{EffectNews, EffectStanding, KnownEffects, unfamiliar_effects},
     model::{creative::EffectKind, project::Project},
+    session::{
+        services::ahead::effects::{CHECK, CheckInput},
+        works::Ticket,
+    },
     state::effect_note::{EffectAction, EffectNote, EffectSubject},
     ui::notices,
 };
+use effect_catalog::Effect;
 use media_engine::{effect_cost::EffectCost, timeline::PixelSize};
-use std::{collections::BTreeSet, time::Duration};
+use protocol::JobState;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+#[derive(Default)]
+pub(super) struct EffectChecks {
+    /// Папка эффектов, какой её в последний раз взяла библиотека.
+    folder: Arc<Snapshot>,
+    /// До которого итога об отказах уже сказано.
+    told: u64,
+    /// О чём человек попросил снова. Пока просьба не кончилась, прежний отказ уже ничего не значит.
+    asked: Vec<AskedAgain>,
+}
+
+struct AskedAgain {
+    effect: Arc<Effect>,
+    /// Сколько итогов было до просьбы.
+    before: u64,
+    ticket: Ticket,
+}
+
+impl EffectChecks {
+    /// Другая ли это папка. О переменах на других полках библиотеке эффектов знать незачем.
+    pub(super) fn is_new(&mut self, found: &Arc<Snapshot>) -> bool {
+        let before = std::mem::replace(&mut self.folder, Arc::clone(found));
+        !Arc::ptr_eq(&before, found)
+    }
+
+    /// Что сказать об эффекте. `None`: проба ему не нужна.
+    pub(super) fn standing(&self, known: &KnownEffects, effect: &Effect) -> Option<EffectStanding> {
+        if self.is_asked(effect) {
+            return Some(EffectStanding::Checking);
+        }
+        known.standing(effect)
+    }
+
+    fn is_asked(&self, effect: &Effect) -> bool {
+        let mut asked = self.asked.iter();
+        asked.any(|own| own.effect.fingerprint() == effect.fingerprint())
+    }
+
+    /// Кому отказали с прошлого раза.
+    fn news(&mut self, known: &KnownEffects) -> Vec<EffectNews> {
+        let (news, last) = known.refused_since(self.told);
+        self.told = last;
+        news
+    }
+}
 
 impl EditorApp {
+    /// Просит проверить эффект заново: проба, которая оборвалась, могла сорваться и не по его вине.
+    pub(super) fn check_effect_again(&mut self, effect: &Arc<Effect>) {
+        // Второе нажатие, пока первое ещё в деле, ничего не меняет.
+        if self.effect_checks.is_asked(effect) {
+            return;
+        }
+        self.effect_checks.asked.push(AskedAgain {
+            effect: Arc::clone(effect),
+            before: self.engine_ports.ahead().effects.edition(),
+            ticket: self.controller.order(CHECK, &CheckInput::of(effect)),
+        });
+    }
+
+    /// Забывает просьбы, которые кончились. Чем кончилась проба, знает память службы, а своими словами окно говорит только о просьбе, до которой дело не дошло.
+    fn follow_asked_checks(&mut self) {
+        let known = &self.engine_ports.ahead().effects;
+        let mut unanswered = Vec::new();
+        self.effect_checks.asked.retain(|own| {
+            let state = self.controller.work_state(&own.ticket);
+            if let JobState::Failed { refusal } = &state
+                && known.settled_since(&own.effect, own.before).is_none()
+            {
+                unanswered.push(self.controller.refusal_text(refusal));
+            }
+            !state.is_over()
+        });
+        for text in unanswered {
+            self.state.notify(text);
+        }
+    }
+
     /// Обновляет пояснения к эффектам и переходам выбранных клипов: о других в окне не говорится.
     pub(super) fn follow_effect_trials(&mut self) {
-        let news = self.playback.take_effect_news();
+        let known = self.engine_ports.ahead().effects.clone();
+        self.follow_asked_checks();
+        let news = self.effect_checks.news(&known);
         self.follow_own_trials();
         let document = self.controller.document();
         if !news.is_empty() {
@@ -58,8 +144,9 @@ impl EditorApp {
 
     fn effect_notes(&self, kind: &EffectKind) -> Vec<EffectNote> {
         let settings = kind.settings();
-        let standing = settings.and_then(|it| self.playback.effect_standing(it.effect()));
-        let trial = standing.and_then(|standing| self.trial_note(standing));
+        let known = &self.engine_ports.ahead().effects;
+        let standing = settings.and_then(|it| self.effect_checks.standing(known, it.effect()));
+        let trial = standing.and_then(|standing| self.trial_note(&standing));
         let other = self.state.effects.other_version(kind);
         let update = other.map(|other| EffectNote {
             text: notices::OTHER_VERSION.to_owned(),
@@ -80,11 +167,7 @@ impl EditorApp {
             EffectStanding::Refused(refusal) => Some(EffectNote {
                 text: notices::refusal_text(refusal),
                 details: notices::refusal_details(refusal),
-                action: match refusal {
-                    // Тот же код на том же драйвере даст тот же ответ.
-                    Refusal::Broken { .. } => None,
-                    Refusal::Interrupted | Refusal::NotStarted(_) => Some(EffectAction::CheckAgain),
-                },
+                action: refusal.can_change().then_some(EffectAction::CheckAgain),
             }),
         }
     }
@@ -105,7 +188,11 @@ impl EditorApp {
     #[cfg(test)]
     pub(super) fn wait_for_effect_trials(&mut self) {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while self.playback.is_checking_effects() {
+        let known = self.engine_ports.ahead().effects.clone();
+        while unfamiliar_effects(self.controller.document())
+            .iter()
+            .any(|own| self.effect_checks.standing(&known, own) == Some(EffectStanding::Checking))
+        {
             assert!(std::time::Instant::now() < deadline, "проба не кончается");
             std::thread::sleep(Duration::from_millis(1));
             self.follow_effect_trials();

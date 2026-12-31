@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 const FOLDER: &str = "video-formats";
@@ -29,12 +30,27 @@ struct Record {
     verdict: Verdict,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Копия указывает на ту же таблицу: узнал один — знают все, и окно, и службы, и тот, кто отдаёт видеокарту клиентам.
+#[derive(Debug, Clone)]
 pub struct FormatTrials {
-    folder: PathBuf,
-    card: String,
-    /// В порядке [`FilmFormat::ALL`]. `None` — ещё не пробовали.
-    known: [Option<Verdict>; FilmFormat::ALL.len()],
+    folder: Arc<Path>,
+    card: Arc<str>,
+    known: Arc<Mutex<Verdicts>>,
+}
+
+/// В порядке [`FilmFormat::ALL`]. `None` — ещё не пробовали.
+type Verdicts = [Option<Verdict>; FilmFormat::ALL.len()];
+
+/// Об одной ли видеокарте говорят и одно ли и то же.
+impl PartialEq for FormatTrials {
+    fn eq(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.known, &other.known) {
+            return true;
+        }
+        // Замки берут по одному: порядка у двух таблиц нет.
+        let known = *self.known();
+        self.card == other.card && self.folder == other.folder && known == *other.known()
+    }
 }
 
 impl FormatTrials {
@@ -46,19 +62,29 @@ impl FormatTrials {
     pub fn within(folder: PathBuf, card: &str) -> Self {
         let known = FilmFormat::ALL.map(|format| read(&folder, card, format));
         Self {
-            folder,
-            card: card.to_owned(),
-            known,
+            folder: folder.into(),
+            card: card.into(),
+            known: Arc::new(Mutex::new(known)),
         }
     }
 
+    /// Чьи это записи: название видеокарты вместе с драйвером.
+    pub fn card(&self) -> &str {
+        &self.card
+    }
+
+    fn known(&self) -> MutexGuard<'_, Verdicts> {
+        // Запись одного ответа неделима.
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn of(&self, format: FilmFormat) -> Option<Verdict> {
-        self.known[place(format)]
+        self.known()[place(format)]
     }
 
     /// Ни один формат ещё не пробовали.
     pub fn is_blank(&self) -> bool {
-        self.known.iter().all(Option::is_none)
+        self.known().iter().all(Option::is_none)
     }
 
     /// Первый формат, который не подвёл. Непробованному верим.
@@ -69,8 +95,8 @@ impl FormatTrials {
     }
 
     /// Запоминает итог и здесь, и на диске.
-    pub fn remember(&mut self, format: FilmFormat, verdict: Verdict) {
-        self.known[place(format)] = Some(verdict);
+    pub fn remember(&self, format: FilmFormat, verdict: Verdict) {
+        self.known()[place(format)] = Some(verdict);
         if let Err(error) = self.write(format, verdict) {
             // До перезапуска итог всё равно известен.
             eprintln!("Замер формата {} не записан: {error}", format.key());
@@ -78,14 +104,16 @@ impl FormatTrials {
     }
 
     /// Перечитывает итог, который записал другой процесс.
-    pub fn refresh(&mut self, format: FilmFormat) {
-        self.known[place(format)] = read(&self.folder, &self.card, format);
+    pub fn refresh(&self, format: FilmFormat) {
+        // Диск читают без замка: окно спрашивает таблицу в каждом кадре.
+        let verdict = read(&self.folder, &self.card, format);
+        self.known()[place(format)] = verdict;
     }
 
     fn write(&self, format: FilmFormat, verdict: Verdict) -> io::Result<()> {
         let record = Record {
             version: VERSION,
-            card: self.card.clone(),
+            card: self.card.to_string(),
             verdict,
         };
         fs::create_dir_all(&self.folder)?;
@@ -129,7 +157,8 @@ mod tests {
     fn a_verdict_outlives_the_process_but_not_the_card() {
         let home = TempDir::new("format-trials");
         let open = |card: &str| FormatTrials::within(home.path().join("trials"), card);
-        let mut window = open("Radeon");
+        let window = open("Radeon");
+        let lent = window.clone();
         assert!(window.is_blank());
         assert_eq!(window.best(), FilmFormat::Hevc, "непробованному верим");
         // Помощник работает в своём процессе и со своей копией.
@@ -137,6 +166,11 @@ mod tests {
         assert_eq!(window.of(FilmFormat::Av1), None);
         window.refresh(FilmFormat::Av1);
         assert_eq!(window.of(FilmFormat::Av1), Some(Verdict::Works(TRIAL)));
+        assert_eq!(
+            lent.of(FilmFormat::Av1),
+            window.of(FilmFormat::Av1),
+            "таблица одна"
+        );
         window.remember(FilmFormat::Hevc, Verdict::Fails);
         assert_eq!(window.best(), FilmFormat::Av1);
         assert_eq!(open("Radeon"), window);
@@ -148,7 +182,7 @@ mod tests {
     #[test]
     fn when_nothing_works_the_usual_format_names_the_reason() {
         let home = TempDir::new("format-trials-none");
-        let mut trials = FormatTrials::within(home.path().to_owned(), "card");
+        let trials = FormatTrials::within(home.path().to_owned(), "card");
         for format in FilmFormat::ALL {
             trials.remember(format, Verdict::Fails);
         }

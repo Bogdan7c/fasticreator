@@ -7,7 +7,7 @@
 mod need;
 mod shelf;
 
-pub use need::CopyNeed;
+pub use need::{CopyNeed, away_from};
 pub use shelf::CopyShelf;
 pub(crate) use shelf::{About, CopyFrame, FILM};
 

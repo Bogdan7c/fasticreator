@@ -14,7 +14,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::{MotionPath, WhenHidden},
     },
-    state::last_choice::LastChoice,
+    state::{last_choice::LastChoice, track_tool::SearchStage},
     ui::inspector::{LivePreview, TrackRequest},
 };
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
@@ -29,8 +29,7 @@ use projection::Quad;
 pub(in crate::app) const FRAMES: u32 = 240;
 
 /// Окно с роликом на восемь секунд и титром над ним; инспектор виден целиком.
-fn staged() -> (Window, ClipId, ClipId) {
-    let mut window = Window::new();
+fn staged(mut window: Window) -> (Window, ClipId, ClipId) {
     window.harness.set_size(Vec2::new(1360.0, 1700.0));
     let mut project = Project::new(ProjectSettings::default());
     let streams = MediaStreams::only(MediaKind::Video);
@@ -52,14 +51,19 @@ fn staged() -> (Window, ClipId, ClipId) {
 }
 
 pub(in crate::app) fn opened() -> (Window, ClipId) {
-    let (mut window, clip, _) = staged();
+    opened_in(Window::new())
+}
+
+/// То же в этом окне.
+pub(in crate::app) fn opened_in(window: Window) -> (Window, ClipId) {
+    let (mut window, clip, _) = staged(window);
     window.app().state.select_clip(clip);
     window.settle();
     (window, clip)
 }
 
 pub(in crate::app) fn titled() -> (Window, ClipId) {
-    let (mut window, _, title) = staged();
+    let (mut window, _, title) = staged(Window::new());
     window.app().state.select_clip(title);
     window.settle();
     (window, title)
@@ -173,7 +177,7 @@ pub(in crate::app) fn answer(window: &mut Window, progress: TrackingProgress) {
         } else {
             searches
                 .iter()
-                .any(|search| search.share == share && search.path.is_some())
+                .any(|search| search.stage == SearchStage::Looking(share) && search.path.is_some())
         }
     });
 }
@@ -396,7 +400,7 @@ fn the_picture_is_whole_while_the_object_is_boxed_or_put_back() {
 
 #[test]
 fn a_title_is_boxed_on_the_picture_the_viewer_sees() {
-    let (mut window, clip, title) = staged();
+    let (mut window, clip, title) = staged(Window::new());
     window.app().state.select_clip(clip);
     window.settle();
     window.click("Add mask");
@@ -693,7 +697,7 @@ fn fixing_is_left_by_the_button_escape_or_another_selection() {
 
 #[test]
 fn the_box_on_the_frame_belongs_to_what_is_selected() {
-    let (mut window, clip, title) = staged();
+    let (mut window, clip, title) = staged(Window::new());
     window.app().state.select_clip(title);
     window.settle();
     choose(&mut window, NOTHING, "Track an object…");

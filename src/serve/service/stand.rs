@@ -48,9 +48,10 @@ impl Headless {
             models: Arc::new(fake::library_for_masks()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
+            makers: fake::makers(),
             cleaner: FakeVoices::default().cleaner(),
             ear: Arc::new(FakeSpeech::default()),
-            objects: fake::prompt_objects(cache.gates()),
+            objects: fake::prompt_objects(),
             cache,
         };
         let project = Some(project.to_owned());

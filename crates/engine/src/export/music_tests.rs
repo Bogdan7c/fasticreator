@@ -69,6 +69,7 @@ fn a_film_sounds_as_the_montage_does() {
         ReadyPaths::default(),
         &HashSet::new(),
         &SoundAutomation::default(),
+        &AtomicBool::new(false),
     );
     let Assembled {
         timeline: montage,

@@ -6,10 +6,18 @@ use crate::{
     model::{
         knowledge::Knowledge,
         project::{Place, Project},
+        settings::ProjectSettings,
     },
+    plan::Purpose,
+    shelves::Shelves,
+    solids::SolidsWorks,
+    sound_graphs::{SoundChoices, SoundGraphs},
+    whole_montage::{Assembly, Show, WholeMontage},
 };
+use media_engine::{Gpu, timeline::Timeline};
 use operations::{Performed, Stage, perform};
 use protocol::{Command, VariantId};
+use std::sync::{Arc, atomic::AtomicBool};
 
 /// Проект после этих команд языка операций, записанных как в журнале: `[{"op": …, "input": …}]`.
 #[expect(clippy::unwrap_used, clippy::panic, reason = "это часть тестов")]
@@ -23,6 +31,47 @@ pub fn performed(project: &Project, commands: serde_json::Value) -> Performed {
         basis: Basis::Final(&knowledge),
     };
     perform(stage, &commands).unwrap_or_else(|refusal| panic!("{refusal:?}"))
+}
+
+/// Новый проект из этих команд.
+pub fn written(commands: serde_json::Value) -> Project {
+    performed(&Project::new(ProjectSettings::default()), commands).document
+}
+
+/// Проект, собранный целиком и без окна: картинка, физика и звук, графы которого считает видеокарта.
+pub struct Film {
+    pub timeline: Timeline,
+    /// Записанные движения тел живут, пока жив их расчёт.
+    _solids: SolidsWorks,
+}
+
+/// Собирает проект так же, как порт, который отдаёт чужим программам звук файла. Удары физики и шейдеры графов здесь ждут.
+pub fn film(
+    gpu: &Gpu,
+    project: Project,
+    shelves: Shelves,
+    choices: SoundChoices,
+) -> Result<Film, String> {
+    let solids =
+        SolidsWorks::new(gpu.clone(), Arc::new(|| {})).map_err(|error| error.to_string())?;
+    let whole = WholeMontage::assemble(Assembly {
+        gpu,
+        project,
+        knowledge: &Knowledge::default(),
+        shelves: Shelves {
+            sounds: SoundGraphs::of_helper(gpu.clone(), choices),
+            ..shelves
+        },
+        solids: &solids,
+        purpose: Purpose::Final,
+        show: Show::Sound,
+        cancel: &AtomicBool::new(false),
+        because: trace::Causes::UNKNOWN,
+    });
+    Ok(Film {
+        timeline: whole.map_err(|error| error.to_string())?.timeline,
+        _solids: solids,
+    })
 }
 
 /// Число ручки эффекта, который дошёл до движка.

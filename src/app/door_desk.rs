@@ -90,8 +90,8 @@ impl EditorApp {
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
         let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
-        let trials = self.cache_desk.trials();
-        self.lent_card.lend(card, self.playback.shelves(), trials);
+        self.lent_card
+            .lend(card, self.playback.shelves(), &self.format_trials);
     }
 
     /// Всё, что страница показывает о двери.

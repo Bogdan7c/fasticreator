@@ -3,7 +3,9 @@ use super::*;
 use crate::app::equivalence_tests::start::{TONE, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&SPLIT, &DELETE, &DIM, &LOCKED, &OFF, &BACKWARD, &MARKER];
+pub(super) const ALL: &[&Intent] = &[
+    &SPLIT, &DELETE, &FOLD, &DIM, &LOCKED, &OFF, &BACKWARD, &MARKER,
+];
 
 /// Монтаж: разрезать фигуру на второй секунде.
 const SPLIT: Intent = Intent {
@@ -34,6 +36,38 @@ const DELETE: Intent = Intent {
     program: |speaker, start| {
         let input = json!({ "clips": [id(start.shape)] });
         ask(speaker, "clip.delete", input)
+    },
+    ends: DONE,
+};
+
+/// Клип: пустить звук назад.
+const REVERSE: Intent = Intent {
+    name: "назад",
+    covers: &["clip.set_reversed"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, TONE);
+        window.press(Modifiers::CTRL, Key::R);
+    },
+    program: |speaker, start| {
+        let input = json!({ "clips": [id(start.tone)], "reversed": true });
+        ask(speaker, "clip.set_reversed", input)
+    },
+    ends: DONE,
+};
+
+/// Монтаж: сложить фигуру в графику.
+const FOLD: Intent = Intent {
+    name: "графика из клипа",
+    covers: &["graphic.fold"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, "Rectangle");
+        window.press(Modifiers::ALT, Key::G);
+    },
+    program: |speaker, start| {
+        let input = json!({ "clips": [id(start.shape)] });
+        ask(speaker, "graphic.fold", input)
     },
     ends: DONE,
 };
@@ -135,6 +169,16 @@ fn a_split_is_the_same_by_every_way() {
 #[test]
 fn a_removal_is_the_same_by_every_way() {
     all_ways_agree(&DELETE);
+}
+
+#[test]
+fn a_reversed_clip_is_the_same_by_every_way() {
+    all_ways_agree(&REVERSE);
+}
+
+#[test]
+fn a_graphic_is_the_same_by_every_way() {
+    all_ways_agree(&FOLD);
 }
 
 #[test]

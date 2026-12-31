@@ -25,8 +25,8 @@ pub use background::fake;
 pub use background::{CacheEvent, CacheMaker, CacheRun, ProcessMaker};
 pub use helper::run as run_helper;
 pub(crate) use needs::lacks_masks;
-pub use process::{Control, Stop, make};
-pub use task::{CacheTask, FramesShelf, FramesTask, OpenMontage, ProxiesInUse, WeighTask};
+pub use process::{Control, Minder, Stop, Wish, make};
+pub use task::{CacheTask, FramesTask, OpenMontage, ProxiesInUse, WeighTask};
 
 /// Ключ запуска программы в роли помощника.
 pub const HELPER_FLAG: &str = "--cache-helper";

@@ -22,7 +22,8 @@ use crate::{
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions, window::NoWindow,
+        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions,
+        services::objects::Objects, window::NoWindow,
     },
     shelves::{ShelvesHome, ShelvesPort},
     test_support::TempDir,
@@ -58,10 +59,11 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 4] = [
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, а одно выводит видео. Папка не названа: человеку в окне открыта любая.
+pub(super) const SETS_UP: [Right; 5] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
+    Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
 ];
@@ -484,7 +486,8 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = Arc::new(as_asked(&settings, &fake::known_models(), lent));
+    let workshop = as_asked(&settings, &fake::known_models(), lent, || None);
+    let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
@@ -492,7 +495,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let usual = fake::tools(workshop, &desk);
     let tools = Tools {
         drafts: DraftBook::at(drafts.file("drafts")),
-        objects: fake::prompt_objects(usual.media.cache.gates()),
+        objects: Objects::new(fake::prompt_objects(), usual.media.cache.gates()),
         models: fake::models_for_masks(),
         ..usual
     };

@@ -1,21 +1,170 @@
 //! Одна очередь экспорта на всю программу.
-use super::{ExportQueue, ExportRunner};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use super::{
+    Attempt, ExportJobId, ExportQueue, ExportRunner,
+    queue::{ExportSnapshot, NotEnlisted},
+};
+#[cfg(any(test, feature = "test-support"))]
+use super::{ExportRequest, ExportValidationError};
+use crate::coder::Coder;
+#[cfg(any(test, feature = "test-support"))]
+use crate::{model::project::Project, shelves::Shelves};
+#[cfg(any(test, feature = "test-support"))]
+use media_engine::films::FilmStyle;
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// В очередь ставят и окно, и клиенты ядра: видеоблок у видеокарты один, и два ролика разом он не запишет. Копия указывает
 /// на ту же очередь.
 #[derive(Clone)]
-pub struct ExportDesk(Arc<Mutex<ExportQueue>>);
+pub struct ExportDesk {
+    queue: Arc<Mutex<ExportQueue>>,
+    followers: Arc<Mutex<Vec<Follower>>>,
+    /// У кого-то ли кодер, пока видео не пишут.
+    is_lent: Arc<AtomicBool>,
+}
+
+/// Кому рассказать, что экспорт начинается или кончился.
+type Follower = Arc<dyn Fn() + Send + Sync>;
 
 impl ExportDesk {
     /// `kept` — сколько законченных экспортов помнить: каждый держит снимок своего проекта.
     pub fn new(runner: Box<dyn ExportRunner>, kept: usize) -> Self {
-        Self(Arc::new(Mutex::new(ExportQueue::new(runner, kept))))
+        Self {
+            queue: Arc::new(Mutex::new(ExportQueue::new(runner, kept))),
+            followers: Arc::default(),
+            is_lent: Arc::default(),
+        }
+    }
+
+    /// Просит кодер. `None` — он занят: пишется или ждёт своей очереди видео, или прежний помощник ещё выходит.
+    pub fn borrow_coder(&self) -> Option<Coder> {
+        // Под замком очереди: заказ между вопросом и ответом не проскочит.
+        let queue = self.queue();
+        if queue.has_work() {
+            return None;
+        }
+        let desk = self.clone();
+        Coder::lent_by(&self.is_lent, move || desk.queue().has_work())
+    }
+
+    /// Не отдали ли ещё кодер. Спрашивают под замком очереди.
+    pub(crate) fn is_coder_lent(&self) -> bool {
+        self.is_lent.load(Ordering::Acquire)
+    }
+
+    /// Зовёт, когда заказ дошёл до очереди и когда в ней стало пусто. О заказе узнают раньше, чем запустят помощника: тот, кто держит файлы, которые
+    /// он откроет, успевает их отпустить. Зовут из чужого потока, без замка очереди.
+    pub fn followed_by(&self, follower: impl Fn() + Send + Sync + 'static) {
+        self.followers().push(Arc::new(follower));
+    }
+
+    fn followers(&self) -> MutexGuard<'_, Vec<Follower>> {
+        // Список только растёт, и целым остаётся всегда.
+        self.followers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Видеокарта свободна: ждавшие её узнают об этом сразу, а не со следующего взгляда.
+    pub(crate) fn tell_if_empty(&self) {
+        let is_empty = !self.queue().has_work();
+        if is_empty {
+            self.tell_followers();
+        }
+    }
+
+    fn tell_followers(&self) {
+        // Зовут без замка: тот, кого позвали, вправе спросить стол о чём угодно.
+        let followers = self.followers().clone();
+        followers.iter().for_each(|follower| follower());
     }
 
     /// Очередь под замком. Держат его мгновение: кодирует помощник, а здесь только список и снимки.
     pub fn queue(&self) -> MutexGuard<'_, ExportQueue> {
         // Упавший хозяин очереди её не портит: правки в ней неделимы.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Записывает заказанные видео, все или ни одного. Ошибка — какие по счёту делят свой файл с другим.
+    pub(crate) fn enlist(
+        &self,
+        snapshots: Vec<ExportSnapshot>,
+    ) -> Result<Vec<Enlisted>, Vec<usize>> {
+        let snapshots: Vec<_> = snapshots.into_iter().map(Arc::new).collect();
+        let begun = self.queue().enlist(snapshots.clone())?;
+        self.tell_followers();
+        let begun = begun.into_iter().zip(snapshots);
+        Ok(begun
+            .map(|((id, attempt), snapshot)| Enlisted {
+                id,
+                attempt,
+                snapshot,
+                desk: self.clone(),
+            })
+            .collect())
+    }
+
+    /// То же для повтора.
+    pub(crate) fn enlist_again(
+        &self,
+        id: ExportJobId,
+        snapshot: ExportSnapshot,
+    ) -> Result<Enlisted, NotEnlisted> {
+        let snapshot = Arc::new(snapshot);
+        let attempt = self.queue().enlist_again(id, Arc::clone(&snapshot))?;
+        self.tell_followers();
+        Ok(Enlisted {
+            id,
+            attempt,
+            snapshot,
+            desk: self.clone(),
+        })
+    }
+}
+
+/// Заказ, до которого очередь ядра уже дошла: проверкам, которым важен сам экспорт, ядро ни к чему.
+#[cfg(any(test, feature = "test-support"))]
+impl ExportDesk {
+    pub fn submit(
+        &self,
+        request: ExportRequest,
+        project: &Project,
+        prepared: FilmStyle,
+        shelves: &Shelves,
+    ) -> Result<ExportJobId, ExportValidationError> {
+        let submitted = self.queue().submit(request, project, prepared, shelves)?;
+        self.tell_followers();
+        Ok(submitted)
+    }
+}
+
+/// Заказанное видео в общем списке. Живёт вместе с заказом: не приняло его ядро или отозвало раньше, чем начали, — уходит и строка.
+pub(crate) struct Enlisted {
+    id: ExportJobId,
+    attempt: Attempt,
+    snapshot: Arc<ExportSnapshot>,
+    desk: ExportDesk,
+}
+
+impl Enlisted {
+    pub const fn id(&self) -> ExportJobId {
+        self.id
+    }
+
+    pub const fn attempt(&self) -> &Attempt {
+        &self.attempt
+    }
+
+    pub fn snapshot(&self) -> &ExportSnapshot {
+        &self.snapshot
+    }
+}
+
+impl Drop for Enlisted {
+    fn drop(&mut self) {
+        self.desk.queue().withdraw(&self.attempt);
+        self.desk.tell_if_empty();
     }
 }

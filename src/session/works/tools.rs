@@ -7,11 +7,16 @@ use super::{
 };
 use crate::{
     engine::{
-        automation::Hearing, ports::Workshop, provider::examine_until, shelves::FootageLooks,
+        ahead::{AheadRules, proxies::ProxyRules},
+        automation::Hearing,
+        ports::Workshop,
+        provider::examine_until,
+        shelves::FootageLooks,
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
     session::services::{
+        ahead::{Ahead, KnownAhead},
         media::{ChosenForMedia, Media, MediaMemory},
         objects::{ObjectChoices, ObjectMemory, Objects},
     },
@@ -122,6 +127,8 @@ pub struct Tools {
     pub drafts: DraftBook,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
+    /// Исполнители и память служб, которые готовят и проверяют заранее.
+    pub ahead: Ahead,
     /// Файлы, звук и речь.
     pub media: Media,
     /// Кто ищет предметы на картинке и вырезает их.
@@ -137,6 +144,8 @@ pub struct Memory {
     pub models: KnownModels,
     pub heard: Heard,
     pub attention: Attention,
+    /// Что известно тем, кто готовит и проверяет заранее.
+    pub ahead: KnownAhead,
     /// Службы о файлах, звуке и речи.
     pub media: MediaMemory,
     /// Что найдено на картинке и как идут маски.
@@ -154,6 +163,7 @@ impl Tools {
             media: self.media.memory.clone(),
             objects: self.objects.memory().clone(),
             afresh: self.afresh.clone(),
+            ahead: self.ahead.known.clone(),
         }
     }
 }
@@ -168,6 +178,10 @@ pub struct Chosen {
     pub calm: Duration,
     /// Как улучшают кадры файлов.
     pub looks: FootageLooks,
+    /// Каким файлам и как делать лёгкие копии.
+    pub proxies: ProxyRules,
+    /// Готовить ли кадры, пока о них не просили, и чем писать.
+    pub ahead: AheadRules,
     /// Файлы, звук и речь.
     pub media: ChosenForMedia,
     /// Как искать и вырезать предметы.
@@ -219,7 +233,7 @@ impl Afresh {
     /// Одной, по имени её действия.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+        expect(dead_code, reason = "первой понадобится очистке одного вида кеша")
     )]
     pub fn service(&self, action: &str) {
         let mut told = self.told();

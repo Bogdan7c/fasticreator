@@ -126,7 +126,7 @@
 | `sound.card.returned` | events | событие | — | — | — | Пропавшая посреди игры карта снова играет |
 | `sound.card.rerouted` | events | событие | times: count | — | — | Система увела звук на другое устройство |
 | `sound.card.realtime_denied` | events | событие | — | — | — | Поток карты остался без старшинства: пропуски вероятнее |
-| `sound.graph.block` | telemetry | событие | first_frame: audio_frames, waited: ns | job | submission | Видеокарта отдала блок графа |
+| `sound.graph.block` | telemetry | событие | first_frame: audio_frames, waited: ns, ready: count | job | submission | Видеокарта отдала блок графа. `ready` — сколько следующих она к этому мигу уже досчитала |
 | `sound.graph.departed` | telemetry | событие | blocks: count | submission, job | — | Общая отправка блоков всех графов ушла к видеокарте |
 | `sound.graph.late` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Не отдала к сроку |
 | `sound.graph.covered` | events | событие | first_frame: audio_frames, frames: audio_frames | job | submission | Блок посчитал процессорный эталон |

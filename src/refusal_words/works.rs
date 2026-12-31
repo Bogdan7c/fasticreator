@@ -73,6 +73,11 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
                 "The file was replaced, but the disk did not confirm it{why}. Check the file before you unplug the disk."
             );
         }
+        Some(reasons::PROXY_NOT_WRITTEN) => "Proxies cannot be written this way.",
+        Some(reasons::PIECE_NOT_WRITTEN) => "These frames could not be prepared ahead.",
+        Some(reasons::FRAMES_ARE_OFF) => {
+            "Rendering ahead is off. Turn it on in Settings › Render cache."
+        }
         Some(reasons::JOB_FORGOTTEN | reasons::JOB_EXECUTOR_LOST) => {
             "Nobody knows how this work ended. Check the result before you start it again."
         }

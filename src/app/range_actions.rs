@@ -2,12 +2,22 @@
 
 use super::EditorApp;
 use crate::editor::EditorCommand;
+use crate::engine::to_media_time;
 use crate::model::ids::TrackId;
 use crate::model::project::GapPolicy;
 use crate::model::time::TimeRange;
+use crate::session::services::ahead::{
+    prepare::{PREPARE, PrepareInput},
+    range::{FramesFor, FramesInput},
+};
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::ui::editor_request::RangeEdit;
 use crate::workspace::FrameChoice;
+use media_engine::time::MediaRange;
+use operations::{
+    place_name,
+    wire::{Wire as _, time::Span},
+};
 
 const NO_RANGE: &str = "Set the range first: I for the start, O for the end.";
 const FRAMES_ARE_OFF: &str = "Rendering ahead is off. Turn it on in Settings › Render cache.";
@@ -47,7 +57,7 @@ impl EditorApp {
         }
     }
 
-    /// Просит приготовить кадры отрезка впрок, даже если компьютер успевает и без этого.
+    /// Просит приготовить кадры отрезка впрок, даже если компьютер успевает и без этого. Просьба та же, что у чужой программы, и видна она в общей полосе работ.
     fn render_range(&mut self) {
         if self.workspace.settings().render_cache.frames == FrameChoice::Off {
             return self.state.notify(FRAMES_ARE_OFF);
@@ -55,9 +65,29 @@ impl EditorApp {
         let Some(range) = self.selected_range() else {
             return self.state.notify(NO_RANGE);
         };
-        if !self.frames_ahead.ask(range) {
-            self.state.notify(NOTHING_TO_RENDER);
+        let known = &self.engine_ports.ahead().frames;
+        let (start, end) = (to_media_time(range.start()), to_media_time(range.end()));
+        // Пока монтаж разбирают, верить прежнему рано: чего нет, то не нарисует и служба.
+        let is_empty = known.settled().is_some_and(|plan| {
+            let mut parts = plan.within(MediaRange::new(start, end));
+            parts.next().is_none()
+        });
+        if is_empty {
+            return self.state.notify(NOTHING_TO_RENDER);
         }
+        let place = place_name(self.controller.place(), self.controller.variant());
+        let input = PrepareInput {
+            variant: Some(place.variant),
+            frames: Some(FramesInput {
+                range: Span::write(&range),
+                sequence: place.sequence,
+                look: place.look,
+                format: place.format,
+                purpose: FramesFor::Playback,
+            }),
+        };
+        // Чем кончится, скажет полоса работ.
+        let _ = self.controller.order(PREPARE, &input);
     }
 
     fn range_around_clip(&mut self) {

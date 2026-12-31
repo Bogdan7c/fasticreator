@@ -109,6 +109,7 @@ fn written_with(
         ReadyPaths::default(),
         &HashSet::new(),
         &SoundAutomation::default(),
+        &AtomicBool::new(false),
     )
     .unwrap();
     let started = Instant::now();

@@ -16,6 +16,11 @@ pub(crate) fn helper_failure_text(failure: &HelperFailure) -> String {
     }
 }
 
+/// Пропавшие исходники человеку называют поимённо и все сразу.
+pub(crate) fn missing_files_text(names: &[String]) -> String {
+    format!("Missing files: {}", names.join(", "))
+}
+
 pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
     let words = match refusal {
         EngineRefusal::FileMissing { file } => return format!("File not found: {file}"),
@@ -49,6 +54,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         EngineRefusal::SurfaceChanges => {
             "The surface itself changes here, so what passes in front of it cannot be told apart."
         }
+        EngineRefusal::HelperSilent => {
+            "The exporter stopped answering and was closed. Check the disk and the graphics driver, then try again."
+        }
         EngineRefusal::FilmBusy => {
             "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."
         }
@@ -61,6 +69,12 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
                  let its mask finish, then try again."
             );
         }
+        EngineRefusal::NotCovered { clip, .. } => {
+            return format!(
+                "What passes in front of “{clip}” is not ready, and in the file the clip would lie on top of it. Select this clip, let it \
+                 finish, then try again."
+            );
+        }
         EngineRefusal::Cancelled => "Cancelled.",
     };
     words.to_owned()
@@ -70,7 +84,7 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
 mod tests {
     use super::*;
     use crate::{
-        engine::mask_making::not_cut_out,
+        engine::mask_making::refusal_in,
         model::{
             project::{ClipSpec, Project, TrackKind},
             time::{TICKS_PER_SECOND, Time, TimeRange},
@@ -134,13 +148,22 @@ mod tests {
         let clip = project
             .add_clip(track, ClipSpec::text("Dancer", "Dancer", range))
             .unwrap();
-        let refusal = not_cut_out(&project, clip.value());
-        let line = serde_json::to_string(&HelperFailure::Engine(refusal)).unwrap();
-        let heard: HelperFailure = serde_json::from_str(&line).unwrap();
-        let words = helper_failure_text(&heard);
+        let words = |error: EngineError| {
+            let refusal = refusal_in(&project, &error);
+            let line = serde_json::to_string(&HelperFailure::Engine(refusal)).unwrap();
+            let heard: HelperFailure = serde_json::from_str(&line).unwrap();
+            helper_failure_text(&heard)
+        };
+        let clip = clip.value();
+        let cut = words(EngineError::NotCutOut { clip });
         assert!(
-            words.starts_with("The object on “Dancer” is not cut out"),
-            "{words}"
+            cut.starts_with("The object on “Dancer” is not cut out"),
+            "{cut}"
+        );
+        let covered = words(EngineError::NotCovered { clip });
+        assert!(
+            covered.starts_with("What passes in front of “Dancer” is not ready"),
+            "{covered}"
         );
     }
 

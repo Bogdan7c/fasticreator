@@ -23,6 +23,7 @@ pub use ready_frames::{Motion, PictureSources, ReadyFrames, SourcesChange, Still
 pub use session::PlaybackPhase;
 #[cfg(any(test, feature = "test-support"))]
 pub use sound::stand;
+pub use sound::{BLOCK_FRAMES as SOUND_PIECE, STOCK as SOUND_STOCK};
 pub use soundtrack::is_audible;
 
 use crate::{

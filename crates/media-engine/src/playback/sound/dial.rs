@@ -1,6 +1,6 @@
 //! Ручки человека и счётчики, которые видны вызову карты. Замков здесь нет и быть не может: это
 //! проверяет сторож в тестах.
-use crate::audio::{CardReport, SoftEdge};
+use crate::audio::{CardReport, Hauled, SoftEdge};
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Duration,
@@ -19,7 +19,15 @@ pub(super) struct Dial {
     reroutes: AtomicU64,
     returns: AtomicU64,
     is_realtime_denied: AtomicBool,
+    /// Две перекладки звука после микшера, см. [`Hauled`].
+    into_stock: AtomicU64,
+    into_card: AtomicU64,
+    /// Через сколько звук прозвучит, по словам карты, в наносекундах. [`UNTOLD`] — она ещё ничего не говорила.
+    named_latency: AtomicU64,
 }
+
+/// Столько наносекунд — пять веков: настоящей задержкой это не бывает.
+const UNTOLD: u64 = u64::MAX;
 
 impl Default for Dial {
     fn default() -> Self {
@@ -32,6 +40,9 @@ impl Default for Dial {
             reroutes: AtomicU64::default(),
             returns: AtomicU64::default(),
             is_realtime_denied: AtomicBool::default(),
+            into_stock: AtomicU64::default(),
+            into_card: AtomicU64::default(),
+            named_latency: AtomicU64::new(UNTOLD),
         }
     }
 }
@@ -82,6 +93,22 @@ impl Dial {
         self.is_realtime_denied.store(true, Ordering::Relaxed);
     }
 
+    /// Микшер положил в запас столько отсчётов.
+    pub(super) fn count_into_stock(&self, frames: u64) {
+        self.into_stock.fetch_add(frames, Ordering::Relaxed);
+    }
+
+    /// Карта взяла из запаса столько отсчётов.
+    pub(super) fn count_into_card(&self, frames: u64) {
+        self.into_card.fetch_add(frames, Ordering::Relaxed);
+    }
+
+    /// Карта сказала, через сколько прозвучит то, что она берёт сейчас.
+    pub(super) fn note_latency(&self, latency: Duration) {
+        let latency = u64::try_from(latency.as_nanos()).unwrap_or(UNTOLD);
+        self.named_latency.store(latency, Ordering::Relaxed);
+    }
+
     /// Показания счётчиков. Что карта играет сейчас, здесь не знают.
     pub(super) fn counted(&self) -> CardReport {
         let count = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
@@ -92,6 +119,13 @@ impl Dial {
             reroutes: count(&self.reroutes),
             returns: count(&self.returns),
             is_realtime_denied: self.is_realtime_denied.load(Ordering::Relaxed),
+            hauled: Hauled {
+                into_stock: count(&self.into_stock),
+                into_card: count(&self.into_card),
+            },
+            named_latency: Some(count(&self.named_latency))
+                .filter(|latency| *latency != UNTOLD)
+                .map(Duration::from_nanos),
             run: None,
         }
     }

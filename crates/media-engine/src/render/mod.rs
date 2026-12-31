@@ -430,10 +430,12 @@ impl FrameRenderer {
         }
     }
 
-    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а здесь это вернуло бы фон, который
-    /// человек убрал, поэтому такой кадр — ошибка: [`EngineError::NotCutOut`](crate::error::EngineError::NotCutOut).
+    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а пока накидки нет — открытым. Здесь это вернуло
+    /// бы фон, который человек убрал, и потеряло бы руку перед наклейкой, поэтому такой кадр — ошибка:
+    /// [`NotCutOut`](EngineError::NotCutOut) или [`NotCovered`](EngineError::NotCovered). Последнее слово за рисованием, что бы ни говорила проверка заранее.
     pub const fn demand_ready_masks(&mut self) {
         self.objects.demand_ready();
+        self.veils.demand_ready();
     }
 
     /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
@@ -794,6 +796,9 @@ impl FrameRenderer {
         }
         if clip.veil.is_some() && self.veils.awaits(clip.id) {
             self.lacking.insert(Lack::Cover);
+            if self.veils.is_strict() {
+                assembly.report(clip.id, EngineError::NotCovered { clip: clip.id });
+            }
         }
         self.check_physics(assembly, clip);
         match drawn {
