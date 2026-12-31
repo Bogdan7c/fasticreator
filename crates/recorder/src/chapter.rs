@@ -43,9 +43,25 @@ impl Opening {
     }
 }
 
-/// О каком времени глава, если больше из неё ничего не нужно.
-pub(crate) fn period_of(chapter: &[u8]) -> Result<Period, Malformed> {
-    period(&mut Input::new(chapter))
+/// О чём глава, если сами записи из неё не нужны.
+pub(crate) struct Gist {
+    pub period: Period,
+    /// О своём времени она говорит только, что главы о нём на диск не попали. Другое дело глава без записей, которая дошла сама: она ручается,
+    /// что ничего не случилось или что записи вытеснило ещё из памяти.
+    pub is_only_loss: bool,
+}
+
+pub(crate) fn gist_of(chapter: &[u8]) -> Result<Gist, Malformed> {
+    let mut input = Input::new(chapter);
+    let head = Head::decoded(&mut input)?;
+    let has_entries = input.number()? > 0;
+    let mut reasons = head.losses.iter().map(|loss| loss.reason);
+    let is_about_lost_chapters =
+        !head.losses.is_empty() && reasons.all(LossReason::is_of_a_chapter_kept_off_the_disk);
+    Ok(Gist {
+        period: head.period,
+        is_only_loss: is_about_lost_chapters && head.fired.is_empty() && !has_entries,
+    })
 }
 
 /// Записи за короткое время и всё, что нужно, чтобы их понять.
@@ -192,31 +208,49 @@ impl ChapterWriter {
     }
 }
 
+/// Всё, что в главе стоит до самих записей.
+struct Head {
+    period: Period,
+    levels: Levels,
+    losses: Vec<Loss>,
+    fired: Vec<Fired>,
+    clocks: Vec<Clock>,
+    kinds: Vec<Arc<Kind>>,
+}
+
+impl Head {
+    fn decoded(input: &mut Input) -> Result<Self, Malformed> {
+        Ok(Self {
+            period: period(input)?,
+            levels: levels(input)?,
+            losses: input.list(loss)?,
+            fired: input.list(|input| {
+                Ok(Fired {
+                    kind: named::<TriggerKind>(input)?,
+                    at: moment(input)?,
+                })
+            })?,
+            clocks: input.list(clock)?,
+            kinds: input.list(kind)?,
+        })
+    }
+}
+
 impl Chapter {
     pub fn decoded(bytes: &[u8]) -> Result<Self, Malformed> {
         let mut input = Input::new(bytes);
-        let period = period(&mut input)?;
-        let levels = levels(&mut input)?;
-        let losses = input.list(loss)?;
-        let fired = input.list(|input| {
-            Ok(Fired {
-                kind: named::<TriggerKind>(input)?,
-                at: moment(input)?,
-            })
-        })?;
-        let clocks = input.list(clock)?;
-        let kinds = input.list(kind)?;
+        let head = Head::decoded(&mut input)?;
         let mut previous = Previous::default();
-        let entries = input.list(|input| entry(input, &kinds, &mut previous))?;
+        let entries = input.list(|input| entry(input, &head.kinds, &mut previous))?;
         if !input.is_empty() {
             return Err(Malformed("лишние байты в конце главы"));
         }
         Ok(Self {
-            period,
-            levels,
-            losses,
-            fired,
-            clocks,
+            period: head.period,
+            levels: head.levels,
+            losses: head.losses,
+            fired: head.fired,
+            clocks: head.clocks,
             entries,
         })
     }

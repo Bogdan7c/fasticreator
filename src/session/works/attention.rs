@@ -238,10 +238,6 @@ impl Attention {
 
     /// Окно называет звук, который ему нужен. Зовут это в каждом кадре, поэтому пока на экране всё то же, окно отдаёт прежний список, и сравнивать его не с чем. А
     /// будят, только когда нужным стало другое.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая слушает файлы")
-    )]
     pub fn seeks_sounds(&self, sought: &Arc<SoundsSought>) {
         {
             let mut known = self.sounds();
@@ -256,10 +252,6 @@ impl Attention {
         self.stir();
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая слушает файлы")
-    )]
     pub fn sounds_sought(&self) -> Arc<SoundsSought> {
         Arc::clone(&self.sounds())
     }

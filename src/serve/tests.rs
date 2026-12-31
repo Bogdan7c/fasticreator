@@ -141,17 +141,20 @@ impl Bench {
         // Последняя запись — забота самой остановки, а не автосохранения.
         settings.change_as_owner(Cause::kernel(), &settings.now(), |own| own.autosave = false);
         let (runner, models) = (FakeRunner::default(), FakeModels::default());
+        let cache = crate::engine::cache_care::CacheCare::of(folder.file("cache"));
         let hands = Hands {
             runner: Box::new(runner.clone()),
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
-            drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
+            drafts: crate::session::works::DraftBook::at(folder.file("drafts")),
             makers: Makers {
                 judging: judging(&judge),
                 ..makers()
             },
-            objects: fake::prompt_objects(),
-            gates: Default::default(),
+            cleaner: crate::session::services::media::fake::FakeVoices::default().cleaner(),
+            ear: Arc::new(crate::engine::speech::fake::FakeSpeech::default()),
+            objects: fake::prompt_objects(cache.gates()),
+            cache,
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));

@@ -19,16 +19,11 @@ use std::{collections::HashMap, path::PathBuf};
 
 pub(super) struct ProxyDesk {
     known: KnownProxies,
-    /// Какой полку видели в прошлом кадре: с тех пор на ней могла появиться новая копия.
-    edition: u64,
 }
 
 impl ProxyDesk {
-    pub(super) fn new(known: KnownProxies) -> Self {
-        Self {
-            edition: known.shelf().edition(),
-            known,
-        }
+    pub(super) const fn new(known: KnownProxies) -> Self {
+        Self { known }
     }
 
     pub(super) fn shelf(&self) -> ProxyShelf {
@@ -49,11 +44,6 @@ impl ProxyDesk {
         let (ready, whole) = self.known.plan().progress()?;
         Some(ProxyProgress { ready, whole })
     }
-
-    fn is_changed(&mut self) -> bool {
-        let edition = self.shelf().edition();
-        std::mem::replace(&mut self.edition, edition) != edition
-    }
 }
 
 impl EditorApp {
@@ -64,10 +54,6 @@ impl EditorApp {
         self.proxies.known.seek(montage, &rules);
         if let Some(loss) = self.proxies.known.take_loss() {
             self.tell_of_lost_proxy(&loss);
-        }
-        if self.proxies.is_changed() {
-            // Диск от готовых копий заполняется быстро.
-            self.tidy_cache_soon();
         }
         self.state.library.proxy_wishes = self.proxy_wishes();
         self.state.proxies = ProxiesView {

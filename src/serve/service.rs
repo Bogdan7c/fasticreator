@@ -6,16 +6,19 @@ use super::{
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    drawings::fonts_with,
     effect_trial::Sought,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
         ahead::{
             CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
         },
-        cache_gate::CacheGates,
+        cache_care::CacheCare,
+        cache_folder::cache_home,
         frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, Workshop as _, exports::OwnerReads},
+        speech::Hearing,
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -30,10 +33,15 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         screen::NoScreen,
-        services::ahead::{Ahead, Makers},
-        services::objects::Objects,
+        services::{
+            ahead::{Ahead, Makers},
+            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            objects::Objects,
+        },
         window::NoWindow,
-        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
+        works::{
+            Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
+        },
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -101,10 +109,14 @@ pub(super) struct Hands {
     pub drafts: DraftBook,
     /// Кто пробует эффекты и пишет плёнки кеша.
     pub makers: Makers,
+    /// Кто чистит голоса клипов.
+    pub cleaner: Cleaner,
+    /// Кто слушает речь.
+    pub ear: Ear,
+    /// Кеш, на полки которого службы кладут готовое.
+    pub cache: CacheCare,
     /// Чем службы ищут предметы.
     pub objects: Objects,
-    /// Полки кеша, на которые службы кладут готовое: они у всех одни.
-    pub gates: CacheGates,
 }
 
 impl Service {
@@ -113,15 +125,17 @@ impl Service {
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
-        let gates = CacheGates::default();
+        let cache = CacheCare::of(cache_home().clone());
         let hands = Hands {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
             makers: Makers::of_helpers(),
-            objects: Objects::beside(&gates),
-            gates,
+            cleaner: by_network(),
+            ear: Arc::new(Hearing::default()),
+            objects: Objects::beside(cache.gates()),
+            cache,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -142,8 +156,10 @@ impl Service {
             examine,
             drafts,
             makers,
+            cleaner,
+            ear,
+            cache,
             objects,
-            gates,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -183,8 +199,10 @@ impl Service {
             Some(FrameCosts::of_card(own.trials.card()))
         });
         let frames = KnownFrames::new(FrameShelves::of_system(), costs);
-        let ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
+        let ahead = Ahead::new(makers, (proxies, frames), cache.gates(), &attention);
         let effects = ahead.known.effects.clone();
+        let afresh = Afresh::default();
+        let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
             ahead,
             workshop: card,
@@ -193,7 +211,16 @@ impl Service {
             heard: Default::default(),
             attention,
             drafts,
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts,
+                    cache,
+                    cleaner,
+                    ear,
+                },
+                &afresh,
+            ),
+            afresh,
             objects,
         };
         let chosen = chosen_in(&settings_home);

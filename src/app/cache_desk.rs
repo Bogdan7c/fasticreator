@@ -22,6 +22,8 @@ pub(super) struct CacheDesk {
     failed: Vec<(EdgePart, FilmFormat)>,
     /// Что известно о форматах видеокарты.
     films: KnownFilms,
+    /// Номер полок кеша, с которым стол помнит готовое.
+    eras: u64,
 }
 
 struct Running {
@@ -38,12 +40,18 @@ impl CacheDesk {
             running: None,
             failed: Vec::new(),
             films,
+            eras: 0,
         }
     }
 
     /// Останавливает помощника: он закроется сам, ждать его незачем.
     pub(super) fn stop(&mut self) {
         self.running = None;
+    }
+
+    /// Стирали ли готовое с прошлого раза. `eras` — нынешний номер полок.
+    pub(super) fn notices_clearing(&mut self, eras: u64) -> bool {
+        std::mem::replace(&mut self.eras, eras) != eras
     }
 
     /// Кеш очистили или сменился проект: неудачи тоже забываются.
@@ -155,7 +163,6 @@ impl EditorApp {
         self.follow_proxies();
         self.follow_frames(style);
         self.follow_footage(style);
-        self.tidy_after_new_films();
         let outlook = Outlook {
             format: style.format,
             in_background: settings.in_background,

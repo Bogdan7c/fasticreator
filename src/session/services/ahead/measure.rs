@@ -34,7 +34,7 @@ pub const MEASURE: &str = "cache.measure";
 pub const FORMATS: &str = "cache.formats";
 
 /// Рука у всего, что пишет помощник кеша, одна: кодер видеокарты второго не терпит.
-pub(super) const HAND: Occupation = Occupation::Ahead("cache");
+pub(super) const HAND: Occupation = Occupation::Ahead("films");
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

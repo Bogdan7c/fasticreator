@@ -11,7 +11,7 @@ mod cut;
 mod srt;
 mod timing;
 
-pub use srt::srt_text;
+pub use srt::SrtFile;
 
 use crate::model::{
     project::{Caption, CaptionDress},

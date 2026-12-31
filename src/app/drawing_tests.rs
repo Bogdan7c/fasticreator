@@ -20,7 +20,6 @@ use egui::{Vec2, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
 use std::{
     path::PathBuf,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -35,8 +34,9 @@ impl Studio {
     fn new() -> Self {
         let mut window = Window::new();
         window.harness.set_size(Vec2::new(1700.0, 1300.0));
-        window.app().config.background.drawing_check_interval = Duration::from_millis(5);
-        window.app().start_drawings(Arc::new(|| {})).unwrap();
+        window
+            .app()
+            .change_settings(|own| own.files_checked_milliseconds = 20);
         window.app().state.library.select_tab(LibraryTab::Graphics);
         window.settle();
         Self {
@@ -447,9 +447,12 @@ fn a_drawing_asked_for_in_a_variant_lands_there() {
             .map(|(_, file)| name(&file.path).to_string_lossy().into_owned())
             .collect()
     };
-    studio.wait("рисунок в своей ветке", |window| {
+    // Просьбы две, и кончиться они могут в любом порядке: ждут обеих.
+    studio.wait("рисунков в своей ветке", |window| {
         let app = window.harness.state();
-        app.controller.read_from(here).unwrap().drawings().count() == 2
+        let own = app.controller.read_from(here).unwrap();
+        let is_relinked = paths(&own).iter().any(|name| name == "relinked.svg");
+        is_relinked && own.drawings().count() == 2
     });
     let app = studio.window.app();
     assert_eq!(paths(app.document()), ["summit.svg"]);

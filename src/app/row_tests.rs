@@ -4,12 +4,15 @@ use crate::{
     editor::{CompoundEdit, EditorCommand},
     model::{
         ids::ClipId,
-        project::{ClipSpec, LinkPolicy},
-        table::TableSpec,
+        outside::{OutsideWhat, Socket},
+        per_row::Trouble,
+        project::{ClipSpec, LinkPolicy, OutsideListEdit},
+        table::{TableFile, TableSpec},
         time::TimeRange,
     },
+    session::works::fake::FileAnswer,
     test_support::TempDir,
-    ui::inspector::LivePreview,
+    ui::{inspector::LivePreview, tables::RowAction},
 };
 use egui::Vec2;
 use egui_kittest::kittest::Queryable as _;
@@ -46,6 +49,44 @@ impl Studio {
             name: "Cities".to_owned(),
             sheet: sheets::read_cells(cells).unwrap().sheet,
             ..TableSpec::default()
+        };
+        window.app().add_table(table).unwrap();
+        window.app().state.select_clip(graphic);
+        let mut studio = Self { window, graphic };
+        studio.settle();
+        studio
+    }
+
+    /// То же, но у графики снаружи картинка, а таблица взята из файла в этой папке.
+    fn with_pictures(cells: &str, folder: &TempDir) -> Self {
+        let mut window = Window::new();
+        window.harness.set_size(Vec2::new(1900.0, 1000.0));
+        let video = window.video(0);
+        window.app().state.select_clip(video);
+        let fold = CompoundEdit::Fold {
+            clips: vec![video],
+            links: LinkPolicy::IgnoreLinks,
+            center: None,
+        };
+        window.app().apply_command(EditorCommand::Compound(fold));
+        let graphic = window.app().state.selection().clips()[0];
+        // Картинку, в отличие от текста, наружу выносят сами.
+        let shown = window.app().document().clip(graphic);
+        let compound = shown.and_then(|clip| clip.compound()).unwrap();
+        let edit = OutsideListEdit::Show(Socket {
+            clip: video,
+            what: OutsideWhat::Picture,
+        });
+        let show = EditorCommand::EditOutsideList { compound, edit };
+        window.app().apply_command(show);
+        let table = TableSpec {
+            name: "Photos".to_owned(),
+            sheet: sheets::read_cells(cells).unwrap().sheet,
+            file: Some(TableFile {
+                path: folder.file("photos.csv").to_string_lossy().into_owned(),
+                is_followed: false,
+            }),
+            mark: None,
         };
         window.app().add_table(table).unwrap();
         window.app().state.select_clip(graphic);
@@ -195,4 +236,53 @@ fn a_narrow_window_shows_the_halves_in_turn() {
     assert!(sees(&studio, "Make 3 clips"));
     studio.window.click_control("Make 3 clips");
     assert_eq!(studio.words().len(), 3);
+}
+
+/// Картинки строк ищут рядом с таблицей. На диск ходит служба, а не кадр: пока она не ответила, строки не зовут ни готовыми, ни плохими. Файл положили позже —
+/// строка замечает его сама, а ввезли — готова.
+#[test]
+fn pictures_of_rows_are_found_beside_the_table() {
+    let folder = TempDir::new("row-pictures");
+    let picture = |name: &str| std::fs::write(folder.file(name), "picture").unwrap();
+    picture("kyiv.png");
+    std::fs::create_dir(folder.file("lviv.png")).unwrap();
+    let mut studio = Studio::with_pictures("Photo\nkyiv.png\nodesa.png\nlviv.png", &folder);
+    studio.settle();
+    let troubles = |studio: &mut Studio| -> Vec<Option<String>> {
+        let plan = studio.window.app().rows.plan().unwrap();
+        let rows = plan.rows.iter().map(|row| match row.troubles.first() {
+            Some(Trouble::PictureOutside { file }) => {
+                let name = file.file_name().unwrap().to_string_lossy();
+                Some(format!("outside {name}"))
+            }
+            Some(Trouble::PictureMissing { file }) => Some(format!("missing {file}")),
+            Some(other) => panic!("{other:?}"),
+            None => None,
+        });
+        rows.collect()
+    };
+    let told = |words: &str| Some(words.to_owned());
+    assert_eq!(
+        troubles(&mut studio),
+        [
+            told("outside kyiv.png"),
+            told("missing odesa.png"),
+            // Папка с именем картинки — не картинка.
+            told("missing lviv.png")
+        ]
+    );
+    picture("odesa.png");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while troubles(&mut studio).get(1) != Some(&told("outside odesa.png")) {
+        assert!(Instant::now() < deadline, "новый файл не замечен");
+        std::thread::sleep(Duration::from_millis(5));
+        studio.settle();
+    }
+    let file = folder.file("kyiv.png");
+    let app = studio.window.app();
+    app.fake_files.answer(FileAnswer::Named);
+    app.apply_row_actions(vec![RowAction::Import(vec![file])]);
+    studio.window.wait_for_files();
+    studio.settle();
+    assert_eq!(troubles(&mut studio)[0], None);
 }

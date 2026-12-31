@@ -99,7 +99,6 @@ impl EditorApp {
         // Дожидается потоков проигрывателя: дорисовать остаётся не больше одного кадра.
         self.playback.shutdown();
         self.cache_desk.stop();
-        self.transcript.shutdown();
         self.black_box.stop();
         // Другое окно с этим же проектом ждёт, когда сможет в него писать.
         self.controller.home().let_go();

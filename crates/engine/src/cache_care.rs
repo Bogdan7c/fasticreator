@@ -1,18 +1,23 @@
 //! Уход за кешем: сколько места занял каждый вид расчётов, общий предел и очистка по просьбе.
 //!
-//! Диск обходит отдельный поток: окно только спрашивает последний ответ.
+//! Своего потока здесь нет: на диск ходят в потоке того, кто попросил, а сколько там лежало в последний раз, помнит для остальных [`CacheFill`].
 pub use crate::cache_kind::CacheKind;
 
+use crate::cache_gate::{CacheGates, NotClosed, Writing};
 use media_engine::stacks::OUTDATED_MARK;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 
 /// Этим пользовались только что: убирать такое ради места нельзя, его тут же посчитали бы снова.
 const RECENT: Duration = Duration::from_secs(10 * 60);
+/// Дольше этого занятую полку не ждут. Не настройка: занимают её на мгновение, и столько её держит только тот, кто завис на диске.
+const LET_GO_WITHIN: Duration = Duration::from_secs(10);
+/// Свободной держат такую долю предела.
+const ROOM_SHARE: u64 = 20;
 /// Длина имени готового расчёта: отпечаток того, из чего он сделан.
 const NAME_LENGTH: usize = 16;
 
@@ -42,70 +47,163 @@ pub struct Allowance {
     pub keep_unused: Option<Duration>,
 }
 
-enum Task {
-    /// Прибрать кеш по правилам и сказать, сколько он занимает.
-    Tidy(Allowance),
-    Clear(CacheKind),
+impl Allowance {
+    /// Сколько места в таком пределе хорошо бы держать свободным. Не настройка: доля, при которой новой работе есть куда лечь, а готовое не выбрасывают зря.
+    pub const fn room_in(limit: u64) -> u64 {
+        limit / ROOM_SHARE
+    }
 }
 
-/// Сколько весит каждая полка сейчас. Ходит на диск, поэтому окну здесь не место: его ответы приходят из [`CacheCare`].
+/// Сколько весит каждая полка сейчас. Ходит на диск, поэтому окну здесь не место: оно спрашивает [`CacheFill::usage`].
 pub(crate) fn weigh_cache(home: &Path) -> CacheUsage {
     measure(home)
 }
 
-/// Просьбы к потоку, который ходит на диск. Поток кончается вместе с этим значением.
+/// Сколько занято в кеше, по последнему взгляду. На диск за ответом не ходят. Копия — та же самая память.
+#[derive(Clone, Default)]
+pub struct CacheFill(Arc<Mutex<Option<CacheUsage>>>);
+
+impl CacheFill {
+    /// `None` — ещё не смотрели.
+    pub fn usage(&self) -> Option<CacheUsage> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Не осталось ли в этом пределе места под новую работу. Пока не смотрели — осталось.
+    pub fn is_full(&self, limit: u64) -> bool {
+        let usage = self.usage();
+        usage.is_some_and(|usage| usage.whole().saturating_add(Allowance::room_in(limit)) > limit)
+    }
+
+    fn learn(&self, usage: CacheUsage) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(usage);
+    }
+
+    /// Проверке, которой важно не то, что на диске, а что о нём известно.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn knows(&self, usage: CacheUsage) {
+        self.learn(usage);
+    }
+}
+
+/// Что вышло из уборки.
+#[derive(Debug)]
+pub struct Swept {
+    /// Сколько байт стёрли на самом деле, даже если довести дело до конца не вышло.
+    pub freed: u64,
+    /// Полки, которых так и не отпустили: на них ничего не тронули.
+    pub held: Vec<CacheKind>,
+    /// Сколько занято теперь. Отказ — стёрлось не всё, бросили на полпути или не сосчитали.
+    pub left: io::Result<CacheUsage>,
+}
+
+/// Кеш в этой папке. Копия — тот же самый кеш.
+#[derive(Clone)]
 pub struct CacheCare {
-    tasks: Sender<Task>,
-    answers: Receiver<CacheUsage>,
+    home: PathBuf,
+    fill: CacheFill,
+    gates: CacheGates,
 }
 
 impl CacheCare {
-    /// `wake` будит окно, когда готов новый ответ.
-    pub fn start(home: PathBuf, wake: impl Fn() + Send + 'static) -> io::Result<Self> {
-        let (tasks, orders) = channel();
-        let (reply, answers) = channel();
-        let work = move || {
-            for task in orders {
-                match task {
-                    Task::Tidy(allowance) => report("не прибран", tidy(&home, &allowance)),
-                    Task::Clear(kind) => report("не очищен", clear(&home.join(kind.folder()))),
+    pub fn of(home: PathBuf) -> Self {
+        Self {
+            home,
+            fill: CacheFill::default(),
+            gates: CacheGates::default(),
+        }
+    }
+
+    /// Папка такой полки.
+    pub fn folder(&self, kind: CacheKind) -> PathBuf {
+        self.home.join(kind.folder())
+    }
+
+    /// Что о нём известно.
+    pub const fn fill(&self) -> &CacheFill {
+        &self.fill
+    }
+
+    /// Кто сейчас на полках.
+    pub const fn gates(&self) -> &CacheGates {
+        &self.gates
+    }
+
+    /// Занимает полку: пока ответ жив, её не очищают. Подробнее — [`CacheGates::write`].
+    pub fn write(&self, kind: CacheKind, should_stop: &dyn Fn() -> bool) -> Option<Writing> {
+        self.gates.write(kind, should_stop)
+    }
+
+    /// Номер полки: стал другим — готового на ней уже нет. Подробнее — [`CacheGates::era`].
+    pub fn era(&self, kind: CacheKind) -> u64 {
+        self.gates.era(kind)
+    }
+
+    /// Прибирает кеш по правилам. Одно не стёрлось — остальное уходит всё равно, а беду отдают в конце.
+    ///
+    /// Полок для этого не закрывают: недавнего уборка не трогает, а то, что пишут, — всегда недавнее.
+    pub fn tidy(&self, allowance: &Allowance, should_stop: &dyn Fn() -> bool) -> Swept {
+        let mut freed = 0;
+        let done = tidy(&self.home, allowance, should_stop, &mut freed);
+        self.look_after(done, freed, should_stop)
+    }
+
+    /// Стирает всё готовое этих видов. На полку ещё пишут — ждёт, пока её отпустят, а не дождалась — оставляет как есть: остальных это не касается.
+    pub fn clear(&self, kinds: &[CacheKind], should_stop: &dyn Fn() -> bool) -> Swept {
+        self.clear_within(LET_GO_WITHIN, kinds, should_stop)
+    }
+
+    /// То же, но ждать полку можно вот столько.
+    fn clear_within(
+        &self,
+        patience: Duration,
+        kinds: &[CacheKind],
+        should_stop: &dyn Fn() -> bool,
+    ) -> Swept {
+        let (mut freed, mut held) = (0, Vec::new());
+        let mut done = Ok(());
+        for kind in kinds {
+            let closed = match self.gates.close(*kind, patience, should_stop) {
+                Ok(closed) => closed,
+                Err(NotClosed::Held) => {
+                    held.push(*kind);
+                    continue;
                 }
-                if reply.send(measure(&home)).is_err() {
-                    return;
+                Err(NotClosed::Stopped) => {
+                    done = Err(stopped());
+                    break;
                 }
-                wake();
-            }
-        };
-        std::thread::Builder::new()
-            .name("cache-care".into())
-            .spawn(work)?;
-        Ok(Self { tasks, answers })
+            };
+            let cleared = clear(&self.home.join(kind.folder()), should_stop, &mut freed);
+            done = done.and(cleared);
+            drop(closed);
+        }
+        let swept = self.look_after(done, freed, should_stop);
+        Swept { held, ..swept }
     }
 
-    pub fn tidy(&self, allowance: Allowance) {
-        self.ask(Task::Tidy(allowance));
-    }
-
-    pub fn clear(&self, kind: CacheKind) {
-        self.ask(Task::Clear(kind));
-    }
-
-    /// Самый свежий ответ, если с прошлого раза он появился.
-    pub fn news(&self) -> Option<CacheUsage> {
-        self.answers.try_iter().last()
-    }
-
-    fn ask(&self, task: Task) {
-        if self.tasks.send(task).is_err() {
-            eprintln!("Поток ухода за кешем остановился");
+    /// Сколько занято теперь, узнают, чем бы уборка ни кончилась.
+    fn look_after(
+        &self,
+        done: io::Result<()>,
+        freed: u64,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Swept {
+        let left = measure_until(&self.home, should_stop).and_then(|usage| {
+            self.fill.learn(usage);
+            done.map(|()| usage)
+        });
+        Swept {
+            freed,
+            held: Vec::new(),
+            left,
         }
     }
 }
 
-fn report(what: &str, outcome: io::Result<()>) {
-    if let Err(error) = outcome {
-        eprintln!("Кеш {what}: {error}");
-    }
+/// Дальше делать не велят.
+fn stopped() -> io::Error {
+    io::ErrorKind::Interrupted.into()
 }
 
 /// Один готовый расчёт: файл или папка.
@@ -136,13 +234,16 @@ impl Piece {
 }
 
 /// Готовые расчёты папки. Чужого и недописанного здесь не видно, поэтому и удалить его нельзя.
-fn pieces_of(folder: &Path) -> io::Result<Vec<Piece>> {
+fn pieces_of(folder: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<Vec<Piece>> {
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
     let mut pieces = Vec::new();
     for entry in entries {
+        if should_stop() {
+            return Err(stopped());
+        }
         let path = entry?.path();
         let name = path.file_name().and_then(|name| name.to_str());
         let is_ours = name.is_some_and(|name| {
@@ -188,42 +289,79 @@ fn weigh(path: &Path) -> io::Result<Option<(u64, SystemTime)>> {
 }
 
 fn measure(home: &Path) -> CacheUsage {
-    CacheUsage(CacheKind::ALL.map(|kind| {
-        let pieces = pieces_of(&home.join(kind.folder())).unwrap_or_else(|error| {
-            eprintln!("Папка кеша {} не читается: {error}", kind.folder());
-            Vec::new()
-        });
-        pieces.iter().map(|piece| piece.bytes).sum()
-    }))
+    // Не бросают — значит, и отказать нечему: папку, которая не читается, считают пустой.
+    measure_until(home, &|| false).unwrap_or_default()
+}
+
+fn measure_until(home: &Path, should_stop: &dyn Fn() -> bool) -> io::Result<CacheUsage> {
+    let mut usage = CacheUsage::default();
+    for (kind, bytes) in CacheKind::ALL.into_iter().zip(&mut usage.0) {
+        match pieces_of(&home.join(kind.folder()), should_stop) {
+            Ok(pieces) => *bytes = pieces.iter().map(|piece| piece.bytes).sum(),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
+            Err(error) => eprintln!("Папка кеша {} не читается: {error}", kind.folder()),
+        }
+    }
+    Ok(usage)
 }
 
 /// Убирает всё, чему вышел срок, а потом самое ненужное, пока остальное не уместится в предел.
-fn tidy(home: &Path, allowance: &Allowance) -> io::Result<()> {
+fn tidy(
+    home: &Path,
+    allowance: &Allowance,
+    should_stop: &dyn Fn() -> bool,
+    freed: &mut u64,
+) -> io::Result<()> {
+    let mut done = Ok(());
     let mut pieces = Vec::new();
     for kind in CacheKind::ALL {
-        pieces.extend(pieces_of(&home.join(kind.folder()))?);
+        match pieces_of(&home.join(kind.folder()), should_stop) {
+            Ok(own) => pieces.extend(own),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
+            // Одна папка не читается — остальные прибирают всё равно.
+            Err(error) => done = done.and(Err(error)),
+        }
     }
     // Сначала то, что уже не подходит монтажу, потом давно забытое.
     pieces.sort_by_key(|piece| (piece.outdated.is_none(), piece.used));
     let mut whole: u64 = pieces.iter().map(|piece| piece.bytes).sum();
     for piece in pieces {
+        if should_stop() {
+            return Err(stopped());
+        }
         let is_foreign = piece.used < allowance.opened && !piece.is_recent();
         let is_spare = piece.outdated.is_some() || is_foreign;
         let is_crowded = whole > allowance.limit && !piece.is_recent()
             || whole.saturating_add(allowance.room) > allowance.limit && is_spare;
         if is_crowded || piece.has_expired(allowance) {
-            remove(&piece.path)?;
-            whole -= piece.bytes;
+            // Пока шли до него, он мог снова понадобиться: тогда и время у него уже другое.
+            if weigh(&piece.path)?.is_some_and(|(_, used)| used != piece.used) {
+                continue;
+            }
+            match remove(&piece.path) {
+                Ok(()) => {
+                    whole -= piece.bytes;
+                    *freed += piece.bytes;
+                }
+                Err(error) => done = done.and(Err(error)),
+            }
         }
     }
-    Ok(())
+    done
 }
 
-fn clear(folder: &Path) -> io::Result<()> {
-    for piece in pieces_of(folder)? {
-        remove(&piece.path)?;
+fn clear(folder: &Path, should_stop: &dyn Fn() -> bool, freed: &mut u64) -> io::Result<()> {
+    let mut done = Ok(());
+    for piece in pieces_of(folder, should_stop)? {
+        if should_stop() {
+            return Err(stopped());
+        }
+        match remove(&piece.path) {
+            Ok(()) => *freed += piece.bytes,
+            Err(error) => done = done.and(Err(error)),
+        }
     }
-    Ok(())
+    done
 }
 
 fn remove(path: &Path) -> io::Result<()> {

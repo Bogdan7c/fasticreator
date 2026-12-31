@@ -5,10 +5,9 @@ use super::EditorApp;
 use crate::{
     engine::{
         ahead::{
-            KnownFrames, OnScreen,
+            OnScreen,
             frames::{FramesShelf, SeenVersion, Shown},
         },
-        shelves::Shelves,
         to_project_time,
     },
     model::time::TimeRange,
@@ -28,19 +27,6 @@ use protocol::Revision;
 pub(super) struct FramesDesk {
     /// Играл ли монтаж.
     was_playing: bool,
-    /// Какими были полки готового: с тех пор на них могло лечь новое.
-    shelves: [u64; 5],
-}
-
-fn editions_of(shelves: &Shelves, frames: &KnownFrames) -> [u64; 5] {
-    let frames = frames.shelves();
-    [
-        shelves.clean.edition(),
-        shelves.detail.edition(),
-        shelves.smooth.edition(),
-        frames.playback.edition(),
-        frames.originals.edition(),
-    ]
 }
 
 impl EditorApp {
@@ -121,14 +107,6 @@ impl EditorApp {
         }
         strip.is_stuck = self.is_cache_full();
         self.state.ready_strip = strip;
-    }
-
-    /// Диск от готовых роликов заполняется быстро, поэтому предел проверяется, как только на полках прибавилось.
-    pub(super) fn tidy_after_new_films(&mut self) {
-        let seen = editions_of(self.playback.shelves(), &self.engine_ports.ahead().frames);
-        if std::mem::replace(&mut self.frames_desk.shelves, seen) != seen {
-            self.tidy_cache_soon();
-        }
     }
 }
 

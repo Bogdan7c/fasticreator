@@ -6,6 +6,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
 mod editing;
+mod files;
 mod objects;
 mod picture;
 mod project;
@@ -27,6 +28,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
         picture::ALL,
         sound::ALL,
         project::ALL,
+        files::ALL,
     ];
     areas.into_iter().flatten().copied()
 }
@@ -38,6 +40,8 @@ pub(super) enum Ends {
     Done { undo_in: VariantId },
     /// Сделано, но истории это не касается: настройки и полки отменой не возвращают.
     Kept,
+    /// Сделано вне проекта и вне настроек. След — файл, например — сверяет само намерение.
+    Outside,
     /// Сделано, но документа это не касается. Что вышло, говорит чтение: его имя и вход.
     Told {
         by: &'static str,

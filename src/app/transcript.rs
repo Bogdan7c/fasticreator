@@ -2,39 +2,32 @@
 //!
 //! Сам по себе редактор ничего не слушает и не скачивает: пока об этом не попросили, вкладка
 //! показывает только то, что уже лежит на диске. После просьбы текст догоняет монтаж сам, до
-//! остановки или до другого проекта.
+//! остановки или до другого проекта. Слушает служба `speech.transcribe`, а окно спрашивает её память
+//! и ставит услышанное на места своего монтажа.
 use super::{
     EditorApp,
     needed_models::{Fetched, Fetching},
     playback_bridge::PlayedMontage,
     window_controller::WindowController,
 };
-use crate::engine::{
-    automation::SoundAutomation,
-    plan::PlaybackPlan,
-    speech::{SpeechListening, SpokenMontage},
-};
+use crate::engine::{automation::SoundAutomation, plan::PlaybackPlan, speech::SpokenMontage};
 use crate::library::LibraryTab;
 use crate::model::ids::MediaId;
 use crate::model::speech_fixes::SpeechFixes;
-use crate::session::works::KnownModels;
+use crate::session::{
+    services::media::speech::{STOP, Speech, StopInput, TRANSCRIBE, TranscribeInput},
+    works::{KnownModels, Ticket},
+};
 use crate::spoken::{Seam, SpokenText, TranscriptLine};
 use crate::state::player::TransportAction;
 use crate::state::transcript::{
     MusicOnMontage, SpeechClips, SpeechModelView, SubtitlesView, TranscriptStage, TranscriptView,
 };
 use crate::ui::left_library::TranscriptAction;
-use crate::ui::notices::speech_error_text;
-use media_engine::transcript::{Listener, Reach, SpeechProgress, Transcripts};
+use media_engine::transcript::{SpeechProgress, Transcripts};
 use model_store::Presence;
+use protocol::JobState;
 use std::{collections::HashSet, sync::Arc};
-
-/// Скачивание и то, что будет после него.
-struct Fetch {
-    fetching: Fetching,
-    /// Слушать сразу. Проект успели сменить — тогда нет: о новом не просили.
-    then_listen: bool,
-}
 
 /// Монтаж, для которого всё посчитано.
 struct Considered {
@@ -45,7 +38,7 @@ struct Considered {
 }
 
 pub(super) struct TranscriptDesk {
-    speech: Box<dyn SpeechListening>,
+    speech: Speech,
     models: KnownModels,
     /// До какой версии известного о моделях дочитан их список.
     models_seen: Option<u64>,
@@ -54,18 +47,16 @@ pub(super) struct TranscriptDesk {
     model_views: Arc<[SpeechModelView]>,
     /// Лежит ли на диске модель, которая находит слова.
     has_words: bool,
-    fetch: Option<Fetch>,
+    fetch: Option<Fetching>,
+    /// Просьба слушать. После скачивания она начнётся сама, есть у окна кадры или нет.
+    asked: Option<Ticket>,
     /// Сколько байт скачано и сколько их всего.
     fetched: Option<(u64, u64)>,
     /// Смотрели ли на вкладку в прошлом кадре.
     is_watched: bool,
-    reach: Reach,
-    /// Пока о неудаче не спросили снова, новых заказов нет: иначе каждая правка заставляла бы
-    /// видеокарту заново браться за то, что ей не по силам.
+    /// Почему не вышло скачать или начать слушать.
     failure: Option<String>,
     considered: Option<Considered>,
-    /// Знает ли движок о нынешнем монтаже, модели и желании.
-    is_ordered: bool,
     clips: SpeechClips,
     transcripts: Transcripts,
     lines: Arc<[TranscriptLine]>,
@@ -74,11 +65,7 @@ pub(super) struct TranscriptDesk {
 
 impl TranscriptDesk {
     /// `chosen` — модель из настроек. Нет такой или не выбирали — берётся первая в списке.
-    pub(super) fn new(
-        speech: Box<dyn SpeechListening>,
-        models: KnownModels,
-        chosen: Option<&str>,
-    ) -> Self {
+    pub(super) fn new(speech: Speech, models: KnownModels, chosen: Option<&str>) -> Self {
         let mut all = models.catalogue().speech.iter();
         let chosen = chosen.and_then(|chosen| all.position(|model| model.id == chosen));
         let mut desk = Self {
@@ -89,12 +76,11 @@ impl TranscriptDesk {
             model_views: Arc::default(),
             has_words: false,
             fetch: None,
+            asked: None,
             fetched: None,
             is_watched: false,
-            reach: Reach::Stored,
             failure: None,
             considered: None,
-            is_ordered: false,
             clips: SpeechClips::Absent,
             transcripts: Transcripts::default(),
             lines: Arc::default(),
@@ -128,48 +114,46 @@ impl TranscriptDesk {
         self.has_words = missing_words == 0;
     }
 
-    /// Другой проект: о нём ещё ни о чём не просили. Скачивание модели продолжается.
+    /// Другой проект: о нём ещё ни о чём не просили. Скачивание модели продолжается, а просьба слушать осталась в прежнем: ядро её туда не пустит.
     pub(super) fn forget_project(&mut self) {
-        self.speech.stop();
-        self.reach = Reach::Stored;
+        self.asked = None;
         self.failure = None;
         self.considered = None;
-        self.is_ordered = false;
         self.clips = SpeechClips::Absent;
+        self.transcripts = Transcripts::default();
         self.lines = Arc::default();
         self.seams = Arc::default();
-        if let Some(fetch) = &mut self.fetch {
-            fetch.then_listen = false;
-        }
     }
 
     fn start(&mut self, window: &WindowController) {
         self.failure = None;
-        self.is_ordered = false;
-        // Файлы могли удалить или положить мимо программы: тогда это скажет сам расчёт, а список поправится следом.
-        self.models.ask_to_look();
         self.follow_models();
+        let listen = TranscribeInput {};
         if self.model_views[self.chosen].is_ready() {
-            self.reach = Reach::Everything;
+            // Файлы могли удалить мимо программы: тогда это скажет сама служба.
+            self.asked = Some(window.order(TRANSCRIBE, &listen));
             return;
         }
         let catalogue = self.models.catalogue();
         let set = [&catalogue.speech[self.chosen], &catalogue.words].into_iter();
         let missing: Vec<_> = set.filter(|model| self.models.missing(model) > 0).collect();
-        self.fetch = Some(Fetch {
-            fetching: Fetching::begin(&missing, window),
-            then_listen: true,
-        });
+        let fetching = Fetching::begin(&missing, window);
+        self.asked = Some(window.order_after(fetching.work(), TRANSCRIBE, &listen));
+        self.fetch = Some(fetching);
     }
 
     fn stop(&mut self, window: &WindowController) {
-        // Скачанное остаётся на диске.
-        if let Some(fetch) = self.fetch.take() {
-            fetch.fetching.stop(window);
-        }
-        self.reach = Reach::Stored;
         self.failure = None;
-        self.is_ordered = false;
+        // Скачанное остаётся на диске.
+        if let Some(fetching) = self.fetch.take() {
+            fetching.stop(window);
+        }
+        if let Some(asked) = self.asked.take() {
+            window.stop_work(&asked);
+        }
+        if self.speech.listens() || self.speech.refusal().is_some() {
+            window.order(STOP, &StopInput {});
+        }
     }
 
     /// Модель сменили в настройках. `None` — берут самую точную, как при запуске.
@@ -195,30 +179,35 @@ impl TranscriptDesk {
         true
     }
 
-    fn follow_download(&mut self, window: &WindowController) {
-        let looked = self.fetch.as_ref().map(|own| own.fetching.look(window));
-        self.fetched = match looked {
-            None => None,
-            Some(Fetched::Underway { done, total }) => Some((done, total)),
-            Some(ended) => {
-                let then_listen = self.fetch.take().is_some_and(|fetch| fetch.then_listen);
-                match ended {
-                    Fetched::Here => {
-                        if then_listen {
-                            self.reach = Reach::Everything;
-                        }
-                        self.is_ordered = false;
-                    }
-                    Fetched::Failed(why) => self.failure = Some(why),
-                    Fetched::Stopped | Fetched::Underway { .. } => {}
-                }
-                None
+    /// Чем кончились просьбы. Причина у человека одна: не скачалось — о том, что слушать нечем, уже не говорят.
+    fn follow_orders(&mut self, window: &WindowController) {
+        self.fetched = None;
+        match self.fetch.as_ref().map(|own| own.look(window)) {
+            Some(Fetched::Underway { done, total }) => self.fetched = Some((done, total)),
+            Some(Fetched::Here) => self.fetch = None,
+            Some(Fetched::Stopped) => (self.fetch, self.asked) = (None, None),
+            Some(Fetched::Failed(why)) => {
+                self.failure = Some(why);
+                (self.fetch, self.asked) = (None, None);
             }
-        };
+            None => {}
+        }
+        if self.fetch.is_some() {
+            return;
+        }
+        let ended = self.asked.as_ref().map(|asked| window.work_state(asked));
+        match ended {
+            Some(JobState::Failed { refusal }) => {
+                self.failure = Some(window.refusal_text(&refusal));
+                self.asked = None;
+            }
+            Some(state) if state.is_over() => self.asked = None,
+            _ => {}
+        }
     }
 
-    /// Держит заказ и строки вровень с монтажом. Пока на вкладку не смотрят и ни о чём не
-    /// просили, диск не трогается.
+    /// Держит строки вровень с монтажом. Пока на вкладку не смотрят и ни о чём не просили, диск не
+    /// трогается.
     fn follow(
         &mut self,
         window: &WindowController,
@@ -226,23 +215,35 @@ impl TranscriptDesk {
         is_watched: bool,
     ) {
         self.follow_models();
-        self.follow_download(window);
+        self.follow_orders(window);
         let fixes = window.document().speech_fixes();
-        // Модель могло скачать другое окно программы.
+        // Модель могла скачать другая программа.
         if is_watched && !self.is_watched && self.fetch.is_none() {
             self.models.ask_to_look();
         }
         self.is_watched = is_watched;
+        if is_watched {
+            self.speech.is_needed();
+        }
         let Some(montage) = montage else { return };
-        if !is_watched && self.reach == Reach::Stored {
+        if !is_watched && !self.speech.listens() {
             return;
         }
-        let is_known = self.considered.as_ref().is_some_and(|known| {
+        let known = self.considered.as_ref();
+        if known.is_some_and(|known| known.offline != *montage.offline) {
+            self.speech.files_have_changed();
+        }
+        let is_known = known.is_some_and(|known| {
             Arc::ptr_eq(&known.plan, montage.plan)
                 && Arc::ptr_eq(&known.automation, montage.automation)
                 && known.offline == *montage.offline
                 && known.fixes.is_same(fixes)
         });
+        let transcripts = self.speech.transcripts();
+        if is_known && transcripts.is_same(&self.transcripts) {
+            return;
+        }
+        let spoken = SpokenMontage::new(montage.plan, montage.automation, montage.offline, fixes);
         if !is_known {
             self.considered = Some(Considered {
                 plan: montage.plan.clone(),
@@ -250,68 +251,49 @@ impl TranscriptDesk {
                 offline: montage.offline.clone(),
                 fixes: fixes.clone(),
             });
-            self.is_ordered = false;
-        }
-        let spoken = SpokenMontage::new(montage.plan, montage.automation, montage.offline, fixes);
-        if !self.is_ordered && self.failure.is_none() {
-            let needs = spoken.needs(montage.position);
-            self.clips = if !needs.is_empty() {
+            self.clips = if !spoken.needs(montage.position).is_empty() {
                 SpeechClips::Present
             } else if spoken.has_music() {
                 SpeechClips::OnlyMusic
             } else {
                 SpeechClips::Absent
             };
-            let model = &self.models.catalogue().speech[self.chosen];
-            let listener = Listener {
-                model: model.id.clone(),
-                files: self.models.folder(model),
-                words: self
-                    .has_words
-                    .then(|| self.models.folder(&self.models.catalogue().words)),
-                shelf: self.speech.shelf(),
-            };
-            self.speech.want(listener, needs, self.reach);
-            self.is_ordered = true;
         }
-        let transcripts = self.speech.transcripts();
-        if !is_known || !transcripts.is_same(&self.transcripts) {
-            let SpokenText { lines, seams } = spoken.text(&transcripts);
-            (self.lines, self.seams) = (lines.into(), seams.into());
-            self.transcripts = transcripts;
-        }
-        if self.failure.is_none()
-            && let Some(SpeechProgress::Failed(error)) = self.speech.progress()
-        {
-            self.failure = Some(speech_error_text(&error));
-        }
+        let SpokenText { lines, seams } = spoken.text(&transcripts);
+        (self.lines, self.seams) = (lines.into(), seams.into());
+        self.transcripts = transcripts;
     }
 
-    fn stage(&self) -> TranscriptStage {
+    fn stage(&self, window: &WindowController) -> TranscriptStage {
         if let Some((done, total)) = self.fetched {
             return TranscriptStage::Downloading { done, total };
         }
-        if let Some(reason) = &self.failure {
-            return TranscriptStage::Failed(reason.clone());
+        let refusal = || self.speech.refusal().map(|why| window.refusal_text(&why));
+        // Просьба уже есть, а прежняя причина ещё на месте: её начнут, и причина пропадёт.
+        let failure = self.failure.clone();
+        let failure = failure.or_else(|| self.asked.is_none().then(refusal).flatten());
+        if let Some(reason) = failure {
+            return TranscriptStage::Failed(reason);
         }
-        match (self.speech.progress(), self.reach) {
+        let listens = self.asked.is_some() || self.speech.listens();
+        match self.speech.progress() {
             // Текст есть, но без мест слов: их предложат найти.
-            (Some(SpeechProgress::Ready), _) if self.has_words || self.lines.is_empty() => {
+            Some(SpeechProgress::Ready) if self.has_words || self.lines.is_empty() => {
                 TranscriptStage::Done
             }
-            (Some(SpeechProgress::Working(share)), Reach::Everything) => {
-                TranscriptStage::Listening(share)
-            }
+            Some(SpeechProgress::Working(share)) if listens => TranscriptStage::Listening(share),
+            // Просьба ждёт своей очереди.
+            _ if self.asked.is_some() => TranscriptStage::Listening(0.0),
             // Чтение готового с диска мгновенно: говорить о нём незачем.
             _ => TranscriptStage::Idle,
         }
     }
 
-    fn view(&self) -> TranscriptView {
+    fn view(&self, window: &WindowController) -> TranscriptView {
         TranscriptView {
             models: self.model_views.clone(),
             chosen: self.chosen,
-            stage: self.stage(),
+            stage: self.stage(window),
             clips: self.clips,
             lines: self.lines.clone(),
             subtitles: SubtitlesView::default(),
@@ -328,39 +310,29 @@ impl TranscriptDesk {
     /// Дослушивает всё, чего ещё не слышали. Скачивать без прямой просьбы нельзя: модели весят
     /// гигабайты.
     pub(super) fn listen_to_the_rest(&mut self, window: &WindowController) {
-        if self.reach == Reach::Stored && self.fetch.is_none() {
-            self.models.ask_to_look();
+        if !self.speech.listens() && self.asked.is_none() {
             self.follow_models();
             if self.model_views[self.chosen].is_ready() {
                 self.start(window);
             }
         }
     }
-
-    /// Закрытие окна не ждёт видеокарты.
-    pub(super) fn shutdown(&mut self) {
-        self.speech.stop();
-    }
 }
 
 impl EditorApp {
-    pub(super) fn follow_transcript(&mut self, context: &egui::Context) {
+    /// Раз в кадр. Будит окно ядро: о доле своих работ оно рассказывает само.
+    pub(super) fn follow_transcript(&mut self) {
         let is_watched = self.workspace.memory().library_visible
             && self.state.library.tab == LibraryTab::Subtitles;
         let montage = self.playback.montage(self.sound.automation());
         self.transcript
             .follow(&self.controller, montage, is_watched);
-        self.state.transcript = self.transcript.view();
+        self.state.transcript = self.transcript.view(&self.controller);
         if is_watched {
             self.state.transcript.subtitles = self.subtitles_view();
             self.state.transcript.music = self.music_on_montage();
         }
         self.follow_gaps(is_watched);
-        // О скачивании расскажет ядро, а доля прослушанного меняется молча.
-        let is_moving = matches!(self.state.transcript.stage, TranscriptStage::Listening(_));
-        if is_watched && is_moving {
-            context.request_repaint_after(self.config.background.cleaning_interval);
-        }
     }
 
     /// Перечитывает расшифровку, хотя вкладка с ней может быть и закрыта: слушать новое это не начинает, а расслышанное раньше
@@ -368,7 +340,7 @@ impl EditorApp {
     pub(super) fn read_transcript(&mut self) {
         let montage = self.playback.montage(self.sound.automation());
         self.transcript.follow(&self.controller, montage, true);
-        self.state.transcript = self.transcript.view();
+        self.state.transcript = self.transcript.view(&self.controller);
     }
 
     pub(super) fn apply_transcript_action(&mut self, action: TranscriptAction) {

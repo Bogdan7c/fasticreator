@@ -7,10 +7,10 @@ use super::*;
 // Недоступный раздел отклоняется сразу и с той причиной, которую назвал исполнитель.
 #[test]
 fn unsupported_feature_is_refused_with_the_reason_the_provider_named() {
-    // Исполнитель объявляет формы волны недоступными.
+    // Исполнитель объявляет миниатюры недоступными.
     let capabilities = MediaCapabilities::all_supported().with(
         // Раздел, который недоступен.
-        MediaFeature::Waveform,
+        MediaFeature::Thumbnails,
         // Причина недоступности приходит от исполнителя.
         Capability::Unsupported(UnavailableReason::NotImplemented),
     );
@@ -19,21 +19,8 @@ fn unsupported_feature_is_refused_with_the_reason_the_provider_named() {
         capabilities,
         MockScenario::default(),
     )));
-    // Просим недоступную форму волны.
-    let refused = media_service.submit(
-        // Намерение запрашивает форму волны разрешённого audio source.
-        MediaIntent::Waveform {
-            // Provider получает путь source без доступа к Project.
-            source: ResolvedMediaSource::new(media(2)).with_asset_path(
-                MediaPath::new("/media/unsupported-waveform.wav")
-                    .expect("unsupported waveform test path is non-empty"),
-            ),
-            // Диапазон источника.
-            range: range(0.0, 1.0),
-        },
-        // Запрос подаётся в начале работы.
-        clock(0.0),
-    );
+    // Просим недоступную миниатюру.
+    let refused = media_service.submit(thumbnail(2, 0.0), clock(0.0));
     // Отказ приходит с причиной, названной исполнителем, а не с общим «нельзя».
     assert_eq!(
         refused,

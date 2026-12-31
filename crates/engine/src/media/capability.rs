@@ -10,22 +10,19 @@ pub enum MediaFeature {
     SourceAnalysis,
     // Миниатюры источника на заданном времени.
     Thumbnails,
-    // Форма волны звука по диапазону источника.
-    Waveform,
 }
 
 // Нумерация разделов: ей пользуется только тестовый исполнитель для таблиц «раздел → значение».
 #[cfg(any(test, feature = "test-support"))]
 impl MediaFeature {
     // Число разделов: размер таблиц.
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 2;
 
     // Номер раздела совпадает с порядком в перечислении.
     pub const fn index(self) -> usize {
         match self {
             Self::SourceAnalysis => 0,
             Self::Thumbnails => 1,
-            Self::Waveform => 2,
         }
     }
 }
@@ -66,8 +63,6 @@ pub struct MediaCapabilities {
     source_analysis: Capability,
     // Миниатюры.
     thumbnails: Capability,
-    // Форма волны.
-    waveform: Capability,
 }
 
 // Реализация сборки и чтения таблицы возможностей.
@@ -80,8 +75,6 @@ impl MediaCapabilities {
             source_analysis: Capability::Supported,
             // Миниатюры.
             thumbnails: Capability::Supported,
-            // Форма волны.
-            waveform: Capability::Supported,
         }
     }
 
@@ -93,8 +86,6 @@ impl MediaCapabilities {
             MediaFeature::SourceAnalysis => self.source_analysis,
             // Миниатюры.
             MediaFeature::Thumbnails => self.thumbnails,
-            // Форма волны.
-            MediaFeature::Waveform => self.waveform,
         }
     }
 
@@ -112,11 +103,6 @@ impl MediaCapabilities {
             // Миниатюры.
             MediaFeature::Thumbnails => Self {
                 thumbnails: capability,
-                ..self
-            },
-            // Форма волны.
-            MediaFeature::Waveform => Self {
-                waveform: capability,
                 ..self
             },
         }

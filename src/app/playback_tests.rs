@@ -1,10 +1,7 @@
 //! Плеер глазами пользователя: команды панелей, кадр в превью и подписи.
 use super::*;
 use crate::effect_trial::KnownEffects;
-use crate::engine::{
-    fake::FakePlayback, mask_making::CutoutFrames, shelves::Shelves,
-    voice_cleaning::fake::FakeVoiceCleaning,
-};
+use crate::engine::{fake::FakePlayback, mask_making::CutoutFrames, shelves::Shelves};
 use crate::test_support::DirectEdits;
 use crate::{
     app::tests::{raw_input, run_frame},
@@ -306,7 +303,6 @@ impl RealPlayback {
         let mut playback = Self {
             bridge: PlaybackBridge::new(
                 device,
-                Box::new(FakeVoiceCleaning::default()),
                 ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),

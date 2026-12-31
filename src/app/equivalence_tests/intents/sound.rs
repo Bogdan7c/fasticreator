@@ -1,7 +1,11 @@
 //! Звук, музыка и правки по речи.
 use super::*;
 use crate::{
-    app::{speech_edit_tests::click_word, transcript_tests},
+    app::{
+        equivalence_tests::start::{TONE, id},
+        speech_edit_tests::click_word,
+        transcript_tests,
+    },
     model::performance::Performance,
 };
 use media_engine::{
@@ -20,6 +24,8 @@ pub(super) const ALL: &[&Intent] = &[
     &PATTERN_LENGTH,
     &INSTRUMENT_NAME,
     &CUT_WORD,
+    &EVEN_VOICE,
+    &SOLO,
 ];
 
 /// Что звучит в тоне стенда по словам распознавателя: четыре слова по полсекунды с первой секунды.
@@ -38,6 +44,23 @@ const MUTE: Intent = Intent {
     ends: DONE,
 };
 
+/// Звук: слушать одну дорожку.
+const SOLO: Intent = Intent {
+    name: "слушать одну дорожку",
+    covers: &["track.set_solo"],
+    start: Start::plain,
+    hand: |window, _| {
+        // Звуковая дорожка в проекте одна, а подпись кнопки кончается её именем.
+        window.harness.get_by_label_contains("Solo ").click();
+        window.settle();
+    },
+    program: |speaker, start| {
+        let input = json!({ "track": start.track_of(start.tone), "solo": true });
+        ask(speaker, "track.set_solo", input)
+    },
+    ends: DONE,
+};
+
 /// Звук: уравнять громкость под подкаст. Это служба ядра: рука жмёт кнопку, программа заказывает работу и ждёт конца.
 const BALANCE: Intent = Intent {
     name: "уравнять звук",
@@ -50,7 +73,11 @@ const BALANCE: Intent = Intent {
             window.app().state.balance_progress.is_none()
         });
     },
-    program: |speaker, _| speaker.work("sound.balance", json!({ "loudness": -16.0 })),
+    program: |speaker, _| {
+        speaker
+            .work("sound.balance", json!({ "loudness": -16.0 }))
+            .map(drop)
+    },
     ends: DONE,
 };
 
@@ -209,6 +236,33 @@ pub(super) const CUT_WORD: Intent = Intent {
     },
     ends: DONE,
 };
+
+/// Звук: голос клипа ровнее. Очистка от шума лежит рядом, той же командой, но чистый звук готовят потом, и сличать до него нечего.
+const EVEN_VOICE: Intent = Intent {
+    name: "ровный голос",
+    covers: &["clip.set_voice_care"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, TONE);
+        type_number(window, "Even voice", "50");
+    },
+    program: |speaker, start| {
+        let care = json!({ "evenness": 50.0, "cleaning": 0.0 });
+        let input = json!({ "clip": id(start.tone), "care": care });
+        ask(speaker, "clip.set_voice_care", input)
+    },
+    ends: DONE,
+};
+
+#[test]
+fn a_track_is_heard_alone_by_every_way() {
+    all_ways_agree(&SOLO);
+}
+
+#[test]
+fn a_voice_is_evened_by_every_way() {
+    all_ways_agree(&EVEN_VOICE);
+}
 
 #[test]
 fn a_balance_is_the_same_by_every_way() {

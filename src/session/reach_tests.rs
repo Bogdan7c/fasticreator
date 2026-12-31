@@ -17,12 +17,14 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 40] = [
+const WHOLE: [&str; 45] = [
+    "cache.clear",
     "cache.clips",
     "cache.formats",
     "cache.frames",
     "cache.measure",
     "cache.progress",
+    "cache.tidy",
     "diagnostics.capture",
     "diagnostics.captured_numbers",
     "diagnostics.captured_picture",
@@ -58,13 +60,20 @@ const WHOLE: [&str; 40] = [
     "shelf.list",
     "shelf.remove",
     "shelf.rename",
+    "speech.status",
+    "speech.stop",
+    "speech.transcribe",
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 33] = [
+const ONE_VARIANT: [&str; 47] = [
     "cache.prepare",
+    "captions.export",
     "color.path",
     "color.scopes",
+    "drawing.import",
+    "drawing.problems",
+    "drawing.refresh",
     "engine.physics",
     "export.list",
     "export.video",
@@ -72,6 +81,8 @@ const ONE_VARIANT: [&str; 33] = [
     "history.revert",
     "masks.cut_out",
     "masks.progress",
+    "media.import",
+    "media.imports",
     "media.source.relink",
     "motion.heard",
     "project.frame",
@@ -81,8 +92,14 @@ const ONE_VARIANT: [&str; 33] = [
     "shelf.put",
     "sound.balance",
     "sound.events",
+    "sound.hear",
     "sound.measure",
     "sound.route",
+    "speech.gaps",
+    "speech.words",
+    "table.import",
+    "table.problems",
+    "table.refresh",
     "tracking.object.repair",
     "tracking.object.search",
     "tracking.path",
@@ -95,6 +112,8 @@ const ONE_VARIANT: [&str; 33] = [
     "variant.make",
     "variant.remove",
     "variant.rename",
+    "voice.clean",
+    "voice.status",
 ];
 /// Новой ветки ещё нет, и назвать её в выдаче нельзя: завести её можно только по праву без ограничения по веткам.
 const NOT_BORN_YET: &str = "variant.make";

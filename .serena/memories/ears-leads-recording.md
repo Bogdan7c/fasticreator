@@ -2,7 +2,7 @@
 
 ## Ears `crates/document/src/model/ear/`
 - `Ear` = what a motion or a knob listens to (`EarSource`, frequency range, `Hears::Beats|Loudness`, quiet, fade, delay, spread). Knobs in `model/knobs/ear.toml`.
-- Sound of a file: `media-engine/analysis/bands.rs` (`SoundBands`, 24 log bands, 100 steps/s). No disk cache: 10 min take ~0.5 s. Document gets it through trait `SoundSpectrum` (`engine/ears.rs`).
+- Sound of a file: `media-engine/analysis/bands.rs` (`SoundBands`, 24 log bands, 100 steps/s). No disk cache: 10 min take ~0.5 s. Document gets it through trait `SoundSpectrum` (`engine/ears.rs`) from the service `sound.hear`.
 - Loudness is judged by the USED parts of a file on the track (`project/ears.rs::weigh`), not by the whole file.
 - `Project::tie_together()` = `tie_ears` + `tie_leads`. The controller calls it in `settle()` after EVERY document change; background helpers (export, cache) call `engine::ears::hear_for_motions`. Any new way to replace the document must go through `settle`, otherwise motions hear nothing.
 

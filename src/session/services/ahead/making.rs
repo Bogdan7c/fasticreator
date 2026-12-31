@@ -121,6 +121,10 @@ pub(super) fn do_one(
                 let Some(_writing) = hold_shelf(piece, underway) else {
                     return Err(left());
                 };
+                if piece.shelf().is_some() {
+                    // Диск от готового заполняется быстро.
+                    tools.media.memory.cache.has_grown();
+                }
                 if arrived(piece, &kept, underway) || !was_cleared() {
                     let effort = effort_of(piece, document);
                     if let (Some(timing), Some(effort)) = (timing, effort) {
@@ -149,6 +153,14 @@ fn eras_of(piece: &Piece, underway: &Underway<'_>) -> Vec<u64> {
     let gates = &underway.tools().ahead.gates;
     let shelves = piece.made_from().iter().copied().chain(piece.shelf());
     shelves.map(|shelf| gates.era(shelf)).collect()
+}
+
+/// Готовить дальше — значит выбрасывать нужное. Об этом говорит и окно, а без него служба смотрит сама.
+pub(super) fn is_cache_full(underway: &Underway<'_>) -> bool {
+    let tools = underway.tools();
+    let limit = underway.settings().media.cache.limit;
+    let is_told = tools.ahead.known.preparing.obstacles().is_cache_full;
+    is_told || tools.media.memory.cache.is_full(limit)
 }
 
 /// `None` — велели остановиться раньше, чем полка освободилась.
@@ -335,14 +347,13 @@ impl<'a> Work<'a> {
         lacking: &dyn Fn() -> Result<Lacking, Refusal>,
         say: &mut dyn FnMut(f32),
     ) -> Result<Vec<Value>, Refusal> {
-        let preparing = &self.underway.tools().ahead.known.preparing;
         let mut tried = HashSet::new();
         loop {
             let (pieces, totals) = lacking()?;
             let next = pieces
                 .into_iter()
                 .find(|piece| !tried.contains(&piece.key()));
-            let next = next.filter(|_| !preparing.obstacles().is_cache_full);
+            let next = next.filter(|_| !is_cache_full(self.underway));
             let Some(piece) = next else {
                 return Ok(totals);
             };

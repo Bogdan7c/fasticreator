@@ -105,7 +105,20 @@ fn everything_outside_the_document_is_in_the_guide() {
     assert!(actions >= 6, "действий мало: {actions}");
     let resources = of_kind(CapabilityKind::Resource);
     let readings = of_kind(CapabilityKind::Query).filter(|one| {
-        let mut owners = ["cache.", "diagnostics.", "engine.", "models."].into_iter();
+        let mut owners = [
+            "cache.",
+            "diagnostics.",
+            "drawing.problems",
+            "engine.",
+            "media.imports",
+            "models.",
+            "speech.gaps",
+            "speech.status",
+            "speech.words",
+            "table.problems",
+            "voice.status",
+        ]
+        .into_iter();
         owners.any(|owner| one.id.starts_with(owner))
     });
     let named: Vec<&str> = resources

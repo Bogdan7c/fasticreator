@@ -23,8 +23,8 @@ use crate::model::ids::MediaId;
 use crate::model::media::MediaKind;
 // Импортируем размер кадра и качество preview: намерение обязано содержать оба значения проекта.
 use crate::model::settings::FrameSize;
-// Импортируем точное время и диапазон источника для намерений.
-use crate::model::time::{Time, TimeRange};
+// Импортируем точное время для намерений.
+use crate::model::time::Time;
 
 // Модуль тестов службы очереди и актуальности ответов.
 mod service;
@@ -45,12 +45,6 @@ fn frame_size() -> FrameSize {
 fn at(seconds: f64) -> Time {
     // Тестовое время конечно, поэтому перевод не может отказать.
     Time::try_from_secs_f64(seconds).expect("тестовое время конечно")
-}
-
-// Собираем диапазон источника для запросов формы волны.
-fn range(start: f64, end: f64) -> TimeRange {
-    // Диапазон задан концом позже начала, поэтому проверка модели проходит.
-    TimeRange::new(at(start), at(end)).expect("тестовый диапазон задан концом позже начала")
 }
 
 // Собираем часы службы из секунд.

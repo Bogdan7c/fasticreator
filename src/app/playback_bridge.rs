@@ -36,7 +36,6 @@ use crate::{
         },
         steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
         to_media_time, to_project_time,
-        voice_cleaning::VoiceCleaning,
     },
     model::{
         ear::HeardSounds,
@@ -59,7 +58,6 @@ use crate::{
 use kernel::reasons;
 use media_engine::steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress};
 use media_engine::{
-    cleaning::CleaningProgress,
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
     error::EngineError,
@@ -204,7 +202,6 @@ pub(super) struct PlaybackBridge {
     /// вернуться к документу.
     trial: Option<Arc<ShortenedMontage>>,
     builder: TimelineBuilder,
-    voices: Box<dyn VoiceCleaning>,
     /// Вырезанные предметы и то, что проходит перед поверхностями. Делают их службы.
     masks: ReadyMasks,
     /// Пути камеры без тряски.
@@ -260,7 +257,6 @@ impl PlaybackBridge {
 
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
-        voices: Box<dyn VoiceCleaning>,
         masks: ReadyMasks,
         steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
@@ -275,7 +271,6 @@ impl PlaybackBridge {
             pace: PaceNews::default(),
             trial: None,
             builder: TimelineBuilder::default(),
-            voices,
             masks,
             steady,
             steady_seen: None,
@@ -303,8 +298,6 @@ impl PlaybackBridge {
     /// Останавливает потоки проигрывателя и возвращает видеокарте все кадры.
     pub(super) fn shutdown(&mut self) {
         self.device = None;
-        // Начатая минута бросается на полпути: закрытие её не ждёт.
-        self.voices.want(Vec::new());
         self.steady.want(Vec::new());
         self.arrived = None;
         self.to_carry = None;
@@ -332,7 +325,6 @@ impl PlaybackBridge {
 
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.
     pub(super) fn forget_ready_work(&mut self) {
-        self.voices.want(Vec::new());
         self.steady.want(Vec::new());
         self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
@@ -614,7 +606,6 @@ impl PlaybackBridge {
             &permits,
         ));
         self.built = Some((timeline.clone(), output));
-        self.voices.want(timeline.voices_to_clean(self.position));
         let views = looks.into_iter().filter_map(|wanted| {
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
             let timeline =
@@ -830,7 +821,6 @@ impl PlaybackBridge {
             (self.effects.is_picture_waiting(), WindowAwaits::EffectTrial),
             (self.awaits_steady, WindowAwaits::SteadyPath),
             (self.awaits_physics(), WindowAwaits::Physics),
-            (self.awaits_voice(), WindowAwaits::CleanVoice),
         ]
         .into_iter()
         .filter_map(|(is_so, what)| is_so.then_some(what))
@@ -852,14 +842,15 @@ impl PlaybackBridge {
         montage.is_none_or(|own| own.is_known_until(own.duration))
     }
 
-    /// Звучит ли под плейхедом голос, который ещё не вычистили. Спрашивают ту же очередь очистки, что и инспектор.
-    fn awaits_voice(&self) -> bool {
-        let is_noisy = |clip: &u64| {
-            let progress = self.voices.progress(ClipId::from_value(*clip));
-            progress.is_some_and(|progress| progress != CleaningProgress::Ready)
-        };
+    /// Клипы, чьи голоса велено чистить и которые звучат под плейхедом, вместе с теми, что внутри составных.
+    pub(super) fn voices_heard(&self) -> Vec<ClipId> {
         let montage = self.built.as_ref().map(|(montage, _)| montage);
-        montage.is_some_and(|own| own.voices_at(self.position).iter().any(is_noisy))
+        let clips = montage.map(|own| own.voices_at(self.position));
+        clips
+            .into_iter()
+            .flatten()
+            .map(ClipId::from_value)
+            .collect()
     }
 
     /// Размер кадра монтажа, по которому рисуют.
@@ -891,11 +882,6 @@ impl PlaybackBridge {
             }
             self.sources = sources;
         }
-    }
-
-    /// Как идёт очистка голоса клипа. `None`: клип о ней не просил.
-    pub(super) fn cleaning_progress(&self, clip: ClipId) -> Option<CleaningProgress> {
-        self.voices.progress(clip)
     }
 
     /// Рядом с каким файлом проекта искать закреплённую физику.

@@ -35,7 +35,7 @@ use crate::model::{
     ids::{ClipId, CompoundId, MediaId},
     media::MediaKind,
     project::{ClipContent, ClipMotion},
-    settings::{AudioSettings, FrameSize},
+    settings::{AudioSettings, FrameSize, ProjectSettings},
     speed_curve::{self, SoundPitch},
     time::{TICKS_PER_SECOND, Time, TimeRange},
 };
@@ -326,8 +326,8 @@ fn montage_timeline(
 }
 
 /// Сколько каналов сводит движок.
-fn sound_channels(plan: &PlaybackPlan) -> u16 {
-    plan.settings().audio().channels().min(MOST_CHANNELS)
+pub(crate) fn sound_channels(settings: ProjectSettings) -> u16 {
+    settings.audio().channels().min(MOST_CHANNELS)
 }
 
 /// Звуковые дорожки и их высота, считая снизу.
@@ -495,7 +495,7 @@ impl<'plan> Materials<'plan> {
     fn audio_format(&self) -> AudioFormat {
         AudioFormat {
             sample_rate: self.plan.settings().audio().sample_rate_hz(),
-            channels: sound_channels(self.plan),
+            channels: sound_channels(self.plan.settings()),
         }
     }
 
@@ -602,7 +602,7 @@ impl<'plan> Materials<'plan> {
         Some(VoiceCleaning {
             voice: VoiceFile {
                 source: source.clone(),
-                channels: sound_channels(self.plan),
+                channels: sound_channels(self.plan.settings()),
                 shelf: self.shelves.voices.clone(),
             },
             strength: clip.voice_care().cleaning() / 100.0,

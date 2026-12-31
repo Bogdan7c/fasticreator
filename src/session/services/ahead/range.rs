@@ -4,7 +4,7 @@
 //! отпечаток узнаёт он сам.
 use super::{
     helper::Pace,
-    making::{LOOKS_EVERY, Work, do_one, told},
+    making::{LOOKS_EVERY, Work, do_one, is_cache_full, told},
     pieces::{Piece, UnseenPart},
 };
 use crate::{
@@ -275,7 +275,7 @@ impl<'a> Parts<'a> {
                 }
                 Now::Missing(print) => print,
             };
-            if is_playback && known.preparing.obstacles().is_cache_full {
+            if is_playback && is_cache_full(underway) {
                 tally.missing += 1;
                 continue;
             }

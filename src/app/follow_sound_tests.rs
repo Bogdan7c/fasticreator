@@ -8,8 +8,6 @@ use crate::test_support::DirectEdits;
 use crate::workspace::PitchSettings;
 use crate::{
     editor::{DocumentOrigin, EditorCommand},
-    engine::provider::{EngineMediaProvider, ProviderSettings},
-    media::MediaService,
     model::{
         ear::EarSource,
         ids::{ClipId, TrackId},
@@ -22,11 +20,8 @@ use crate::{
 };
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::test_support::{gpu, media};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use media_engine::test_support::media;
+use std::time::{Duration, Instant};
 
 /// Каждую секунду — удар на 55 Гц, а всё остальное время — тихий писк.
 fn beats() -> std::path::PathBuf {
@@ -57,11 +52,6 @@ fn scene() -> Scene {
     let song = ClipSpec::media_stream("beats", source, audio, range, Time::ZERO, Speed::NORMAL);
     let song = project.add_clip(music, song).unwrap();
     let mut window = Window::new();
-    let settings = ProviderSettings {
-        still_duration: seconds(5.0),
-    };
-    let provider = EngineMediaProvider::new(gpu(), Arc::new(|| {}), settings).unwrap();
-    window.app().media = MediaService::new(Box::new(provider));
     window.app().replace_document(project, DocumentOrigin::New);
     window.app().state.select_clip(clips[0]);
     window.settle();

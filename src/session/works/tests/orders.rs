@@ -52,6 +52,48 @@ fn the_window_does_not_wait_for_its_order() {
     assert_eq!(why(&state(&refused)), reasons::ACTION_UNKNOWN);
 }
 
+/// Просьба вслед за другой ждёт её и тогда, когда ту ещё составляют, а окно в это время свободно. Сняли первую — кончается и вторая, и следить за этим некому и не надо. Первую не
+/// взяли вовсе — причина у обеих одна.
+#[test]
+fn an_order_follows_another_without_the_window() {
+    let bench = Bench::new();
+    let session = bench.host.session();
+    let waker = session.ear(bench.owner).unwrap().waker();
+    let clerk = Clerk::new(session.clone(), bench.owner, waker);
+    let action = |action: &str, key: &str| Action {
+        operation: OperationId::new(format!("window-{key}")).unwrap(),
+        seen: Some(session.view(bench.owner).unwrap().event),
+        action: action.to_owned(),
+        input: json!({}),
+    };
+    let state = |ticket: &Ticket| ticket.state(&session, bench.owner);
+    let wait_for = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let first = clerk.ask(action("sound.ponder", "first"));
+    bench.thinks.wait_for_work();
+    let second = clerk.ask_after(&first, action("speech.stop", "second"));
+    assert_eq!(state(&second), JobState::Queued { ahead: None });
+    assert_eq!(second.job(), None, "первой ещё нет, и стоять не за кем");
+    bench.thinks.open();
+    wait_for("места в очереди", &|| second.job().is_some());
+    wait_for("первой", &|| is_running(&state(&first)));
+    assert!(!state(&second).is_over());
+    first.give_up(&session, bench.owner);
+    wait_for("второй", &|| state(&second).is_over());
+    assert_eq!(why(&state(&second)), reasons::JOB_DEPENDENCY_FAILED);
+
+    let refused = clerk.ask(action("sound.no_such_service", "refused"));
+    let after = clerk.ask_after(&refused, action("speech.stop", "after"));
+    wait_for("отказа", &|| state(&after).is_over());
+    assert_eq!(why(&state(&after)), reasons::ACTION_UNKNOWN);
+    assert_eq!(after.job(), None);
+}
+
 /// Просьбы, которые зависли, копятся не без конца.
 #[test]
 fn stuck_orders_do_not_pile_up() {

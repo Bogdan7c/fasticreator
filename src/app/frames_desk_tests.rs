@@ -314,10 +314,8 @@ fn a_hand_on_a_slider_makes_the_work_wait_and_a_full_cache_stops_it() {
     let limit = bench.window.app().workspace().settings().storage.limit();
     let mut usage = crate::engine::cache_care::CacheUsage::default();
     usage.0[0] = limit;
-    bench.window.app().state.settings.cache = Some(usage);
+    bench.window.app().engine_ports.cache().fill().knows(usage);
     let started = bench.maker().started.len();
-    // Уборка в этом окне ходит по пустой папке: её ответ не должен прийти раньше проверки.
-    bench.window.app().cache_checked_at = Some(f64::MAX);
     bench.window.harness.step();
     bench.maker().events = vec![CacheEvent::Ended(Err(Stop::from("No space".to_owned())))];
     until(

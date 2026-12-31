@@ -2,19 +2,25 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::ahead::{Ahead, KnownAhead},
-    services::objects::ObjectMemory,
+    services::{
+        ahead::{Ahead, KnownAhead},
+        media::{
+            Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
+            speech::Speech, voice::by_network,
+        },
+        objects::ObjectMemory,
+    },
     works::{
-        Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
-        examine_files, tools::Afresh,
+        Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
+        attention::Attention, examine_files,
     },
 };
 use crate::{
     black_box::BlackBox,
+    drawings::fonts_with,
     engine::{
         ahead::{KnownFrames, KnownProxies},
-        cache_gate::CacheGates,
-        cache_kind::CacheKind,
+        cache_care::CacheCare,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
@@ -22,6 +28,7 @@ use crate::{
             exports::{ExportActions, ExportWorker, OwnerReads},
         },
         shelves::Shelves,
+        speech::Hearing,
     },
     export::{ExportDesk, ExportJobId, HelperProcess},
     model::time::Time,
@@ -67,10 +74,12 @@ impl EnginePorts {
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
         let attention = Attention::new(desk.clone());
+        let cache = CacheCare::of("/nonexistent".into());
+        let afresh = Afresh::default();
         let tools = Tools {
             ahead: Ahead::of_helpers(
                 (KnownProxies::absent(), KnownFrames::absent()),
-                &CacheGates::default(),
+                cache.gates(),
                 &attention,
             ),
             workshop: Arc::new(NoEngine),
@@ -80,7 +89,16 @@ impl EnginePorts {
             heard: Default::default(),
             attention,
             drafts: DraftBook::at("/nonexistent".into()),
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts: fonts_with(None),
+                    cache,
+                    cleaner: by_network(),
+                    ear: Arc::new(Hearing::default()),
+                },
+                &afresh,
+            ),
+            afresh,
             objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
@@ -102,13 +120,24 @@ impl EnginePorts {
         &self.works.tools().ahead.known
     }
 
-    /// Кеш очистили: сделанного на диске больше нет, и службы, которые берутся за дело сами, начинают его заново.
-    pub fn forget_prepared(&self) {
-        let tools = self.works.tools();
-        for kind in CacheKind::ALL {
-            tools.ahead.known.cleared(kind);
-        }
-        tools.afresh.all();
+    /// Сколько занято в кеше и не пора ли его прибрать.
+    pub fn cache(&self) -> &CacheShelf {
+        &self.works.tools().media.memory.cache
+    }
+
+    /// Что расслышано в речи и чего ещё хотят.
+    pub fn speech(&self) -> &Speech {
+        &self.works.tools().media.memory.speech
+    }
+
+    /// Какие голоса клипов уже чистые.
+    pub fn voices(&self) -> &CleanVoices {
+        &self.works.tools().media.memory.voices
+    }
+
+    /// Почему не читаются файлы, за которыми идут вещи проекта.
+    pub fn pages(&self) -> &Followed {
+        &self.works.tools().media.memory.pages
     }
 
     /// Что нашли на картинке поиски, которые ещё идут, и как идут маски.

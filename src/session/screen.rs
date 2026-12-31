@@ -20,6 +20,7 @@ use protocol::{
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::json;
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
@@ -128,6 +129,8 @@ pub struct ScreenTold {
     pub awaits: Vec<WindowAwaits>,
     /// Чего из недостающего на кадре само не придёт: маску остановили, или вырезать её нечем. В `lacking` оно есть, а ждать его незачем.
     pub never_comes: BTreeSet<Lack>,
+    /// Голоса под плейхедом, которые вычистить не вышло, и почему.
+    pub failed_voices: Vec<(ClipId, Refusal)>,
     /// Размер кадра проекта.
     pub canvas: Option<PixelSize>,
     pub is_playing: bool,
@@ -197,6 +200,15 @@ struct ShownTold {
     /// Чего ждут: «frame», «playback», «effect_trial», «steady_path», «clean_voice», «physics», «improved_copy», «smooth_frame»,
     /// «object_mask», «cover». Докуда физика посчитана, говорит engine.physics.
     awaits: Vec<String>,
+    /// Голоса под плейхедом, которые вычистить не вышло: звучат они как записаны, и ждать другого незачем. Попробовать снова — voice.clean.
+    failed_voices: Vec<FailedVoice>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FailedVoice {
+    clip: String,
+    /// Тот же отказ, каким кончилась очистка.
+    refusal: Value,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -297,6 +309,14 @@ impl ScreenTold {
                 .map(|(frame, _)| self.draft_because(frame, !awaits.is_empty()))
                 .unwrap_or_default(),
             awaits,
+            failed_voices: {
+                let failed = self.failed_voices.iter();
+                let told = failed.map(|(clip, refusal)| FailedVoice {
+                    clip: clip.name(),
+                    refusal: json!(refusal),
+                });
+                told.collect()
+            },
         }
     }
 

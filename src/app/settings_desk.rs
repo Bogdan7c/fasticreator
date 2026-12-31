@@ -1,13 +1,16 @@
 //! Окно настроек: исполняет его просьбы и присматривает за кешем.
-use super::{EditorApp, black_box_desk::recorder_settings, file_dialogs::FilePurpose};
+use super::{
+    EditorApp, asked_works::AskedFor, black_box_desk::recorder_settings, file_dialogs::FilePurpose,
+};
 use crate::preferences::touched::Touched;
 use crate::{
-    engine::{cache_care::Allowance, cache_folder::cache_home},
+    engine::cache_folder::cache_home,
     model::{
         ids::TrackId, keyframe::Bend, motion::MotionParameter, project::Track,
         sound_care::SoundRole, time::Time,
     },
     personal_home::usual_cache,
+    session::services::media::cache::{CLEAR, ClearInput, FREED},
     state::{
         key_desk::{CurveKind, KeyView},
         motion_sound::MotionSound,
@@ -18,21 +21,13 @@ use crate::{
         settings::{self, SettingsAction, SettingsView},
     },
     workspace::{
-        KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings,
-        facts_for_report, storage::corner_in,
+        KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings, facts_for_report,
     },
 };
 use kernel::Cause;
 use property::Id;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-/// Сколько места держать под новую работу: двадцатую часть предела.
-const fn room_within(limit: u64) -> u64 {
-    limit / 20
-}
+use protocol::JobState;
+use std::{path::PathBuf, sync::Arc};
 
 impl EditorApp {
     pub(super) fn show_settings(&mut self, ui: &mut egui::Ui) {
@@ -84,8 +79,6 @@ impl EditorApp {
 
     pub(super) fn open_settings(&mut self) {
         self.state.settings.open();
-        // Пока окно было закрыто, кеш мог вырасти.
-        self.fit_cache();
     }
 
     /// Панель ключей открывается такой, какой её оставили.
@@ -251,10 +244,6 @@ impl EditorApp {
         if now.black_box != before.black_box {
             self.black_box.apply(recorder_settings(&now.black_box));
         }
-        if now.storage != before.storage {
-            // Место освобождается не сразу: число ещё могут крутить.
-            self.cache_checked_at = None;
-        }
     }
 
     /// Просьба меню или панели. О самом окне — его памяти, остальное — настройкам.
@@ -343,70 +332,61 @@ impl EditorApp {
             SettingsAction::Diagnostics(action) => self.apply_diagnostics(action),
             SettingsAction::Connections(action) => self.apply_connections(action),
             SettingsAction::ClearCache(kind) => {
-                self.is_clearing_cache = true;
-                self.cache_care.clear(kind);
+                self.ask_work(CLEAR, &ClearInput::of(kind), AskedFor::Room);
             }
         }
     }
 
-    pub(super) fn choose_cache_folder(&mut self, chosen: &Path) {
-        self.use_cache_folder(Some(corner_in(chosen)));
+    /// Человек выбрал папку кеша. `corner` — место в ней, которое уже завёл поток диалога.
+    pub(super) fn choose_cache_folder(&mut self, corner: std::io::Result<PathBuf>) {
+        match corner {
+            Ok(corner) => self.use_cache_folder(Some(corner)),
+            Err(error) => self
+                .state
+                .notify(format!("This folder cannot be used: {error}")),
+        }
     }
 
     fn use_cache_folder(&mut self, folder: Option<PathBuf>) {
-        if let Some(folder) = &folder
-            && let Err(error) = std::fs::create_dir_all(folder)
-        {
-            self.state
-                .notify(format!("This folder cannot be used: {error}"));
-            return;
-        }
         self.change_settings(|own| own.storage.folder = folder);
-    }
-
-    fn fit_cache(&self) {
-        let storage = &self.workspace.settings().storage;
-        self.cache_care.tidy(Allowance {
-            limit: storage.limit(),
-            room: room_within(storage.limit()),
-            opened: self.project_opened,
-            keep_outdated: storage.keep_outdated.period(),
-            keep_unused: storage.keep_unused.period(),
-        });
-    }
-
-    /// Кеш вырос: уборка пройдёт при первой возможности.
-    pub(super) fn tidy_cache_soon(&mut self) {
-        self.cache_checked_at = None;
     }
 
     /// Уборка сделала всё, что могла, а места всё равно нет. Готовить кадры дальше — значит
     /// выбрасывать нужное.
     pub(super) fn is_cache_full(&self) -> bool {
         let limit = self.workspace.settings().storage.limit();
-        let usage = self.state.settings.cache;
-        usage.is_some_and(|usage| usage.whole().saturating_add(room_within(limit)) > limit)
+        self.engine_ports.cache().is_full(limit)
     }
 
-    /// Раз в кадр: следит за пределом и узнаёт, сколько места занято.
-    pub(super) fn follow_cache(&mut self, now: f64) {
-        let pause = self.config.background.cache_check_interval.as_secs_f64();
-        let is_time = self.cache_checked_at.is_none_or(|last| now - last > pause);
-        // Поле с пределом ещё тянут: освобождать место по каждому числу на пути нельзя.
-        if is_time && !self.state.settings.is_open() {
-            self.cache_checked_at = Some(now);
-            self.fit_cache();
+    /// Раз в кадр: сколько места занято. Прибирает кеш служба, а окно говорит ей, не выбирают ли предел прямо сейчас.
+    pub(super) fn follow_cache(&mut self) {
+        let cache = self.engine_ports.cache();
+        cache.limits_are_chosen(self.state.settings.is_open());
+        self.state.settings.cache = cache.usage();
+        if self.cache_desk.notices_clearing(cache.eras()) {
+            self.forget_cleared_work();
         }
-        let Some(usage) = self.cache_care.news() else {
-            return;
+    }
+
+    /// Человек просил очистить кеш и должен узнать, сколько места освободилось на самом деле.
+    pub(super) fn end_clearing(&mut self, state: JobState) {
+        let text = match state {
+            JobState::Done { result } => {
+                let freed = result.and_then(|told| told.get(FREED)?.as_u64());
+                settings::storage::freed_text(freed.unwrap_or_default())
+            }
+            JobState::Failed { refusal } => self.controller.refusal_text(&refusal),
+            // Остановил он сам, а сколько осталось, видно на странице.
+            _ => return,
         };
-        self.state.settings.cache = Some(usage);
-        if std::mem::take(&mut self.is_clearing_cache) {
-            // Нужное открытому проекту посчитается снова.
-            self.playback.forget_ready_work();
-            self.cache_desk.forget();
-            self.engine_ports.forget_prepared();
-        }
+        self.state.notify(text);
+    }
+
+    /// Кеш очистили, кто бы об этом ни просил и чем бы работа ни кончилась: окно забывает, что у него было готового. Службам об этом говорит сама очистка.
+    fn forget_cleared_work(&mut self) {
+        // Нужное открытому проекту посчитается снова.
+        self.playback.forget_ready_work();
+        self.cache_desk.forget();
     }
 }
 
