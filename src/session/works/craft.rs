@@ -41,10 +41,6 @@ pub enum Occupation {
     #[expect(dead_code, reason = "первой понадобится слежению")]
     Networks,
     /// Помощник в отдельном процессе: его ждут и слушают.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     Helpers,
     /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
     /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
@@ -228,10 +224,6 @@ pub struct Wanted<'a, Errand> {
 }
 
 impl<'a, Errand> Wanted<'a, Errand> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
         Self {
             key: key.into(),

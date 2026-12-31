@@ -39,6 +39,7 @@ copies.set_guide	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано
+effect.check	ещё не сделано
 effect.detach	ещё не сделано
 effect.move	ещё не сделано
 effect.remove	ещё не сделано
@@ -47,7 +48,6 @@ effect.rename	ещё не сделано
 effect.replace	ещё не сделано
 effect.set	ещё не сделано
 effect.set_code	ещё не сделано
-effect.set_enabled	ещё не сделано
 effect.set_lut_input	ещё не сделано
 effect.share	ещё не сделано
 effect.update_everywhere	ещё не сделано

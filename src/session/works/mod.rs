@@ -38,10 +38,6 @@ mod draft_book;
 pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "помощника пока не заводит ни одна служба")
-)]
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;

@@ -5,6 +5,7 @@ use crate::black_box::{Errand, Settings};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
+use crate::helpers::Alone;
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -183,6 +184,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         steadied,
         &offline,
         &automation,
+        cancel,
     )?;
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
@@ -263,6 +265,7 @@ fn assemble(
     steadied: ReadyPaths,
     offline: &HashSet<MediaId>,
     automation: &SoundAutomation,
+    cancel: &AtomicBool,
 ) -> Result<(Timeline, Shelves), Stop> {
     let shelves = Shelves {
         steadied,
@@ -272,7 +275,7 @@ fn assemble(
     let solids = SolidsWorks::new(gpu.clone(), Arc::new(|| {}))
         .map_err(|error| format!("The physics cannot start: {error}"))?;
     // Редактор обычно уже всё проверил, и итоги просто читаются с диска.
-    let permits = permits_now(&HelperJudge::new(gpu), project);
+    let permits = permits_now(&HelperJudge::new(gpu), project, &Alone::until(cancel));
     let stock = Stock {
         offline: offline.clone(),
         shelves: shelves.clone(),
@@ -558,7 +561,17 @@ mod tests {
             let (steadied, offline) = (ReadyPaths::default(), HashSet::new());
             let automation = SoundAutomation::default();
             let known = (&project, &Knowledge::default());
-            assemble(&gpu, &heard, known, steadied, &offline, &automation).unwrap()
+            let cancel = AtomicBool::new(false);
+            assemble(
+                &gpu,
+                &heard,
+                known,
+                steadied,
+                &offline,
+                &automation,
+                &cancel,
+            )
+            .unwrap()
         });
     }
 

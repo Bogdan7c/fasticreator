@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     black_box::BlackBox,
+    effect_trial::fake::FakeJudge,
     ending::{Ending, Stop},
     engine::models::fake::FakeModels,
     export::{RunEvent, fake::FakeRunner},
@@ -22,7 +23,7 @@ use crate::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
-        works::fake::examine_by_name,
+        works::fake::{examine_by_name, judging},
     },
     shelves::ShelvesHome,
     test_support::{DirectEdits, TempDir},
@@ -110,6 +111,8 @@ struct Bench {
     runner: FakeRunner,
     /// Вместо сети.
     models: FakeModels,
+    /// Вместо пробы эффектов в отдельном процессе.
+    judge: FakeJudge,
     service: Service,
     address: String,
     entrance: Entrance,
@@ -123,6 +126,11 @@ impl Bench {
     }
 
     fn with(project: Project) -> Self {
+        Self::judging(project, FakeJudge::passing())
+    }
+
+    /// Незнакомые эффекты пробует этот судья.
+    fn judging(project: Project, judge: FakeJudge) -> Self {
         let folder = TempDir::new("serve-end");
         let film = folder.file("film.fcreator");
         save_document(&project, &film, &AtomicProjectWriter::new()).unwrap();
@@ -137,6 +145,7 @@ impl Bench {
             models: Arc::new(models.clone()),
             examine: examine_by_name(),
             drafts: crate::session::works::DraftBook::at("/nonexistent/drafts".into()),
+            judging: judging(&judge),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
@@ -169,6 +178,7 @@ impl Bench {
             disk,
             runner,
             models,
+            judge,
             service,
             entrance,
             connector,

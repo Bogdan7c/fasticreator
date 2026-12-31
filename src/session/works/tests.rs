@@ -3,6 +3,7 @@ mod card;
 mod completing;
 mod downloads;
 mod drafts_kept;
+mod effect_checks;
 mod endings;
 mod files;
 mod hands;

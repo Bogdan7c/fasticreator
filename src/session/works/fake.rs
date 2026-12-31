@@ -3,6 +3,7 @@ use super::{
     Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
 };
 use crate::{
+    effect_trial::{Judge, fake::FakeJudge},
     engine::{
         models::fake::FakeModels,
         ports::{Kit, Workshop},
@@ -12,11 +13,12 @@ use crate::{
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{MediaId, TrackId},
+        ids::{ClipId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
+    session::services::ahead::{Ahead, Judging},
     test_support::DirectEdits as _,
 };
 use kernel::reasons;
@@ -142,17 +144,35 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
-/// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
+/// Эффекты пробует этот судья.
+pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
+    let judge = judge.clone();
+    Arc::new(move |_| Ok(Box::new(judge.clone())))
+}
+
+/// То же, а поверх голоса титр: на звуковой клип эффекта картинки не положить.
+pub fn titled_film() -> (Project, ClipId) {
+    let (mut project, _, _) = spoken_film();
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND)).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    let clip = project.add_clip(track, title).unwrap();
+    (project, clip)
+}
+
+/// Инструменты служб над этой мастерской. Моделей здесь нет, файлы — какие назовут, а любой эффект исправен.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
+    let attention = Attention::new(exports.clone());
+    let judge = FakeJudge::passing();
     Tools {
+        ahead: Ahead::new(judging(&judge), &attention),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
         heard: Default::default(),
-        attention: Attention::new(exports.clone()),
+        attention,
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         afresh: Default::default(),
-        ahead: Default::default(),
     }
 }
 

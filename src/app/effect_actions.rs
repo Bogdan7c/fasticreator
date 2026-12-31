@@ -92,7 +92,7 @@ impl EditorApp {
             EffectAction::CheckAgain => {
                 if let Some(settings) = subject.kind.settings() {
                     let effect = Arc::clone(settings.effect());
-                    self.playback.check_effect_again(effect);
+                    self.check_effect_again(&effect);
                 }
             }
             EffectAction::Update => self.update_effect(&subject),

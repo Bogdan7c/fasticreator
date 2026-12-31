@@ -1,8 +1,10 @@
 //! Службы глазами чужой программы за настоящим каналом: заказ, доля, итог, отказ и конец.
 use super::*;
 use crate::{
+    effect_trial::{Outcome, Refusal as Trouble},
     model::ids::MediaId,
-    session::works::fake::{short_voice, spoken_film, voice},
+    session::works::fake::{short_voice, spoken_film, titled_film, voice},
+    test_support::sample_effect,
 };
 use client::{
     News, Ordered,
@@ -207,4 +209,39 @@ fn the_end_does_not_wait_for_a_download() {
     assert!(began.elapsed() < PATIENCE / 4);
     models.wait_for_quiet();
     assert_eq!(markers_in(&film), before + 1);
+}
+
+/// Эффект приехал вместе с проектом, и окна рядом нет. Проверяют его и здесь, программа видит, чем это кончилось, а попросить снова может только с правом на свой код.
+#[test]
+fn a_program_learns_why_an_effect_is_not_drawn() {
+    let (mut film, clip) = titled_film();
+    film.add_clip_effect(clip, sample_effect()).unwrap();
+    let bench = Bench::judging(
+        film,
+        FakeJudge::answering(Outcome::Refused(Trouble::Interrupted)),
+    );
+    let client = bench.connect();
+    let known = || {
+        let root = Place::root(VariantId::MAIN);
+        let page = client.pages("effect.trials", json!({}), root).next();
+        page.unwrap().unwrap().items[0].clone()
+    };
+    let until = Instant::now() + PATIENCE;
+    while known()["state"] != "refused" {
+        assert!(Instant::now() < until, "итога нет: {}", known());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(known()["why"], "interrupted");
+    assert_eq!(known()["can_check_again"], true);
+
+    let name = known()["effect"].clone();
+    let again = || client.order("effect.check", json!({ "effect": name }));
+    let refused = again().unwrap_err();
+    let refusal = refused.refusal().unwrap();
+    assert_eq!(refusal.missing_right, Some(Right::CompileShaders));
+    bench.allow([Right::CompileShaders]);
+    bench.judge.state().outcome = FakeJudge::passing().state().outcome.clone();
+    let job = client.wait_for_job(again().unwrap().job, |_| ()).unwrap();
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    assert_eq!(known()["state"], "passed");
 }

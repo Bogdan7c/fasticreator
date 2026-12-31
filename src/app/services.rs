@@ -13,7 +13,6 @@ use crate::engine::format_trials::FormatTrials;
 use crate::{
     cache_making::{CacheMaker, FramesShelf, ProcessMaker},
     config::AppConfig,
-    effect_trial::{EffectTrials, HelperJudge},
     engine::{
         cache_care::CacheCare,
         cache_folder::cache_home,
@@ -40,7 +39,10 @@ use crate::{
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
     personal_home::{drafts_home, models_home},
-    session::works::{DraftBook, Examine, examine_files},
+    session::{
+        services::ahead::{Judging, judging_by_helpers},
+        works::{DraftBook, Examine, examine_files},
+    },
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
@@ -77,7 +79,8 @@ pub(super) struct EngineServices {
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
-    pub(super) trials: EffectTrials,
+    /// Кто пробует незнакомые эффекты.
+    pub(super) judging: Judging,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
@@ -174,9 +177,6 @@ impl EngineServices {
             .context("Не удалось запустить поиск поверхностей")?;
         let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural.clone())
             .context("Не удалось запустить слежение за предметами")?;
-        let judge = Box::new(HelperJudge::new(&gpu.gpu));
-        let trials = EffectTrials::start(judge, gpu.wake.clone())
-            .context("Не удалось запустить проверку эффектов")?;
         let tile = PixelSize {
             width: config.layout.effect_tile_width,
             height: (config.layout.effect_tile_width as f32 * TILE_RATIO) as u32,
@@ -235,7 +235,7 @@ impl EngineServices {
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
-            trials,
+            judging: judging_by_helpers(),
             effect_tiles,
             scopes,
             samples,
@@ -292,11 +292,7 @@ impl EngineServices {
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
-        let judge = crate::effect_trial::fake::FakeJudge::answering(
-            crate::effect_trial::Outcome::Passed(media_engine::effect_cost::EffectCost::BUILT_IN),
-        );
-        let trials = EffectTrials::start(Box::new(judge.clone()), std::sync::Arc::new(|| {}))
-            .expect("поток проверки эффектов обязан запуститься");
+        let judge = crate::effect_trial::fake::FakeJudge::passing();
         let painter = Box::new(super::effect_tiles::fake::NoPainter);
         let effect_tiles = EffectTiles::start(painter, std::sync::Arc::new(|| {}))
             .expect("поток плиток обязан запуститься");
@@ -340,7 +336,7 @@ impl EngineServices {
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),
-            trials,
+            judging: crate::session::works::fake::judging(&judge),
             effect_tiles,
             scopes: ScopeDesk::absent(),
             samples: SampleDesk::default(),

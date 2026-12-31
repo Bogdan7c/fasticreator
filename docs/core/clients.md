@@ -275,6 +275,7 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
+| `effect.check` | `effect`, `print` | `compile_shaders` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -297,7 +298,7 @@ macOS отвечает «connection refused» и живому редактору
 или ждали повтора после `busy`, — `project.unsaved`, в `details.work` новая версия, и решать надо заново.
 Тот же ответ, `window.busy`, получает и правка, пока человек закрывает проект или открывает другой: повторите её немного позже под тем же ключом.
 Окно закрылось совсем — будет `session.closing`, открыло другой проект — `project.replaced`.
-У `settings.*`, `shelf.*` и `models.fetch` его не нужно: настройки, полки и модели не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
+У `settings.*`, `shelf.*`, `models.fetch` и `effect.check` его не нужно: настройки, полки, модели и то, как эффект ведёт себя на этой видеокарте, не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
 монтажа, полем `from`.
 
 ### Службы: то, что редактор считает и готовит в стороне
@@ -350,6 +351,14 @@ macOS отвечает «connection refused» и живому редактору
   получит `works.stuck` с кодом `busy`, и ваша работа, которая стояла в очереди, кончится им же: повторите позже. Диск завис, пока файл вставал на место, —
   `outcome_unknown`: проверьте, что вышло.
 - Отказ называет предмет номером, `media: "media:7"`, а не именем: имена читают отдельно, правом `read_content`.
+
+#### Работа впрок и видео
+
+- **`effect.check`** рисует эффект со своим кодом в отдельном процессе и мерит цену. Незнакомые эффекты открытого монтажа редактор проверяет сам, и до итога в кадре их нет,
+  а просят об этом, когда проверка сорвалась. `effect` — имя из описания (`id`), `print` — отпечаток кода, если под этим именем живут разные версии. Работа кончается `done` и когда
+  эффекту отказали: `effects` называет `state` (`passed` или `refused`), цену `frame_ms` на кадр 1920×1080, причину `why`, файл, строку и слова сборщика. `why: broken` — ошибка в
+  коде, и повтор даст тот же ответ; `interrupted` — эффект сорвал работу видеокарты. Не запустился сам помощник — `works.helper_not_started`. То же обо всех эффектах сразу говорит чтение
+  `effect.trials`, право `read_content`; `unchecked` в нём — эффект лежит в папке человека, а пробовать его пока незачем.
 
 ### Окно и показ
 

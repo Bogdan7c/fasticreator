@@ -6,6 +6,7 @@ use super::{
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    effect_trial::Sought,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
         models::{ModelLibrary, StoredModels},
@@ -23,6 +24,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        services::ahead::{Ahead, Judging, judging_by_helpers},
         window::NoWindow,
         works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
@@ -90,6 +92,8 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
+    /// Кто пробует незнакомые эффекты.
+    pub judging: Judging,
 }
 
 impl Service {
@@ -103,6 +107,7 @@ impl Service {
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
+            judging: judging_by_helpers(),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -122,6 +127,7 @@ impl Service {
             models,
             examine,
             drafts,
+            judging,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -143,15 +149,18 @@ impl Service {
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let attention = Attention::new(desk.clone());
+        let ahead = Ahead::new(judging, &attention);
+        let effects = ahead.effects.clone();
         let tools = Tools {
+            ahead,
             workshop: card,
             models: ModelShelf::new(models),
             examine,
             heard: Default::default(),
-            attention: Attention::new(desk.clone()),
+            attention,
             drafts,
             afresh: Default::default(),
-            ahead: Default::default(),
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);
@@ -163,8 +172,10 @@ impl Service {
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
         settings_home.serve(&host);
         shelves_home.serve(&host);
-        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.
-        shelves_home.followed_by(|shelves| {
+        // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет. А эффекты из папки сами не пробуют: библиотеки, которая их ждёт, здесь тоже нет, но
+        // попросить проверить их может программа.
+        shelves_home.followed_by(move |shelves| {
+            effects.seek(Sought::Folder, shelves.seen().contents.effects.for_trial());
             for about in shelves.take_complaints() {
                 say(format_args!("{}", not_done(&about)));
             }

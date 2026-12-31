@@ -216,9 +216,14 @@ impl Attention {
         };
         // Каждый кадр будить незачем: покой уснувший отсчитает сам.
         if is_worth_telling {
-            let waiting = self.waiting();
-            waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
+            self.stir();
         }
+    }
+
+    /// Будит всех, кто ждёт видеокарту или решает, чего службам не хватает. Зовёт это и память службы, когда узнала то, чего нет в документе: спросят её заново.
+    pub fn stir(&self) {
+        let waiting = self.waiting();
+        waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
     }
 
     /// Окно называет звук, который ему нужен. Зовут это в каждом кадре, поэтому пока на экране всё то же, окно отдаёт прежний список, и сравнивать его не с чем. А
@@ -238,8 +243,7 @@ impl Attention {
                 return;
             }
         }
-        let waiting = self.waiting();
-        waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
+        self.stir();
     }
 
     #[cfg_attr(

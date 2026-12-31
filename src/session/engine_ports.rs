@@ -59,16 +59,17 @@ impl EnginePorts {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        let attention = Attention::new(desk.clone());
         let tools = Tools {
+            ahead: Ahead::of_helpers(&attention),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
             examine: examine_files(Time::ZERO),
             heard: Default::default(),
-            attention: Attention::new(desk.clone()),
+            attention,
             drafts: DraftBook::at("/nonexistent".into()),
             afresh: Default::default(),
-            ahead: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -85,7 +86,6 @@ impl EnginePorts {
     }
 
     /// Что помнят службы, которые готовят и проверяют заранее.
-    #[expect(dead_code, reason = "первой понадобится пробе эффектов")]
     pub fn ahead(&self) -> &Ahead {
         &self.works.tools().ahead
     }

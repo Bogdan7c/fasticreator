@@ -3,15 +3,27 @@ use super::super::helper;
 use super::*;
 use crate::{
     effect_trial::fake::FakeJudge,
+    helpers::{Alone, Running},
     test_support::{DirectEdits, sample_effect},
 };
 use effect_catalog::{EffectFiles, Fingerprint};
 use media_engine::effect_cost::EffectCost;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 fn flare() -> Arc<Effect> {
     let kind = sample_effect();
     Arc::clone(kind.settings().unwrap().effect())
+}
+
+/// Проба, которую никто не остановит.
+fn judged(judge: &HelperJudge, effect: &Effect) -> Outcome {
+    judge.judge(effect, &Alone::default()).unwrap()
 }
 
 /// Папка итогов на время одного теста.
@@ -31,33 +43,9 @@ impl Desk {
         }
     }
 
-    /// Помощник, который прочитал задание и дальше ведёт себя по сценарию. `$record` — файл
-    /// итога, `$runs` — сколько раз его запускали.
+    /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
     fn judge(&self, script: &str) -> HelperJudge {
-        let record = self.record_path(flare().fingerprint());
-        let script = format!(
-            "cat > /dev/null; record='{}'; echo run >> '{}'\n{script}",
-            record.display(),
-            self.folder.join("runs").display()
-        );
-        HelperJudge {
-            program: "sh".into(),
-            arguments: vec!["-c".into(), script.into()],
-            records: self.records.clone(),
-            patience: Duration::from_secs(20),
-        }
-    }
-
-    fn record_path(&self, effect: Fingerprint) -> PathBuf {
-        // Папка появляется вместе с первой записью, а сценарий пишет в неё сам.
-        self.records.write(effect, &Record::Started).unwrap();
-        self.records.forget(effect).unwrap();
-        let mut folders = std::fs::read_dir(&self.folder).unwrap();
-        let card = folders.find_map(|entry| {
-            let path = entry.unwrap().path();
-            path.is_dir().then_some(path)
-        });
-        card.unwrap().join(format!("{effect}.json"))
+        HelperJudge::by_script(&self.folder, &flare(), script)
     }
 
     fn runs(&self) -> usize {
@@ -78,11 +66,11 @@ const PASS: &str = r#"echo '{"finished":{"passed":{"usual":2.0,"worst":3.0}}}' >
 fn a_verdict_is_remembered_and_the_trial_is_not_repeated() {
     let desk = Desk::new("pass");
     let judge = desk.judge(PASS);
-    let Outcome::Passed(cost) = judge.judge(&flare()) else {
+    let Outcome::Passed(cost) = judged(&judge, &flare()) else {
         panic!("исправный эффект не прошёл");
     };
     assert_ne!(cost, EffectCost::BUILT_IN);
-    assert_eq!(judge.judge(&flare()), Outcome::Passed(cost));
+    assert_eq!(judged(&judge, &flare()), Outcome::Passed(cost));
     assert_eq!(desk.runs(), 1);
 }
 
@@ -92,13 +80,13 @@ fn an_effect_that_kills_the_helper_stays_off_until_asked() {
     let desk = Desk::new("crash");
     let refused = Outcome::Refused(Refusal::Interrupted);
     let judge = desk.judge(r#"echo '"started"' > "$record"; kill -9 $$"#);
-    assert_eq!(judge.judge(&flare()), refused);
-    assert_eq!(judge.judge(&flare()), refused);
+    assert_eq!(judged(&judge, &flare()), refused);
+    assert_eq!(judged(&judge, &flare()), refused);
     assert_eq!(desk.runs(), 1);
     // Человек попросил проверить снова, и теперь всё обошлось.
     judge.forget(&flare());
     let judge = desk.judge(PASS);
-    assert!(matches!(judge.judge(&flare()), Outcome::Passed(_)));
+    assert!(matches!(judged(&judge, &flare()), Outcome::Passed(_)));
 }
 
 #[test]
@@ -108,10 +96,59 @@ fn a_hanging_helper_is_stopped() {
     judge.patience = Duration::from_millis(300);
     let started = Instant::now();
     assert_eq!(
-        judge.judge(&flare()),
+        judged(&judge, &flare()),
         Outcome::Refused(Refusal::Interrupted)
     );
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Пробу остановил человек, или закрылась программа. Помощник уже поставил метку, но эффект в этом не виноват: метки не остаётся, и в другой раз проба идёт с начала.
+#[test]
+fn a_stopped_trial_leaves_no_mark() {
+    let desk = Desk::new("stopped");
+    let judge = desk.judge(r#"echo '"started"' > "$record"; exec sleep 60"#);
+    let effect = flare();
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while desk.records.read(effect.fingerprint()).unwrap_or(None) != Some(Record::Started) {
+                assert!(Instant::now() < deadline, "помощник так и не начал");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            cancel.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        assert_eq!(judge.judge(&effect, &Alone::until(&cancel)), Err(Stopped));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    });
+    assert_eq!(desk.records.read(effect.fingerprint()).unwrap(), None);
+    let judge = desk.judge(PASS);
+    assert!(matches!(judged(&judge, &effect), Outcome::Passed(_)));
+}
+
+/// Остановили, а помощник уже дописал итог: итог честный, и пробовать снова незачем.
+#[test]
+fn a_verdict_written_before_the_stop_is_kept() {
+    /// Останавливает пробу, как только итог лёг на диск: процесс к этому мигу мог ещё и не выйти.
+    struct UntilWritten<'a>(&'a Records, Fingerprint);
+
+    impl Nurse for UntilWritten<'_> {
+        fn start(&self, command: &mut Command) -> io::Result<Box<dyn Running>> {
+            Alone::default().start(command)
+        }
+
+        fn keeps_waiting(&self) -> bool {
+            !matches!(self.0.read(self.1), Ok(Some(Record::Finished(_))))
+        }
+    }
+
+    let desk = Desk::new("late-stop");
+    let judge = desk.judge(&format!("{PASS}; exec sleep 60"));
+    let effect = flare();
+    let nurse = UntilWritten(&desk.records, effect.fingerprint());
+    let judged = judge.judge(&effect, &nurse);
+    assert!(matches!(judged, Ok(Outcome::Passed(_))), "{judged:?}");
 }
 
 /// Компьютер выключился посреди пробы: метка осталась, и эффект не запускается вовсе.
@@ -123,7 +160,10 @@ fn a_mark_left_from_the_last_time_is_enough() {
     desk.records
         .write(effect.fingerprint(), &Record::Started)
         .unwrap();
-    assert_eq!(judge.judge(&effect), Outcome::Refused(Refusal::Interrupted));
+    assert_eq!(
+        judged(&judge, &effect),
+        Outcome::Refused(Refusal::Interrupted)
+    );
     assert_eq!(desk.runs(), 0);
 }
 
@@ -137,7 +177,7 @@ fn a_trial_in_another_window_is_not_a_failure() {
         .write(effect.fingerprint(), &Record::Started)
         .unwrap();
     let lock = desk.records.lock().unwrap();
-    assert!(matches!(judge.judge(&effect), Outcome::Passed(_)));
+    assert!(matches!(judged(&judge, &effect), Outcome::Passed(_)));
     drop(lock);
     // Соседний тест мог как раз запускать программу: до её старта система держит копию замка.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -153,12 +193,12 @@ fn a_missing_helper_does_not_blame_the_effect() {
     let desk = Desk::new("missing");
     let mut judge = desk.judge("");
     assert!(matches!(
-        judge.judge(&flare()),
+        judged(&judge, &flare()),
         Outcome::Refused(Refusal::NotStarted(_))
     ));
     judge.program = "/nonexistent/fasticreator".into();
     assert!(matches!(
-        judge.judge(&flare()),
+        judged(&judge, &flare()),
         Outcome::Refused(Refusal::NotStarted(_))
     ));
     assert_eq!(desk.records.read(flare().fingerprint()).unwrap(), None);
@@ -207,9 +247,12 @@ fn an_export_gets_permits_for_the_whole_project() {
     project.add_clip_effect(clip, sample_effect()).unwrap();
     let cost = EffectCost::BUILT_IN;
     let judge = FakeJudge::answering(Outcome::Passed(cost));
-    let permits = permits_now(&judge, &project);
+    let permits = permits_now(&judge, &project, &Alone::default());
     assert_eq!(permits.cost(&flare()), Some(cost));
     assert_eq!(judge.state().judged.len(), 1);
     let judge = FakeJudge::answering(Outcome::Refused(Refusal::Interrupted));
-    assert_eq!(permits_now(&judge, &project).cost(&flare()), None);
+    assert_eq!(
+        permits_now(&judge, &project, &Alone::default()).cost(&flare()),
+        None
+    );
 }

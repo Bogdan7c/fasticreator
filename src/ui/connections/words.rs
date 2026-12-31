@@ -153,6 +153,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "sound.balance" => "Balanced the sound".to_owned(),
         "media.source.relink" => "Located a missing file".to_owned(),
         "models.fetch" => "Downloaded a model".to_owned(),
+        "effect.check" => "Checked an effect".to_owned(),
         "settings.set" => "Changed the editor settings".to_owned(),
         "settings.reset" => "Reset some editor settings".to_owned(),
         "variant.make" => "Made a variant".to_owned(),

@@ -69,6 +69,7 @@ fn a_film_sounds_as_the_montage_does() {
         ReadyPaths::default(),
         &HashSet::new(),
         &SoundAutomation::default(),
+        &AtomicBool::new(false),
     );
     let (montage, shelves) = montage.map_err(|_| "монтаж не собран").unwrap();
     assert!(shelves.sounds.has_workshop(), "звук считает видеокарта");

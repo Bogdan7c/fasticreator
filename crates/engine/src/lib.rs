@@ -41,6 +41,7 @@ pub mod frame_costs;
 mod frame_look;
 /// Язык, которым помощники рассказывают о работе.
 pub mod helper_channel;
+pub mod helpers;
 pub mod made_sounds;
 mod masks;
 pub mod media;

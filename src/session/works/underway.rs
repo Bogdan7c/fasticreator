@@ -139,10 +139,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Видеокарта, нейросети и полки. Кадры файлов улучшают так, как просили в миг заказа. Берут комплект один раз на работу.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с видеокартой")
-    )]
     pub fn kit(&self) -> Result<Kit, Refusal> {
         let kit = self.tools().workshop.kit()?;
         Ok(Kit {
@@ -234,10 +230,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     pub fn help(&self, command: &mut Command) -> Result<Helper, Refusal> {
         self.desk.helpers.start(command).map_err(|error| {
             eprintln!("Помощник не запустился: {error}");

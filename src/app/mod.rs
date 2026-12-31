@@ -228,6 +228,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    services::ahead::Ahead,
     window::WindowPort,
     works::{ModelShelf, Tools, attention::Attention},
 };
@@ -301,8 +302,8 @@ pub struct EditorApp {
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Личные полки: снимок, просьбы к их хозяину и ответы.
     shelves: shelf_desk::ShelfDesk,
-    /// Папка эффектов, какой её в последний раз взяла библиотека.
-    effects_seen: Arc<crate::effect_library::Snapshot>,
+    /// Пробы незнакомых эффектов: что о них уже сказали и о чём попросили снова.
+    effect_checks: effect_checks::EffectChecks,
     effect_tiles: effect_tiles::EffectTiles,
     drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
@@ -596,19 +597,17 @@ impl EditorApp {
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let asked = as_asked(workspace.home(), lent_card.clone());
+        let attention = Attention::new(exports.clone());
+        attention.listens_to(services.playback.sounding());
         let tools = Tools {
+            ahead: Ahead::new(services.judging, &attention),
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
             afresh: Default::default(),
-            ahead: Default::default(),
             heard: Default::default(),
-            attention: {
-                let attention = Attention::new(exports.clone());
-                attention.listens_to(services.playback.sounding());
-                attention
-            },
+            attention,
         };
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
@@ -638,6 +637,11 @@ impl EditorApp {
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
+        let window = controller.waker();
+        engine_ports
+            .ahead()
+            .effects
+            .tells(Arc::new(move || window.wake()));
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -663,7 +667,7 @@ impl EditorApp {
                 services.cutouts,
                 services.steady,
                 services.shelves,
-                services.trials,
+                engine_ports.ahead().effects.clone(),
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
@@ -717,7 +721,7 @@ impl EditorApp {
             fake_models: services.fake_models,
             preview: None,
             shelves: shelf_desk::ShelfDesk::new(shelves_home),
-            effects_seen: Default::default(),
+            effect_checks: Default::default(),
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
