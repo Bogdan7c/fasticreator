@@ -16,6 +16,7 @@ use crate::{
     state::{
         UiState,
         canvas::ProjectPoint,
+        last_choice::LastChoice,
         particle_desk::{ParticleGrip, ParticleHold},
     },
 };
@@ -51,6 +52,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     for force in &view.forces {
         if Some(force.number) == open {
             paint_force(stage, force);
+            state.see(LastChoice::Force {
+                clip: clip.id(),
+                force: force.number,
+            });
         }
     }
     let mut holds = Vec::new();

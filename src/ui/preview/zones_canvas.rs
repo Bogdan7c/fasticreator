@@ -14,6 +14,7 @@ use crate::{
     state::{
         UiState,
         canvas::ProjectPoint,
+        last_choice::LastChoice,
         zone_desk::{ZoneGrip, ZoneHold},
     },
 };
@@ -39,6 +40,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     let open = state.zones.open_of(clip);
     if let Some(zone) = zones.iter().find(|zone| Some(zone.number) == open) {
         outline(stage, zone);
+        state.see(LastChoice::Zone {
+            clip: clip.id(),
+            zone: zone.number,
+        });
         for hold in [ZoneHold::Edge, ZoneHold::Soft] {
             handle(ui, stage, state, (zone, hold), &mut actions);
         }

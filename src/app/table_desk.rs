@@ -16,7 +16,7 @@ use crate::{
         project::{CellEdit, TableEdit},
         table::{TableFile, TableSpec},
     },
-    state::table_view::CellPlace,
+    state::{last_choice::LastChoice, table_view::CellPlace},
     ui::{
         notices,
         tables::{self, TableAction, TableHealth},
@@ -306,6 +306,7 @@ impl EditorApp {
         {
             self.state.choose_table_cells();
         }
+        self.state.see(LastChoice::TableCells);
         let oddities = self.tables.oddities.get(&(variant, table.id()));
         let health = TableHealth {
             problem: problem.as_deref(),

@@ -17,6 +17,7 @@ use crate::model::knobs::Number;
 use crate::model::simulation::ForceNumber;
 use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
+use crate::state::last_choice::LastChoice;
 use crate::state::recording::RecordRequest;
 use crate::theme::fonts;
 use crate::ui::editor_request::EditorActionRequest;
@@ -161,6 +162,8 @@ pub(super) struct Edits {
     pub(super) request: Option<EditorActionRequest>,
     /// Прибор, по которому видно, что делает ручка под мышью.
     pub(super) scope: Option<ScopeKind>,
+    /// Что нарисовано открытым.
+    pub(super) in_sight: Vec<LastChoice>,
 }
 
 /// Чем поменяли число: ползунок попадает приблизительно, а поле — точно.

@@ -346,7 +346,7 @@ fn a_key_is_the_same_until_another_stands_in_its_place() {
     let keeps = |change: fn(&mut Project, ClipId, Time), at| {
         let mut project = project.clone();
         change(&mut project, id, was.start());
-        project.clip(id).unwrap().keeps_key(&was, opacity, at)
+        project.clip(id).unwrap().keeps_keys(&was, &[(opacity, at)])
     };
     const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
     let same: [fn(&mut Project, ClipId, Time); 3] = [
@@ -391,5 +391,9 @@ fn a_key_is_the_same_until_another_stands_in_its_place() {
         assert!(!keeps(change, at), "дорога {road}");
     }
     let blur = project.clip(id).unwrap().animated_parameters();
-    assert!(blur.iter().all(|own| was.keeps_key(&was, *own, Time::ZERO)));
+    let mut all: Vec<_> = blur.into_iter().map(|own| (own, Time::ZERO)).collect();
+    assert!(was.keeps_keys(&was, &all));
+    // Одного из названных там нет — набор уже не тот.
+    all.push((opacity, seconds(0.7)));
+    assert!(!was.keeps_keys(&was, &all));
 }

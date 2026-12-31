@@ -15,7 +15,7 @@ use crate::{
         mask::MaskVector,
         project::Clip,
     },
-    state::zone_desk::ZoneDesk,
+    state::{last_choice::LastChoice, zone_desk::ZoneDesk},
     widgets::{control::Availability, icons::IconKind},
 };
 use egui::{Align, Layout, RichText, Ui, Vec2};
@@ -51,6 +51,10 @@ pub(super) fn show(
     let Some(open) = desk.open_of(clip) else {
         return;
     };
+    edits.in_sight.push(LastChoice::Zone {
+        clip: clip.id(),
+        zone: open,
+    });
     let zones: Vec<ZoneNumber> = copies.zones().collect();
     if zones.len() > 1 {
         let chips = zones.iter().map(|zone| NumberChip {

@@ -260,6 +260,7 @@ fn a_late_mask_does_not_take_the_choice_away() {
             let source = window.app().document().media_sources()[0].id();
             let card = CardKey::Source(source);
             if chooses {
+                window.app().state.library.select_tab(LibraryTab::Media);
                 window.app().state.choose_card(card);
             }
             window.app().fake_faces.state().is_slow = false;

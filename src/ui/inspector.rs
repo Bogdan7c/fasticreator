@@ -131,6 +131,8 @@ pub struct InspectorOutcome {
     pub track: Option<TrackRequest>,
     /// Прибор для ручки, которую начали крутить.
     pub scope: Option<ScopeKind>,
+    /// Что здесь нарисовано открытым: правка, маска, булавка, зона, сила, предмет.
+    pub in_sight: Vec<LastChoice>,
 }
 
 /// Что сделать со слежением за предметом.
@@ -202,6 +204,7 @@ use crate::model::project::{ClipContent, GapPolicy, Laying, LinkPolicy, Project,
 use crate::model::time::{Time, TimeRange};
 use crate::state::UiState;
 use crate::state::effect_note::{EffectAction, EffectSubject};
+use crate::state::last_choice::LastChoice;
 use crate::state::recording::RecordRequest;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Selection;

@@ -104,6 +104,9 @@ pub(super) fn show(
     // Курсор ушёл с клипа: маски на экране нет, но инструмент ждёт возвращения.
     if clip_in_sight(document, clip.id(), at).is_some() {
         let moment = EditMoment::new(document, at);
+        if let Some(mask) = state.mask_tool.edited() {
+            state.see(LastChoice::Mask(mask));
+        }
         match state.mask_tool.edited() {
             Some(id) => match clip.mask(id) {
                 Some(mask) if mask.shape() == MaskShape::Color => {
@@ -238,7 +241,10 @@ impl Stage<'_> {
         };
         let hovered = self.response.hover_pos().and_then(|at| figure.hit(at));
         let chosen = match state.last_choice() {
-            LastChoice::MaskPoint { mask, index } if mask == id => Some(index),
+            chosen @ LastChoice::MaskPoint { mask, index } if mask == id => {
+                state.see(chosen);
+                Some(index)
+            }
             _ => None,
         };
         self.paint_figure(
@@ -438,6 +444,10 @@ impl Stage<'_> {
             }
         }
         ui.set_cursor_icon(CursorIcon::Crosshair);
+        state.see(LastChoice::Contour);
+        let Some(draft) = state.mask_tool.draft() else {
+            return;
+        };
         let ahead = self.response.hover_pos().filter(|_| !draft.is_bending());
         self.paint_draft(draft, ahead, plane);
     }

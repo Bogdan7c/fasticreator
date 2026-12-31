@@ -80,7 +80,7 @@ pub(super) fn show(
         let Some(click) = point_clicks(ui, stage, center, index) else {
             continue;
         };
-        state.choose_knot(stage.clip.id(), index);
+        state.hold_knot(stage.clip.id(), index);
         let changed = match click {
             PointClick::Choose => None,
             PointClick::Remove => path.without_point(index),

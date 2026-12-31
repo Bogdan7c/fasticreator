@@ -114,6 +114,11 @@ impl<'a> SelectedWords<'a> {
         })
     }
 
+    /// Фразы, в которых стоят эти слова.
+    pub fn lines(&self) -> &'a [TranscriptLine] {
+        &self.lines[self.first.0..=self.last.0]
+    }
+
     pub fn contains(&self, row: usize, word: usize) -> bool {
         (self.first..=self.last).contains(&(row, word))
     }

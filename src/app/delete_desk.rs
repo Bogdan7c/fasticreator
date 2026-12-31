@@ -11,7 +11,7 @@ use crate::{
     },
     library::CardKey,
     model::{
-        ids::{ClipId, EffectId, MaskId},
+        ids::{ClipId, MaskId},
         mask::{Contour, ContourEdit},
         project::{Clip, GapPolicy, MaskEdit, TrackingEdit},
         shape::{PenPath, ShapeKnob},
@@ -25,7 +25,8 @@ use property::KnobValue;
 const NOTHING_CHOSEN: &str = "Click what you want to delete first.";
 const UNDER_THE_HAND: &str = "Finish the current change first.";
 const BEHIND_THE_TABLE: &str = "The table covers the timeline. Close it to delete clips.";
-const NOTES_OUT_OF_SIGHT: &str = "The selected notes are out of sight. Show them to delete them.";
+const OUT_OF_SIGHT: &str =
+    "What you chose last is out of sight. Show it to delete it, or click something else.";
 const TABLE_ROWS: &str = "Delete a row or a column from the menu on its number or name.";
 const STILL_IMPORTING: &str = "This file is not in the project yet: there is nothing to delete.";
 const NOT_ON_THE_CLIP: &str = "This correction is not on the clip yet: there is nothing to delete.";
@@ -103,6 +104,10 @@ impl EditorApp {
         if self.state.tables.open_table().is_some() && is_on_tracks(last) {
             return self.state.notify(BEHIND_THE_TABLE);
         }
+        // Стереть невидимое нельзя: человек не узнал бы, что стёр.
+        if !self.state.is_choice_in_sight() {
+            return self.state.notify(OUT_OF_SIGHT);
+        }
         if let Err(reason) = self.delete(last, gap) {
             self.state.notify(reason);
         }
@@ -133,7 +138,7 @@ impl EditorApp {
                 EditorCommand::Group(parts.collect())
             }
             // Видимые ноты правит их стол: сюда доходят только спрятанные.
-            LastChoice::Notes => return Err(NOTES_OUT_OF_SIGHT),
+            LastChoice::Notes => return Err(OUT_OF_SIGHT),
             LastChoice::Mask(mask) => {
                 let clip = self.edited_clip().ok_or(NOTHING_CHOSEN)?.id();
                 let edit = MaskEdit::Remove { mask };
@@ -162,7 +167,9 @@ impl EditorApp {
                 EditorCommand::EditPins { clip, edit }
             }
             LastChoice::Effect { clip, effect } => {
-                let effect = self.placed_effect(clip, effect).ok_or(NOT_ON_THE_CLIP)?;
+                let ChosenEffect::Placed(effect) = effect else {
+                    return Err(NOT_ON_THE_CLIP);
+                };
                 let selected = self.state.selection().clips();
                 effect_removal(document, clip, effect, selected).ok_or(NOTHING_CHOSEN)?
             }
@@ -291,7 +298,10 @@ impl EditorApp {
     /// Почему выбранное не вырезать. Вырезать — это и стереть, поэтому речь о выбранном последним. Вырезанное должно возвращаться вставкой,
     /// а вставить умеют только клипы. «Копировать» и «Повторить» ничего не стирают и берут клипы, которые подсвечены.
     pub(super) fn why_not_cut(&self) -> Option<Refused> {
-        (self.state.last_choice() != LastChoice::Clips).then_some(ONLY_CLIPS_ARE_CUT)
+        if self.state.last_choice() != LastChoice::Clips {
+            return Some(ONLY_CLIPS_ARE_CUT);
+        }
+        (!self.state.is_choice_in_sight()).then_some(OUT_OF_SIGHT)
     }
 
     /// Клип, которому принадлежат открытые инструменты.
@@ -328,7 +338,7 @@ impl EditorApp {
     }
 
     /// Мгновение монтажа, которое показывает плеер.
-    fn seen_moment(&self) -> Time {
+    pub(super) fn seen_moment(&self) -> Time {
         let playhead = self.state.player.playhead();
         self.controller.document().shown_time(playhead)
     }
@@ -352,20 +362,5 @@ impl EditorApp {
         let form = [(ShapeKnob::Form.id(), KnobValue::Form(path.form()))];
         let moment = EditMoment::new(document, self.seen_moment());
         commands_for_shape_knobs(clip, &form, moment).pop()
-    }
-
-    /// Правка, которая лежит на клипе. Предложенная коррекция ложится от первого движения ручки и тогда уже на нём.
-    pub(super) fn placed_effect(&self, clip: ClipId, chosen: ChosenEffect) -> Option<EffectId> {
-        let open = match chosen {
-            ChosenEffect::Placed(_) => chosen,
-            ChosenEffect::Offered => {
-                let clip = self.controller.document().clip(clip)?;
-                self.state.effect_choice.of(clip)?
-            }
-        };
-        match open {
-            ChosenEffect::Placed(effect) => Some(effect),
-            ChosenEffect::Offered => None,
-        }
     }
 }

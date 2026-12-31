@@ -18,7 +18,7 @@ use crate::{
     state::{
         UiState,
         key_desk::{CurveKind, KeyframeSelection},
-        last_choice::Placed,
+        last_choice::{LastChoice, Placed},
     },
     theme::shape::SMALL_RADIUS,
     ui::{
@@ -112,6 +112,11 @@ pub(super) fn show(
     ends::show(ui, area, actions, context);
     handles(ui, &plot, (active, &graph), state, actions);
     keys(ui, &plot, (active, &graph), state, actions);
+    // Ключи других ручек на графике не нарисованы.
+    let mut chosen = state.timeline.keys.selected().iter();
+    if chosen.all(|key| key.parameter == active) {
+        state.see(LastChoice::Keys);
+    }
     let playhead = context
         .frame
         .screen_x(context.view, state.player.playhead());

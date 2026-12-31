@@ -196,6 +196,7 @@ fn a_table_read_late_does_not_take_the_choice_away() {
         let source = app.document().media_sources()[0].id();
         let card = CardKey::Source(source);
         if chooses {
+            app.state.library.select_tab(LibraryTab::Media);
             app.state.choose_card(card);
         }
         shop.wait("таблица на клипе", |window| {

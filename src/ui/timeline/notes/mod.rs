@@ -25,7 +25,7 @@ use crate::{
         knowledge::KnownProject,
         project::{Clip, PatternEdit, Project},
     },
-    state::UiState,
+    state::{UiState, last_choice::LastChoice},
     timeline::{layout::TimelineFrame, note_rows::step_from, view::TimelineView},
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -129,6 +129,7 @@ pub(super) fn show(
     if !desk.is_drawn {
         return;
     }
+    state.see(LastChoice::Notes);
     ui.painter().rect_filled(body, 0.0, theme.lane_bg);
     let music = document.music();
     let desk = &mut state.timeline.notes;

@@ -11,6 +11,9 @@
 //! Человек сам снял выбор части — Escape, Done, щелчок по линейке или по пустому месту, — а клип остался подсвечен: на экране выбран
 //! только он, и Delete снова о нём ([`UiState::let_go`]). Часть стёрли или она исчезла — цели нет: второй Delete подряд клипа не трогает.
 //!
+//! Чего не видно, того Delete не трогает: кто рисует выбранное, тот его и отмечает (`in_sight`). Отменённый жест кончает и выбор, который
+//! начал.
+//!
 //! Ответа службы человек мог и не дождаться. Просьба помнит [`ChoiceTurn`] той минуты: выбрали с тех пор другое — готовое ложится в проект
 //! молча, не выбирали ничего — оно и выбрано.
 //!
@@ -26,7 +29,7 @@ use super::{
     zone_desk::ZoneGrip,
 };
 use crate::{
-    library::{CardKey, LibraryTab},
+    library::CardKey,
     model::{
         copies::ZoneNumber,
         ids::{ClipId, EffectId, MarkerId, MaskId, NoteId, ObjectId, TableId, TransitionId},
@@ -118,6 +121,14 @@ impl LastChoice {
             | Self::TableCells => false,
         }
     }
+
+    /// Собственного номера нет: ключ зовут по времени, точку — по порядку, и на том же месте может встать соседняя.
+    pub const fn is_nameless(self) -> bool {
+        matches!(
+            self,
+            Self::Keys | Self::Knot { .. } | Self::MaskPoint { .. }
+        )
+    }
 }
 
 /// Который это выбор по счёту.
@@ -183,9 +194,7 @@ impl UiState {
             | LastChoice::Force { .. }
             | LastChoice::Knot { .. } => true,
             LastChoice::Tracked(object) => self.track_tool.open_object() == Some(object),
-            LastChoice::Words => {
-                self.speech_selection.span().is_some() && self.library.tab == LibraryTab::Subtitles
-            }
+            LastChoice::Words => self.speech_selection.span().is_some(),
             LastChoice::Card(key) => self.library.is_card_selected(key),
             LastChoice::TableCells => self.tables.open_table().is_some(),
         };
@@ -199,6 +208,13 @@ impl UiState {
     pub(super) fn record(&mut self, choice: LastChoice) {
         self.last_choice = choice;
         self.choice_turn.0 += 1;
+    }
+
+    /// Взялись рукой. Уже выбранное остаётся прежним выбором, и отменённый жест его не кончает.
+    fn hold(&mut self, choice: LastChoice) {
+        if self.last_choice() != choice {
+            self.record(choice);
+        }
     }
 
     /// Тот же ключ, выбранный ещё раз, — уже другой выбор.
@@ -215,8 +231,13 @@ impl UiState {
     /// выглядела бы выбранной.
     pub fn drop_choice(&mut self) {
         match self.last_choice {
-            LastChoice::Keys => self.timeline.keys.clear_selection(),
+            // Рука, которая вела ключи, тоже пуста: иначе с концом жеста они подсветились бы снова.
+            LastChoice::Keys => {
+                self.timeline.keys.end_drag();
+                self.timeline.keys.clear_selection();
+            }
             LastChoice::Pin { .. } => self.pin_tool.choose(None),
+            LastChoice::Words => self.speech_selection.clear(),
             // Клипы, маркер, переход, ноты и карточку снимают их столы, когда меняется проект. У остальных подсветки нет: открыта
             // всегда какая-то.
             LastChoice::Nothing
@@ -234,7 +255,6 @@ impl UiState {
             | LastChoice::Force { .. }
             | LastChoice::Knot { .. }
             | LastChoice::Tracked(_)
-            | LastChoice::Words
             | LastChoice::Card(_)
             | LastChoice::TableCells => {}
         }
@@ -314,13 +334,19 @@ impl UiState {
         self.record(LastChoice::Keys);
     }
 
-    /// Снова взялись за ключи, которые уже выбраны.
-    pub fn return_to_keys(&mut self) {
-        self.record(LastChoice::Keys);
+    /// Правой кнопкой щёлкнули по ключу: меню о нём, а если он среди выбранных — обо всех.
+    pub fn point_at_key(&mut self, key: KeyframeSelection) {
+        if self.last_choice() != LastChoice::Keys || !self.timeline.keys.is_selected(key) {
+            self.choose_keys(vec![key]);
+        }
     }
 
-    /// Щелчок с Shift: ключ добавляется к выбранным или уходит из них.
+    /// Щелчок с Shift: ключ добавляется к выбранным или уходит из них. Выбирали с тех пор другое — набор начинается заново: за ключами
+    /// тем временем не следили, и на месте выбранного мог встать сосед.
     pub fn toggle_key(&mut self, key: KeyframeSelection) {
+        if self.last_choice() != LastChoice::Keys {
+            self.timeline.keys.clear_selection();
+        }
         self.timeline.keys.toggle_selected(key);
         self.record(LastChoice::Keys);
         if self.timeline.keys.selected().is_empty() {
@@ -328,13 +354,13 @@ impl UiState {
         }
     }
 
-    /// Берёт ключ в руку. `false` — рука уже занята.
+    /// Берёт ключ в руку. Он из выбранных — едут все, и выбор прежний. `false` — рука уже занята.
     pub fn take_key(&mut self, grabbed: KeyframeSelection, pressed_at: Time) -> bool {
-        let is_taken = self.timeline.keys.begin_drag(grabbed, pressed_at);
-        if is_taken {
-            self.record(LastChoice::Keys);
+        if self.timeline.keys.drag().is_some() {
+            return false;
         }
-        is_taken
+        self.point_at_key(grabbed);
+        self.timeline.keys.begin_drag(grabbed, pressed_at)
     }
 
     /// Раскрывает и сворачивает ряды ключей. В свёрнутых ничего не выбрано: стереть невидимое нельзя.
@@ -361,7 +387,11 @@ impl UiState {
         self.record(LastChoice::Notes);
     }
 
+    /// Выбирали с тех пор другое — набор начинается заново, как у ключей.
     pub fn toggle_note(&mut self, note: NoteId) {
+        if self.last_choice() != LastChoice::Notes {
+            self.timeline.notes.clear_selection();
+        }
         self.timeline.notes.toggle_selected(note);
         self.record(LastChoice::Notes);
         if self.timeline.notes.selected().is_empty() {
@@ -416,7 +446,7 @@ impl UiState {
         self.mask_tool.begin(gesture);
         match grip {
             MaskGrip::Point(index) | MaskGrip::Bend { point: index, .. } => {
-                self.record(LastChoice::MaskPoint { mask, index });
+                self.hold(LastChoice::MaskPoint { mask, index });
             }
             MaskGrip::Body
             | MaskGrip::Side { .. }
@@ -500,6 +530,13 @@ impl UiState {
         self.record(LastChoice::Effect { clip, effect });
     }
 
+    /// Предложенная коррекция легла на клип от движения ручки. Выбрана по-прежнему она, но теперь у неё есть номер.
+    pub fn offer_landed(&mut self, clip: ClipId, effect: EffectId) {
+        let effect = ChosenEffect::Placed(effect);
+        self.effect_choice.choose(clip, effect);
+        self.last_choice = LastChoice::Effect { clip, effect };
+    }
+
     /// Открывает в инспекторе только что добавленный эффект.
     pub fn reveal_effect(&mut self, clip: ClipId, effect: EffectId) {
         self.choose_effect(clip, ChosenEffect::Placed(effect));
@@ -533,6 +570,10 @@ impl UiState {
         if let Some(force) = held {
             self.record(LastChoice::Force { clip, force });
         }
+    }
+
+    pub fn hold_knot(&mut self, clip: ClipId, index: usize) {
+        self.hold(LastChoice::Knot { clip, index });
     }
 
     pub fn choose_knot(&mut self, clip: ClipId, index: usize) {

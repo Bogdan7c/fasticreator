@@ -27,6 +27,7 @@ use crate::state::compare::CompareView;
 use crate::state::draw_tool::DrawTool;
 use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::in_sight::InSight;
 use crate::state::key_desk::KeyframeSelection;
 use crate::state::last_choice::{ChoiceTurn, LastChoice, Placed};
 use crate::state::motion_sound::MotionSound;
@@ -170,6 +171,8 @@ pub struct UiState {
     pub(super) choice_turn: ChoiceTurn,
     /// Что щелчок ставит в этом кадре.
     pub(super) placed: Option<Placed>,
+    /// Что из выбранного нарисовано. Пишут и читают его методы из `in_sight`.
+    pub(super) in_sight: InSight,
     /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
     pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -262,6 +265,8 @@ impl UiState {
             choice_turn: _,
             placed,
             pointing,
+            // Нарисованное в прежнем проекте забудется со следующим кадром, а выбранного уже нет.
+            in_sight: _,
             // Полки человека и его настройки: проекту они не принадлежат.
             title_styles: _,
             effects: _,

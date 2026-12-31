@@ -32,7 +32,7 @@ use crate::{
         settings::{FrameRate, FrameSize},
         time::Time,
     },
-    state::{UiState, key_desk::KeyView},
+    state::{UiState, key_desk::KeyView, last_choice::LastChoice},
     timeline::{layout::TimelineFrame, view::TimelineView},
     ui::timeline::TimelineAction,
 };
@@ -156,6 +156,7 @@ pub(super) fn show(
     }
     let time = body.intersect(Rect::from_x_y_ranges(frame.clips_x(), body.y_range()));
     ends::shade(ui, time, &context);
+    state.see(LastChoice::Keys);
     let mut list = place_in(ui, body);
     list.spacing_mut().item_spacing = Vec2::ZERO;
     ScrollArea::vertical()

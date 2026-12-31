@@ -18,7 +18,7 @@ use crate::{
         pins::{PinKnob, PinPlace},
         project::Clip,
     },
-    state::{UiState, canvas::ProjectPoint, pin_tool::PinGrip},
+    state::{UiState, canvas::ProjectPoint, last_choice::LastChoice, pin_tool::PinGrip},
 };
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
@@ -74,6 +74,10 @@ pub(super) fn show(
     };
     let actions = desk.follow(ui, &response, state);
     desk.paint(ui, &response, placement.stage, state, config);
+    if let Some(pin) = state.pin_tool.chosen() {
+        let clip = clip.id();
+        state.see(LastChoice::Pin { clip, pin });
+    }
     Some(actions)
 }
 

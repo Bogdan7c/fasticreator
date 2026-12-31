@@ -5,14 +5,16 @@
 //! нынешним после каждой правки, чья бы она ни была. Место занял сосед — выбор кончается.
 use super::{EditorApp, window_controller::ShownVersion};
 use crate::{
+    editor::CommandOutcome,
     model::{
-        ids::EffectId,
+        difference::DocumentObject,
         mask::Contour,
         project::{Clip, Place},
         shape::PenPath,
+        time::Time,
     },
     state::{
-        effect_choice::ChosenEffect,
+        effect_choice::{ChosenEffect, is_correction},
         last_choice::{ChoiceTurn, LastChoice},
     },
 };
@@ -25,6 +27,8 @@ pub(super) struct ChoiceTrace {
     version: ShownVersion,
     /// Где на него смотрели: у формата кадра и вида графики ключи бывают свои.
     place: Place,
+    /// Миг, который показывал плеер: форма и контур с ключами в другой миг другие, и точек в них бывает больше или меньше.
+    moment: Time,
     nameless: Option<Nameless>,
 }
 
@@ -33,12 +37,10 @@ pub(super) struct ChoiceTrace {
 enum Nameless {
     /// Клип, чьи ключи выбраны.
     Keys(Box<Clip>),
-    /// Путь, точка которого выбрана, каким его видно на кадре. У ключей формы он бывает разным, и число точек тоже.
+    /// Путь, точка которого выбрана, каким его видно на кадре.
     Knot(PenPath),
     /// Контур маски, точка которого выбрана.
     MaskPoint(Contour),
-    /// Правка, которая легла на место предложенной. `None` — ещё ни одна.
-    Offer(Option<EffectId>),
 }
 
 impl EditorApp {
@@ -50,7 +52,6 @@ impl EditorApp {
             return;
         }
         let last = self.state.last_choice();
-        // Слова могут быть спрятаны за другой вкладкой: вернутся на экран — вернётся и цель.
         if last == LastChoice::Nothing {
             self.choice_trace = None;
             return;
@@ -58,12 +59,15 @@ impl EditorApp {
         let turn = self.state.choice_turn();
         let (version, place) = (self.controller.shown_version(), self.controller.place());
         let known = self.choice_trace.take().filter(|known| known.turn == turn);
-        // Путь меняется и без правок: курсор ушёл к другому ключу формы.
-        let is_steady = !matches!(last, LastChoice::Knot { .. });
-        let is_seen = |known: &ChoiceTrace| known.version == version && known.place == place;
+        let moment = self.seen_moment();
+        let is_point = matches!(last, LastChoice::Knot { .. } | LastChoice::MaskPoint { .. });
+        let is_seen = |known: &ChoiceTrace| {
+            let is_same_shape = !is_point || known.moment == moment;
+            known.version == version && known.place == place && is_same_shape
+        };
         // Жест ещё может вернуть всё назад: судят по тому, чем он кончится.
         let is_held = self.controller.gesture_active();
-        let can_wait = |known: &ChoiceTrace| is_held || is_steady && is_seen(known);
+        let can_wait = |known: &ChoiceTrace| is_held || is_seen(known);
         if known.as_ref().is_some_and(can_wait) {
             self.choice_trace = known;
             return;
@@ -72,13 +76,74 @@ impl EditorApp {
             turn,
             version,
             place,
+            moment,
             nameless: self.nameless(last),
         };
         let is_same = known.is_none_or(|known| self.is_same_thing(last, &known, &trace));
-        if is_held || is_same && self.is_there(last) {
+        // Путь и контур уже прочитаны: собирать их второй раз ради одного числа точек незачем.
+        let is_there = || match (&trace.nameless, last) {
+            (Some(Nameless::Knot(path)), LastChoice::Knot { index, .. }) => {
+                index < path.points().len()
+            }
+            (Some(Nameless::MaskPoint(contour)), LastChoice::MaskPoint { index, .. }) => {
+                index < contour.points().len()
+            }
+            _ => self.is_there(last),
+        };
+        if is_held || is_same && is_there() {
             self.choice_trace = Some(trace);
         } else {
             self.state.drop_choice();
+        }
+    }
+
+    /// Жест до документа не дошёл: его отменили, отказало ядро или чужая правка убрала то, что он вёл. Выбор, который он наставил,
+    /// кончается вместе с ним: под номером, данным новой точке, снова стоит прежняя. Клип, маску и другое с собственным номером ни с
+    /// чем не спутать: были они и до жеста — они и подсвечены по-прежнему.
+    pub(super) fn end_choice_of_gesture(&mut self) {
+        if self.state.choice_turn() == self.turn_before_gesture {
+            return;
+        }
+        let last = self.state.last_choice();
+        if last.is_nameless() || !self.is_there(last) {
+            self.choice_trace = None;
+            self.state.drop_choice();
+        }
+    }
+
+    /// Кадр нарисован. Библиотеку или вкладку спрятали — выбранное в ней больше не цель, и само оно целью не вернётся.
+    pub(super) fn end_choice_put_out_of_sight(&mut self) {
+        let is_in_library = matches!(
+            self.state.last_choice(),
+            LastChoice::Words | LastChoice::Card(_)
+        );
+        if is_in_library && self.state.has_choice_left_sight() {
+            self.state.drop_choice();
+        }
+    }
+
+    /// От ручки легла коррекция, которую только предлагали: дальше она выбрана под своим номером.
+    pub(super) fn follow_landed_offer(&mut self, done: &CommandOutcome) {
+        let LastChoice::Effect {
+            clip,
+            effect: ChosenEffect::Offered,
+        } = self.state.last_choice()
+        else {
+            return;
+        };
+        if self.answers_late() || self.controller.gesture_active() {
+            return;
+        }
+        let created: Vec<_> = done.created().collect();
+        let known = self.controller.document().clip(clip);
+        let mut effects = known
+            .into_iter()
+            .flat_map(|clip| clip.effects().instances());
+        let landed = effects.find(|effect| {
+            is_correction(effect) && created.contains(&DocumentObject::Effect(effect.id()))
+        });
+        if let Some(landed) = landed.map(|effect| effect.id()) {
+            self.state.offer_landed(clip, landed);
         }
     }
 
@@ -98,10 +163,6 @@ impl EditorApp {
                 let contour = self.seen_contour(self.edited_clip()?, mask);
                 contour.map(Nameless::MaskPoint)
             }
-            LastChoice::Effect {
-                clip,
-                effect: effect @ ChosenEffect::Offered,
-            } => Some(Nameless::Offer(self.placed_effect(clip, effect))),
             LastChoice::Clips
             | LastChoice::Transition(_)
             | LastChoice::Marker(_)
@@ -129,12 +190,10 @@ impl EditorApp {
         match (was, &now.nameless) {
             // Там, где выбрали, у ключа могли поменять значение. В другом формате другое значение — это другой ключ.
             (Nameless::Keys(was), Some(Nameless::Keys(now))) => {
-                let mut keys = self.state.timeline.keys.selected().iter();
-                keys.all(|key| {
-                    let (parameter, at) = (key.parameter, key.at);
-                    now.keeps_key(was, parameter, at)
-                        && (is_here || now.shares_key(was, parameter, at))
-                })
+                let selected = self.state.timeline.keys.selected().iter();
+                let keys: Vec<_> = selected.map(|key| (key.parameter, key.at)).collect();
+                let has_same = |&(parameter, at): &_| now.shares_key(was, parameter, at);
+                now.keeps_keys(was, &keys) && (is_here || keys.iter().all(has_same))
             }
             (Nameless::Knot(was), Some(Nameless::Knot(now))) => {
                 let LastChoice::Knot { index, .. } = last else {
@@ -148,8 +207,6 @@ impl EditorApp {
                 };
                 now.keeps_point(was, index)
             }
-            // Предложенная легла на клип — это всё ещё она. А легшую убрали, и на её месте другая или снова предложение.
-            (Nameless::Offer(was), Some(Nameless::Offer(now))) => was.is_none() || was == now,
             // Клипа или пути больше нет.
             _ => false,
         }

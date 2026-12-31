@@ -168,6 +168,9 @@ fn everything_but_time(app: &EditorApp) -> Vec<String> {
     state.notify("");
     state.player = Default::default();
     state.pointing = Default::default();
+    // Что из выбранного нарисовано, решает место показа: увели курсор с клипа — его маски на кадре нет. Два начала кадра это забывают.
+    state.begin_frame();
+    state.begin_frame();
     let all = format!("{state:#?} {:#?}", app.controller.view());
     all.lines().map(str::to_owned).collect()
 }

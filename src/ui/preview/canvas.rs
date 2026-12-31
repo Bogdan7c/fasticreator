@@ -31,6 +31,7 @@ use crate::model::tracking::projected;
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
+use crate::state::last_choice::LastChoice;
 use crate::workspace::FrameSnapSettings;
 
 use super::{
@@ -417,6 +418,7 @@ pub(super) fn show(
         },
     };
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
+    state.see(LastChoice::Clips);
     draw_overlay(
         &painter,
         frame_area,

@@ -395,6 +395,8 @@ pub struct EditorApp {
     clipboard: Option<ClipClipboard>,
     /// По чему видно, что выбрано по-прежнему то же самое.
     choice_trace: Option<choice_trace::ChoiceTrace>,
+    /// Ход выбора, с которым начали жест.
+    turn_before_gesture: ChoiceTurn,
     /// Идёт правка-ответ на просьбу этого хода, а человек с тех пор выбрал другое.
     late_answer_to: Option<ChoiceTurn>,
     /// В памяти виджетов ещё лежит недописанное в прежнем проекте.
@@ -757,6 +759,7 @@ impl EditorApp {
             // До Copy вставлять нечего; системный clipboard тяжёлых медиа не используется.
             clipboard: None,
             choice_trace: None,
+            turn_before_gesture: ChoiceTurn::default(),
             late_answer_to: None,
             has_foreign_drafts: false,
             // Настройки рабочего пространства прочитаны из файла.
@@ -972,6 +975,7 @@ impl EditorApp {
         if let Some(fake) = &self.fake_playback {
             fake.advance_to(ui.input(|input| input.time));
         }
+        self.state.begin_frame();
         // Отдаём контексту тему и шаг раскладки: повторять их каждый кадр незачем.
         self.ensure_theme(ui);
         // Отдаём egui масштаб интерфейса: он же согласует минимальный размер окна.
@@ -1106,6 +1110,7 @@ impl EditorApp {
         // Просьба поставить живёт один кадр: чужой правке она не достанется.
         self.state.forget_placed();
         self.settle_choice();
+        self.end_choice_put_out_of_sight();
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         if let Some(left) = self.state.fade_notice(frame_time) {
@@ -1723,6 +1728,7 @@ impl EditorApp {
     ) -> Option<CommandOutcome> {
         match done {
             Ok(outcome) => {
+                self.follow_landed_offer(&outcome);
                 self.follow_change(outcome.change());
                 Some(outcome)
             }
@@ -1744,8 +1750,21 @@ impl EditorApp {
 
     /// Жест кончился отказом ядра: на экране подтверждённый документ, а не то, что вела рука.
     fn lose_hand(&mut self, refusal: &Refusal) {
-        self.resync_selection();
+        self.lose_gesture();
         self.state.notify(notices::core_refusal_text(refusal));
+    }
+
+    /// Документ вернулся к тому, каким был до жеста. Выделенного клипа или точки в нём может и не быть.
+    fn lose_gesture(&mut self) {
+        self.end_choice_of_gesture();
+        self.resync_selection();
+    }
+
+    fn begin_gesture(&mut self) -> Result<(), Refusal> {
+        self.controller.begin_gesture()?;
+        // Выбирают нажатием, а жест просят открыть уже после него: выбранное в этом кадре выбрал он.
+        self.turn_before_gesture = self.state.turn_at_frame_start();
+        Ok(())
     }
 
     // Применяем действия панелей к документу и объясняем результат в интерфейсе.
@@ -1773,7 +1792,7 @@ impl EditorApp {
                     {
                         self.apply_actions(vec![EditorAction::CommitGesture]);
                     }
-                    match self.controller.begin_gesture() {
+                    match self.begin_gesture() {
                         Ok(()) => self.feel_hand(),
                         // Второй жест поверх открытого — ошибка связи панели и контроллера.
                         Err(error) => self.state.notify(notices::core_refusal_text(&error)),
@@ -1794,16 +1813,25 @@ impl EditorApp {
                     match self.controller.commit_gesture() {
                         Err(refusal) => self.lose_hand(&refusal),
                         // Подтверждённый жест сообщает, что именно он изменил.
-                        Ok(GestureOutcome::Committed(done)) => self.follow_change(done.change()),
-                        // Жест без движения и устаревший сигнал ничего не меняют.
-                        Ok(GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed) => {}
+                        Ok(GestureOutcome::Committed(done)) => {
+                            self.follow_landed_offer(&done);
+                            self.follow_change(done.change());
+                        }
+                        // Жест без движения ничего не меняет: взятое им и выбрано. А то, что он показал и сам же убрал, — нет.
+                        Ok(GestureOutcome::NothingChanged) => {
+                            if !self.is_there(self.state.last_choice()) {
+                                self.lose_gesture();
+                            }
+                        }
+                        // Сигнал устарел: жест закрыт раньше.
+                        Ok(GestureOutcome::AlreadyClosed) => {}
                         // Пока рука держала, чужая правка убрала то, что она правила.
                         Ok(GestureOutcome::Lost(cause)) => {
-                            self.resync_selection();
+                            self.lose_gesture();
                             self.state.notify(notices::command_error_text(&cause));
                         }
                         // Подтверждение не отменяет жест: эта ветка недостижима, но описана честно.
-                        Ok(GestureOutcome::Cancelled) => self.resync_selection(),
+                        Ok(GestureOutcome::Cancelled) => self.lose_gesture(),
                     }
                 }
                 // Отмена возвращает документ к состоянию до начала жеста.
@@ -1816,13 +1844,12 @@ impl EditorApp {
                     self.state.color_hand.release();
                     match self.controller.cancel_gesture() {
                         Err(refusal) => self.lose_hand(&refusal),
-                        // Вернувшийся документ может не содержать выделенного клипа.
-                        Ok(GestureOutcome::Cancelled) => self.resync_selection(),
+                        Ok(GestureOutcome::Cancelled) => self.lose_gesture(),
                         // Отменять было нечего: документ и история остались прежними.
                         Ok(GestureOutcome::NothingChanged | GestureOutcome::AlreadyClosed) => {}
                         // Отмена жест не подтверждает и поверх чужого не кладёт: ветки недостижимы, но описаны честно.
                         Ok(GestureOutcome::Committed(done)) => self.follow_change(done.change()),
-                        Ok(GestureOutcome::Lost(_)) => self.resync_selection(),
+                        Ok(GestureOutcome::Lost(_)) => self.lose_gesture(),
                     }
                 }
                 // Отмена последней правки идёт тем же путём, что и правки.

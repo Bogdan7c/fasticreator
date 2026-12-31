@@ -27,6 +27,8 @@ use egui::{Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use std::path::Path;
 
+mod interrupted;
+
 const NONE: Modifiers = Modifiers::NONE;
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 
@@ -148,7 +150,7 @@ fn a_clicked_effect_is_deleted_and_not_its_clip() {
     assert!(!is_there(&mut window, clip));
 }
 
-/// Коррекцию предложили, и она легла на клип от первой ручки. Убрали её другой дорогой — вторая коррекция под Delete не попадает.
+/// Коррекцию предложили, и она легла на клип от первой ручки: выбрана она же, уже под своим номером. Убрали её другой дорогой — вторая коррекция под Delete не попадает.
 #[test]
 fn a_second_correction_does_not_stand_in_for_the_chosen_one() {
     let mut window = Window::new();
@@ -163,14 +165,10 @@ fn a_second_correction_does_not_stand_in_for_the_chosen_one() {
         placement,
     };
     run(&mut window, add(EffectPlacement::First));
+    let known = window.app().document().clip(clip).unwrap();
+    let effect = ChosenEffect::Placed(known.effects().instances()[0].id());
     let last = window.app().state.last_choice();
-    assert_eq!(
-        last,
-        LastChoice::Effect {
-            clip,
-            effect: offered
-        }
-    );
+    assert_eq!(last, LastChoice::Effect { clip, effect });
     run(&mut window, add(EffectPlacement::Last));
     let count = |window: &mut Window| {
         let clip = window.app().document().clip(clip).unwrap();
@@ -627,6 +625,7 @@ fn deselected_clips_leave_no_target_inside() {
     let spec = MediaSourceSpec::new("spare.mp4", streams, seconds(3.0));
     run(&mut window, EditorCommand::AddMediaSource { spec });
     let app: &mut EditorApp = window.app();
+    app.state.library.select_tab(LibraryTab::Media);
     let spare = app.document().media_sources().iter().last().unwrap().id();
     app.state.select_clip(clip);
     app.state.choose_card(CardKey::Source(spare));

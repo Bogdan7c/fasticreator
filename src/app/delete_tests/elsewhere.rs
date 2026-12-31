@@ -144,14 +144,14 @@ fn roads(kind: Kind) -> &'static [Road] {
         })],
         Kind::Zone => &[
             ("убрали зону", |bench| {
-                let clip = bench.hosts.path;
+                let clip = bench.hosts.wall;
                 let known = bench.document().clip(clip).unwrap();
                 let zone = known.copies().unwrap().zones().next().unwrap();
                 let edit = CopiesEdit::RemoveZone(zone);
                 bench.run(EditorCommand::EditCopies { clip, edit });
             }),
             ("убрали копии", |bench| {
-                let clip = bench.hosts.path;
+                let clip = bench.hosts.wall;
                 let edit = CopiesEdit::Remove;
                 bench.run(EditorCommand::EditCopies { clip, edit });
             }),
@@ -248,7 +248,7 @@ const JOURNEYS: [Journey; 2] = [
 ];
 
 impl Bench {
-    fn document(&mut self) -> &Project {
+    pub(super) fn document(&mut self) -> &Project {
         self.app().document()
     }
 
@@ -286,7 +286,7 @@ impl Bench {
     }
 
     /// Жмёт Delete дважды. Отвечает, что при этом изменилось.
-    fn harm_of_delete(&mut self) -> Vec<String> {
+    pub(super) fn harm_of_delete(&mut self) -> Vec<String> {
         let mut harm = Vec::new();
         for press in 1..=2 {
             let (document, stood) = (self.document().clone(), self.counts());
@@ -403,21 +403,18 @@ fn delete_forgets_the_point_when_the_path_becomes_another() {
     assert_eq!(bench.harm_of_delete(), Vec::<String>::new());
 }
 
-/// Слова видны на своей вкладке. Ушли с неё и вернулись — они выбраны по-прежнему, а пока их не видно, Delete не о них.
+/// Слова видны на своей вкладке. Ушли с неё — выбор кончился, и вернувшиеся слова не подсвечены.
 #[test]
-fn words_are_the_choice_again_when_their_tab_is_back() {
+fn words_end_with_their_tab() {
     let mut bench = Bench::new();
     (row(Kind::Words).choose)(&mut bench);
     bench.window.settle();
-    bench.app().state.library.select_tab(LibraryTab::Media);
-    bench.window.settle();
-    assert_eq!(bench.harm_of_delete(), Vec::<String>::new());
-    bench.app().state.library.select_tab(LibraryTab::Subtitles);
-    bench.window.settle();
     assert_eq!(bench.app().state.last_choice(), LastChoice::Words);
-    let hosts = bench.hosts;
-    let was = (row(Kind::Words).count)(bench.app(), &hosts);
-    bench.window.press(Modifiers::NONE, Key::Delete);
-    let is = (row(Kind::Words).count)(bench.app(), &hosts);
-    assert_eq!(is, was - 1);
+    for tab in [LibraryTab::Media, LibraryTab::Subtitles] {
+        bench.app().state.library.select_tab(tab);
+        bench.window.settle();
+        assert_eq!(bench.app().state.last_choice(), LastChoice::Nothing);
+        assert_eq!(bench.app().state.speech_selection.span(), None);
+        assert_eq!(bench.harm_of_delete(), Vec::<String>::new());
+    }
 }

@@ -493,3 +493,44 @@ fn delete_takes_the_contour_point_and_not_the_mask() {
     assert_eq!(drawn(&window), left);
     assert!(window.app().state.last_notice.is_some(), "промолчали");
 }
+
+/// Нажали на сторону контура, и точка встала под рукой, а Escape её убрал. Выбирали её, а не ту, что стоит под тем же номером теперь.
+/// Взялись за готовую точку и передумали — выбор жеста тоже кончился.
+#[test]
+fn escape_ends_the_choice_the_gesture_has_made() {
+    let (mut window, clip) = opened();
+    add(&mut window, "Contour");
+    let center = middle(&window);
+    let corners = [(-80.0, -60.0), (80.0, -60.0), (80.0, 60.0), (-80.0, 60.0)];
+    let places = corners.map(|(x, y)| center + Vec2::new(x, y));
+    for place in places {
+        click(&mut window, place);
+    }
+    click(&mut window, places[0]);
+    let drawn = |window: &Window| masks(window, clip)[0].contour().clone();
+    let before = drawn(&window);
+    assert_eq!(before.points().len(), 4);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for (place, held) in [(places[0].lerp(places[1], 0.5), 5), (places[1], 4)] {
+        window.harness.event(Event::PointerMoved(place));
+        window.harness.event(button(place, true));
+        window
+            .harness
+            .event(Event::PointerMoved(place + Vec2::new(0.0, 20.0)));
+        window.harness.step();
+        assert_eq!(drawn(&window).points().len(), held);
+        window.press(Modifiers::NONE, Key::Escape);
+        window.harness.event(button(place, false));
+        window.settle();
+        assert_eq!(drawn(&window), before, "жест не отменился");
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, Key::Delete);
+        assert_eq!(drawn(&window), before, "стёрта прежняя точка");
+        assert!(window.app().state.last_notice.is_some(), "промолчали");
+    }
+}

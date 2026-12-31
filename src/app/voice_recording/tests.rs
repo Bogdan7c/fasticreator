@@ -3,9 +3,11 @@ use super::super::editing_tests::{Window, seconds};
 use crate::app::Farewell;
 use crate::editor::EditorCommand;
 use crate::engine::recorder::fake::FakeMicrophone;
+use crate::library::CardKey;
 use crate::model::project::{Clip, TrackKind, TrackState};
 use crate::project_file::load_document;
 use crate::session::project::SafePlaces;
+use crate::state::last_choice::LastChoice;
 use crate::state::voice::{MicrophoneSound, VoiceStage};
 use crate::test_support::TempDir;
 use crate::ui::notices;
@@ -444,4 +446,33 @@ fn a_take_survives_the_system_ending_the_window() {
     let clips = copy.tracks().iter().flat_map(|track| track.clips());
     let voices = clips.filter(|clip| clip.name().starts_with("Voice"));
     assert_eq!(voices.count(), 1);
+}
+
+/// Запись закончили, а пока файл дописывался, выбрали карточку. Дубль встал на место, а Delete по-прежнему о карточке.
+#[test]
+fn a_take_saved_late_does_not_take_the_choice_away() {
+    for chooses in [false, true] {
+        let mut booth = Booth::new();
+        booth.window.seek(2.0);
+        let (opened, started) = booth.roll();
+        booth.speak(1.0, 0.5);
+        booth.key(Key::R);
+        assert!(booth.stage().is_some(), "файл ещё дописывают");
+        let source = booth.window.app().document().media_sources()[0].id();
+        let card = CardKey::Source(source);
+        if chooses {
+            booth.window.app().state.choose_card(card);
+        }
+        let take = booth.take(opened, started - opened + 1.0);
+        booth.microphone.state().phase = RecordingPhase::Finished(take);
+        booth.window.settle();
+        assert_eq!(booth.voices().len(), 1, "дубль не встал");
+        let last = booth.window.app().state.last_choice();
+        let expected = if chooses {
+            LastChoice::Card(card)
+        } else {
+            LastChoice::Clips
+        };
+        assert_eq!(last, expected);
+    }
 }

@@ -2,7 +2,7 @@
 use super::editing_tests::{PRIMARY, Window, seconds};
 use crate::{
     editor::{CompoundEdit, EditorCommand},
-    library::{AudioShelf, LibraryTab},
+    library::{AudioShelf, CardKey, LibraryTab},
     model::{
         ids::NoteId,
         pattern::Note,
@@ -486,6 +486,27 @@ fn a_click_on_a_card_takes_delete_from_the_notes() {
     window.click_at(card, PRIMARY, NONE);
     window.press(NONE, Key::Delete);
     assert_eq!(score(&window), before);
+}
+
+/// Выбирали ноты, потом карточку, потом с Shift ещё одну ноту: выбрана она одна, а прежние целы. Подряд Shift набор продолжает.
+#[test]
+fn shift_after_a_break_starts_new_notes() {
+    for has_break in [false, true] {
+        let mut window = window_with("Bell");
+        let at = [0.1, 4.1].map(|quarter| place(&window, quarter, 1));
+        for at in at {
+            window.click_at(at, PRIMARY, NONE);
+        }
+        window.click_at(at[0], PRIMARY, NONE);
+        if has_break {
+            let source = window.app().document().media_sources()[0].id();
+            window.app().state.choose_card(CardKey::Source(source));
+            window.settle();
+        }
+        window.click_at(at[1], PRIMARY, Modifiers::SHIFT);
+        window.press(NONE, Key::Delete);
+        assert_eq!(notes(&window).len(), usize::from(has_break));
+    }
 }
 
 /// Ноты выбраны, а сетки больше не видно: ушли в другой монтаж или спрятали таймлайн. Клавиши к невидимым нотам не относятся.

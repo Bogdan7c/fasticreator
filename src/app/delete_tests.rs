@@ -37,6 +37,7 @@ use crate::{
         last_choice::{LastChoice, Placed},
         speech_selection::WordSpan,
     },
+    ui::inspector::PinRequest,
 };
 use egui::{Key, Modifiers, Vec2};
 use media_engine::transcript::SpeechProgress;
@@ -45,6 +46,7 @@ use sound::{Anchor, Beat};
 
 mod elsewhere;
 mod let_go;
+mod out_of_sight;
 mod placed;
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
@@ -162,8 +164,7 @@ table! {
             let clip = bench.on_path();
             let pins = bench.app().document().clip(clip).unwrap().pins().unwrap();
             let pin = pins.numbers().next();
-            bench.app().state.pin_tool.open(clip);
-            bench.app().state.choose_pin(clip, pin);
+            bench.app().follow_pin_request(PinRequest::Choose { clip, pin });
         },
         |app, hosts| on(app, hosts.path, |clip| {
             clip.pins().map_or(0, |pins| pins.numbers().count())
@@ -171,6 +172,7 @@ table! {
     Effect: LastChoice::Effect { .. } => Removed,
         |bench| {
             let clip = bench.on_path();
+            bench.window.open_inspector_tab("Color");
             let known = bench.app().document().clip(clip).unwrap();
             let effect = known.effects().instances()[0].id();
             bench.app().state.choose_effect(clip, ChosenEffect::Placed(effect));
@@ -178,18 +180,21 @@ table! {
         |app, hosts| on(app, hosts.path, |clip| clip.effects().instances().len());
     Zone: LastChoice::Zone { .. } => Removed,
         |bench| {
-            let clip = bench.on_path();
+            let clip = bench.hosts.wall;
+            bench.at(clip);
+            bench.window.open_inspector_tab("Shape");
             let known = bench.app().document().clip(clip).unwrap();
             let zone = known.copies().unwrap().zones().next().unwrap();
             bench.app().state.choose_zone(clip, zone);
         },
-        |app, hosts| on(app, hosts.path, |clip| {
+        |app, hosts| on(app, hosts.wall, |clip| {
             clip.copies().map_or(0, |copies| copies.zones().count())
         });
     Force: LastChoice::Force { .. } => Removed,
         |bench| {
             let cloud = bench.hosts.cloud;
             bench.at(cloud);
+            bench.window.open_inspector_tab("Particles");
             let known = bench.app().document().clip(cloud).unwrap();
             let force = known.simulation().unwrap().forces().next().unwrap();
             bench.app().state.choose_force(cloud, force);
@@ -198,7 +203,10 @@ table! {
             clip.simulation().map_or(0, |own| own.forces().count())
         });
     Knot: LastChoice::Knot { .. } => Removed,
-        |bench| { let clip = bench.on_path(); bench.app().state.choose_knot(clip, 1) },
+        |bench| {
+            let clip = bench.on_path();
+            bench.free_the_frame().choose_knot(clip, 1);
+        },
         |app, hosts| on(app, hosts.path, |clip| {
             let path = clip.shape().and_then(|shape| shape.path_at(seconds(0.0)));
             path.map_or(0, |path| path.points().len())
@@ -225,25 +233,25 @@ table! {
     Card: LastChoice::Card(CardKey::Source(_)) => Removed,
         |bench| {
             let media = bench.app().document().media_sources().iter().last().unwrap().id();
-            bench.app().state.choose_card(CardKey::Source(media));
+            bench.choose_card(CardKey::Source(media));
         },
         |app, _| app.document().media_sources().len();
     TableCard: LastChoice::Card(CardKey::Table(_)) => Removed,
         |bench| {
             let table = bench.app().document().tables().iter().next().unwrap().id();
-            bench.app().state.choose_card(CardKey::Table(table));
+            bench.choose_card(CardKey::Table(table));
         },
         |app, _| app.document().tables().iter().count();
     CompoundCard: LastChoice::Card(CardKey::Compound(_)) => Removed,
         |bench| {
             let compound = bench.app().document().compounds()[0].id();
-            bench.app().state.choose_card(CardKey::Compound(compound));
+            bench.choose_card(CardKey::Compound(compound));
         },
         |app, _| app.document().compounds().len();
     ImportCard: LastChoice::Card(CardKey::Import(_)) => Refused,
         |bench| {
             let import = bench.app().imports.jobs()[0].id();
-            bench.app().state.choose_card(CardKey::Import(import));
+            bench.choose_card(CardKey::Import(import));
         },
         |app, _| app.imports.jobs().len();
     TableCells: LastChoice::TableCells => Refused,
@@ -260,8 +268,10 @@ table! {
 /// Клипы, на которых лежит всё, что перебирает таблица.
 #[derive(Clone, Copy)]
 struct Hosts {
-    /// Путь пера: точки, ключи, маска, булавка, эффект и зона копий.
+    /// Путь пера: точки, ключи, маска, булавка и эффект.
     path: ClipId,
+    /// Стена копий с зоной. Точек у пути, размноженного в стену, на кадре нет, поэтому это другой клип.
+    wall: ClipId,
     cloud: ClipId,
     bell: ClipId,
     film: ClipId,
@@ -299,6 +309,22 @@ impl Bench {
         }
     }
 
+    /// На кадре работает что-то одно: пока открыт инструмент, других ручек там нет, и выбрать за них ничего нельзя.
+    fn free_the_frame(&mut self) -> &mut UiState {
+        let state = &mut self.app().state;
+        state.mask_tool.close();
+        state.pin_tool.close();
+        state.draw_tool.put_away();
+        state
+    }
+
+    /// Карточку выбирают там, где её видно.
+    fn choose_card(&mut self, card: CardKey) {
+        let state = &mut self.app().state;
+        state.library.select_tab(LibraryTab::Media);
+        state.choose_card(card);
+    }
+
     fn on_path(&mut self) -> ClipId {
         let path = self.hosts.path;
         self.at(path);
@@ -331,6 +357,7 @@ impl Bench {
         let film = window.video(0);
         let hosts = Hosts {
             path: film,
+            wall: film,
             cloud: film,
             bell: film,
             film,
@@ -339,9 +366,12 @@ impl Bench {
         bench.fill_the_film();
         bench.window.seek(8.0);
         bench.draw_a_path();
+        bench.build_a_wall();
         bench.blow_a_cloud();
         bench.ring_a_bell();
         bench.fill_the_library();
+        // Ключи выбирают в рядах: свёрнутых не видно.
+        bench.app().state.timeline.keys.open();
         bench.app().state.select_nothing();
         bench.window.settle();
         bench
@@ -380,7 +410,7 @@ impl Bench {
 
     /// Перо предлагает вкладка графики.
     fn take_a_pen(&mut self) -> &mut UiState {
-        let state = &mut self.app().state;
+        let state = self.free_the_frame();
         state.library.select_tab(LibraryTab::Graphics);
         state.draw_tool.pick(ShapeKind::Path);
         state
@@ -395,22 +425,12 @@ impl Bench {
         self.window.press(Modifiers::NONE, Key::Enter);
         let clip = self.chosen();
         self.hosts.path = clip;
-        let place = MaskVector::ZERO;
         self.run(EditorCommand::AddClipEffect {
             clip,
             kind: EffectKind::from(BuiltInEffect::GaussianBlur),
             placement: EffectPlacement::Last,
         });
-        for edit in [
-            CopiesEdit::Add(Box::default()),
-            CopiesEdit::AddZone {
-                place,
-                radius: 100.0,
-            },
-        ] {
-            self.run(EditorCommand::EditCopies { clip, edit });
-        }
-        let at = seconds(0.0);
+        let (place, at) = (MaskVector::ZERO, seconds(0.0));
         let edit = PinEdit::Add { place, at };
         self.run(EditorCommand::EditPins { clip, edit });
         // У второй маски контур из четырёх точек: их выбирают по одной.
@@ -432,6 +452,22 @@ impl Bench {
                 at: seconds(at),
                 value: f32::into(value),
             });
+        }
+    }
+
+    fn build_a_wall(&mut self) {
+        self.app().create_shape(ShapeKind::Ellipse);
+        self.window.settle();
+        let clip = self.chosen();
+        self.hosts.wall = clip;
+        for edit in [
+            CopiesEdit::Add(Box::default()),
+            CopiesEdit::AddZone {
+                place: MaskVector::ZERO,
+                radius: 100.0,
+            },
+        ] {
+            self.run(EditorCommand::EditCopies { clip, edit });
         }
     }
 
@@ -523,6 +559,8 @@ impl Bench {
         state.timeline.range.clear();
         state.select_nothing();
         self.window.settle();
+        // Вырезанный отрезок уводит курсор к себе, а клипы стоят здесь.
+        self.window.seek(8.0);
     }
 
     fn counts(&mut self) -> Vec<(Kind, usize)> {
@@ -549,7 +587,6 @@ const fn parts_of(chosen: Kind) -> &'static [Kind] {
             Kind::Contour,
             Kind::Pin,
             Kind::Effect,
-            Kind::Zone,
             Kind::Knot,
         ],
         Kind::TableCard => &[Kind::TableCells],

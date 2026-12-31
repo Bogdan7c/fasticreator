@@ -43,8 +43,10 @@ impl EditorApp {
     }
 
     pub(super) fn cut_speech(&mut self) {
+        // Монтаж мог измениться в этом же кадре, а текст на экране ещё прежний: место слова берут уже из нового.
+        self.read_transcript();
         let Some(words) = self.speech_words() else {
-            return;
+            return self.state.notify(notices::WORDS_HAVE_MOVED);
         };
         let document = self.controller.document();
         let rate = document.settings().frame_rate();
@@ -58,8 +60,9 @@ impl EditorApp {
     }
 
     pub(super) fn restore_speech(&mut self) {
+        self.read_transcript();
         let Some(words) = self.speech_words() else {
-            return;
+            return self.state.notify(notices::WORDS_HAVE_MOVED);
         };
         let rate = self.controller.document().settings().frame_rate();
         let places = words.cut_places(rate);

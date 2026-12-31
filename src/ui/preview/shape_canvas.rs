@@ -209,6 +209,7 @@ pub(super) fn show_handle(
             };
             // Выбранная — наоборот: светлая в цветном кольце. Усов у угловой точки нет, и по ним её не узнать.
             let (ring, ink) = if state.last_choice() == own {
+                state.see(own);
                 (theme.accent, theme.overlay_text)
             } else if is_active {
                 (theme.overlay_text, theme.overlay_bg)

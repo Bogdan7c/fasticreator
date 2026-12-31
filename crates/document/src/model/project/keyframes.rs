@@ -41,21 +41,27 @@ impl Clip {
         Time::from_ticks((self.start().ticks() + local.ticks()).clamp(0, last))
     }
 
-    /// Тот же ли ключ стоит в миг `at`, что стоял у клипа `was`. Ключ зовут по времени от начала клипа, и после обрезки начала или смены
-    /// скорости на том же времени может оказаться его сосед.
-    pub fn keeps_key(&self, was: &Self, parameter: KeyframeParameter, at: Time) -> bool {
-        let tracks = (
-            self.keyframe_track(parameter),
-            was.keyframe_track(parameter),
-        );
-        let (Some(now), Some(then)) = tracks else {
-            return false;
-        };
-        let is_there = now.key_at(at).is_some();
-        // Время ни у кого не поменялось: меняли значение или плавность. Иначе ключи добавили, убрали или сдвинули.
-        let is_untouched = now.stands_as(then);
+    /// Те же ли ключи стоят на этих местах, что стояли у клипа `was`. Ключ зовут по времени от начала клипа, и после обрезки начала или
+    /// смены скорости на том же времени может оказаться его сосед. Дорожку каждой ручки сравнивают один раз, сколько бы ключей на ней
+    /// ни назвали.
+    pub fn keeps_keys(&self, was: &Self, keys: &[(KeyframeParameter, Time)]) -> bool {
         let is_as_long = self.duration() == was.duration();
-        is_there && (is_untouched || is_as_long && now.shares_key(then, at))
+        let mut known: Vec<(KeyframeParameter, [TrackRef<'_>; 2], bool)> = Vec::new();
+        keys.iter().all(|(parameter, at)| {
+            let place = known.iter().position(|(own, ..)| own == parameter);
+            let place = place.or_else(|| {
+                let now = self.keyframe_track(*parameter)?;
+                let then = was.keyframe_track(*parameter)?;
+                // Время ни у кого не поменялось: меняли значение или плавность. Иначе ключи добавили, убрали или сдвинули.
+                known.push((*parameter, [now, then], now.stands_as(then)));
+                Some(known.len() - 1)
+            });
+            place.is_some_and(|place| {
+                let (_, [now, then], is_untouched) = known[place];
+                let is_same = is_untouched || is_as_long && now.shares_key(then, *at);
+                now.key_at(*at).is_some() && is_same
+            })
+        })
     }
 
     /// Стоит ли в миг `at` такой же ключ, что у клипа `other`: с тем же значением и плавностью.

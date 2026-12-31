@@ -30,7 +30,7 @@ use crate::model::ids::MediaId;
 use crate::model::media::PictureKey;
 // Импортируем документ: карточки берутся из его источников.
 use crate::model::project::Project;
-use crate::state::UiState;
+use crate::state::{UiState, last_choice::LastChoice};
 // Импортируем надписи и общие контролы панели.
 use crate::ui::notices;
 use crate::widgets::chrome::search_field;
@@ -295,9 +295,15 @@ fn library_body(
     // У титров, эффектов и переходов свой каталог плиток.
     if state.library.tab == LibraryTab::Subtitles {
         captions::show(ui, state, config, actions);
+        if captions::shows_chosen_words(state) {
+            state.see(LastChoice::Words);
+        }
         return;
     }
-    if creative::show(ui, state, config, actions) {
+    if let Some(catalogue) = creative::show(ui, state, config, actions) {
+        if let Some(chosen) = catalogue.chosen {
+            state.see(LastChoice::Card(chosen));
+        }
         return;
     }
     // Собираем адреса карточек в буфер состояния: память берётся один раз.
@@ -329,6 +335,12 @@ fn library_body(
         *state.library.card_keys_mut() = keys;
         // Дальше рисовать нечего.
         return;
+    }
+    let chosen = keys
+        .iter()
+        .find(|key| state.library.is_card_selected(**key));
+    if let Some(chosen) = chosen.copied() {
+        state.see(LastChoice::Card(chosen));
     }
     // Число колонок: у сетки оно зависит от ширины панели, у списка всегда одна.
     let columns = match state.library.view() {

@@ -23,6 +23,7 @@ use crate::{
         UiState,
         canvas::CanvasMode,
         draw_tool::{DrawStart, DrawTool, shape_clip},
+        last_choice::LastChoice,
     },
     theme::shape::SMALL_RADIUS,
     widgets::shape_art,
@@ -102,6 +103,7 @@ pub(super) fn show(
             at,
         };
         let drawn = stage.show(ui, &response, (hand, &found), state);
+        state.see(LastChoice::PenPath);
         return Some(drawn.into_iter().collect());
     }
     let hand = hand.plus(found.by);

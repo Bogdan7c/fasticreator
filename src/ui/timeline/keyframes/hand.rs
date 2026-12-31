@@ -30,11 +30,7 @@ pub(super) fn pick(ui: &Ui, response: &Response, key: KeyframeSelection, state: 
             state.choose_keys(vec![key]);
         }
     } else if response.secondary_clicked() {
-        if state.timeline.keys.is_selected(key) {
-            state.return_to_keys();
-        } else {
-            state.choose_keys(vec![key]);
-        }
+        state.point_at_key(key);
     }
 }
 

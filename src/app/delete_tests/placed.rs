@@ -100,7 +100,8 @@ fn road(kind: Kind) -> Option<fn(&mut Bench)> {
             bench.run(EditorCommand::EditPins { clip, edit });
         }),
         Kind::Zone => Some(|bench| {
-            let clip = bench.on_path();
+            let clip = bench.hosts.wall;
+            bench.at(clip);
             let place = MaskVector::new(30.0, 0.0);
             let radius = 80.0;
             let edit = CopiesEdit::AddZone { place, radius };

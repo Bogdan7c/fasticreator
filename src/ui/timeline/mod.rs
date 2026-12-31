@@ -195,6 +195,7 @@ pub fn show(
     } = inputs;
     // Действия кадра: панель собирает их, а применяет слой приложения.
     let mut actions: Vec<TimelineAction> = Vec::new();
+    state.see_tracks();
     if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed()) {
         state.title_tool.finish_writing();
     }

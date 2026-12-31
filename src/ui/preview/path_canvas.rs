@@ -19,7 +19,7 @@ use crate::{
         UiState,
         canvas::{PathGrip, PathHold, ProjectPoint},
         key_desk::KeyframeSelection,
-        last_choice::Placed,
+        last_choice::{LastChoice, Placed},
     },
     ui::key_menu::{KeyMenu, MenuButton},
     widgets::diamond::{DiamondFill, paint_diamond},
@@ -104,6 +104,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     line(ui, stage, path, state, &mut actions);
     points(ui, stage, path, selected, state, &mut actions);
     if let Some(at) = selected {
+        // Подсвечена одна точка: стереть вместе с ней другие ключи нельзя.
+        if state.timeline.keys.selected().len() == 1 {
+            state.see(LastChoice::Keys);
+        }
         whiskers(ui, stage, path, at, state, &mut actions);
     }
     actions
