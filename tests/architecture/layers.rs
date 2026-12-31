@@ -19,6 +19,7 @@ const ORDER: &[&str] = &[
     "captions",
     "drawings",
     "file_watch",
+    "disk_news",
     // Документ и его клиенты: окно, сервис и чужие программы подключаются сюда.
     "session",
     // Будущий крейт `core`: полки, библиотека, сценарии.
@@ -204,6 +205,7 @@ const EXTERN_BANS: &[(&[&str], &[&[&str]])] = &[
         &[
             "personal_file",
             "file_watch",
+            "disk_news",
             "desktop",
             "font_shelf",
             "curve_shelf",

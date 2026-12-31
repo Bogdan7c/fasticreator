@@ -1,7 +1,11 @@
 //! Чужие файлы, за которыми идёт проект: рисунки SVG, таблицы. Здесь их читают целиком и замечают, что они изменились.
 //!
-//! Файлы обходят по времени, а не по событиям файловой системы: их единицы, а обход одинаково работает на сетевых дисках и когда программа подменяет файл
-//! целиком. О переменах наблюдатель только помнит и звонит: читать и править — дело того, кому он звонит.
+//! Что файл сменился, решает взгляд на него, а не событие файловой системы: он одинаково работает и на сетевых дисках, и когда программа подменяет файл целиком.
+//! События только говорят, что посмотреть пора ([`listening`]): пока их нет, обходят редко. О переменах наблюдатель лишь помнит и звонит: читать и править — дело
+//! того, кому он звонит.
+mod listening;
+
+use crate::disk_news::{LookPace, Looks};
 use document::file_stamp::FileStamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -76,6 +80,9 @@ pub(crate) fn read_whole(
 /// После стольких обходов о файле говорят вслух: он всё ещё меняется, или диск о нём молчит. Не настройка: сам срок задаёт частота обходов, а это — чтобы не пугать
 /// каждой записью.
 const LOOKS_BEFORE_WORD: u32 = 20;
+/// Во сколько раз реже смотрят, пока система о файлах рассказывает, а новостей нет. Не настройка: сам срок человек задаёт, а на сетевом диске, о чужой правке на
+/// котором системе не известно, перемену увидят через столько же раз больше.
+const TIMES_RARER: u32 = 20;
 /// Столько смотрящих ждут молчащих дисков, прежде чем нового не дадут: каждый держит поток, пока диск не отзовётся.
 const MOST_SILENT: usize = 4;
 
@@ -169,6 +176,7 @@ struct State {
     /// Смотреть некому: нового не дали. Место займёт первый, кого отпустит диск.
     is_vacant: bool,
     is_over: bool,
+    listening: listening::Listening,
 }
 
 struct Shared {
@@ -212,6 +220,7 @@ impl FileWatch {
         });
         let watch = Self(Arc::clone(&shared));
         start_looker(&shared, 0)?;
+        listening::start(&shared)?;
         let guard = Builder::new().name("files-guard".to_owned());
         guard.spawn(move || guard_lookers(&shared))?;
         Ok(watch)
@@ -279,6 +288,7 @@ fn start_looker(shared: &Arc<Shared>, number: u64) -> io::Result<()> {
 
 /// Обходит файлы, пока его не сменят.
 fn look_around(shared: &Shared, mut number: u64) {
+    let mut looks = Looks::new(pace_of(shared.state().every));
     loop {
         let round: Vec<PathBuf> = {
             let state = shared.state();
@@ -319,24 +329,46 @@ fn look_around(shared: &Shared, mut number: u64) {
                 return;
             }
         }
-        let state = shared.state();
+        let mut state = shared.state();
         if state.is_over || state.looker != number {
             return;
         }
         let known: Vec<PathBuf> = state.files.keys().cloned().collect();
-        let every = state.every;
+        let looked = Instant::now();
+        looks.set_pace(pace_of(state.every));
+        looks.looked(looked);
         let is_calm = |state: &mut State| {
             !state.is_over && state.looker == number && state.files.keys().eq(&known)
         };
         // Следить не за чем — спят, пока не появится.
-        let waited = if known.is_empty() {
-            let state = shared.moved.wait_while(state, is_calm);
-            state.unwrap_or_else(PoisonError::into_inner)
-        } else {
-            let waited = shared.moved.wait_timeout_while(state, every, is_calm);
-            waited.unwrap_or_else(PoisonError::into_inner).0
-        };
-        drop(waited);
+        if known.is_empty() {
+            drop(shared.moved.wait_while(state, is_calm));
+            continue;
+        }
+        while is_calm(&mut state) {
+            if state.listening.take_news() {
+                looks.hear_news();
+            }
+            let until = if state.listening.hears_all_of(&known) {
+                looks.next(looked)
+            } else {
+                looked + state.every
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let has_no_news = |state: &mut State| is_calm(state) && !state.listening.has_news();
+            let waited = shared.moved.wait_timeout_while(state, left, has_no_news);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+const fn pace_of(every: Duration) -> LookPace {
+    LookPace {
+        settling: every,
+        quiet: every.saturating_mul(TIMES_RARER),
     }
 }
 
@@ -478,6 +510,40 @@ mod tests {
         until("ожившего", &|| {
             watch.settled(&dead) == here(&dead) && watch.unsettled(&dead).is_none()
         });
+    }
+
+    /// Файл, который никто не трогает, почти не обходят, а перемену видят гораздо раньше редкого взгляда: о ней рассказала система.
+    #[test]
+    fn a_calm_file_is_seldom_looked_at_and_a_change_is_seen_at_once() {
+        const EVERY: Duration = Duration::from_millis(500);
+        let folder = TempDir::new("watch-calm");
+        let file = folder.file("cities.csv");
+        fs::write(&file, "one").unwrap();
+        let (ring, rung) = channel();
+        let watch = FileWatch::start(move || {
+            let _ = ring.send(());
+        })
+        .unwrap();
+        let looks = Arc::new(Mutex::new(Vec::new()));
+        watch.before_look({
+            let looks = Arc::clone(&looks);
+            move |_| looks.lock().unwrap().push(Instant::now())
+        });
+        watch.keep(&BTreeSet::from([file.clone()]), EVERY);
+        rung.recv_timeout(PATIENCE).unwrap();
+        // Первые взгляды частые: проверяют, не пишут ли файл прямо сейчас и что было до подписки.
+        std::thread::sleep(EVERY * 5);
+        let before = looks.lock().unwrap().len();
+        std::thread::sleep(EVERY * 4);
+        let seen = looks.lock().unwrap().clone();
+        assert!(seen.len() <= before + 1, "спокойный файл обходят: {seen:?}");
+        fs::write(&file, "one, two").unwrap();
+        let next_rare = *seen.last().unwrap() + EVERY * TIMES_RARER;
+        while watch.settled(&file) != here(&file) {
+            let left = next_rare.saturating_duration_since(Instant::now());
+            rung.recv_timeout(left)
+                .expect("о перемене узнали бы только редким взглядом");
+        }
     }
 
     #[test]

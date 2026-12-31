@@ -85,6 +85,8 @@ def serve(guest):
 def poll():
     while True:
         time.sleep(0.01)
+if RESTLESS:
+    threading.Thread(target=poll, daemon=True).start()
 if "--stdin" in sys.argv:
     sys.stdin.read()
     sys.exit()
@@ -111,13 +113,13 @@ def script(file, text, **values):
     file.chmod(file.stat().st_mode | stat.S_IXUSR)
 
 
-def build(folder, name, slower=1.0, noise=0.002, missed=0, broken=0, copies=True, panel=0.5, format=5, trouble=False, polling=False, holding=0.0):
+def build(folder, name, slower=1.0, noise=0.002, missed=0, broken=0, copies=True, panel=0.5, format=5, trouble=False, polling=False, restless=False, holding=0.0):
     """Папка сборки, какой её складывает `build.sh`."""
     own = Path(folder) / name
     own.mkdir()
     for file in ("engine-tests", "window-tests"):
         script(own / file, ENGINE, slower=slower, noise=noise, missed=missed, broken=broken, copies=copies, panel=panel, format=format, trouble=trouble)
-    script(own / "program", PROGRAM, polling=polling, holding=holding)
+    script(own / "program", PROGRAM, polling=polling, restless=restless, holding=holding)
     return own
 
 

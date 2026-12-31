@@ -2391,6 +2391,8 @@ mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod rest_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

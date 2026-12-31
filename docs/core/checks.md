@@ -162,7 +162,8 @@ bwrap --dev-bind / / --tmpfs /dev/dri --tmpfs /dev/snd --tmpfs /run/user/$UID --
   у папки и файла можно только в Unix. Отказ записи там проверяют отсутствующая папка и папка на месте файла.
 - `formula` вне Linux: только `--lib`. Тесты `tests/on_card.rs` и пример `copy_formulas` берут крейт `gpu`.
 - `model-store` на Windows (`rustix::fs`).
-- Что молчащий канал спит и не тратит процессор (`crates/channel/tests/idle.rs`), — только на Linux: смотрят на потоки в `/proc`.
+- Что молчащий канал спит и не тратит процессор (`crates/channel/tests/idle.rs`), а программа без дела не просыпается сама (`tests/serve_quiet.rs`, `src/app/rest_tests.rs`,
+  `crates/recorder/tests/asleep.rs`), — только на Linux: смотрят на потоки в `/proc`.
 - Кого не пускает локальный канал Windows (`pipes`): другой пользователь, программа с меньшим уровнем доверия и другой компьютер. На машине CI
   второго пользователя и песочницы нет, поэтому строка прав сверена только чтением.
 - `lettering`, `scripting`, `model-store`, `fasticreator-ui` под Android и iOS.
