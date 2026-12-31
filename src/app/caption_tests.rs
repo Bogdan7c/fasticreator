@@ -1,5 +1,6 @@
 //! Субтитры из речи: от кнопки до готового кадра, файла и общего вида.
 use super::*;
+use crate::app::picker::FilePicker;
 use crate::engine::shelves::Shelves;
 use crate::test_support::TempDir;
 use crate::{
@@ -25,7 +26,11 @@ use media_engine::{
     transcript::SpeechProgress,
 };
 use model_store::Presence;
-use std::collections::HashSet;
+use std::{
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 /// Окно, где речь уже услышана: две фразы на первой и на пятой секунде.
 fn heard() -> Window {
@@ -230,6 +235,75 @@ fn subtitles_are_saved_as_the_viewer_sees_them() {
     window.app().save_subtitles(&missing);
     let message = window.app().state.last_notice.clone().unwrap_or_default();
     assert!(message.contains("not saved"), "{message}");
+}
+
+/// Системное окно, в котором человек раз за разом набирает одно из заготовленных имён. Помнит, что ему предлагали.
+struct TypedNames {
+    names: Mutex<VecDeque<PathBuf>>,
+    suggested: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl FilePicker for TypedNames {
+    fn pick_project_to_open(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_project_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_media_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn pick_lut_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_font_file(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_video_to_save(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn pick_subtitles_to_save(&self, suggested: &Path) -> Option<PathBuf> {
+        self.suggested.lock().unwrap().push(suggested.to_owned());
+        self.names.lock().unwrap().pop_front()
+    }
+}
+
+/// Имя набрали без расширения, а такой `.srt` уже есть: диалог спрашивал о другом имени. Файл не тронут, и человека
+/// спрашивают снова — полным именем; выбрал его же — значит, заменить согласен.
+#[test]
+fn a_completed_name_never_replaces_subtitles_that_were_there() {
+    for confirms in [false, true] {
+        let mut window = heard();
+        create(&mut window, "Full phrases");
+        let folder = TempDir::new("captions-taken");
+        let taken = folder.path().join("фильм.srt");
+        std::fs::write(&taken, "чужие субтитры").unwrap();
+        let again = confirms.then(|| taken.clone());
+        let typed = std::iter::once(folder.path().join("фильм")).chain(again);
+        let suggested = Arc::new(Mutex::new(Vec::new()));
+        let picker = TypedNames {
+            names: Mutex::new(typed.collect()),
+            suggested: Arc::clone(&suggested),
+        };
+        window.app().save.use_picker(Box::new(picker));
+
+        window.app().ask_where_to_save_subtitles();
+        window.settle();
+
+        assert_eq!(
+            suggested.lock().unwrap().get(1),
+            Some(&taken),
+            "спросили снова полным именем"
+        );
+        let kept = std::fs::read_to_string(&taken).unwrap();
+        if confirms {
+            assert!(kept.contains("раз два три четыре"), "{kept}");
+        } else {
+            assert_eq!(kept, "чужие субтитры");
+            let notice = window.app().state.last_notice.clone().unwrap_or_default();
+            assert!(notice.contains("already exists"), "{notice}");
+        }
+    }
 }
 
 #[test]

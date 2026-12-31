@@ -178,6 +178,26 @@ pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
     settled.map(|_| SystemTime::now())
 }
 
+/// Кладёт файл, только если место свободно: чужого не заменяют, занято — `AlreadyExists`.
+///
+/// Бывают папки, где неделимо так не умеют: облачная, сетевая. Файл туда всё равно кладут, а место смотрят вплотную к переезду.
+pub fn put_if_free(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
+    let taken = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+    match put_new(path, bytes) {
+        Ok(written_at) => Ok(written_at),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+        // Причина другая — обычная запись назовёт её ещё раз.
+        Err(_) => {
+            // Ссылка в никуда тоже занимает имя.
+            let is_free = || path.symlink_metadata().is_err().then_some(()).ok_or(());
+            replace_if(path, bytes, is_free).map_err(|refused| match refused {
+                ReplaceError::Disk(error) => error,
+                ReplaceError::Refused(()) => taken(),
+            })
+        }
+    }
+}
+
 /// `look` — файл, на который новый обязан быть похож.
 fn put<Why>(
     path: &Path,

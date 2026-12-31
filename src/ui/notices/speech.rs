@@ -65,6 +65,12 @@ pub(crate) fn subtitles_saved(file: &Path) -> String {
     format!("Subtitles saved: {}", name.to_string_lossy())
 }
 
+pub(crate) fn subtitles_name_taken(file: &Path) -> String {
+    let name = file.file_name().unwrap_or(file.as_os_str());
+    let name = name.to_string_lossy();
+    format!("{name} already exists. Choose it again to replace it, or type another name.")
+}
+
 pub(crate) fn subtitles_not_saved(error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::PermissionDenied => {
