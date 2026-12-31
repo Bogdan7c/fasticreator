@@ -2,7 +2,7 @@
 //!
 //! Общая полоса строится отсюда, а не из столов, которые просили: новая служба попадает в неё сама.
 use crate::{
-    session::works::{Ticket, Works},
+    session::works::{Look, Ticket, Works},
     state::works::{AwaitedWork, WorkStage},
 };
 use protocol::{ClientId, Job, JobId, JobState};
@@ -73,12 +73,13 @@ impl WantedWorks {
         &self,
         works: &Works,
         window: ClientId,
-        state_of: impl Fn(&Ticket) -> JobState,
+        look_at: impl Fn(&Ticket) -> Look,
         name_of: impl Fn(ClientId) -> String,
     ) -> Vec<AwaitedWork> {
         let mut shown = Vec::new();
         self.all.borrow_mut().retain(|own| {
-            let stage = match state_of(&own.ticket) {
+            let Look { state, counted } = look_at(&own.ticket);
+            let stage = match state {
                 JobState::Queued { .. } => WorkStage::Waiting {
                     // Просьба, которую ещё составляют, ни за кем не стоит.
                     behind: Some(own)
@@ -102,6 +103,7 @@ impl WantedWorks {
                     number: own.number,
                     doing,
                     stage,
+                    counted,
                     age: own.since.elapsed(),
                 });
             }
@@ -158,7 +160,7 @@ mod tests {
         let mut wanted = WantedWorks::default();
         wanted.add(FETCH, &Ticket::of_tests(Some(JobId(99))));
         for busy in 0..=hands {
-            let queued = |_: &Ticket| JobState::Queued { ahead: None };
+            let queued = |_: &Ticket| JobState::Queued { ahead: None }.into();
             let shown = wanted.awaited(ports.works(), window, queued, |_| "Helper".to_owned());
             let behind = (busy == hands).then(|| "Helper".to_owned());
             let stages: Vec<_> = shown.into_iter().map(|own| own.stage).collect();
@@ -178,7 +180,7 @@ mod tests {
         for placed in [None, Some(JobId(8))] {
             wanted.add("sound.balance", &Ticket::of_tests(placed));
         }
-        let queued = |_: &Ticket| JobState::Queued { ahead: None };
+        let queued = |_: &Ticket| JobState::Queued { ahead: None }.into();
         let shown = wanted.awaited(ports.works(), window, queued, |_| "Helper".to_owned());
         let behind = |name: Option<&str>| WorkStage::Waiting {
             behind: name.map(str::to_owned),

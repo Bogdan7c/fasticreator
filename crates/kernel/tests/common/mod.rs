@@ -69,6 +69,7 @@ pub fn limits() -> HubLimits {
             waiting_per_connector: 16,
             waiting_from_kernel: 32,
             finished_kept: 64,
+            jobs_in_series: 512,
             background_turn: NonZeroU32::new(3).unwrap(),
             progress_every: Duration::ZERO,
         },

@@ -73,11 +73,13 @@ limits! {
     answers_kept_seconds: (10..=604_800), 3_600;
     /// Сколько ключей помнить после того, как сам ответ забыт. Ключ занимает десятки байт.
     keys_kept: (1_000..=10_000_000), 100_000;
-    /// Работ в очереди от одного коннектора.
+    /// Заказов в очереди от одного коннектора.
     jobs_waiting: (1..=100_000), 64;
+    /// Работ в одном заказе: сколько файлов ввозят или роликов выводят одной просьбой. Место в очереди заказ занимает одно.
+    jobs_in_series: (1..=1_000_000), 10_000;
     /// Работ в очереди от самой программы.
     own_jobs_waiting: (1..=1_000_000), 4_096;
-    /// Законченных работ в памяти.
+    /// Законченных заказов в памяти. Заказ из нескольких работ помнят целиком.
     jobs_kept: (1..=100_000), 256;
     /// После стольких срочных работ подряд очередь фоновой.
     background_turn: (1..=1_000), 4;
@@ -194,6 +196,7 @@ impl ClientSettings {
             jobs: QueueLimits {
                 waiting_per_connector: count(own.jobs_waiting),
                 waiting_from_kernel: count(own.own_jobs_waiting),
+                jobs_in_series: count(own.jobs_in_series),
                 finished_kept: count(own.jobs_kept),
                 background_turn: at_least_one(own.background_turn),
                 progress_every: Duration::from_millis(own.progress_milliseconds.into()),

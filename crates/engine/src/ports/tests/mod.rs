@@ -469,6 +469,7 @@ fn settings() -> Settings {
                 waiting_per_connector: 8,
                 waiting_from_kernel: 8,
                 finished_kept: 16,
+                jobs_in_series: 64,
                 background_turn: NonZeroU32::new(4).unwrap(),
                 progress_every: Duration::ZERO,
             },

@@ -54,8 +54,8 @@ mod variants;
 mod waiting;
 mod wire;
 
-pub use actions::Placing;
 pub use actions::{Piece, own_actions};
+pub use actions::{PlacedOrder, Placing};
 pub use ahead::Everywhere;
 pub use endings::{InputsNow, JobEnd};
 pub use files::AllowedFile;

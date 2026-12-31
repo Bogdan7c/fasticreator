@@ -188,7 +188,7 @@ pub enum EventBody {
         /// Личная полка, которую просьба назвала. Что на ней стало с вещами, скажет `shelf_changed`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shelf: Option<ShelfName>,
-        /// Работа, которую действие завело.
+        /// Работа, которую действие завело. Нескольких сразу здесь нет: их назвал ответ, а в событиях они узнаются по операции.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<JobId>,
     },

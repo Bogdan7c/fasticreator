@@ -81,6 +81,9 @@ fn words(work: &AwaitedWork) -> String {
             format!("{doing}: waiting for {name} to finish")
         }
         WorkStage::Waiting { behind: None } => format!("{doing}: waiting"),
+        WorkStage::Underway { .. } if let Some(counted) = work.counted => {
+            format!("{doing}: {} of {}", counted.over, counted.all)
+        }
         WorkStage::Underway { share: Some(share) } => {
             // Сто процентов обещали бы, что уже готово.
             let percent = (share * 100.0).floor().clamp(0.0, 99.0);
