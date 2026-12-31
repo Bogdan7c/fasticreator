@@ -25,6 +25,7 @@ pub(crate) use frames::{
 pub(crate) use part::Part;
 pub(crate) use sound::{
     BlockStory, CurrentWork, SoundWatch, WhyLost, card_lost, card_opened, card_returned,
+    sound_handed,
 };
 
 pub use cache::LOOKED;
@@ -40,7 +41,7 @@ pub use frames::{
 };
 pub use sound::{
     BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
-    SOUND_AWAY, SOUND_CLIP, SOUND_LATE, STARVED, XRUN,
+    SOUND_AWAY, SOUND_CLIP, SOUND_HANDED, SOUND_LATE, STARVED, XRUN,
 };
 
 use crate::error::EngineError;
@@ -86,6 +87,7 @@ pub fn declare() {
         &SOUND_CLIP,
         &SOUND_LATE,
         &SOUND_AWAY,
+        &SOUND_HANDED,
         &STARVED,
         &XRUN,
         &CARD_OPENED,

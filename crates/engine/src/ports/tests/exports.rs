@@ -400,3 +400,45 @@ fn what_can_be_put_right_is_said_before_the_card() {
     }
     assert!(bench.desk.queue().jobs().is_empty());
 }
+
+/// Правка доходит до файла. Помощник пишет свой журнал отдельно, поэтому путь от версии монтажа до готового файла обязан быть виден
+/// в общем: по нему `diagnostics.chain` отвечает, попала ли правка в ролик.
+#[test]
+fn a_chain_leads_from_an_edit_to_the_finished_file() {
+    let journal = crate::journal::heard::journal().clone();
+    let bench = Bench::new(counting_film());
+    let mut settings = recorder::Settings::default();
+    settings.triggers.after = Duration::ZERO;
+    let black_box = crate::black_box::BlackBox::on(journal, settings);
+    bench.diagnostics.follow(&black_box);
+    let rights = [&TO_EXPORT[..], &[Right::ReadTelemetry, Right::ReadDeep]].concat();
+    let program = bench.program("maker", &rights);
+    // Соседние проверки пишут в тот же журнал, а номера версий у них тоже с начала: уходим подальше от их номеров.
+    for step in 0..40 {
+        let input = json!({ "at": format!("{step}/25s") });
+        program.edit(&format!("mark-{step}"), "marker.add", input);
+    }
+    let revision = bench.host.revision();
+    let path = target(&bench, "chain.mp4");
+    let output = program.act("one", "export.video", json!({ "path": path }));
+    let job = job_of(&output.unwrap());
+    wait_for_start(&bench, 1);
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(job, JobState::is_over);
+    let about = format!("revision:{}", revision.0);
+    let chain = program
+        .read(
+            "diagnostics.chain",
+            json!({ "about": about, "seconds": 60 }),
+            None,
+        )
+        .unwrap()
+        .items;
+    let arrivals = chain["arrivals"].as_array().unwrap();
+    let file = arrivals.iter().find(|own| own["by"] == "export.finished");
+    let file = file.unwrap_or_else(|| panic!("файла в цепочке нет: {chain}"));
+    let links = chain["links"].as_array().unwrap();
+    let link = links.iter().find(|own| own["id"] == file["id"]).unwrap();
+    let causes = link["causes"].as_array().unwrap();
+    assert!(causes.iter().any(|cause| *cause == about), "{link}");
+}
