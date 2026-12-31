@@ -29,7 +29,7 @@ use std::{
 /// по многу раз в секунду. Замолчало дольше — его свернули.
 const TRUSTED_FOR: Duration = Duration::from_secs(2);
 /// Как часто смотреть на то, о чём никто не звонит: дописался ли файл и не доиграл ли свёрнутый показ.
-const LOOKS_EVERY: Duration = Duration::from_millis(500);
+pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(500);
 
 /// Что из тяжёлого можно начинать.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +270,7 @@ impl Attention {
     }
 
     /// Сколько это самое большее продлится, если окно больше ничего не скажет. `None` — уже не ждут.
-    fn eyes_wait_for(&self) -> Option<Duration> {
+    pub(super) fn eyes_wait_for(&self) -> Option<Duration> {
         let (trusted, waited) = {
             let seen = self.seen();
             let seen = seen.as_ref()?;
