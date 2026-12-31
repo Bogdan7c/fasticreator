@@ -406,6 +406,36 @@ fn a_file_named_by_its_content_is_never_taken_from_a_neighbour() {
     }
 }
 
+/// Файл поставили ровно на то место, которое дало бы ему содержимое, и ждут правки. Другая работа или другой запуск нашли его там и приняли как свой. Правку
+/// отвергли — файл остаётся, кто бы и как его ни ставил: имя обещает его всем.
+#[test]
+fn a_file_that_bears_the_name_of_its_content_is_everybodys() {
+    let sum = {
+        use sha2::{Digest as _, Sha256};
+        let sum = Sha256::digest("same");
+        sum.iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    for is_other_run in [false, true] {
+        let place = Place::new(&format!("everybodys-{is_other_run}"));
+        let book = place.book();
+        let neighbour = if is_other_run {
+            place.book()
+        } else {
+            book.clone()
+        };
+        let exactly = drafts::Place::Exactly(place.folder().join(format!("{sum}.dat")));
+        let first = placed(&book, exactly, "same").unwrap();
+        let second = placed(&neighbour, by_content(&place), "same").unwrap();
+        decide(&neighbour, second, true);
+        decide(&book, first, false);
+        assert_eq!(place.files(), [format!("{sum}.dat")], "принятое пропало");
+        // О непринятом помнят: повтор заказа найдёт его готовым.
+        assert!(book.made_before("same", None).is_some());
+    }
+}
+
 /// Под именем по содержимому лежит файл того же размера, но внутри другое. Это чужой файл: его не принимают за свой и не трогают. Подменили его уже после того, как
 /// прочли, — тоже.
 #[test]

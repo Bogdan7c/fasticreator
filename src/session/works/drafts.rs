@@ -54,8 +54,12 @@ pub struct Placed(Pending);
 enum Pending {
     /// Такого не убирают, чем бы работа ни кончилась.
     Nothing,
-    /// Поставлен этой работой на названное ей место. `look` — каким он встал: другой на его месте — уже не наш.
-    Own { look: FileLook, mark: Mark },
+    /// Поставлен этой работой на названное ей место. `look` — каким он встал: другой на его месте — уже не наш. `sum` — сумма содержимого.
+    Own {
+        look: FileLook,
+        sum: String,
+        mark: Mark,
+    },
     /// Назван по содержимому или остался от упавшего запуска. Нужен ли он кому-нибудь ещё, не узнать, поэтому его только берут, но не убирают. Не приняли — пометка
     /// остаётся, и повтор того же заказа найдёт его готовым.
     Kept(Mark),
@@ -88,7 +92,13 @@ impl Placed {
     fn chore(&mut self, verdict: Verdict) -> Option<(DraftBook, impl FnOnce() + Send + use<>)> {
         let pending = std::mem::replace(&mut self.0, Pending::Nothing);
         let (look, mark) = match (pending, verdict) {
-            (Pending::Own { look, mark }, Verdict::Refused) => (Some(look), mark),
+            // Имя обещает содержимое всем, и такой же файл мог здесь найти и принять кто угодно, в том числе другой запуск. Кто и как его ставил, неважно.
+            (Pending::Own { look, sum, .. }, Verdict::Refused)
+                if is_named_by_content(look.path(), &sum) =>
+            {
+                return None;
+            }
+            (Pending::Own { look, mark, .. }, Verdict::Refused) => (Some(look), mark),
             (Pending::Own { mark, .. } | Pending::Kept(mark), Verdict::Accepted) => (None, mark),
             // О непринятом помнят дальше.
             (Pending::Nothing | Pending::Kept(_), _) => return None,
@@ -106,6 +116,12 @@ impl Placed {
         };
         Some((book, chore))
     }
+}
+
+/// Зовут ли файл по его содержимому: [`Place::ByContent`].
+fn is_named_by_content(place: &Path, sum: &str) -> bool {
+    let name = place.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(sum))
 }
 
 /// Одно дело с диском на всю работу, сколько бы файлов она ни поставила.
@@ -393,7 +409,7 @@ impl Draft for ReadyFile {
             draft.book.remember(&place, look);
             Placed(Pending::Kept(mark))
         } else {
-            Placed(Pending::Own { look, mark })
+            Placed(Pending::Own { look, sum, mark })
         };
         sync_folder(draft.goal.folder()).map_err(not_placed)?;
         Ok(placed)
