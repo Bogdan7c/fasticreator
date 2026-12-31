@@ -106,12 +106,24 @@ fn double_and_triple_clicks_stay_whole() {
     assert_eq!(felt.frames, 1);
 }
 
+/// Рука дрожит и между щелчками двойного: от этого он не разваливается.
+#[test]
+fn a_shaking_hand_still_double_clicks() {
+    let shaken = LEFT + vec2(2.0, 1.0);
+    let mut events = click(LEFT).to_vec();
+    events.push(Event::PointerMoved(shaken));
+    events.extend(click(shaken));
+    let felt = feel(events);
+    assert!(felt.double);
+    assert_eq!(felt.frames, 1);
+}
+
 #[test]
 fn a_drag_started_right_after_a_click_takes_its_own_area() {
     let away = RIGHT + vec2(15.0, 0.0);
     let mut events = click(LEFT).to_vec();
     events.extend([Event::PointerMoved(RIGHT), button(RIGHT, true)]);
-    events.push(Event::PointerMoved(away));
+    events.extend([Event::PointerMoved(away), button(away, false)]);
     let felt = feel(events);
     assert_eq!(felt.clicks, [1, 0]);
     assert_eq!(felt.dragged, [false, true]);

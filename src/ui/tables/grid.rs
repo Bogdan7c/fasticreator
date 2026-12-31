@@ -1,5 +1,6 @@
 //! Ячейки таблицы. Та, где стоит курсор, — обычное поле ввода: клавиши монтажа в нём молчат.
 use super::TableAction;
+use crate::widgets::{keyboard::take_keyboard, number_field::select_all};
 use crate::{
     config::AppConfig,
     model::{
@@ -10,9 +11,8 @@ use crate::{
     widgets::menu::{menu_row, menu_separator},
 };
 use egui::{
-    Align2, Event, EventFilter, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
-    ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, text::CCursor,
-    text::CCursorRange,
+    Align2, Context, Event, EventFilter, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType,
 };
 use sheets::{Reading, is_error};
 
@@ -241,7 +241,7 @@ fn show_cell(
         column_menu(&response, place.column, view, config, table, actions);
     }
     if response.clicked() {
-        start_writing(view, table, place);
+        start_writing(&response.ctx, view, table, place);
     }
 }
 
@@ -255,7 +255,8 @@ fn column_menu(
 ) {
     response.context_menu(|menu| {
         if menu_row(menu, "Rename column", config).clicked() {
-            start_writing(view, table, CellPlace { row: None, column });
+            let header = CellPlace { row: None, column };
+            start_writing(&menu.ctx().clone(), view, table, header);
             menu.close();
         }
         menu_separator(menu, config);
@@ -266,11 +267,17 @@ fn column_menu(
     });
 }
 
-fn start_writing(view: &mut TableView, table: &Table, place: CellPlace) {
-    view.pen = Some(CellPen {
-        place,
-        text: text_of(table, place).to_owned(),
-    });
+/// Клавиатуру ячейка забирает сразу, а поле в ней нарисуют в следующем кадре: набранное между этим встаёт вместо прежнего.
+fn start_writing(context: &Context, view: &mut TableView, table: &Table, place: CellPlace) {
+    let text = text_of(table, place).to_owned();
+    let id = pen_id(table, place);
+    select_all(context, id, &text);
+    take_keyboard(context, id);
+    view.pen = Some(CellPen { place, text });
+}
+
+fn pen_id(table: &Table, place: CellPlace) -> Id {
+    Id::new(("table_pen", table.id(), place))
 }
 
 /// Ячейка с курсором. Записывается, когда из неё вышли.
@@ -293,7 +300,7 @@ fn write_cell(
         return;
     }
     let step = pressed_step(ui, is_untouched);
-    let id = Id::new(("table_pen", table.id(), pen.place));
+    let id = pen_id(table, pen.place);
     let is_new = ui.ctx().memory(|memory| memory.focused()) != Some(id);
     let field = ui.put(
         area.shrink(1.0),
@@ -319,7 +326,7 @@ fn write_cell(
     view.pen = match (next, is_dropped || has_left) {
         (_, true) => None,
         (Some(place), false) => {
-            start_writing(view, table, place);
+            start_writing(ui.ctx(), view, table, place);
             view.pen.take()
         }
         (None, false) => Some(pen),
@@ -404,8 +411,5 @@ fn focus_whole(ui: &Ui, field: &Response, text: &str) {
     };
     ui.ctx()
         .memory_mut(|memory| memory.set_focus_lock_filter(field.id, filter));
-    let mut state = TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
-    let whole = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
-    state.cursor.set_char_range(Some(whole));
-    state.store(ui.ctx(), field.id);
+    select_all(ui.ctx(), field.id, text);
 }

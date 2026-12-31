@@ -190,6 +190,7 @@ fn follow_pointer(
         ask(TranscriptAction::Select(piece));
     }
     if response.double_clicked() {
+        correcting::open(ui.ctx());
         ask(TranscriptAction::Correct);
     }
 }
