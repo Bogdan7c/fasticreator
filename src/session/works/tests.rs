@@ -7,6 +7,7 @@ mod endings;
 mod files;
 mod hands;
 mod masks;
+mod moved_footage;
 mod objects;
 mod orders;
 mod own_drafts;

@@ -14,7 +14,7 @@ use crate::{
         time::{Time, TimeRange},
         tracking::{MotionPath, WhenHidden},
     },
-    state::last_choice::LastChoice,
+    state::{last_choice::LastChoice, track_tool::SearchStage},
     ui::inspector::{LivePreview, TrackRequest},
 };
 use egui::{Event, Key, Modifiers, Pos2, Vec2, accesskit::Role};
@@ -173,7 +173,7 @@ pub(in crate::app) fn answer(window: &mut Window, progress: TrackingProgress) {
         } else {
             searches
                 .iter()
-                .any(|search| search.share == share && search.path.is_some())
+                .any(|search| search.stage == SearchStage::Looking(share) && search.path.is_some())
         }
     });
 }

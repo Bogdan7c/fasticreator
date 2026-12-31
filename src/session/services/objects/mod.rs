@@ -59,6 +59,7 @@ pub struct Objects {
 #[derive(Clone)]
 pub struct ObjectMemory {
     paths: KnownPaths,
+    footage: footage::SeenFootage,
     masks: MaskMemory,
 }
 
@@ -86,6 +87,7 @@ impl Objects {
             masks: MaskTools::default(),
             memory: ObjectMemory {
                 paths: KnownPaths::default(),
+                footage: footage::SeenFootage::default(),
                 masks: MaskMemory::beside(gates),
             },
         }

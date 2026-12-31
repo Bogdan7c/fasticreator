@@ -23,10 +23,10 @@ use projection::Quad;
 const PATH: &str = "tracking.path";
 
 /// Стенд с роликом, титром над ним и трекером, который ведёт проверка.
-struct Street {
-    bench: Bench,
+pub(super) struct Street {
+    pub(super) bench: Bench,
     tracker: FakeObjectTracking,
-    video: MediaId,
+    pub(super) video: MediaId,
     clip: ClipId,
     title: ClipId,
 }
@@ -46,7 +46,7 @@ impl Street {
     }
 
     /// Видео лежит вот здесь: на диске оно и правда есть.
-    fn over(file: &std::path::Path) -> Self {
+    pub(super) fn over(file: &std::path::Path) -> Self {
         let tracker = FakeObjectTracking::default();
         let bench = Bench::with(|tools| tools.objects = fake::objects(&tracker));
         Self::from_file(bench, tracker, file.to_str().unwrap())
@@ -83,7 +83,7 @@ impl Street {
     }
 
     /// Рамка посередине первого кадра. Клип или титр назвать не нужно: ищут в файле.
-    fn input(&self) -> Value {
+    pub(super) fn input(&self) -> Value {
         json!({
             "source": format!("media:{}", self.video.value()),
             "drawn_at": "0s",
@@ -97,7 +97,7 @@ impl Street {
         input
     }
 
-    fn searches(&self, input: Value) -> JobId {
+    pub(super) fn searches(&self, input: Value) -> JobId {
         let before = self.orders().len();
         let job = self.bench.orders(self.bench.owner, SEARCH, input);
         let deadline = Instant::now() + PATIENCE;
@@ -108,12 +108,12 @@ impl Street {
         job
     }
 
-    fn orders(&self) -> Vec<TrackOrder> {
+    pub(super) fn orders(&self) -> Vec<TrackOrder> {
         self.tracker.state().orders.values().cloned().collect()
     }
 
     /// Трекер просмотрел столько кадров.
-    fn finds(&self, frames: i64, outcome: Option<Result<(), EngineError>>) {
+    pub(super) fn finds(&self, frames: i64, outcome: Option<Result<(), EngineError>>) {
         let mut state = self.tracker.state();
         let (number, order) = state.orders.iter().next().unwrap();
         let (number, order) = (*number, order.clone());
@@ -125,7 +125,7 @@ impl Street {
         state.progress.insert(number, progress);
     }
 
-    fn objects(&self) -> Vec<String> {
+    pub(super) fn objects(&self) -> Vec<String> {
         let document = self.bench.document();
         let objects = document.tracked_objects().iter();
         objects.map(|object| object.name().to_owned()).collect()
@@ -178,7 +178,7 @@ fn sighting(order: &TrackOrder, frame: i64) -> Sighting {
     }
 }
 
-fn told(state: JobState) -> Value {
+pub(super) fn told(state: JobState) -> Value {
     match state {
         JobState::Done { result } => result.unwrap(),
         other => panic!("предмета нет: {other:?}"),
