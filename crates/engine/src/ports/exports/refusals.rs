@@ -1,6 +1,10 @@
 //! Отказы экспорта постоянными именами. Слова помощника наружу не идут: в них пути, имена исходников и подробности системы.
-use crate::{export::ExportValidationError, helper_channel::HelperFailure, refusal::EngineRefusal};
+use crate::{
+    export::ExportValidationError, helper_channel::HelperFailure, model::ids::ClipId,
+    refusal::EngineRefusal,
+};
 use kernel::reasons;
+use operations::wire::ids::Numbered as _;
 use protocol::{Refusal, RefusalCode};
 use std::path::Path;
 
@@ -94,10 +98,20 @@ pub(super) fn not_written(reason: &HelperFailure) -> Refusal {
         HelperFailure::Engine(EngineRefusal::FolderChanged) => {
             not_startable(ExportValidationError::FolderChanged)
         }
-        other => match other.name() {
-            Some(why) => failed().with("why", why),
-            None => failed(),
-        },
+        other => {
+            let failed = match other.name() {
+                Some(why) => failed().with("why", why),
+                None => failed(),
+            };
+            match other {
+                // Имени клипа чужой программе не называют, а по номеру она его найдёт.
+                HelperFailure::Engine(EngineRefusal::NotCutOut {
+                    number: Some(number),
+                    ..
+                }) => failed.with("clip", ClipId::from_value(*number).name()),
+                _ => failed,
+            }
+        }
     }
 }
 

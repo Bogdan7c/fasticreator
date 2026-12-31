@@ -273,6 +273,11 @@ pub(crate) fn cutout_error_text(error: &EngineError) -> String {
         EngineError::NothingToTrack => {
             "The object was not found on the frame where it was picked.".to_owned()
         }
+        // Общие слова об отказе сети говорят о голосе, а о записи — об экспорте.
+        EngineError::Neural(_) => "The graphics card could not cut out this object.".to_owned(),
+        EngineError::Output { .. } => {
+            "The mask could not be saved. Check the free space on the disk.".to_owned()
+        }
         _ => engine_error_text(error),
     }
 }

@@ -7,7 +7,6 @@
 //! | `follower` | Память о виде предмета, доверие к ответу, поиск после потери |
 //! | `surface` | Наклон предмета к камере: где на экране углы его рамки |
 //! | `guide` | Когда спросить нейросеть и что её ответ значит |
-//! | `worker` | Работа в фоне, прогресс и отмена |
 //!
 //! Ответ живёт во времени файла и в долях ширины его картинки, поэтому не зависит ни от монтажа,
 //! ни от размера проекта.
@@ -24,10 +23,8 @@ pub(crate) mod surface;
 mod surface_video_tests;
 #[cfg(test)]
 pub(crate) mod tests;
-mod worker;
 
 pub use guide::{LookPace, Recognition};
-pub use worker::{Tracker, TrackingProgress};
 
 use crate::{
     error::Result,
@@ -100,6 +97,10 @@ pub struct TrackOrder {
     pub recognition: Option<Recognition>,
 }
 
+/// Нужен ли ещё ответ. Спрашивают после каждого кадра и всё время, пока ждут чужого: модель с диска, очередь нейросетей. По этим вопросам и
+/// видно, что поиск не завис.
+pub type IsWanted<'a> = &'a dyn Fn() -> bool;
+
 /// Перевод между долями ширины картинки и её пикселями.
 #[derive(Clone, Copy)]
 struct Ruler {
@@ -143,23 +144,24 @@ impl Ruler {
 
 /// Ведёт предмет сначала до конца заказанной части, затем от рамки назад к её началу.
 ///
-/// `report` получает каждый кадр и готовую долю работы и отвечает, продолжать ли. Кадры назад
-/// приходят в обратном порядке времени.
+/// `report` получает каждый кадр и готовую долю работы. Кадры назад приходят в обратном порядке времени. Стал ответ не нужен — поиск
+/// бросают: [`EngineError::Cancelled`](crate::error::EngineError::Cancelled).
 pub fn track(
     gpu: &Gpu,
     neural: &Neural,
     order: &TrackOrder,
-    report: &mut dyn FnMut(Sighting, f32) -> bool,
+    is_wanted: IsWanted<'_>,
+    report: &mut dyn FnMut(Sighting, f32),
 ) -> Result<()> {
-    let scouts = || guide::hire(gpu, neural, order.recognition.as_ref());
-    track_with(gpu, order, &scouts, report)
+    let scouts = || guide::hire(gpu, neural, order.recognition.as_ref(), is_wanted);
+    track_with(gpu, order, (&scouts, is_wanted), report)
 }
 
 fn track_with(
     gpu: &Gpu,
     order: &TrackOrder,
-    scouts: HireScout<'_>,
-    report: &mut dyn FnMut(Sighting, f32) -> bool,
+    (scouts, is_wanted): (HireScout<'_>, IsWanted<'_>),
+    report: &mut dyn FnMut(Sighting, f32),
 ) -> Result<()> {
     let whole = order.span.duration().ticks().max(1) as f32;
     let ahead = order.span.end.saturating_sub(order.at).ticks() as f32;
@@ -170,7 +172,9 @@ fn track_with(
                 StudyDirection::Later => passed,
                 StudyDirection::Earlier => ahead + passed,
             };
-            report(sighting, (done / whole).clamp(0.0, 1.0))
+            report(sighting, (done / whole).clamp(0.0, 1.0));
+            // Показанный кадр — удобное место бросить: дальше начинается следующий.
+            is_wanted()
         };
         track_one_way(gpu, order, direction, scouts, &mut report)?;
     }

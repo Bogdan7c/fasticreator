@@ -41,6 +41,7 @@ impl EditorApp {
             on_screen: trail.on_screen(),
             is_current: self.playback.is_screen_current(),
             awaits: self.playback.awaits(),
+            never_comes: self.masks_left_undone(),
             canvas: self.playback.canvas(),
             is_playing: player.is_playing(),
             levels: levels_of(player.levels()),

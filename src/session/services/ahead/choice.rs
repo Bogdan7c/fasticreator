@@ -102,7 +102,9 @@ impl Choice<'_> {
         if obstacles.is_cache_full {
             return pieces;
         }
-        if !obstacles.is_being_set_up {
+        // Чего не хватает файлам, ещё считают: начатый замер или копия задержали бы их.
+        let knows_footage = !self.improves_footage() || self.known.footage.settled().is_some();
+        if !obstacles.is_being_set_up && knows_footage {
             pieces.extend(self.copies());
         }
         if !self.awaits_footage() && !self.awaits_copies() {

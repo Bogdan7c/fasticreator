@@ -12,6 +12,7 @@ use crate::{
         ahead::{
             CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
         },
+        cache_gate::CacheGates,
         frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, Workshop as _, exports::OwnerReads},
@@ -30,6 +31,7 @@ use crate::{
         },
         screen::NoScreen,
         services::ahead::{Ahead, Makers},
+        services::objects::Objects,
         window::NoWindow,
         works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
@@ -99,6 +101,10 @@ pub(super) struct Hands {
     pub drafts: DraftBook,
     /// Кто пробует эффекты и пишет плёнки кеша.
     pub makers: Makers,
+    /// Чем службы ищут предметы.
+    pub objects: Objects,
+    /// Полки кеша, на которые службы кладут готовое: они у всех одни.
+    pub gates: CacheGates,
 }
 
 impl Service {
@@ -107,12 +113,15 @@ impl Service {
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let gates = CacheGates::default();
         let hands = Hands {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
             makers: Makers::of_helpers(),
+            objects: Objects::beside(&gates),
+            gates,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -133,6 +142,8 @@ impl Service {
             examine,
             drafts,
             makers,
+            objects,
+            gates,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -153,10 +164,12 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
+        let models = ModelShelf::new(models);
         let file = home.clone();
-        let card = Arc::new(as_asked(&settings_home, Arc::new(card), move || {
+        let card = as_asked(&settings_home, models.known(), Arc::new(card), move || {
             file.path()
-        }));
+        });
+        let card = Arc::new(card);
         let attention = Attention::new(desk.clone());
         let shop = Arc::clone(&card);
         let notes: NotesOfCard = Arc::new(move || {
@@ -170,17 +183,18 @@ impl Service {
             Some(FrameCosts::of_card(own.trials.card()))
         });
         let frames = KnownFrames::new(FrameShelves::of_system(), costs);
-        let ahead = Ahead::new(makers, (proxies, frames), &attention);
+        let ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
         let effects = ahead.known.effects.clone();
         let tools = Tools {
             ahead,
             workshop: card,
-            models: ModelShelf::new(models),
+            models,
             examine,
             heard: Default::default(),
             attention,
             drafts,
             afresh: Default::default(),
+            objects,
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);

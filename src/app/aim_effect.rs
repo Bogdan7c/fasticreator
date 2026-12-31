@@ -18,6 +18,7 @@ use crate::{
         time::Time,
         tracking::{Pose, WhenHidden},
     },
+    session::services::objects::search::Subject,
     state::{
         aim::{Aim, FoundFace, Hand},
         object_search::PickedObject,
@@ -168,7 +169,7 @@ impl EditorApp {
         };
         let quarry = Quarry {
             follower: Follower::Mask { clip, mask },
-            name: "Face",
+            called: Subject::Face,
             outline,
             surface: None,
             when_hidden,

@@ -3,18 +3,21 @@
 use super::*;
 use crate::{
     app::{
+        cutout_desk::tests::{all_needs, cutting, finishes, makes},
         editing_tests::{PRIMARY, Window},
         object_desk::tests::{
             click, hover, is_shown, middle, objects, press, ready, start_picking, wait,
         },
     },
+    engine::mask_making::fake::MakingProgress,
     model::mask::{FixAction, FixFigure},
 };
 use egui::{Event, Key, Modifiers, MouseWheelUnit, Pos2, TouchPhase, Vec2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::{
-    cutouts::{CutoutProgress, SeenShape},
+    cutouts::SeenShape,
     time::{MediaRange, MediaTime},
+    timeline::{CutoutNeed, Start},
 };
 
 /// Предмет вырезан, плеер стоит на его кадре. Предмет — квадрат посередине кадра.
@@ -43,14 +46,20 @@ fn show_square(window: &mut Window) {
             .all(|at| (24..40).contains(at))
     };
     let shares = (0..side * side).map(|cell| if is_own(cell) { 255 } else { 0 });
-    let mut state = window.app().fake_cutouts.state();
+    let mut state = window.app().fake_masks.state();
     state.seen = Some(SeenShape {
         seen: MediaRange::new(start, end),
         side,
         shares: shares.collect(),
     });
-    state.edition += 1;
     drop(state);
+    grows(window);
+}
+
+/// Кадров на диске прибавилось, и окно это увидело.
+fn grows(window: &mut Window) {
+    let masks = window.app().engine_ports.objects().masks();
+    masks.cutouts.has_grown();
     wait(window);
 }
 
@@ -117,12 +126,11 @@ fn strokes_become_one_fix_of_the_frame_and_undo_takes_them_back() {
     // Мазок виден, пока маска не пересчиталась.
     assert_eq!(window.app().state.mask_tool.fixing.pending.len(), 1);
     // Считать велено правку, а не прежний показ, и она первая.
-    let wanted = window.app().fake_cutouts.state().wanted.clone();
-    assert_eq!(wanted.len(), 1);
-    assert!(matches!(
-        wanted[0].cutout.start,
-        media_engine::timeline::Start::Fixed(_)
-    ));
+    let is_fixed = |need: &CutoutNeed| matches!(need.cutout.start, Start::Fixed(_));
+    assert!(is_fixed(&cutting(&mut window).unwrap().0));
+    let needs = all_needs(&mut window);
+    assert_eq!(needs.len(), 1);
+    assert!(is_fixed(&needs[0]));
 
     take(&mut window, "Add");
     click(&mut window, at + Vec2::new(0.0, 40.0), Modifiers::NONE);
@@ -136,11 +144,8 @@ fn strokes_become_one_fix_of_the_frame_and_undo_takes_them_back() {
     window.press(Modifiers::CTRL, Key::Z);
     assert!(objects(&window, clip)[0].fixes.is_empty());
 
-    let mut state = window.app().fake_cutouts.state();
-    state.is_frame_ready = true;
-    state.edition += 1;
-    drop(state);
-    wait(&mut window);
+    window.app().fake_masks.state().is_frame_ready = true;
+    grows(&mut window);
     assert!(window.app().state.mask_tool.fixing.pending.is_empty());
 }
 
@@ -235,17 +240,16 @@ fn tools_stay_in_place_and_leave_the_edge_alone() {
     );
     // Рядом есть край с той же подписью.
     assert_eq!(objects(&window, clip)[0].edge, edge);
-    let set_progress = |window: &mut Window, progress| {
-        window.app().fake_cutouts.state().progress = Some(progress);
-        window.app().fake_cutouts.state().edition += 1;
-        wait(window);
-        place(window)
-    };
-    let counting = set_progress(&mut window, CutoutProgress::Working(0.4));
-    assert!(is_shown(&window, "Cutting out… 40%"));
-    let ready = set_progress(&mut window, CutoutProgress::Ready);
-    assert!(!is_shown(&window, "Cutting out… 40%"));
-    assert_eq!(counting, ready);
+    makes(
+        &mut window,
+        MakingProgress::Working(0.4),
+        "Cutting out… 40%",
+    );
+    wait(&mut window);
+    let counting = place(&window);
+    finishes(&mut window);
+    wait(&mut window);
+    assert_eq!(counting, place(&window));
 }
 
 #[test]
@@ -277,7 +281,7 @@ fn fixed_frames_are_found_and_taken_back() {
     assert_eq!(fixes, 2);
     assert!(is_shown(&window, "Fix 2 of 2"));
     // Два показа делят клип: у каждого своя часть.
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 2);
+    assert_eq!(all_needs(&mut window).len(), 2);
     window.click("Previous");
     let there = window.app().state.player.playhead().as_secs_f64();
     assert!((there - 4.0).abs() < 0.04, "{there}");
@@ -314,7 +318,7 @@ fn a_title_goes_behind_the_object_with_one_button() {
     ));
     assert!(objects(&window, clip).is_empty(), "сам клип стал фоном");
     // Маска переехала на копию, и посчитанное на диске ей подходит: заказ тот же.
-    assert_eq!(window.app().fake_cutouts.state().wanted.len(), 1);
+    assert_eq!(all_needs(&mut window).len(), 1);
     window.press(Modifiers::CTRL, Key::Z);
     window.settle();
     assert_eq!(count(&mut window), before);

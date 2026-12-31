@@ -1,5 +1,6 @@
 //! Чем считать для клиентов ядра.
 use crate::{
+    cutouts::CutoutRecipe,
     format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
     solids::folder_beside,
@@ -214,6 +215,8 @@ impl Card for LentCard {
 #[derive(Debug, Clone)]
 pub struct Asked {
     pub looks: FootageLooks,
+    /// Чем вырезаны предметы: с другим рецептом их масок на полке не найти.
+    pub recipe: CutoutRecipe,
     /// Чем писать недостающие кадры.
     pub prepared: FilmStyle,
     /// Файл открытого проекта: рядом с ним лежит закреплённая физика. Полки собирают один раз, а проект открывают какой угодно.
@@ -223,7 +226,9 @@ pub struct Asked {
 impl Asked {
     /// Полки, какими их просят сейчас.
     fn applied_to(&self, shelves: Shelves) -> Shelves {
-        let mut shelves = shelves.improving(self.looks);
+        let mut shelves = shelves
+            .improving(self.looks)
+            .cutting_by(self.recipe.clone());
         shelves.physics.beside_project = self.project.as_deref().map(folder_beside);
         shelves
     }
@@ -433,6 +438,7 @@ mod tests {
         let opened = Arc::clone(&project);
         let shop = AsAsked::new(Arc::clone(&window), move |_| Asked {
             looks: FootageLooks::usual(),
+            recipe: CutoutRecipe::default(),
             prepared: FilmStyle::default(),
             project: opened.lock().unwrap().clone(),
         });

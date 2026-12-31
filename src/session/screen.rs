@@ -126,6 +126,8 @@ pub struct ScreenTold {
     /// Кадр на экране нарисован по последнему монтажу и для нынешнего мига.
     pub is_current: bool,
     pub awaits: Vec<WindowAwaits>,
+    /// Чего из недостающего на кадре само не придёт: маску остановили, или вырезать её нечем. В `lacking` оно есть, а ждать его незачем.
+    pub never_comes: BTreeSet<Lack>,
     /// Размер кадра проекта.
     pub canvas: Option<PixelSize>,
     pub is_playing: bool,
@@ -272,6 +274,7 @@ impl ScreenTold {
             let mut coming = frame.lacking.clone();
             // Сорвавшийся расчёт сам не придёт.
             coming.remove(&Lack::Physics);
+            coming.retain(|lack| !self.never_comes.contains(lack));
             awaits.extend(names_of_lacks(&coming));
         }
         ShownTold {

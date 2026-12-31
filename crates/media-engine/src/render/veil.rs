@@ -7,7 +7,7 @@ use super::{
     settle::{Footage, Settling, light_texture},
 };
 use crate::{
-    error::Result,
+    error::{EngineError, Result},
     timeline::{PixelSize, Veil, VeilSight},
     veils::{OpenVeil, SIDE, whole_view},
 };
@@ -31,16 +31,27 @@ struct Known {
 
 /// Открытые накидки по клипам.
 #[derive(Default)]
-pub(super) struct VeilCache(HashMap<u64, Known>);
+pub(super) struct VeilCache {
+    known: HashMap<u64, Known>,
+    /// Накидка, которую не прочесть, и клип под нею.
+    trouble: Option<(u64, EngineError)>,
+}
 
 impl VeilCache {
     pub(super) fn clear(&mut self) {
-        self.0.clear();
+        self.known.clear();
+    }
+
+    /// На какой клип и почему накидка в этом кадре не легла, хотя и была. Второй раз о том же не говорят.
+    pub(super) const fn take_trouble(&mut self) -> Option<(u64, EngineError)> {
+        self.trouble.take()
     }
 
     /// Ждут ли накидку этого клипа: её искали и не нашли.
     pub(super) fn awaits(&self, clip: u64) -> bool {
-        self.0.get(&clip).is_some_and(|known| known.open.is_none())
+        self.known
+            .get(&clip)
+            .is_some_and(|known| known.open.is_none())
     }
 
     /// Маска клипа вместе с тем, что его закрывает. Нечему закрывать — маска прежняя.
@@ -122,7 +133,7 @@ impl VeilCache {
         veil: &Arc<Veil>,
         sight: &VeilSight,
     ) -> Option<(&mut Known, usize)> {
-        let known = self.0.entry(clip).or_insert_with(|| Known::new(veil));
+        let known = self.known.entry(clip).or_insert_with(|| Known::new(veil));
         if !Arc::ptr_eq(&known.veil, veil) {
             if known.veil == *veil {
                 // Монтаж собрали заново: возможно, как раз потому, что накидка готова.
@@ -136,7 +147,10 @@ impl VeilCache {
             known.looked += 1;
             if known.looked >= FRAMES_BETWEEN_LOOKS {
                 known.looked = 0;
-                known.open = OpenVeil::open(veil);
+                known.open = OpenVeil::open(veil).unwrap_or_else(|error| {
+                    self.trouble = Some((clip, error));
+                    None
+                });
             }
         }
         let frame = known.open.as_ref()?.frame_at(sight.moment)?;

@@ -2,7 +2,11 @@
 use super::*;
 use crate::{
     effect_trial::{Outcome, Refusal as Trouble},
-    model::ids::MediaId,
+    model::{
+        ids::MediaId,
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        settings::FrameSize,
+    },
     session::works::fake::{short_voice, spoken_film, titled_film, voice},
     test_support::sample_effect,
 };
@@ -172,6 +176,57 @@ fn a_found_file_must_be_allowed_and_must_fit() {
     assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
     let real = std::fs::canonicalize(&found).unwrap();
     assert_eq!(Path::new(&path_of(media)), real);
+}
+
+/// Окна нет, а предмет найден: программа назвала рамку на кадре файла, и в проекте лежит его путь. Снимает это одна её отмена.
+#[test]
+fn a_program_finds_an_object_without_a_window() {
+    let (mut film, ..) = spoken_film();
+    let length = crate::model::time::Time::try_from_secs_f64(4.0).unwrap();
+    let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
+    let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
+    let video = film
+        .add_source(spec.with_path("/media/street.mp4"))
+        .unwrap();
+    let bench = Bench::with(film);
+    let client = bench.connect();
+    let ordered = client.order(
+        "tracking.object.search",
+        json!({
+            "source": format!("media:{}", video.value()),
+            "drawn_at": "1s",
+            "outline": { "center": { "x": 0.1, "y": 0.0 }, "size": { "x": 0.2, "y": 0.1 }, "rotation": 0.0 },
+            "subject": "face",
+        }),
+    );
+    let job = client.wait_for_job(ordered.unwrap().job, |_| ()).unwrap();
+    let JobState::Done { result } = &job.state else {
+        panic!("предмета нет: {job:?}");
+    };
+    let object = result.as_ref().unwrap()["object"].clone();
+    let everywhere = Place::root(VariantId::MAIN);
+    let list = || {
+        let mut pages = client.pages("tracked_object.list", json!({}), everywhere.clone());
+        pages.next().unwrap().unwrap().items
+    };
+    let found = list();
+    assert_eq!(
+        (&found[0]["object"], &found[0]["name"]),
+        (&object, &json!("Face 1"))
+    );
+    assert_eq!(found[0]["path"]["points"], 120, "по точке на кадр");
+    let path = client.pages(
+        "tracked_object.path",
+        json!({ "object": object }),
+        everywhere.clone(),
+    );
+    let points: usize = path
+        .map(|page| page.unwrap().items.as_array().unwrap().len())
+        .sum();
+    assert_eq!(points, 120);
+    let main = client.variants().unwrap().remove(0);
+    client.undo(VariantId::MAIN, main.revision).unwrap();
+    assert_eq!(list(), json!([]));
 }
 
 /// Программа ушла — её скачивание ни к чему.

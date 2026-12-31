@@ -110,6 +110,15 @@ impl Shelves {
         self
     }
 
+    /// Те же полки, но предметы вырезаны так, как просят сейчас: по рецепту находят их маски.
+    #[must_use]
+    pub fn cutting_by(mut self, recipe: CutoutRecipe) -> Self {
+        if *self.recipe != recipe {
+            self.recipe = Arc::new(recipe);
+        }
+        self
+    }
+
     /// Полки помощника. Настроек он не читает: всё, что в окне выбрал человек, приезжает в задании, и с потерянным
     /// выбором нашлись бы не те готовые копии, что видны в окне.
     pub(crate) fn of_task(

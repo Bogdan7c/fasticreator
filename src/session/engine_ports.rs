@@ -2,16 +2,18 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::ahead::{Ahead, KnownAhead, prepare::PREPARE},
+    services::ahead::{Ahead, KnownAhead},
+    services::objects::ObjectMemory,
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
-        examine_files,
+        examine_files, tools::Afresh,
     },
 };
 use crate::{
     black_box::BlackBox,
     engine::{
         ahead::{KnownFrames, KnownProxies},
+        cache_gate::CacheGates,
         cache_kind::CacheKind,
         models::StoredModels,
         ports::{
@@ -66,7 +68,11 @@ impl EnginePorts {
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
         let attention = Attention::new(desk.clone());
         let tools = Tools {
-            ahead: Ahead::of_helpers((KnownProxies::absent(), KnownFrames::absent()), &attention),
+            ahead: Ahead::of_helpers(
+                (KnownProxies::absent(), KnownFrames::absent()),
+                &CacheGates::default(),
+                &attention,
+            ),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
@@ -75,6 +81,7 @@ impl EnginePorts {
             attention,
             drafts: DraftBook::at("/nonexistent".into()),
             afresh: Default::default(),
+            objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }
@@ -95,13 +102,23 @@ impl EnginePorts {
         &self.works.tools().ahead.known
     }
 
-    /// Кеш очистили: готового больше нет, и службы, которые готовят впрок, берутся за дело заново.
+    /// Кеш очистили: сделанного на диске больше нет, и службы, которые берутся за дело сами, начинают его заново.
     pub fn forget_prepared(&self) {
         let tools = self.works.tools();
         for kind in CacheKind::ALL {
             tools.ahead.known.cleared(kind);
         }
-        tools.afresh.service(PREPARE);
+        tools.afresh.all();
+    }
+
+    /// Что нашли на картинке поиски, которые ещё идут, и как идут маски.
+    pub fn objects(&self) -> &ObjectMemory {
+        self.works.tools().objects.memory()
+    }
+
+    /// Велит службам взяться за дело заново.
+    pub fn afresh(&self) -> &Afresh {
+        &self.works.tools().afresh
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

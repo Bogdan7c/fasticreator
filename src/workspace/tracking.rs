@@ -1,5 +1,5 @@
 //! Как искать предметы: раздел `[tracking]` файла настроек.
-use crate::preferences::described::described;
+use crate::{preferences::described::described, session::services::objects::networks::Searching};
 use media_engine::tracking::LookPace;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU32, ops::RangeInclusive};
@@ -143,6 +143,14 @@ impl TrackingSettings {
     /// Во сколько раз уменьшить картинку, брошенную мимо цели.
     pub fn dropped_size(&self) -> f32 {
         share(self.dropped_picture, &Self::DROPPED_SIZES)
+    }
+
+    /// Как искать предметы: это нужно службам.
+    pub(crate) fn searching(&self) -> Searching {
+        Searching {
+            network: self.model.clone(),
+            pace: self.pace(),
+        }
     }
 
     /// `None` — нейросеть выключена.

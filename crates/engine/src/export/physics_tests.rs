@@ -107,7 +107,7 @@ fn written(
     let settings = settings(&task);
     let physics = PhysicsWatch::of_film(&timeline, settings.range);
     let cancel = AtomicBool::new(false);
-    let outcome = write_down(&physics, &cancel, &mut |_| {}, |watch| {
+    let outcome = write_down(project, &physics, &cancel, &mut |_| {}, |watch| {
         export_watched_with_ready_picture(
             ExportErrand::default(),
             &gpu(),

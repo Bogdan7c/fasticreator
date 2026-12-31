@@ -18,8 +18,8 @@ use document::model::{
     copies::Copies as ModelCopies,
     ids::{ClipId, MaskId},
     mask::MaskVector,
-    project::{Clip, Follower, LaidArea},
-    ruler::{area_on_frame, drawn_area, frames_when_wrapped, one_copy_area, untouched_area},
+    project::{Clip, Follower},
+    ruler::{area_on_frame, drawn_area, frames_when_wrapped, laid_area, one_copy_area},
     shape::LineEnd,
     time::Time,
 };
@@ -211,7 +211,7 @@ fn complete_mask(operation: &mut MaskOperation, around: &Around<'_>) -> Result<(
         MaskOperation::Lay { clip, area, at, .. } => {
             let (id, at) = (early!(around, clip), early!(around, at));
             if area.is_unnamed() {
-                let taken = laid_area(id, at, around);
+                let taken = laid_area(around.project, id, at, around.knowledge);
                 let taken =
                     taken.ok_or_else(|| no_such(reasons::FOLLOW_REJECTED).inside("clip"))?;
                 area.or_suggest(|| Some(taken));
@@ -246,16 +246,6 @@ fn complete_mask(operation: &mut MaskOperation, around: &Around<'_>) -> Result<(
         _ => {}
     }
     Ok(())
-}
-
-/// Рамка клипа, каким он станет: графика в первый миг ещё не выросла и не выехала.
-fn laid_area(id: ClipId, at: Time, around: &Around<'_>) -> Option<LaidArea> {
-    let clip = around.clip(id)?;
-    let at = match clip.compound() {
-        Some(_) => Time::from_ticks(clip.start().ticks() + clip.duration().ticks() / 2),
-        None => at,
-    };
-    untouched_area(around.project, clip, at, around.knowledge)
 }
 
 /// Отсчёт привязки: где предмет стоит в этот момент. Привязанное тогда не сдвинется.

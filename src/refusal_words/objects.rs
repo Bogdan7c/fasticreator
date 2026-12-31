@@ -1,0 +1,53 @@
+//! Отказы служб о предметах на картинке словами.
+use kernel::reasons;
+
+/// Слова к причине, если она отсюда.
+pub(super) fn words_for(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        reasons::TRACKING_MODEL_ABSENT => {
+            "The tracking model is gone from this computer. Download it again or switch it off in the tracking settings."
+        }
+        reasons::MEDIA_FILE_CHANGED => {
+            "The video file was replaced while it was being watched. Try again."
+        }
+        reasons::TRACKING_REPAIRING => {
+            "This object is already being fixed. Wait for that to finish or stop it first."
+        }
+        reasons::TRACKING_NOT_SEARCHING => "This search is already over.",
+        reasons::TRACKING_NOTHING_TO_COVER => {
+            "Nothing can pass in front of this clip now: it does not lie on a surface or is not shown."
+        }
+        reasons::MASKS_NOT_SHOWN => {
+            "This mask is not used now, so there is nothing to cut out. Turn the clip and its track on first."
+        }
+        reasons::MASKS_MODEL_ABSENT => {
+            "The network that cuts out objects is gone from this computer. Download it again."
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::refusal_words::{core_refusal_text, work_refusal_text};
+    use protocol::{Refusal, RefusalCode};
+
+    #[test]
+    fn every_reason_of_an_object_service_has_its_own_words() {
+        let common = core_refusal_text(&Refusal::new(RefusalCode::Failed));
+        for reason in [
+            reasons::TRACKING_MODEL_ABSENT,
+            reasons::MEDIA_FILE_CHANGED,
+            reasons::TRACKING_REPAIRING,
+            reasons::TRACKING_NOT_SEARCHING,
+            reasons::TRACKING_NOTHING_TO_COVER,
+            reasons::MASKS_NOT_SHOWN,
+            reasons::MASKS_MODEL_ABSENT,
+        ] {
+            let refusal = Refusal::new(RefusalCode::Failed).because(reason);
+            let text = work_refusal_text(&refusal, None);
+            assert!(!text.contains(common), "{reason}: {text}");
+        }
+    }
+}

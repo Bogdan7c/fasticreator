@@ -1,14 +1,19 @@
 //! Что на экране и что слышно: программа читает то же, что видит человек, и отличает принятое от посчитанного и показанного.
 use super::*;
 use crate::{
-    app::scope_desk::tests::{show_pictures, wait, window as window_on_gpu},
-    engine::to_media_time,
+    app::{
+        cutout_desk::tests::makes,
+        object_desk::tests::{click, is_shown, middle, ready, start_picking},
+        scope_desk::tests::{show_pictures, wait, window as window_on_gpu},
+    },
+    engine::{mask_making::fake::MakingProgress, to_media_time},
     model::sound_care::VoiceCare,
 };
 use egui::{Event, Modifiers, PointerButton};
 use media_engine::{
     audio::{Loudness, SoundLevels, TrackLevel},
     cleaning::CleaningProgress,
+    error::EngineError,
     render::{FrameRenderer, RenderPace},
     stacks::Lack,
 };
@@ -322,6 +327,39 @@ fn a_frame_remembers_what_it_lacked() {
     assert_eq!(new["on_screen"]["lacking"], json!([]));
     assert_eq!(new["awaits"], json!([]));
     assert_eq!(new["draft_because"], json!(["smaller"]));
+}
+
+/// На кадре нет маски. Пока служба её вырезает, программа слышит, что маска придёт; не вышло — на кадре её всё так же нет, а ждать уже нечего. Попросил человек ещё раз —
+/// снова ждут.
+#[test]
+fn a_mask_is_awaited_only_while_somebody_cuts_it() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    window.app().fake_playback().state().lacking = BTreeSet::from([Lack::ObjectMask]);
+    let mut desk = Desk::around(window);
+    let told = |desk: &mut Desk| {
+        desk.window().settle();
+        desk.app().window_reached_screen();
+        desk.app().tell_screen();
+        let shown = desk.shown();
+        [&shown["on_screen"]["lacking"], &shown["awaits"]].map(Value::clone)
+    };
+    let mask = || json!(["object_mask"]);
+    makes(desk.window(), MakingProgress::Working(0.3), "Cutting out");
+    desk.window().seek(1.0);
+    assert_eq!(told(&mut desk), [mask(), mask()]);
+
+    let failed = MakingProgress::Failed(EngineError::NothingToTrack);
+    makes(desk.window(), failed, "The object was not found");
+    assert_eq!(told(&mut desk), [mask(), json!([])]);
+
+    desk.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    desk.window().click("Try again");
+    let again = |window: &mut Window| is_shown(window, "Cutting out");
+    desk.window().wait_until("новой попытки", again);
+    assert_eq!(told(&mut desk), [mask(), mask()]);
 }
 
 /// Голос под плейхедом ещё чистят, и программа слышит об этом то же, что человек видит в инспекторе. Вычистили — ждать нечего.

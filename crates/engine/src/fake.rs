@@ -39,7 +39,8 @@ pub struct FakeState {
     pub lacking: BTreeSet<Lack>,
     /// План, по которому рисуют: номер едет с кадром, как у настоящего.
     plan: Option<PlanId>,
-    pub(crate) issues: Vec<LayerIssue>,
+    /// Чего рисовальщик не смог на каждом из следующих кадров.
+    pub issues: Vec<LayerIssue>,
     pub device_error: Option<String>,
     pub levels: SoundLevels,
     pub sources: PictureSources,

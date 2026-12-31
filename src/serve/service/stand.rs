@@ -3,7 +3,6 @@
 use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
-    engine::models::fake::FakeModels,
     export::fake::FakeRunner,
     serve::following::lock,
     session::{
@@ -12,7 +11,7 @@ use crate::{
         project::{ProjectHome, SafePlaces},
         works::{
             DraftBook,
-            fake::{examine_by_name, makers},
+            fake::{self, examine_by_name},
         },
     },
     shelves::ShelvesHome,
@@ -43,10 +42,12 @@ impl Headless {
         let homes = (settings, ShelvesHome::in_folder(shelves));
         let hands = Hands {
             runner: Box::new(FakeRunner::default()),
-            models: Arc::new(FakeModels::default()),
+            models: Arc::new(fake::library_for_masks()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
-            makers: makers(),
+            makers: fake::makers(),
+            objects: fake::prompt_objects(),
+            gates: Default::default(),
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

@@ -148,6 +148,9 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::Cancelled => 13,
         EngineError::PlaceTaken(_) => 15,
         EngineError::FolderChanged(_) => 16,
+        EngineError::FilmBusy(_) => 17,
+        EngineError::FilmDamaged(_) => 18,
+        EngineError::NotCutOut { .. } => 19,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

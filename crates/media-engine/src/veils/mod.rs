@@ -13,19 +13,19 @@
 //! | `optics` | Мягкость кадра и выдержка: чтобы клип размывался вместе с ним |
 //! | `cover` | Из карты отличий — ровное пятно без дыр и сора |
 //! | `shelf` | Готовые накидки на диске |
-//! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+//! | `making` | Вся накидка от начала до конца: по просьбе службы и сразу все, для экспорта |
 mod cover;
 #[cfg(test)]
 mod filming_tests;
 mod flat;
+mod making;
 mod optics;
 mod shelf;
 #[cfg(test)]
 mod tests;
-mod worker;
 
+pub use making::{cover_up, make_now};
 pub(crate) use shelf::{OpenVeil, tidy};
-pub use worker::{VeilMaker, VeilProgress, make_now};
 
 use projection::{Projection, Quad};
 

@@ -95,14 +95,14 @@ pub(super) fn progress_row(
             let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
                 if button(row, "Cut out") {
-                    edits.mask = Some(MaskRequest::CutOut);
+                    edits.mask = Some(MaskRequest::CutOut(mask.id()));
                 }
             });
         }
         Some(CutoutView::Failed(reason)) => {
             ui.colored_label(secondary, reason);
             if button(ui, "Try again") {
-                edits.mask = Some(MaskRequest::Retry(mask.id()));
+                edits.mask = Some(MaskRequest::CutOut(mask.id()));
             }
         }
     }

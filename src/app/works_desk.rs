@@ -23,6 +23,7 @@ impl EditorApp {
         }
         self.follow_relinks();
         self.follow_sound_balance();
+        self.follow_searches();
         self.show_awaited_works();
     }
 

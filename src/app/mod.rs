@@ -143,6 +143,7 @@ mod sample_desk;
 mod scope_desk;
 mod scope_mask;
 mod screen_desk;
+mod search_desk;
 mod shown_trail;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
@@ -167,7 +168,7 @@ mod aim_desk;
 mod aim_effect;
 mod color_hand;
 mod color_probe;
-mod cutout_work;
+mod cutout_desk;
 mod door_desk;
 #[cfg(test)]
 mod door_tests;
@@ -192,7 +193,6 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
-mod veils;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
@@ -278,9 +278,10 @@ pub struct EditorApp {
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
     /// Поиски предметов, за которыми поедут титры и маски.
-    tracking: tracking_desk::TrackingDesk,
+    searches: search_desk::SearchDesk,
     tracking_network: tracking_network::TrackingNetwork,
     objects: object_desk::ObjectDesk,
+    cutouts: cutout_desk::CutoutDesk,
     surfaces: surface_desk::SurfaceDesk,
     /// Броски на картинку.
     aim: aim_desk::AimDesk,
@@ -300,9 +301,7 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_surfaces: crate::engine::surface_finding::fake::FakeSurfaceFinding,
     #[cfg(test)]
-    fake_veils: crate::engine::veil_making::fake::FakeVeilMaking,
-    #[cfg(test)]
-    fake_cutouts: crate::engine::cutout_making::fake::FakeCutoutMaking,
+    fake_masks: crate::engine::mask_making::fake::FakeMaskMaking,
     #[cfg(test)]
     fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
@@ -626,21 +625,24 @@ impl EditorApp {
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
-        let file = home.clone();
-        let asked = as_asked(workspace.home(), lent_card.clone(), move || file.path());
+        let models = ModelShelf::new(services.models);
+        let (card, file) = (lent_card.clone(), home.clone());
+        let asked = as_asked(workspace.home(), models.known(), card, move || file.path());
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let tools = Tools {
             ahead: Ahead::new(
                 services.makers,
                 (services.proxies, services.frames),
+                &services.gates,
                 &attention,
             ),
             workshop: Arc::new(asked),
-            models: ModelShelf::new(services.models),
+            models,
             examine: services.examine,
             drafts: services.drafts,
             afresh: Default::default(),
+            objects: services.object_tools,
             heard: Default::default(),
             attention,
         };
@@ -693,6 +695,7 @@ impl EditorApp {
         let window = controller.waker();
         known.frames.calls(Arc::new(move || window.wake()));
         known.detail_pace.begins_with(services.detail_pace);
+        engine_ports.objects().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -715,8 +718,7 @@ impl EditorApp {
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
                 services.voices,
-                services.veils,
-                services.cutouts,
+                cutout_desk::ReadyMasks::of(engine_ports.objects().masks(), services.mask_frames),
                 services.steady,
                 services.shelves,
                 engine_ports.ahead().effects.clone(),
@@ -726,7 +728,7 @@ impl EditorApp {
             made_sounds: services.made_sounds,
             balance: None,
             gaps: Default::default(),
-            tracking: tracking_desk::TrackingDesk::new(services.tracker),
+            searches: Default::default(),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
                 &workspace.settings().tracking,
@@ -734,9 +736,9 @@ impl EditorApp {
             objects: object_desk::ObjectDesk::new(
                 services.objects,
                 engine_ports.known_models().clone(),
-                workspace.settings().tracking.model.as_deref(),
-                workspace.settings().object_masks.model.as_deref(),
+                &workspace.settings().of_works().objects.cutting,
             ),
+            cutouts: Default::default(),
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
@@ -758,9 +760,7 @@ impl EditorApp {
             #[cfg(test)]
             fake_surfaces: services.fake_surfaces,
             #[cfg(test)]
-            fake_veils: services.fake_veils,
-            #[cfg(test)]
-            fake_cutouts: services.fake_cutouts,
+            fake_masks: services.fake_masks,
             #[cfg(test)]
             fake_objects: services.fake_objects,
             #[cfg(test)]
@@ -907,7 +907,7 @@ impl EditorApp {
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
-        self.tracking.forget_project();
+        self.searches.forget_project();
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
@@ -1128,7 +1128,6 @@ impl EditorApp {
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning(ui.ctx());
-        self.follow_veils(ui.ctx());
         self.follow_steadiness(ui.ctx());
         self.tell_attention(frame_time);
         self.follow_cache_making(ui.ctx());
@@ -1136,7 +1135,6 @@ impl EditorApp {
         self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
-        self.follow_tracking(ui.ctx());
         self.follow_transcript(ui.ctx());
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(frame_time);

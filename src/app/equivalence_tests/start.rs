@@ -2,15 +2,22 @@
 //! тоном. Каждый исполнитель читает один и тот же файл, поэтому номера объектов у всех одни.
 use super::{speaker::Op, stand::prepared, *};
 use crate::model::{
+    ids::MediaId,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
     project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackKind},
+    settings::FrameSize,
     shape::{Shape, ShapeKind},
 };
+use serde_json::json;
 
 /// Всё в стартовом проекте длится столько.
 pub(super) const LENGTH: f64 = 4.0;
 /// Имя файла тона: оно же подпись клипа на таймлайне.
 pub(super) const TONE: &str = "stand-tone.wav";
+/// Имя видеофайла.
+pub(super) const STREET: &str = "stand-street.avi";
+/// Предмет, за которым следят.
+pub(super) const CAR: &str = "Car";
 /// Текст надписи.
 pub(super) const WORDS: &str = "Гость";
 
@@ -21,6 +28,8 @@ pub(super) struct Start {
     pub(super) tone: ClipId,
     /// Файл тона: распознаватель называет услышанное по пути.
     pub(super) tone_file: std::path::PathBuf,
+    /// Видео, если оно в проекте есть.
+    pub(super) street: Option<MediaId>,
 }
 
 impl Start {
@@ -58,7 +67,89 @@ impl Start {
             title,
             tone,
             tone_file,
+            street: None,
         }
+    }
+
+    /// Тот же проект, где с третьей секунды под фигурой идёт видео. Такое декодирует процессор: кадры с ним сверяют и там, где видеокарта программная.
+    pub(super) fn with_street() -> Self {
+        let mut start = Self::plain();
+        let file = media_engine::test_support::media(
+            STREET,
+            "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v ffv1 -pix_fmt yuv420p",
+        );
+        let half = TimeRange::new(seconds(LENGTH / 2.0), seconds(LENGTH)).unwrap();
+        let streams = MediaStreams::only(MediaKind::Video);
+        let source = MediaSourceSpec::new(STREET, streams, seconds(LENGTH / 2.0));
+        let source = source.with_video_frame_size(FrameSize::new(640, 360).unwrap());
+        let source = source.with_path(file.to_str().unwrap());
+        let source = start.project.add_source(source).unwrap();
+        let clip = ClipSpec::media(STREET, source, half, Time::ZERO, Speed::NORMAL);
+        let track = start.project.add_track(TrackKind::Video, "V1");
+        start.project.add_clip(track, clip).unwrap();
+        start.street = Some(source);
+        start
+    }
+
+    /// В том же видео известна машина. Полсекунды её не видно: с первой секунды файла, а это третья секунда монтажа.
+    pub(super) fn with_a_lost_car() -> Self {
+        let start = Self::with_street();
+        let street = start.street.expect("видео");
+        let point = |frame: u32| {
+            json!({
+                "from": format!("{frame}/30s"),
+                "pose": { "place": { "x": 0.0, "y": 0.0 }, "scale": 1.0, "rotation": 0.0 },
+                "surface": [
+                    { "x": -0.125, "y": -0.0625 },
+                    { "x": 0.125, "y": -0.0625 },
+                    { "x": 0.125, "y": 0.0625 },
+                    { "x": -0.125, "y": 0.0625 },
+                ],
+                "is_surface_sure": true,
+                "trust": if (30..45).contains(&frame) { "hidden" } else { "sure" },
+            })
+        };
+        let car = json!({
+            "name": CAR,
+            "source": format!("media:{}", street.value()),
+            "drawn_at": "0s",
+            "outline": {
+                "center": { "x": 0.0, "y": 0.0 },
+                "size": { "x": 0.25, "y": 0.125 },
+                "rotation": 0.0,
+            },
+            "path": (0..60).map(point).collect::<Vec<_>>(),
+        });
+        start.prepared(&[("tracking.add", json!({ "object": car, "at": "2s" }))])
+    }
+
+    /// На том же видео щелчком отмечен предмет, который надо вырезать.
+    pub(super) fn with_a_shown_object() -> Self {
+        let start = Self::with_street();
+        let mut clips = start
+            .project
+            .tracks()
+            .iter()
+            .flat_map(|track| track.clips());
+        let street = clips.find(|clip| clip.media_source() == start.street);
+        let street = street.expect("клип видео").id();
+        let mask = json!({
+            "shape": "object",
+            "object": { "shown_at": "0s", "clues": [{ "at": [0.5, 0.5], "side": "object" }] },
+        });
+        let add = json!({ "clip": id(street), "owner": "clip", "mask": mask });
+        start.prepared(&[("mask.add", add)])
+    }
+
+    /// Вырезанный предмет и клип, на котором он отмечен.
+    pub(super) fn shown_object(&self) -> (ClipId, crate::model::ids::MaskId) {
+        let mut clips = self.project.tracks().iter().flat_map(|track| track.clips());
+        let found = clips.find_map(|clip| {
+            let mut masks = clip.all_masks().map(|(_, mask)| mask);
+            let mask = masks.find(|mask| mask.object().is_some())?;
+            Some((clip.id(), mask.id()))
+        });
+        found.expect("отмеченный предмет")
     }
 
     /// Номер дорожки клипа таким, каким её называют в просьбах.

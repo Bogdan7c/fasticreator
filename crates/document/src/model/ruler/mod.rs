@@ -23,7 +23,7 @@ mod waves;
 
 pub use area::{
     area_on_frame, content_on_frame, drawn_area, drawn_points, graphic_area, heart_of_wall,
-    one_copy_area, place_on_frame, resting_area, untouched_area, visible_area,
+    laid_area, one_copy_area, place_on_frame, resting_area, untouched_area, visible_area,
 };
 pub use copies::{CopiesMoment, copies_look};
 pub use edges::{line_on_screen, plain_sides, silhouette_of, size_on_screen};

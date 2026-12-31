@@ -35,7 +35,8 @@ pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
 pub use copies::CopiesSource;
 pub(crate) use cutout::cutouts_of;
 pub use cutout::{
-    Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, Start, Takes,
+    Cutout, CutoutNeed, CutoutShelf, Does, EdgeCare, Figure, FixedShape, Line, Mark, ShownTakes,
+    Start, Takes, spare_around,
 };
 pub use dust::{
     DUST_COLORS, DustColoring, DustContent, DustForce, DustLanding, DustLook, DustMeeting,

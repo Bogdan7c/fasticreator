@@ -1,15 +1,11 @@
 //! Нейросети для слежения и поверхностей: какие выбраны и что они дают поиску.
 //!
 //! Без них предметы ищет обычный трекер.
-use super::{
-    EditorApp,
-    needed_models::{NeededModels, chosen},
-    window_controller::WindowController,
-};
+use super::{EditorApp, needed_models::NeededModels, window_controller::WindowController};
 use crate::{
-    session::works::KnownModels, state::track_tool::NetworkView, workspace::TrackingSettings,
+    engine::models::chosen, session::works::KnownModels, state::track_tool::NetworkView,
+    workspace::TrackingSettings,
 };
-use media_engine::tracking::Recognition;
 use model_store::{Catalogue, Model};
 use std::path::PathBuf;
 
@@ -48,14 +44,6 @@ impl TrackingNetwork {
 
     pub(super) fn ask_to_look(&self) {
         self.0.ask_to_look();
-    }
-
-    /// Помощь для нового поиска. `None` — сети нет на диске или её выключили.
-    pub(super) fn recognition(&self, settings: &TrackingSettings) -> Option<Recognition> {
-        let pace = settings.pace()?;
-        self.ask_to_look();
-        let model = self.0.folder(HOLDER)?;
-        Some(Recognition { model, pace })
     }
 
     /// Папки моделей, которые находят поверхности: рельеф и, если есть, вырезание вещей. `None` —

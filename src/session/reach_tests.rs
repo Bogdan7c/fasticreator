@@ -61,7 +61,7 @@ const WHOLE: [&str; 40] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 26] = [
+const ONE_VARIANT: [&str; 33] = [
     "cache.prepare",
     "color.path",
     "color.scopes",
@@ -70,6 +70,8 @@ const ONE_VARIANT: [&str; 26] = [
     "export.video",
     "history.list",
     "history.revert",
+    "masks.cut_out",
+    "masks.progress",
     "media.source.relink",
     "motion.heard",
     "project.frame",
@@ -81,6 +83,11 @@ const ONE_VARIANT: [&str; 26] = [
     "sound.events",
     "sound.measure",
     "sound.route",
+    "tracking.object.repair",
+    "tracking.object.search",
+    "tracking.path",
+    "tracking.surface.cover",
+    "tracking.surface.progress",
     "variant.accept",
     "variant.choose",
     "variant.compare",

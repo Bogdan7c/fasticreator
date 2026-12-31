@@ -1,0 +1,130 @@
+//! Предметы на картинке: где они на каждом кадре.
+//!
+//! | Модуль | Что в нём |
+//! | --- | --- |
+//! | [`search`] | `tracking.object.search`: находит обведённое на всех кадрах и заводит предмет |
+//! | [`repair`] | `tracking.object.repair`: ищет заново плохой кусок пути |
+//! | [`claims`] | Кого уже чинят: второй починки того же предмета не берут |
+//! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
+//! | [`masks`] | `masks.cut_out` и `tracking.surface.cover`: вырезанные предметы и то, что проходит перед поверхностью |
+//! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
+//! | [`known_paths`] | Память о том, что нашли идущие поиски |
+//! | [`seeking`] | Кто ищет и чем он связан с работой |
+//! | [`networks`] | Какие нейросети помогают и как часто |
+//!
+//! Кадры, вложения сетей и маски живут в видеопамяти. Сюда приходят только числа: рамка на каждом кадре.
+mod claims;
+mod footage;
+mod known_paths;
+pub mod masks;
+pub mod networks;
+mod path;
+pub mod repair;
+pub mod search;
+mod seeking;
+#[cfg(test)]
+pub(in crate::session) mod trials;
+
+pub use known_paths::KnownPaths;
+#[cfg(test)]
+pub(in crate::session) use seeking::{Seek, Seeking};
+
+use super::Served;
+use crate::engine::cache_gate::CacheGates;
+use kernel::Waker;
+use masks::{MaskMemory, MaskTools, cutting::Cutting};
+use networks::Searching;
+
+/// Службы этой папки.
+pub(super) fn all() -> Vec<Served> {
+    let mut all = vec![
+        Served::by(search::Search),
+        Served::by(repair::Repair::default()),
+    ];
+    all.extend(masks::all());
+    all
+}
+
+/// Всё, что этим службам нужно сверх общего: кто ищет, кто вырезает и что об этом помнят. Копия — о том же самом.
+///
+/// Умеют они только искать по-настоящему. Подставного ставит `works::fake`, и собирается он лишь с проверками.
+#[derive(Clone)]
+pub struct Objects {
+    seek: seeking::Seek,
+    masks: MaskTools,
+    memory: ObjectMemory,
+}
+
+/// Что эти службы помнят: спрашивают об этом и окно в каждом кадре, и программы, поэтому ни диска, ни видеокарты здесь нет. Копия — та же самая.
+#[derive(Clone)]
+pub struct ObjectMemory {
+    paths: KnownPaths,
+    masks: MaskMemory,
+}
+
+/// Как человек просил искать и вырезать, в миг просьбы.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectChoices {
+    pub searching: Searching,
+    pub cutting: Cutting,
+    /// Сколько байт можно занять полке накидок.
+    pub shelf_limit: u64,
+}
+
+impl Default for Objects {
+    /// Кеш, который никто не очищает.
+    fn default() -> Self {
+        Self::beside(&CacheGates::default())
+    }
+}
+
+impl Objects {
+    /// `gates` — полки кеша, на которые ложится готовое: их бывает и очищают.
+    pub fn beside(gates: &CacheGates) -> Self {
+        Self {
+            seek: seeking::on_card(),
+            masks: MaskTools::default(),
+            memory: ObjectMemory {
+                paths: KnownPaths::default(),
+                masks: MaskMemory::beside(gates),
+            },
+        }
+    }
+
+    /// То же, но ищет вот этот.
+    #[cfg(test)]
+    pub(in crate::session) fn sought_by(seek: Seek) -> Self {
+        Self {
+            seek,
+            ..Self::default()
+        }
+    }
+
+    /// То же, но вырезают и накрывают вот эти.
+    #[cfg(test)]
+    pub(crate) fn masked_by(self, masks: MaskTools) -> Self {
+        Self { masks, ..self }
+    }
+
+    pub const fn memory(&self) -> &ObjectMemory {
+        &self.memory
+    }
+}
+
+impl ObjectMemory {
+    /// Как идут маски и накидки.
+    pub const fn masks(&self) -> &MaskMemory {
+        &self.masks
+    }
+
+    /// Что нашли идущие поиски.
+    pub const fn paths(&self) -> &KnownPaths {
+        &self.paths
+    }
+
+    /// Кому рассказывать о находках и о ходе масок.
+    pub fn tells(&self, window: Waker) {
+        self.masks.tells(&window);
+        self.paths.tells(window);
+    }
+}

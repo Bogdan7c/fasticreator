@@ -115,6 +115,39 @@ fn stale_job_is_dropped() {
     assert_eq!(*log.lock().unwrap(), "sf");
 }
 
+/// Очередь занята чужим, и ждать ответа приходится долго. Всё это время ждущего спрашивают, нужен ли ответ: иначе ни остановить его, ни отличить от зависшего.
+#[test]
+fn a_waiting_customer_is_asked_whether_the_answer_is_wanted() {
+    let (_gpu, neural) = open();
+    let log = Arc::default();
+    let (alien, started, open_gate) = Logged::new('a', 1, &log).gated();
+    let alien = neural.run(Urgency::Interactive, alien);
+    started.recv_timeout(WAIT).unwrap();
+    let own = neural.run(Urgency::Interactive, Logged::new('o', 1, &log));
+    let questions = AtomicU32::new(0);
+    let twice = || questions.fetch_add(1, Ordering::Relaxed) < 2;
+    let waited = own.wait_while_wanted(WAIT, &twice);
+    assert!(matches!(waited, Waited::NotWanted));
+    assert_eq!(questions.load(Ordering::Relaxed), 3);
+    let nothing = Duration::ZERO;
+    assert!(matches!(
+        own.wait_while_wanted(nothing, &|| true),
+        Waited::Late
+    ));
+    // Пока ответ отложен, вопрос не возвращается. Видеокарта в этом не виновата, и срок ждёт вместе с ним.
+    let patience = Duration::from_millis(300);
+    let held = || {
+        if questions.fetch_add(1, Ordering::Relaxed) == 3 {
+            std::thread::sleep(patience * 2);
+            open_gate.send(()).unwrap();
+        }
+        true
+    };
+    let waited = own.wait_while_wanted(patience, &held);
+    assert!(matches!(waited, Waited::Answered(Ok('o'))));
+    assert_eq!(alien.wait(WAIT).unwrap(), Ok('a'));
+}
+
 struct Broken(NeuralError);
 
 impl Job for Broken {

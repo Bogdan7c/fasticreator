@@ -2,17 +2,22 @@
 //! Трекер вместе с нейросетью. Ответы сети здесь подставные: проверяется, когда её спрашивают и
 //! кому верят. Сама сеть проверена в `neural`.
 use super::{
-    guide::{LookPace, Recognition, Scout, Sight},
+    guide::{Hired, LookPace, Recognition, Scout, Sight},
     tests::{FRAME, HEIGHT, WIDTH, moving, neural, order, pixels},
     *,
 };
 use crate::test_support::{gpu, tiny_follow_model};
 use gpu::Texture;
-use neural::follow::{Prompt, Silhouette};
+use neural::{
+    Desk, Job, NeuralError, Step, Urgency,
+    follow::{Prompt, Silhouette},
+};
 use std::{
     cell::{Cell, RefCell},
     num::NonZeroU32,
     rc::Rc,
+    sync::mpsc,
+    time::Duration,
 };
 
 /// Точек в стороне подставных очертаний.
@@ -95,7 +100,7 @@ fn follow_spoiled(
     let asked = Rc::new(RefCell::new(Vec::new()));
     // Назад от первого кадра идти некуда, но память для этого пути заводится тоже.
     let is_first = Cell::new(true);
-    let scouts = || -> Result<Option<(Box<dyn Scout>, LookPace)>> {
+    let scouts = || -> Result<Hired<'_>> {
         let log = if is_first.replace(false) {
             asked.clone()
         } else {
@@ -112,12 +117,11 @@ fn follow_spoiled(
         Ok(Some((Box::new(scout), pace)))
     };
     let mut path = Vec::new();
-    track_with(&gpu(), order, &scouts, &mut |sighting, _| {
+    track_with(&gpu(), order, (&scouts, &|| true), &mut |sighting, _| {
         let shown = (sighting.from.as_secs_f64() / FRAME).round() as i32;
         assert_eq!(shown as usize, path.len());
         path.push(sighting);
         frame.set(shown + 1);
-        true
     })
     .unwrap();
     let asked = asked.take();
@@ -174,9 +178,8 @@ fn the_network_shows_where_the_object_went() {
     let order = order(file, 0.0, jumping(0), SIZE);
     let alone = {
         let mut path = Vec::new();
-        track(&gpu(), &neural(), &order, &mut |sighting, _| {
+        track(&gpu(), &neural(), &order, &|| true, &mut |sighting, _| {
             path.push(sighting);
-            true
         })
         .unwrap();
         path
@@ -336,14 +339,60 @@ fn a_file_is_followed_with_a_network_from_disk() {
         ..order(file, 1.0, sliding(30), SIZE)
     };
     let mut frames = 0;
-    let mut count = |_, _| {
-        frames += 1;
-        true
-    };
-    track(&gpu(), &neural(), &order, &mut count).unwrap();
+    let mut count = |_, _| frames += 1;
+    track(&gpu(), &neural(), &order, &|| true, &mut count).unwrap();
     assert_eq!(frames, 90);
     std::fs::remove_dir_all(&folder).unwrap();
     // Модель удалили: поиск честно не удался, а не пошёл молча без сети.
     order.recognition = recognition(folder.join("absent"));
-    assert!(track(&gpu(), &neural(), &order, &mut |_, _| true).is_err());
+    assert!(track(&gpu(), &neural(), &order, &|| true, &mut |_, _| ()).is_err());
+}
+
+/// Чужое задание, которое занимает очередь нейросетей, пока не отпустят.
+struct Occupying {
+    began: mpsc::Sender<()>,
+    until: mpsc::Receiver<()>,
+}
+
+impl Job for Occupying {
+    type Output = ();
+
+    fn step(&mut self, _: &Desk) -> std::result::Result<Step<()>, NeuralError> {
+        self.began.send(()).unwrap();
+        // Дольше проверка не ждёт: обязана упасть, а не зависнуть.
+        let _ = self.until.recv_timeout(Duration::from_secs(60));
+        Ok(Step::Done(()))
+    }
+}
+
+/// Очередь сетей занята чужим, и свою модель поиск ещё не получил. Стоять он обязан не молча: его спрашивают, нужен ли он, и бросают сразу.
+#[test]
+fn a_search_behind_another_network_is_stopped_at_once() {
+    let folder = std::env::temp_dir().join(format!("fasticreator-behind-{}", std::process::id()));
+    tiny_follow_model(&folder);
+    let file = moving("guide-slide.mkv", "", "100+2*n", "100", "");
+    let order = TrackOrder {
+        recognition: Some(Recognition {
+            model: folder.clone(),
+            pace: every(5),
+        }),
+        ..order(file, 1.0, sliding(30), SIZE)
+    };
+    let own = Neural::start(gpu(), || {}).unwrap();
+    let (began, has_begun) = mpsc::channel();
+    let (release, until) = mpsc::channel();
+    let occupied = own.run(Urgency::Interactive, Occupying { began, until });
+    has_begun.recv_timeout(Duration::from_secs(60)).unwrap();
+    let questions = Cell::new(0);
+    let is_wanted = || {
+        questions.set(questions.get() + 1);
+        questions.get() < 4
+    };
+    let mut frames = 0;
+    let outcome = track(&gpu(), &own, &order, &is_wanted, &mut |_, _| frames += 1);
+    assert_eq!(outcome, Err(crate::error::EngineError::Cancelled));
+    assert_eq!((questions.get(), frames), (4, 0));
+    release.send(()).unwrap();
+    drop(occupied);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

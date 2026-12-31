@@ -158,10 +158,11 @@ pub struct Ahead {
 }
 
 impl Ahead {
-    /// `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
+    /// `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
     pub fn new(
         makers: Makers,
         (proxies, frames): (KnownProxies, KnownFrames),
+        gates: &CacheGates,
         attention: &Attention,
     ) -> Self {
         let known = KnownAhead::new(proxies, frames);
@@ -172,14 +173,18 @@ impl Ahead {
         Self {
             judging,
             making,
-            gates: CacheGates::default(),
+            gates: gates.clone(),
             known,
         }
     }
 
     /// С настоящими помощниками.
-    pub fn of_helpers(known: (KnownProxies, KnownFrames), attention: &Attention) -> Self {
-        Self::new(Makers::of_helpers(), known, attention)
+    pub fn of_helpers(
+        known: (KnownProxies, KnownFrames),
+        gates: &CacheGates,
+        attention: &Attention,
+    ) -> Self {
+        Self::new(Makers::of_helpers(), known, gates, attention)
     }
 }
 

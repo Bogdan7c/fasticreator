@@ -110,7 +110,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 Some(StatusWish::ProjectSettings) => app.open_project_settings(),
                 Some(StatusWish::Diagnostics) => app.open_diagnostics(),
                 Some(StatusWish::Note(wish)) => app.follow_note_wish(wish),
-                Some(StatusWish::StopWork(number)) => app.controller.stop_wanted(number),
+                Some(StatusWish::StopWork(number)) => app.stop_awaited(number),
                 None => {}
             }
         });

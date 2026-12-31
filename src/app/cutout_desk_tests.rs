@@ -1,0 +1,158 @@
+#![allow(clippy::unwrap_used)]
+//! Помощь проверкам, которым важно, что служба решила о масках, и сама кнопка «Cut out».
+use crate::{
+    app::{
+        editing_tests::Window,
+        object_desk::tests::{click, is_shown, middle, ready, start_picking},
+    },
+    engine::mask_making::fake::MakingProgress,
+    session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
+    state::player::PreviewStatus,
+};
+use egui::Modifiers;
+use egui_kittest::kittest::Queryable as _;
+use media_engine::{
+    cutouts::{Check, Manner},
+    error::EngineError,
+    render::LayerIssue,
+    timeline::CutoutNeed,
+};
+
+/// Службы узнали обо всём, что уже случилось, и взялись за то, за что берутся. Спрашивают их кругами: круг, начатый после просьбы, видит всё, что было до неё.
+pub(in crate::app) fn heard(window: &mut Window) {
+    window.settle();
+    for _ in 0..2 {
+        let rounds = |window: &mut Window| {
+            let masks = window.app().engine_ports.objects().masks();
+            [masks.cutouts.rounds(), masks.covers.rounds()]
+        };
+        let before = rounds(window);
+        // Просьба никому: она только будит того, кто спрашивает службы.
+        window.app().engine_ports.afresh().service("nobody");
+        window.wait_until("службы услышали", |window| {
+            let now = rounds(window);
+            now[0] > before[0] && now[1] > before[1]
+        });
+    }
+    window.wait_until("службы взялись", |window| {
+        let app = window.app();
+        let works = app.engine_ports.works();
+        let state = app.fake_masks.state();
+        let is_settled = |action, is_making| is_making || !works.is_making(action);
+        is_settled(CUT_OUT, !state.cutting.is_empty())
+            && is_settled(COVER, !state.veiling.is_empty())
+    });
+}
+
+/// Что вырезают прямо сейчас.
+pub(in crate::app) fn cutting(window: &mut Window) -> Option<(CutoutNeed, Manner)> {
+    heard(window);
+    window.app().fake_masks.state().cutting.first().cloned()
+}
+
+/// Всё, что нужно маскам монтажа, одно за другим, как это делает служба.
+pub(in crate::app) fn all_needs(window: &mut Window) -> Vec<CutoutNeed> {
+    let before = window.app().fake_masks.state().progress.clone();
+    heard(window);
+    {
+        let mut state = window.app().fake_masks.state();
+        state.progress = Some(MakingProgress::Ready);
+    }
+    heard(window);
+    window.app().fake_masks.state().begun.clear();
+    window.app().engine_ports.afresh().all();
+    heard(window);
+    let needs = {
+        let mut state = window.app().fake_masks.state();
+        state.progress = before;
+        std::mem::take(&mut state.begun)
+    };
+    // Дальше всё идёт как шло.
+    window.app().engine_ports.afresh().all();
+    heard(window);
+    needs
+}
+
+/// Так идёт счёт, и окно это показывает.
+pub(in crate::app) fn makes(window: &mut Window, progress: MakingProgress, shows: &str) {
+    heard(window);
+    window.app().fake_masks.state().progress = Some(progress);
+    window.wait_until(shows, |window| is_shown(window, shows));
+}
+
+/// Счёт кончен.
+pub(in crate::app) fn finishes(window: &mut Window) {
+    heard(window);
+    window.app().fake_masks.state().progress = Some(MakingProgress::Ready);
+    window.wait_until("готовой маски", |window| {
+        !is_shown(window, "Cutting out")
+    });
+}
+
+/// Велённое видно в общей полосе и останавливается оттуда. Остановил человек — сама служба за эту маску не берётся, хотя за остальные берётся сразу; попросил — берётся снова.
+#[test]
+fn a_stopped_mask_is_left_until_asked_again() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    let failure = EngineError::NothingToTrack;
+    makes(
+        &mut window,
+        MakingProgress::Failed(failure),
+        "The object was not found",
+    );
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    window.click("Try again");
+    window.wait_until("новой попытки", |window| {
+        is_shown(window, "Cutting out… 15%") || is_shown(window, "Cutting out… 30%")
+    });
+    // Велённое и собственный почин службы — одна работа, и останавливать нужно одну.
+    assert_eq!(window.app().fake_masks.state().cutting.len(), 1);
+    let stop = "Stop: Cutting out an object";
+    window.wait_until("кнопки в общей полосе", |window| {
+        window.harness.query_by_label(stop).is_some()
+    });
+    window.click(stop);
+    window.wait_until("остановки", |window| {
+        window.app().cutouts.awaited.is_empty()
+    });
+    assert_eq!(cutting(&mut window), None);
+    assert!(!is_shown(&window, "Cutting out"));
+    window.click("Cut out");
+    window.wait_until("новой просьбы", |window| {
+        is_shown(window, "Cutting out")
+    });
+    assert!(cutting(&mut window).is_some());
+}
+
+/// Показ не прочёл кадр готовой маски. Картинка при этом цела, как могла, поэтому плеер ни на что не жалуется, а у маски снова строка счёта.
+#[test]
+fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    finishes(&mut window);
+    heard(&mut window);
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    let sees = |window: &mut Window, issues: Vec<LayerIssue>| {
+        window.app().fake_playback().state().issues = issues;
+    };
+    let damaged = LayerIssue {
+        clip: 1,
+        error: EngineError::FilmDamaged("/cache/film".into()),
+    };
+    sees(&mut window, vec![damaged]);
+    window.seek(1.0);
+    window.wait_until("нового счёта", |window| {
+        is_shown(window, "Cutting out…")
+    });
+    let (_, how) = cutting(&mut window).unwrap();
+    assert_eq!(how.check, Check::EveryFrame);
+    assert_eq!(window.app().state.last_notice, None);
+    let status = window.app().state.player.preview_status();
+    assert_ne!(status, PreviewStatus::Failed);
+    sees(&mut window, Vec::new());
+    finishes(&mut window);
+}

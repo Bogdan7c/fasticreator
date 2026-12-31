@@ -36,6 +36,7 @@ impl Bench {
             tools.ahead = Ahead::new(
                 makers,
                 (KnownProxies::absent(), KnownFrames::absent()),
+                &tools.ahead.gates,
                 &tools.attention,
             );
         });

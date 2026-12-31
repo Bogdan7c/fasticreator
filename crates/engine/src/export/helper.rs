@@ -7,6 +7,7 @@ use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
 use crate::helpers::Alone;
+use crate::mask_making::not_cut_out;
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -236,14 +237,16 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     };
     let timeline = timeline.in_shape_of(settings.size, spare);
     let mut report = |done| report(cleaned + (1.0 - cleaned) * done);
-    write_down(&physics, cancel, &mut report, |watch| {
+    write_down(&project, &physics, cancel, &mut report, |watch| {
         let errand = ExportErrand::default();
         export_for(errand, &gpu, &timeline, &settings, cancel, watch)
     })
 }
 
-/// Пишет файл и бросает его, как только сорвётся физика, на которой он стоит: ролик, где предметы повисли в воздухе, хуже ошибки.
+/// Пишет файл и бросает его, как только сорвётся физика, на которой он стоит: ролик, где предметы повисли в воздухе, хуже ошибки. `project` — монтаж, который пишут: клип, из-за
+/// которого не вышло, человеку называют по имени.
 fn write_down(
+    project: &Project,
     physics: &PhysicsWatch,
     cancel: &AtomicBool,
     report: &mut dyn FnMut(f64),
@@ -260,10 +263,18 @@ fn write_down(
     } else {
         Err(EngineError::Cancelled)
     };
+    // Сорвалась физика — о ней и говорят, даже если не готова и маска: без физики и готовая маска стояла бы не там.
     if telling.physics.has_stopped() {
         return Err(Stop::Failed(EngineRefusal::Physics.into()));
     }
-    Ok(written?)
+    written.map_err(|error| match error {
+        // Номер клипа человеку ничего не говорит.
+        EngineError::NotCutOut { clip } => {
+            eprintln!("export: {error}");
+            Stop::Failed(HelperFailure::Engine(not_cut_out(project, clip)))
+        }
+        error => error.into(),
+    })
 }
 
 /// Рассказывает редактору, как идёт запись.
@@ -366,7 +377,12 @@ fn prepare(
         project: task.project.clone(),
         recipe: task.recipe.clone(),
     };
-    if ready.len() < needs.len() || lacks_masks(project, ready, &task.recipe)? {
+    let lacks = |ready| {
+        let is_wanted = || !control.cancel.load(Ordering::Relaxed);
+        let lacks = lacks_masks(project, ready, &task.recipe, &is_wanted)?;
+        lacks.ok_or(Stop::Cancelled)
+    };
+    if ready.len() < needs.len() || lacks(ready)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -395,7 +411,7 @@ fn prepare(
     }
     let (ready, _) = known();
     // С краями путь камеры стал другим, а накидка лежит в выправленном кадре.
-    if lacks_masks(project, ready.clone(), &task.recipe)? {
+    if lacks(ready.clone())? {
         make(&montage, control, &mut |_| {})?;
     }
     Ok((ready, spent + EDGES_SHARE))

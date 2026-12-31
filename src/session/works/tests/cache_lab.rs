@@ -95,7 +95,7 @@ impl Lab {
                 Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
             )
         };
-        let mut gates = CacheGates::default();
+        let gates = CacheGates::default();
         let bench = Bench::with(|tools| {
             tools.attention = attention.clone();
             tools.workshop = Arc::new(Notes {
@@ -106,8 +106,7 @@ impl Lab {
                 making: fake::making(&maker),
                 ..fake::makers()
             };
-            tools.ahead = Ahead::new(makers, (proxies, frames), &attention);
-            gates = tools.ahead.gates.clone();
+            tools.ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
         });
         // Готовые кадры нужны не каждой проверке, и просят их отдельно.
         bench.chosen.lock().unwrap().ahead.frames.which = WhichFrames::Nothing;

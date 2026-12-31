@@ -24,7 +24,7 @@ use crate::{
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{Lifetime, ProjectHome, SafePlaces},
         services::ahead::Makers,
-        works::fake::{examine_by_name, judging, makers},
+        works::fake::{self, examine_by_name, judging, makers},
     },
     shelves::ShelvesHome,
     test_support::{DirectEdits, TempDir},
@@ -150,6 +150,8 @@ impl Bench {
                 judging: judging(&judge),
                 ..makers()
             },
+            objects: fake::prompt_objects(),
+            gates: Default::default(),
         };
         let service = {
             let black_box = BlackBox::absent(settings.now().black_box.recorder(None));

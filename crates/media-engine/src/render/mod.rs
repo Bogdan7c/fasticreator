@@ -420,6 +420,12 @@ impl FrameRenderer {
         }
     }
 
+    /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а здесь это вернуло бы фон, который
+    /// человек убрал, поэтому такой кадр — ошибка: [`EngineError::NotCutOut`](crate::error::EngineError::NotCutOut).
+    pub const fn demand_ready_masks(&mut self) {
+        self.objects.demand_ready();
+    }
+
     /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
     /// ожиданиях. На картинку не влияет. Не назвали — кадр неизвестен.
     pub fn work_for(&mut self, frame: FrameTrace) {
@@ -604,6 +610,9 @@ impl FrameRenderer {
     ) -> Result<(Image, Assembly<'timeline>)> {
         let mut assembly = self.begin(timeline, at, output);
         let canvas = self.draw_montage(&mut assembly)?;
+        if let Some((clip, trouble)) = self.veils.take_trouble() {
+            assembly.report(clip, trouble);
+        }
         Ok((canvas, assembly))
     }
 
@@ -932,16 +941,20 @@ impl FrameRenderer {
                 )
             }
         };
-        let objects = self.objects.prepare(
+        let needed = object_mask::needed(clip, assembly.scene.now());
+        let mut objects = self.objects.prepare(
             &mut self.passes,
             &mut assembly.graph,
-            &object_mask::needed(clip, assembly.scene.now()),
+            &needed,
             &moments,
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
-        if self.objects.take_unfinished() {
+        if objects.is_unfinished(&needed) {
             self.lacking.insert(Lack::ObjectMask);
+        }
+        if let Some(trouble) = objects.take_trouble(clip.id) {
+            assembly.report(clip.id, trouble);
         }
         let is_plate = matches!(clip.content, VisualContent::Plate(_));
         if is_plate && objects.awaits(&clip.masks.at(assembly.scene.now())) {

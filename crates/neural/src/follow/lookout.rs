@@ -1,7 +1,7 @@
 //! Слежение как задания общей очереди: один кадр — одно задание.
 use super::{FollowModel, Follower, Prompt, Silhouette, Verdict};
 use crate::{
-    engine::{Desk, Job, Neural, Step, Ticket, Urgency},
+    engine::{Desk, Job, Neural, Step, Ticket, Urgency, Waited},
     error::{NeuralError, Result},
     picture::Grid,
     retina::{Light, Retina},
@@ -40,15 +40,30 @@ pub struct Lookout {
 impl Lookout {
     /// Загружает модель из папки и ждёт её. Окну так ждать нельзя: зовут это рабочие потоки.
     pub fn open(gpu: Gpu, neural: Neural, folder: PathBuf) -> Result<Self> {
+        let own = Self::open_while_wanted(gpu, neural, folder, &|| true)?;
+        own.ok_or(NeuralError::Stopped)
+    }
+
+    /// То же, но ждут её, только пока она нужна. `None` — стала не нужна.
+    pub fn open_while_wanted(
+        gpu: Gpu,
+        neural: Neural,
+        folder: PathBuf,
+        is_wanted: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
         let ready = neural.run(Urgency::Interactive, Prepare { folder });
-        let follower = ready.wait(LOADING).unwrap_or(Err(NeuralError::Stopped))?;
+        let follower = match ready.wait_while_wanted(LOADING, is_wanted) {
+            Waited::Answered(outcome) => outcome?,
+            Waited::NotWanted => return Ok(None),
+            Waited::Late => return Err(NeuralError::Stopped),
+        };
         let grid = Grid::square(follower.picture_side());
-        Ok(Self {
+        Ok(Some(Self {
             retina: Retina::new(&gpu, "follow", grid, Light::IMAGENET)?,
             gpu,
             neural,
             follower: Arc::new(Mutex::new(follower)),
-        })
+        }))
     }
 
     /// Показывает сети кадр. Картинка остаётся в видеопамяти.

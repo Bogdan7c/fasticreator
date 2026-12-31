@@ -16,6 +16,7 @@ use crate::{
     media::{MediaPath, SourceReport},
     model::time::Time,
     session::services::ahead::{Ahead, KnownAhead},
+    session::services::objects::{ObjectChoices, ObjectMemory, Objects},
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -125,6 +126,8 @@ pub struct Tools {
     pub afresh: Afresh,
     /// Исполнители и память служб, которые готовят и проверяют заранее.
     pub ahead: Ahead,
+    /// Кто ищет предметы на картинке и вырезает их.
+    pub objects: Objects,
 }
 
 /// То, что службы помнят. Ни диска, ни видеокарты отсюда не достать, и это нарочно: спрашивают их об этом в общем на всех потоке, и один зависший остановил бы остальных.
@@ -140,9 +143,11 @@ pub struct Memory {
     )]
     pub heard: Heard,
     pub attention: Attention,
-    pub(super) afresh: Afresh,
     /// Что известно тем, кто готовит и проверяет заранее.
     pub ahead: KnownAhead,
+    /// Что найдено на картинке и как идут маски.
+    pub objects: ObjectMemory,
+    pub afresh: Afresh,
 }
 
 impl Tools {
@@ -152,6 +157,7 @@ impl Tools {
             models: self.models.known().clone(),
             heard: self.heard.clone(),
             attention: self.attention.clone(),
+            objects: self.objects.memory().clone(),
             afresh: self.afresh.clone(),
             ahead: self.ahead.known.clone(),
         }
@@ -172,6 +178,8 @@ pub struct Chosen {
     pub proxies: ProxyRules,
     /// Готовить ли кадры, пока о них не просили, и чем писать.
     pub ahead: AheadRules,
+    /// Как искать и вырезать предметы.
+    pub objects: ObjectChoices,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.
@@ -205,17 +213,22 @@ impl Afresh {
     }
 
     /// Всем службам: готовое пропало с диска.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn all(&self) {
         let mut told = self.told();
         told.all += 1;
         told.waker.iter().for_each(Waker::wake);
     }
 
+    /// Только посмотреть, чего не хватает теперь: прежнего ни одна не забывает. Нужно тому, кто сам решил, что дело стало другим.
+    pub fn look(&self) {
+        self.told().waker.iter().for_each(Waker::wake);
+    }
+
     /// Одной, по имени её действия.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится очистке одного вида кеша")
+    )]
     pub fn service(&self, action: &str) {
         let mut told = self.told();
         *told.each.entry(action.to_owned()).or_default() += 1;

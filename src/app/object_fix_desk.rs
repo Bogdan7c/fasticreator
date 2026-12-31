@@ -104,7 +104,7 @@ impl EditorApp {
         let key = SceneKey {
             mask: subject.mask,
             moment: spot.moment,
-            edition: self.playback.cutouts().edition(),
+            edition: self.playback.masks().cutouts.grown(),
             object: subject.object.clone(),
         };
         if self.objects.fix_scene.as_ref() == Some(&key) {
@@ -116,7 +116,8 @@ impl EditorApp {
         let fixing = &mut self.state.mask_tool.fixing;
         let is_ready = self
             .playback
-            .cutouts()
+            .masks()
+            .frames
             .is_up_to_date(&subject.takes, moment);
         if is_moved || is_ready {
             fixing.pending.clear();
@@ -125,7 +126,7 @@ impl EditorApp {
         if fixing.pull().is_some() {
             return;
         }
-        let seen = self.playback.cutouts().edge_at(&subject.takes, moment);
+        let seen = self.playback.masks().frames.edge_at(&subject.takes, moment);
         let shown = seen.as_ref().and_then(|seen| {
             let [start, end] = [seen.seen.start, seen.seen.end].map(to_project_time);
             TimeRange::new(start, end).ok()
@@ -157,7 +158,7 @@ impl EditorApp {
             takes,
         } = subject;
         let moment = to_media_time(spot.moment);
-        let shape = self.playback.cutouts().shape_at(&takes, moment);
+        let shape = self.playback.masks().frames.shape_at(&takes, moment);
         let known = shape.and_then(|shape| {
             let seen = [shape.seen.start, shape.seen.end].map(to_project_time);
             let seen = TimeRange::new(seen[0], seen[1]).ok()?;

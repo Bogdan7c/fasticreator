@@ -2,7 +2,7 @@
 use super::*;
 use crate::effect_trial::KnownEffects;
 use crate::engine::{
-    fake::FakePlayback, shelves::Shelves, veil_making::fake::FakeVeilMaking,
+    fake::FakePlayback, mask_making::CutoutFrames, shelves::Shelves,
     voice_cleaning::fake::FakeVoiceCleaning,
 };
 use crate::test_support::DirectEdits;
@@ -16,6 +16,7 @@ use crate::{
         project::{ClipFades, ClipSpec, LinkPolicy, MediaPlace, NewTrackPlace, Speed},
         time::TimeRange,
     },
+    session::services::objects::Objects,
     state::player::TransportAction as Action,
 };
 use media_engine::test_support::{assert_color, counter, counter_gray, gpu, media, read_texture};
@@ -306,8 +307,7 @@ impl RealPlayback {
             bridge: PlaybackBridge::new(
                 device,
                 Box::new(FakeVoiceCleaning::default()),
-                Box::new(FakeVeilMaking::default()),
-                Box::new(crate::engine::cutout_making::fake::FakeCutoutMaking::default()),
+                ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 KnownEffects::default(),

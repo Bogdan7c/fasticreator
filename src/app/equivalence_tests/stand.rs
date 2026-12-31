@@ -9,7 +9,7 @@ use super::{
     *,
 };
 use crate::editor::{DocumentOrigin, SaveState};
-use crate::session::works::fake::card;
+use crate::session::works::fake::{self, card};
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
@@ -29,6 +29,7 @@ use client::{Client, Entrance, Local, Settings};
 use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
 use media_engine::test_support::gpu;
+use model_store::Presence;
 use protocol::{
     ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, Place, Revision,
     Right, Scope,
@@ -42,7 +43,7 @@ use std::{
 };
 
 /// Дольше этого здесь ничего не ждут.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Кроме кадров у границ клипов (см. [`moments`]) берут посреди каждой половины секунды стартового проекта и за его концом, где ждут отказа: правка в любом месте и
 /// перемена длины попадают под взгляд. Маленький кадр считается быстро, а надпись и фигура на нём видны.
@@ -130,6 +131,12 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
+/// Предметы у всех четверых ищут и вырезают одни и те же подставные, и отвечают они сразу.
+fn answer_searches(window: &mut Window) {
+    fake::answer_at_once(&window.app().fake_tracker);
+    fake::make_at_once(&window.app().fake_masks);
+}
+
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
 fn give_card(window: &mut Window) {
     window.app().card = Some(card());
@@ -158,6 +165,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
+                answer_searches(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
@@ -165,6 +173,11 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
+                answer_searches(&mut window);
+                // У службы и голого ядра нейросети уже на месте. Рука скачивает их сама, если они ей нужны.
+                for model in ["edgetam", "vitmatte-small-composition-1k"] {
+                    window.app().puts_model(model, Presence::Ready);
+                }
                 let mut bench = Bench::around(window);
                 let (client, connector) = bench.helper_with(SETS_UP);
                 author = Some(connector.as_str().to_owned());
@@ -365,6 +378,16 @@ impl Stage {
         read["values"].take()
     }
 
+    /// Кадрам этого намерения чего-то не хватит, и так задумано.
+    pub(super) const fn may_lack(&mut self, names: &'static [&'static str]) {
+        self.eye.may_lack = names;
+    }
+
+    /// Что на этот вопрос отвечают клиенту.
+    pub(super) fn reading(&mut self, query: &str, input: Value) -> Value {
+        Speaker::read(&mut self.eye.look, query, input)
+    }
+
     pub(super) fn events(&mut self, awaited: &[&str]) -> Vec<Value> {
         self.eye.events(awaited, QUIET)
     }
@@ -437,9 +460,16 @@ pub(super) fn moments(before: &Project, now: &Project) -> Vec<String> {
 /// Ядро без окна и без службы — с теми же исполнителями кадра, звука и действий проекта.
 /// Что держит голое ядро живым помимо сессии.
 pub(super) struct Bare {
-    _engine: EnginePorts,
+    engine: EnginePorts,
     /// Тот же сторож настроек, что у окна и службы.
     _keeper: SettingsKeeper,
+}
+
+impl Drop for Bare {
+    fn drop(&mut self) {
+        // Потоки служб кончаются по просьбе, а не сами.
+        self.engine.close();
+    }
 }
 
 fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
@@ -449,11 +479,14 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = Arc::new(as_asked(&settings, lent, || None));
+    let workshop = as_asked(&settings, &fake::known_models(), lent, || None);
+    let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let tools = crate::session::works::fake::tools(workshop, &desk);
+    let mut tools = fake::tools(workshop, &desk);
+    tools.objects = fake::prompt_objects();
+    tools.models = fake::models_for_masks();
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
     let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
@@ -478,7 +511,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     settings.serve(&host);
     shelves_home.serve(&host);
     let bare = Bare {
-        _engine: engine,
+        engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
     };
     (host, bare)

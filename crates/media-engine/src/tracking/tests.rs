@@ -5,7 +5,6 @@ use crate::{
     error::EngineError,
     test_support::{gpu, media, range, seconds},
 };
-use std::time::{Duration, Instant};
 
 pub(super) const WIDTH: f64 = 640.0;
 pub(super) const HEIGHT: f64 = 360.0;
@@ -81,15 +80,20 @@ pub(super) fn neural() -> Neural {
 fn path(order: &TrackOrder) -> Vec<(i32, Sighting)> {
     let mut seen = Vec::new();
     let mut last = 0.0;
-    track(&gpu(), &neural(), order, &mut |sighting, share| {
-        assert!(share >= last, "доля работы не убывает");
-        last = share;
-        seen.push((
-            (sighting.from.as_secs_f64() / FRAME).round() as i32,
-            sighting,
-        ));
-        true
-    })
+    track(
+        &gpu(),
+        &neural(),
+        order,
+        &|| true,
+        &mut |sighting, share| {
+            assert!(share >= last, "доля работы не убывает");
+            last = share;
+            seen.push((
+                (sighting.from.as_secs_f64() / FRAME).round() as i32,
+                sighting,
+            ));
+        },
+    )
     .unwrap();
     seen.sort_by_key(|(number, _)| *number);
     seen
@@ -243,51 +247,31 @@ fn frames_from_the_hardware_decoder_are_followed() {
 fn plain_surface_gives_nothing_to_hold_on_to() {
     let file = crate::test_support::solid("406080");
     let order = order(file, 0.0, [160.0, 90.0], [100.0, 60.0]);
-    let outcome = track(&gpu(), &neural(), &order, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &order, &|| true, &mut |_, _| ());
     assert_eq!(outcome, Err(EngineError::NothingToTrack));
     let missing = TrackOrder {
         file: "/нет/такого.mp4".into(),
         ..order
     };
-    let outcome = track(&gpu(), &neural(), &missing, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &missing, &|| true, &mut |_, _| ());
     assert!(
         matches!(outcome, Err(EngineError::SourceMissing(_))),
         "{outcome:?}"
     );
 }
 
+/// О каждом кадре рассказывают сразу, а когда предмет больше не нужен, следующего уже не ищут.
 #[test]
-fn worker_reports_on_the_way_and_can_be_stopped() {
+fn a_search_tells_on_the_way_and_stops_when_it_is_not_wanted() {
     let file = moving("track-worker.mkv", "", "100+2*n", "100", "");
     let order = order(file, 1.0, [100.0 + 60.0 + 80.0, 160.0], [160.0, 120.0]);
-    let tracker = Tracker::start(gpu(), neural(), || {}).unwrap();
-    assert_eq!(tracker.progress(7), None);
-    tracker.order(7, order.clone());
-    tracker.order(8, order);
-    let wait = |number, is_ready: &dyn Fn(&TrackingProgress) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let progress = tracker.progress(number).unwrap();
-            if is_ready(&progress) {
-                return progress;
-            }
-            let failed = matches!(progress.outcome, Some(Err(_)));
-            assert!(!failed, "{:?}", progress.outcome);
-            assert!(Instant::now() < deadline, "{:?}", progress.share);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
-    let partial = wait(7, &|progress| progress.sightings.len() > 5);
-    assert!(partial.share < 1.0);
-    // Первый заказ больше не нужен: второй начинается, не дожидаясь его конца.
-    tracker.forget(7);
-    let done = wait(8, &|progress| progress.outcome.is_some());
-    assert_eq!(tracker.progress(7), None);
-    assert_eq!(done.outcome, Some(Ok(())));
-    assert_eq!(done.sightings.len(), 90);
-    let in_order = done
-        .sightings
-        .windows(2)
-        .all(|pair| pair[0].from < pair[1].from);
-    assert!(in_order, "кадры до и после рамки сложены по времени");
+    const ENOUGH: usize = 5;
+    let seen = std::cell::Cell::new(0);
+    let is_wanted = || seen.get() < ENOUGH;
+    let outcome = track(&gpu(), &neural(), &order, &is_wanted, &mut |_, share| {
+        assert!(share < 1.0);
+        seen.set(seen.get() + 1);
+    });
+    assert_eq!(outcome, Err(EngineError::Cancelled));
+    assert_eq!(seen.get(), ENOUGH);
 }

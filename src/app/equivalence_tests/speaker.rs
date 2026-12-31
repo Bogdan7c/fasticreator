@@ -18,7 +18,7 @@ pub(super) trait Speaker {
     fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String>;
     /// Действие вне документа.
     fn act(&mut self, action: &str, input: Value) -> Result<Value, String>;
-    /// Долгая работа: заказать и дождаться конца. Сорвавшаяся и отменённая — не отказ, а провал проверки.
+    /// Долгая работа: заказать и дождаться конца. Не вышла — отказ с её причиной, а отменённая или устаревшая — провал проверки.
     fn work(&mut self, action: &str, input: Value) -> Result<(), String>;
     fn variants(&mut self) -> Vec<Variant>;
     /// Чтение не о монтаже: настройки, полки.
@@ -35,11 +35,13 @@ pub(super) trait Speaker {
 /// Дольше этого работу здесь не ждут.
 const JOB_PATIENCE: Duration = Duration::from_secs(60);
 
-fn assert_done(state: &JobState) {
-    assert!(
-        matches!(state, JobState::Done { .. }),
-        "работа кончилась не тем: {state:?}"
-    );
+/// Чем кончилась работа: сделана или причина, по которой нет.
+fn ending_of(state: JobState) -> Result<(), String> {
+    match state {
+        JobState::Done { .. } => Ok(()),
+        JobState::Failed { refusal } => Err(refusal.reason.unwrap_or_default().into()),
+        other => panic!("работа кончилась не тем: {other:?}"),
+    }
 }
 
 fn reason_of(error: client::Error) -> String {
@@ -66,8 +68,7 @@ impl Speaker for &Client {
     fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
         let ordered = Client::order(self, action, input).map_err(reason_of)?;
         let job = Client::wait_for_job(self, ordered.job, |_| {}).unwrap();
-        assert_done(&job.state);
-        Ok(())
+        ending_of(job.state)
     }
 
     fn variants(&mut self) -> Vec<Variant> {
@@ -206,8 +207,7 @@ impl Speaker for Direct {
             let known = jobs.into_iter().find(|own| own.id == job);
             let state = known.expect("работу помнят").state;
             if state.is_over() {
-                assert_done(&state);
-                return Ok(());
+                return ending_of(state);
             }
             assert!(Instant::now() < until, "работа {action} не кончается");
             std::thread::sleep(Duration::from_millis(2));

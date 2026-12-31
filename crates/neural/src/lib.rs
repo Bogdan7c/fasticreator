@@ -65,7 +65,7 @@ mod upload;
 pub mod voice;
 mod weights;
 
-pub use engine::{Desk, Job, Neural, Outcome, Step, Ticket, Urgency};
+pub use engine::{Desk, Job, Neural, Outcome, Step, Ticket, Urgency, Waited};
 pub use error::{NeuralError, Result};
 pub use layers::{Activation, Stride};
 pub use network::{

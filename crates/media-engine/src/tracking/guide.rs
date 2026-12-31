@@ -1,11 +1,11 @@
 //! Нейросеть рядом с обычным трекером. Она узнаёт предмет целиком, поэтому видит, что его закрыли
 //! или что трекер уверенно уехал не туда. Но кадр она смотрит уменьшенным и считает долго:
 //! точное движение остаётся за трекером, а сеть спрашивают время от времени.
-use super::{eye::Area, motion::Motion};
+use super::{IsWanted, eye::Area, motion::Motion};
 use crate::error::{EngineError, Result};
 use gpu::{Gpu, Texture};
 use neural::{
-    Neural, NeuralError, Urgency,
+    Neural, NeuralError, Urgency, Waited,
     follow::{Lookout, Prompt, Silhouette},
 };
 use std::{num::NonZeroU32, path::PathBuf, time::Duration};
@@ -51,11 +51,21 @@ pub(super) trait Scout {
     fn look(&mut self, picture: &Texture, prompt: Prompt) -> Result<Sight>;
 }
 
-impl Scout for Lookout {
+/// Сеть, ответа которой ждут, только пока он нужен.
+struct NetworkScout<'a> {
+    lookout: Lookout,
+    is_wanted: IsWanted<'a>,
+}
+
+impl Scout for NetworkScout<'_> {
     fn look(&mut self, picture: &Texture, prompt: Prompt) -> Result<Sight> {
         // Человек ждёт путь, а каждый взгляд короткий: распознавание речи впрок его пропускает.
-        let ticket = Self::look(self, Urgency::Interactive, picture, prompt)?;
-        let look = ticket.wait(PATIENCE).unwrap_or(Err(NeuralError::Stopped))?;
+        let ticket = self.lookout.look(Urgency::Interactive, picture, prompt)?;
+        let look = match ticket.wait_while_wanted(PATIENCE, self.is_wanted) {
+            Waited::Answered(outcome) => outcome?,
+            Waited::NotWanted => return Err(EngineError::Cancelled),
+            Waited::Late => return Err(NeuralError::Stopped.into()),
+        };
         if !look.silhouette.is_sound() {
             eprintln!(
                 "Слежение: память сети испорчена, предмет покажем ей заново: {:?}",
@@ -71,20 +81,26 @@ impl Scout for Lookout {
     }
 }
 
-/// Заводит того, кто узнаёт предмет: у каждого направления память своя.
-pub(super) type HireScout<'a> = &'a dyn Fn() -> Result<Option<(Box<dyn Scout>, LookPace)>>;
+/// Тот, кто узнаёт предмет, и как часто его звать. `None` — зовут без него.
+pub(super) type Hired<'a> = Option<(Box<dyn Scout + 'a>, LookPace)>;
 
-pub(super) fn hire(
+/// Заводит его: у каждого направления память своя.
+pub(super) type HireScout<'a> = &'a dyn Fn() -> Result<Hired<'a>>;
+
+pub(super) fn hire<'a>(
     gpu: &Gpu,
     neural: &Neural,
     recognition: Option<&Recognition>,
-) -> Result<Option<(Box<dyn Scout>, LookPace)>> {
+    is_wanted: IsWanted<'a>,
+) -> Result<Hired<'a>> {
     let Some(Recognition { model, pace }) = recognition else {
         return Ok(None);
     };
-    let lookout =
-        Lookout::open(gpu.clone(), neural.clone(), model.clone()).map_err(EngineError::from)?;
-    Ok(Some((Box::new(lookout), *pace)))
+    let (gpu, neural, model) = (gpu.clone(), neural.clone(), model.clone());
+    let lookout = Lookout::open_while_wanted(gpu, neural, model, is_wanted)?;
+    let lookout = lookout.ok_or(EngineError::Cancelled)?;
+    let scout = NetworkScout { lookout, is_wanted };
+    Ok(Some((Box::new(scout), *pace)))
 }
 
 /// Очертания предмета в пикселях кадра.
@@ -136,8 +152,8 @@ pub(super) enum Opinion {
     Seen(Shape),
 }
 
-pub(super) struct Guide {
-    scout: Box<dyn Scout>,
+pub(super) struct Guide<'a> {
+    scout: Box<dyn Scout + 'a>,
     pace: LookPace,
     size: [f64; 2],
     /// Предмет, каким сеть видела его в последний раз вместе с уверенным трекером. Всё пересчитано
@@ -158,10 +174,10 @@ struct HomeShape {
     share_inside: f64,
 }
 
-impl Guide {
+impl<'a> Guide<'a> {
     /// Показывает сети предмет. `None` — в рамке она ничего не узнала, и помочь не сможет.
     pub(super) fn start(
-        (mut scout, pace): (Box<dyn Scout>, LookPace),
+        (mut scout, pace): (Box<dyn Scout + 'a>, LookPace),
         size: [f64; 2],
         picture: &Texture,
         area: &Area,

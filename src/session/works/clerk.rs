@@ -8,9 +8,7 @@
 //! которую никто не начнёт.
 use super::service::crashed;
 use kernel::{Link, PlacedOrder, Placing, Session, StopFlag, Waker, reasons};
-#[cfg(test)]
-use protocol::JobId;
-use protocol::{Action, JobState, Refusal, RefusalCode};
+use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -76,8 +74,7 @@ impl Ticket {
         self.0.fate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Номер работы. `None` — его ещё или уже нет. Самому окну он ни к чему: работу оно знает по своей просьбе.
-    #[cfg(test)]
+    /// Номер работы. `None` — его ещё или уже нет. Как она идёт, окно знает по самой просьбе, а номер нужен тому, кто читает её находки: служба помнит их по нему.
     pub fn job(&self) -> Option<JobId> {
         match *self.fate() {
             Fate::Taken(placed) => placed.job(),
