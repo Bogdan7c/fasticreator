@@ -8,7 +8,9 @@
 use super::{
     Refusal,
     describe::{point_of, snap_of},
+    front::Seen,
     journal,
+    tape::{Tape, TapeOrder},
 };
 use media_engine::snaps::{FrameSnaps, SnapOrder, SnapRefusal, SnapRoom, SoundTape};
 use protocol::{ClientId, VariantId};
@@ -24,10 +26,6 @@ use trace::{FrameTrace, Moment};
 /// Сколько кадров с запасом держат сверх обещанных: о беде узнают чуть позже, чем она случилась, и за это время успевают
 /// показать ещё несколько. Не настройка: столько нужно, чтобы «кадры до» были до беды, а не после.
 const NOTICE_DELAY: Duration = Duration::from_millis(400);
-
-/// Звук ленты считают по этой частоте и числу каналов: настоящие узнают, только когда карта открыта.
-const SOUND_RATE: f64 = 96_000.0;
-const SOUND_CHANNELS: f64 = 2.0;
 
 /// Для скольких кадров держат свободное место, вытесняя старые: один плеер уже рисует, второй закажет, как только заберут
 /// показанный. Не настройка: меньше — и следующему кадру отказали бы, хотя есть чем пожертвовать.
@@ -174,6 +172,27 @@ impl Shot {
     }
 }
 
+/// Что стало лишним: снимки на видеокарте и мегабайты звука. Освобождают это без замка.
+#[derive(Default)]
+pub(super) struct Spent {
+    frames: Vec<Shown>,
+    errands: VecDeque<Errand>,
+    tapes: Vec<Arc<SoundTape>>,
+}
+
+impl Spent {
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty() && self.errands.is_empty() && self.tapes.is_empty()
+    }
+
+    /// Сколько видеопамяти вернётся, когда лишние кадры отпустят. Тот, который держит кто-то ещё, места не вернёт.
+    fn frame_bytes(&self) -> u64 {
+        let last = |shown: &&Shown| Arc::strong_count(&shown.snaps) == 1;
+        let frames = self.frames.iter().filter(last);
+        frames.map(|shown| shown.snaps.bytes()).sum()
+    }
+}
+
 pub(super) struct Desk {
     settings: Settings,
     /// Место под всё снятое и ещё не прочитанное, где бы оно ни лежало.
@@ -188,9 +207,8 @@ pub(super) struct Desk {
     turn: u64,
     ready: VecDeque<Shown>,
     shots: Vec<Shot>,
-    tape: Option<Arc<SoundTape>>,
-    /// Ленте не нашлось места, и об этом уже сказано.
-    is_tape_refused: bool,
+    tape: Tape,
+    spent: Spent,
     pub errands: VecDeque<Errand>,
     /// Поток съёмки читает взятое поручение: его снимки ещё занимают место.
     pub is_reading: bool,
@@ -210,8 +228,8 @@ impl Desk {
             turn: 0,
             ready: VecDeque::new(),
             shots: Vec::new(),
-            tape: None,
-            is_tape_refused: false,
+            tape: Tape::Idle,
+            spent: Spent::default(),
             errands: VecDeque::new(),
             is_reading: false,
             refused: 0,
@@ -224,17 +242,30 @@ impl Desk {
     pub fn apply(&mut self, settings: Settings) {
         self.settings = settings;
         self.room.allow(self.settings.memory_bytes);
-        self.is_tape_refused = false;
+        self.tape.try_again();
         if !self.settings.enabled {
-            self.ready = VecDeque::new();
+            self.spent.frames.extend(self.ready.drain(..));
         }
         self.renew();
     }
 
-    /// У программы есть окно: кадры на экране его, а не клиентов.
-    pub fn attach_window(&mut self) {
-        self.window.get_or_insert(Screen::Stands);
-        self.renew();
+    /// Что окно показало, пока столу до этого не было дела. Появилось окно — и кадры на экране теперь его, а не клиентов.
+    pub fn look_at(&mut self, seen: Option<Seen>) {
+        let had_window = self.has_window();
+        self.window = seen.map(|seen| seen.screen);
+        self.is_screen_taken = seen.is_some_and(|seen| seen.is_taken);
+        if self.has_window() != had_window {
+            self.renew();
+        }
+    }
+
+    /// Нужно ли столу знать о каждом кадре окна: без этого не обойтись, лишь пока снимают или держат наготове.
+    pub fn awaits_the_window(&self) -> bool {
+        self.settings.enabled || !self.shots.is_empty()
+    }
+
+    pub fn take_spent(&mut self) -> Spent {
+        std::mem::take(&mut self.spent)
     }
 
     pub const fn has_window(&self) -> bool {
@@ -271,7 +302,7 @@ impl Desk {
             Errand::Sound { tape, .. } => Some(tape),
             _ => None,
         });
-        let mut tapes: Vec<_> = self.tape.iter().chain(read).collect();
+        let mut tapes: Vec<_> = self.tape.here().into_iter().chain(read).collect();
         tapes.dedup_by(|one, other| Arc::ptr_eq(one, other));
         let tapes: u64 = tapes.into_iter().map(|tape| tape.bytes()).sum();
         (self.ready.len(), self.room.used().saturating_sub(tapes))
@@ -424,6 +455,8 @@ impl Desk {
         if self.settings.enabled && (is_on_screen || !has_window) {
             self.ready.push_back(shown);
             self.drop_old();
+        } else {
+            self.spent.frames.push(shown);
         }
     }
 
@@ -461,13 +494,14 @@ impl Desk {
             let recent = self.ready.iter().rev();
             let is_recent = |shown: &&Shown| shown.at + NOTICE_DELAY > now;
             let fresh = recent.take_while(is_recent).count();
-            let is_crowded = self.room.left() < COMING_FRAMES * newest;
+            let left = self.room.left() + self.spent.frame_bytes();
+            let is_crowded = left < COMING_FRAMES * newest;
             let is_spare = self.ready.len() > before + fresh;
             // Кадр, который только что показали, держат, даже если места мало: иначе не осталось бы ни одного.
             if !(is_spare || is_crowded && self.ready.len() > 1) {
                 return;
             }
-            self.ready.pop_front();
+            self.spent.frames.extend(self.ready.pop_front());
         }
     }
 
@@ -483,7 +517,7 @@ impl Desk {
         }
         for shot in over {
             if shot.sound_until.is_some()
-                && let Some(tape) = &self.tape
+                && let Some(tape) = self.tape.here()
             {
                 self.errands.push_back(Errand::Sound {
                     tape: Arc::clone(tape),
@@ -498,10 +532,15 @@ impl Desk {
     /// Поток съёмки упал: начатое бросают. Продолжать с того же места нельзя, он упал бы снова.
     pub fn abandon(&mut self) {
         self.shots.clear();
-        self.errands.clear();
+        self.spent.errands.append(&mut self.errands);
         self.is_reading = false;
         self.refuse(CapturePoint::Frame, Refusal::Crashed, FrameTrace::UNKNOWN);
         self.renew();
+    }
+
+    /// Есть ли дело потоку съёмки: прочесть снятое или дождаться срока.
+    pub fn has_work(&self) -> bool {
+        !self.errands.is_empty() || self.next_deadline().is_some()
     }
 
     /// Когда заглянуть снова, даже если кадров больше не будет.
@@ -519,9 +558,14 @@ impl Desk {
         let has_sound = composed
             .as_ref()
             .is_some_and(|(points, _)| points.contains(&CapturePoint::Sound));
-        self.keep_tape(has_sound);
+        let left = self.tape.keep(has_sound);
+        self.spent.tapes.extend(left);
+        // Ленту ещё заводят. Заказ без неё, а следом за ним и с ней, велел бы перерисовать стоящий кадр дважды.
+        if self.tape.is_coming() {
+            return;
+        }
         let order = composed.map(|(_, order)| SnapOrder {
-            sound: self.tape.clone(),
+            sound: self.tape.here().cloned(),
             ..order
         });
         let order = order.filter(|order| order.takes_still() || order.sound.is_some());
@@ -530,21 +574,23 @@ impl Desk {
         }
     }
 
-    /// Лента есть, лишь пока звук кому-то нужен. Не нашлось места — об этом говорят один раз, а кадры снимают и без звука.
-    fn keep_tape(&mut self, is_needed: bool) {
-        if !is_needed {
-            self.tape = None;
-            self.is_tape_refused = false;
-        } else if self.tape.is_none() && !self.is_tape_refused {
-            let settings = &self.settings;
-            let length = settings.sound_before + settings.sound_after + NOTICE_DELAY;
-            let samples = length.as_secs_f64() * SOUND_RATE * SOUND_CHANNELS;
-            self.tape = SoundTape::of(samples as usize, &self.room).map(Arc::new);
-            if self.tape.is_none() {
-                self.is_tape_refused = true;
-                self.refuse(CapturePoint::Sound, Refusal::NoRoom, FrameTrace::UNKNOWN);
-            }
+    /// Ленты не хватает: какую завести. Отвечает один раз, потому что заведёт её тот, кто спросил. Это мегабайты, и под замком стола их не
+    /// выделяют.
+    pub fn tape_to_make(&mut self) -> Option<TapeOrder> {
+        let settings = &self.settings;
+        let length = settings.sound_before + settings.sound_after + NOTICE_DELAY;
+        self.tape.order(length, &self.room)
+    }
+
+    /// Ленту завели. `None` — места ей не нашлось: об этом говорят один раз, а кадры снимают и без звука.
+    pub fn give_tape(&mut self, made: Option<SoundTape>) {
+        let is_refused = made.is_none() && self.tape.is_coming();
+        let left = self.tape.arrive(made);
+        self.spent.tapes.extend(left);
+        if is_refused {
+            self.refuse(CapturePoint::Sound, Refusal::NoRoom, FrameTrace::UNKNOWN);
         }
+        self.renew();
     }
 
     /// Всё, чего хотят от кадров для такого зрителя, и сам заказ, пока без ленты звука. `None` — ничего.

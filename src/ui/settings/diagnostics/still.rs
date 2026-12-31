@@ -3,7 +3,7 @@
 //! Новость, пришедшая посреди нажатия или выбора из раскрытого списка, сдвинула бы строки у него под рукой. Она никуда не денется и
 //! появится, как только он отпустит кнопку или закроет список.
 use super::DiagnosticsView;
-use egui::{Context, Event, Id, Popup};
+use egui::{Context, Event, Id, PointerButton, Popup};
 use std::sync::Arc;
 
 /// Показанное в последнем кадре.
@@ -42,21 +42,39 @@ fn is_hand_busy(context: &Context) -> bool {
     is_holding(context) || is_released || Popup::is_any_open(context)
 }
 
-/// Держит ли страницу нажатие. Одному [`any_down`](egui::PointerState::any_down) верить нельзя: отменённое касание и нажатие, ушедшее вместе с
-/// курсором или вниманием в другое окно, отпускания не присылают, и кнопка у egui осталась бы нажатой до следующего щелчка. Поэтому
-/// удержание начинает нажатие, а кончает всё, после чего отпускания можно и не дождаться. Начать его заново может только новое нажатие.
+/// Какими кнопками держат страницу.
+#[derive(Clone, Default)]
+struct Held {
+    frame: u64,
+    buttons: Vec<PointerButton>,
+}
+
+/// Держит ли страницу нажатие. Помнят, какая кнопка её держит: у [`any_down`](egui::PointerState::any_down) об этом не спросить. Отменённое
+/// касание и нажатие, ушедшее вместе с курсором или вниманием в другое окно, отпускания не присылают, и такая кнопка у egui осталась бы
+/// нажатой до следующего щелчка ею же. Поэтому уход курсора и потеря внимания забывают все кнопки сразу, а отпущенная другая старой не
+/// возвращает.
 fn is_holding(context: &Context) -> bool {
     let id = Id::new("diagnostics_held");
-    let held = context.data(|memory| memory.get_temp(id));
-    let held = context.input(|input| {
-        let after = |held, event: &Event| match event {
-            Event::PointerButton { pressed: true, .. } => true,
-            Event::PointerGone | Event::WindowFocused(false) => false,
-            _ => held,
-        };
-        let held = input.events.iter().fold(held.unwrap_or(false), after);
-        held && input.pointer.any_down()
+    let frame = context.cumulative_frame_nr();
+    let former = context.data(|memory| memory.get_temp::<Held>(id));
+    // Пока страница закрыта, событий она не видит, и о прежних нажатиях судить нечем.
+    let former = former.filter(|held| frame.saturating_sub(held.frame) <= 1);
+    let mut buttons = former.map(|held| held.buttons).unwrap_or_default();
+    context.input(|input| {
+        for event in &input.events {
+            match event {
+                Event::PointerButton {
+                    button, pressed, ..
+                } => {
+                    buttons.retain(|held| held != button);
+                    buttons.extend(pressed.then_some(*button));
+                }
+                Event::PointerGone | Event::WindowFocused(false) => buttons.clear(),
+                _ => {}
+            }
+        }
     });
-    context.data_mut(|memory| memory.insert_temp(id, held));
-    held
+    let is_holding = !buttons.is_empty();
+    context.data_mut(|memory| memory.insert_temp(id, Held { frame, buttons }));
+    is_holding
 }

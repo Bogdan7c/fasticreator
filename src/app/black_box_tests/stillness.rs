@@ -1,7 +1,7 @@
 //! Беда приходит, когда хочет, а рука человека уже на ручке: то, на что он смотрит, под ней и остаётся.
 use super::*;
 use crate::ui::settings::diagnostics::DiagnosticsAction;
-use egui::{Event, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2};
+use egui::{Event, MouseWheelUnit, PointerButton, Pos2, Rect, TouchPhase, Vec2};
 
 /// Страница с раскрытыми признаками беды.
 fn open_problems(bench: &mut Bench) {
@@ -32,6 +32,25 @@ impl Bench {
         self.window.harness.drag_at(place);
         self.window.harness.drop_at(place);
         self.window.settle();
+    }
+
+    /// Нажимает и держит. Беда после этого не должна сдвинуть ничего.
+    fn press_there(&mut self, place: Pos2, button: PointerButton) {
+        self.turn_button(place, button, true /* pressed */);
+    }
+
+    fn release_there(&mut self, place: Pos2, button: PointerButton) {
+        self.turn_button(place, button, false /* pressed */);
+    }
+
+    fn turn_button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) {
+        self.window.harness.event(Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        self.window.harness.step();
     }
 
     fn fail_a_frame(&self) {
@@ -281,6 +300,59 @@ fn a_press_whose_release_was_lost_does_not_hold_the_page() {
         bench.window.harness.drop_at(place);
         bench.wait("третья карточка", |window| cards(window) == 3);
     }
+}
+
+/// Отпускание левой кнопки потеряно, и egui считает её нажатой до сих пор. Человек вернулся, нажал и отпустил правую: держала страницу
+/// она, а не та, старая, и беда на страницу приходит.
+#[test]
+fn another_button_does_not_bring_back_a_lost_press() {
+    for lost in [Event::PointerGone, Event::WindowFocused(false)] {
+        let mut bench = Bench::new(quick(|_| {}));
+        open_problems(&mut bench);
+        let place = bench.point_at(Role::CheckBox, "A late frame");
+        bench.press_there(place, PointerButton::Primary);
+        bench.window.harness.event(lost);
+        bench.window.harness.step();
+        bench.window.harness.hover_at(place);
+        bench.press_there(place, PointerButton::Secondary);
+        bench.fail_a_frame();
+        bench.wait_for_troubles(1);
+        assert_eq!(bench.cards(), 0, "под правой кнопкой страница стоит");
+        bench.release_there(place, PointerButton::Secondary);
+        bench.wait("карточка беды", |window| cards(window) == 1);
+    }
+}
+
+/// Держат двумя кнопками: отпустили одну — вторая держит дальше.
+#[test]
+fn the_page_is_held_until_the_last_button_is_released() {
+    let mut bench = Bench::new(quick(|_| {}));
+    open_problems(&mut bench);
+    let place = bench.point_at(Role::CheckBox, "A late frame");
+    bench.press_there(place, PointerButton::Primary);
+    bench.press_there(place, PointerButton::Secondary);
+    bench.release_there(place, PointerButton::Secondary);
+    bench.fail_a_frame();
+    bench.wait_for_troubles(1);
+    assert_eq!(bench.cards(), 0);
+    bench.release_there(place, PointerButton::Primary);
+    bench.wait("карточка беды", |window| cards(window) == 1);
+}
+
+/// Настройки закрыли под нажатой кнопкой, а отпускание потерялось вместе с курсором. Открыли снова — старое нажатие страницы не держит.
+#[test]
+fn a_press_does_not_outlive_the_page() {
+    let mut bench = Bench::new(quick(|_| {}));
+    open_problems(&mut bench);
+    let place = bench.point_at(Role::CheckBox, "A late frame");
+    bench.press_there(place, PointerButton::Primary);
+    bench.window.press(Modifiers::NONE, Key::Escape);
+    assert!(!bench.window.app().state.settings.is_open());
+    bench.window.harness.event(Event::PointerGone);
+    bench.window.settle();
+    bench.open_page();
+    bench.fail_a_frame();
+    bench.wait("карточка беды", |window| cards(window) == 1);
 }
 
 /// До ручки дошли клавишами: сколько бы карточек ни прибавилось выше, пробел переключает её же.

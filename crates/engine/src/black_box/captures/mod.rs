@@ -13,11 +13,17 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `desk` | Кого снимают и что держат наготове: решения без потоков и видеокарты |
+//! | `front` | Что из этих решений нужно окну на каждом кадре: лежит отдельно, чтобы показ не ждал |
+//! | `tape` | Когда нужна лента звука и кто за ней идёт |
+//! | `guarded` | Замок, взятия которого проверки считают |
 //! | `describe` | Как прочесть снимок без программы |
 //! | `journal` | Что об этом говорит журнал |
 mod describe;
 mod desk;
+mod front;
+mod guarded;
 mod journal;
+mod tape;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +31,8 @@ pub use desk::{CaptureWish, FrameClient, Screen, Shows, Whose};
 pub use journal::{REFUSED, TAKEN};
 
 use desk::{Desk, Errand, Shown, Wanted};
+use front::Front;
+use guarded::Guarded;
 use media_engine::snaps::{FrameSnaps, HeardSound, SnapOrder, SnapRefusal, Stretch};
 use recorder::{
     CapturePoint, CaptureRefused, Captured, Captures as Settings, FlightRecorder, FragmentId,
@@ -34,7 +42,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeSet,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, PoisonError, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -100,11 +108,17 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Captures(Option<Arc<Shared>>);
 
 struct Shared {
-    desk: Mutex<Desk>,
+    /// Решения. Под этим замком только считают: ни лент, ни снимков под ним не заводят и не отпускают.
+    desk: Guarded<Desk>,
+    /// Что из них нужно окну на каждом кадре.
+    front: Front,
     moved: Condvar,
-    state: Mutex<State>,
+    state: Guarded<State>,
     flight: Weak<FlightRecorder>,
     journal: Recorder,
+    /// Что случится, пока заводят ленту звука: здесь проверка показывает кадры.
+    #[cfg(test)]
+    while_making: Guarded<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Default)]
@@ -114,11 +128,6 @@ struct State {
     wake: Option<Wake>,
 }
 
-fn locked<T>(guarded: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Под этими замками только решают: упавший поток оставил после себя целое.
-    guarded.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Captures {
     pub(super) fn over(
         flight: &Arc<FlightRecorder>,
@@ -126,12 +135,17 @@ impl Captures {
         settings: Settings,
     ) -> Self {
         let shared = Arc::new(Shared {
-            desk: Mutex::new(Desk::new(settings)),
+            desk: Guarded::new(Desk::new(settings)),
+            front: Front::default(),
             moved: Condvar::new(),
-            state: Mutex::default(),
+            state: Guarded::default(),
             flight: Arc::downgrade(flight),
             journal,
+            #[cfg(test)]
+            while_making: Guarded::default(),
         });
+        // Стол мог решить что-то уже по одним настройкам.
+        shared.change(|_, _| {});
         Self(Some(shared))
     }
 
@@ -142,7 +156,7 @@ impl Captures {
             return;
         }
         let shared = self.0.as_ref();
-        let shared = shared.filter(|own| locked(&own.desk).answers(pinned.fired));
+        let shared = shared.filter(|own| own.desk.lock().answers(pinned.fired));
         if let Some(shared) = shared {
             shared.begin(pinned.fragment, pinned.fired.at, &CaptureWish::default());
         }
@@ -155,7 +169,8 @@ impl Captures {
 
     pub(super) fn apply(&self, settings: &Settings) {
         if let Some(shared) = &self.0 {
-            locked(&shared.desk).apply(settings.clone());
+            shared.change(|desk, _| desk.apply(settings.clone()));
+            // Будят и тогда, когда заказа не стало: иначе спящее окно держало бы прежний.
             shared.wake();
         }
     }
@@ -163,31 +178,49 @@ impl Captures {
     /// У программы есть окно: снимают то, что в нём, а `wake` зовут, когда появился новый заказ.
     pub fn attach_window(&self, wake: impl Fn() + Send + Sync + 'static) {
         if let Some(shared) = &self.0 {
-            locked(&shared.state).wake = Some(Arc::new(wake));
-            locked(&shared.desk).attach_window();
+            shared.state.lock().wake = Some(Arc::new(wake));
+            shared.front.attach_window();
+            shared.change(|desk, _| desk.look_at(shared.front.seen()));
         }
     }
 
     pub fn has_window(&self) -> bool {
         let shared = self.0.as_ref();
-        shared.is_some_and(|shared| locked(&shared.desk).has_window())
+        shared.is_some_and(|shared| shared.front.seen().is_some())
     }
 
     /// Что снимать в следующих кадрах окна и в звуке. `None` — ничего.
     pub fn order(&self) -> Option<Arc<SnapOrder>> {
-        locked(&self.0.as_ref()?.desk).order()
+        self.0.as_ref()?.front.order()
     }
 
     /// Что снимать в кадре, который попросил клиент. `None` — ничего: съёмка окна чужих кадров не берёт.
     pub fn order_for(&self, asked: FrameClient) -> Option<Arc<SnapOrder>> {
-        locked(&self.0.as_ref()?.desk).order_for(asked)
+        let shared = self.0.as_ref()?;
+        // Никого не снимают — и спрашивать не о чем.
+        let is_idle = !shared.front.is_awaited();
+        (!is_idle).then(|| shared.desk.lock().order_for(asked))?
     }
 
-    /// Окно показало кадр или стоит на прежнем. Зовут на каждый кадр окна; ничего не ждёт.
+    /// Окно показало кадр или стоит на прежнем. Зовут на каждый кадр, который вывод принял. Пока никого не снимают, не берёт ни одного
+    /// замка, а во время съёмки — только замок решений.
     pub fn window_shows(&self, shows: Shows, screen: Screen) {
-        if let Some(shared) = &self.0 {
+        let Some(shared) = &self.0 else {
+            return;
+        };
+        let is_taken = match &shows {
+            Shows::TheSame => None,
+            Shows::New(snaps) => Some(snaps.is_some()),
+        };
+        if shared.front.see(screen, is_taken) {
             shared.change(|desk, now| desk.window_shows(shows, screen, now));
         }
+    }
+
+    /// Снимают ли что-нибудь прямо сейчас. Спрашивают на каждом кадре окна.
+    pub fn is_taking(&self) -> bool {
+        let shared = self.0.as_ref();
+        shared.is_some_and(|shared| shared.front.is_taking())
     }
 
     /// Клиенту отдали кадр, который он просил. Ничего не ждёт.
@@ -221,7 +254,7 @@ impl Captures {
         let Some(shared) = &self.0 else {
             return CaptureStatus::default();
         };
-        let desk = locked(&shared.desk);
+        let desk = shared.desk.lock();
         let (ready_frames, card_bytes) = desk.waiting();
         CaptureStatus {
             is_ready: desk.is_ready(),
@@ -236,14 +269,13 @@ impl Captures {
     /// Бросает начатое. Потока не ждёт: он мог застрять в драйвере.
     pub(super) fn close(&self) {
         if let Some(shared) = &self.0 {
-            locked(&shared.state).is_closing = true;
+            shared.state.lock().is_closing = true;
             let off = Settings {
                 enabled: false,
                 ..Settings::default()
             };
-            let mut desk = locked(&shared.desk);
-            *desk = Desk::new(off);
-            drop(desk);
+            let former = shared.decide(|desk| std::mem::replace(desk, Desk::new(off)));
+            drop(former);
             shared.moved.notify_all();
         }
     }
@@ -256,6 +288,14 @@ impl WeakCaptures {
     pub fn upgrade(&self) -> Captures {
         Captures(self.0.as_ref().and_then(Weak::upgrade))
     }
+}
+
+/// Что решили за столом.
+struct Decided<Answer> {
+    answer: Answer,
+    is_order_new: bool,
+    /// Есть ли дело потоку съёмки.
+    has_work: bool,
 }
 
 /// Что потоку съёмки делать дальше.
@@ -273,39 +313,66 @@ impl Shared {
     /// само не увидит.
     fn change(self: &Arc<Self>, change: impl FnOnce(&mut Desk, Moment)) {
         let now = self.journal.now();
-        let is_order_new = {
-            let mut desk = locked(&self.desk);
-            let before = desk.order();
-            change(&mut desk, now);
-            let after = desk.order();
-            let is_same = match (&before, &after) {
-                (Some(before), Some(after)) => Arc::ptr_eq(before, after),
-                (_, after) => after.is_none(),
-            };
-            !is_same
-        };
-        self.work();
+        let mut decided = self.decide(|desk| {
+            if !desk.awaits_the_window() {
+                // Окно говорило не со столом: он догоняет. Сперва зовёт, потом смотрит — иначе показанное между этими двумя пропало бы.
+                self.front.call();
+                desk.look_at(self.front.seen());
+            }
+            change(desk, now);
+            desk.tape_to_make()
+        });
+        let mut is_order_new = decided.is_order_new;
+        if let Some(wanted) = decided.answer.take() {
+            #[cfg(test)]
+            self.act_while_making();
+            let made = wanted.make();
+            let given = self.decide(|desk| desk.give_tape(made));
+            is_order_new |= given.is_order_new;
+            decided.has_work = given.has_work;
+        }
+        if decided.has_work {
+            self.work();
+        }
         if is_order_new {
             self.wake();
         }
     }
 
+    /// Решает за столом и тут же кладёт готовое туда, где его берёт окно. Лишнее освобождает уже без замка.
+    fn decide<Answer>(&self, decide: impl FnOnce(&mut Desk) -> Answer) -> Decided<Answer> {
+        let mut desk = self.desk.lock();
+        let answer = decide(&mut desk);
+        let published = self.front.publish(&desk);
+        let has_work = desk.has_work();
+        let spent = desk.take_spent();
+        drop(desk);
+        drop((spent, published.former));
+        Decided {
+            answer,
+            is_order_new: published.is_order_new,
+            has_work,
+        }
+    }
+
+    #[cfg(test)]
+    fn act_while_making(&self) {
+        let act = self.while_making.lock().take();
+        if let Some(act) = act {
+            act();
+        }
+    }
+
     fn wake(&self) {
-        let wake = locked(&self.state).wake.clone();
+        let wake = self.state.lock().wake.clone();
         if let Some(wake) = wake {
             wake();
         }
     }
 
-    /// Зовёт поток съёмки, если ему есть что делать, а если его ещё нет — заводит.
+    /// Зовёт поток съёмки, а если его ещё нет — заводит.
     fn work(self: &Arc<Self>) {
-        let desk = locked(&self.desk);
-        let has_work = !desk.errands.is_empty() || desk.next_deadline().is_some();
-        drop(desk);
-        if !has_work {
-            return;
-        }
-        let mut state = locked(&self.state);
+        let mut state = self.state.lock();
         if state.is_closing {
             return;
         }
@@ -332,26 +399,33 @@ impl Shared {
                 Ok(ServeNext::Leave) => return,
                 Err(_) => {
                     eprintln!("black box: съёмка упала, начатое брошено");
-                    locked(&self.desk).abandon();
+                    self.decide(Desk::abandon);
                 }
             }
         }
     }
 
     fn do_next(&self) -> ServeNext {
-        let mut desk = locked(&self.desk);
+        let mut desk = self.desk.lock();
         desk.settle(self.journal.now());
+        let published = self.front.publish(&desk);
+        let spent = desk.take_spent();
+        if !spent.is_empty() || published.former.is_some() {
+            drop(desk);
+            drop((spent, published));
+            return ServeNext::GoOn;
+        }
         if let Some(errand) = desk.errands.pop_front() {
             let window = desk.sound_window();
             desk.is_reading = true;
             drop(desk);
             self.fulfil(errand, window);
-            locked(&self.desk).is_reading = false;
+            self.desk.lock().is_reading = false;
             return ServeNext::GoOn;
         }
         let Some(deadline) = desk.next_deadline() else {
             // Знак «потока нет» подаётся под тем же замком, под которым кладут работу: потерять её нельзя.
-            locked(&self.state).is_working = false;
+            self.state.lock().is_working = false;
             return ServeNext::Leave;
         };
         let left = deadline.since(self.journal.now()).unwrap_or_default();
@@ -389,7 +463,7 @@ impl Shared {
             Err(error) => {
                 eprintln!("black box: снимки кадра не прочитаны: {error}");
                 let refusal = (CapturePoint::Frame, Refusal::CardFailed);
-                return locked(&self.desk).refuse(refusal.0, refusal.1, snaps.frame);
+                return self.desk.lock().refuse(refusal.0, refusal.1, snaps.frame);
             }
         };
         for (snap, content) in snaps.pieces.iter().zip(read) {
@@ -410,7 +484,7 @@ impl Shared {
         };
         match flight.keep_captured(piece, of) {
             Ok(()) => journal::taken(point, bytes, frame),
-            Err(why) => locked(&self.desk).refuse(point, why.into(), frame),
+            Err(why) => self.desk.lock().refuse(point, why.into(), frame),
         }
     }
 }
@@ -448,15 +522,22 @@ fn around(
 /// Сколько ждать начатого: для проверок, которым нужен готовый снимок.
 #[cfg(any(test, feature = "test-support"))]
 impl Captures {
+    /// Сколько раз брали замки захвата, все вместе.
+    pub fn locks_taken(&self) -> usize {
+        self.0.as_ref().map_or(0, |shared| {
+            shared.desk.taken() + shared.state.taken() + shared.front.locks_taken()
+        })
+    }
+
     pub fn wait_until_done(&self, patience: Duration) -> bool {
         let until = std::time::Instant::now() + patience;
         while std::time::Instant::now() < until {
             let is_done = self.0.as_ref().is_none_or(|shared| {
                 let is_idle = {
-                    let desk = locked(&shared.desk);
+                    let desk = shared.desk.lock();
                     desk.errands.is_empty() && desk.shots() == 0
                 };
-                is_idle && !locked(&shared.state).is_working
+                is_idle && !shared.state.lock().is_working
             });
             if is_done {
                 return true;

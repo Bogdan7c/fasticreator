@@ -330,9 +330,9 @@ impl BlackBox {
     /// Идёт ли запись дороже обычной: подробности каждого кадра, кадры наготове или съёмка по просьбе. О ней человеку говорят и вне
     /// страницы.
     pub fn is_recording_deeply(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| {
-            live.flight.settings().is_deep() || live.captures.status().taking > 0
-        })
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.flight.settings().is_deep() || live.captures.is_taking())
     }
 
     /// Собирает черновик отчёта; `story` — рассказ о происшествии для человека. Готовый приходит из [`poll`](Self::poll).

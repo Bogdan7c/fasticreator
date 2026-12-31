@@ -914,10 +914,14 @@ impl EditorApp {
     /// Новый кадр превью, который уйдёт на экран вместе с этим кадром окна: по его метке в журнале
     /// находится правка, из-за которой он нарисован.
     pub(crate) fn take_frame_to_carry(&mut self) -> Option<trace::FrameTrace> {
-        // Снимки читают, только когда сам кадр уже уходит на экран.
+        self.playback.take_frame_to_carry()
+    }
+
+    /// Вывод принял кадр окна. Только теперь показанное можно засчитать съёмке: от кадра, от которого вывод отказался, на экране ничего не
+    /// осталось, и его место займёт следующий.
+    pub(crate) fn frame_is_queued(&mut self) {
         let (shows, screen) = self.playback.take_picture_to_capture();
         self.black_box.captures().window_shows(shows, screen);
-        self.playback.take_frame_to_carry()
     }
 
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.

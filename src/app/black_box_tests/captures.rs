@@ -17,37 +17,104 @@ use media_engine::{
     },
 };
 use recorder::{CaptureLayout, CapturePoint, FragmentId};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::mpsc};
+use trace::FrameTrace;
 
-/// Окно с настоящим проигрывателем и четырьмя секундами фигуры на экране.
+/// Длиннее любого ожидания: игра не кончится раньше проверки.
+const LENGTH: f64 = 600.0;
+
+/// Окно с настоящим проигрывателем и фигурой на экране.
 struct Stage {
     bench: Bench,
     gpu: Gpu,
+    /// Проигрыватель зовёт окно, когда нарисовал очередной кадр.
+    drawn: mpsc::Receiver<()>,
+    /// Метка кадра, ещё не ушедшая на экран: так же хранит её рисовальщик окна.
+    carries: Option<FrameTrace>,
+    /// Кадры, которые вывод принял, по порядку.
+    accepted: Vec<FrameId>,
+}
+
+/// Берёт ли вывод кадр окна: при смене размера или без места на экране он отказывается.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Accepts,
+    Refuses,
 }
 
 fn stage(settings: BlackBoxSettings) -> Stage {
     let mut bench = Bench::new(settings);
     let gpu = media_engine::test_support::own_gpu();
-    let playback = EnginePlayback::new(gpu.clone(), Arc::new(|| {})).unwrap();
+    let (tell, drawn) = mpsc::channel();
+    let wake = move || {
+        // Проверка кончилась раньше проигрывателя: считать его кадры больше некому.
+        let _nobody_waits = tell.send(());
+    };
+    let playback = EnginePlayback::new(gpu.clone(), Arc::new(wake)).unwrap();
     let app = bench.window.app();
     app.playback.use_device(Box::new(playback));
     app.replace_document(Project::new(Default::default()), DocumentOrigin::New);
-    let length = Time::try_from_secs_f64(4.0).unwrap();
+    let length = Time::try_from_secs_f64(LENGTH).unwrap();
     let range = TimeRange::new(Time::ZERO, length).unwrap();
     let spec = ClipSpec::shape(Shape::new(ShapeKind::Rectangle), range);
     app.apply_command(EditorCommand::ConnectClip { spec });
-    Stage { bench, gpu }
+    Stage {
+        bench,
+        gpu,
+        drawn,
+        carries: None,
+        accepted: Vec::new(),
+    }
 }
 
 impl Stage {
-    /// Шаги окна вместе с показом: метку кадра забирают, как это делает настоящее окно.
+    /// Шаги окна вместе с показом.
     fn run(&mut self, what: &str, ready: impl Fn(&mut EditorApp) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !ready(self.bench.window.app()) {
             assert!(Instant::now() < deadline, "не дождались: {what}");
             thread::sleep(Duration::from_millis(5));
-            self.bench.window.harness.step();
-            self.bench.window.app().take_frame_to_carry();
+            self.show(Output::Accepts);
+        }
+    }
+
+    /// Кадр окна и ответ вывода — всё так же, как в `shell`. Говорит, пришёл ли в окно новый кадр превью.
+    fn show(&mut self, output: Output) -> bool {
+        self.bench.window.harness.step();
+        let app = self.bench.window.app();
+        let fresh = app.take_frame_to_carry();
+        self.carries = fresh.or(self.carries);
+        if output == Output::Accepts {
+            app.frame_is_queued();
+            let shown = self.carries.take().and_then(|trace| trace.frame);
+            self.accepted.extend(shown);
+        }
+        fresh.is_some()
+    }
+
+    fn play(&mut self) {
+        let toggle = TransportAction::TogglePlayback;
+        self.bench.window.app().route_playback_transport(toggle);
+    }
+
+    /// Меняет то, откуда берут картинку. К проигрывателю это идёт той же дверью, что и заказ на съёмку, но картинка от этого другая, и готовые
+    /// кадры выбрасывают. За самими кадрами окно при этом не приходит.
+    fn change_sources(&mut self) {
+        let app = self.bench.window.app();
+        app.change_settings(|own| own.proxies.in_use = !own.proxies.in_use);
+        app.sync_playback_plan();
+    }
+
+    /// Ждёт кадра, который лежит впрок. Сначала запас выбрасывают: тогда место в нём есть, следующие кадры непременно нарисуют, а окно их не
+    /// заберёт, потому что не приходит.
+    fn wait_for_a_ready_frame(&mut self) {
+        self.drawn.try_iter().for_each(drop);
+        self.change_sources();
+        // Первым может отозваться кадр, начатый до перемены: он уже никому не нужен. Второй заказан после неё.
+        for _ in 0..2 {
+            self.drawn
+                .recv_timeout(PATIENCE)
+                .expect("кадр впрок не нарисовали");
         }
     }
 
@@ -119,8 +186,7 @@ fn a_ready_capture_has_the_frames_the_person_saw_before() {
     stage.run("кадры наготове", |app| {
         app.black_box.captures().status().ready_frames > 0
     });
-    let toggle = TransportAction::TogglePlayback;
-    stage.bench.window.app().route_playback_transport(toggle);
+    stage.play();
     stage.run("игра идёт", |app| {
         app.black_box.captures().status().ready_frames >= 3
     });
@@ -165,14 +231,16 @@ fn a_capture_during_playback_throws_away_no_ready_frame() {
     stage.run("кадр на экране", |app| {
         !app.playback.awaits_frame()
     });
-    let toggle = TransportAction::TogglePlayback;
-    stage.bench.window.app().route_playback_transport(toggle);
+    stage.play();
     let quarter = MediaTime::from_secs_f64(0.25);
     stage.run("игра идёт", move |app| {
         app.playback.position() > quarter
     });
+    // Заказ доходит до проигрывателя, пока кадр лежит впрок: при пустом запасе и выбрасывать было бы нечего.
+    stage.wait_for_a_ready_frame();
     let since = shared.journal.now();
     let incident = stage.ask();
+    stage.bench.window.app().sync_playback_plan();
     let captured = stage.captured(incident);
     let frames = captured
         .iter()
@@ -182,12 +250,79 @@ fn a_capture_during_playback_throws_away_no_ready_frame() {
         app.black_box.captures().order().is_none() && app.playback.is_running()
     });
     assert_eq!(thrown_away(since), 0, "захват выбросил готовые кадры");
-    // Перемотка запас выбрасывает, и счётчик это видит.
+    // Перемена, от которой картинка другая, запас выбрасывает, и счётчик это видит. Окно между двумя переменами за кадрами не приходит: пришло
+    // бы — забрало бы подошедшие, и на занятой машине выбрасывать стало бы нечего.
     let since = shared.journal.now();
-    let toggle = TransportAction::TogglePlayback;
-    stage.bench.window.app().route_playback_transport(toggle);
-    stage.run("пауза", |app| !app.playback.is_running());
-    assert!(thrown_away(since) > 0, "счётчик ничего не считает");
+    let deadline = Instant::now() + PATIENCE;
+    while thrown_away(since) == 0 {
+        assert!(Instant::now() < deadline, "счётчик ничего не считает");
+        stage.wait_for_a_ready_frame();
+    }
+}
+
+/// Вывод отказывается от кадров окна: меняют его размер. Снятые в это время кадры человек не видел, и съёмке они не достаются. Принял — съёмка
+/// берёт то, что попало на экран.
+#[test]
+fn a_frame_the_output_refused_is_not_spent_on_the_capture() {
+    let mut stage = stage(quick(|own| {
+        own.captures.after_frames = 2;
+        own.captures.longest_side = 64;
+        own.captures.points = BTreeSet::from([CapturePoint::Frame]);
+    }));
+    stage.run("кадр на экране", |app| {
+        !app.playback.awaits_frame()
+    });
+    stage.play();
+    let incident = stage.ask();
+    let deadline = Instant::now() + PATIENCE;
+    let mut refused = 0;
+    // Снимки уже лежат на видеокарте, и таких кадров пришло больше, чем просили.
+    while refused < 4 {
+        assert!(Instant::now() < deadline, "снятые кадры не пришли");
+        thread::sleep(Duration::from_millis(5));
+        let is_fresh = stage.show(Output::Refuses);
+        let is_captured = stage.gpu.memory().used(gpu::Purpose::Capture) > 0;
+        refused += usize::from(is_fresh && is_captured);
+    }
+    let app = stage.bench.window.app();
+    assert_eq!(app.black_box.captures().status().taking, 1);
+    let witness = app.black_box.witness();
+    assert_eq!(
+        witness.captured(incident).unwrap().len(),
+        0,
+        "кадра не видели"
+    );
+    let seen_before = stage.accepted.len();
+
+    let captured = stage.captured(incident);
+    let captured: Vec<_> = captured.iter().map(|own| own.note.frame.clone()).collect();
+    let seen = stage.accepted[seen_before..].iter();
+    let seen: Vec<_> = seen
+        .map(|frame| Some(format!("frame:{}", frame.number())))
+        .collect();
+    assert_eq!(captured, seen[..2], "сняты первые два, которые приняли");
+}
+
+/// Пока никого не снимают, кадры играют и показываются, не взяв ни одного замка съёмки. Считают замки, а не время.
+#[test]
+fn a_playing_window_takes_no_lock_of_the_capture() {
+    let mut stage = stage(quick(|_| {}));
+    stage.run("кадр на экране", |app| {
+        !app.playback.awaits_frame()
+    });
+    let captures = stage.bench.window.app().black_box.captures();
+    let (locks, seen) = (captures.locks_taken(), stage.accepted.len());
+    stage.play();
+    let quarter = MediaTime::from_secs_f64(0.25);
+    stage.run("игра идёт", move |app| {
+        app.playback.position() > quarter
+    });
+    assert!(stage.accepted.len() > seen, "кадры показаны");
+    assert_eq!(captures.locks_taken(), locks);
+    // Во время съёмки окно к ней приходит, и счётчик это видит.
+    stage.ask();
+    stage.show(Output::Accepts);
+    assert!(captures.locks_taken() > locks);
 }
 
 #[derive(Debug)]

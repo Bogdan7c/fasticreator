@@ -110,7 +110,7 @@ fn sound_that_went_to_the_card_is_captured_with_the_trouble() {
 fn the_window_does_not_copy_the_tape() {
     let bench = ready();
     let shared = bench.captures().0.unwrap();
-    let mut desk = locked(&shared.desk);
+    let mut desk = shared.desk.lock();
     let tape = desk.order().unwrap().sound.clone().unwrap();
     let now = shared.journal.now();
     desk.begin(FragmentId(1), now, now, &CaptureWish::default());

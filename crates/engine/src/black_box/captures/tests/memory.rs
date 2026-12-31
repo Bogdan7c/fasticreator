@@ -18,7 +18,7 @@ fn a_frame_that_waits_twice_is_counted_once() {
     let shared = bench.captures().0.unwrap();
     let most = (1 << 20) / FRAME;
     (0..most * 2 / 3).for_each(|_| bench.show());
-    let (ready, bytes) = locked(&shared.desk).waiting();
+    let (ready, bytes) = shared.desk.lock().waiting();
     assert_eq!(bytes, ready as u64 * FRAME);
     let only_now = Window {
         before: Duration::ZERO,
@@ -26,7 +26,7 @@ fn a_frame_that_waits_twice_is_counted_once() {
     };
     let kept = shared.flight.upgrade().unwrap().pin(only_now).unwrap();
     // Поток съёмки стоит, пока стол держат: все «до» ждут чтения, оставаясь и наготове.
-    let mut desk = locked(&shared.desk);
+    let mut desk = shared.desk.lock();
     let now = shared.journal.now();
     desk.begin(kept, now, now, &CaptureWish::default());
     assert_eq!(desk.errands.len(), 4);
@@ -74,14 +74,14 @@ fn a_backlog_is_told_from_a_small_limit() {
     let refused = bench.draw(Some(order.clone()));
     let shows = Shows::New(refused);
     let now = shared.journal.now();
-    locked(&shared.desk).window_shows(shows, Screen::Moves, now);
+    shared.desk.lock().window_shows(shows, Screen::Moves, now);
     let told = bench.captures().status().last_refusal;
     assert_eq!(told, Some(Refusal::NoRoom));
-    locked(&shared.desk).last_refusal = None;
+    shared.desk.lock().last_refusal = None;
     order.room.allow(FRAME);
     let first = bench.draw(Some(order.clone()));
     let second = bench.draw(Some(order));
-    let mut desk = locked(&shared.desk);
+    let mut desk = shared.desk.lock();
     let now = shared.journal.now();
     desk.window_shows(Shows::New(first), Screen::Moves, now);
     assert_eq!(desk.last_refusal, None);
@@ -96,7 +96,7 @@ fn a_crash_of_the_capturing_thread_ends_only_what_was_begun() {
         own.captures.wait = Duration::from_secs(60);
     }));
     let shared = bench.captures().0.unwrap();
-    locked(&shared.desk).errands.push_back(Errand::Crash);
+    shared.desk.lock().errands.push_back(Errand::Crash);
     bench.captures().ask(&CaptureWish::default()).unwrap();
     assert!(bench.captures().wait_until_done(PATIENCE), "съёмка зависла");
     let status = bench.captures().status();

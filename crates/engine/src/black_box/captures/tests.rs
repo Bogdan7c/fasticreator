@@ -1,5 +1,6 @@
 //! Съёмка вокруг беды: настоящий рисовальщик, настоящий рекордер, показ изображает проверка.
 #![allow(clippy::unwrap_used)]
+mod front;
 mod memory;
 mod screen;
 mod sound;
@@ -197,7 +198,7 @@ fn a_capture_nobody_asked_for_costs_nothing() {
     assert_eq!(bench.captures().status(), CaptureStatus::default());
     assert_eq!(bench.frames(incident), Vec::<f64>::new());
     let shared = bench.captures().0.unwrap();
-    assert!(!locked(&shared.state).is_working);
+    assert!(!shared.state.lock().is_working);
     // Наготове снимки ждут на видеокарте, а процессор за ними не ходит.
     let ready = settings(|own| own.captures.enabled = true);
     bench.black_box.apply(ready);
@@ -234,7 +235,7 @@ fn a_full_shelf_refuses_and_counts() {
         // Поток съёмки успевает: здесь проверяют место, а не скорость.
         let shared = captures.0.unwrap();
         let is_read = || {
-            let desk = locked(&shared.desk);
+            let desk = shared.desk.lock();
             desk.errands.is_empty() && !desk.is_reading
         };
         while !is_read() {

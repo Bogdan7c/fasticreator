@@ -231,7 +231,7 @@ pub(super) struct PlaybackBridge {
     arrived: Option<DeviceFrame>,
     /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
     to_carry: Option<FrameTrace>,
-    /// Снимки нового кадра на экране, если он с прошлого вопроса сменился. Внутри пусто — его не снимали.
+    /// Снимки нового кадра, пока вывод не принял кадр окна с ним. Внутри пусто — его не снимали.
     to_capture: Option<Option<Arc<FrameSnaps>>>,
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
@@ -714,7 +714,8 @@ impl PlaybackBridge {
         self.to_carry.take()
     }
 
-    /// Что на экране с прошлого вопроса сменилось и сменится ли само: по этому чёрный ящик решает, каких кадров ему ждать.
+    /// Что на экране с прошлого вопроса сменилось и сменится ли само: по этому чёрный ящик решает, каких кадров ему ждать. Спрашивают, когда
+    /// вывод принял кадр окна: до того снимки остаются здесь, и вместе с ними на экран попадёт тот же кадр или следующий.
     pub(super) fn take_picture_to_capture(&mut self) -> (Shows, Screen) {
         let shows = self.to_capture.take().map_or(Shows::TheSame, Shows::New);
         let screen = if self.is_empty() {
@@ -1024,8 +1025,9 @@ impl PlaybackBridge {
         self.observe(player);
         let arrived = self.arrived.take();
         if self.is_empty() {
-            // Пустой монтаж — это отсутствие картинки, а не чёрный кадр.
+            // Пустой монтаж — это отсутствие картинки, а не чёрный кадр. Кадру, который вывод так и не принял, на экран уже не попасть.
             frames.clear();
+            self.to_capture = None;
         } else if let Some(frame) = arrived {
             self.to_carry = Some(frame.trace);
             self.to_capture = Some(frame.snaps.clone());
