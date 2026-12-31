@@ -80,7 +80,11 @@ impl WantedWorks {
         self.all.borrow_mut().retain(|own| {
             let stage = match state_of(&own.ticket) {
                 JobState::Queued { .. } => WorkStage::Waiting {
-                    behind: self.ahead_of(own, works, window).map(&name_of),
+                    // Просьба, которую ещё составляют, ни за кем не стоит.
+                    behind: Some(own)
+                        .filter(|own| own.ticket.is_placed())
+                        .and_then(|own| self.ahead_of(own, works, window))
+                        .map(&name_of),
                 },
                 JobState::Running { progress } | JobState::Publishing { progress } => {
                     WorkStage::Underway { share: progress }
@@ -113,5 +117,45 @@ impl WantedWorks {
             let owner = other.owner.filter(|owner| *owner != window)?;
             works.share_hands(&own.action, &other.kind).then_some(owner)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::EnginePorts;
+    use protocol::Priority;
+
+    /// Чужая программа занята делом того же рода. Просьба, которая уже стала работой, стоит за ней, а той, что ещё составляют, стоять пока негде.
+    #[test]
+    fn an_order_still_being_made_is_behind_nobody() {
+        let ports = EnginePorts::absent().unwrap();
+        let (window, program) = (ClientId(1), ClientId(2));
+        let mut wanted = WantedWorks::default();
+        wanted.hear(&Job {
+            id: JobId(7),
+            kind: "sound.balance".to_owned(),
+            owner: Some(program),
+            operation: None,
+            input: None,
+            versions: Default::default(),
+            after: Vec::new(),
+            priority: Priority::Interactive,
+            can_cancel: true,
+            outlives_client: false,
+            limits: Default::default(),
+            cost: Default::default(),
+            state: JobState::Running { progress: None },
+        });
+        for placed in [None, Some(JobId(8))] {
+            wanted.add("sound.balance", &Ticket::of_tests(placed));
+        }
+        let queued = |_: &Ticket| JobState::Queued { ahead: None };
+        let shown = wanted.awaited(ports.works(), window, queued, |_| "Helper".to_owned());
+        let behind = |name: Option<&str>| WorkStage::Waiting {
+            behind: name.map(str::to_owned),
+        };
+        let stages: Vec<_> = shown.into_iter().map(|own| own.stage).collect();
+        assert_eq!(stages, [behind(None), behind(Some("Helper"))]);
     }
 }

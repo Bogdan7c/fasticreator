@@ -6,6 +6,7 @@
 //!
 //! Знак остановки заводит билет, и работа рождается уже с ним. Поэтому передумать можно в любой миг: ещё не принятая просьба станет работой,
 //! которую никто не начнёт.
+use super::service::crashed;
 use kernel::{Link, Placing, Session, StopFlag, Waker, reasons};
 use protocol::{Action, JobId, JobState, Refusal, RefusalCode};
 use std::sync::{
@@ -57,6 +58,17 @@ impl Ticket {
         }
     }
 
+    /// Стала ли просьба работой. Пока нет, она ни за кем не стоит: место в очереди у неё только появится.
+    pub fn is_placed(&self) -> bool {
+        matches!(*self.fate(), Fate::Taken(_))
+    }
+
+    /// Просьба, которую ещё составляют, и та, что уже стала работой.
+    #[cfg(test)]
+    pub fn of_tests(job: Option<JobId>) -> Self {
+        Self::of(StopFlag::default(), job.map_or(Fate::Underway, Fate::Taken))
+    }
+
     /// Как дела. Работу, чей итог ядро уже забыло, готовой или отменённой не зовут: чем она кончилась, неизвестно.
     pub fn state(&self, session: &Session, link: Link) -> JobState {
         let job = match &*self.fate() {
@@ -101,6 +113,33 @@ impl Drop for Seat {
     }
 }
 
+/// Просьба в руках у потока, который её составляет. Упал он — просьба кончилась отказом, а не ждёт ответа вечно.
+struct InHands {
+    ticket: Ticket,
+    told: Waker,
+    seat: Option<Seat>,
+}
+
+impl InHands {
+    fn end(self, answer: Result<JobId, Refusal>) {
+        *self.ticket.fate() = answer.map_or_else(Fate::Refused, Fate::Taken);
+    }
+}
+
+impl Drop for InHands {
+    fn drop(&mut self) {
+        {
+            let mut fate = self.ticket.fate();
+            if matches!(*fate, Fate::Underway) {
+                *fate = Fate::Refused(crashed());
+            }
+        }
+        // Место свободно раньше, чем об ответе узнают.
+        self.seat = None;
+        self.told.wake();
+    }
+}
+
 impl Clerk {
     pub fn new(session: Session, link: Link, told: Waker) -> Self {
         Self {
@@ -124,18 +163,55 @@ impl Clerk {
             Err(refusal) => return Ticket::refused(refusal),
         };
         let ticket = Ticket::of(stop, Fate::Underway);
-        let (placed, told) = (ticket.clone(), self.told.clone());
+        let in_hands = InHands {
+            ticket: ticket.clone(),
+            told: self.told.clone(),
+            seat: Some(seat),
+        };
         let thread = std::thread::Builder::new().name("works-order".to_owned());
         let thread = thread.spawn(move || {
-            let answer = Placing::place(placing);
-            *placed.fate() = answer.map_or_else(Fate::Refused, Fate::Taken);
-            drop(seat);
-            told.wake();
+            in_hands.end(Placing::place(placing));
         });
         if let Err(error) = thread {
             eprintln!("Просьбу некому составить: {error}");
             return Ticket::refused(Refusal::new(RefusalCode::Failed));
         }
         ticket
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    /// Поток упал, составляя просьбу. Она кончилась отказом, место освободилось, и окно об этом разбудили.
+    #[test]
+    fn a_crashed_order_does_not_wait_for_ever() {
+        let busy = Arc::new(AtomicUsize::new(1));
+        let host = crate::session::open(
+            crate::session::works::fake::spoken_film().0,
+            &crate::session::ClientSettings::default(),
+            Default::default(),
+        );
+        let host = host.unwrap();
+        let mut ear = host.ear_for_overseers();
+        let ticket = Ticket::of_tests(None);
+        let in_hands = InHands {
+            ticket: ticket.clone(),
+            told: ear.waker(),
+            seat: Some(Seat(Arc::clone(&busy))),
+        };
+        let falling = AssertUnwindSafe(move || {
+            let _in_hands = in_hands;
+            panic!("так падает поток");
+        });
+        assert!(catch_unwind(falling).is_err());
+        let Fate::Refused(refusal) = &*ticket.fate() else {
+            panic!("просьба так и ждёт");
+        };
+        assert_eq!(refusal.reason.as_deref(), Some(reasons::CRASHED));
+        assert_eq!(busy.load(Ordering::Acquire), 0);
+        assert!(ear.has_news());
     }
 }
