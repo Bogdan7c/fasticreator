@@ -7,7 +7,7 @@ use crate::{
     engine::{
         automation::SoundAutomation,
         ports::input,
-        speech::{SpeechMaterial, SpokenMontage},
+        speech::{SpeechMaterial, SpokenMontage, speech_print},
     },
     model::{
         project::Project,
@@ -189,12 +189,12 @@ pub(super) fn read(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading,
         }
         GAPS => {
             speech.is_needed();
-            if !is_heard(speech) {
-                let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-                return Err(refusal.because(reasons::SPEECH_NOT_HEARD));
-            }
             let rules = rules(input::read(asked.input)?, asked, speech)?;
             let SpokenText { lines, seams } = spoken(asked, memory)?;
+            // Спрашивают после того, как взяли текст: перестали слышать всё посреди этого — ответа нет.
+            if !is_heard(asked, memory) {
+                return Err(not_heard());
+            }
             let rate = asked.frozen.document.settings().frame_rate();
             let found = FoundGaps::find(&lines, &seams, &rules, rate)
                 .open
@@ -218,8 +218,17 @@ pub(super) fn read(asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading,
     }
 }
 
-fn is_heard(speech: &Speech) -> bool {
-    matches!(speech.progress(), Some(SpeechProgress::Ready))
+/// Расслышано ли всё, что звучит именно в той версии ветки, о которой спросили.
+fn is_heard(asked: &ReadingAsked<'_>, memory: &Memory) -> bool {
+    let frozen = &asked.frozen;
+    let print = speech_print(&frozen.document);
+    let heard = memory.heard.in_project(frozen.project).version();
+    let speech = &memory.media.speech;
+    speech.has_heard(frozen.project, (frozen.variant, print), heard)
+}
+
+fn not_heard() -> Refusal {
+    Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SPEECH_NOT_HEARD)
 }
 
 /// Речь той ветки, о которой спросили, для её нынешней версии. Собирается план: недёшево, зато текст всегда стоит там, где его клип.
@@ -264,9 +273,7 @@ fn rules(own: GapsInput, asked: &ReadingAsked<'_>, speech: &Speech) -> Result<Ga
         None => Ok(usual),
     };
     // Служба ещё ни разу не смотрела на настройки — значит, и слушать было некогда.
-    let usual = speech.rules().ok_or_else(|| {
-        Refusal::new(RefusalCode::NotAllowedHere).because(reasons::SPEECH_NOT_HEARD)
-    })?;
+    let usual = speech.rules().ok_or_else(not_heard)?;
     Ok(GapRules {
         shortens_pauses: own.pauses.unwrap_or(usual.shortens_pauses),
         cuts_hums: own.hums.unwrap_or(usual.cuts_hums),

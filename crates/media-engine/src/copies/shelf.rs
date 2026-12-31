@@ -1,6 +1,6 @@
 //! Готовые куски копий на диске. Кусок — папка с роликом и описанием: какой кадр исходника когда
 //! начинается и как его понимать.
-use super::{CopyLook, CopyPart, file_mark};
+use super::{CopyLook, CopyPart};
 use crate::{
     error::{EngineError, Result},
     films::film_moment,

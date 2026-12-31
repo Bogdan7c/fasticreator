@@ -106,7 +106,10 @@ fn transcriber() -> Transcriber {
         let network = || Ok(neural.clone());
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         while !ends.load(Ordering::Acquire) {
             own.listen(&means, &mut |sign| {
@@ -340,7 +343,10 @@ fn listening_returns_when_everything_is_known() {
     let network = || Err(EngineError::Neural("видеокарты нет".into()));
     let means = ListeningMeans {
         network: &network,
-        on_shelf: &|write| write(),
+        on_shelf: &|write| {
+            write();
+            true
+        },
     };
     let mut go_on = |_| true;
     hearing.listen(&means, &mut go_on);
@@ -539,7 +545,12 @@ fn silence() -> PathBuf {
     )
 }
 
-fn without_network(on_shelf: &dyn Fn(&mut dyn FnMut())) -> ListeningMeans<'_> {
+fn writes(write: &mut dyn FnMut()) -> bool {
+    write();
+    true
+}
+
+fn without_network(on_shelf: &dyn Fn(&mut dyn FnMut()) -> bool) -> ListeningMeans<'_> {
     ListeningMeans {
         network: &|| Err(EngineError::Neural("видеокарты нет".into())),
         on_shelf,
@@ -556,7 +567,7 @@ fn a_file_replaced_while_it_is_read_is_not_known() {
     let order = vec![need(source.clone(), 0.0, 5.0, 0.0)];
     hearing.want_now(folder.listener(), order, Reach::Everything);
     let mut looks = 0;
-    hearing.listen(&without_network(&|write| write()), &mut |_| {
+    hearing.listen(&without_network(&writes), &mut |_| {
         looks += 1;
         // Сначала спрашивают, начинать ли, а дальше — уже посреди чтения.
         if looks == 2 {
@@ -582,8 +593,7 @@ fn a_replaced_file_is_heard_again() {
     let hearing = Hearing::default();
     let order = || vec![need(source.clone(), 0.0, 5.0, 0.0)];
     hearing.want_now(folder.listener(), order(), Reach::Everything);
-    let on_shelf = |write: &mut dyn FnMut()| write();
-    let means = without_network(&on_shelf);
+    let means = without_network(&writes);
     hearing.listen(&means, &mut |_| true);
     assert_eq!(hearing.transcripts().of(&source).count(), 1);
 
@@ -593,4 +603,29 @@ fn a_replaced_file_is_heard_again() {
     assert_eq!(hearing.progress(), Some(SpeechProgress::Working(0.0)));
     hearing.listen(&means, &mut |_| true);
     assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
+}
+
+/// Полку очищают, а ждать её перестали. Расслышанное не пропало: готовым его ещё не зовут, а следующий слушатель запишет.
+#[test]
+fn a_text_refused_by_the_shelf_is_written_next_time() {
+    let folder = Folder::new("refused");
+    let source = folder.0.join("talk.wav");
+    std::fs::copy(silence(), &source).unwrap();
+    let hearing = Hearing::default();
+    let order = vec![need(source.clone(), 0.0, 5.0, 0.0)];
+    hearing.want_now(folder.listener(), order, Reach::Everything);
+    let is_over = std::cell::Cell::new(false);
+    let busy = |_: &mut dyn FnMut()| {
+        is_over.set(true);
+        false
+    };
+    hearing.listen(&without_network(&busy), &mut |_| !is_over.get());
+    assert!(matches!(
+        hearing.progress(),
+        Some(SpeechProgress::Working(_))
+    ));
+    hearing.listen(&without_network(&writes), &mut |_| true);
+    assert_eq!(hearing.progress(), Some(SpeechProgress::Ready));
+    let shelf = TextFolder::of(&source, &folder.listener()).unwrap();
+    assert_eq!(shelf.read(Section(0)), Some(Vec::new()));
 }

@@ -2,6 +2,7 @@
 use super::{
     EditorApp,
     shortened::{ShortenedMontage, place_after_cuts},
+    window_controller::SeenVersion,
 };
 use crate::{
     editor::EditorCommand,
@@ -39,6 +40,8 @@ pub(super) struct GapDesk {
     skipped: Arc<HashSet<GapKey>>,
     searched: Option<Searched>,
     found: Arc<FoundGaps>,
+    /// Для какого монтажа найденное верно. `None` — его ещё слушают.
+    version: Option<SeenVersion>,
 }
 
 impl GapDesk {
@@ -63,6 +66,7 @@ impl GapDesk {
 
     /// Пока расслышано не всё, нерасслышанное выглядело бы паузой.
     fn find_nothing(&mut self) {
+        self.version = None;
         self.found = Arc::default();
         self.searched = None;
     }
@@ -88,16 +92,22 @@ impl EditorApp {
         if !self.gaps.is_open {
             return;
         }
+        let heard = self
+            .engine_ports
+            .heard()
+            .in_project(self.controller.project_turn());
+        let is_heard = self.transcript.has_heard(&self.controller, heard.version());
         let transcript = &self.state.transcript;
         let rules = self.workspace.settings().gaps.rules();
         // Правка на миг возвращает текст к чтению с диска; пробный монтаж текста не меняет.
-        if transcript.stage == TranscriptStage::Done {
+        if transcript.stage == TranscriptStage::Done && is_heard {
             self.gaps.search(Searched {
                 lines: transcript.lines.clone(),
                 seams: self.transcript.seams().clone(),
                 rules,
                 rate: self.controller.document().settings().frame_rate(),
             });
+            self.gaps.version = Some(self.controller.seen_version());
         } else {
             self.gaps.find_nothing();
         }
@@ -114,6 +124,7 @@ impl EditorApp {
             found: self.gaps.found.clone(),
             skipped: self.gaps.skipped.clone(),
             is_on_trial: self.playback.trial().is_some(),
+            is_heard,
         });
     }
 
@@ -222,6 +233,10 @@ impl EditorApp {
     }
 
     fn shorten_gaps(&mut self) {
+        // Монтаж мог стать другим уже после того, как кнопку показали: вырезали бы не те места.
+        if self.gaps.version != Some(self.controller.seen_version()) {
+            return self.state.notify(notices::STILL_LISTENING);
+        }
         let ranges = self.gaps.cuts();
         if ranges.is_empty() {
             return;

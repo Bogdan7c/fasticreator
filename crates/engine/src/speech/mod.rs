@@ -129,7 +129,10 @@ mod tests {
         let network = || Ok(neural.clone());
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         let start = Instant::now();
         speech.listen(&means, &mut |_| start.elapsed() < Duration::from_secs(60));
@@ -169,8 +172,9 @@ mod tests {
         };
         let network = || Err(EngineError::Neural("тишину слушать незачем".into()));
         let on_shelf = |write: &mut dyn FnMut()| {
-            let _writing = care.write(kind, &|| false);
+            let writing = care.write(kind, &|| false);
             write();
+            writing.is_some()
         };
         let means = ListeningMeans {
             network: &network,

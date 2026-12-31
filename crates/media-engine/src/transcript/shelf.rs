@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -41,7 +41,7 @@ impl TextFolder {
 
     /// Тексты того файла, что лежит на месте сейчас.
     #[cfg(test)]
-    pub(super) fn of(source: &Path, listener: &Listener) -> Result<Self> {
+    pub(super) fn of(source: &std::path::Path, listener: &Listener) -> Result<Self> {
         Ok(Self::seen(&SeenFile::of(source)?, listener))
     }
 

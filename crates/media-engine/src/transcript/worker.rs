@@ -84,6 +84,8 @@ struct State {
     order: Option<Order>,
     /// Каким увидели каждый файл заказа. Всё, что о файле известно, известно об этом.
     files: HashMap<PathBuf, SeenFile>,
+    /// Который по счёту слушатель сейчас за делом. Прежний мог зависнуть на диске: когда он вернётся, дело уже не его.
+    turn: u64,
     /// Меняется вместе с моделью: по ней задание узнаёт, что его ответов больше не ждут.
     epoch: u64,
     transcripts: Transcripts,
@@ -212,8 +214,8 @@ impl Shared {
 pub struct ListeningMeans<'a> {
     /// Нейросети. Зовут, только когда до них дошло: готовому тексту с диска они не нужны.
     pub network: &'a dyn Fn() -> Result<Neural, EngineError>,
-    /// Занимает полку с текстами, пока туда пишут: её могут и очищать.
-    pub on_shelf: &'a dyn Fn(&mut dyn FnMut()),
+    /// Занимает полку с текстами, пока туда пишут: её могут и очищать. `false` — ждать её больше не стали, и ничего не записано.
+    pub on_shelf: &'a dyn Fn(&mut dyn FnMut()) -> bool,
 }
 
 /// Речь, которую слушают: что заказано, что уже слышно и чего ещё нет. Диска и сети здесь нет, их даёт тот, кто слушает. Копия — та же самая память.
@@ -331,6 +333,7 @@ enum Task {
 struct Worker<'a> {
     shared: Arc<Shared>,
     means: &'a ListeningMeans<'a>,
+    turn: u64,
     /// Идущее задание и модель, для которой его начали.
     ticket: Option<(Ticket<()>, u64)>,
     /// Последняя новость и когда она пришла.
@@ -339,9 +342,17 @@ struct Worker<'a> {
 
 impl<'a> Worker<'a> {
     fn new(shared: Arc<Shared>, means: &'a ListeningMeans<'a>) -> Self {
+        let turn = {
+            let mut state = shared.lock();
+            state.turn += 1;
+            // Куски, которые прежний слушатель унёс с собой, уже не вернутся.
+            state.abandon();
+            state.turn
+        };
         Self {
             shared,
             means,
+            turn,
             ticket: None,
             heard_from: (0, Instant::now()),
         }
@@ -350,7 +361,7 @@ impl<'a> Worker<'a> {
     fn run(mut self, watch: &mut dyn FnMut(Sign) -> bool) {
         while watch(self.sign()) {
             match self.next_task() {
-                Task::Save(place) => self.save(&place),
+                Task::Save(place) => self.save(place),
                 Task::Prepare(place) => self.prepare(place, watch),
                 Task::Listen => self.listen(),
                 Task::Look => self.look(),
@@ -365,10 +376,13 @@ impl<'a> Worker<'a> {
         self.ticket = None;
         let finished = {
             let mut state = self.shared.lock();
+            if state.turn != self.turn {
+                return;
+            }
             state.abandon();
             std::mem::take(&mut state.finished)
         };
-        finished.iter().for_each(|place| self.save(place));
+        finished.into_iter().for_each(|place| self.save(place));
     }
 
     fn sign(&mut self) -> Sign {
@@ -391,6 +405,10 @@ impl<'a> Worker<'a> {
     fn next_task(&mut self) -> Task {
         let shared = self.shared.clone();
         let mut state = shared.lock();
+        if state.turn != self.turn {
+            // Пока мы висели, дело взял другой.
+            return Task::Rest;
+        }
         if self
             .ticket
             .as_ref()
@@ -471,7 +489,9 @@ impl<'a> Worker<'a> {
             }
             if pieces.is_empty() {
                 let spoken = settled(known.unwrap_or_default());
-                self.write(&folder, place.1, &spoken)?;
+                if !self.write(&folder, place.1, &spoken)? {
+                    return Err(EngineError::Cancelled);
+                }
                 return Ok(Prepared::Known(spoken));
             }
             pieces.sort_by_key(|piece| distance(piece, focus));
@@ -556,19 +576,20 @@ impl<'a> Worker<'a> {
         }
     }
 
-    /// Кладёт участок на полку, пока её не очищают.
+    /// Кладёт участок на полку, пока её не очищают. `false` — ждать её больше не стали.
     fn write(
         &self,
         folder: &TextFolder,
         section: Section,
         spoken: &[Spoken],
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         let mut written = Ok(());
-        (self.means.on_shelf)(&mut || written = folder.write(section, spoken));
-        written
+        let is_taken = (self.means.on_shelf)(&mut || written = folder.write(section, spoken));
+        written.map(|()| is_taken)
     }
 
-    fn save(&self, place: &Place) {
+    /// Записывает дослушанное. Полки не дали — оно остаётся в памяти, и запишет его следующий, кто сядет слушать.
+    fn save(&self, place: Place) {
         let (folder, spoken) = {
             let state = self.shared.lock();
             let sections = state.transcripts.0.get(&place.0);
@@ -581,9 +602,11 @@ impl<'a> Worker<'a> {
             };
             (TextFolder::seen(file, &order.listener), spoken.clone())
         };
-        if let Err(error) = self.write(&folder, place.1, &spoken) {
+        match self.write(&folder, place.1, &spoken) {
+            Ok(true) => {}
+            Ok(false) => self.shared.lock().finished.push(place),
             // Текст виден и без этого, просто в следующий раз его придётся услышать снова.
-            eprintln!("Текст {} не сохранён: {error}", place.0.display());
+            Err(error) => eprintln!("Текст {} не сохранён: {error}", place.0.display()),
         }
     }
 }
@@ -795,7 +818,10 @@ mod tests {
         let network = || Err(EngineError::Cancelled);
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         let mut worker = Worker::new(Arc::clone(&hearing.0), &means);
         assert!(worker.sign().is_alive);
@@ -812,7 +838,10 @@ mod tests {
         let network = || Err(EngineError::Cancelled);
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         let mut worker = Worker::new(Arc::clone(&hearing.0), &means);
         let place = (PathBuf::from("talk.wav"), Section(0));
@@ -827,7 +856,7 @@ mod tests {
         assert!(!worker.sign().is_alive);
         let mut ear = Ear {
             shared: Arc::clone(&hearing.0),
-            epoch: 0,
+            epoch: worker.shared.lock().epoch,
         };
         let range = MediaRange::new(MediaTime::ZERO, MediaTime::from_secs_f64(20.0));
         let heard = Heard {
@@ -897,7 +926,10 @@ mod tests {
         let network = || Err(EngineError::Cancelled);
         let means = ListeningMeans {
             network: &network,
-            on_shelf: &|write| write(),
+            on_shelf: &|write| {
+                write();
+                true
+            },
         };
         hearing.listen(&means, &mut |_| false);
         let now = TextFolder::of(&source, &listener).unwrap();
@@ -905,5 +937,31 @@ mod tests {
         let kept = former.read(Section(0)).unwrap();
         assert_eq!(kept.len(), 1);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Слушатель завис на полке, и вместо него сел другой. Прежний вернулся — и не трогает ни чужих кусков, ни чужого дела.
+    #[test]
+    fn a_listener_that_was_given_up_on_leaves_the_next_alone() {
+        let hearing = Hearing::default();
+        let network = || Err(EngineError::Cancelled);
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &|_| false,
+        };
+        let mut former = Worker::new(Arc::clone(&hearing.0), &means);
+        let mut next = Worker::new(Arc::clone(&hearing.0), &means);
+        let place = (PathBuf::from("/talk.wav"), Section(0));
+        let epoch = {
+            let mut state = hearing.0.lock();
+            state.finished.push(place.clone());
+            state.epoch
+        };
+        assert!(matches!(former.next_task(), Task::Rest));
+        former.leave();
+        {
+            let state = hearing.0.lock();
+            assert_eq!((state.epoch, state.finished.len()), (epoch, 1));
+        }
+        assert!(matches!(next.next_task(), Task::Save(_)));
     }
 }

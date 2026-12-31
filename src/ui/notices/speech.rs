@@ -76,6 +76,9 @@ pub(crate) fn selected_words(count: usize, length: Time) -> String {
     format!("{count} {words} · {:.1} s", length.as_secs_f64())
 }
 
+/// Монтаж поправили, а новое в нём ещё не расслышали: нерасслышанное выглядело бы паузой.
+pub(crate) const STILL_LISTENING: &str = "Still listening to your latest changes.";
+
 /// Сколько мест можно укоротить и что это даст.
 pub(crate) fn gaps_found(count: usize, shorter: Time) -> String {
     if count == 0 {

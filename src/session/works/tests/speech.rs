@@ -1,7 +1,7 @@
 //! Речь монтажа: что слушают сами, когда перестают, за что второй раз не берутся и что читают программы.
 use super::*;
 use crate::{
-    engine::speech::fake::FakeSpeech,
+    engine::{cache_care::CacheKind, speech::fake::FakeSpeech},
     model::{
         project::{ClipSpec, MediaPlace, Speed},
         sound_care::{RoleChoice, SoundRole},
@@ -360,4 +360,126 @@ fn a_lost_file_is_left_out() {
     studio.ear.state().lost.clear();
     studio.speech().files_have_changed();
     studio.until("файл вернулся", |own| own.asked() == (2, 1));
+}
+
+/// Монтаж поправили, а служба до правки ещё не дошла. Молчание нового клипа — не пауза: о нём пока не известно ничего.
+#[test]
+fn gaps_are_never_told_about_a_montage_nobody_has_heard() {
+    let studio = Studio::new();
+    studio.has_heard(&[("раз два", 1.0), ("три пять", 5.0)]);
+    let job = studio.transcribes();
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    let gaps = || studio.reads("speech.gaps", json!({}));
+    assert_eq!(gaps().unwrap().as_array().unwrap().len(), 1);
+
+    let looks = {
+        let mut state = studio.ear.state();
+        state.is_stuck = true;
+        state.looks
+    };
+    studio.adds_a_clip();
+    let refusal = gaps().unwrap_err();
+    assert_eq!(reason(&refusal), reasons::SPEECH_NOT_HEARD);
+    studio.until("служба пошла смотреть", |own| {
+        own.ear.state().looks > looks
+    });
+    assert_eq!(reason(&gaps().unwrap_err()), reasons::SPEECH_NOT_HEARD);
+    studio.ear.state().is_stuck = false;
+    studio.until("расслышали и новое", |own| {
+        own.reads("speech.gaps", json!({})).is_ok()
+    });
+}
+
+/// Перестать — это обо всех, кто просил раньше, и о той просьбе, до которой очередь ещё не дошла. А новая после этого — уже другая.
+#[test]
+fn stopping_calls_off_the_requests_still_waiting() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let first = studio.transcribes();
+    studio.until("начали", |own| own.asked().0 == 1);
+    let second = studio.transcribes();
+    let stop = bench.orders(bench.owner, STOP, json!({}));
+    assert_eq!(why(&bench.ended(first)), reasons::SPEECH_STOPPED);
+    assert_eq!(why(&bench.ended(second)), reasons::SPEECH_STOPPED);
+    assert!(matches!(bench.ended(stop), JobState::Done { .. }));
+    assert!(!studio.speech().listens(), "слушают снова");
+    assert_eq!(studio.asked().0, 1);
+
+    let third = studio.transcribes();
+    studio.until("новая просьба", |own| own.asked().0 == 2);
+    studio.has_heard(&[]);
+    assert!(matches!(bench.ended(third), JobState::Done { .. }));
+}
+
+/// Диск задумался над файлами прежнего проекта и ответил, когда открыт уже другой. О чужих файлах никто не просит, и пропажи их здесь не помнят.
+#[test]
+fn a_slow_disk_brings_nothing_into_another_project() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let lost = bench.document().media_sources()[0]
+        .asset_path()
+        .unwrap()
+        .to_owned();
+    {
+        let mut state = studio.ear.state();
+        state.lost.push(lost.into());
+        state.is_stuck = true;
+    }
+    studio.transcribes();
+    studio.until("спросили диск", |own| own.ear.state().looks > 0);
+    let empty = crate::model::project::Project::new(Default::default());
+    bench.host.open(Opened::new(empty)).unwrap();
+    studio.until("разговор уже о новом", |own| {
+        !own.speech().listens()
+    });
+    let count = |own: &Studio| own.ear.state().wanted.len();
+    let before = count(&studio);
+    studio.ear.state().is_stuck = false;
+    // Чтение просит достать готовое: служба нового проекта на это ответит, и рука прежней работы к тому мигу свободна.
+    let words = studio.reads("speech.words", json!({})).unwrap();
+    assert_eq!(words, json!([]));
+    studio.until("за готовым нового проекта", |own| {
+        count(own) > before
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let state = studio.ear.state();
+    let of_former = state.wanted[before..].iter();
+    let of_former = of_former.filter(|own| own.reach == Reach::Everything || !own.files.is_empty());
+    assert_eq!(of_former.count(), 0, "просят о файлах прежнего проекта");
+    drop(state);
+    assert!(studio.speech().lost().is_empty());
+    assert!(!studio.speech().listens());
+}
+
+/// Тексты очищают, и очистка зависла на диске. Просьбу отменили — рука свободна, и следующая ждёт не дольше, чем сама того хочет.
+#[test]
+fn a_stuck_clearing_does_not_hold_the_hand_for_ever() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let session = bench.host.session();
+    studio.ear.state().writes = true;
+    studio.has_heard(&[]);
+    let gates = bench.engine.works.tools().media.cache.gates().clone();
+    let (free, freed) = std::sync::mpsc::channel::<()>();
+    let (tell, told) = std::sync::mpsc::channel();
+    let clearing = std::thread::spawn(move || {
+        gates.clears(&[CacheKind::Transcripts], || {
+            tell.send(()).unwrap();
+            let _ = freed.recv();
+        });
+    });
+    told.recv().unwrap();
+    let job = studio.transcribes();
+    studio.until("слушают", |own| own.asked().0 == 1);
+    session.cancel_job(bench.owner, job).unwrap();
+    assert_eq!(bench.ended(job), JobState::Cancelled);
+    bench.quiet(TRANSCRIBE);
+
+    studio.ear.state().writes = false;
+    let next = studio.transcribes();
+    let ended = bench.ended(next);
+    assert!(matches!(ended, JobState::Done { .. }), "{ended:?}");
+    assert_eq!(studio.ear.state().written, 0);
+    drop(free);
+    clearing.join().unwrap();
 }
