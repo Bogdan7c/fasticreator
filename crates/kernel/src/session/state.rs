@@ -615,6 +615,8 @@ impl Inside {
             let former = branch.recent.note(revision, document, now.running);
             self.spent.leave_all(former);
         }
+        let former = self.branches.forget_gone(now.running);
+        self.spent.leave_all(former);
     }
 
     /// Отдаёт приготовленное дальше, если проверки прошли. Не прошли — откладывает: освобождать под замком документ или
@@ -697,8 +699,9 @@ impl Inside {
         let former = self.branches.main_mut().starts_again(event);
         self.spent.leave(former);
         let Planted { variants, origin } = planted;
-        let former = self.branches.plant(variants, origin, event);
+        let (former, recent) = self.branches.plant(variants, origin, event);
         self.spent.leave_all(former);
+        self.spent.leave(recent);
         self.world = World {
             project,
             number: self.world.number + 1,
