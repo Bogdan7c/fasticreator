@@ -50,6 +50,7 @@ fn a_version_names_the_job_it_came_from() {
         &JobEdit {
             place: Spot::MAIN,
             while_in_hand: WhileInHand::Waits,
+            completes: None,
             told: &|_: &Project| Map::new(),
             inputs: &|_: &Project, _: &Knowledge| InputVersions::new(),
             commands: &|batch: &mut Batch| Ok(batch.take(command.clone()).map(drop)?),
