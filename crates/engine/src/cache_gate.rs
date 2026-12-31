@@ -86,6 +86,13 @@ impl CacheGates {
         Some(closed)
     }
 
+    /// Проверке хозяина: очистка этих полок без всего остального. `erase` стирает то, что проверка на них положила.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clears(&self, kinds: &[CacheKind], erase: impl FnOnce()) {
+        let _closed = self.close(kinds, &|| false);
+        erase();
+    }
+
     fn shelves(&self) -> MutexGuard<'_, Shelves<Gate>> {
         let shelves = self.0.shelves.lock();
         // Под замком только счётчики: паника соседа их не портит.
@@ -254,7 +261,9 @@ mod tests {
         );
         drop(first);
         let before = gates.era(CacheKind::Frames);
-        drop(gates.close(&[CacheKind::Frames], &never).unwrap());
+        gates.clears(&[CacheKind::Frames], || {
+            assert!(gates.is_closed(CacheKind::Frames));
+        });
         assert_ne!(gates.era(CacheKind::Frames), before);
     }
 }
