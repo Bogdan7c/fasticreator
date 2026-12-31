@@ -234,6 +234,8 @@ fn threads_that_left_are_forgotten() {
 #[test]
 fn both_threads_of_a_work_hear_the_stop() {
     let bench = Bench::new();
+    let row = bench.engine.works.row.as_ref().unwrap();
+    let before = row.crew().awaited();
     for _ in 0..20 {
         let double = bench.orders(bench.owner, "sound.double", json!({}));
         bench.wait(double, "начала", is_running);
@@ -242,8 +244,8 @@ fn both_threads_of_a_work_hear_the_stop() {
         let session = bench.host.session();
         session.cancel_job(bench.owner, double).unwrap();
         assert_eq!(bench.ended(double), JobState::Cancelled);
-        let row = bench.engine.works.row.as_ref().unwrap();
-        assert_eq!(row.crew().awaited().len(), row.crew().posts().len() + 2);
+        // Проспавшего через десять секунд заменил бы новый поток.
+        assert_eq!(row.crew().awaited(), before, "«Стоп» проспали");
     }
 }
 
