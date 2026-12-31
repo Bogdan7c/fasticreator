@@ -12,7 +12,7 @@ use crate::{
     },
     workspace::PanelId,
 };
-use egui::{Event, FontId, Key, Modifiers, Pos2};
+use egui::{FontId, Key, Modifiers, Pos2};
 use egui_kittest::kittest::Queryable as _;
 use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
@@ -330,14 +330,7 @@ fn a_word_is_never_cut_where_it_used_to_be() {
         window.app().sync_playback_plan();
         let before = window.app().document().clone();
         window.app().state.last_notice = None;
-        window.harness.input_mut().events.push(Event::Key {
-            key: Key::Delete,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        window.settle();
+        window.press_at_once(Key::Delete);
         assert!(*window.app().document() == before, "вырезано чужое место");
         assert!(window.app().state.last_notice.is_some(), "промолчали");
         if hides {

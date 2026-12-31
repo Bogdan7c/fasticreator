@@ -93,6 +93,20 @@ impl Window {
         self.harness.state_mut()
     }
 
+    /// Клавиша в самом ближайшем кадре: [`press`](Self::press) сперва рисует ещё один.
+    pub(super) fn press_at_once(&mut self, key: Key) {
+        // Неотпущенную клавишу egui в другой раз принял бы за автоповтор.
+        let events = [true, false].map(|pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.input_mut().events.extend(events);
+        self.settle();
+    }
+
     pub(super) fn press(&mut self, modifiers: Modifiers, key: Key) {
         self.harness.key_press_modifiers(modifiers, key);
         self.settle();

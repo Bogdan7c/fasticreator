@@ -163,7 +163,7 @@ fn delete_does_not_wait_until_the_choice_is_drawn() {
         let (own, hosts) = (row(kind), bench.hosts);
         let was = (own.count)(bench.app(), &hosts);
         (own.choose)(&mut bench);
-        bench.window.press(Modifiers::NONE, Key::Delete);
+        bench.window.press_at_once(Key::Delete);
         assert_eq!((own.count)(bench.app(), &hosts), was - 1, "{kind:?}");
     }
 }
