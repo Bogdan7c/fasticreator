@@ -15,11 +15,14 @@ const ORDER: &[&str] = &[
     "saving",
     // Умолчания владельца для движка; окно их только хранит.
     "preferences",
+    // Чистое о чужих файлах: этим пользуются и службы сессии.
+    "captions",
+    "drawings",
+    "file_watch",
     // Документ и его клиенты: окно, сервис и чужие программы подключаются сюда.
     "session",
     // Будущий крейт `core`: полки, библиотека, сценарии.
     "personal_file",
-    "file_watch",
     "refusal_words",
     // Конец работы одинаков у окна и у службы.
     "ending",
@@ -31,8 +34,6 @@ const ORDER: &[&str] = &[
     "effect_presets",
     "effect_library",
     "library",
-    "captions",
-    "drawings",
     "scene",
     // Программа с окном.
     "theme",
@@ -88,8 +89,10 @@ const ENGINE_ORDER: &[&str] = &[
     "cache_care",
     "refusal",
     "helper_channel",
+    "helpers",
     "journal",
     "black_box",
+    "coder",
     // Что известно об этой видеокарте, эффектах и моделях.
     "recipe_check",
     "file_paces",
@@ -135,6 +138,7 @@ const ENGINE_ORDER: &[&str] = &[
     "mask_making",
     "voice_cleaning",
     "recorder",
+    "ahead",
     // Работа в отдельном процессе.
     "effect_trial",
     // Весь монтаж разом: для помощников и для клиентов ядра.

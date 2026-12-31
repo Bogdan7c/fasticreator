@@ -27,29 +27,13 @@ pub mod attention;
 mod clerk;
 pub(super) mod craft;
 mod crew;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod draft_book;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "помощника пока не заводит ни одна служба")
-)]
 mod helpers;
 pub(super) mod known_models;
 pub(super) mod model_draft;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod own_draft;
 #[cfg(test)]
 pub(super) mod proof;
@@ -69,17 +53,13 @@ pub use clerk::{Clerk, Counted, Look, Ticket};
 pub use craft::PriorEdit;
 pub use crew::Patience;
 pub use draft_book::DraftBook;
-#[expect(
-    unused_imports,
-    reason = "первым понадобится окну, которое заменяет файл"
-)]
 pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 pub(super) use service::Served;
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
+pub use tools::{Afresh, Choices, Chosen, Examine, Heard, Tools, examine_files};
 
 use super::services;
 use craft::About;
@@ -295,6 +275,11 @@ impl Works {
         if let Err(error) = thread.spawn(move || drafts.sweep()) {
             eprintln!("Прежние черновики убрать некому: {error}");
         }
+    }
+
+    /// Возьмутся ли сейчас за такую работу. Отказ говорит почему.
+    pub fn ready(&self, action: &str) -> Result<(), Refusal> {
+        Actions::ready(&*self.port, action)
     }
 
     /// Чем занята такая работа, словами для человека. `None` — это не служба: экспорт рассказывает о себе сам.

@@ -1,12 +1,10 @@
 //! Готовые кадры монтажа: помощник собирает тот же таймлайн, что и окно, и рисует его впрок.
 use super::{
     helper::{Failure, Orders},
-    task::{FramesShelf, FramesTask, OpenMontage, WeighTask},
+    task::{FramesTask, OpenMontage, WeighTask},
 };
 use crate::{
     broken_physics::PhysicsGuard,
-    cache_care::CacheKind,
-    cache_folder::cache_folder,
     frame_costs::{Footage, FrameCosts, SeenAs},
     frame_look::FrameLook,
     model::knowledge::Knowledge,
@@ -18,22 +16,13 @@ use crate::{
 };
 use media_engine::{
     Gpu,
-    stacks::{ShownAs, StackGrid, StackShelf, Survey, make_stack, weigh_parts},
+    stacks::{ShownAs, StackGrid, StackShelf, Survey, SurveyedPart, make_stack, weigh_parts},
     timeline::{PixelSize, Timeline},
 };
-use std::{
-    path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 
-impl FramesShelf {
-    pub fn folder(self) -> PathBuf {
-        cache_folder(match self {
-            Self::Playback => CacheKind::Frames.folder(),
-            Self::Originals => CacheKind::Originals.folder(),
-        })
-    }
-}
+/// Кусок нарисовать можно, но не сейчас.
+const NOT_COUNTED: &str = "Something in these frames is still being prepared";
 
 pub fn make(
     gpu: &Gpu,
@@ -43,10 +32,25 @@ pub fn make(
 ) -> Result<(), Failure> {
     let montage = montage_of(gpu, &task.montage, &orders.is_cancelled)?;
     let timeline = &montage.timeline;
+    let print = match task.print() {
+        Some(print) => print,
+        None => {
+            let part = SurveyedPart::alone(timeline, task.part);
+            if part.is_waiting {
+                // Кадр без того, что ещё досчитывают, показали бы и потом.
+                return Err(NOT_COUNTED.to_owned().into());
+            }
+            let Some(print) = part.whole() else {
+                // В куске ничего не нарисовано.
+                return Ok(());
+            };
+            print
+        }
+    };
+    let order = task.order(print);
     let shelf = StackShelf::open(task.shelf.folder());
     // Ролик меньшего размера на полке уже может лежать: он работу не отменяет.
-    shelf.accept_from_width(task.order().size.width);
-    let order = task.order();
+    shelf.accept_from_width(order.size.width);
     let part = StackGrid::of(timeline).range(order.part, timeline.duration);
     let physics = montage.physics_over(part);
     let cancel = &orders.is_cancelled;
@@ -145,9 +149,13 @@ mod tests {
     use crate::{
         automation::SoundAutomation,
         cache_making::same_as_window_tests::every_choice_reaches_the_helper,
+        editor::{CompoundEdit, DocumentChange, EditorCommand, EditorController},
         effect_permits::EffectPermits,
-        model::fixtures::{Fixture, FixtureId},
-        model::project::Project,
+        model::{
+            fixtures::{Fixture, FixtureId},
+            project::{FrameEdit, LinkPolicy, LookEdit, Place, Project, SequenceId},
+            settings::FrameAspectPreset,
+        },
         plan::PlaybackPlan,
         shelves::{FootageLooks, Shelves},
         timeline::build_timeline,
@@ -197,6 +205,73 @@ mod tests {
                 .project()
                 .unwrap();
             assert_eq!(survey(&handed), known, "{id:?}");
+        }
+    }
+
+    /// Кадр в другом формате и графика в другом виде показаны в окне по-своему. Собери помощник основной вид — отпечатки не сошлись бы, и готовых кадров там не было бы никогда.
+    #[test]
+    fn the_helper_sees_the_look_and_the_format_that_are_open() {
+        let mut editor = EditorController::new(Fixture::load(FixtureId::MixedMedia).into_project());
+        let nothing = Knowledge::default();
+        let clip = editor.document().tracks()[0].clips()[0].id();
+        let fold = CompoundEdit::Fold {
+            clips: vec![clip],
+            links: LinkPolicy::IgnoreLinks,
+            center: None,
+        };
+        let folded = editor.apply(Place::MAIN, EditorCommand::Compound(fold));
+        assert!(folded.is_ok(), "{folded:?}");
+        let compound = editor.document().compounds().last().unwrap().id();
+        let look = CompoundEdit::Look {
+            compound,
+            edit: LookEdit::Add { like: None },
+        };
+        let added = editor.apply(Place::MAIN, EditorCommand::Compound(look));
+        let DocumentChange::LookAdded { look } = *added.unwrap().change() else {
+            panic!("вид должен появиться")
+        };
+        let inside = Place {
+            sequence: SequenceId::Compound(compound),
+            look: Some(look),
+            format: None,
+        };
+        let seen = editor.document().seen_from(inside, &nothing).unwrap();
+        let mut style = seen.clip(clip).unwrap().style().clone();
+        style.opacity = 40.0;
+        let fade = EditorCommand::SetClipStyle { clip, style };
+        editor.apply(inside, fade).unwrap();
+        let frame = FrameEdit::Add {
+            size: FrameAspectPreset::Portrait.frame_size(),
+            name: String::new(),
+        };
+        let added = editor.apply(Place::MAIN, EditorCommand::Frames(frame));
+        let DocumentChange::FormatAdded { format } = *added.unwrap().change() else {
+            panic!("формат должен появиться")
+        };
+        let vertical = Place {
+            format: Some(format),
+            ..Place::MAIN
+        };
+        let shelves = Shelves::of_system(FootageLooks::usual());
+        for (place, usual) in [
+            (
+                inside,
+                Place {
+                    look: None,
+                    ..inside
+                },
+            ),
+            (vertical, Place::MAIN),
+        ] {
+            let seen = |place| editor.document().seen_from(place, &nothing).unwrap();
+            let shown = seen(place);
+            assert_ne!(survey(&shown), survey(&seen(usual)), "{place:?}");
+            let handed = OpenMontage::of(&shown, &shelves).unwrap();
+            assert_eq!(
+                survey(&handed.project().unwrap()),
+                survey(&shown),
+                "{place:?}"
+            );
         }
     }
 

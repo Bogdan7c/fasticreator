@@ -371,12 +371,14 @@ fn library_media_results_arrive_while_preview_is_idle() {
             .thumbnail(content_of(&app, video))
             .is_some()
     );
-    // Audio request дошёл до app-owned waveform cache.
-    assert!(
-        app.library_media
-            .waveform(content_of(&app, audio).content())
-            .is_some()
-    );
+    // Волну слушает служба, в своём потоке: кадры лишь забирают готовое.
+    let is_heard = |app: &EditorApp| {
+        let content = content_of(app, audio).content();
+        app.library_media.waveform(content).is_some()
+    };
+    app.waits_for_waves();
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.55);
+    assert!(is_heard(&app));
     // Ни одна uploaded library texture не превосходит лимит из config даже при большом project output.
     assert!(
         uploaded
@@ -478,11 +480,22 @@ fn import_card_never_shows_a_media_loading_label() {
         AppConfig::default(),
         Fixture::load(FixtureId::EmptyProject),
     );
-    // Ставим файл в реальную import queue: source появится только после SourceAnalyzed.
+    // Ставим файл в реальную import queue: source появится, только когда файл прочитают.
     let path = MediaPath::new("/media/pending-video.mp4").expect("test path is non-empty");
+    app.fake_files
+        .answer(crate::session::works::fake::FileAnswer::Silent);
     app.enqueue_imports(&[path]);
-    // Первый кадр переводит строку из Queued в Probing и рисует import card.
+    // Строка переходит из Queued в Probing, когда до файла дошла служба: кадр рисует import card.
     let context = Context::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !app.imports().jobs()[0].is_probing() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "файл не начали читать"
+        );
+        run_frame(&context, &mut app, Vec::new(), 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let texts = run_frame(&context, &mut app, Vec::new(), 0.0);
     // Карточка отражает свой действительный lifecycle state.
     assert!(texts.iter().any(|text| text == notices::CARD_STATE_PROBING));

@@ -70,8 +70,18 @@ fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'stat
 
 fn settle(harness: &mut Harness<'_, EditorApp>) {
     // Фиксированное время позволяет mock thumbnails и preview дойти до presentation.
-    for _ in 0..16 {
+    for _ in 0..15 {
         harness.step();
+    }
+    // Волны слушает служба в своём потоке, и часы окна ей не указ.
+    harness.state().waits_for_waves();
+    harness.step();
+    // И файлы читает она же.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !harness.state().asked_works.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "просьба не кончилась");
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -402,6 +412,7 @@ fn state_gallery(mode: Evidence) {
 
     // Ход экспорта и вопрос при закрытии. Кодирует управляемый исполнитель.
     let folder = crate::test_support::TempDir::new("export-gallery");
+    ui.state_mut().gets_ready_to_export();
     ui.state_mut()
         .export_ui
         .set_output(&folder.path().join("Untitled.mp4"));
@@ -411,6 +422,8 @@ fn state_gallery(mode: Evidence) {
     ui.state()
         .fake_exports
         .send(crate::export::RunEvent::Progress(0.42));
+    ui.state().waits_for_exports();
+    settle(&mut ui);
     ui.state_mut()
         .export_ui
         .set_output(std::path::Path::new("/videos/Untitled.mp4"));
@@ -500,7 +513,7 @@ impl super::picker::FilePicker for ImportPicker {
     }
 
     fn pick_media_files(&self) -> Vec<PathBuf> {
-        vec![PathBuf::from("visual-import.mp4")]
+        vec![PathBuf::from("/media/visual-import.mp4")]
     }
 }
 
@@ -581,18 +594,9 @@ fn every_tab_shows_its_whole_catalogue() {
     }
 }
 
+/// Ряд служб ушёл: ввозить файлы некому.
 fn disable_analysis(ui: &mut Harness<'_, EditorApp>) {
-    use crate::media::capability::MediaCapabilities;
-    use crate::media::capability::{Capability, MediaFeature, UnavailableReason};
-    use crate::media::{MediaService, MockMediaProvider, MockScenario};
-    let capabilities = MediaCapabilities::all_supported().with(
-        MediaFeature::SourceAnalysis,
-        Capability::Unsupported(UnavailableReason::NotImplemented),
-    );
-    ui.state_mut().media = MediaService::new(Box::new(MockMediaProvider::with_capabilities(
-        capabilities,
-        MockScenario::default(),
-    )));
+    ui.state_mut().engine_ports.close();
     settle(ui);
 }
 
@@ -684,9 +688,7 @@ fn unavailable_primary_import_preserves_document_and_history() {
 
 #[test]
 fn failed_primary_import_keeps_a_live_retry_control() {
-    use crate::media::capability::MediaFeature;
-    use crate::media::mock::MockOutcome;
-    use crate::media::{MediaFailure, MediaService, MockMediaProvider, MockScenario};
+    use crate::session::works::fake::FileAnswer;
     let mut ui = harness(
         FixtureId::EmptyProject,
         Vec2::new(1360.0, 780.0),
@@ -696,12 +698,7 @@ fn failed_primary_import_keeps_a_live_retry_control() {
         Box::new(crate::project_file::AtomicProjectWriter),
         Box::new(ImportPicker),
     );
-    ui.state_mut().media = MediaService::new(Box::new(MockMediaProvider::new(
-        MockScenario::default().with_outcome(
-            MediaFeature::SourceAnalysis,
-            MockOutcome::Failed(MediaFailure::DecodeFailed),
-        ),
-    )));
+    ui.state().fake_files.answer(FileAnswer::Unreadable);
     let position = super::tests::text_centers(&ui.output().shapes, "Import")
         .into_iter()
         .max_by(|a, b| a.x.total_cmp(&b.x))
@@ -725,9 +722,8 @@ fn failed_primary_import_keeps_a_live_retry_control() {
     assert!(ui.state().imports.jobs()[0].failure().is_some());
     assert!(ui.state().document().media_sources().is_empty());
     // Failed import не считается empty library: Retry остаётся настоящим, не скрытым за tile.
-    // Новый управляемый executor отвечает успешно; повтор должен дойти до painted source.
-    ui.state_mut().media =
-        MediaService::new(Box::new(MockMediaProvider::new(MockScenario::default())));
+    // Теперь файл читается; повтор должен дойти до painted source.
+    ui.state().fake_files.answer(FileAnswer::Read);
     ui.get_by_label(crate::ui::notices::CARD_RETRY_LABEL)
         .click();
     settle(&mut ui);

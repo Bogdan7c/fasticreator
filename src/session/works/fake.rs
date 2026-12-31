@@ -1,31 +1,43 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
 use super::{
-    Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
-    attention::Attention,
+    Afresh, Choices, Chosen, DraftBook, Examine, Examined, KnownModels, ModelShelf, Tools,
+    attention::Attention, tools::Memory,
 };
 use crate::{
+    cache_making::fake::FakeMaker,
+    effect_trial::{Judge, fake::FakeJudge},
     engine::{
+        ahead::{KnownFrames, KnownProxies},
+        cache_care::CacheCare,
+        cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         models::{ModelLibrary as _, fake::FakeModels},
         object_tracking::fake::FakeObjectTracking,
         ports::{Kit, Workshop},
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
+        speech::fake::FakeSpeech,
     },
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{MediaId, TrackId},
+        ids::{ClipId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::objects::{
-        ObjectChoices, Objects, Seeking,
-        masks::{MaskTools, cutting::Cutting},
-        networks::Searching,
+    session::services::{
+        ahead::{Ahead, Judging, Makers, Making},
+        media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
+        objects::{
+            ObjectChoices, Objects, Seeking,
+            masks::{MaskTools, cutting::Cutting},
+            networks::Searching,
+        },
     },
+    spoken::gaps::GapRules,
     test_support::DirectEdits as _,
+    workspace::{ProxySettings, RenderCacheSettings},
 };
 use kernel::reasons;
 use media_engine::{
@@ -66,6 +78,55 @@ pub fn examine_by_name() -> Examine {
             Ok(simulated_report(path))
         })
     })
+}
+
+/// Чем кончается чтение файла в проверке окна.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FileAnswer {
+    /// Настоящий файл прочитан, а о выдуманном рассказано по его имени.
+    #[default]
+    Read,
+    /// О любом рассказано по его имени, что бы в нём ни лежало.
+    Named,
+    Unreadable,
+    /// Ответа нет, пока чтение не бросят или пока проверка не передумает.
+    Silent,
+}
+
+/// Чтение файлов, которым распоряжается проверка. Копия — то же самое чтение.
+#[derive(Clone, Default)]
+pub struct FakeFiles(Arc<Mutex<FileAnswer>>);
+
+impl FakeFiles {
+    fn now(&self) -> FileAnswer {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn answer(&self, answer: FileAnswer) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+    }
+
+    pub fn examine(&self) -> Examine {
+        let (own, usual) = (self.clone(), examine_by_name());
+        Arc::new(move |path, steps| {
+            while own.now() == FileAnswer::Silent {
+                if steps.should_stop() {
+                    return Err(EngineError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if own.now() == FileAnswer::Unreadable {
+                return Err(EngineError::Decode {
+                    path: path.as_str().into(),
+                    reason: "так велела проверка".into(),
+                });
+            }
+            if own.now() == FileAnswer::Named {
+                return Examined::reading(path, || Ok(simulated_report(path)));
+            }
+            usual(path, steps)
+        })
+    }
 }
 
 /// Мастерская без видеокарты: сводить звук в ней можно, а рисовать — нет.
@@ -159,11 +220,46 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Плёнки кеша «пишет» этот исполнитель: события придумывает проверка.
+pub fn making(maker: &FakeMaker) -> Making {
+    let maker = maker.clone();
+    Arc::new(move |task, minder, say| maker.make(task, minder, say))
+}
+
+/// Подставные исполнители служб, которые готовят впрок: любой эффект исправен, а помощник кеша справляется сразу.
+pub fn makers() -> Makers {
+    Makers {
+        judging: judging(&FakeJudge::passing()),
+        making: making(&FakeMaker::obedient()),
+    }
+}
+
+/// Эффекты пробует этот судья.
+pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
+    let judge = judge.clone();
+    Arc::new(move |_| Ok(Box::new(judge.clone())))
+}
+
+/// То же, а поверх голоса титр: на звуковой клип эффекта картинки не положить.
+pub fn titled_film() -> (Project, ClipId) {
+    let (mut project, _, _) = spoken_film();
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND)).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    let clip = project.add_clip(track, title).unwrap();
+    (project, clip)
+}
+
 /// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
 /// больше не нужен.
 pub fn objects(tracker: &FakeObjectTracking) -> Objects {
+    objects_beside(&CacheGates::default(), tracker)
+}
+
+/// То же, а готовое кладут на эти полки кеша: их бывает и очищают.
+pub fn objects_beside(gates: &CacheGates, tracker: &FakeObjectTracking) -> Objects {
     let tracker = tracker.clone();
-    Objects::sought_by(Arc::new(move |order, seeking| {
+    Objects::beside(gates).sought_by(Arc::new(move |order, seeking| {
         let number = tracker.begin(order.clone());
         let ended = follow_fake(&tracker, number, seeking);
         let mut state = tracker.state();
@@ -231,10 +327,10 @@ pub fn masks(making: &FakeMaskMaking) -> MaskTools {
 }
 
 /// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
-pub fn prompt_objects() -> Objects {
+pub fn prompt_objects(gates: &CacheGates) -> Objects {
     let making = FakeMaskMaking::default();
     make_at_once(&making);
-    objects(&prompt_tracker()).masked_by(masks(&making))
+    objects_beside(gates, &prompt_tracker()).masked_by(masks(&making))
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -323,18 +419,41 @@ pub fn models_for_masks() -> ModelShelf {
     shelf
 }
 
-/// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
+/// Инструменты служб над этой мастерской. Моделей здесь нет, файлы — какие назовут, а любой эффект исправен.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
+    let attention = Attention::new(exports.clone());
+    let cache = CacheCare::of("/nonexistent".into());
+    let afresh = Afresh::default();
     Tools {
+        ahead: Ahead::new(
+            makers(),
+            (KnownProxies::absent(), KnownFrames::absent()),
+            cache.gates(),
+            &attention,
+        ),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
         heard: Default::default(),
-        attention: Attention::new(exports.clone()),
+        attention,
         drafts: DraftBook::at("/nonexistent/drafts".into()),
-        afresh: Default::default(),
+        media: Media::new(
+            Means {
+                fonts: crate::drawings::fonts_with(None),
+                cache,
+                cleaner: FakeVoices::default().cleaner(),
+                ear: Arc::new(FakeSpeech::default()),
+            },
+            &afresh,
+        ),
+        afresh,
         objects: Default::default(),
     }
+}
+
+/// Память этих инструментов: спрашивают службу над ней.
+pub fn memory(tools: &Tools) -> Memory {
+    tools.memory()
 }
 
 /// Настройки, каких никто не менял.
@@ -342,6 +461,29 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        proxies: ProxySettings::default().rules(),
+        ahead: RenderCacheSettings::default().rules(),
+        media: ChosenForMedia {
+            new_drawing: NewDrawing {
+                share: 0.5,
+                length: Time::from_ticks(3 * TICKS_PER_SECOND),
+                follows_file: true,
+            },
+            tables_follow_files: true,
+            files_checked_every: Duration::from_millis(5),
+            cache: CacheRules {
+                limit: u64::MAX,
+                keep_outdated: None,
+                keep_unused: None,
+            },
+            speech_model: None,
+            gaps: GapRules {
+                shortens_pauses: true,
+                longer_than: Time::from_ticks(TICKS_PER_SECOND),
+                leave: Time::from_ticks(TICKS_PER_SECOND / 4),
+                cuts_hums: true,
+            },
+        },
         objects: ObjectChoices {
             searching: Searching {
                 network: None,

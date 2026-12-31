@@ -1,6 +1,5 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    attention::LOOKS_EVERY,
     drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready, taken},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
@@ -233,10 +232,6 @@ impl<'a> Underway<'a> {
 
     /// Заводит черновик файла рядом с местом, где он будет. Из чего и как его делают, образец знает сам: просьба, настройки, входы, прочитанные файлы. По этому повтор
     /// того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
-    )]
     pub fn draft(&self, place: Place) -> Result<DraftFile, Refusal> {
         let steps = Some(self.steps());
         let made_for = self.made_for(&place);
@@ -246,10 +241,6 @@ impl<'a> Underway<'a> {
     /// Черновик файла, который встанет поверх лежащего. Согласие на замену должно быть в самой просьбе: заказчик вернул во входе вид того, что лежит на этом месте
     /// ([`FileSeen`]). Находит его образец, а не служба. Согласия нет, или лежит там уже другое — отказ, в котором нынешний вид. Не было там ничего — это обычный
     /// [`draft`](Self::draft) на [`Place::Exactly`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
-    )]
     pub fn draft_over(&self, place: PathBuf) -> Result<OverDraft, Refusal> {
         let lies = FileSeen::at(&place);
         let agreed = lies.filter(|seen| self.order.origin.agrees_to_replace(seen));
@@ -270,10 +261,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     pub fn help(&self, command: &mut Command) -> Result<Helper, Refusal> {
         self.desk.helpers.start(command).map_err(|error| {
             eprintln!("Помощник не запустился: {error}");
@@ -427,8 +414,8 @@ impl<'a> Underway<'a> {
                 };
             };
             self.pause();
-            // О начале экспорта никто не звонит.
-            self.sleep(asleep.min(LOOKS_EVERY));
+            // Себя среди ждущих записали раньше, чем спросили: звонок об экспорте, который начался с тех пор, сну уже не помешает — он кончится сразу.
+            self.sleep(asleep);
         }
     }
 

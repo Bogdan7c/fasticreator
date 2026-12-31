@@ -8,7 +8,7 @@ mod shelf;
 mod sound;
 mod worker;
 
-pub use worker::{CleaningProgress, VoiceCleaner, clean_now};
+pub use worker::{CleanMinute, clean_minute, clean_now, is_clean};
 
 pub(crate) use sound::{Entrance, OpenVoice};
 
@@ -48,8 +48,21 @@ impl Piece {
     }
 }
 
+/// Какие минуты файла слышны между этими местами материала, в каком бы порядке его ни проходили: от `focus` к краям.
+pub fn minutes_heard(ends: [MediaTime; 2], focus: MediaTime) -> Vec<u64> {
+    let first = ends[0].min(ends[1]).saturating_sub(MARGIN);
+    let last = ends[0].max(ends[1]).saturating_add(MARGIN);
+    let mut minutes: Vec<_> = pieces_between(first, last).map(|piece| piece.0).collect();
+    let nearest = Piece::at(focus).0;
+    minutes.sort_by_key(|minute| (minute.abs_diff(nearest), *minute));
+    minutes
+}
+
+/// Скорость и склейки заглядывают чуть дальше краёв клипа.
+const MARGIN: MediaTime = MediaTime::from_ticks(crate::time::TICKS_PER_SECOND / 2);
+
 /// Куски, которые закрывают отрезок файла.
-pub(crate) fn pieces_between(first: MediaTime, last: MediaTime) -> impl Iterator<Item = Piece> {
+fn pieces_between(first: MediaTime, last: MediaTime) -> impl Iterator<Item = Piece> {
     (Piece::at(first).0..=Piece::at(last).0).map(Piece)
 }
 

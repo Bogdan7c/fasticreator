@@ -3,9 +3,12 @@ use super::*;
 use crate::automation::Hearing;
 use crate::model::ids::TrackId;
 use crate::model::media::{MediaSourceSpec, MediaStreams};
-use crate::model::project::{ClipSpec, GapPolicy, LinkPolicy, Project, Speed, TrackState};
+use crate::model::project::{
+    ClipEdge, ClipSpec, GapPolicy, LinkPolicy, Project, Speed, TrackState,
+};
 use crate::model::settings::ProjectSettings;
 use crate::model::sound_care::RoleChoice;
+use crate::model::sound_mix::Volume;
 use crate::model::time::TimeRange;
 use crate::test_support::DirectEdits;
 use media_engine::test_support::spoken;
@@ -375,4 +378,73 @@ fn a_compound_keeps_its_runs_apart() {
     let text = studio.ask(&[], |montage| montage.text(&transcripts));
     assert_eq!(text.lines.len(), 2);
     assert_ne!(text.lines[0].run, text.lines[1].run);
+}
+
+/// По примете решают, не пора ли слушать снова. От того, что тексту безразлично, она не меняется, иначе каждый сдвиг будил бы службу.
+#[test]
+fn the_print_notices_only_what_speech_depends_on() {
+    let mut studio = Studio::new();
+    let clip = studio.put(0.0, 10.0, 8.0);
+    let titles = studio.project.add_track(TrackKind::Text, "T1");
+    let before = speech_print(&studio.project);
+    let track = studio.track;
+    let project = &mut studio.project;
+    project.move_clip(clip, track, seconds(5.0)).unwrap();
+    let quieter = TrackState::Volume(Volume::from_db(-6.0));
+    project.set_track_state(track, quieter).unwrap();
+    project
+        .set_track_state(track, TrackState::Solo(true))
+        .unwrap();
+    let range = TimeRange::new(seconds(0.0), seconds(2.0)).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    project.add_clip(titles, title).unwrap();
+    assert_eq!(speech_print(project), before);
+}
+
+/// Каждая правка, после которой слушать нужно другое, меняет примету. Каждую пробуют на прежнем монтаже отдельно: вместе они прикрыли бы забытую.
+#[test]
+fn the_print_notices_everything_speech_depends_on() {
+    type Edit = fn(&mut Studio, ClipId);
+    let edits: [(&str, Edit); 7] = [
+        ("заглушили", |studio, _| {
+            let muted = TrackState::Muted(true);
+            studio.project.set_track_state(studio.track, muted).unwrap();
+        }),
+        ("назвали музыкой", |studio, _| {
+            let role = TrackState::Role(RoleChoice::Chosen(SoundRole::Music));
+            studio.project.set_track_state(studio.track, role).unwrap();
+        }),
+        ("подрезали", |studio, clip| {
+            let edge = ClipEdge::End;
+            studio.project.trim_clip(clip, edge, seconds(4.0)).unwrap();
+        }),
+        ("выключили", |studio, clip| {
+            let alone = LinkPolicy::IgnoreLinks;
+            studio
+                .project
+                .set_clips_enabled(&[clip], false, alone)
+                .unwrap();
+        }),
+        ("положили ещё", |studio, _| {
+            studio.put(20.0, 5.0, 30.0);
+        }),
+        ("добавили файл", |studio, _| {
+            studio.put_other(20.0, 5.0);
+        }),
+        ("убрали", |studio, _| {
+            let all = TimeRange::new(seconds(0.0), seconds(10.0)).unwrap();
+            let known = Default::default();
+            let project = &mut studio.project;
+            project
+                .remove_ranges(&[all], GapPolicy::Keep, &[], &known)
+                .unwrap();
+        }),
+    ];
+    for (what, edit) in edits {
+        let mut studio = Studio::new();
+        let clip = studio.put(0.0, 10.0, 8.0);
+        let before = speech_print(&studio.project);
+        edit(&mut studio, clip);
+        assert_ne!(speech_print(&studio.project), before, "{what}");
+    }
 }

@@ -1,0 +1,237 @@
+//! Стенд служб, которым нужен помощник кеша: сам помощник подставной, а ряд, очередь видео, кодер под расписку и память служб настоящие.
+use super::{card::still, *};
+use crate::{
+    cache_making::{CacheEvent, CacheTask, Stop, fake::FakeMaker},
+    engine::{
+        ahead::{
+            CardNotes, KnownFrames, KnownProxies, OnScreen,
+            frames::{FrameShelves, SeenVersion, Shown, WhichFrames},
+            timeline_of,
+        },
+        cache_gate::CacheGates,
+        file_paces::FilePaces,
+        format_trials::FormatTrials,
+        frame_costs::FrameCosts,
+        ports::{ForFile, Kit, Workshop},
+        shelves::Shelves,
+    },
+    export::ExportJobId,
+    session::services::ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
+    workspace::ProxySettings,
+};
+use media_engine::{proxies::ProxyShelf, stacks::StackShelf};
+use protocol::Place;
+
+const CARD: &str = "test card";
+
+/// Мастерская без видеокарты, но с её записями: помощник открывает карту сам.
+struct Notes {
+    trials: FormatTrials,
+    shelves: Shelves,
+}
+
+impl Workshop for Notes {
+    fn kit(&self) -> Result<Kit, Refusal> {
+        fake::NoCard::default().kit()
+    }
+
+    fn shelves(&self) -> Result<Shelves, Refusal> {
+        Ok(self.shelves.clone())
+    }
+
+    fn for_file(&self) -> Result<ForFile, Refusal> {
+        Ok(ForFile {
+            shelves: self.shelves()?,
+            prepared: Default::default(),
+            trials: self.trials.clone(),
+        })
+    }
+}
+
+pub(super) struct Lab {
+    pub bench: Bench,
+    pub maker: FakeMaker,
+    pub attention: attention::Attention,
+    pub desk: ExportDesk,
+    pub exports: FakeRunner,
+    pub folder: TempDir,
+    /// Полки улучшенных файлов: одни у окна и у служб.
+    pub shelves: Shelves,
+    /// Чистить кеш проверка может и сама.
+    pub gates: CacheGates,
+}
+
+impl Lab {
+    pub fn new() -> Self {
+        let folder = TempDir::new("cache-lab");
+        let exports = FakeRunner::default();
+        let desk = ExportDesk::new(Box::new(exports.clone()), 1);
+        // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
+        let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
+        let maker = FakeMaker::default();
+        let trials = FormatTrials::within(folder.path().join("trials"), CARD);
+        let proxies = {
+            let (trials, paces) = (trials.clone(), folder.path().join("paces"));
+            let scale = ProxySettings::default().scale();
+            let shelf = ProxyShelf::open(folder.path().join("proxies"), scale);
+            let notes = move || {
+                Some(CardNotes {
+                    trials: trials.clone(),
+                    paces: FilePaces::within(paces.clone(), CARD),
+                })
+            };
+            KnownProxies::new(shelf, Arc::new(notes))
+        };
+        let shelves = Shelves::within(folder.path().join("shelves"));
+        let frames = {
+            let open = |name: &str| StackShelf::open(folder.path().join(name));
+            let costs = folder.path().join("costs");
+            let shelves = FrameShelves {
+                playback: open("frames"),
+                originals: open("originals"),
+            };
+            KnownFrames::new(
+                shelves,
+                Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
+            )
+        };
+        let gates = CacheGates::default();
+        let bench = Bench::with(|tools| {
+            tools.attention = attention.clone();
+            tools.workshop = Arc::new(Notes {
+                trials,
+                shelves: shelves.clone(),
+            });
+            let makers = Makers {
+                making: fake::making(&maker),
+                ..fake::makers()
+            };
+            tools.ahead = Ahead::new(makers, (proxies, frames), &gates, &attention);
+        });
+        // Готовые кадры нужны не каждой проверке, и просят их отдельно.
+        bench.chosen.lock().unwrap().ahead.frames.which = WhichFrames::Nothing;
+        Self {
+            bench,
+            maker,
+            attention,
+            desk,
+            exports,
+            folder,
+            shelves,
+            gates,
+        }
+    }
+
+    /// Окно показывает открытый монтаж, и рука в нём спокойна.
+    pub fn shows(&self) {
+        self.attention.watch(still());
+        let montage = timeline_of(&self.bench.document(), &self.shelves);
+        let montage = Arc::new(montage.unwrap());
+        let known = self.known();
+        let rules = self.bench.chosen.lock().unwrap().proxies.clone();
+        known.proxies.seek(Some(&montage), &rules);
+        let format = self.trials_of_helper().best();
+        known.footage.seek(Some(&montage), &self.shelves, format);
+        let everywhere = self.bench.host.everywhere();
+        let mut open = everywhere.documents.into_iter();
+        let frozen = open.find(|own| own.variant == everywhere.shown).unwrap();
+        let seen = OnScreen {
+            montage: &montage,
+            document: &frozen.document,
+            version: SeenVersion {
+                variant: frozen.variant,
+                revision: frozen.revision,
+                place: frozen.document.place(),
+            },
+            shown: Shown {
+                size: montage.canvas,
+                footage: Default::default(),
+            },
+        };
+        let rules = self.bench.chosen.lock().unwrap().ahead;
+        let style = rules.style(&self.trials_of_helper());
+        known.frames.seek(Some(seen), &rules, style);
+    }
+
+    /// Какие кадры монтажа готовить впрок.
+    pub fn wants(&self, which: WhichFrames) {
+        self.bench.chosen.lock().unwrap().ahead.frames.which = which;
+    }
+
+    /// Чего быть не должно, тому дают время случиться.
+    pub fn stays_with(&self, started: usize) {
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(self.started(), started);
+    }
+
+    pub fn meets(&self, obstacles: Obstacles) {
+        assert!(self.known().preparing.meets(obstacles));
+        self.attention.stir();
+    }
+
+    pub fn known(&self) -> &KnownAhead {
+        self.bench.engine.ahead()
+    }
+
+    pub fn started(&self) -> usize {
+        self.maker.state().started.len()
+    }
+
+    /// Ждёт, пока помощнику отдадут такое по счёту дело, и говорит какое.
+    pub fn waits_for(&self, number: usize) -> CacheTask {
+        until("дела помощнику", || self.started() >= number);
+        self.maker.state().started[number - 1].clone()
+    }
+
+    pub fn ends(&self, outcome: Result<(), Stop>) {
+        self.maker.state().events.push(CacheEvent::Ended(outcome));
+        until("помощник услышан", || {
+            self.maker.state().events.is_empty()
+        });
+    }
+
+    pub fn fails(&self) {
+        self.ends(Err(Stop::from("No such encoder".to_owned())));
+    }
+
+    /// Записи той же видеокарты, какими их видит помощник: он пишет их из своего процесса.
+    pub fn trials_of_helper(&self) -> FormatTrials {
+        FormatTrials::within(self.folder.path().join("trials"), CARD)
+    }
+
+    pub fn paces_of_helper(&self) -> FilePaces {
+        FilePaces::within(self.folder.path().join("paces"), CARD)
+    }
+
+    /// Что отвечает это чтение хозяину.
+    pub fn reads(&self, query: &str) -> Vec<Value> {
+        let session = self.bench.host.session();
+        let read = Request::Read(protocol::Read {
+            query: query.to_owned(),
+            input: json!({}),
+            place: Place::root(VariantId::MAIN),
+            state: Default::default(),
+            at: None,
+            page: None,
+        });
+        match session.handle(self.bench.owner, RequestId(7), read) {
+            ServerMessage::Page { page, .. } => match page.items {
+                Value::Array(items) => items,
+                other => panic!("ждали список: {other:?}"),
+            },
+            other => panic!("ждали страницу: {other:?}"),
+        }
+    }
+
+    pub fn orders_a_video(&self) -> ExportJobId {
+        sleepers::order_a_video(&self.desk, &self.bench.document(), &self.folder)
+    }
+}
+
+pub(super) fn until(what: &str, is_so: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !is_so() {
+        assert!(Instant::now() < deadline, "не дождались: {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

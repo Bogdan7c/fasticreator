@@ -85,11 +85,33 @@ impl Timeline {
     }
 }
 
+impl<L: CopyLook> CopyNeed<L> {
+    /// Какие по счёту куски делать первыми. Плейхед стоит где-то внутри клипа: начинают с этого места, а потом возвращаются к началу.
+    pub fn in_order(&self, position: MediaTime) -> impl Iterator<Item = usize> + use<L> {
+        let length = self.shown.duration().ticks().max(1) as f64;
+        let passed = position.saturating_sub(self.shown.start).ticks() as f64 / length;
+        let place = (passed.clamp(0.0, 1.0) * self.parts.len() as f64) as usize;
+        let place = place.min(self.parts.len());
+        (place..self.parts.len()).chain(0..place)
+    }
+}
+
+/// Как далеко от `position` то, что видно в отрезке `shown` монтажа. Ноль — прямо под ним.
+pub fn away_from(position: MediaTime, shown: MediaRange) -> i64 {
+    let before = shown.start.saturating_sub(position).ticks().max(0);
+    before + position.saturating_sub(shown.end).ticks().max(0)
+}
+
 impl<L: CopyLook> CopyShelf<L> {
     /// Какая доля копии клипа готова.
     pub fn share(&self, need: &CopyNeed<L>) -> f32 {
         let ready = need.parts.iter().filter(|part| self.has(part)).count();
         ready as f32 / need.parts.len().max(1) as f32
+    }
+
+    /// Куска нет, а сделать его есть из чего: исходник на месте.
+    pub fn is_missing(&self, part: &CopyPart<L>) -> bool {
+        self.folder_of(part).is_some() && !self.has(part)
     }
 
     /// Следующий кусок работы: чего не хватает клипу, который ближе к `position`. Внутри клипа первым идёт кусок
@@ -101,21 +123,12 @@ impl<L: CopyLook> CopyShelf<L> {
         position: MediaTime,
         can_make: impl Fn(&CopyPart<L>) -> bool,
     ) -> Option<CopyPart<L>> {
-        let away = |shown: MediaRange| {
-            let before = shown.start.saturating_sub(position).ticks().max(0);
-            before + position.saturating_sub(shown.end).ticks().max(0)
-        };
         let mut order: Vec<&CopyNeed<L>> = needs.iter().collect();
-        order.sort_by_key(|need| away(need.shown));
+        order.sort_by_key(|need| away_from(position, need.shown));
         order.into_iter().find_map(|need| {
-            // Плейхед стоит где-то внутри клипа: начинают с этого места, а потом возвращаются к началу.
-            let length = need.shown.duration().ticks().max(1) as f64;
-            let passed = position.saturating_sub(need.shown.start).ticks() as f64 / length;
-            let place = (passed.clamp(0.0, 1.0) * need.parts.len() as f64) as usize;
-            let (before, after) = need.parts.split_at(place.min(need.parts.len()));
-            let mut parts = after.iter().chain(before);
+            let mut parts = need.in_order(position).map(|place| &need.parts[place]);
             parts
-                .find(|part| can_make(part) && self.folder_of(part).is_some() && !self.has(part))
+                .find(|part| can_make(part) && self.is_missing(part))
                 .cloned()
         })
     }

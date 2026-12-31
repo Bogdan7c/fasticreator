@@ -9,14 +9,14 @@ use super::WindowController;
 use crate::{
     identity::SystemIdentities,
     model::{identity::IdentitySource as _, ids::ClipId, ids::MediaId},
-    session::works::{Ticket, Works},
+    session::works::{Clerk, Ticket, Works},
     state::works::AwaitedWork,
     ui::notices,
 };
-use kernel::ProjectTurn;
+use kernel::{ProjectTurn, reasons};
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, ClientId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
+    Action, ClientId, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
     ServerMessage, Value, VariantId,
 };
 use serde::Serialize;
@@ -42,6 +42,22 @@ impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
     /// её не примут.
     pub fn order(&self, action: &str, input: &impl Serialize) -> Ticket {
+        self.order_with(action, input, |clerk, action| clerk.ask(action))
+    }
+
+    /// То же, но начнут её не раньше, чем кончится `first`. Кадров окна для этого не нужно.
+    pub fn order_after(&self, first: &Ticket, action: &str, input: &impl Serialize) -> Ticket {
+        self.order_with(action, input, |clerk, action| {
+            clerk.ask_after(first, action)
+        })
+    }
+
+    fn order_with(
+        &self,
+        action: &str,
+        input: &impl Serialize,
+        ask: impl FnOnce(&Clerk, Action) -> Ticket,
+    ) -> Ticket {
         let failed = |why: String| {
             eprintln!("Окно не заказало {action}: {why}");
             Ticket::refused(Refusal::new(RefusalCode::Failed))
@@ -52,12 +68,15 @@ impl WindowController {
         };
         match new_operation() {
             Ok(operation) => {
-                let ticket = self.clerk.ask(Action {
-                    operation,
-                    seen: Some(self.sight.event),
-                    action: action.to_owned(),
-                    input,
-                });
+                let ticket = ask(
+                    &self.clerk,
+                    Action {
+                        operation,
+                        seen: Some(self.sight.event),
+                        action: action.to_owned(),
+                        input,
+                    },
+                );
                 self.wanted.add(action, &ticket);
                 ticket
             }
@@ -68,6 +87,16 @@ impl WindowController {
     /// Как дела у просьбы и у работы, которая из неё вышла.
     pub fn work_state(&self, work: &Ticket) -> JobState {
         work.state(&self.session, self.link)
+    }
+
+    /// Как дела у работы заказа с этим местом.
+    pub fn look_at_nth_work(&self, work: &Ticket, at: usize) -> JobState {
+        work.look_at_nth(&self.session, self.link, at)
+    }
+
+    /// Останавливает её одну. `false` — просьба ещё не стала работами.
+    pub fn stop_nth_work(&self, work: &Ticket, at: usize) -> bool {
+        work.give_up_nth(&self.session, self.link, at)
     }
 
     /// Просьбы окна, которые ещё не кончились, в том порядке, в каком их сделали. `name_of` называет чужую программу.
@@ -91,6 +120,16 @@ impl WindowController {
     /// Останавливает работу. Кончилась сама — останавливать нечего.
     pub fn stop_work(&self, work: &Ticket) {
         work.give_up(&self.session, self.link);
+    }
+
+    /// То же для работы, которую заказало не окно или заказало давно: её знают по номеру. Кончилась раньше — останавливать нечего.
+    pub fn cancel_job(&self, job: JobId) {
+        let Err(refusal) = self.session.cancel_job(self.link, job) else {
+            return;
+        };
+        if refusal.reason.as_deref() != Some(reasons::JOB_IS_OVER) {
+            eprintln!("Работу не отменить: {:?}", refusal.reason);
+        }
     }
 
     /// Почему работа кончилась ничем. Имён в отказе нет, только номера: у заказчика может не быть права на них. Окно же узнаёт предмет по

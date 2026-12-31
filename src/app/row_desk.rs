@@ -15,12 +15,14 @@ use crate::{
         project::{OutsideEdit, Project, SequenceId},
         table::Table,
     },
+    session::services::media::pages::followed::Followed,
     state::row_maker::RowPlan,
     ui::{export::RowFile, inspector::LivePreview, notices, tables::RowAction},
 };
 use property::Id;
 use std::{
-    collections::BTreeMap,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -42,8 +44,14 @@ struct Asked {
 #[derive(Default)]
 pub(super) struct RowDesk {
     known: Option<(Asked, RowPlan)>,
-    /// Когда проверка кончилась: файлы на диске за это время могли появиться.
-    checked_at: Option<Instant>,
+    /// Картинки, которых в проекте нет: на диск за ними смотрит служба.
+    looked_for: BTreeSet<PathBuf>,
+    /// Проверка встретила файл, о котором ещё не ответили.
+    has_unanswered: bool,
+    /// Строки прошли все, и теперь ждут ответов: тогда их проверят заново.
+    is_waiting: bool,
+    /// Что о файлах было известно, когда проверяли: появилось новое — заново проверяют и строки с ненайденной картинкой.
+    seen_news: u64,
 }
 
 impl RowDesk {
@@ -58,17 +66,30 @@ impl EditorApp {
         let Some((asked, fields)) = self.asked_rows() else {
             self.rows.known = None;
             self.state.rows.shown = None;
+            if !std::mem::take(&mut self.rows.looked_for).is_empty() {
+                self.look_for_pictures();
+            }
             return;
         };
-        let pause = self.config.background.table_check_interval;
-        let is_stale = |rows: &RowDesk| rows.checked_at.is_some_and(|at| at.elapsed() > pause);
+        let pages = self.engine_ports.pages();
+        let news = pages.news();
+        let is_stale = news != self.rows.seen_news;
         let waits_for_files = |plan: &RowPlan| {
             let mut troubles = plan.rows.iter().flat_map(|fill| &fill.troubles);
             troubles.any(|trouble| matches!(trouble, Trouble::PictureMissing { .. }))
         };
-        let is_fresh = self.rows.known.as_ref().is_some_and(|(known, plan)| {
-            *known == asked && !(waits_for_files(plan) && is_stale(&self.rows))
-        });
+        let is_fresh =
+            self.rows.known.as_ref().is_some_and(|(known, plan)| {
+                *known == asked && !(waits_for_files(plan) && is_stale)
+            });
+        if is_fresh && self.rows.is_waiting {
+            let mut files = self.rows.looked_for.iter();
+            if files.any(|file| pages.is_there(file).is_none()) {
+                // Об ответе скажут: окно разбудят.
+                return;
+            }
+            self.rows.is_waiting = false;
+        }
         let document = &self.controller.known();
         let Some(table) = document.tables().get(asked.table) else {
             return;
@@ -83,25 +104,52 @@ impl EditorApp {
                 total,
             };
             self.rows.known = Some((asked, plan));
-            self.rows.checked_at = None;
+            self.rows.seen_news = news;
+            self.rows.looked_for.clear();
+            self.rows.has_unanswered = false;
+            self.rows.is_waiting = false;
         }
         let Some((asked, plan)) = &mut self.rows.known else {
             return;
         };
         let started = Instant::now();
-        let find = |cell: &str| find_picture(document, table, &asked.located, cell);
+        let has_unanswered = Cell::new(false);
+        let pictures = Pictures {
+            document,
+            table,
+            located: &asked.located,
+            real_paths: &self.real_paths,
+            pages,
+            looked_for: RefCell::new(&mut self.rows.looked_for),
+            has_unanswered: &has_unanswered,
+        };
+        let find = |cell: &str| pictures.find(cell);
         while !plan.is_checked() && started.elapsed() < CHECK_BUDGET {
             let row = plan.rows.len();
             let fill = checked_row(document, plan.clip, &plan.fields, table, row, &find);
             plan.rows.push(fill);
         }
+        // Проверка идёт не один кадр, и встретить такой файл могли в прошлом.
+        self.rows.has_unanswered |= has_unanswered.get();
         if !plan.is_checked() {
             context.request_repaint();
-        } else if self.rows.checked_at.is_none() {
-            self.rows.checked_at = Some(Instant::now());
+        } else {
+            if std::mem::take(&mut self.rows.has_unanswered) {
+                // Ответы вот-вот придут: до них строки не зовут ни готовыми, ни плохими.
+                plan.rows.clear();
+                self.rows.is_waiting = true;
+            }
+            self.look_for_pictures();
         }
         let shown = self.state.rows.shown;
         self.state.rows.shown = shown.filter(|row| *row < total);
+    }
+
+    /// Просит смотреть на диск за этими файлами. Появится какой-нибудь или пропадёт — окно разбудят.
+    fn look_for_pictures(&self) {
+        let every = self.workspace.settings().files_checked_every();
+        let files = &self.rows.looked_for;
+        self.engine_ports.pages().look_for(files, every);
     }
 
     fn asked_rows(&self) -> Option<(Asked, Vec<Field>)> {
@@ -152,7 +200,8 @@ impl EditorApp {
     /// Человек показал картинку, которой не нашлось.
     pub(super) fn locate_row_picture(&mut self, cell: String, file: PathBuf) {
         self.state.rows.located.insert(cell, file.clone());
-        let is_known = media_at(self.controller.document(), &file).is_some();
+        let known = self.real_paths.get(&file).unwrap_or(&file);
+        let is_known = media_at(self.controller.document(), known).is_some();
         if !is_known {
             self.bring_files(&[file], UseOf::AnotherThing);
         }
@@ -217,6 +266,7 @@ impl EditorApp {
         let template = self.state.rows.template.clone().unwrap_or_else(usual);
         let names = NameTemplate::new(&template).names(table, plan.ready());
         let files = plan.ready().zip(names).map(|(row, name)| RowFile {
+            row,
             name,
             fill: FilledRow {
                 clip: plan.clip,
@@ -265,49 +315,70 @@ fn checked_row(
     fill
 }
 
-/// Ищет картинку ячейки: показанный человеком файл, потом библиотека, потом папка самой таблицы.
-fn find_picture(
-    document: &Project,
-    table: &Table,
-    located: &BTreeMap<String, PathBuf>,
-    cell: &str,
-) -> FoundPicture {
-    if let Some(file) = located.get(cell) {
-        return found_at(document, file);
+/// Где ищут картинки строк.
+struct Pictures<'a> {
+    document: &'a Project,
+    table: &'a Table,
+    /// Файлы, которые показал человек.
+    located: &'a BTreeMap<String, PathBuf>,
+    /// Под каким именем файл знает проект.
+    real_paths: &'a BTreeMap<PathBuf, PathBuf>,
+    pages: &'a Followed,
+    looked_for: RefCell<&'a mut BTreeSet<PathBuf>>,
+    /// О каком-то файле ещё не ответили.
+    has_unanswered: &'a Cell<bool>,
+}
+
+impl Pictures<'_> {
+    /// Картинка ячейки: показанный человеком файл, потом библиотека, потом папка самой таблицы.
+    fn find(&self, cell: &str) -> FoundPicture {
+        if let Some(file) = self.located.get(cell) {
+            return self.at(file);
+        }
+        let written = Path::new(cell);
+        let file = self.table.file();
+        let folder = file.and_then(|file| Path::new(&file.path).parent());
+        let beside = folder.map(|folder| folder.join(written));
+        if let Some(file) = beside
+            .as_deref()
+            .or(written.is_absolute().then_some(written))
+        {
+            let found = self.at(file);
+            if found != FoundPicture::Missing {
+                return found;
+            }
+        }
+        // По имени: файл могли ввезти из другой папки.
+        let name = written.file_name().unwrap_or(written.as_os_str());
+        let mut sources = self.document.media_sources().iter();
+        let named = sources.find(|source| {
+            let path = source.asset_path().map(Path::new);
+            path.and_then(Path::file_name) == Some(name) || source.name() == cell
+        });
+        named.map_or(FoundPicture::Missing, |source| {
+            FoundPicture::InLibrary(source.id())
+        })
     }
-    let written = Path::new(cell);
-    let folder = table.file().and_then(|file| Path::new(&file.path).parent());
-    let beside = folder.map(|folder| folder.join(written));
-    if let Some(file) = beside
-        .as_deref()
-        .or(written.is_absolute().then_some(written))
-    {
-        let found = found_at(document, file);
-        if found != FoundPicture::Missing {
-            return found;
+
+    /// Этот самый файл. Лежит ли он на диске, спрашивают у службы, а она отвечает по памяти.
+    fn at(&self, file: &Path) -> FoundPicture {
+        let known = self.real_paths.get(file).map_or(file, PathBuf::as_path);
+        if let Some(media) = media_at(self.document, known) {
+            return FoundPicture::InLibrary(media);
+        }
+        self.looked_for.borrow_mut().insert(file.to_owned());
+        match self.pages.is_there(file) {
+            Some(true) => FoundPicture::OnDisk(file.to_owned()),
+            Some(false) => FoundPicture::Missing,
+            None => {
+                self.has_unanswered.set(true);
+                FoundPicture::Missing
+            }
         }
     }
-    // По имени: файл могли ввезти из другой папки.
-    let name = written.file_name().unwrap_or(written.as_os_str());
-    let mut sources = document.media_sources().iter();
-    let named = sources.find(|source| {
-        let path = source.asset_path().map(Path::new);
-        path.and_then(Path::file_name) == Some(name) || source.name() == cell
-    });
-    named.map_or(FoundPicture::Missing, |source| {
-        FoundPicture::InLibrary(source.id())
-    })
 }
 
-fn found_at(document: &Project, file: &Path) -> FoundPicture {
-    match media_at(document, file) {
-        Some(media) => FoundPicture::InLibrary(media),
-        None if file.is_file() => FoundPicture::OnDisk(file.to_owned()),
-        None => FoundPicture::Missing,
-    }
-}
-
-pub(super) fn media_at(document: &Project, file: &Path) -> Option<MediaId> {
+fn media_at(document: &Project, file: &Path) -> Option<MediaId> {
     let mut sources = document.media_sources().iter();
     let known = sources.find(|source| {
         source

@@ -23,7 +23,7 @@ use media_engine::{
     detail::DetailLook,
     error::EngineError,
     smooth::SmoothLook,
-    time::{FrameRate, MediaRange, MediaTime},
+    time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{Cutout, ShownTakes, Takes, Timeline, VeilNeed},
 };
 use serde::{Deserialize, Serialize};
@@ -116,10 +116,10 @@ pub fn masks_shown_in(
         denominator,
     };
     let [start, end] = [part.start_ticks, part.end_ticks].map(MediaTime::from_ticks);
-    let range = MediaRange::new(start, end);
+    let frames = Frames::of_film(MediaRange::new(start, end), rate);
     Ok(ShownMasks {
-        cutouts: timeline.takes_within(range, rate),
-        veils: timeline.veils_within(range, rate),
+        cutouts: timeline.takes_for(&frames),
+        veils: timeline.veils_for(&frames),
     })
 }
 

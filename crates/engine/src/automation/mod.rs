@@ -6,8 +6,10 @@
 mod hearing;
 mod roles;
 mod speech;
+mod waves;
 
 pub use hearing::{Hearing, hear_out, listen_to};
+pub use waves::FILES_KEPT;
 
 use super::plan::{MontagePlan, PlaybackPlan, track::PlaybackClip};
 use super::timeline::{to_media_time, to_project_time};

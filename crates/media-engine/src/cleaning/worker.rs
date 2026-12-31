@@ -1,4 +1,6 @@
-//! Работник, который чистит нужные минуты в фоне, и та же работа сразу — для экспорта.
+//! Чистка нужных минут: по одной — когда готовят впрок, и всех сразу — для экспорта.
+//!
+//! Своего потока здесь нет: работают в потоке того, кто попросил, и он же решает, какую минуту чистить следующей.
 use super::{
     PIECE, Piece, RATE, SEAM, shelf,
     shelf::{CleanPiece, VoiceFolder},
@@ -12,12 +14,8 @@ use crate::{
 };
 use neural::{Neural, Urgency, voice::CleanVoice};
 use std::{
-    collections::{HashMap, HashSet},
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread::JoinHandle,
+    collections::HashSet,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -29,193 +27,47 @@ const AFTER: i64 = RATE as i64 / 10;
 /// Как часто проверять, нужен ли ещё ответ.
 const CHECK: Duration = Duration::from_millis(30);
 
-/// Как идёт очистка клипа.
-#[derive(Clone, Debug, PartialEq)]
-pub enum CleaningProgress {
-    /// Готовая доля, от нуля до единицы.
-    Working(f32),
-    Ready,
-    Failed(EngineError),
+/// Чиста ли уже эта минута файла: лежит она на полке. Ходит на диск; недоступный файл чистым не бывает.
+pub fn is_clean(voice: &VoiceFile, minute: u64) -> bool {
+    VoiceFolder::of(voice).is_ok_and(|folder| folder.has(Piece(minute)))
 }
 
-/// Кусок одного файла.
-type Place = (VoiceFile, Piece);
-
-#[derive(Default)]
-struct State {
-    needs: Vec<VoiceNeed>,
-    ready: HashSet<Place>,
-    /// Файлы, с которыми не вышло. Пока клип просит то же самое, повторять незачем.
-    failed: HashMap<VoiceFile, EngineError>,
-    /// Что считается сейчас и какая доля готова.
-    current: Option<(Place, f32)>,
-    is_closed: bool,
+/// Чистая минута, которой на полке ещё нет.
+#[must_use = "минута пропадёт, если не положить её на полку"]
+pub struct CleanMinute {
+    voice: VoiceFile,
+    piece: Piece,
+    clean: CleanPiece,
 }
 
-impl State {
-    /// Первый нужный кусок, которого ещё нет.
-    fn next(&self) -> Option<Place> {
-        let mut places = self.needs.iter().flat_map(|need| {
-            let pieces = need.pieces.iter();
-            pieces.map(|piece| (need.voice.clone(), *piece))
-        });
-        places.find(|place| !self.failed.contains_key(&place.0) && !self.ready.contains(place))
-    }
-
-    fn is_wanted(&self, (voice, piece): &Place) -> bool {
-        let mut needs = self.needs.iter();
-        !self.is_closed && needs.any(|need| need.voice == *voice && need.pieces.contains(piece))
-    }
-
-    fn progress(&self, clip: u64) -> Option<CleaningProgress> {
-        let need = self.needs.iter().find(|need| need.clip == clip)?;
-        if let Some(error) = self.failed.get(&need.voice) {
-            return Some(CleaningProgress::Failed(error.clone()));
-        }
-        let done: f32 = need
-            .pieces
-            .iter()
-            .map(|piece| {
-                let place = (need.voice.clone(), *piece);
-                match &self.current {
-                    _ if self.ready.contains(&place) => 1.0,
-                    Some((current, share)) if *current == place => *share,
-                    _ => 0.0,
-                }
-            })
-            .sum();
-        let share = done / need.pieces.len().max(1) as f32;
-        Some(if share >= 1.0 {
-            CleaningProgress::Ready
-        } else {
-            CleaningProgress::Working(share)
-        })
-    }
+/// Чистит минуту файла. `watch` получает готовую долю и отвечает, нужен ли ещё ответ. На полку минуту кладут отдельно: пока её считали, полку могли и очистить.
+pub fn clean_minute(
+    neural: &Neural,
+    voice: &VoiceFile,
+    minute: u64,
+    watch: &mut dyn FnMut(f32) -> bool,
+) -> Result<CleanMinute> {
+    let piece = Piece(minute);
+    let clean = clean_piece(neural, voice, piece, watch)?;
+    let voice = voice.clone();
+    Ok(CleanMinute {
+        voice,
+        piece,
+        clean,
+    })
 }
 
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        // Под замком только списки: паника соседа их не портит.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Чистит голоса монтажа в своём потоке. Окно говорит, что нужно, и спрашивает, как дела.
-pub struct VoiceCleaner {
-    shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl VoiceCleaner {
-    /// `shelf_limit` — сколько байт на диске может занимать чистый звук. `on_change` зовётся
-    /// с потока работника, когда готов ещё кусок или что-то не вышло.
-    pub fn start(
-        neural: Neural,
-        shelf_limit: u64,
-        on_change: impl Fn() + Send + 'static,
-    ) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared::default());
-        let known = shared.clone();
-        let worker = std::thread::Builder::new()
-            .name("voice-cleaner".into())
-            .spawn(move || {
-                while let Some(place) = wait_for_work(&known) {
-                    fulfil(&known, &neural, place, shelf_limit);
-                    on_change();
-                }
-            })?;
-        Ok(Self {
-            shared,
-            worker: Some(worker),
-        })
-    }
-
-    /// Говорит, что нужно теперь. Прежние просьбы забываются, а кусок, который больше не
-    /// нужен, бросается на полпути.
-    pub fn want(&self, needs: Vec<VoiceNeed>) {
-        let mut state = self.shared.lock();
-        if state.needs == needs {
-            return;
-        }
-        state
-            .failed
-            .retain(|voice, _| needs.iter().any(|need| need.voice == *voice));
-        state.needs = needs;
-        self.shared.changed.notify_all();
-    }
-
-    /// Как идёт очистка клипа. `None`: клип о ней не просил.
-    pub fn progress(&self, clip: u64) -> Option<CleaningProgress> {
-        self.shared.lock().progress(clip)
-    }
-}
-
-impl Drop for VoiceCleaner {
-    fn drop(&mut self) {
-        self.shared.lock().is_closed = true;
-        self.shared.changed.notify_all();
-        let worker = self.worker.take();
-        if worker.is_some_and(|worker| worker.join().is_err()) {
-            eprintln!("Поток очистки голоса закончился паникой");
-        }
-    }
-}
-
-/// Ждёт следующий кусок. `None`: пора закрываться.
-fn wait_for_work(shared: &Shared) -> Option<Place> {
-    let mut state = shared.lock();
-    loop {
-        if state.is_closed {
-            return None;
-        }
-        if let Some(place) = state.next() {
-            state.current = Some((place.clone(), 0.0));
-            return Some(place);
-        }
-        state = shared
-            .changed
-            .wait(state)
-            .unwrap_or_else(PoisonError::into_inner);
-    }
-}
-
-/// Готовит кусок и записывает, чем кончилось.
-fn fulfil(shared: &Shared, neural: &Neural, place: Place, shelf_limit: u64) {
-    let (voice, piece) = &place;
-    let outcome = VoiceFolder::of(voice).and_then(|folder| {
+impl CleanMinute {
+    /// Кладёт минуту на полку. `shelf_limit` — сколько байт на диске может занимать чистый звук.
+    pub fn keep(self, shelf_limit: u64) -> Result<()> {
+        let folder = VoiceFolder::of(&self.voice)?;
         folder.claim()?;
-        if folder.has(*piece) {
-            return Ok(());
-        }
-        let mut watch = |share| {
-            let mut state = shared.lock();
-            state.current = Some((place.clone(), share));
-            state.is_wanted(&place)
-        };
-        clean_piece(neural, voice, &folder, *piece, &mut watch)?;
-        if let Err(error) = shelf::tidy(voice.shelf.folder(), shelf_limit) {
+        folder.write(self.piece, &self.clean)?;
+        if let Err(error) = shelf::tidy(self.voice.shelf.folder(), shelf_limit) {
             // Работе это не мешает: место освободится в следующий раз.
             eprintln!("Старый чистый звук не удалён: {error}");
         }
         Ok(())
-    });
-    let mut state = shared.lock();
-    state.current = None;
-    match outcome {
-        Ok(()) => {
-            state.ready.insert(place);
-        }
-        Err(EngineError::Cancelled) => {}
-        Err(error) => {
-            eprintln!("Голос {} не очищен: {error}", voice.source.display());
-            state.failed.insert(place.0, error);
-        }
     }
 }
 
@@ -245,20 +97,20 @@ pub fn clean_now(
             !cancel.load(Ordering::Relaxed)
         };
         let folder = VoiceFolder::of(voice)?;
-        clean_piece(neural, voice, &folder, piece, &mut watch)?;
+        let clean = clean_piece(neural, voice, piece, &mut watch)?;
+        folder.write(piece, &clean)?;
     }
     Ok(())
 }
 
-/// Читает минуту файла с разгоном, чистит и кладёт на диск. `watch` получает готовую долю и
+/// Читает минуту файла с разгоном и чистит. `watch` получает готовую долю и
 /// отвечает, нужен ли ещё ответ.
 fn clean_piece(
     neural: &Neural,
     voice: &VoiceFile,
-    folder: &VoiceFolder,
     piece: Piece,
     watch: &mut dyn FnMut(f32) -> bool,
-) -> Result<()> {
+) -> Result<CleanPiece> {
     let format = format_of(voice);
     let channels = usize::from(format.channels);
     let from = (piece.start() - LEAD).max(0);
@@ -308,13 +160,10 @@ fn clean_piece(
     let samples = (0..length)
         .flat_map(|index| clean.iter().map(move |channel| channel[index]))
         .collect();
-    folder.write(
-        piece,
-        &CleanPiece {
-            channels: clean.len() as u32,
-            samples,
-        },
-    )
+    Ok(CleanPiece {
+        channels: clean.len() as u32,
+        samples,
+    })
 }
 
 /// Каналы по отдельности. Одинаковые каналы чистятся один раз: так звучит почти любой

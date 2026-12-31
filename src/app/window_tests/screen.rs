@@ -8,11 +8,11 @@ use crate::{
     },
     engine::{mask_making::fake::MakingProgress, to_media_time},
     model::sound_care::VoiceCare,
+    session::services::media::fake::VoiceAnswer,
 };
 use egui::{Event, Modifiers, PointerButton};
 use media_engine::{
     audio::{Loudness, SoundLevels, TrackLevel},
-    cleaning::CleaningProgress,
     error::EngineError,
     render::{FrameRenderer, RenderPace},
     stacks::Lack,
@@ -362,23 +362,55 @@ fn a_mask_is_awaited_only_while_somebody_cuts_it() {
     assert_eq!(told(&mut desk), [mask(), mask()]);
 }
 
-/// Голос под плейхедом ещё чистят, и программа слышит об этом то же, что человек видит в инспекторе. Вычистили — ждать нечего.
+/// Голос под плейхедом ещё чистят, и программа слышит об этом то же, что человек видит в инспекторе. Вычистили — ждать нечего. Не вышло — тоже нечего: сама служба второй
+/// раз не возьмётся, и вместо ожидания названа причина.
 #[test]
-fn a_voice_that_is_not_clean_yet_is_awaited() {
+fn a_voice_is_awaited_only_while_it_is_being_cleaned() {
     let mut desk = Desk::new();
+    let voices = desk.app().fake_voices.clone();
+    voices.answer(VoiceAnswer::Stuck(0.5));
     let voice = desk.bench.window.clips(TrackKind::Audio)[0].id();
     let care = VoiceCare::default().with_cleaning(100.0);
-    desk.run(EditorCommand::SetClipVoiceCare { clip: voice, care });
-    let voices = desk.app().fake_voices.clone();
-    let mut awaited = |progress| {
-        voices.state().progress.insert(voice, progress);
+    let cleans = |desk: &mut Desk, care| {
+        desk.run(EditorCommand::SetClipVoiceCare { clip: voice, care });
         desk.window().seek(1.0);
-        desk.app().window_reached_screen();
-        desk.shown()["awaits"].clone()
     };
-    assert_eq!(
-        awaited(CleaningProgress::Working(0.5)),
-        json!(["clean_voice"])
-    );
-    assert_eq!(awaited(CleaningProgress::Ready), json!([]));
+    let told = |desk: &mut Desk| {
+        desk.app().window_reached_screen();
+        desk.app().tell_screen();
+        let shown = desk.shown();
+        [&shown["awaits"], &shown["failed_voices"]].map(Value::clone)
+    };
+    let begins = |desk: &mut Desk, times: usize| {
+        let voices = voices.clone();
+        desk.window()
+            .wait_until("очистки", move |_| voices.asked().len() == times);
+    };
+    cleans(&mut desk, care);
+    begins(&mut desk, 1);
+    assert_eq!(told(&mut desk), [json!(["clean_voice"]), json!([])]);
+
+    voices.answer(VoiceAnswer::Failed(EngineError::Neural(
+        "нет памяти".into(),
+    )));
+    desk.window().wait_until("неудачи", |window| {
+        window.app().engine_ports.voices().failures() == 1
+    });
+    let [awaits, failed] = told(&mut desk);
+    assert_eq!(awaits, json!([]), "второго раза не будет");
+    assert_eq!(failed[0]["clip"], json!(clip(voice)));
+    assert!(failed[0]["refusal"]["reason"].is_string(), "{failed}");
+
+    // Человек выключил очистку и включил снова — это новая попытка, и теперь она удалась.
+    voices.answer(VoiceAnswer::Cleaned);
+    cleans(&mut desk, VoiceCare::default());
+    desk.window().wait_until("неудачу забыли", |window| {
+        window.app().engine_ports.voices().failures() == 0
+    });
+    cleans(&mut desk, care);
+    begins(&mut desk, 2);
+    desk.window().wait_until("чистого голоса", |window| {
+        !window.app().noisy_voices().is_awaited
+    });
+    assert_eq!(told(&mut desk), [json!([]), json!([])]);
 }

@@ -4,10 +4,10 @@
 //! процессорный эталон с обычными настройками: окно и помощники обязаны услышать одно и то же до последнего разряда, иначе
 //! кадр, посчитанный впрок, не сойдётся с показанным.
 use super::{
-    ears::spectrum_of,
+    ears::{PEAKS_PER_SECOND, spectrum_of},
     plan::track::PlaybackClip,
     sound_graphs::{SoundChoices, SoundGraphs},
-    timeline::{instrument_alone, to_media_range},
+    timeline::{instrument_alone, to_media_range, to_project_time},
 };
 use crate::{
     media::payload::{Waveform, WaveformPeak},
@@ -17,54 +17,42 @@ use crate::{
         time::{Time, TimeRange},
     },
 };
-use media_engine::{
-    analysis::listen_to_montage, error::EngineError, playback::Wake, timeline::Timeline,
-};
-use std::{
-    collections::HashMap,
-    fmt::{Debug, Formatter},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
-    },
-};
-
-/// Точек волны в секунде: столько же, сколько у файла, поэтому рисуют их одинаково.
-pub(crate) const PEAKS_PER_SECOND: u32 = super::provider::WAVEFORM_PEAKS_PER_SECOND;
+use media_engine::{analysis::listen_to_montage, error::EngineError, timeline::Timeline};
+use std::sync::Arc;
 
 /// Что слышно в клипе с инструментом. Время идёт от начала клипа.
 #[derive(Clone, Debug)]
 pub struct MadeSound {
     /// Огибающая того же вида, что у файла.
-    #[cfg_attr(not(test), expect(dead_code, reason = "нарисует её клип с нотами"))]
-    pub(crate) waveform: Waveform,
+    pub waveform: Waveform,
     /// Сила частот: под неё двигаются клипы.
     pub spectrum: Arc<dyn SoundSpectrum>,
 }
 
-/// Слушает инструмент с приметой `key`. `None` — играть за него некому или нечего.
-pub(crate) fn listen(
+/// Слушает инструмент с приметой `key` из проекта под звуком. `None` — играть за него некому или нечего. На каждом куске у `should_stop` спрашивают, не пора ли
+/// бросить, и говорят, сколько уже прослушано.
+pub fn listen(
     project: &Project,
     key: PlayedKey,
-    cancel: &AtomicBool,
+    should_stop: impl Fn(Time) -> bool,
 ) -> Result<Option<MadeSound>, EngineError> {
     let graphs = SoundGraphs::on_processor(SoundChoices::default());
     let clip = project.player_of(key);
     let clip = clip.and_then(|(place, clip)| PlaybackClip::player_in(project, place, clip));
     let montage = clip.and_then(|clip| Some((instrument_alone(&clip, &graphs)?, clip.timeline())));
     montage
-        .map(|(montage, within)| hear(&montage, within, cancel))
+        .map(|(montage, within)| hear(&montage, within, should_stop))
         .transpose()
 }
 
 fn hear(
     montage: &Timeline,
     within: TimeRange,
-    cancel: &AtomicBool,
+    should_stop: impl Fn(Time) -> bool,
 ) -> Result<MadeSound, EngineError> {
     let range = to_media_range(within);
-    let heard = listen_to_montage(montage, range, PEAKS_PER_SECOND, cancel)?;
+    let should_stop = |heard| should_stop(to_project_time(heard));
+    let heard = listen_to_montage(montage, range, PEAKS_PER_SECOND, should_stop)?;
     let peaks = heard.sound.peaks.into_iter();
     let peaks = peaks.map(|peak| WaveformPeak::new(-peak, peak)).collect();
     let length = TimeRange::new(Time::ZERO, within.duration())
@@ -73,129 +61,6 @@ fn hear(
         waveform: Waveform::new(length, peaks).with_loudness(heard.sound.loudness),
         spectrum: spectrum_of(Arc::new(heard.bands)),
     })
-}
-
-/// Больше послушанного не держат: ноту ведут мышью, и каждый её шаг — другой звук. Это предел памяти, а не вкуса.
-const MOST_KEPT: usize = 256;
-
-/// Слушает инструменты открытого проекта в своём потоке. Пока никто не просил, потока нет.
-pub struct MadeSounds {
-    wake: Wake,
-    /// `None` вместо звука — его не получилось послушать, и просить снова незачем.
-    ready: HashMap<PlayedKey, Option<Arc<MadeSound>>>,
-    /// Что слушают сейчас и как это остановить.
-    active: HashMap<PlayedKey, Arc<AtomicBool>>,
-    listener: Option<Listener>,
-}
-
-struct Listener {
-    orders: Sender<Order>,
-    answers: Receiver<Answer>,
-}
-
-struct Order {
-    project: Project,
-    key: PlayedKey,
-    cancelled: Arc<AtomicBool>,
-}
-
-type Answer = (PlayedKey, Option<Arc<MadeSound>>);
-
-impl MadeSounds {
-    pub fn new(wake: Wake) -> Self {
-        Self {
-            wake,
-            ready: HashMap::new(),
-            active: HashMap::new(),
-            listener: None,
-        }
-    }
-
-    /// Просит послушать эти звуки проекта. Прежние просьбы, которых здесь нет, отменяются.
-    pub fn want(&mut self, project: &Project, wanted: &[PlayedKey]) {
-        self.active.retain(|key, cancelled| {
-            let is_wanted = wanted.contains(key);
-            cancelled.fetch_or(!is_wanted, Ordering::Relaxed);
-            is_wanted
-        });
-        if self.ready.len() > MOST_KEPT {
-            self.ready.retain(|key, _| wanted.contains(key));
-        }
-        for key in wanted {
-            if self.ready.contains_key(key) || self.active.contains_key(key) {
-                continue;
-            }
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let order = Order {
-                project: project.clone(),
-                key: *key,
-                cancelled: cancelled.clone(),
-            };
-            let wake = &self.wake;
-            let listener = self
-                .listener
-                .get_or_insert_with(|| Listener::start(wake.clone()));
-            if listener.orders.send(order).is_ok() {
-                self.active.insert(*key, cancelled);
-            } else {
-                // Поток не запустился или упал: об этом уже сказано, и без звука живут.
-                self.ready.insert(*key, None);
-            }
-        }
-    }
-
-    /// Забирает послушанное с прошлого раза.
-    pub fn follow(&mut self) {
-        let answers = self.listener.iter().flat_map(|own| own.answers.try_iter());
-        for (key, sound) in answers {
-            self.active.remove(&key);
-            self.ready.insert(key, sound);
-        }
-    }
-
-    /// Звук с такой приметой: и волна для таймлайна, и частоты. `None` — ещё не готов, просят его через [`Self::want`];
-    /// `Some(None)` — послушать не вышло.
-    pub fn sound(&self, key: PlayedKey) -> Option<Option<&Arc<MadeSound>>> {
-        self.ready.get(&key).map(Option::as_ref)
-    }
-}
-
-impl Listener {
-    fn start(wake: Wake) -> Self {
-        let (orders, waiting) = channel::<Order>();
-        let (sender, answers) = channel();
-        let started = std::thread::Builder::new()
-            .name("made-sounds".into())
-            .spawn(move || {
-                for order in waiting {
-                    let sound = match listen(&order.project, order.key, &order.cancelled) {
-                        Ok(sound) => sound.map(Arc::new),
-                        Err(EngineError::Cancelled) => continue,
-                        Err(error) => {
-                            eprintln!("Инструмент не удалось послушать: {error}");
-                            None
-                        }
-                    };
-                    if sender.send((order.key, sound)).is_err() {
-                        return;
-                    }
-                    wake();
-                }
-            });
-        if let Err(error) = started {
-            eprintln!("Инструменты никто не слушает: поток не запустился: {error}");
-        }
-        Self { orders, answers }
-    }
-}
-
-impl Debug for MadeSounds {
-    fn fmt(&self, out: &mut Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("MadeSounds")
-            .field("ready", &self.ready.len())
-            .field("active", &self.active.len())
-            .finish_non_exhaustive()
-    }
 }
 
 #[cfg(test)]
@@ -208,7 +73,7 @@ mod tests {
     };
     use protocol::ObjectId;
     use serde_json::json;
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::atomic::AtomicBool;
 
     /// Барабан бьёт каждую секунду; клип начинается со второй.
     fn drums() -> Project {
@@ -229,7 +94,7 @@ mod tests {
     #[test]
     fn the_wave_rises_where_the_notes_are() {
         let project = drums();
-        let sound = listen(&project, key_of(&project), &AtomicBool::new(false));
+        let sound = listen(&project, key_of(&project), |_| false);
         let sound = sound.unwrap().unwrap();
         let peaks = sound.waveform.peaks();
         assert_eq!(peaks.len(), 4 * PEAKS_PER_SECOND as usize);
@@ -249,38 +114,29 @@ mod tests {
         assert!(low[52] > 100.0 * low[40].max(1e-9));
     }
 
-    /// Одно и то же слушают один раз, а поправленную ноту — заново. Прошлую просьбу при этом бросают.
+    /// Клип сделали вдесятеро тише: примета у звука другая, и слушают его заново.
     #[test]
-    fn the_listener_answers_what_is_wanted_now() {
-        let (told, news) = mpsc::channel();
-        let told = std::sync::Mutex::new(told);
-        let wake: Wake = Arc::new(move || told.lock().unwrap().send(()).unwrap());
-        let mut sounds = MadeSounds::new(wake);
+    fn a_quieter_knob_is_another_sound() {
         let first = drums();
         let key = key_of(&first);
-        sounds.want(&first, &[key]);
-        assert!(sounds.sound(key).is_none());
-        news.recv_timeout(Duration::from_secs(60)).unwrap();
-        sounds.follow();
-        let heard = sounds.sound(key).flatten().unwrap().clone();
-        sounds.want(&first, &[key]);
-        assert!(sounds.active.is_empty(), "второй раз не слушают");
-
         let clip = ObjectId::Clip(clip_named(&first, "Барабан").value()).to_string();
         let moved = json!([{"op": "key.set", "input": {
             "clip": clip, "knob": "instrument.level", "at": "0s", "value": 10}}]);
         let second = after(&first, moved);
         let other = key_of(&second);
         assert_ne!(key, other);
-        sounds.want(&second, &[other]);
-        news.recv_timeout(Duration::from_secs(60)).unwrap();
-        sounds.follow();
-        let quiet = sounds.sound(other).flatten().unwrap();
-        let peak = |sound: &MadeSound| {
+        assert!(
+            listen(&second, key, |_| false).unwrap().is_none(),
+            "прежнего звука больше нет"
+        );
+        let peak = |project: &Project, key| {
+            let sound = listen(project, key, |_| false).unwrap().unwrap();
             let peaks = sound.waveform.peaks().iter();
             peaks.map(WaveformPeak::max).fold(0.0, f32::max)
         };
-        assert!(peak(quiet) < 0.5 * peak(&heard));
+        assert!(peak(&second, other) < 0.5 * peak(&first, key));
+        let stopped = listen(&first, key, |_| true);
+        assert!(matches!(stopped, Err(EngineError::Cancelled)));
     }
 
     /// Помощник слышит инструмент сам и слышит то же, что окно: под удар титр прыгает и у него.

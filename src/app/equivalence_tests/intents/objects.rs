@@ -51,7 +51,7 @@ const ON_LABEL: Intent = Intent {
             "surface": corners,
             "attach": { "who": { "clip": id(start.title) }, "at": "2s" },
         });
-        speaker.work("tracking.object.search", input)
+        speaker.work("tracking.object.search", input).map(drop)
     },
     ends: DONE,
 };
@@ -76,7 +76,7 @@ const LOST_CAR: Intent = Intent {
             "object": format!("tracked_object:{}", car.value()),
             "at": "1s",
         });
-        speaker.work("tracking.object.repair", input)
+        speaker.work("tracking.object.repair", input).map(drop)
     },
     ends: DONE,
 };
@@ -132,7 +132,8 @@ const CUT_AGAIN: Intent = Intent {
     program: |speaker, start| {
         let (clip, mask) = start.shown_object();
         let mask = format!("mask:{}", mask.value());
-        speaker.work("masks.cut_out", json!({ "clip": id(clip), "mask": mask }))
+        let input = json!({ "clip": id(clip), "mask": mask });
+        speaker.work("masks.cut_out", input).map(drop)
     },
     ends: Ends::Told {
         by: "masks.progress",

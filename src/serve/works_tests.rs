@@ -1,12 +1,15 @@
 //! Службы глазами чужой программы за настоящим каналом: заказ, доля, итог, отказ и конец.
 use super::*;
 use crate::{
+    effect_trial::{Outcome, Refusal as Trouble},
     model::{
         ids::MediaId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         settings::FrameSize,
     },
-    session::works::fake::{short_voice, spoken_film, voice},
+    session::services::media::fake::{SUN, film_with_captions},
+    session::works::fake::{short_voice, spoken_film, titled_film, voice},
+    test_support::sample_effect,
 };
 use client::{
     News, Ordered,
@@ -176,6 +179,126 @@ fn a_found_file_must_be_allowed_and_must_fit() {
     assert_eq!(Path::new(&path_of(media)), real);
 }
 
+/// Окна нет, а субтитры лежат в файле. Чужой файл под этим именем цел, пока программа не согласилась заменить именно его; вне своей папки она не пишет.
+#[test]
+fn a_program_saves_captions() {
+    let bench = Bench::with(film_with_captions());
+    let client = bench.connect();
+    let target = bench.folder.file("film.srt");
+    let export = |input: serde_json::Value| {
+        let job = client.order("captions.export", input).unwrap().job;
+        client.wait_for_job(job, |_| ()).unwrap()
+    };
+    let read = || std::fs::read_to_string(&target).unwrap();
+    let job = export(json!({ "path": target }));
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    let written = read();
+    assert!(written.contains("00:00:01,000 --> 00:00:02,000\nраз два"));
+
+    std::fs::write(&target, "чужие").unwrap();
+    let job = export(json!({ "path": target }));
+    assert_eq!(why(&job), "works.place_taken");
+    assert_eq!(read(), "чужие");
+    let JobState::Failed { refusal } = job.state else {
+        unreachable!()
+    };
+    let agreed = &refusal.details["lies"];
+    let job = export(json!({ "path": target, "agreed": agreed }));
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    assert_eq!(read(), written);
+
+    let outside = TempDir::new("captions-outside").file("film.srt");
+    let job = export(json!({ "path": outside }));
+    assert_eq!(why(&job), "right.outside_folders");
+}
+
+/// Окна нет, а таблица ввезена и идёт за своим файлом. Файл пропал — причина читается, а таблица цела.
+#[test]
+fn a_program_imports_a_table_that_follows_its_file() {
+    let bench = Bench::new();
+    let client = bench.connect();
+    let file = bench.folder.file("cities.csv");
+    let write = |content: &str| std::fs::write(&file, content).unwrap();
+    write("City;People\nKyiv;2 950 000\nLviv;717 000\n");
+    let drawing = bench.folder.file("sun.svg");
+    std::fs::write(&drawing, SUN).unwrap();
+    let lost = bench.folder.file("lost.csv");
+    let ended = |action: &str, paths: &[&std::path::PathBuf]| -> Vec<Job> {
+        let ordered = client.order_all(action, json!({ "paths": paths })).unwrap();
+        let jobs = ordered.jobs.into_iter();
+        jobs.map(|job| client.wait_for_job(job, |_| ()).unwrap())
+            .collect()
+    };
+    let jobs = ended("table.import", &[&file, &lost]);
+    assert_eq!(why(&jobs[1]), "media.file_missing");
+    let JobState::Done { result } = &jobs[0].state else {
+        panic!("таблица не ввезена: {:?}", jobs[0]);
+    };
+    let told = result.as_ref().unwrap();
+    assert_eq!(told["rows"], 2);
+    let jobs = ended("drawing.import", &[&drawing]);
+    assert!(matches!(jobs[0].state, JobState::Done { .. }), "{jobs:?}");
+
+    let read = |query: &str, input: serde_json::Value| -> Vec<serde_json::Value> {
+        let pages = client.pages(query, input, Place::root(VariantId::MAIN));
+        let pages: Result<Vec<_>, _> = pages.collect();
+        let items = pages.unwrap().into_iter();
+        items
+            .flat_map(|page| page.items.as_array().unwrap().clone())
+            .collect()
+    };
+    let rows = || read("table.rows", json!({ "table": told["table"] })).len();
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert_eq!(rows(), 2);
+    write("City;People\nOdesa;1 010 000\n");
+    until("новой таблицы", &|| rows() == 1);
+    std::fs::remove_file(&file).unwrap();
+    until("беды с файлом", &|| {
+        let problems = read("table.problems", json!({}));
+        problems.first().is_some_and(|own| {
+            own["table"] == told["table"] && own["refusal"]["reason"] == "media.file_missing"
+        })
+    });
+    assert_eq!(rows(), 1);
+}
+
+/// Программа ввозит разное одной просьбой: каждый файл стал тем, чем и должен, а о потерянном читают причину.
+#[test]
+fn a_program_imports_files_of_every_kind() {
+    let bench = Bench::new();
+    let client = bench.connect();
+    let sound = bench.folder.file("voice.wav");
+    std::fs::copy(voice(), &sound).unwrap();
+    let drawing = bench.folder.file("sun.svg");
+    std::fs::write(&drawing, SUN).unwrap();
+    let lost = bench.folder.file("lost.svg");
+    let input = json!({ "paths": [&lost, &sound, &drawing] });
+    let ordered = client.order_all("media.import", input).unwrap();
+    let jobs = ordered.jobs.into_iter();
+    let ends: Vec<Job> = jobs
+        .map(|job| client.wait_for_job(job, |_| ()).unwrap())
+        .collect();
+    assert_eq!(why(&ends[0]), "media.file_missing");
+    for (end, name) in ends[1..].iter().zip(["media", "graphic"]) {
+        let JobState::Done { result } = &end.state else {
+            panic!("файл не лёг: {end:?}");
+        };
+        assert!(result.as_ref().unwrap()[name].is_string(), "{result:?}");
+    }
+    let pages = client.pages("media.imports", json!({}), Place::root(VariantId::MAIN));
+    let pages: Result<Vec<_>, _> = pages.collect();
+    let failed = &pages.unwrap()[0].items;
+    assert_eq!(failed[0]["path"], json!(lost));
+    assert_eq!(failed[0]["refusal"]["reason"], "media.file_missing");
+    assert_eq!(failed.as_array().unwrap().len(), 1);
+}
+
 /// Окна нет, а предмет найден: программа назвала рамку на кадре файла, и в проекте лежит его путь. Снимает это одна её отмена.
 #[test]
 fn a_program_finds_an_object_without_a_window() {
@@ -262,4 +385,39 @@ fn the_end_does_not_wait_for_a_download() {
     assert!(began.elapsed() < PATIENCE / 4);
     models.wait_for_quiet();
     assert_eq!(markers_in(&film), before + 1);
+}
+
+/// Эффект приехал вместе с проектом, и окна рядом нет. Проверяют его и здесь, программа видит, чем это кончилось, а попросить снова может только с правом на свой код.
+#[test]
+fn a_program_learns_why_an_effect_is_not_drawn() {
+    let (mut film, clip) = titled_film();
+    film.add_clip_effect(clip, sample_effect()).unwrap();
+    let bench = Bench::judging(
+        film,
+        FakeJudge::answering(Outcome::Refused(Trouble::Interrupted)),
+    );
+    let client = bench.connect();
+    let known = || {
+        let root = Place::root(VariantId::MAIN);
+        let page = client.pages("effect.trials", json!({}), root).next();
+        page.unwrap().unwrap().items[0].clone()
+    };
+    let until = Instant::now() + PATIENCE;
+    while known()["state"] != "refused" {
+        assert!(Instant::now() < until, "итога нет: {}", known());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(known()["why"], "interrupted");
+    assert_eq!(known()["can_check_again"], true);
+
+    let name = known()["effect"].clone();
+    let again = || client.order("effect.check", json!({ "effect": name }));
+    let refused = again().unwrap_err();
+    let refusal = refused.refusal().unwrap();
+    assert_eq!(refusal.missing_right, Some(Right::CompileShaders));
+    bench.allow([Right::CompileShaders]);
+    bench.judge.state().outcome = FakeJudge::passing().state().outcome.clone();
+    let job = client.wait_for_job(again().unwrap().job, |_| ()).unwrap();
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    assert_eq!(known()["state"], "passed");
 }

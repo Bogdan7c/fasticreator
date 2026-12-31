@@ -5,8 +5,7 @@
 //! сам системный диалог headless-тестами не проверяется и помечен как ручная проверка.
 
 // Импортируем путь файла проекта.
-use super::table_desk;
-use crate::{drawings, template_shelf};
+use crate::drawings;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -131,8 +130,8 @@ impl FilePicker for SystemFilePicker {
                 &[
                     &MEDIA_EXTENSIONS[..],
                     &drawings::EXTENSIONS,
-                    &table_desk::EXTENSIONS,
-                    &template_shelf::EXTENSIONS,
+                    &sheets::EXTENSIONS,
+                    &template_file::EXTENSIONS,
                 ]
                 .concat(),
             )
@@ -153,7 +152,7 @@ impl FilePicker for SystemFilePicker {
 
     fn pick_table_file(&self) -> Option<PathBuf> {
         self.dialog()
-            .add_filter("Tables", &table_desk::EXTENSIONS)
+            .add_filter("Tables", &sheets::EXTENSIONS)
             .pick_file()
     }
 

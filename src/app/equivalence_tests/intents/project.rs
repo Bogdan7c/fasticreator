@@ -3,7 +3,45 @@ use super::*;
 use crate::app::equivalence_tests::start::id;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB];
+pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB, &EXPORT_NOWHERE, &MARKER];
+
+/// Папка, которой нет ни на одной машине.
+const NOWHERE: &str = "/nonexistent-folder/film.mp4";
+
+/// Экспорт: заказ у всех один, поэтому и причина отказа одна. Записанное видео сравнивают `neighbour_export_tests`: здесь у каждого исполнителя своя
+/// папка.
+const EXPORT_NOWHERE: Intent = Intent {
+    name: "экспорт в папку, которой нет",
+    covers: &["export.video"],
+    start: Start::plain,
+    hand: |window, _| {
+        window.click("Export");
+        let output = std::path::Path::new(NOWHERE);
+        window.app().export_ui.set_output(output);
+        window.settle();
+        window.click("Export video");
+        window.app().waits_for_exports();
+        window.settle();
+    },
+    program: |speaker, _| {
+        let asked = speaker.act("export.video", json!({ "path": NOWHERE }));
+        asked.map(drop)
+    },
+    ends: Ends::Refused("export.no_folder"),
+};
+
+/// Маркер там, где стоит указатель времени.
+const MARKER: Intent = Intent {
+    name: "маркер",
+    covers: &["marker.add"],
+    start: Start::plain,
+    hand: |window, _| {
+        playhead_at_second(window, 1);
+        window.press(Modifiers::NONE, Key::M);
+    },
+    program: |speaker, _| ask(speaker, "marker.add", json!({ "at": "1s" })),
+    ends: DONE,
+};
 
 /// Шаблон: сохранить графику на полку и пометить её в проекте.
 const TEMPLATE: Intent = Intent {
@@ -166,4 +204,9 @@ fn an_accepted_branch_is_the_same_by_every_way() {
 #[test]
 fn a_changed_setting_is_the_same_by_every_way() {
     all_ways_agree(&SCRUB);
+}
+
+#[test]
+fn a_marker_is_the_same_by_every_way() {
+    all_ways_agree(&MARKER);
 }

@@ -6,12 +6,16 @@ use crate::{
     test_support::*,
     time::FrameRate,
     timeline::{
-        AudioTrack, MatteReading, Moment, Pace, Sides, StyleSource, Transition, VisualStyle,
+        AfterEnd, AudioTrack, LayerShutter, MatteReading, Moment, Pace, Sides, Stretch,
+        StyleSource, Transition, VisualStyle,
     },
 };
 use std::{
     collections::BTreeSet,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// Досчитано всё: здесь важно только, о каком времени спросили.
@@ -51,15 +55,18 @@ fn graphic(inner: Timeline, place: MediaRange, source: f64, pace: Pace) -> Visua
 /// О каком времени расчёта спросят ради картинки `span`. `None` — ни о каком. Кадры здесь мельче допуска, и последний стоит у самого конца.
 #[track_caller]
 fn shown(timeline: &Timeline, span: MediaRange) -> Option<[f64; 2]> {
-    let mut timeline = timeline.clone();
-    timeline.frame_rate = FrameRate {
-        numerator: 10_000,
-        denominator: 1,
-    };
-    let mut found = timeline.picture_leans_on(span).into_iter();
+    let frames = Frames::of_montage(span, per_second(10_000));
+    let mut found = timeline.picture_leans_on(&frames).into_iter();
     let first = found.next()?;
     assert!(found.next().is_none(), "расчёт один");
     Some(only_piece(&first))
+}
+
+const fn per_second(frames: u32) -> FrameRate {
+    FrameRate {
+        numerator: frames,
+        denominator: 1,
+    }
 }
 
 #[track_caller]
@@ -91,22 +98,90 @@ fn a_clip_leans_on_the_time_it_is_shown() {
 /// от начала монтажа, экспорт — от начала отрезка.
 #[test]
 fn nothing_is_needed_after_the_last_frame() {
-    let mut timeline = timeline(vec![vec![falling(0.0, 9.0)]]);
-    timeline.frame_rate = FrameRate {
-        numerator: 10,
-        denominator: 1,
-    };
-    let needed = |start: f64, end: f64| {
-        let found = timeline.picture_leans_on(range(start, end));
+    let timeline = timeline(vec![vec![falling(0.0, 9.0)]]);
+    let needed = |frames: fn(MediaRange, FrameRate) -> Frames, start: f64, end: f64| {
+        let frames = frames(range(start, end), per_second(10));
+        let found = timeline.picture_leans_on(&frames);
         found.first().map(only_piece)
     };
-    assert_near(needed(1.0, 2.0), [1.0, 1.9]);
-    assert_near(needed(1.0, 1.1), [1.0, 1.0]);
-    // Кадры ролика идут в 1,05, 1,15 и так до 1,95.
-    assert_near(needed(1.05, 2.0), [1.05, 1.95]);
-    // А этот кончается посреди кадра.
-    assert_near(needed(1.0, 1.95), [1.0, 1.9]);
-    assert_eq!(needed(1.0, 1.0), None);
+    for frames in [Frames::of_film, Frames::of_montage] {
+        assert_near(needed(frames, 1.0, 2.0), [1.0, 1.9]);
+        assert_near(needed(frames, 1.0, 1.1), [1.0, 1.0]);
+        // Отрезок кончается посреди кадра.
+        assert_near(needed(frames, 1.0, 1.95), [1.0, 1.9]);
+        assert_eq!(needed(frames, 1.0, 1.0), None);
+    }
+    // Начало не на кадре: у ролика моменты идут в 1,05, 1,15 и так до 1,95, а у окна они прежние.
+    assert_near(needed(Frames::of_film, 1.05, 2.0), [1.05, 1.95]);
+    assert_near(needed(Frames::of_montage, 1.05, 2.0), [1.1, 1.9]);
+}
+
+/// В отрезок 0,980–1,010 с при 25 кадрах в секунду ложится один кадр ролика, в 0,980. Кадр окна стоит ещё и на 1,000, но в файл он не идёт.
+#[test]
+fn a_film_that_starts_off_the_grid_needs_only_its_own_frames() {
+    let timeline = timeline(vec![vec![falling(0.0, 9.0)]]);
+    let film = Frames::of_film(range(0.98, 1.01), per_second(25));
+    let found = timeline.picture_leans_on(&film);
+    assert_near(found.first().map(only_piece), [0.98, 0.98]);
+}
+
+/// Расчёт, который записывает, о каком времени его спросили.
+#[derive(Debug, Default)]
+struct Noted(Mutex<Vec<MediaRange>>);
+
+impl Reckoning for Noted {
+    fn is_done_until(&self, _: MediaTime) -> bool {
+        true
+    }
+
+    fn broken_within(&self, within: MediaRange) -> Option<u64> {
+        self.0.lock().unwrap().push(within);
+        None
+    }
+}
+
+/// Предсказание и рисование говорят об одном и том же времени, как бы ни менялась скорость графики и куда бы она ни шла. Последний кадр снимают
+/// с открытым затвором, и скорость на нём уже не та, что в начале.
+#[test]
+fn what_is_foretold_is_what_is_drawn() {
+    let stretch = |offset, source, speed| Stretch {
+        offset: seconds(offset),
+        source: seconds(source),
+        speed,
+    };
+    let ways = [
+        [stretch(0.0, 0.0, 0.5), stretch(1.0, 0.5, 4.0)],
+        [stretch(0.0, 0.0, 4.0), stretch(1.0, 4.0, 0.5)],
+        [stretch(0.0, 8.0, -0.5), stretch(1.0, 7.5, -4.0)],
+    ];
+    for way in ways {
+        let noted = Arc::new(Noted::default());
+        let plate = Plate {
+            segment: MediaSegment::new(Material::Silence, MediaTime::ZERO),
+            sides: [40.0, 40.0],
+        };
+        let mut body = clip(1, VisualContent::Plate(plate), VisualStyle::default());
+        body.range = range(0.0, 10.0);
+        body.reckoning = Some(noted.clone());
+        body.shutter = Some(LayerShutter {
+            share: 0.5,
+            most_samples: 4,
+        });
+        let mut inner = timeline(vec![vec![body]]);
+        inner.duration = seconds(10.0);
+        let graphic = graphic(inner, range(0.0, 2.0), 0.0, Pace::Varying(way.into()));
+        let timeline = timeline(vec![vec![graphic]]);
+        let frames = Frames::of_film(range(0.0, 2.0), timeline.frame_rate);
+        let foretold = timeline.picture_leans_on(&frames);
+
+        let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
+        for at in frames.moments() {
+            renderer.render(&timeline, at, CANVAS).unwrap();
+        }
+        let drawn = std::mem::take(&mut *noted.0.lock().unwrap());
+        let drawn = drawn.into_iter().reduce(MediaRange::joined_with);
+        assert_eq!(foretold[0].pieces(), [drawn.unwrap()], "{way:?}");
+    }
 }
 
 /// Из содержимого видно ровно то, что оставили обрезка и скорость.
@@ -283,8 +358,8 @@ fn a_count_that_breaks_while_the_frame_waits_is_noticed() {
     body.reckoning = Some(own.clone());
     body.style = own;
     let timeline = timeline(vec![vec![body]]);
-    let shown = range(0.5, 0.6);
-    assert!(timeline.picture_leans_on(shown)[0].broken().is_none());
+    let shown = Frames::around(seconds(0.5), timeline.frame_rate);
+    assert!(timeline.picture_leans_on(&shown)[0].broken().is_none());
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let frame = renderer.render(&timeline, seconds(0.5), CANVAS).unwrap();
     assert_eq!(frame.lacking, BTreeSet::from([Lack::Physics]));
@@ -334,7 +409,8 @@ fn a_frame_looks_only_at_the_clips_it_shows() {
     }
     assert!((1_000..=2_000).contains(&looks), "{looks}");
     // Расчёт у всех один, и целиком он отвечает с одного вопроса.
-    let whole = falls.picture_leans_on(range(0.0, CROWD as f64));
+    let whole = Frames::of_montage(range(0.0, CROWD as f64), falls.frame_rate);
+    let whole = falls.picture_leans_on(&whole);
     assert_eq!((whole.len(), whole[0].pieces().len()), (1, 1));
     // Никто не падает — и смотреть не на кого.
     let still = crowd(false);

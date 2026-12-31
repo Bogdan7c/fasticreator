@@ -4,14 +4,15 @@ use crate::{
     engine::ports::{AsAsked, Asked, Card},
     session::works::{Choices, KnownModels},
 };
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 /// Мастерская на этой видеокарте, которая считает так, как человек просит прямо сейчас. Сменить настройку мог и сам заказчик,
-/// мгновением раньше: ждать, пока о ней вспомнит окно, ему незачем.
+/// мгновением раньше: ждать, пока о ней вспомнит окно, ему незачем. `models` — каталог и скачанное, `project` — файл открытого проекта: рядом с ним лежит закреплённая физика.
 pub fn as_asked<Shop: Card>(
     settings: &SettingsHome,
     models: &KnownModels,
     shop: Arc<Shop>,
+    project: impl Fn() -> Option<PathBuf> + Send + Sync + 'static,
 ) -> AsAsked<Shop> {
     let (settings, models) = (settings.clone(), models.clone());
     AsAsked::new(shop, move |trials| {
@@ -21,6 +22,7 @@ pub fn as_asked<Shop: Card>(
             looks: now.footage_looks(),
             recipe: cutting.recipe(models.catalogue(), |model| models.folder(model)),
             prepared: now.render_cache.style(trials),
+            project: project(),
         }
     })
 }
@@ -64,7 +66,7 @@ mod tests {
         lent.lend(Some((&gpu, &neural)), &shelves, &trials);
         let home = SettingsHome::in_memory();
         let models = crate::session::works::fake::known_models();
-        let shop = as_asked(&home, &models, lent);
+        let shop = as_asked(&home, &models, lent, || None);
         let recipe = || shop.kit().unwrap().shelves.recipe;
         let cutting = chosen_in(&home).now().objects.cutting;
         let of_service = cutting.recipe(models.catalogue(), |model| models.folder(model));

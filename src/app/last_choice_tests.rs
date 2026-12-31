@@ -8,9 +8,6 @@ use super::{
 use crate::{
     editor::{CompoundEdit, EditorAction, EditorCommand},
     library::{CardKey, LibraryTab},
-    media::{
-        MediaService, MockMediaProvider, MockScenario, capability::MediaFeature, mock::MockOutcome,
-    },
     model::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
@@ -21,6 +18,7 @@ use crate::{
         table::TableSpec,
         time::TimeRange,
     },
+    session::works::fake::FileAnswer,
     state::{effect_choice::ChosenEffect, last_choice::LastChoice},
 };
 use egui::{Key, Modifiers, PointerButton, Pos2, Vec2};
@@ -188,9 +186,7 @@ fn a_second_correction_does_not_stand_in_for_the_chosen_one() {
 
 /// Файл, который молчит, пока его не дочитают.
 fn hold_the_analysis(window: &mut Window) {
-    let silent = MockScenario::default()
-        .with_outcome(MediaFeature::SourceAnalysis, MockOutcome::PendingForever);
-    window.app().media = MediaService::new(Box::new(MockMediaProvider::new(silent)));
+    window.app().fake_files.answer(FileAnswer::Silent);
 }
 
 /// Выбран клип, а потом карточка файла, который ещё читают. Удалить её нельзя, и клип вместо неё не стирается.
@@ -246,9 +242,7 @@ fn a_finished_import_takes_delete_only_if_nothing_was_chosen_since() {
                 window.app().state.choose_card(CardKey::Source(spare));
             }
         }
-        for _ in 0..20 {
-            window.settle();
-        }
+        window.wait_for_files();
         let is_known = |window: &mut Window, name: &str| {
             let mut sources = window.app().document().media_sources().iter();
             sources.any(|source| source.name() == name)
@@ -283,9 +277,7 @@ fn an_import_of_nothing_new_takes_nothing_away() {
         window.app().state.select_clip(clip);
         window.settle();
         import(window.app(), clip);
-        for _ in 0..20 {
-            window.settle();
-        }
+        window.wait_for_files();
         let last = window.app().state.last_choice();
         assert_eq!(last, LastChoice::Clips, "дорога {road}");
         window.press(NONE, Key::Delete);

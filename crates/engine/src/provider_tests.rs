@@ -174,31 +174,6 @@ fn a_profile_named_by_the_camera_comes_with_the_file() {
 }
 
 #[test]
-fn waveform_follows_the_loudness_and_silent_video_has_none() {
-    let steps = media(
-        "loudness-steps.wav",
-        "-f lavfi -i aevalsrc=if(lt(t\\,1)\\,0.1\\,0.8)*sin(2*PI*440*t):s=48000:d=2",
-    );
-    let range = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
-    let mut service = service();
-    let intent = |path: &Path| MediaIntent::Waveform {
-        source: source(path),
-        range,
-    };
-    let MediaEvent::WaveformReady { waveform, .. } = ask(&mut service, intent(&steps)) else {
-        panic!("ожидалась форма волны");
-    };
-    let peaks = waveform.peaks();
-    // Одноканальный файл в стерео звучит на 3 дБ тише, и волна показывает то, что слышно.
-    let heard = [50, 150].map(|index| peaks[index].max() * std::f32::consts::SQRT_2);
-    assert!((heard[0] - 0.1).abs() < 0.02 && (heard[1] - 0.8).abs() < 0.02);
-    assert!(matches!(
-        ask(&mut service, intent(&counter())),
-        MediaEvent::Failed { .. }
-    ));
-}
-
-#[test]
 fn missing_and_broken_files_name_the_reason() {
     let mut service = service();
     let missing = MediaIntent::AnalyzeSource {

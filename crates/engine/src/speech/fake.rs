@@ -1,5 +1,6 @@
 //! Распознавание для проверок окна: ничего не считает, ход работы задаёт тест. Копия указывает на то же самое: одна у приложения, другая у теста.
 use super::*;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +16,10 @@ pub struct SpeechState {
     pub wanted: Vec<Wanted>,
     pub transcripts: Transcripts,
     pub progress: Option<SpeechProgress>,
+    /// Чем сразу кончается любой заказ. `None` — чем он кончится, скажет `progress`.
+    pub at_once: Option<SpeechProgress>,
+    /// Файлы, которых на месте нет.
+    pub lost: Vec<PathBuf>,
 }
 
 #[derive(Clone, Default)]
@@ -27,11 +32,12 @@ impl FakeSpeech {
 }
 
 impl SpeechListening for FakeSpeech {
-    fn shelf(&self) -> PathBuf {
-        "/nonexistent/transcripts".into()
+    /// Файлов у проверки нет, а слушают их так, будто они есть.
+    fn is_here(&self, source: &Path) -> bool {
+        !self.state().lost.iter().any(|lost| lost == source)
     }
 
-    fn want(&mut self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
+    fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
         let mut state = self.state();
         state.wanted.push(Wanted {
             listener,
@@ -42,9 +48,12 @@ impl SpeechListening for FakeSpeech {
         if matches!(state.progress, Some(SpeechProgress::Failed(_))) {
             state.progress = None;
         }
+        if let Some(end) = state.at_once.clone() {
+            state.progress = Some(end);
+        }
     }
 
-    fn stop(&mut self) {
+    fn stop(&self) {
         self.state().progress = None;
     }
 
@@ -54,5 +63,29 @@ impl SpeechListening for FakeSpeech {
 
     fn progress(&self) -> Option<SpeechProgress> {
         self.state().progress.clone()
+    }
+
+    /// Слушает, пока проверка не скажет, чем кончилось. За готовым ходят на диск, а он отвечает сразу.
+    fn listen(&self, _: &ListeningMeans<'_>, watch: &mut dyn FnMut(Sign) -> bool) {
+        let is_on_disk = || {
+            let state = self.state();
+            let last = state.wanted.last();
+            last.is_some_and(|last| last.reach == Reach::Stored)
+        };
+        while !is_on_disk() {
+            let share = match self.progress() {
+                None => 0.0,
+                Some(SpeechProgress::Working(share)) => share,
+                Some(_) => return,
+            };
+            let sign = Sign {
+                share,
+                is_alive: true,
+            };
+            if !watch(sign) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }

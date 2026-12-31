@@ -409,7 +409,7 @@ impl Project {
     }
 
     /// Идёт ли хоть один клип под звук.
-    pub(in crate::model) fn listens(&self) -> bool {
+    pub fn listens(&self) -> bool {
         self.ears().next().is_some()
     }
 

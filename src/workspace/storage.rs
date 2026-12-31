@@ -24,6 +24,13 @@ pub fn corner_in(chosen: &Path) -> PathBuf {
     }
 }
 
+/// То же, но место уже есть на диске: папка, где его не завести, кешу не годится.
+pub fn make_corner_in(chosen: &Path) -> std::io::Result<PathBuf> {
+    let corner = corner_in(chosen);
+    std::fs::create_dir_all(&corner)?;
+    Ok(corner)
+}
+
 described! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(default, deny_unknown_fields)]

@@ -657,6 +657,8 @@ fn a_failed_export_appears_in_the_list() {
     let settings = quick(|_| {}).recorder(None);
     window.app().black_box = BlackBox::on(journal, settings);
     let home = TempDir::new("black-box-export");
+    window.app().gets_ready_to_export();
+    window.settle();
     window.click_control("Export");
     let output = home.path().join("film.mp4");
     window.app().export_ui.set_output(&output);

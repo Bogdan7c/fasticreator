@@ -29,7 +29,7 @@ use super::payload::{SourceReport, Waveform, WaveformPeak};
 // Импортируем контракт исполнителя и часы, по которым он планирует работу.
 use super::provider::{MediaClock, MediaProvider};
 // Импортируем запрос, его снимок композиции и содержимое слоёв.
-use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource};
+use super::request::{MediaIntent, MediaPath, MediaRequest, RequestId};
 use media_engine::analysis::LoudnessProfile;
 
 // Задержка ответа по умолчанию: небольшая, но заметная — интерфейс не ждёт её.
@@ -159,20 +159,6 @@ impl ScheduledResponse {
                 // Миниатюра отдаёт синтетический кадр запрошенного размера.
                 // Миниатюра не несёт композицию проекта: ей нужен только запрошенный источник.
                 MediaIntent::Thumbnail { at, size, .. } => push_frame(out, request, *at, *size),
-                // Форма волны отдаёт выдуманный размах амплитуды.
-                MediaIntent::Waveform { source, range } => out.push(MediaEvent::WaveformReady {
-                    request,
-                    // Адрес берём из owned descriptor, а не из недоступного provider-у документа.
-                    media: source.media(),
-                    waveform: simulated_waveform(*range)
-                        .with_loudness(simulated_loudness(source, *range)),
-                }),
-                // Выдуманный файл молчит: частот у него нет.
-                MediaIntent::SoundBands { source } => out.push(MediaEvent::BandsHeard {
-                    request,
-                    media: source.media(),
-                    bands: Default::default(),
-                }),
             },
         }
     }
@@ -369,8 +355,8 @@ pub fn simulated_report(path: &MediaPath) -> SourceReport {
         .with_audio()
 }
 
-// Собираем выдуманную форму волны: мок не читает звук, он рисует предсказуемый размах.
-fn simulated_waveform(range: TimeRange) -> Waveform {
+/// Волна выдуманного файла: предсказуемый размах на всю его длину. Диктор в нём говорит, если об этом говорит имя.
+pub fn simulated_waveform(path: &str, range: TimeRange) -> Waveform {
     // Объявляем точки формы волны по порядку от начала диапазона к концу.
     let peaks = (0..WAVEFORM_PEAKS)
         // Считаем точку по её номеру.
@@ -385,19 +371,17 @@ fn simulated_waveform(range: TimeRange) -> Waveform {
         // Собираем точки в список.
         .collect();
     // Форма волны относится к запрошенному диапазону источника.
-    Waveform::new(range, peaks)
+    Waveform::new(range, peaks).with_loudness(simulated_loudness(path, range))
 }
 
 /// Файл с этой пометкой в имени — диктор, остальные звучат сплошь, как музыка.
 const MOCK_VOICE_MARK: &str = "voice";
 
 /// Диктор мока говорит каждую вторую четвёрку секунд, с короткими паузами между слогами.
-fn simulated_loudness(source: &ResolvedMediaSource, range: TimeRange) -> LoudnessProfile {
+fn simulated_loudness(path: &str, range: TimeRange) -> LoudnessProfile {
     let steps_per_second = LoudnessProfile::STEPS_PER_SECOND as usize;
     let length = range.duration().as_secs_f64() as usize * steps_per_second;
-    let speaks = source
-        .asset_path()
-        .is_some_and(|path| path.as_str().contains(MOCK_VOICE_MARK));
+    let speaks = path.contains(MOCK_VOICE_MARK);
     let level = |step: usize| {
         let is_pause = (step / steps_per_second / 4).is_multiple_of(2) || step.is_multiple_of(5);
         if speaks && is_pause { -70.0 } else { -20.0 }

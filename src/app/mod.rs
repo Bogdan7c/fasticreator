@@ -1,7 +1,6 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 mod instrument_desk;
-mod instrument_sounds;
 #[cfg(test)]
 mod instrument_sounds_tests;
 /// Очередь нажатий: стирающая клавиша читается после того, как выбранное к ней показано.
@@ -32,8 +31,7 @@ use egui::{Key, Modifiers, ViewportCommand};
 use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
-use crate::engine::{cache_care::CacheCare, cache_folder::choose_cache_home};
-use crate::model::project::SequenceId;
+use crate::engine::cache_folder::choose_cache_home;
 use crate::personal_home::usual_cache;
 use crate::state::effect_note::EffectSubject;
 use crate::theme::ThemeMode;
@@ -43,15 +41,14 @@ use crate::editor::{
     CommandOutcome, DocumentChange, DocumentRevision, EditorAction, GestureOutcome,
 };
 // Импортируем контракт медиасервисов: службу очереди, события, часы и управляемый мок.
-use crate::media::{MediaClock, MediaEvent, MediaIntent, MediaPath, MediaService};
+use crate::media::{MediaClock, MediaEvent, MediaPath, MediaService};
 // Импортируем возможности медиасервиса: по ним интерфейс показывает доступность разбора.
-use crate::media::capability::{Capability, MediaFeature};
 // Импортируем библиотеку: очередь импорта, её строку и адрес карточки.
-use crate::library::{CardKey, ImportId, ImportQueue};
+use crate::library::{CardKey, ImportQueue};
 // Импортируем команду монтажа: импорт и удаление источника идут через владельца документа.
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
-use crate::export::{ExportDesk, ExportJobId, ExportNews, ExportRequest, ExportValidationError};
+use crate::export::ExportDesk;
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaRemovalPolicy, PictureKey};
 use crate::model::project::TableEdit;
@@ -71,7 +68,7 @@ use crate::state::{
 #[cfg(test)]
 use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
-use crate::ui::{export as export_ui, notices, timeline, top_bar};
+use crate::ui::{export::ExportUiState, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
@@ -83,24 +80,31 @@ use crate::workspace::{
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
 mod presentation;
-// Подмодуль результатов thumbnail и waveform для карточек библиотеки.
+// Подмодуль миниатюр и волн для карточек библиотеки.
 pub(crate) mod library_media;
 // Импортируем адаптер представления кадров.
 use presentation::FramePresentation;
 // Импортируем кэш library media presentation.
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
+mod asked_files;
+mod asked_works;
 mod balance_actions;
 mod black_box_desk;
-mod copy_desk;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
 mod effect_tiles;
+mod export_desk;
+mod footage_desk;
+mod format_desk;
+mod frames_desk;
 pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 #[cfg(test)]
 mod black_box_tests;
+#[cfg(test)]
+mod cache_stand;
 mod file_dialogs;
 mod file_requests;
 #[cfg(test)]
@@ -111,7 +115,6 @@ mod originals;
 mod own_effects;
 #[cfg(test)]
 mod particle_meeting_tests;
-mod particle_picture;
 mod particle_silhouettes;
 mod physics_desk;
 mod physics_trouble;
@@ -119,7 +122,6 @@ mod picker;
 mod proxy_desk;
 mod record_desk;
 mod relink;
-mod smooth_desk;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -146,7 +148,6 @@ mod shown_trail;
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
 mod caption_actions;
-mod import_flow;
 mod speech_actions;
 mod speech_gaps;
 /// С чего начинает редактор.
@@ -228,23 +229,23 @@ use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
-use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
-use crate::engine::ports::{LentCard, exports::Finished};
+use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     screen::ScreenPort,
+    services::ahead::Ahead,
+    services::media::{Means, Media},
     window::WindowPort,
-    works::{ModelShelf, Tools, attention::Attention},
+    works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
-use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -269,7 +270,6 @@ pub struct EditorApp {
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
     /// Послушанные инструменты.
-    made_sounds: crate::engine::made_sounds::MadeSounds,
     /// Баланс, который заказали из окна.
     balance: Option<balance_actions::AwaitedBalance>,
     /// Речь монтажа текстом и модели для неё.
@@ -291,7 +291,9 @@ pub struct EditorApp {
     #[cfg(test)]
     fake_microphone: crate::engine::recorder::fake::FakeMicrophone,
     #[cfg(test)]
-    fake_voices: crate::engine::voice_cleaning::fake::FakeVoiceCleaning,
+    fake_files: crate::session::works::fake::FakeFiles,
+    #[cfg(test)]
+    fake_voices: crate::session::services::media::fake::FakeVoices,
     #[cfg(test)]
     fake_tracker: crate::engine::object_tracking::fake::FakeObjectTracking,
     #[cfg(test)]
@@ -314,10 +316,9 @@ pub struct EditorApp {
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Личные полки: снимок, просьбы к их хозяину и ответы.
     shelves: shelf_desk::ShelfDesk,
-    /// Папка эффектов, какой её в последний раз взяла библиотека.
-    effects_seen: Arc<crate::effect_library::Snapshot>,
+    /// Пробы незнакомых эффектов: что о них уже сказали и о чём попросили снова.
+    effect_checks: effect_checks::EffectChecks,
     effect_tiles: effect_tiles::EffectTiles,
-    drawings: drawing_desk::DrawingDesk,
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
     physics: physics_desk::PhysicsDesk,
@@ -351,7 +352,8 @@ pub struct EditorApp {
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
-    awaited_picture: Option<particle_picture::AwaitedPicture>,
+    /// Файлы, которые служба знает под другим именем: человек назвал их через ссылку.
+    real_paths: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -368,31 +370,30 @@ pub struct EditorApp {
     card: Option<(media_engine::Gpu, media_engine::Neural)>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
+    /// С какими форматами видеокарта справилась. Таблица та же, что у служб.
+    format_trials: crate::engine::format_trials::FormatTrials,
+    formats: format_desk::FormatDesk,
     /// Готовые кадры монтажа.
-    frames_ahead: frame_desk::FrameDesk,
+    frames_desk: frames_desk::FramesDesk,
     /// Проверка отрезка по исходникам.
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
-    clean: copy_desk::CleanDesk,
-    detail: copy_desk::DetailDesk,
-    detail_wait: cache_desk::detail_wait::DetailWait,
-    smooth: smooth_desk::SmoothDesk,
-    /// Когда открыли проект: нужное ему уборка кеша не трогает.
-    project_opened: std::time::SystemTime,
     #[cfg(test)]
     fake_cache_maker: crate::cache_making::fake::FakeMaker,
     #[cfg(test)]
     fake_exports: crate::export::fake::FakeRunner,
     // Draft modal относится к окну, а не к документу и не к export job.
     export_ui: ExportUiState,
+    /// Просьба об экспорте, на которую ядро ещё не ответило.
+    asked_export: Option<export_desk::AskedExport>,
     project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
     /// Цветовые приборы.
     scopes: scope_desk::ScopeDesk,
     samples: sample_desk::SampleDesk,
-    // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
+    // Миниатюры живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
     /// Полоски кадров на клипах таймлайна.
     filmstrips: filmstrip::Filmstrips,
@@ -405,10 +406,9 @@ pub struct EditorApp {
     offscreen_library_requests: Vec<crate::media::RequestId>,
     // Буфер событий кадра: переиспользуется, чтобы не выделять память на каждый кадр.
     media_events: Vec<MediaEvent>,
-    // Буфер порции импорта: пары «строка, путь» перед отправкой на разбор.
-    probe_batch: Vec<(ImportId, MediaPath)>,
     /// Замены потерянных файлов, которые ещё разбираются.
     relinks: Vec<relink::AwaitedRelink>,
+    asked_works: Vec<asked_works::AskedWork>,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
@@ -442,11 +442,6 @@ pub struct EditorApp {
     picked_diagnostics_folder: Option<std::path::PathBuf>,
     /// Отчёт о происшествии, который собирают, выбирают или пишут.
     report: black_box_desk::ReportDesk,
-    cache_care: CacheCare,
-    /// Когда в последний раз смотрели, умещается ли кеш в предел.
-    cache_checked_at: Option<f64>,
-    /// Владелец попросил очистить кеш, и ответа ещё нет.
-    is_clearing_cache: bool,
 }
 
 impl EditorApp {
@@ -493,8 +488,6 @@ impl EditorApp {
         app.restore_notes();
         app.data_folder = crate::font_shelf::data_folder();
         app.keep_copies_in(SafePlaces::usual());
-        app.start_drawings(wake.clone())?;
-        app.start_tables(wake.clone())?;
         let host = app.controller.host().clone();
         let ear = app.controller.another_ear();
         let ear = ear.map_err(|refusal| anyhow::anyhow!(notices::core_refusal_text(&refusal)))?;
@@ -524,8 +517,7 @@ impl EditorApp {
             let wake = wake.clone();
             move || wake()
         });
-        app.engine_ports
-            .carry_exports(&host, Finished::StaysListed)?;
+        app.engine_ports.carry_exports(&host, OwnerReads::TheList)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -624,20 +616,36 @@ impl EditorApp {
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let models = ModelShelf::new(services.models);
-        let asked = as_asked(workspace.home(), models.known(), lent_card.clone());
+        let (card, file) = (lent_card.clone(), home.clone());
+        let asked = as_asked(workspace.home(), models.known(), card, move || file.path());
+        let attention = Attention::new(exports.clone());
+        attention.listens_to(services.playback.sounding());
+        let afresh = Afresh::default();
+        let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
+            ahead: Ahead::new(
+                services.makers,
+                (services.proxies, services.frames),
+                services.cache_care.gates(),
+                &attention,
+            ),
             workshop: Arc::new(asked),
             models,
             examine: services.examine,
             drafts: services.drafts,
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts: crate::drawings::fonts_with(fonts),
+                    cache: services.cache_care,
+                    cleaner: services.cleaner,
+                    ear: services.speech,
+                },
+                &afresh,
+            ),
+            afresh,
             objects: services.object_tools,
             heard: Default::default(),
-            attention: {
-                let attention = Attention::new(exports.clone());
-                attention.listens_to(services.playback.sounding());
-                attention
-            },
+            attention,
         };
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
@@ -670,6 +678,25 @@ impl EditorApp {
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
+        let window = controller.waker();
+        engine_ports
+            .ahead()
+            .effects
+            .tells(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        let films = engine_ports.ahead().films.clone();
+        films.learn(&services.format_trials);
+        films.calls(Arc::new(move || window.wake()));
+        let known_proxies = engine_ports.ahead().proxies.clone();
+        let window = controller.waker();
+        known_proxies.calls(Arc::new(move || window.wake()));
+        let known = engine_ports.ahead();
+        let window = controller.waker();
+        known.footage.calls(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        known.frames.calls(Arc::new(move || window.wake()));
+        known.detail_pace.begins_with(services.detail_pace);
+        engine_ports.pages().tells(controller.waker());
         engine_ports.objects().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
@@ -692,15 +719,13 @@ impl EditorApp {
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
                 services.playback,
-                services.voices,
                 cutout_desk::ReadyMasks::of(engine_ports.objects().masks(), services.mask_frames),
                 services.steady,
                 services.shelves,
-                services.trials,
+                engine_ports.ahead().effects.clone(),
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
-            made_sounds: services.made_sounds,
             balance: None,
             gaps: Default::default(),
             searches: Default::default(),
@@ -717,7 +742,7 @@ impl EditorApp {
             surfaces: surface_desk::SurfaceDesk::new(services.surfaces),
             aim: aim_desk::AimDesk::new(services.faces),
             transcript: transcript::TranscriptDesk::new(
-                services.speech,
+                engine_ports.speech().clone(),
                 engine_ports.known_models().clone(),
                 workspace.settings().speech_model.as_deref(),
             ),
@@ -726,6 +751,8 @@ impl EditorApp {
             hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
+            #[cfg(test)]
+            fake_files: services.fake_files,
             #[cfg(test)]
             fake_voices: services.fake_voices,
             #[cfg(test)]
@@ -748,11 +775,10 @@ impl EditorApp {
             fake_models: services.fake_models,
             preview: None,
             shelves: shelf_desk::ShelfDesk::new(shelves_home),
-            effects_seen: Default::default(),
+            effect_checks: Default::default(),
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
-            drawings: drawing_desk::DrawingDesk::default(),
             tables: table_desk::TableDesk::default(),
             physics: physics_desk::PhysicsDesk::default(),
             told_breaks: BTreeSet::new(),
@@ -770,7 +796,7 @@ impl EditorApp {
             controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            awaited_picture: None,
+            real_paths: Default::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports,
@@ -780,25 +806,23 @@ impl EditorApp {
             last_refusal: None,
             known_past: None,
             card: services.card,
-            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
-            frames_ahead: services.frames_ahead,
-            originals: services.originals,
-            proxies: services.proxies,
-            clean: copy_desk::CleanDesk::default(),
-            detail: copy_desk::DetailDesk::default(),
-            detail_wait: cache_desk::detail_wait::DetailWait::new(services.detail_pace),
-            smooth: smooth_desk::SmoothDesk::default(),
-            project_opened: std::time::SystemTime::now(),
+            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
+            format_trials: services.format_trials,
+            formats: format_desk::FormatDesk::default(),
+            frames_desk: Default::default(),
+            originals: Default::default(),
+            proxies: proxy_desk::ProxyDesk::new(known_proxies),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
             #[cfg(test)]
             fake_exports: services.fake_exports,
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
+            asked_export: None,
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
-            // Карточки библиотеки ещё не получили texture или форму волны.
+            // Карточки библиотеки ещё не получили ни кадра, ни волны.
             library_media: LibraryMediaPresentation::new(services.pictures.clone()),
             filmstrips: filmstrip::Filmstrips::new(services.pictures),
             // Видимой части библиотеки ещё нет: панель заполнит её первым же кадром.
@@ -807,9 +831,8 @@ impl EditorApp {
             offscreen_library_requests: Vec::new(),
             // Буфер событий кадра пока пуст.
             media_events: Vec::new(),
-            // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
-            probe_batch: Vec::new(),
             relinks: Vec::new(),
+            asked_works: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             save,
@@ -832,9 +855,6 @@ impl EditorApp {
             black_box,
             picked_diagnostics_folder: None,
             report: black_box_desk::ReportDesk::default(),
-            cache_care: services.cache_care,
-            cache_checked_at: None,
-            is_clearing_cache: false,
         })
     }
     /// Ставит на место проекта готовый документ, что бы в прежнем ни было.
@@ -875,13 +895,10 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.clean.forget();
-        self.detail.forget();
-        self.smooth.forget();
-        self.frames_ahead.forget_project();
+        self.engine_ports.ahead().footage.forget_project();
+        self.engine_ports.ahead().frames.forget_project();
         self.originals.close();
         self.proxies.forget_project();
-        self.project_opened = std::time::SystemTime::now();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -899,12 +916,10 @@ impl EditorApp {
         // Иначе ожидающие файлы встали бы в источники нового проекта, а строки в разборе
         // держали бы запросы отменённой сессии и вечно просили перерисовку.
         self.imports.clear();
-        self.awaited_picture = None;
         // Номера таблиц у каждого проекта свои: открытая таблица и подставленная строка остались бы от чужой.
         self.rows = Default::default();
         self.tables.forget_project();
         self.variants.forget_project();
-        self.drawings.forget_project();
         // Показанный кадр относился к прежнему проекту и переживать его не должен.
         self.frames.clear();
         // Текстуры и peaks библиотеки принадлежат старому документу и не переживают его.
@@ -1060,8 +1075,8 @@ impl EditorApp {
         self.follow_dropped_files(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
-        // Ход экспорта и сообщение о готовом файле.
-        self.pump_exports();
+        // Что вышло из просьбы об экспорте и о чём пора сказать. Двигает его не кадр.
+        self.follow_exports();
         self.follow_black_box(ui.ctx());
         self.follow_picked_files();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
@@ -1097,7 +1112,6 @@ impl EditorApp {
         self.follow_tables();
         self.follow_shelves();
         self.follow_rows(ui.ctx());
-        self.follow_particle_picture();
         self.follow_effect_tiles(ui.ctx());
         self.follow_motion_sound();
         self.remember_key_panel();
@@ -1105,7 +1119,7 @@ impl EditorApp {
         self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
-        self.follow_voice_cleaning(ui.ctx());
+        self.follow_voice_cleaning();
         self.follow_steadiness(ui.ctx());
         self.tell_attention(frame_time);
         self.follow_cache_making(ui.ctx());
@@ -1113,22 +1127,22 @@ impl EditorApp {
         self.follow_aim();
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
-        self.follow_transcript(ui.ctx());
+        self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
-        self.follow_cache(frame_time);
+        self.follow_cache();
         self.follow_kept_physics(ui.ctx());
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
-        // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
+        // Видимые карточки библиотеки получают каждый свою миниатюру, а волны им слушает служба.
         //
         // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
         let library_work = self.sync_library_media();
-        self.follow_instrument_sounds();
+        self.seek_sounds();
         self.sync_filmstrips();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
         // Панели могут запустить transport после pump_playback: следующий кадр
@@ -1149,10 +1163,6 @@ impl EditorApp {
             // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
-        }
-        if self.exports.queue().has_work() {
-            ui.ctx()
-                .request_repaint_after(self.config.background.export_check_interval);
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
@@ -1272,145 +1282,6 @@ impl EditorApp {
         self.flush_save_events();
     }
 
-    /// Открывает окно экспорта с настройками документа и выделенным отрезком.
-    fn open_export(&mut self) {
-        self.keep_voice_take_now();
-        // В файл уходит весь проект, а не содержимое составного клипа: длину и отрезок окно
-        // должно показать его же.
-        self.open_sequence(SequenceId::Root);
-        let folder = self
-            .save
-            .location()
-            .and_then(std::path::Path::parent)
-            .map(std::path::Path::to_owned)
-            .or_else(std::env::home_dir)
-            .unwrap_or_default();
-        self.export_ui.open(
-            self.controller.document(),
-            // Косая черта в названии проекта не должна превратиться в папку.
-            &folder.join(self.state.project_name.trim().replace('/', "-")),
-            self.selected_range(),
-        );
-    }
-
-    /// То же окно для набора видео: по файлу на строку таблицы.
-    fn open_export_of(&mut self, files: Vec<export_ui::RowFile>) {
-        self.open_export();
-        self.export_ui.take_rows(files);
-    }
-
-    /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
-    fn start_export(&mut self, mut requests: Vec<ExportRequest>) {
-        let known = requests.iter().map(|request| &request.output);
-        // Ссылка в никуда тоже занимает имя.
-        let taken = known.filter(|file| file.symlink_metadata().is_ok());
-        let taken: Vec<_> = taken.cloned().collect();
-        if taken.iter().any(|file| !self.export_ui.may_replace(file)) {
-            self.export_ui.ask_to_replace(taken);
-            return;
-        }
-        // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
-        for request in &mut requests {
-            request.publishing.if_taken = if taken.contains(&request.output) {
-                IfTaken::Replace
-            } else {
-                IfTaken::Refuse
-            };
-        }
-        // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
-        let project = match self
-            .controller
-            .confirmed_document()
-            .opened_at(SequenceId::Root)
-        {
-            Ok(project) => project,
-            Err(error) => return self.state.notify(notices::compound_error_text(error)),
-        };
-        let render_cache = self.workspace.settings().render_cache;
-        let prepared = render_cache.style(self.cache_desk.trials());
-        for request in &requests {
-            let checked = self.exports.queue().check(request, &project);
-            if let Err(error) = checked {
-                return self.export_ui.refuse(error);
-            }
-        }
-        let shelves = self.playback.shelves();
-        for request in requests {
-            // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
-            let filled = match request
-                .row
-                .as_ref()
-                .map(|row| project.with_row(row, self.controller.knowledge()))
-            {
-                Some(Err(error)) => return self.state.notify(notices::clip_error_text(error)),
-                Some(Ok(filled)) => Some(filled),
-                None => None,
-            };
-            let project = filled.as_ref().unwrap_or(&project);
-            let framed = request
-                .frame
-                .and_then(|frame| project.in_format(frame, self.controller.knowledge()));
-            let project = framed.as_ref().unwrap_or(project);
-            let submitted = self
-                .exports
-                .queue()
-                .submit(request, project, prepared, shelves);
-            if let Err(error) = submitted {
-                return self.export_ui.refuse(error);
-            }
-        }
-        self.export_ui.accept();
-        self.state.notify("Export started.");
-        // Сразу, не дожидаясь следующего кадра: без событий окна его может и не быть.
-        self.pump_exports();
-    }
-
-    /// Отдельным вызовом: очередь отпускают раньше, чем разбирают ответ.
-    fn retry_export(&self, id: ExportJobId) -> Result<(), ExportValidationError> {
-        self.exports.queue().retry(id)
-    }
-
-    /// Двигает очередь экспорта и рассказывает, чем закончились задачи.
-    fn pump_exports(&mut self) {
-        let news = self.exports.queue().poll();
-        for news in news {
-            self.state.notify(match news {
-                ExportNews::Finished { file } => format!("Exported {file}"),
-                ExportNews::Failed { file, reason } => {
-                    self.black_box.note_failed_export();
-                    let reason = notices::helper_failure_text(&reason);
-                    format!("Export of {file} failed. {reason}")
-                }
-            });
-        }
-    }
-
-    // Рисуем export modal после всех обычных панелей и исполняем собранные typed intents.
-    fn show_export_dialog(&mut self, ui: &mut egui::Ui) {
-        // Разделяем владельцев: modal видит документ и очереди только на чтение, а draft меняет сам.
-        let actions = {
-            let Self {
-                export_ui,
-                config,
-                controller,
-                exports,
-                imports,
-                ..
-            } = self;
-            export_ui::show(
-                ui,
-                export_ui,
-                config,
-                export_ui::ExportUiView {
-                    project: controller.document(),
-                    exports: &exports.queue(),
-                    imports,
-                },
-            )
-        };
-        self.apply_export_actions(actions);
-    }
-
     fn open_project_settings(&mut self) {
         let settings = self.controller.document().project_settings();
         self.project_settings.open(settings);
@@ -1430,34 +1301,6 @@ impl EditorApp {
         }
         if crate::ui::shortcuts::show(ui, &self.config) {
             self.state.set_shortcuts_open(false);
-        }
-    }
-
-    // Исполняем действия modal: UI не получает mutable Project и не вызывает provider напрямую.
-    fn apply_export_actions(&mut self, actions: Vec<ExportUiAction>) {
-        for action in actions {
-            match action {
-                ExportUiAction::Start(request) => self.start_export(request),
-                ExportUiAction::ChooseFile { suggested } => {
-                    self.ask_for_file(FilePurpose::ExportVideo { suggested });
-                }
-                ExportUiAction::ChooseFolder => self.ask_for_file(FilePurpose::ExportFolder),
-                ExportUiAction::RetryExport(id) => match self.retry_export(id) {
-                    Ok(()) => {
-                        self.export_ui.accept();
-                        self.pump_exports();
-                    }
-                    Err(error) => self.export_ui.refuse(error),
-                },
-                ExportUiAction::CancelExport(id) => self.exports.queue().cancel(id),
-                // Import пользуется тем же task list, но его lifecycle остаётся владельцем ImportQueue.
-                ExportUiAction::CancelImport(import) => {
-                    self.apply_library_actions(vec![LibraryAction::CancelImport { import }]);
-                }
-                ExportUiAction::RetryImport(import) => {
-                    self.apply_library_actions(vec![LibraryAction::RetryImport { import }]);
-                }
-            }
         }
     }
 
@@ -1981,8 +1824,6 @@ impl EditorApp {
     fn pump_media(&mut self, ui: &egui::Ui) {
         // Часы окна двигают сроки ответов: настоящий исполнитель пользуется своими, мок — этими.
         self.media_clock = MediaClock::from_secs(ui.input(|input| input.time));
-        // Начинаем разбор файлов, до которых дошла очередь: длинный список идёт порциями.
-        self.start_queued_probes();
         // Забираем буфер событий у приложения: так обработка событий не спорит с заимствованием.
         let mut events = core::mem::take(&mut self.media_events);
         // Прошлый кадр полностью разобрал свои события.
@@ -1991,126 +1832,11 @@ impl EditorApp {
         self.media.pump_into(self.media_clock, &mut events);
         // Разбираем события по одному, отдавая кадры адаптеру представления сразу.
         for event in events.drain(..) {
-            // События разбора могут закрыть строку импорта и добавить источник командой.
-            if self.follow_import_event(&event) {
-                continue;
-            }
             // Применяем событие к интерфейсу.
             self.follow_media_event(ui.ctx(), event);
         }
         // Пустой буфер возвращается приложению: следующему кадру не нужна новая память.
         self.media_events = events;
-        // Пока очередь импорта работает, просим следующий кадр: ответы приходят только с кадрами.
-        if self.imports.has_work() {
-            // Без этого очередь встала бы, ожидая кадр, которого не будет.
-            ui.ctx().request_repaint();
-        }
-    }
-
-    // Начинаем разбор файлов, до которых дошла очередь импорта.
-    //
-    // Порция ограничена: длинный список не занимает очередь медиасервиса целиком и не
-    // останавливает кадр. Идентификатор запроса выдаёт служба, поэтому строка очереди узнаёт
-    // свой запрос отсюда, а не приносит его сама.
-    fn start_queued_probes(&mut self) {
-        // Пары «строка, путь» для отправки: буфер переиспользуется между кадрами.
-        let mut batch = core::mem::take(&mut self.probe_batch);
-        // Набираем порцию ожидающих файлов.
-        import_flow::next_probe_batch(&mut self.imports, &mut batch);
-        // Отправляем каждый файл на разбор.
-        for (import, path) in batch.iter() {
-            // Разбор идёт по пути: источника в документе ещё нет.
-            match self.media.submit(
-                MediaIntent::AnalyzeSource { path: path.clone() },
-                self.media_clock,
-            ) {
-                // Запрос принят: строка помнит его для отмены и сопоставления ответа.
-                Ok(request) => self.imports.mark_probing(*import, request),
-                // Очередь службы заполнена или раздел недоступен: файл вернётся в очередь
-                // следующим кадром, а причина попадёт в служебную полосу.
-                Err(error) => self.state.notify(notices::media_submit_text(error)),
-            }
-        }
-        // Возвращаем буфер приложению.
-        self.probe_batch = batch;
-    }
-
-    // Применяем событие медиасервиса к очереди импорта.
-    //
-    // Успешный разбор закрывает строку и добавляет источник документа командой: расширение
-    // файла не выдаётся за кодек, а имя — за длительность, потому что и вид, и длительность
-    // называет разбор. Отказ оставляет строку с причиной и предложением повторить.
-    // `true` — событие было про импорт и уже объяснено.
-    fn follow_import_event(&mut self, event: &MediaEvent) -> bool {
-        // Переводим событие на язык импорта: чужие события к нему не относятся.
-        let Some(outcome) = import_flow::outcome_of_event(&self.imports, event) else {
-            // Событие не про импорт: его разберут другие потребители.
-            return false;
-        };
-        // Разбираем итог разбора.
-        match outcome {
-            // Разбор подтвердил материал: файл становится источником документа.
-            import_flow::ImportOutcome::Ready {
-                import,
-                report,
-                path,
-            } => {
-                let spec = report.into_source(&path);
-                // Добавляем источник командой: документ меняется только через контроллер.
-                // Файл разобрался сам по себе: если в это время тянут клип или обрезают кадр, Escape
-                // вернёт только сделанное рукой, а файл останется.
-                let command = EditorCommand::AddMediaSource { spec };
-                let seat = self.controller.seat();
-                match self.controller.apply_beside_gesture(seat, command) {
-                    // Источник появился в документе: строку импорта можно закрывать.
-                    Ok(outcome) => {
-                        // Строка больше не нужна: файл живёт как источник документа.
-                        self.imports.remove(import);
-                        // Выделение библиотеки переводится на новый источник.
-                        if let DocumentChange::MediaSourceAdded { media } = outcome.change() {
-                            // Выбрана была строка импорта — теперь выбран её материал: удалить или перетащить
-                            // его можно без лишнего клика.
-                            let row = CardKey::Import(import);
-                            self.state.card_became(row, CardKey::Source(*media));
-                        }
-                        // Обновляем признак сохранности и служебную полосу.
-                        self.follow_change(outcome.change());
-                        // Непрочитанные файлы остаются строками очереди: их причину не затираем.
-                        if self.imports.jobs().is_empty() {
-                            self.state.notify(notices::IMPORT_FINISHED);
-                        }
-                    }
-                    // Источник не добавился: строка возвращается в очередь, а причина видна словами.
-                    Err(error) => {
-                        // Возвращаем файл в очередь: разбор уже закрыт службой, повторить можно.
-                        // `false` значит, что строки уже нет (её убрал пользователь) или она не
-                        // в разборе: возвращать нечего, и это не ошибка, поэтому причина не нужна.
-                        let _row_was_requeued = self.imports.requeue_after_probe(import);
-                        // Объясняем отказ в служебной полосе.
-                        self.state.notify(notices::refused_text(&error));
-                    }
-                }
-            }
-            // Разбор отказал: причина остаётся у карточки, повтор доступен.
-            import_flow::ImportOutcome::Failed { import, reason } => {
-                // Помечаем строку отказавшей: карточка покажет причину и кнопку повтора.
-                self.imports.mark_failed(import, reason);
-                // Объясняем отказ словами и называем файл: в пачке он может быть не один.
-                let file = self.imports.get(import).map(|job| job.name().to_owned());
-                self.state.notify(notices::import_failure_notice(
-                    file.as_deref().unwrap_or_default(),
-                    reason,
-                ));
-            }
-            // Разбор отменён: строка уходит из очереди.
-            import_flow::ImportOutcome::Cancelled { import } => {
-                // Строка закрывается: файл в библиотеке больше не показан.
-                self.imports.remove(import);
-                // Выделение библиотеки проверяется: строка могла быть выбрана.
-                self.resync_library_selection();
-            }
-        }
-        true
     }
 
     // Применяем намерения библиотеки: импорт, удаление источника и работа с очередью.
@@ -2185,39 +1911,9 @@ impl EditorApp {
                     self.ask_for_file(FilePurpose::RelinkMedia(media))
                 }
                 // Повтор разбора возвращает отказавшую строку в очередь.
-                LibraryAction::RetryImport { import } => {
-                    // Очередь сама решит, можно ли повторять именно эту строку.
-                    if !self.imports.retry(import) {
-                        // Повторять нечего: строка уже закрыта или ещё не начиналась.
-                        self.state.notify(notices::IMPORT_RETRY_UNAVAILABLE);
-                    }
-                }
+                LibraryAction::RetryImport { import } => self.retry_import(import),
                 // Отмена разбора просит исполнителя прекратить работу.
-                LibraryAction::CancelImport { import } => {
-                    // Отменять можно только строку, которая ждёт ответа.
-                    match self.imports.get(import).and_then(|job| job.request()) {
-                        // Запрос есть: просим службу отменить именно его.
-                        Some(request) => {
-                            // Отмена запрошена: подтверждение придёт событием.
-                            match self.media.cancel(request, self.media_clock) {
-                                // Строка закроется подтверждением от исполнителя.
-                                Ok(()) => self.state.notify(notices::IMPORT_CANCEL_REQUESTED),
-                                // Запрос уже закрыт: строка уходит из очереди без подтверждения.
-                                Err(_) => {
-                                    // Убираем строку: разбор уже закончился.
-                                    self.imports.remove(import);
-                                }
-                            }
-                        }
-                        // Запрос ещё не подан: строка просто уходит из очереди.
-                        None => {
-                            // Убираем строку: разбор даже не начинался.
-                            self.imports.remove(import);
-                        }
-                    }
-                    // Выделение библиотеки проверяется: строка могла быть выбрана.
-                    self.resync_library_selection();
-                }
+                LibraryAction::CancelImport { import } => self.cancel_import(import),
                 // Три текстовых provider entries создают разные document-owned виды текста.
                 LibraryAction::PlaceSource { material, edit } => {
                     self.place_material(material, edit)
@@ -2270,40 +1966,6 @@ impl EditorApp {
         }
     }
 
-    // Ставим файлы в очередь импорта и сообщаем об этом словами. Отдаём строку последнего.
-    fn enqueue_imports(&mut self, paths: &[MediaPath]) -> Option<ImportId> {
-        // Идентификаторы принятых строк: повторный выбор файла их не создаёт.
-        let mut added = Vec::new();
-        // Источники документа берутся на чтение: по ним видно, что файл уже ввезён.
-        let known: Vec<MediaPath> = self
-            .controller
-            .document()
-            .media_sources()
-            .iter()
-            .filter_map(|source| source.asset_path())
-            // Сохранённый путь, который не разбирается, не может совпасть ни с каким новым
-            // файлом, поэтому для проверки «уже в проекте» его пропуск корректен и не теряет данных.
-            .filter_map(|path| MediaPath::new(path).ok())
-            .collect();
-        // Очередь принимает файлы: повторный выбор того же файла вторую строку не создаёт.
-        self.imports
-            .enqueue(paths.iter(), |path| known.contains(path), &mut added);
-        // О принятых файлах сообщаем словами: иначе выбор выглядел бы потерянным.
-        if !added.is_empty() {
-            // Подпись называет число принятых файлов.
-            self.state
-                .notify(notices::import_queued_notice(added.len()));
-        }
-        // Слова для отклонённых файлов: они уже в проекте или уже разбираются.
-        let skipped = paths.len().saturating_sub(added.len());
-        // Разбираем два случая: все приняты или часть отброшена.
-        if added.is_empty() && skipped > 0 {
-            // Ничего не приняли: объясняем, почему очередь не изменилась.
-            self.state.notify(notices::IMPORT_ALREADY_KNOWN);
-        }
-        added.last().copied()
-    }
-
     // Снимаем выделение библиотеки с карточек, которых больше нет.
     //
     // Проверка идёт по живому документу и очереди импорта: отмена импорта, удаление источника
@@ -2333,22 +1995,6 @@ impl EditorApp {
                     self.follow_filmstrip_frame(context, request, frame);
                 }
             }
-            // Peaks waveform принадлежат только ожидающей audio-карточке.
-            MediaEvent::WaveformReady {
-                request,
-                media,
-                waveform,
-            } => {
-                // Library flow проверяет owner, source liveness, kind и media payload.
-                // Результат `false` значит «этот request библиотека уже закрыла или не владеет им»
-                // (поздний/дублированный ответ): другого владельца у waveform нет, показывать нечего.
-                let _library_took_waveform = self.follow_library_waveform(request, media, waveform);
-            }
-            MediaEvent::BandsHeard {
-                request,
-                media,
-                bands,
-            } => self.follow_bands(request, media, bands),
             // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
             MediaEvent::Failed { request, error } => {
                 // Библиотека уже показывает честный terminal результат; preview этот request не владеет.
@@ -2616,20 +2262,17 @@ impl EditorApp {
 }
 
 // Тесты кадра интерфейса: рисуем настоящий кадр без окна и без GPU.
-/// Доступность разбора файлов: её объявляет исполнитель медиасервиса.
+/// Есть ли кому ввозить файлы. Нечем — причина уходит в подсказку кнопки.
 //
 // Свободная функция, а не метод приложения: её зовёт сборка панелей, у которой приложение
-// уже разобрано на поля. Так доступность разбора считается из одного места.
-pub(super) fn analysis_availability(media: &MediaService) -> Availability {
-    // Разбираем возможность раздела разбора.
-    match media.capabilities().of(MediaFeature::SourceAnalysis) {
-        // Раздел доступен: ввозить файлы можно.
-        Capability::Supported => Availability::enabled(),
-        // Раздел недоступен: причина названа исполнителем и уходит в подсказку кнопки.
-        Capability::Unsupported(reason) => {
-            // Причина переводится словами: интерфейс не показывает перечисление.
-            Availability::disabled(notices::media_unavailable_text(reason))
-        }
+// уже разобрано на поля.
+pub(super) fn import_availability(ports: &EnginePorts) -> Availability {
+    match ports
+        .works()
+        .ready(crate::session::services::media::import::IMPORT)
+    {
+        Ok(()) => Availability::enabled(),
+        Err(_) => Availability::disabled(notices::IMPORT_UNAVAILABLE),
     }
 }
 
@@ -2794,7 +2437,6 @@ mod motion_tests;
 #[cfg(test)]
 mod record_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
-mod frame_desk;
 #[cfg(test)]
 mod frame_grid_tests;
 mod frame_looks;

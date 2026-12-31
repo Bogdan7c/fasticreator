@@ -20,7 +20,7 @@ const CLOSED: [&str; 3] = ["session", "playback", "rule"];
 const DESCRIBED: [&str; 4] = [
     "src/session/window/described.rs",
     "src/session/project/mod.rs",
-    "crates/engine/src/ports/exports.rs",
+    "crates/engine/src/ports/exports/mod.rs",
     "crates/kernel/src/session/variants/mod.rs",
 ];
 

@@ -40,10 +40,6 @@ pub enum Occupation {
     /// работ кормят её разом.
     Networks,
     /// Помощник в отдельном процессе: его ждут и слушают.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     Helpers,
     /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
     /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
@@ -154,10 +150,6 @@ impl<'a> Asking<'a> {
     /// Все ветки, о которых просили, главная первой, все одного мига.
     ///
     /// Входы и правка у работы всё равно одной ветки. Служба, которая правит сразу несколько, — отдельное решение: пока такой нет.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе обо всём проекте")
-    )]
     pub fn everywhere(&self) -> &[Frozen] {
         &self.asked.frozen
     }
@@ -200,10 +192,6 @@ pub enum Yields<Input> {
     One,
     /// Сколько назвали: файлы, ролики. Просьбу делят, и каждая часть становится своей работой: сорвалась одна — остальные дойдут до конца. Заводят их все или ни одной,
     /// а в ответе номера, `jobs`, в том же порядке; того, что служба хотела сказать сразу о каждой, в нём нет.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первым понадобится ввозу файлов")
-    )]
     Many(fn(Input) -> Vec<Input>),
 }
 
@@ -292,10 +280,6 @@ pub struct Answers {
 pub(super) enum End {
     /// Посчитанное целиком в ответе.
     Told(Map<String, Value>),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится разбору звука и физике")
-    )]
     Learned(Answers),
     Edit(Edit),
 }
@@ -331,19 +315,11 @@ impl Made {
         Self::of(End::Edit(edit))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится разбору звука и физике")
-    )]
     pub fn learned(answers: Answers) -> Self {
         Self::of(End::Learned(answers))
     }
 
     /// Файл поверх прежнего, и больше ничего: ни правки, ни других файлов рядом. Прежнего не вернуть, поэтому после такого переезда отказывать уже некому.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
-    )]
     pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
         Self(Goods::Replacing { told, file })
     }

@@ -3,12 +3,14 @@
 use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
+    engine::{cache_care::CacheCare, speech::fake::FakeSpeech},
     export::fake::FakeRunner,
     serve::following::lock,
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{ProjectHome, SafePlaces},
+        services::media::fake::FakeVoices,
         works::{
             DraftBook,
             fake::{self, examine_by_name},
@@ -40,12 +42,17 @@ impl Headless {
         let settings = SettingsHome::in_memory();
         let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
         let homes = (settings, ShelvesHome::in_folder(shelves));
+        let cache = CacheCare::of(folder.file("cache"));
         let hands = Hands {
             runner: Box::new(FakeRunner::default()),
             models: Arc::new(fake::library_for_masks()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
-            objects: fake::prompt_objects(),
+            makers: fake::makers(),
+            cleaner: FakeVoices::default().cleaner(),
+            ear: Arc::new(FakeSpeech::default()),
+            objects: fake::prompt_objects(cache.gates()),
+            cache,
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

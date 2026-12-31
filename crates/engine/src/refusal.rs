@@ -46,6 +46,8 @@ pub enum EngineRefusal {
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
+    /// Помощник так долго молчал, что ждать его перестали.
+    HelperSilent,
     /// Маску вырезает кто-то другой, и дождаться его не вышло.
     FilmBusy,
     /// Готовую маску не прочесть с диска.
@@ -88,6 +90,7 @@ impl EngineRefusal {
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
+            Self::HelperSilent => "helper_silent",
             Self::FilmBusy => "film_busy",
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
@@ -121,6 +124,7 @@ impl EngineRefusal {
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
+            "helper_silent" => Self::HelperSilent,
             "film_busy" => Self::FilmBusy,
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
@@ -160,6 +164,7 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::PlaceTaken(path) => Self::PlaceTaken { file: name(path) },
             EngineError::FolderChanged(_) => Self::FolderChanged,
             EngineError::InvalidRequest(_) => Self::NotPlayable,
+            EngineError::PhysicsBroke => Self::Physics,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
             EngineError::FilmBusy(_) => Self::FilmBusy,

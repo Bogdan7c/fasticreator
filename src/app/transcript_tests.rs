@@ -30,6 +30,10 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
     window.app().puts_model(BEST, presence);
     window.app().puts_model(WORDS, presence);
     window.app().state.library.select_tab(LibraryTab::Subtitles);
+    // За готовым текстом служба сходит сама, как только вкладку открыли.
+    window.wait_until("первого заказа", |_| {
+        !speech.state().wanted.is_empty()
+    });
     window.settle();
     if presence == Presence::Ready {
         waits_to_transcribe(&mut window);
@@ -110,6 +114,62 @@ fn one_click_downloads_the_model_and_listens() {
     speech.state().progress = Some(SpeechProgress::Ready);
     window.settle();
     assert!(!is_shown(&window, "Transcri"));
+}
+
+/// Окно свернули посреди скачивания, и кадров у него нет. Расшифровка всё равно начинается сама, как только модели встали на место.
+#[test]
+fn a_minimized_window_still_begins_to_listen() {
+    let (mut window, speech, models) = window(Presence::Absent);
+    window.click("Download and transcribe");
+    models.finish(BEST, Ok(()));
+    models.finish(WORDS, Ok(()));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while last_order(&speech).reach != Reach::Everything {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "без кадров окна не начали"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(last_order(&speech).listener.words.is_some());
+}
+
+/// Скачивание остановили общей кнопкой, а не на вкладке. Причина тут одна, и человек её знает: вкладка снова спокойна, и слушать ничего не ждёт.
+#[test]
+fn a_download_stopped_elsewhere_leaves_the_tab_calm() {
+    let (mut window, speech, models) = window(Presence::Absent);
+    window.click("Download and transcribe");
+    models.wait_for(BEST);
+    window.settle();
+    let fetching = window.app().state.works.first().unwrap().number;
+    window.app().controller.stop_wanted(fetching);
+    waits_for(&mut window, "Download and transcribe");
+    window.wait_until("обе просьбы кончились", |window| {
+        window.app().state.works.is_empty()
+    });
+    assert_eq!(window.app().state.transcript.stage, TranscriptStage::Idle);
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    assert!(!window.app().engine_ports.speech().listens());
+}
+
+/// Пока модель качалась, открыли другой проект. Скачивание доходит до конца, а слушать новый проект никто не просил.
+#[test]
+fn a_download_does_not_listen_to_another_project() {
+    let (mut window, speech, models) = window(Presence::Absent);
+    window.click("Download and transcribe");
+    models.wait_for(BEST);
+    let film = window.app().document().clone();
+    window.app().replace_document(film, DocumentOrigin::New);
+    models.finish(BEST, Ok(()));
+    models.finish(WORDS, Ok(()));
+    window.app().state.library.select_tab(LibraryTab::Subtitles);
+    waits_for(&mut window, "Transcribe");
+    window.wait_until("работ не осталось", |window| {
+        window.app().state.works.is_empty()
+    });
+    let asked = |state: &Wanted| state.reach == Reach::Everything;
+    assert!(!speech.state().wanted.iter().any(asked));
+    assert!(!window.app().engine_ports.speech().listens());
 }
 
 /// Текст был услышан раньше, чем появилась модель слов: его видно сразу, а слова ищут по
@@ -203,19 +263,23 @@ fn a_word_leads_to_its_own_moment() {
 fn a_failure_waits_for_the_next_request() {
     let (mut window, speech, _) = window(Presence::Ready);
     window.click("Transcribe");
+    wait_to_listen(&mut window, &speech);
     let failure = EngineError::Neural("нет памяти".into());
     speech.state().progress = Some(SpeechProgress::Failed(failure));
-    window.settle();
-    assert!(is_shown(&window, "could not run on the graphics card"));
+    waits_for(&mut window, "could not run on the graphics card");
     let asked = speech.state().wanted.len();
     window.seek(3.0);
     window.press(egui::Modifiers::CTRL, egui::Key::B);
     window.settle();
     assert_eq!(speech.state().wanted.len(), asked);
     window.click("Try again");
-    assert!(speech.state().wanted.len() > asked);
+    window.wait_until("новой попытки", |_| {
+        speech.state().wanted.len() > asked
+    });
     assert_eq!(last_order(&speech).reach, Reach::Everything);
-    assert!(!is_shown(&window, "could not run"));
+    window.wait_until("прежняя причина забыта", |window| {
+        !is_shown(window, "could not run")
+    });
 }
 
 /// Другая модель останавливает работу прежней и запоминается; тексты у каждой свои.
@@ -229,12 +293,11 @@ fn another_model_is_chosen_from_the_menu() {
         .get_by_label_contains("Twice as fast")
         .click();
     window.settle();
-    let order = last_order(&speech);
-    assert_eq!(
-        (order.listener.model.as_str(), order.reach),
-        (FAST, Reach::Stored)
-    );
-    assert!(is_shown(&window, "The model is downloaded once (1.6 GB)"));
+    window.wait_until("другую модель", |_| {
+        last_order(&speech).listener.model == FAST
+    });
+    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    waits_for(&mut window, "The model is downloaded once (1.6 GB)");
     let settings = window.app().workspace.settings();
     assert_eq!(settings.speech_model.as_deref(), Some(FAST));
 }
@@ -254,7 +317,9 @@ fn another_project_starts_calm() {
     window.settle();
     assert!(!is_shown(&window, "прежний проект"));
     assert!(is_shown(&window, "Put a clip with speech"));
-    assert_eq!(last_order(&speech).reach, Reach::Stored);
+    window.wait_until("ничего не слушают", |_| {
+        last_order(&speech).reach == Reach::Stored
+    });
 }
 
 /// Пока вкладка закрыта и ни о чём не просили, диск не трогают.

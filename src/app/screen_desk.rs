@@ -4,7 +4,9 @@
 //! снимка нет.
 use super::EditorApp;
 use crate::{
-    session::screen::{Notice, ScreenDesk, ScreenStatus, ScreenTold, ShownLevels, Shows},
+    session::screen::{
+        Notice, ScreenDesk, ScreenStatus, ScreenTold, ShownLevels, Shows, WindowAwaits,
+    },
     state::{levels::PlaybackLevels, player::PreviewStatus},
 };
 use protocol::Revision;
@@ -33,6 +35,9 @@ impl EditorApp {
         };
         let revision = Revision(self.controller.revision().value());
         let trail = self.playback.trail();
+        let voices = self.noisy_voices();
+        let clean_voice = voices.is_awaited.then_some(WindowAwaits::CleanVoice);
+        let awaits = self.playback.awaits().into_iter().chain(clean_voice);
         let told = ScreenTold {
             place: place.clone(),
             status: status_of(player.preview_status()),
@@ -40,7 +45,8 @@ impl EditorApp {
             drawn: trail.drawn(),
             on_screen: trail.on_screen(),
             is_current: self.playback.is_screen_current(),
-            awaits: self.playback.awaits(),
+            awaits: awaits.collect(),
+            failed_voices: voices.failed,
             never_comes: self.masks_left_undone(),
             canvas: self.playback.canvas(),
             is_playing: player.is_playing(),

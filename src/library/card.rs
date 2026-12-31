@@ -375,7 +375,7 @@ pub(super) fn import_state(job: &ImportJob) -> CardState {
         // Файл ждёт очереди.
         ImportStatus::Queued => CardState::Queued,
         // Файл разбирается.
-        ImportStatus::Probing { .. } => CardState::Probing,
+        ImportStatus::Probing => CardState::Probing,
         // Разбор отказал: карточка объяснит причину.
         ImportStatus::Failed { reason } => CardState::Failed { reason },
     }

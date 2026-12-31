@@ -8,7 +8,7 @@ mod section;
 mod shelf;
 mod worker;
 
-pub use worker::{SpeechProgress, Transcriber};
+pub use worker::{Hearing, ListeningMeans, Sign, SpeechProgress};
 
 use crate::time::{MediaRange, MediaTime};
 use section::Section;

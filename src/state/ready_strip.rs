@@ -1,16 +1,7 @@
 //! Что из монтажа уже готово впрок: тонкая полоса над линейкой таймлайна.
 use crate::model::time::TimeRange;
 
-/// Как обстоят дела у места монтажа. Место, которое и так играет плавно, сюда не попадает.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Readiness {
-    /// Идёт с диска.
-    Ready,
-    /// Готовится прямо сейчас; доля от 0 до 1.
-    Rendering(f32),
-    /// Дойдёт очередь.
-    Waiting,
-}
+pub use crate::engine::ahead::frames::Readiness;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReadyStrip {

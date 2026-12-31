@@ -7,7 +7,7 @@ use common::{
     FAILED, FOLDER, FakeStorages, PATIENCE, Stand, on_disk, read_session, stand, stand_on, steps,
     wait_until, write_steps,
 };
-use recorder::{DiskState, FragmentId, KeptBefore, Settings, TriggerKind, WhenFull};
+use recorder::{DiskState, FragmentId, KeptBefore, Settings, Settled, TriggerKind, WhenFull};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trace::Window;
 
@@ -314,9 +314,12 @@ fn a_mark_finds_its_place_when_the_quota_is_full() {
         after: Duration::from_secs(60),
     };
     first.flight.pin(lasting).unwrap();
-    pour(&first, 0, 60);
-    let status = first.flight.status().disk;
-    assert_eq!(status.state, DiskState::QuotaHeld);
+    let mut written = pour(&first, 0, 60);
+    // Последний хвостик мог и поместиться, но свободного от этого только меньше.
+    wait_until("квота держит", || {
+        written = pour(&first, written, 1);
+        first.flight.status().disk.state == DiskState::QuotaHeld
+    });
     let session = first.flight.session().to_owned();
     let marked = left_of(&storages, &session, u64::MAX);
     for _ in 1..MOMENTS {
@@ -376,19 +379,20 @@ fn a_moment_kept_between_two_disk_settings_survives_a_restart() {
         let first = stand_on(settings.clone(), storages.clone());
         let written = pour(&first, 0, 60);
         let session = first.flight.session().to_owned();
-        let kept = left_of(&storages, &session, written);
-        assert!(kept > 0 && kept < written, "квота полна");
         settings.disk.flush_every = Duration::from_secs(59);
         first.flight.apply(settings);
+        // Прежний приёмник прощается последней главой, и под неё ещё вправе стереть самый старый файл: о сбережённом его пока не просили.
+        assert_eq!(first.flight.flush(PATIENCE), Settled::Everything);
+        let kept = left_of(&storages, &session, written);
+        assert!(kept > 0 && kept < written, "квота полна");
         first.flight.pin(AROUND).unwrap();
         // Отметке глава не нужна: программа может погибнуть в любой миг.
         wait_until("отметка на диске", || pins(&storages) == 1);
+        // Этого больше, чем вся квота. Хвостик в остаток места влезть может, поэтому смотрят на пропущенное, а не на состояние после него.
         pour(&first, written, 20);
         let status = first.flight.status().disk;
-        assert_eq!(
-            (status.state, status.unmarked),
-            (DiskState::QuotaHeld, vec![])
-        );
+        assert!(status.skipped_records > 0, "сбережённое места не уступило");
+        assert_eq!(status.unmarked, []);
         first.flight.stop();
 
         let second = stand_on(small(), storages.clone());
@@ -447,34 +451,131 @@ fn a_request_to_keep_waits_for_the_folder() {
     }
 }
 
+/// Последний миг перед просьбой: в нём нет ничего, что уже легло на диск.
+const JUST_NOW: Window = Window {
+    before: Duration::from_millis(1),
+    after: Duration::ZERO,
+};
+
+/// Просит сберечь миг, до которого ни одна отправленная глава не дотянулась.
+fn keep_just_now(stand: &Stand) -> FragmentId {
+    std::thread::sleep(JUST_NOW.before * 5);
+    stand.flight.pin(JUST_NOW).unwrap()
+}
+
 /// Сберегли то, что на диск уже не поместилось. Отмечать там нечего, и человек об этом знает: перезапуска этот момент не переживёт. Место
-/// нашлось, пишет уже другой приёмник, а потерянного на диске так и нет.
+/// нашлось, пишет уже другой приёмник, а потерянного на диске так и нет. Не меняет этого и прежний, если успел вернуться к делу: о потерянном он
+/// записал лишь то, что оно потеряно.
 #[test]
 fn a_moment_that_never_reached_the_disk_is_told_about() {
+    for does_the_former_come_back in [false, true] {
+        let mut settings = small();
+        // Не вернётся он, потому что отдыхает после отказа.
+        if !does_the_former_come_back {
+            settings.disk.retry_after = Duration::from_secs(3600);
+        }
+        let stand = stand(settings.clone());
+        let mut written = pour(&stand, 0, 2);
+        let whole = stand.flight.pin(AROUND).unwrap();
+        stand.flight.flush(PATIENCE);
+        stand.storages.set_capacity(Some(0));
+        let lost = keep_just_now(&stand);
+        written = pour(&stand, written, 1);
+        let status = stand.flight.status().disk;
+        assert_eq!(
+            (status.state, status.unmarked),
+            (DiskState::StorageFull, vec![lost])
+        );
+        stand.storages.set_capacity(None);
+        if does_the_former_come_back {
+            wait_until("прежний пишет снова", || {
+                written = pour(&stand, written, 1);
+                stand.flight.status().disk.state == DiskState::Writing
+            });
+            assert_eq!(stand.flight.status().disk.unmarked, [lost]);
+        }
+        settings.disk.flush_every = Duration::from_secs(59);
+        stand.flight.apply(settings);
+        pour(&stand, written, 1);
+        assert_eq!(stand.flight.status().disk.unmarked, [lost]);
+        assert_eq!(pins(&stand.storages), 1, "отмечен только целый: {whole:?}");
+    }
+}
+
+/// Диск не успевал, и главу о сбережённом миге пропустили, а файл пишется дальше тот же. Главы в нём есть и до этого мига, и после, но о самом
+/// миге — ничего: человеку сказано и это, а смена настроек, при которой файл читают заново, ответа не меняет.
+#[test]
+fn a_moment_lost_in_the_middle_of_a_file_is_told_about() {
     let mut settings = small();
+    settings.disk.queue_bytes = 32 << 10;
+    settings.disk.quota_bytes = 64 << 20;
+    settings.disk.segment_bytes = 16 << 20;
     let stand = stand(settings.clone());
-    let written = pour(&stand, 0, 2);
-    let whole = stand.flight.pin(AROUND).unwrap();
-    stand.flight.flush(PATIENCE);
-    stand.storages.set_capacity(Some(0));
-    std::thread::sleep(Duration::from_millis(5));
-    let now = Window {
-        before: Duration::from_millis(1),
-        after: Duration::ZERO,
+    let mut written = pour(&stand, 0, 1);
+    let writer = stand.writer();
+    let mut write_more = || {
+        write_steps(&writer, written..written + 1000);
+        written += 1000;
+        stand.flight.collect_now();
     };
-    let lost = stand.flight.pin(now).unwrap();
-    let written = pour(&stand, written, 1);
+    stand.storages.set_stuck(true);
+    wait_until("очередь полна", || {
+        write_more();
+        stand.flight.status().disk.state == DiskState::Behind
+    });
+    // Остаток очереди мал, но глава покороче в него ещё влезла бы: пусть таких не останется.
+    (0..3).for_each(|_| write_more());
+    let lost = keep_just_now(&stand);
+    (0..3).for_each(|_| write_more());
+    stand.storages.set_stuck(false);
+    assert_eq!(stand.flight.flush(PATIENCE), Settled::Everything);
+    write_more();
+    assert_eq!(stand.flight.flush(PATIENCE), Settled::Everything);
+    let journals = stand.storages.names(FOLDER).len() - pins(&stand.storages);
+    assert_eq!(journals, 1, "файл один и тот же");
     let status = stand.flight.status().disk;
+    assert!(status.skipped_records > 0);
     assert_eq!(
         (status.state, status.unmarked),
-        (DiskState::StorageFull, vec![lost])
+        (DiskState::Writing, vec![lost])
     );
-    stand.storages.set_capacity(None);
     settings.disk.flush_every = Duration::from_secs(59);
     stand.flight.apply(settings);
-    pour(&stand, written, 1);
+    assert_eq!(stand.flight.flush(PATIENCE), Settled::Everything);
     assert_eq!(stand.flight.status().disk.unmarked, [lost]);
-    assert_eq!(pins(&stand.storages), 1, "отмечен только целый: {whole:?}");
+    assert_eq!(pins(&stand.storages), 0);
+}
+
+/// Диск отказал ещё до просьбы, и пробовать его снова будут нескоро: кончилось место или папку с самого начала занял сосед. О том, что миг
+/// перезапуска не переживёт, говорят сразу, а не после отдыха.
+#[test]
+fn a_moment_kept_while_the_disk_rests_is_told_about_at_once() {
+    for (is_busy, trouble) in [
+        (true, DiskState::FolderBusy),
+        (false, DiskState::StorageFull),
+    ] {
+        let storages = FakeStorages::default();
+        let _neighbour = is_busy.then(|| {
+            let neighbour = stand_on(small(), storages.clone());
+            pour(&neighbour, 0, 1);
+            neighbour
+        });
+        let mut settings = small();
+        settings.disk.retry_after = Duration::from_secs(3600);
+        let stand = stand_on(settings, storages.clone());
+        let mut written = pour(&stand, 0, 1);
+        if !is_busy {
+            storages.set_capacity(Some(0));
+            written = pour(&stand, written, 1);
+        }
+        assert_eq!(stand.flight.status().disk.state, trouble);
+        let lost = keep_just_now(&stand);
+        pour(&stand, written, 1);
+        assert_eq!(stand.flight.status().disk.unmarked, [lost], "{trouble}");
+        assert!(stand.flight.release(lost));
+        stand.flight.flush(PATIENCE);
+        assert_eq!(stand.flight.status().disk.unmarked, []);
+    }
 }
 
 /// Запись на диск выключили, кончилось её время или выбрали другую папку, а человек сберегает то, что уже лежит в прежней. Отметка нужна там

@@ -3,11 +3,10 @@
 //! Свой файл — только тот, который завёл пишущий: и имя у него по правилу, и начинается он как запись. Одного мало: `backup.fcjournal` мог
 //! положить сюда и человек, а копия журнала из отчёта подписана так же и рассказывает то же. Стирают только своё, а то, что не прочлось, не
 //! трогают.
+use super::telling::Telling;
 use crate::{
     block::{BEGINNING_BYTES, Beginning, BlockKind, Part, parts},
-    chapter::period_of,
     coverage::FileNumber,
-    entry::Period,
     storage::{Storage, is_flat},
 };
 use std::{
@@ -73,12 +72,11 @@ pub(super) fn beginning_of(storage: &mut dyn Storage, name: &str) -> io::Result<
 }
 
 /// О каком времени файл рассказывает.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Span {
     /// Ещё не смотрели: читать ради этого весь файл стоит, лишь когда его могут удерживать.
     Unread,
-    /// `None` — глав в нём нет.
-    Told(Option<Period>),
+    Told(Telling),
     /// Файл не прочёлся.
     Unreadable,
 }
@@ -115,7 +113,7 @@ pub(super) fn kept_files(storage: &mut dyn Storage, known: &[Kept]) -> io::Resul
             name: file.name,
             bytes: file.bytes,
             modified: file.modified,
-            span: known.map_or(Span::Unread, |known| known.span),
+            span: known.map_or(Span::Unread, |known| known.span.clone()),
         });
     }
     files.sort_by(|one, other| one.name.cmp(&other.name));
@@ -132,13 +130,16 @@ pub(super) fn span_of(storage: &mut dyn Storage, name: &str) -> Span {
     {
         return Span::Unreadable;
     }
-    let periods = parts(&bytes).filter_map(|part| match part {
-        Part::Block {
+    let mut telling = Telling::default();
+    for part in parts(&bytes) {
+        if let Part::Block {
             kind: BlockKind::Chapter,
             content,
             ..
-        } => period_of(&content).ok(),
-        _ => None,
-    });
-    Span::Told(periods.reduce(Period::joined))
+        } = part
+        {
+            telling.add(&content);
+        }
+    }
+    Span::Told(telling)
 }

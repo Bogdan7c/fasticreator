@@ -30,7 +30,7 @@ use super::panel_chrome::{
 use super::EditorApp;
 use super::filmstrip::TimelineVisuals;
 // Импортируем счёт доступности разбора: библиотека показывает по нему кнопку ввоза файлов.
-use super::analysis_availability;
+use super::import_availability;
 use super::inspector_panel;
 
 // Рисуем полный кадр интерфейса из панелей: окно и headless-тест идут одним путём.
@@ -220,7 +220,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             ref controller,
             ref imports,
             ref save,
-            ref media,
+            ref engine_ports,
             ref library_media,
             ref config,
             ..
@@ -231,8 +231,8 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             imports,
             // Источники открытого проекта, файлы которых недоступны.
             unresolved: save.unresolved_sources(),
-            // Доступность разбора объявляет исполнитель медиасервиса.
-            analysis: analysis_availability(media),
+            // Ввозит файлы служба: есть ли ей кем работать, знает она сама.
+            analysis: import_availability(engine_ports),
             // Готовые library thumbnail и waveform для read-only отрисовки карточек.
             media: library_media,
         };

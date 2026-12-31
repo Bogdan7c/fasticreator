@@ -9,6 +9,9 @@ use protocol::{
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+/// Дольше этого работу не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// Одна правка документа: имя операции языка и её вход.
 pub(super) type Op = (&'static str, Value);
 
@@ -18,29 +21,33 @@ pub(super) trait Speaker {
     fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String>;
     /// Действие вне документа.
     fn act(&mut self, action: &str, input: Value) -> Result<Value, String>;
-    /// Долгая работа: заказать и дождаться конца. Не вышла — отказ с её причиной, а отменённая или устаревшая — провал проверки.
-    fn work(&mut self, action: &str, input: Value) -> Result<(), String>;
+    /// Чем кончилась работа. Ждёт её.
+    fn ended(&mut self, job: JobId) -> JobState;
     fn variants(&mut self) -> Vec<Variant>;
     /// Чтение не о монтаже: настройки, полки.
     fn read(&mut self, query: &str, input: Value) -> Value;
     /// Снимает последнюю свою операцию.
     fn undo(&mut self, variant: VariantId);
 
+    /// То же действие, но из него выходит работа, одна или несколько: ждёт всех. Отказать может и сама просьба, и первая же из работ.
+    fn work(&mut self, action: &str, input: Value) -> Result<Vec<Value>, String> {
+        let told = self.act(action, input)?;
+        let one = || vec![told["job"].clone()];
+        let jobs = told["jobs"].as_array().cloned().unwrap_or_else(one);
+        let jobs = jobs
+            .iter()
+            .map(|job| JobId(job.as_u64().expect("номер работы")));
+        let ends = jobs.map(|job| match self.ended(job) {
+            JobState::Done { result } => Ok(result.unwrap_or_default()),
+            JobState::Failed { refusal } => Err(refusal.reason.unwrap_or_default().into()),
+            other => panic!("{action} кончилось не итогом: {other:?}"),
+        });
+        ends.collect()
+    }
+
     fn revision(&mut self, variant: VariantId) -> Revision {
         let found = self.variants().into_iter().find(|own| own.id == variant);
         found.expect("такой ветки нет").revision
-    }
-}
-
-/// Дольше этого работу здесь не ждут.
-const JOB_PATIENCE: Duration = Duration::from_secs(60);
-
-/// Чем кончилась работа: сделана или причина, по которой нет.
-fn ending_of(state: JobState) -> Result<(), String> {
-    match state {
-        JobState::Done { .. } => Ok(()),
-        JobState::Failed { refusal } => Err(refusal.reason.unwrap_or_default().into()),
-        other => panic!("работа кончилась не тем: {other:?}"),
     }
 }
 
@@ -65,10 +72,8 @@ impl Speaker for &Client {
         Client::act(self, action, input).map_err(reason_of)
     }
 
-    fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
-        let ordered = Client::order(self, action, input).map_err(reason_of)?;
-        let job = Client::wait_for_job(self, ordered.job, |_| {}).unwrap();
-        ending_of(job.state)
+    fn ended(&mut self, job: JobId) -> JobState {
+        self.wait_for_job(job, |_| ()).unwrap().state
     }
 
     fn variants(&mut self) -> Vec<Variant> {
@@ -195,21 +200,14 @@ impl Speaker for Direct {
         }
     }
 
-    fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
-        let told = self.act(action, input)?;
-        let job = JobId(told["job"].as_u64().expect("номер работы"));
-        let until = Instant::now() + JOB_PATIENCE;
+    fn ended(&mut self, job: JobId) -> JobState {
+        let until = Instant::now() + PATIENCE;
         loop {
-            let jobs = match self.ask(Request::Situation)? {
-                ServerMessage::Situation { situation, .. } => situation.jobs,
-                other => panic!("ждали состояние: {other:?}"),
-            };
-            let known = jobs.into_iter().find(|own| own.id == job);
-            let state = known.expect("работу помнят").state;
+            let state = self.session.job(self.link, job).unwrap().state;
             if state.is_over() {
-                return ending_of(state);
+                return state;
             }
-            assert!(Instant::now() < until, "работа {action} не кончается");
+            assert!(Instant::now() < until, "работа не кончается: {state:?}");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
