@@ -1,5 +1,6 @@
 //! Точное время движка: целые тики без накопления ошибки округления.
 use ffmpeg_next::Rational;
+use std::ops::Range;
 
 /// Тиков в секунде. Делится без остатка на частоты кадров и на 44,1 и 48 кГц; на 32, 96 и 192 кГц
 /// отсчёт занимает дробное число тиков, см. [`MediaTime::from_samples`].
@@ -146,6 +147,87 @@ impl FrameRate {
     pub fn frame_index(self, at: MediaTime) -> i64 {
         let denominator = i128::from(self.denominator.max(1)) * i128::from(TICKS_PER_SECOND);
         clamp_to_i64((i128::from(at.0) * i128::from(self.numerator)).div_euclid(denominator))
+    }
+
+    /// Номер первого кадра, который начинается не раньше `at`.
+    fn first_from(self, at: MediaTime) -> i64 {
+        let shown = self.frame_index(at);
+        if self.frame_start(shown) < at {
+            shown + 1
+        } else {
+            shown
+        }
+    }
+}
+
+/// Кадры, которые рисуют подряд, и моменты, в которые это делают. И тот, кто рисует, и тот, кто заранее судит, всего ли рисованию хватит,
+/// берут моменты отсюда: свои они посчитали бы по-разному.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frames {
+    /// Где стоит нулевой кадр.
+    origin: MediaTime,
+    rate: FrameRate,
+    first: i64,
+    end: i64,
+}
+
+impl Frames {
+    /// Кадры ролика: первый стоит ровно в начале записанного отрезка, где бы оно ни было. Последний неполный тоже виден.
+    pub fn of_film(range: MediaRange, rate: FrameRate) -> Self {
+        Self {
+            origin: range.start,
+            rate,
+            first: 0,
+            end: rate.first_from(range.duration()),
+        }
+    }
+
+    /// Кадры окна, которые начинаются в отрезке `range`: они отсчитаны от начала монтажа.
+    pub fn of_montage(range: MediaRange, rate: FrameRate) -> Self {
+        let [first, end] = [range.start, range.end].map(|at| rate.first_from(at));
+        Self {
+            origin: MediaTime::ZERO,
+            rate,
+            first,
+            end,
+        }
+    }
+
+    /// Кадр окна, который виден в момент `at`.
+    pub fn around(at: MediaTime, rate: FrameRate) -> Self {
+        let shown = rate.frame_index(at);
+        Self {
+            origin: MediaTime::ZERO,
+            rate,
+            first: shown,
+            end: shown + 1,
+        }
+    }
+
+    /// Один кадр, который рисуют ровно в `at`.
+    pub(crate) const fn exactly(at: MediaTime, rate: FrameRate) -> Self {
+        Self {
+            origin: at,
+            rate,
+            first: 0,
+            end: 1,
+        }
+    }
+
+    pub fn count(&self) -> i64 {
+        (self.end - self.first).max(0)
+    }
+
+    pub(crate) const fn numbers(&self) -> Range<i64> {
+        self.first..self.end
+    }
+
+    pub(crate) fn moment(&self, number: i64) -> MediaTime {
+        self.origin.saturating_add(self.rate.frame_start(number))
+    }
+
+    pub fn moments(self) -> impl Iterator<Item = MediaTime> {
+        self.numbers().map(move |number| self.moment(number))
     }
 }
 

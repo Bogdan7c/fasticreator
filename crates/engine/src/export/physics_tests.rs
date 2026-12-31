@@ -104,7 +104,7 @@ fn written(
         std::thread::sleep(Duration::from_millis(1));
     }
     let settings = settings(&task);
-    let physics = PhysicsWatch::of_film(&timeline, settings.range);
+    let physics = PhysicsWatch::of_film(&timeline, &settings.frames(), settings.range);
     let cancel = AtomicBool::new(false);
     let outcome = write_down(&physics, &cancel, &mut |_| {}, |watch| {
         export_watched_with_ready_picture(

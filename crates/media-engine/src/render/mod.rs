@@ -108,11 +108,11 @@ use crate::{
     snaps::{FrameSnaps, SnapPoint},
     stacks::Lack,
     surface::SharedSurface,
-    time::{MediaRange, MediaTime},
+    time::{Frames, MediaRange, MediaTime},
     timeline::{
         BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material, Matter,
-        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, TextContent, Timeline,
-        VisualClip, VisualContent, VisualStyle, VisualTrack,
+        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, Shot, TextContent,
+        Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -337,6 +337,13 @@ struct Scene<'timeline> {
 }
 
 impl Scene<'_> {
+    const fn shot(&self) -> Shot {
+        Shot {
+            at: self.at,
+            frame: self.frame,
+        }
+    }
+
     /// Показанный момент вместе с часами монтажей снаружи.
     fn now(&self) -> Moment<'_> {
         Moment::inside(self.at, &self.above, 0.0)
@@ -671,8 +678,8 @@ impl FrameRenderer {
     /// Сорвался ли расчёт, по которому стоят предметы этого кадра. О вложенных монтажах отвечает внешний. Спрашивают после дорожек: рисуя,
     /// кадр ждал своих поз, и сорваться расчёт мог как раз тогда.
     fn look_for_broken_physics(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
-        let moment = MediaRange::new(at, at.saturating_add(MediaTime::from_ticks(1)));
-        let needed = timeline.picture_from(lowest, moment);
+        let frame = Frames::exactly(at, timeline.frame_rate);
+        let needed = timeline.picture_from(lowest, &frame);
         if needed.iter().any(|own| own.broken().is_some()) {
             self.lacking.insert(Lack::Physics);
         }
@@ -718,13 +725,11 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Result<Image> {
         let outer = assembly.scene.clone();
-        let offset = outer.at.saturating_sub(clip.range.start);
-        let is_within = clip.range.contains(outer.at);
-        let at = montage.shown_moment(segment.source_time(offset), is_within);
+        let Shot { at, frame } = clip.shot_inside(segment, outer.shot(), montage);
         assembly.scene = Scene {
             timeline: montage,
             at,
-            frame: segment.frame_inside(offset, outer.frame, montage.frame_rate.frame_start(1)),
+            frame,
             above: outer.with_itself(),
             output,
             backdrop: Backdrop::Unknown,

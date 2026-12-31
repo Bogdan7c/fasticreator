@@ -24,7 +24,11 @@ use crate::{
     timeline::{build_timeline, build_timeline_in},
 };
 use media_engine::{
-    Gpu, error::EngineError, steady::steady_known, time::MediaRange, timeline::Timeline,
+    Gpu,
+    error::EngineError,
+    steady::steady_known,
+    time::{Frames, MediaRange},
+    timeline::Timeline,
 };
 use std::{collections::HashSet, sync::atomic::AtomicBool};
 use trace::Causes;
@@ -163,10 +167,11 @@ impl WholeMontage {
 
     /// На чью физику опирается отрезок: картинке нужны места предметов, а звуку — их удары, в том числе прежние, чей звон ещё слышен.
     pub fn physics_over(&self, within: MediaRange) -> PhysicsWatch {
+        let frames = Frames::of_montage(within, self.timeline.frame_rate);
         match self.side {
-            Side::Picture => PhysicsWatch::of_picture(&self.timeline, within),
+            Side::Picture => PhysicsWatch::of_picture(&self.timeline, &frames),
             Side::Sound => PhysicsWatch::of_sound(&self.timeline, within),
-            Side::Both => PhysicsWatch::of_film(&self.timeline, within),
+            Side::Both => PhysicsWatch::of_film(&self.timeline, &frames, within),
         }
     }
 
