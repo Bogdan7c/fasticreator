@@ -117,6 +117,7 @@ impl Hub {
             turn: 1,
             presence: Presence::Here,
             deliveries: deliveries.to_vec(),
+            personal: self.accounts.of(&arrival.standing).newcomers.clone(),
             questions: Questions::default(),
             mailbox: None,
             operations: Operations::default(),
@@ -148,6 +149,8 @@ impl Hub {
         self.spent.leave(client.mailbox.take());
         let gestures = std::mem::take(&mut client.gestures);
         let closed = client.questions.clear();
+        // Разрешённое «пока не отключится» кончается вместе со связью.
+        let visit_ended = client.personal.end_visit();
         // Старый слушатель проснётся и узнает, что его подключения больше нет.
         client.bell.ring();
         self.dropped_gestures
@@ -160,6 +163,10 @@ impl Hub {
             let goes = job.owner == Some(id) && job.when_client_leaves == WhenClientLeaves::Stop;
             goes.then_some(JobState::Cancelled)
         });
+        if visit_ended {
+            self.announce_rights(id, Cause::client(id));
+            self.cut_unpermitted(id);
+        }
         record::left(id);
         self.post(News::new(Cause::client(id), EventBody::ClientLeft));
     }

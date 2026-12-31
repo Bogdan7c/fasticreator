@@ -246,7 +246,7 @@ impl Hub {
         let (clients, accounts) = (&self.clients, &self.accounts);
         let permitted = |permit: &Permit| match clients.get(permit.client) {
             Some(client) => {
-                let rights = &accounts.of(&client.standing).rights;
+                let rights = accounts.effective(client);
                 rights.honours(permit, now.unix_seconds)
             }
             // Заказчика отключили насовсем, и его работы уже остановлены.
@@ -389,7 +389,7 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
         let found = self.jobs.find(job, now.running)?;
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         client
             .eyes(rights, now)
             .job(found)

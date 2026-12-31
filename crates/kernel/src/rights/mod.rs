@@ -5,6 +5,7 @@
 mod names;
 mod need;
 mod path;
+mod personal;
 mod questions;
 mod spending;
 
@@ -13,10 +14,11 @@ pub use path::{DiskFiles, Files, PathProblem, RealPath};
 
 pub(crate) use names::Names;
 pub(crate) use need::{Basis, forbidden};
+pub(crate) use personal::{Cap, Effective, Personal};
 pub(crate) use questions::{Closed, Found, Questions};
 pub(crate) use spending::{Spending, Toll};
 
-use protocol::{Decision, Grant, Refusal, Right, Scope, VariantId};
+use protocol::{Decision, Grant, Right, Scope, VariantId};
 use std::path::Path;
 
 /// Выдачи, у которых папки уже приведены к настоящим путям.
@@ -136,24 +138,18 @@ impl Rights {
         }
     }
 
-    /// Действует ли ещё выданное разрешение. Байты посчитаны при выдаче и второй раз не считаются.
-    pub(crate) fn honours(&self, permit: &Permit, unix_seconds: u64) -> Result<(), Refusal> {
-        let need = permit.need.already_sent();
-        let verdict = self.judge_in(&permit.given_in, &need, unix_seconds, &Spending::default());
-        match (verdict.decision, permit.basis) {
-            (Decision::Allow, _) | (Decision::Ask, Basis::Answer) => {}
-            _ => return Err(verdict.refusal(&need)),
-        }
-        let mut also = permit.also.iter();
-        also.try_for_each(|permit| self.honours(permit, unix_seconds))
-    }
-
     pub(crate) fn judge(&self, need: &Need, unix_seconds: u64, spent: &Spending) -> Verdict {
         self.judge_in(&self.here, need, unix_seconds, spent)
     }
 
     /// `here` — проект, о ветках которого речь.
-    fn judge_in(&self, here: &Names, need: &Need, unix_seconds: u64, spent: &Spending) -> Verdict {
+    pub(super) fn judge_in(
+        &self,
+        here: &Names,
+        need: &Need,
+        unix_seconds: u64,
+        spent: &Spending,
+    ) -> Verdict {
         let mut closest = Because::NotGranted;
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.grant.right != need.right {

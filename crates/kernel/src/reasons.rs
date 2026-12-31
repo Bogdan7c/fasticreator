@@ -25,6 +25,7 @@ operations::reasons! {
     RIGHTS_KNOWN = "right.already_known", "Права этого коннектора в этой сессии уже названы.";
     NOT_GRANTED = "right.not_granted", "Такого права не выдавали.";
     DENIED = "right.denied", "Владелец прямо запретил.";
+    CLIENT_LIMITED = "right.client_limited", "Владелец урезал это самое подключение: соседям того же коннектора может быть можно.";
     OTHER_VARIANT = "right.other_variant", "Право выдано на другой вариант проекта.";
     OTHER_PROJECT = "right.other_project", "Право выдано на ветку другого проекта или не сказано, какого. Номера веток у каждого свои.";
     OUTSIDE_FOLDERS = "right.outside_folders", "Файл лежит вне папок, на которые выдано право.";

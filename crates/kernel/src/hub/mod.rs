@@ -244,7 +244,7 @@ impl Hub {
 
     /// Действует ли ещё разрешение, выданное этому клиенту.
     fn honours(&self, client: &Client, permit: &Permit) -> Result<(), Refusal> {
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         rights.honours(permit, self.now.unix_seconds)
     }
 

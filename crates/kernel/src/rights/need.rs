@@ -37,7 +37,7 @@ impl Need {
 
     /// Назовут ли потом файл: пока права спрашивают вообще, его ещё нет.
     pub(crate) const fn may_name_a_file(&self) -> bool {
-        self.variant.is_some() || matches!(self.right, Right::ReadFiles | Right::WriteFiles)
+        self.variant.is_some() || names_a_place(self.right)
     }
 
     /// Сколько байт уйдёт клиенту.
@@ -76,6 +76,11 @@ impl Need {
     }
 }
 
+/// Право, которое всегда выдают на место: на папки.
+pub(crate) const fn names_a_place(right: Right) -> bool {
+    matches!(right, Right::ReadFiles | Right::WriteFiles)
+}
+
 /// Почему решено именно так. Среди неподошедших выдач называется самая близкая: она подскажет, чего не
 /// хватило.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,6 +101,10 @@ pub enum Because {
     MustAsk,
     /// Владелец ответил на вопрос.
     OwnerAnswered,
+    /// Владелец разрешил этому подключению, пока оно не отключится.
+    AllowedWhileHere,
+    /// Владелец урезал это самое подключение.
+    ClientLimited,
     Granted,
 }
 
@@ -112,6 +121,8 @@ impl Because {
             Self::Denied => reasons::DENIED,
             Self::MustAsk => reasons::OWNER_ASKED,
             Self::OwnerAnswered => "right.owner_answered",
+            Self::AllowedWhileHere => "right.allowed_while_here",
+            Self::ClientLimited => reasons::CLIENT_LIMITED,
             Self::Granted => "right.granted",
         }
     }

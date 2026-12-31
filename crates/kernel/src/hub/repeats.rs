@@ -5,6 +5,7 @@ use crate::{
     detail::seen_within,
     operations::{Former, Kept, Moment, Operation, Recall, Reply},
     record,
+    rights::Effective,
     rights::Spending,
     time::Now,
 };
@@ -28,7 +29,11 @@ impl Hub {
         let limits = &self.limits.operations;
         let gone = client.operations.forget_old(now.running, limits);
         self.spent.leave_all(gone);
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.of(&client.standing);
+        let rights = Effective {
+            rights: &rights.rights,
+            personal: &client.personal,
+        };
         let recalled = client.operations.recall(operation);
         if !matches!(recalled, Ok(None)) {
             record::repeated(link.client, &operation.id);

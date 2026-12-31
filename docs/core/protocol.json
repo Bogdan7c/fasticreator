@@ -1204,6 +1204,15 @@
           "minLength": 1,
           "type": "string"
         },
+        "ClientRule": {
+          "description": "Что владелец решил об одном подключении поверх прав его коннектора. Клиент такого о себе сказать не может: в языке нет\nтакой просьбы.",
+          "oneOf": [
+            {"enum":["deny"],"type":"string"},
+            {"const":"as_connector","description":"Как у коннектора.","type":"string"},
+            {"const":"ask","description":"Спрашивать, даже если коннектору можно и так.","type":"string"},
+            {"const":"allow_while_here","description":"Можно, пока он не отключится.","type":"string"}
+          ]
+        },
         "ColorMeaning": {
           "description": "Что означают числа картинки.",
           "properties": {
@@ -1972,7 +1981,12 @@
             "is_here": {"description":"`false` — связь оборвалась, и ядро ещё ждёт его обратно.","type":"boolean"},
             "kind": {"$ref":"#/$defs/ClientKind"},
             "name": {"$ref":"#/$defs/ClientName"},
-            "refusals": {"items":{"$ref":"#/$defs/RefusalNote"},"type":"array"}
+            "refusals": {"items":{"$ref":"#/$defs/RefusalNote"},"type":"array"},
+            "rules": {
+              "description": "Что владелец решил о нём самом. `grants` это уже учитывают.",
+              "items": {"$ref":"#/$defs/RuledRight"},
+              "type": "array"
+            }
           },
           "required": ["id","name","kind","is_here","grants"],
           "type": "object"
@@ -2249,6 +2263,12 @@
             },
             {"const":"run_programs","description":"Запуск внешних программ и расширений.","type":"string"}
           ]
+        },
+        "RuledRight": {
+          "additionalProperties": false,
+          "properties": {"right":{"$ref":"#/$defs/Right"},"rule":{"$ref":"#/$defs/ClientRule"}},
+          "required": ["right","rule"],
+          "type": "object"
         },
         "Scope": {
           "additionalProperties": false,
@@ -3405,6 +3425,7 @@
     "revision.unknown": "Такой версии ещё не было.",
     "right.already_known": "Права этого коннектора в этой сессии уже названы.",
     "right.bytes_spent": "Отдано столько байт, сколько разрешил владелец.",
+    "right.client_limited": "Владелец урезал это самое подключение: соседям того же коннектора может быть можно.",
     "right.denied": "Владелец прямо запретил.",
     "right.expired": "Срок права вышел.",
     "right.not_granted": "Такого права не выдавали.",

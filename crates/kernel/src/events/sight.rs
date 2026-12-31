@@ -3,7 +3,7 @@ use super::Posted;
 use crate::{
     detail::{Detail, seen_within},
     jobs::JobView,
-    rights::{Found, Need, Permit, Questions, Rights, Spending},
+    rights::{Effective, Found, Need, Permit, Questions, Spending},
     time::Now,
 };
 use protocol::{
@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub(crate) struct Eyes<'a> {
     pub client: ClientId,
     pub is_owner: bool,
-    pub rights: &'a Rights,
+    pub rights: Effective<'a>,
     pub questions: &'a Questions,
     pub now: Now,
 }

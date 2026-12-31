@@ -5,12 +5,14 @@ use crate::{
     events::{Cause, News},
     owner::Answer,
     reasons, record,
-    rights::{Basis, Because, Closed, Found, Need, Permit, Rights, Verdict, forbidden},
+    rights::{
+        Basis, Because, Cap, Closed, Effective, Found, Need, Permit, Rights, Verdict, forbidden,
+    },
     time::Now,
 };
 use protocol::{
-    ClientId, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question, QuestionId,
-    Refusal, RefusalCode,
+    ClientId, ClientRule, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question,
+    QuestionId, Refusal, RefusalCode, Right, RuledRight,
 };
 use std::time::Duration;
 
@@ -21,7 +23,10 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here_mut(link)?;
         let account = self.accounts.of(&client.standing);
-        let rights = &account.rights;
+        let rights = Effective {
+            rights: &account.rights,
+            personal: &client.personal,
+        };
         let verdict = rights.judge(need, now.unix_seconds, &account.spending);
         let basis = match verdict.decision {
             Decision::Allow => Ok(Basis::Grant),
@@ -81,7 +86,7 @@ impl Hub {
         self.advance(now);
         let client = self.clients.here(link)?;
         let account = self.accounts.of(&client.standing);
-        let rights = &account.rights;
+        let rights = self.accounts.effective(client);
         let verdict = rights.judge(need, self.now.unix_seconds, &account.spending);
         if verdict.decision != Decision::Ask {
             return Ok(verdict);
@@ -158,15 +163,95 @@ impl Hub {
     /// У коннектора новые права: они действуют на всех, кто через него пришёл.
     fn apply_rights(&mut self, connector: &ConnectorId, cause: &Cause) {
         for id in self.clients.of(&Standing::Guest(connector.clone())) {
-            let client = self.clients.get_mut(id);
-            let closed = client.map(|client| client.questions.clear());
-            for closed in closed.into_iter().flatten() {
-                self.announce_closed(closed, id, cause.clone());
-            }
-            self.announce_rights(id, cause.clone());
-            self.cut_unpermitted(id);
+            self.apply_to(id, cause);
         }
         self.settle_up();
+    }
+
+    /// Права одного клиента переменились: прежние ответы на вопросы забыты, ему рассказано, лишнее оборвано.
+    fn apply_to(&mut self, id: ClientId, cause: &Cause) {
+        let client = self.clients.get_mut(id);
+        let closed = client.map(|client| client.questions.clear());
+        for closed in closed.into_iter().flatten() {
+            self.announce_closed(closed, id, cause.clone());
+        }
+        self.announce_rights(id, cause.clone());
+        self.cut_unpermitted(id);
+    }
+
+    /// Владелец решает об одном подключении: урезает его или разрешает, пока оно не отключится. Соседей того же
+    /// коннектора это не задевает. Урезание достаётся и тем, кто придёт через этот коннектор позже.
+    pub fn set_client_rule(
+        &mut self,
+        by: Link,
+        client: ClientId,
+        right: Right,
+        rule: ClientRule,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        self.advance(now);
+        self.clients.owner(by)?;
+        let missing = || Refusal::new(RefusalCode::NotFound).with("client", client.0);
+        let target = self.clients.get_mut(client).ok_or_else(missing)?;
+        let Standing::Guest(connector) = target.standing.clone() else {
+            // Владельца не урезают: окно не может запереться от самого себя.
+            return Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::OWNER_ONLY));
+        };
+        if rule == ClientRule::AllowWhileHere && !target.is_here() {
+            return Err(
+                Refusal::new(RefusalCode::NotAllowedHere).because(reasons::CONNECTION_CLOSED)
+            );
+        }
+        let before = target.personal.cap(right);
+        target.personal.set(right, rule);
+        let after = target.personal.cap(right);
+        self.cap_newcomers(&connector, right, before, after);
+        self.apply_to(client, &Cause::client(by.client));
+        self.settle_up();
+        Ok(())
+    }
+
+    /// Новым подключениям достаётся самое строгое из решений о нынешних. Ослабил владелец одно — пересчитывают по тем,
+    /// кого ядро помнит; усилил — строгое от забытых не теряется.
+    fn cap_newcomers(&mut self, connector: &ConnectorId, right: Right, before: Cap, after: Cap) {
+        if after == before {
+            return;
+        }
+        let standing = Standing::Guest(connector.clone());
+        let held = self.accounts.of(&standing).newcomers.cap(right);
+        let cap = if after > before {
+            held.max(after)
+        } else {
+            let others = self.clients.iter().filter(|one| one.standing == standing);
+            others
+                .map(|one| one.personal.cap(right))
+                .max()
+                .unwrap_or(Cap::Open)
+        };
+        self.accounts.cap_newcomers(connector, right, cap);
+    }
+
+    /// Чем урезаны новые подключения коннектора.
+    pub fn newcomer_rules(
+        &self,
+        by: Link,
+        connector: &ConnectorId,
+    ) -> Result<Vec<RuledRight>, Refusal> {
+        self.clients.owner(by)?;
+        Ok(self.accounts.newcomer_rules(connector))
+    }
+
+    /// Владелец снимает урезание с будущих подключений. Нынешние остаются при своём.
+    pub fn lift_newcomers(
+        &mut self,
+        by: Link,
+        connector: &ConnectorId,
+        now: Now,
+    ) -> Result<(), Refusal> {
+        self.advance(now);
+        self.clients.owner(by)?;
+        self.accounts.lift_newcomers(connector);
+        Ok(())
     }
 
     /// Ответ владельца. Разрешение действует ровно на то, о чём спросили.
@@ -314,7 +399,7 @@ impl Hub {
         let Some(client) = self.clients.get(of) else {
             return;
         };
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         let grants = rights.grants(self.now.unix_seconds);
         record::rights_changed(of);
         self.post(News::new(cause, EventBody::RightsChanged { of, grants }));
@@ -349,7 +434,11 @@ impl Hub {
         let Some(client) = self.clients.get_mut(id) else {
             return;
         };
-        let rights = &self.accounts.of(&client.standing).rights;
+        let account = self.accounts.of(&client.standing);
+        let rights = Effective {
+            rights: &account.rights,
+            personal: &client.personal,
+        };
         let honours = |permit: &Permit| rights.honours(permit, now.unix_seconds);
         let dropped = client
             .gestures
