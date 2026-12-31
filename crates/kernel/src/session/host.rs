@@ -7,7 +7,7 @@ use super::{
     ports::Ports,
     reads::Frozen,
     saving::WorkVersion,
-    state::{FIRST_WORLD, Inside, Planted},
+    state::{FIRST_WORLD, Inside, Planted, named},
 };
 use crate::{
     bell::Ear,
@@ -30,8 +30,8 @@ use document::{
 };
 use operations::Access;
 use protocol::{
-    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId, Refusal,
-    RefusalCode, Revision, SessionId, VariantId,
+    ClientId, ConnectorId, EventNumber, FileState, Grant, InputVersions, JobId, ProjectId,
+    ProjectOpened, ProjectSaved, Refusal, RefusalCode, Revision, SessionId, VariantId,
 };
 use std::{
     sync::{Arc, OnceLock, Weak, atomic::AtomicU64},
@@ -121,6 +121,15 @@ pub struct Settings {
     pub hub: HubLimits,
     pub session: SessionLimits,
     pub history: HistoryLimits,
+    /// С какого номера этот запуск считает события. Программа берёт его случайным, чтобы номер прошлого запуска сюда не
+    /// попал: по нему отказывают тому, кто действует, не посмотрев на открытое после перезапуска. Не настройка.
+    pub events_from: EventNumber,
+    /// С какой версии документа этот запуск считает версии. Случайна по той же причине: правка по версии прошлого запуска не
+    /// должна лечь на нынешнюю. В файл проекта не попадает. Не настройка.
+    pub revisions_from: Revision,
+    /// С какого номера считать то, что клиенты держат у себя: работы, аренды и вопросы. Случайно по той же причине: отмена
+    /// старой работы не должна попасть в чужую новую. Не настройка.
+    pub handles_from: u64,
 }
 
 /// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
@@ -214,14 +223,17 @@ impl Host {
         let identity = identity_of(&origin, &ports);
         let planted = planted(variants, &origin);
         let blank = Project::new(document.settings());
-        let mut editor = EditorController::with_history(blank, settings.history);
+        let editor = EditorController::with_history(blank, settings.history);
+        let mut editor = editor.counting_revisions_from(named(settings.revisions_from));
         drop(editor.open(Opening::of(document, origin, Some(identity))));
         while let Some(chore) = editor.next_chore() {
             editor.accept(chore.work());
         }
         drop(editor.take_leftovers());
         let project = name_of(identity)?;
-        let hub = Hub::new(session, project.clone(), settings.hub);
+        let mut hub = Hub::new(session, project.clone(), settings.hub);
+        hub.count_events_from(settings.events_from);
+        hub.count_handles_from(settings.handles_from);
         let mut inside = Inside::new(hub, (editor, settings.history), settings.session, project);
         let first = inside.world.first.event;
         // Заменять здесь ещё нечего.
@@ -265,7 +277,9 @@ impl Host {
             if is_kept || is_agreed {
                 return Ok(());
             }
-            Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED))
+            let refusal =
+                Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED);
+            Err(refusal.with("work", inside.branches.work_version().0))
         })
     }
 
@@ -354,6 +368,26 @@ impl Host {
                 return true;
             }
         }
+    }
+
+    /// Под какой личностью открыт проект `about` после записи. `None` — его уже сменили, и о смене расскажет разрыв.
+    pub fn saved_as(&self, about: ProjectTurn) -> Option<ProjectSaved> {
+        self.0.within(|inside, _| {
+            (inside.world.number == about.0).then(|| ProjectSaved {
+                event: inside.hub.last_event(),
+                project: inside.world.project.clone(),
+            })
+        })
+    }
+
+    /// Что открыли вместо проекта `about` и каким событием это стало; `None` — он всё ещё открыт. Каждый проект сменяют ровно
+    /// раз, поэтому ответ не меняется, сколько бы их ни открыли после: сменивший называет клиенту свою смену, а не чужую позднюю.
+    pub fn replaced_with(&self, about: ProjectTurn) -> Option<ProjectOpened> {
+        self.0.within(|inside, _| {
+            let number = about.0.checked_sub(FIRST_WORLD)?;
+            let number = usize::try_from(number).ok()?;
+            inside.successors.get(number).cloned()
+        })
     }
 
     /// Который проект открыт сейчас.

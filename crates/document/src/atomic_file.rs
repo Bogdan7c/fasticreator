@@ -8,16 +8,106 @@
 //! Поэтому причины отказа остаются простыми (`io::Error`), а свой язык ошибок
 //! («документ не собирается», «версия не поддерживается») живёт у владельца формата.
 
+// Импортируем отпечаток: им различаются укороченные имена.
+use sha2::{Digest as _, Sha256};
+// Импортируем имя файла, которое не обязано быть текстом.
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
 // Импортируем работу с файлами: создание временного файла и его переименование.
 use std::fs::{self, Metadata, OpenOptions};
-// Импортируем запись байтов: содержимое пишется целиком и сбрасывается на диск.
-use std::io::Write;
+// Импортируем запись байтов (содержимое пишется целиком и сбрасывается на диск) и отказы системы.
+use std::io::{self, Write};
 // Импортируем пути: модуль работает с путями, а не со строками.
 use std::path::{Path, PathBuf};
 // Импортируем счётчик: он различает временные файлы внутри одного процесса.
 use std::sync::atomic::{AtomicU64, Ordering};
 // Импортируем системное время: им отмечается момент, когда файл действительно заменён.
 use std::time::SystemTime;
+
+/// До скольких байт режут имя, которое диск не взял целиком. Не настройка: столько берут ext4, btrfs и APFS, а NTFS и exFAT —
+/// столько же знаков, то есть заведомо не меньше.
+pub const LONGEST_NAME: usize = 255;
+
+/// Сколько знаков отпечатка стоит в укороченном имени.
+const PRINT_BYTES: usize = 4;
+
+/// Имя не длиннее `most` байт. Пока влезает, оно ровно прежнее: по нему находят замки и записки, оставленные раньше. Не
+/// влезает — режется по границе знака, а в конце встаёт отпечаток всего имени, чтобы два длинных имени с общим началом не
+/// стали одним. Правило на всех системах одно.
+pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
+    if name.len() <= most {
+        return Cow::Borrowed(name);
+    }
+    Cow::Owned(cut_name(name, most))
+}
+
+fn cut_name(name: &OsStr, most: usize) -> OsString {
+    let mut print = String::from("~");
+    for byte in &Sha256::digest(name.as_encoded_bytes())[..PRINT_BYTES] {
+        print.push_str(&format!("{byte:02x}"));
+    }
+    let room = most.saturating_sub(print.len());
+    let mut kept = String::new();
+    for sign in name.to_string_lossy().chars() {
+        if kept.len() + sign.len_utf8() > room {
+            break;
+        }
+        kept.push(sign);
+    }
+    format!("{kept}{print}").into()
+}
+
+/// Имя соседнего файла, укороченное до предела: `before`, имя, `after`. `before` и `after` — из латиницы.
+///
+/// Укорачивают имя в нижнем регистре, и отпечаток, и начало: на диске без различия регистра имя другими буквами — тот же
+/// файл, и замок у него должен быть тот же. Где регистр различают, два длинных файла, отличающиеся только заглавными,
+/// получат одного соседа: второй откажет «занят», данные не пострадают.
+pub fn sibling_name(name: &OsStr, before: &str, after: &str) -> OsString {
+    let room = LONGEST_NAME.saturating_sub(before.len() + after.len());
+    let mut sibling = OsString::from(before);
+    if name.len() <= room {
+        sibling.push(name);
+    } else {
+        // Не юникод регистра не имеет: такое имя берут как есть.
+        let folded = name
+            .to_str()
+            .map(|name| OsString::from(name.to_lowercase()));
+        sibling.push(cut_name(folded.as_deref().unwrap_or(name), room));
+    }
+    sibling.push(after);
+    sibling
+}
+
+/// Делает что-то с соседом файла `name`: сначала под полным именем `before`, имя, `after`, а под укороченным — только когда
+/// полное не приняла сама система. Сосед длиннее самого файла, и без этого у файла с самым длинным именем не было бы ни
+/// черновика записи, ни замка. Заранее не угадывают: NTFS, exFAT и сетевая папка считают знаки, а не байты, и по системе, на
+/// которой идёт программа, этого не узнать. Имя, которое диск берёт целиком, берут все сборки — и запирают один замок.
+pub fn with_sibling<T>(
+    name: &OsStr,
+    before: &str,
+    after: &str,
+    mut attempt: impl FnMut(&OsStr) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut whole = OsString::from(before);
+    whole.push(name);
+    whole.push(after);
+    let short = sibling_name(name, before, after);
+    match attempt(&whole) {
+        Err(error) if short != whole && refuses_length(&error) => attempt(&short),
+        done => done,
+    }
+}
+
+/// Отказала ли система из-за длины имени. Только этот отказ — повод укоротить.
+fn refuses_length(error: &io::Error) -> bool {
+    // NTFS на слишком длинную часть пути отвечает `ERROR_INVALID_NAME`, на слишком длинный путь — `ERROR_FILENAME_EXCED_RANGE`.
+    // Вид `InvalidFilename` у `std` здесь шире: в него попадает и `ERROR_BAD_PATHNAME`.
+    #[cfg(windows)]
+    return matches!(error.raw_os_error(), Some(123 | 206));
+    // Здесь этот вид — ровно `ENAMETOOLONG`.
+    #[cfg(not(windows))]
+    return error.kind() == io::ErrorKind::InvalidFilename;
+}
 
 /// Почему файл прежний.
 #[derive(Debug)]
@@ -97,14 +187,8 @@ fn put<Why>(
 ) -> Result<SystemTime, ReplaceError<Why>> {
     // Временный файл лежит рядом с целевым:
     // замена в одном каталоге не пересекает границу файловых систем и потому атомарна.
-    let temporary = temporary_path(path);
-    // Пишем байты во временный файл: прежнее содержимое в это время не тронуто.
-    if let Err(error) = write_temporary(&temporary, bytes, look) {
-        // Убираем следы неудачной записи.
-        discard_temporary(&temporary);
-        // Сообщаем причину отказа вызывающему коду.
-        return Err(ReplaceError::Disk(error));
-    }
+    // Пишем байты в него: прежнее содержимое в это время не тронуто.
+    let temporary = write_draft(path, bytes, look).map_err(ReplaceError::Disk)?;
     if let Err(why) = may_replace() {
         discard_temporary(&temporary);
         return Err(ReplaceError::Refused(why));
@@ -120,7 +204,8 @@ fn put<Why>(
     Ok(SystemTime::now())
 }
 
-// Пишем байты во временный файл и дожидаемся, пока они окажутся на диске.
+// Заводим новый временный файл, пишем в него и дожидаемся, пока байты окажутся на диске. Занятое имя — `AlreadyExists`, и
+// лежащее под ним не тронуто. Заведённый, но не дописанный убираем сами.
 fn write_temporary(
     // Путь временного файла.
     temporary: &Path,
@@ -130,7 +215,7 @@ fn write_temporary(
     look: Option<&Metadata>,
 ) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     // Пока права прежнего файла не выданы, черновика не видит никто, кроме нас: прежний мог быть закрыт от чужих.
     #[cfg(unix)]
     if look.is_some() {
@@ -139,14 +224,19 @@ fn write_temporary(
     // Создаём временный файл: отсутствие каталога и запрет доступа видны здесь.
     let mut file = options.open(temporary)?;
     // Пишем содержимое целиком.
-    file.write_all(bytes)?;
-    if let Some(look) = look {
-        crate::file_look::take_after(&file, look);
+    let written = file.write_all(bytes).and_then(|()| {
+        if let Some(look) = look {
+            crate::file_look::take_after(&file, look);
+        }
+        // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
+        file.sync_all()
+    });
+    // Файл закрывается здесь же: дескриптор не должен мешать ни замене, ни уборке.
+    drop(file);
+    if written.is_err() {
+        discard_temporary(temporary);
     }
-    // Сбрасываем данные на диск до замены: иначе замена могла бы открыть пустой файл.
-    file.sync_all()?;
-    // Файл закрывается здесь же: дескриптор не должен мешать замене.
-    Ok(())
+    written
 }
 
 // Убираем временный файл после отказа.
@@ -156,18 +246,26 @@ fn discard_temporary(temporary: &Path) {
     let _ = fs::remove_file(temporary);
 }
 
-// Собираем имя временного файла рядом с целевым.
-fn temporary_path(path: &Path) -> PathBuf {
+// Заводит временный файл рядом с целевым, пишет в него и говорит, где он лежит. После неудачи следов не остаётся.
+fn write_draft(path: &Path, bytes: &[u8], look: Option<&Metadata>) -> io::Result<PathBuf> {
     // Счётчик различает временные файлы внутри одного процесса.
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    // Берём очередной номер для этого процесса.
-    let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    // Начинаем с имени целевого файла: временный файл видно рядом с целевым.
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    // Добавляем номер процесса и счётчик: два процесса не столкнутся на одном имени.
-    name.push(format!(".{}.{}.tmp", std::process::id(), nonce));
-    // Меняем только имя файла: каталог остаётся тем же.
-    path.with_file_name(name)
+    // Начинаем с имени целевого файла: временный файл видно рядом с ним.
+    let name = path.file_name().unwrap_or_default();
+    loop {
+        let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
+        // Номер процесса и счётчик различают живых писателей; имя всё равно может остаться от прежнего падения.
+        let ending = format!(".{}.{}.tmp", std::process::id(), nonce);
+        let written = with_sibling(name, "", &ending, |name| {
+            let temporary = path.with_file_name(name);
+            write_temporary(&temporary, bytes, look).map(|()| temporary)
+        });
+        match written {
+            // Занято чужим: берут следующий номер.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            done => return done,
+        }
+    }
 }
 
 // Тесты безопасной замены: файл заменяется целиком, а временных файлов не остаётся.
@@ -222,6 +320,134 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         // Целевого файла не появилось.
         assert!(!path.exists());
+    }
+
+    /// Что спросили у подставного диска, который берёт имя не длиннее `most` по мерке `length`. Отказывает он так же, как
+    /// настоящая система.
+    fn asked_of_a_disk(name: &str, length: fn(&OsStr) -> usize, most: usize) -> Vec<OsString> {
+        let mut asked = Vec::new();
+        let _ = with_sibling(OsStr::new(name), ".", ".lock", |sibling| {
+            asked.push(sibling.to_owned());
+            match length(sibling) <= most {
+                true => Ok(()),
+                false => Err(refusal_of_the_system()),
+            }
+        });
+        asked
+    }
+
+    /// Отказ, которым настоящая система отвечает на слишком длинное имя.
+    fn refusal_of_the_system() -> io::Error {
+        let directory = TempDir::new("atomic-refusal");
+        fs::File::create(directory.path().join("x".repeat(1000))).unwrap_err()
+    }
+
+    fn utf16(name: &OsStr) -> usize {
+        name.to_string_lossy().encode_utf16().count()
+    }
+
+    /// 123 «Д» с расширением — 255 байт и 132 знака UTF-16. Диск, который считает знаками (NTFS, exFAT, сетевая папка), берёт
+    /// замок такого имени целиком, где бы программа ни шла: прежняя сборка заперла именно его. Считающий байты отказывает, и
+    /// только тогда имя режут.
+    #[test]
+    fn a_name_is_cut_only_after_the_system_refused_it() {
+        let name = format!("{}.fcreator", "Д".repeat(123));
+        let whole = OsString::from(format!(".{name}.lock"));
+        assert_eq!(
+            asked_of_a_disk(&name, utf16, 255),
+            std::slice::from_ref(&whole)
+        );
+        let asked = asked_of_a_disk(&name, OsStr::len, 255);
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert_eq!(asked[0], whole);
+        assert!(asked[1].len() <= LONGEST_NAME && asked[1] != whole);
+    }
+
+    /// Всякий другой отказ — не про длину: второго имени не заводят, а причина доходит как есть.
+    #[test]
+    fn another_refusal_does_not_cut_a_name() {
+        let name = "x".repeat(LONGEST_NAME);
+        for kind in [
+            io::ErrorKind::AlreadyExists,
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::NotFound,
+            io::ErrorKind::InvalidInput,
+            io::ErrorKind::StorageFull,
+        ] {
+            let mut asked = 0;
+            let told = with_sibling(OsStr::new(&name), ".", ".lock", |_| {
+                asked += 1;
+                Err::<(), _>(io::Error::from(kind))
+            });
+            assert_eq!((told.unwrap_err().kind(), asked), (kind, 1));
+        }
+    }
+
+    /// Не влезающее режут по границе знака и по байтам, даже если знак занимает несколько; два длинных имени с общим началом
+    /// получают разных соседей, а короткое имя не меняется вовсе.
+    #[test]
+    fn a_cut_name_fits_and_stays_itself() {
+        let short = sibling_name(OsStr::new("Фильм.fcreator"), ".", ".lock");
+        assert_eq!(short, ".Фильм.fcreator.lock");
+        for sign in ["Д", "🎬", "x"] {
+            let [one, other] = ["one", "other"].map(|end| {
+                let name = format!("{}{end}", sign.repeat(260));
+                sibling_name(OsStr::new(&name), ".", ".lock")
+            });
+            assert_ne!(one, other, "{sign}");
+            let length = one.len();
+            assert!(length <= LONGEST_NAME, "{sign}: {length}");
+            // Режут не больше нужного: на лишний знак места уже не осталось.
+            assert!(length > LONGEST_NAME - 4, "{sign}: {length}");
+            assert!(one.to_str().is_some(), "разрезан знак");
+        }
+    }
+
+    /// Файл с самым длинным именем записывается и заменяется.
+    #[test]
+    fn the_longest_name_is_replaced() {
+        let directory = TempDir::new("atomic-long");
+        let path = directory.path().join("x".repeat(LONGEST_NAME));
+        replace(&path, b"first").unwrap();
+        replace(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    /// Имя черновика уже занято чужим файлом: прежним падением или другим компьютером на общей папке. Черновик берёт другой
+    /// номер, чужие файлы не переписаны и не убраны — ни после записи, ни после отказа.
+    #[test]
+    fn a_draft_never_takes_a_file_that_is_already_there() {
+        let directory = TempDir::new("atomic-draft-taken");
+        let path = directory.file("film.fcreator");
+        // Номера раздаёт счётчик процесса; проверки рядом берут из него немного.
+        let theirs: Vec<PathBuf> = (0..2000)
+            .map(|number| {
+                directory.file(&format!(
+                    "film.fcreator.{}.{number}.tmp",
+                    std::process::id()
+                ))
+            })
+            .collect();
+        for place in &theirs {
+            fs::write(place, b"theirs").unwrap();
+        }
+        let untouched = |when: &str| {
+            let broken = theirs
+                .iter()
+                .filter(|place| !fs::read(place).is_ok_and(|bytes| bytes == b"theirs"));
+            assert_eq!(broken.count(), 0, "{when}");
+        };
+
+        replace(&path, b"first").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        untouched("после записи");
+
+        let refused = replace_if(&path, b"second", || Err(()));
+        assert!(matches!(refused, Err(ReplaceError::Refused(()))));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        untouched("после отказа");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2001);
     }
 
     /// Новый файл занимает только свободное место, а от неудачи следов не остаётся.

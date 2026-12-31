@@ -44,11 +44,19 @@ fn mark_in(client: &Client, variant: VariantId, at: &str) -> Result<Receipt, Err
         .send()
 }
 
-fn everything_of(from: VariantId) -> AcceptWork {
+/// Версия, в которой эта программа видит ветку сейчас.
+fn seen(by: &Client, variant: VariantId) -> Revision {
+    let known = by.variants().unwrap().into_iter();
+    let mut found = known.filter(|own| own.id == variant);
+    found.next().expect("ветку видно").revision
+}
+
+/// Всё из ветки — в той версии, которую эта программа видит.
+fn everything_of(by: &Client, from: VariantId) -> AcceptWork {
     AcceptWork {
         from,
         into: None,
-        at: None,
+        at: seen(by, from),
         choice: Choice::Everything,
         prevails: Vec::new(),
         into_at: None,
@@ -97,24 +105,33 @@ fn a_helper_suggests_and_another_accepts() {
     let found = found.differences;
     assert_eq!(found.len(), 2);
     assert!(found.iter().all(|one| one.side == Side::Theirs));
-    let refusal = refused(helper.accept_work(&everything_of(made.id)));
+    let refusal = refused(helper.accept_work(&everything_of(&helper, made.id)));
     assert_eq!(refusal.code, RefusalCode::Forbidden);
     let one = AcceptWork {
         choice: Choice::Only(vec![Pick::Object(found[0].unit.object.clone())]),
-        ..everything_of(made.id)
+        ..everything_of(&chief, made.id)
     };
     assert_eq!(chief.accept_work(&one).unwrap().taken.len(), 1);
     assert_eq!(bench.markers(), before + 1);
-    chief.accept_work(&everything_of(made.id)).unwrap();
+    chief.accept_work(&everything_of(&chief, made.id)).unwrap();
     assert_eq!(bench.markers(), before + 2);
 
-    helper.rename_variant(made.id, "Old beat").unwrap();
+    let renamed_at = seen(&helper, made.id);
+    helper
+        .rename_variant(made.id, "Old beat", renamed_at)
+        .unwrap();
     let names = |client: &Client| -> Vec<_> {
         let known = client.variants().unwrap().into_iter();
         known.filter_map(|own| own.name).collect()
     };
     assert_eq!(names(&chief), ["Old beat"]);
-    helper.remove_variant(made.id).unwrap();
+    // Пока решали, в ветке прибавилось: по прежней версии её не убрать.
+    let decided_at = seen(&chief, made.id);
+    mark_in(&helper, made.id, "8s").unwrap();
+    let refusal = refused(helper.remove_variant(made.id, decided_at));
+    assert_eq!(refusal.reason.as_deref(), Some("variant.changed_since"));
+    let now = seen(&helper, made.id);
+    helper.remove_variant(made.id, now).unwrap();
     assert_eq!(names(&chief), <[String; 0]>::default());
 }
 
@@ -203,7 +220,7 @@ fn a_comparison_moved_between_its_pages_is_read_again() {
     assert_eq!(whole.len(), many);
     *taken.lock().unwrap() = Some(AcceptWork {
         choice: Choice::Only(vec![Pick::Object(whole[0].unit.object.clone())]),
-        ..everything_of(made)
+        ..everything_of(&helper, made)
     });
     is_due.store(true, Ordering::SeqCst);
     let left = helper.compare_variants(made, &how).unwrap().differences;
@@ -280,7 +297,8 @@ fn an_acceptance_cut_off_before_its_answer_is_applied_once() {
     mark_in(&helper, made.id, "2s").unwrap();
     let (before, version) = (bench.markers(), bench.host.revision());
     is_due.store(true, Ordering::SeqCst);
-    let done = helper.accept_work(&everything_of(made.id)).unwrap();
+    let work = everything_of(&helper, made.id);
+    let done = helper.accept_work(&work).unwrap();
     assert!(!is_due.load(Ordering::SeqCst), "ответ пропал");
     assert!(done.receipt.repeated);
     assert_eq!(bench.markers(), before + 1);

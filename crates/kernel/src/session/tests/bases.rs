@@ -23,6 +23,12 @@ fn act(table: &Table, key: &str, action: &str, input: serde_json::Value) -> serd
     }
 }
 
+/// Принять всё из ветки в той версии, в какой она сейчас.
+fn all_of(table: &Table, made: VariantId) -> serde_json::Value {
+    let at = table.session.within(|inside, _| inside.revision(made));
+    json!({ "from": made, "at": at.unwrap() })
+}
+
 /// Главная ветка держит переходов столько, сколько правок ещё помнит, и вместе с ними укладывается в предел.
 #[test]
 fn accepted_work_is_paid_for_from_the_budget_of_the_past() {
@@ -62,7 +68,7 @@ fn accepted_work_is_paid_for_from_the_budget_of_the_past() {
             &table,
             &format!("accept {round}"),
             ACCEPT,
-            json!({ "from": made }),
+            all_of(&table, made),
         );
         table.host.tick();
         let (kept, known, size) = table.session.within(|inside, _| {
@@ -136,7 +142,7 @@ fn undoing_and_redoing_an_acceptance_costs_nothing() {
             let accept = Action {
                 operation: operation(&format!("accept {at}")),
                 action: ACCEPT.to_owned(),
-                input: json!({ "from": made }),
+                input: all_of(&table, made),
                 seen: Some(EventNumber(0)),
             };
             let done = table.ask(link, Request::Act(accept));
@@ -178,7 +184,7 @@ fn forgotten_acceptances_wait_for_the_old_one_before_them() {
         let accept = Action {
             operation: operation(key),
             action: ACCEPT.to_owned(),
-            input: json!({ "from": made }),
+            input: all_of(&table, made),
             seen: Some(EventNumber(0)),
         };
         let done = table.ask(link, Request::Act(accept));

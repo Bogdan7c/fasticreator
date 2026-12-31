@@ -307,7 +307,8 @@ impl Veil {
                 person.make_as(&key, input).unwrap();
             }
             5 if parent.is_some() => {
-                let input = json!({ "variant": variant, "name": word });
+                let at = person.revision_of(variant);
+                let input = json!({ "variant": variant, "name": word, "at": at });
                 person.act(&key, "variant.rename", input).unwrap();
             }
             6 | 7 if parent.is_some() => {

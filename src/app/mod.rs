@@ -244,6 +244,8 @@ pub struct EditorApp {
     left_over: kept_work::LeftOver,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
+    /// Версия всей работы, при которой об этом спросили впервые.
+    homeless_asked_at: Option<u64>,
     /// Проигрыватель проверок: тест двигает его часы временем кадра.
     #[cfg(test)]
     fake_playback: Option<crate::engine::fake::FakePlayback>,
@@ -629,6 +631,7 @@ impl EditorApp {
             ),
             left_over: Default::default(),
             homeless: None,
+            homeless_asked_at: None,
             #[cfg(test)]
             fake_playback: services.fake_playback,
             playback: playback_bridge::PlaybackBridge::new(
@@ -1458,13 +1461,25 @@ impl EditorApp {
     }
 
     // Рисуем вопрос о несохранённых правках, если он ждёт ответа.
-    fn draw_unsaved_question(&self, ui: &mut egui::Ui) -> Option<UnsavedAnswer> {
+    fn draw_unsaved_question(&mut self, ui: &mut egui::Ui) -> Option<UnsavedAnswer> {
+        // Версия всей работы, какой окно видит её в этом кадре: ответ относится к ней.
+        let work = self.controller.seen_work();
         // Вопроса нет: рисовать нечего.
-        let intent = self.save.question()?;
+        let (intent, is_changed) = self.save.ask_at(work)?;
         // Тексты вопроса живут в notices: панель их не сочиняет.
-        let question = notices::unsaved_question(&self.state.project_name, intent);
+        let mut question = notices::unsaved_question(&self.state.project_name, intent);
+        if is_changed {
+            question = format!("{} {question}", notices::CHANGED_WHILE_ASKED);
+        }
         // Модальное окно забирает ввод, пока вопрос открыт.
-        confirm::show(ui, &self.config, notices::UNSAVED_TITLE, &question)
+        let title = notices::UNSAVED_TITLE;
+        confirm::show(
+            ui,
+            &self.config,
+            title,
+            &question,
+            confirm::AskedAbout(work),
+        )
     }
 
     // Применяем ответ пользователя на вопрос о несохранённых правках.

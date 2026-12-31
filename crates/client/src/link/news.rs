@@ -1,5 +1,6 @@
 //! Новости: подписка, их очередь и защита от повторов при переподписке.
-use protocol::{Event, EventNumber, Gap, ProjectId, Topic};
+use super::knowledge::{Basis, Knowledge};
+use protocol::{Event, EventBody, EventNumber, Gap, ProjectId, Topic, Welcome};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Что нового.
@@ -39,7 +40,9 @@ pub(super) struct Listening {
     wanted: BTreeMap<Topic, Option<EventNumber>>,
     /// Темы, нужные самой библиотеке: ответы владельца, ход работ.
     own: BTreeSet<Topic>,
-    /// `None` — подписки ещё не было, или ядро теперь другое.
+    /// Что программа знает об открытом проекте.
+    pub knowledge: Knowledge,
+    /// `None` — ещё не представились.
     told_up_to: Option<EventNumber>,
     /// Рассказанное программе после `told_up_to`. Новая подписка начинает с него же, и часть событий приходит второй раз.
     heard: BTreeSet<EventNumber>,
@@ -51,6 +54,28 @@ impl Listening {
     /// До какого события рассказано всё; с него же продолжают подписку.
     pub fn told_up_to(&self) -> Option<EventNumber> {
         self.told_up_to
+    }
+
+    /// Ответ на приветствие новой связи. `true` — это другой запуск ядра, чем прежде: номера прежнего здесь ничего не значат.
+    pub fn meet(&mut self, welcome: &Welcome) -> bool {
+        if self.knowledge.is_of(&welcome.session) {
+            return false;
+        }
+        let had_another = self.knowledge.has_met_a_kernel();
+        let (session, project) = (welcome.session.clone(), welcome.project.clone());
+        self.knowledge.meet(session, project, welcome.event);
+        // Подписываются с того, что назвало приветствие: смену, случившуюся между ним и подпиской, ядро расскажет разрывом.
+        self.told_up_to = Some(welcome.event);
+        self.heard.clear();
+        for start in self.wanted.values_mut() {
+            *start = Some(welcome.event);
+        }
+        had_another
+    }
+
+    /// Основание дела, которое программа готовит сейчас.
+    pub fn basis(&self) -> Basis {
+        self.knowledge.basis(self.told_up_to)
     }
 
     pub fn wants(&self, topic: Topic) -> bool {
@@ -98,22 +123,20 @@ impl Listening {
         self.is_changing = true;
     }
 
-    pub fn has_begun(&mut self, event: EventNumber) {
+    /// Подписка встала: `event` — последнее событие ядра. Отдаёт темы, которые просили с ещё не бывшего события: такой номер
+    /// принесён из другого запуска, и слушать с него значило бы молча выбрасывать всё новое.
+    pub fn has_begun(&mut self, event: EventNumber) -> Vec<Topic> {
         self.is_changing = false;
-        // Первая подписка: что было до неё, не спрашивали.
         self.told_up_to.get_or_insert(event);
-        for start in self.wanted.values_mut() {
+        let mut ahead = Vec::new();
+        for (topic, start) in &mut self.wanted {
+            if start.is_some_and(|start| start > event) {
+                ahead.push(*topic);
+                *start = None;
+            }
             start.get_or_insert(event);
         }
-    }
-
-    /// Другое ядро: счёт событий у него свой.
-    pub fn start_over(&mut self) {
-        self.told_up_to = None;
-        self.heard.clear();
-        for start in self.wanted.values_mut() {
-            *start = None;
-        }
+        ahead
     }
 
     pub fn is_told(&mut self, up_to: EventNumber) {
@@ -129,7 +152,11 @@ impl Listening {
 
     /// Нужно ли событие программе и впервые ли она его слышит.
     pub fn is_new(&mut self, event: &Event) -> bool {
-        let start = self.wanted.get(&event.body.topic()).copied().flatten();
+        let start = match &event.body {
+            // Новая личность проекта касается любой подписки: ядро шлёт её мимо тем.
+            EventBody::ProjectRenamed { .. } => self.wanted.values().copied().flatten().min(),
+            body => self.wanted.get(&body.topic()).copied().flatten(),
+        };
         let is_wanted = start.is_some_and(|start| event.number > start);
         is_wanted && self.heard.insert(event.number)
     }
@@ -140,6 +167,8 @@ impl Listening {
 pub(super) struct Queue {
     waiting: VecDeque<News>,
     most: usize,
+    /// До какого события рассказано: ниже этого номера разрыв не называет, даже если выброшены одни вести без номеров.
+    told_up_to: EventNumber,
 }
 
 impl Queue {
@@ -147,11 +176,26 @@ impl Queue {
         Self {
             waiting: VecDeque::new(),
             most: most.max(1),
+            told_up_to: EventNumber(0),
         }
     }
 
     pub fn pop(&mut self) -> Option<News> {
         self.waiting.pop_front()
+    }
+
+    /// Счёт событий этого запуска ядра начинается для очереди с `event`.
+    pub fn count_from(&mut self, event: EventNumber) {
+        self.told_up_to = event;
+    }
+
+    pub fn is_told(&mut self, up_to: EventNumber) {
+        self.told_up_to = self.told_up_to.max(up_to);
+    }
+
+    /// Всё недочитанное относилось к другому запуску ядра.
+    pub fn forget_all(&mut self) {
+        self.waiting.clear();
     }
 
     pub fn push(&mut self, news: News) {
@@ -176,12 +220,17 @@ impl Queue {
     fn give_up(&mut self) {
         let mut lost = Some(0_u64);
         let mut topics = BTreeSet::new();
-        let mut resume_after = EventNumber(0);
+        let mut resume_after = self.told_up_to;
         let mut project: Option<ProjectId> = None;
+        let mut renamed: Option<ProjectId> = None;
+        let mut renamings = Vec::new();
         let mut back = None;
         for news in self.waiting.drain(..) {
             match news {
                 News::Event(event) => {
+                    if let EventBody::ProjectRenamed { project } = &event.body {
+                        renamed = Some(project.clone());
+                    }
                     lost = lost.map(|lost| lost + 1);
                     topics.insert(event.body.topic());
                     resume_after = resume_after.max(event.number);
@@ -190,7 +239,16 @@ impl Queue {
                     lost = lost.zip(gap.lost).map(|(lost, more)| lost + more);
                     topics.extend(gap.topics);
                     resume_after = resume_after.max(gap.resume_after);
+                    // Смена проекта отменяет прежнее переименование.
+                    if gap.project.is_some() {
+                        renamed = None;
+                    }
+                    // Следующая смена называет все записи заново, прежними с конца не дополняет.
+                    if !gap.renamings.is_empty() {
+                        renamings = gap.renamings;
+                    }
                     project = gap.project.or(project);
+                    renamed = gap.renamed.or(renamed);
                 }
                 News::Thinned(_) => {}
                 News::Back(how) => back = Some(how),
@@ -203,6 +261,8 @@ impl Queue {
             topics: topics.into_iter().collect(),
             resume_after,
             project,
+            renamed,
+            renamings,
         }));
     }
 }
@@ -210,7 +270,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{EventBody, Revision, VariantId};
+    use protocol::{Revision, VariantId};
 
     fn event(number: u64) -> Event {
         Event {
@@ -241,6 +301,41 @@ mod tests {
         }
         assert_eq!((lost, gap.topics), (9, vec![Topic::Document]));
         assert!(gap.resume_after <= EventNumber(9));
+    }
+
+    /// О новой личности проекта программа слышит, на что бы ни подписалась, — но не о том, что было до подписки.
+    #[test]
+    fn a_new_identity_of_the_project_is_news_to_every_listener() {
+        let renamed = |number| Event {
+            body: EventBody::ProjectRenamed {
+                project: protocol::ProjectId::new("copy").unwrap(),
+            },
+            ..event(number)
+        };
+        let mut silent = Listening::default();
+        silent.has_begun(EventNumber(5));
+        assert!(!silent.is_new(&renamed(6)), "не подписывалась ни на что");
+        let mut listening = Listening::default();
+        listening.set_wanted(&[Topic::Document], None);
+        listening.has_begun(EventNumber(5));
+        assert!(!listening.is_new(&renamed(4)));
+        assert!(listening.is_new(&renamed(6)));
+        assert!(!listening.is_new(&renamed(6)), "один раз");
+    }
+
+    /// Очередь переполнили вести без номера: разрыв всё равно называет, докуда рассказано, а не ноль — тот у ядра чужой и
+    /// стоил бы лишнего разрыва.
+    #[test]
+    fn a_gap_without_events_still_names_how_far_the_story_went() {
+        let mut queue = Queue::new(1);
+        queue.is_told(EventNumber(40));
+        queue.push(News::Back(Return::SamePlace));
+        queue.push(News::Thinned(3));
+        let back = queue.pop();
+        let Some(News::Gap(gap)) = queue.pop() else {
+            panic!("ждали разрыва после {back:?}");
+        };
+        assert_eq!(gap.resume_after, EventNumber(40));
     }
 
     /// Переподписка повторяет то, что уже слышали: программе это рассказывают один раз.

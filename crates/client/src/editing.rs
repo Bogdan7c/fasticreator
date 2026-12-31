@@ -1,7 +1,7 @@
 //! Правки: пакет команд, примерка, отмена и повтор.
 use crate::{
     Client, Error,
-    link::{Sent, request},
+    link::{Basis, Sent, request},
 };
 use protocol::{
     ClientMessage, Command, EditMode, OperationId, OutOfRange, Place, Receipt, Refusal,
@@ -23,6 +23,8 @@ pub struct Edit {
     reads: Vec<Unit>,
     commands: Vec<Command>,
     label: Option<String>,
+    /// О каком проекте решено: каким его видела программа, когда начала пакет.
+    basis: Basis,
     /// Судьба пакета одна на все его копии.
     fate: Arc<Mutex<Fate>>,
 }
@@ -59,34 +61,29 @@ impl Client {
             reads: Vec::new(),
             commands: Vec::new(),
             label: None,
+            basis: self.link.basis(),
             fate: Arc::default(),
         }
     }
 
     /// Снимает последнюю свою операцию, не трогая чужих.
     pub fn undo(&self, variant: VariantId, expected: Revision) -> Result<Receipt, Error> {
-        let operation = self.new_operation()?;
-        self.receipt(
-            &mut request(Request::Undo {
-                operation,
-                variant,
-                expected,
-            }),
-            &mut None,
-        )
+        let undo = Request::Undo {
+            operation: self.new_operation()?,
+            variant,
+            expected,
+        };
+        self.receipt(&mut request(undo), &mut None, &self.link.basis())
     }
 
     /// Возвращает последнюю отменённую.
     pub fn redo(&self, variant: VariantId, expected: Revision) -> Result<Receipt, Error> {
-        let operation = self.new_operation()?;
-        self.receipt(
-            &mut request(Request::Redo {
-                operation,
-                variant,
-                expected,
-            }),
-            &mut None,
-        )
+        let redo = Request::Redo {
+            operation: self.new_operation()?,
+            variant,
+            expected,
+        };
+        self.receipt(&mut request(redo), &mut None, &self.link.basis())
     }
 
     pub(crate) fn new_operation(&self) -> Result<OperationId, Error> {
@@ -97,8 +94,9 @@ impl Client {
         &self,
         message: &mut ClientMessage,
         sent: &mut Option<Sent>,
+        basis: &Basis,
     ) -> Result<Receipt, Error> {
-        match self.ask_again(message, sent)? {
+        match self.ask_again(message, sent, basis)? {
             ServerMessage::Receipt { receipt, .. } => Ok(receipt),
             _ => Err(Error::Unexpected),
         }
@@ -187,7 +185,7 @@ impl Edit {
 
     fn carry_out(&self, packet: protocol::Edit, sent: &mut Option<Sent>) -> Result<Receipt, Error> {
         self.client
-            .receipt(&mut request(Request::Edit(packet)), sent)
+            .receipt(&mut request(Request::Edit(packet)), sent, &self.basis)
     }
 }
 

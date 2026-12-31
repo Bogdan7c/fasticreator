@@ -35,6 +35,7 @@ use std::{
 
 mod late;
 mod meanwhile;
+mod opening;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -134,6 +135,17 @@ impl Desk {
             .reason
             .unwrap()
             .to_string()
+    }
+
+    /// Версия всей работы, какой её видит программа.
+    fn work(&self) -> protocol::WorkVersion {
+        let answer = self
+            .session
+            .handle(self.guest, RequestId(u64::MAX), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = answer else {
+            panic!("ответ не об обстановке: {answer:?}");
+        };
+        situation.work
     }
 
     /// Владелец поставил метку: в файле её ещё нет.
@@ -330,7 +342,7 @@ fn another_project_is_opened_only_when_nothing_is_lost() {
         assert_eq!(desk.refused(action, input), reasons::PROJECT_UNSAVED);
         assert_eq!(desk.markers(), marks + 1);
     }
-    let open = json!({ "path": film, "unsaved": "discard" });
+    let open = json!({ "path": film, "unsaved": "discard", "work": desk.work() });
     desk.act(OPEN, open).unwrap();
     assert_eq!(desk.markers(), marks);
     assert_eq!(desk.host.file_state(), FileState::Saved);
@@ -447,7 +459,7 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     };
     std::fs::rename(note(&copy), note(&inside)).unwrap();
     std::fs::rename(&copy, &inside).unwrap();
-    let discard = json!({ "path": inside, "unsaved": "discard" });
+    let discard = json!({ "path": inside, "unsaved": "discard", "work": desk.work() });
     desk.act(OPEN, discard).unwrap();
     assert_eq!(desk.markers(), marks);
     assert_eq!(desk.host.file_state(), FileState::Unsaved);
@@ -563,12 +575,11 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
 fn a_copy_that_was_not_written_leaves_no_blank() {
     let desk = Desk::of_service();
     desk.mark(1.0);
-    // Черновик рядом с таким именем уже не завести: ему не хватит длины.
-    let name = format!("{}.fcreator", "a".repeat(244));
+    let name = "work.fcreator";
     for (inside, is_left) in [("", false), ("their work", true)] {
-        let path = desk.file(&name);
+        let path = desk.file(name);
         std::fs::write(&path, inside).unwrap();
-        let work = Work::of(&desk.host, &desk.home);
+        let work = Work::of(&desk.host, &desk.home).that_cannot_be_written();
         KeptCopy::put(path.clone(), &work).unwrap_err();
         assert_eq!(path.exists(), is_left, "{inside:?}");
     }
@@ -677,7 +688,7 @@ fn a_copy_takes_only_the_work_of_its_own_project() {
     drop(busy);
     assert_eq!(desk.home.take_in(&copy, &work), Some(Ok(())));
     assert_eq!(markers_in(copy.path()), marks);
-    let discard = json!({ "unsaved": "discard" });
+    let discard = json!({ "unsaved": "discard", "work": desk.work() });
     desk.act(NEW, discard).unwrap();
     assert_eq!(desk.home.take_in(&copy, &work), None, "проект уже другой");
     assert!(Work::of(&desk.host, &desk.home).copies().is_empty());
@@ -745,8 +756,8 @@ fn a_late_write_belongs_to_its_own_project() {
         saving.ok().unwrap()
     };
     let first = late(&desk.home);
-    let discard = json!({ "unsaved": "discard" });
-    desk.act(NEW, discard.clone()).unwrap();
+    let discard = |desk: &Desk| json!({ "unsaved": "discard", "work": desk.work() });
+    desk.act(NEW, discard(&desk)).unwrap();
     let stored = first.store(&AtomicProjectWriter::new());
     assert!(stored.is_ok());
     assert!(!desk.home.finish(&desk.host, &first, &stored));
@@ -756,7 +767,7 @@ fn a_late_write_belongs_to_its_own_project() {
     let other = desk.file("other.fcreator");
     desk.act(SAVE_AS, json!({ "path": other })).unwrap();
     let second = late(&desk.home);
-    desk.act(NEW, discard).unwrap();
+    desk.act(NEW, discard(&desk)).unwrap();
     for seconds in [1.0, 2.0, 3.0] {
         desk.mark(seconds);
     }
@@ -839,8 +850,9 @@ fn the_window_answers_the_one_who_asked() {
         let _ = woken.send(());
     });
     let desk = Desk::with(ProjectHome::default(), errands.clone());
+    let discard = json!({ "unsaved": "discard", "work": desk.work() });
     std::thread::scope(|scope| {
-        let asking = scope.spawn(|| desk.act(NEW, json!({ "unsaved": "discard" })));
+        let asking = scope.spawn(|| desk.act(NEW, discard));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
         let Wish::Project { next, parting } = &errand.wish else {

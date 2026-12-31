@@ -477,7 +477,8 @@ fn a_drawing_asked_for_in_a_lost_variant_goes_nowhere() {
     let compound = before.drawings().next().unwrap().0.id();
     app.relink_drawing(compound, &file);
     assert!(app.show_variant(protocol::VariantId::MAIN));
-    app.controller.remove_variant(other).unwrap();
+    let wanted = app.controller.removal_of(other);
+    app.controller.remove_variant(wanted).unwrap();
     app.state.last_notice = None;
     studio.wait("отказ", |window| {
         window.harness.state().state.last_notice.is_some()

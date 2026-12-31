@@ -1,7 +1,15 @@
 //! Другой проект под теми же клиентами и ветка, которой больше нет.
 use super::Hub;
-use crate::{events::Cause, jobs::ResultIs, leases::LeaseEnd, reasons, time::Now};
-use protocol::{EventNumber, JobState, ProjectId, Refusal, RefusalCode, VariantId};
+use crate::{
+    events::{Cause, News},
+    jobs::ResultIs,
+    leases::LeaseEnd,
+    reasons,
+    time::Now,
+};
+use protocol::{
+    EventBody, EventNumber, JobState, ProjectId, Refusal, RefusalCode, Renaming, VariantId,
+};
 
 impl Hub {
     /// Открыт другой проект. Подключения, права и работы остаются (права на отдельные ветки — только у того, чьи это ветки), а всё, что держалось на прежнем документе, кончается:
@@ -21,7 +29,9 @@ impl Hub {
         self.spent.leave(former);
         for client in self.clients.iter_mut() {
             if let Some(mailbox) = &mut client.mailbox {
-                let former = mailbox.replace_project(project.clone(), number);
+                // Непрочитанное о прежних записях копией выбрасывается вместе с остальным: их называет сам разрыв.
+                let renamings = self.stream.renamings_after(EventNumber(0));
+                let former = mailbox.replace_project(project.clone(), number, renamings);
                 self.spent.leave(former);
                 client.bell.ring();
             }
@@ -39,8 +49,13 @@ impl Hub {
     }
 
     /// Открытый проект записали копией в другой файл, и имя у него теперь другое.
-    pub fn rename_project(&mut self, project: &ProjectId) {
-        self.accounts.rename(project.clone());
+    pub fn rename_project(&mut self, from: ProjectId, to: ProjectId, cause: Cause, now: Now) {
+        self.accounts.rename(to.clone());
+        let body = EventBody::ProjectRenamed {
+            project: to.clone(),
+        };
+        let at = self.publish(News::new(cause, body), now);
+        self.stream.remember_renaming(Renaming { at, from, to });
     }
 
     /// Владелец отвечал о прежнем проекте. Номера веток повторяются, и согласие открыть одну открыло бы здесь другую. Вопросы, на которые

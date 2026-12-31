@@ -99,21 +99,40 @@
       "history": "none",
       "id": "variant.rename",
       "input": {
+        "$defs": {
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "at": {
+            "$ref": "#/$defs/Revision",
+            "description": "Версия, в которой ветку видели: номера веток в каждом проекте начинаются заново. Появилось в ней с тех пор новое —\nимя остаётся прежним, `variant.changed_since`."
+          },
           "name": {"description":"От одного до 128 знаков.","type":"string"},
           "variant": {"format":"uint64","minimum":0,"type":"integer"}
         },
-        "required": ["variant","name"],
+        "required": ["variant","name","at"],
         "title": "RenameVariant",
         "type": "object"
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["variant.not_found","variant.bad_name","variant.is_main"],
+      "refusals": [
+        "variant.not_found",
+        "variant.bad_name",
+        "variant.is_main",
+        "variant.unseen",
+        "variant.changed_since",
+        "revision.unknown"
+      ],
       "rights": ["edit_own_variant"],
-      "summary": "Называет ветку иначе."
+      "summary": "Называет ветку иначе. Называют версию ветки, которую видели: at."
     },
     {
       "acts_on": "one_variant",
@@ -121,19 +140,42 @@
       "history": "none",
       "id": "variant.remove",
       "input": {
+        "$defs": {
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "Действие над одной веткой: убрать её или показывать.",
-        "properties": {"variant":{"format":"uint64","minimum":0,"type":"integer"}},
-        "required": ["variant"],
-        "title": "OneVariant",
+        "description": "Убрать ветку вместе с тем, чего из неё не приняли. Вернуть её нечем.",
+        "properties": {
+          "at": {
+            "$ref": "#/$defs/Revision",
+            "description": "Версия ветки, которую видели, когда решали: [`Variant::revision`]. Стала другой — в ветке есть то, чего не видели, и она\nостаётся. Номера веток в каждом проекте начинаются заново, поэтому по одному номеру убирать нельзя."
+          },
+          "variant": {"format":"uint64","minimum":0,"type":"integer"}
+        },
+        "required": ["variant","at"],
+        "title": "RemoveVariant",
         "type": "object"
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["variant.not_found","variant.is_main","variant.has_children","variant.in_hand","variant.not_yours"],
+      "refusals": [
+        "variant.not_found",
+        "variant.is_main",
+        "variant.has_children",
+        "variant.in_hand",
+        "variant.not_yours",
+        "variant.unseen",
+        "variant.changed_since",
+        "revision.unknown"
+      ],
       "rights": ["edit_own_variant"],
-      "summary": "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец."
+      "summary": "Убирает ветку вместе со всем, что в ней не приняли. Жесты, аренды и работы на ней кончаются. Чужую убирает только владелец. Называют версию ветки, которую видели: at."
     },
     {
       "acts_on": "one_variant",
@@ -143,7 +185,7 @@
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "Действие над одной веткой: убрать её или показывать.",
+        "description": "Действие над одной веткой, которое ничего в ней не меняет: показывать её.",
         "properties": {"variant":{"format":"uint64","minimum":0,"type":"integer"}},
         "required": ["variant"],
         "title": "OneVariant",
@@ -280,8 +322,8 @@
         "description": "Принять работу из одной ветки в другую: из выросшей в её родителя или свежее из родителя в выросшую.",
         "properties": {
           "at": {
-            "anyOf": [{"$ref":"#/$defs/Revision"},{"type":"null"}],
-            "description": "Версия `from`, на которую смотрели, когда решали. `None` — нынешняя."
+            "$ref": "#/$defs/Revision",
+            "description": "Версия `from`, на которую смотрели, когда решали: берут именно её, даже если ветка с тех пор ушла дальше. Без неё не\nпринимают: номера веток в каждом проекте начинаются заново, и решённое об одной ветке легло бы на другую."
           },
           "choice": {"$ref":"#/$defs/Choice","default":"everything"},
           "from": {"description":"Чью работу берут.","format":"uint64","minimum":0,"type":"integer"},
@@ -303,7 +345,7 @@
             "type": "array"
           }
         },
-        "required": ["from"],
+        "required": ["from","at"],
         "title": "AcceptWork",
         "type": "object"
       },
@@ -501,6 +543,7 @@
         "variant.same",
         "variant.not_related",
         "variant.work_moved_on",
+        "variant.unseen",
         "variant.not_your_dispute",
         "variant.nothing_to_accept",
         "variant.pick_not_changed",
@@ -1470,6 +1513,12 @@
               "type": "object"
             },
             {
+              "description": "Тот же проект записан отдельной копией, и личность у него теперь такая. Документ, версии и ветки прежние: читать заново\nнечего. Приходит всем: по личности после перезапуска редактора видно, тот ли проект открыт.",
+              "properties": {"event":{"const":"project_renamed","type":"string"},"project":{"$ref":"#/$defs/ProjectId"}},
+              "required": ["event","project"],
+              "type": "object"
+            },
+            {
               "description": "Права клиента изменились: старые больше не действуют. Видят это он сам и владелец. Скрытое раньше ядро не\nдосылает: если стало можно больше, состояние надо перечитать. Здесь только действующие выдачи: закончился срок\nодной из них — событие приходит снова.",
               "properties": {
                 "event": {"const":"rights_changed","type":"string"},
@@ -1615,6 +1664,15 @@
             "project": {
               "anyOf": [{"$ref":"#/$defs/ProjectId"},{"type":"null"}],
               "description": "Открыт другой проект: всё, что клиент знал о прежнем, к нему не относится. `None` — проект тот же."
+            },
+            "renamed": {
+              "anyOf": [{"$ref":"#/$defs/ProjectId"},{"type":"null"}],
+              "description": "Открытый проект записали отдельной копией, и об этом могло быть не рассказано: личность у него теперь такая. `None` —\nпрежняя."
+            },
+            "renamings": {
+              "description": "Только вместе с `project`: как за этот запуск переименовывали прежние проекты, по порядку. Смена проекта выбрасывает\nвести о записи копией, а клиенту важно, чем стал тот проект, о котором он знал.",
+              "items": {"$ref":"#/$defs/Renaming"},
+              "type": "array"
             },
             "resume_after": {"$ref":"#/$defs/EventNumber"},
             "topics": {"items":{"$ref":"#/$defs/Topic"},"type":"array"}
@@ -2091,6 +2149,16 @@
           "required": ["refusal","times","last"],
           "type": "object"
         },
+        "Renaming": {
+          "description": "Проект записали отдельной копией, и его личность сменилась с `from` на `to`.",
+          "properties": {
+            "at": {"$ref":"#/$defs/EventNumber","description":"Номер события `project_renamed` об этой записи."},
+            "from": {"$ref":"#/$defs/ProjectId"},
+            "to": {"$ref":"#/$defs/ProjectId"}
+          },
+          "required": ["at","from","to"],
+          "type": "object"
+        },
         "RequestId": {
           "description": "Номер вопроса внутри одного подключения: по нему клиент узнаёт ответ.",
           "format": "uint64",
@@ -2294,13 +2362,18 @@
               "type": "array"
             },
             "revision": {"$ref":"#/$defs/Revision"},
-            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            "variant": {"format":"uint64","minimum":0,"type":"integer"},
+            "work": {
+              "$ref": "#/$defs/WorkVersion",
+              "description": "Версия всей работы. Её называют, соглашаясь потерять несохранённое (`project.open`, `project.new`)."
+            }
           },
           "required": [
             "project",
             "variant",
             "revision",
             "event",
+            "work",
             "file",
             "can_undo",
             "can_redo",
@@ -2418,19 +2491,29 @@
               "items": {"$ref":"#/$defs/Delivery"},
               "type": "array"
             },
+            "event": {
+              "$ref": "#/$defs/EventNumber",
+              "description": "Последнее событие на тот же миг, что и `project`: проект открыт к этому событию. С него подписываются, и смену,\nслучившуюся позже, клиент услышит, а не примет за увиденную. Номера каждого запуска ядра свои."
+            },
             "grants": {"items":{"$ref":"#/$defs/Grant"},"type":"array"},
             "limits": {"$ref":"#/$defs/Limits"},
             "project": {"$ref":"#/$defs/ProjectId"},
             "session": {"$ref":"#/$defs/SessionId"},
             "version": {"$ref":"#/$defs/Version"}
           },
-          "required": ["version","session","client","project","grants","limits","capabilities"],
+          "required": ["version","session","client","project","event","grants","limits","capabilities"],
           "type": "object"
         },
         "WindowPart": {
           "description": "Часть снимка: по ней решают, перечитывать ли его.",
           "enum": ["place","player","range","chosen","open","tools","export","busy"],
           "type": "string"
+        },
+        "WorkVersion": {
+          "description": "До какого места дошла работа над проектом во всех ветках: растёт с каждой правкой и переменой самих веток. Согласие\nпотерять то, чего нет в файле, называет это число из обстановки.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "Written": {
           "description": "Чья запись мешает.",
@@ -3045,7 +3128,7 @@
       ],
       "title": "ClientMessage"
     },
-    "version": {"major":0,"minor":6}
+    "version": {"major":0,"minor":7}
   },
   "reasons": {
     "action.crashed": "Действие упало на полпути. Что из него успело выполниться, неизвестно.",
@@ -3269,7 +3352,7 @@
     "player.nothing_to_play": "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.",
     "project.not_named": "Проект ещё не записывали. Имя файла даёт project.save_as.",
     "project.replaced": "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.",
-    "project.unsaved": "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard. Согласие — о той работе, что была, когда просьба пришла: сделали за это время ещё что-то — нужно новое.",
+    "project.unsaved": "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard и work — версия работы из situation, которую вы видели (в отказе она тоже названа). Сделали после неё ещё что-то — нужно новое согласие.",
     "range.empty": "Конец отрезка не позже начала.",
     "range.nothing_to_cut": "В выделенном времени нечего вырезать.",
     "range.out_of_order": "Отрезки идут не по порядку или заходят друг на друга.",
@@ -3357,6 +3440,7 @@
     "value.wrong_type": "Значение другого типа.",
     "variant.bad_name": "Имя ветки — от одного до 128 печатных знаков.",
     "variant.cannot_part": "Взятое отдельно от остального сломало бы документ.",
+    "variant.changed_since": "В ветке есть то, чего не было в названной версии. Посмотрите на неё и решите заново.",
     "variant.decided_unseen": "Спор решают о том, что видели. Назовите обе сравнённые версии: at и into_at.",
     "variant.has_children": "Из этой ветки выросла другая: сначала убирают её.",
     "variant.in_hand": "В этой ветке рука владельца ведёт вещь. Убирают её, когда он закончит.",
@@ -3370,6 +3454,7 @@
     "variant.pick_not_changed": "Названного среди перемен этой ветки нет.",
     "variant.same": "Ветку не сравнивают с ней самой.",
     "variant.too_many": "Веток у проекта столько, сколько разрешил владелец.",
+    "variant.unseen": "Это решают о том, что видели. Назовите версию ветки, которую видели: at.",
     "variant.work_moved_on": "Часть этой работы уже приняли после названной версии. Сравнить надо заново.",
     "window.absent": "Редактор запущен без окна: указывать и проигрывать здесь негде.",
     "window.busy": "Окно редактора занято: не взялось за просьбу вовремя, расстаётся с проектом, или занят человек — чем, сказано в doing. Ничего не сделано, просьбу можно повторить.",

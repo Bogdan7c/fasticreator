@@ -47,12 +47,18 @@ fn a_program_sees_and_hears_the_project_without_a_window() {
     let machine = Machine::new("serve-engine");
     let film = machine.film_with_a_tone();
     let helper = machine.connector(&["--level", "edit", "--diagnostics"]);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&helper).unwrap();
 
     let shown = frame(&client);
     assert_eq!((shown.width, shown.height), (320, 180));
     assert_eq!(shown.lease.lacking, Vec::<String>::new());
+    // Номера аренд и работ каждый запуск считает со своего случайного числа, а не с единицы.
+    assert!(
+        shown.lease.id.0 > u64::from(u32::MAX),
+        "{:?}",
+        shown.lease.id
+    );
     assert!(middle(&shown)[0] > 250, "{:?}", middle(&shown));
     hide_the_shape(&client);
     let bare = frame(&client);
@@ -94,7 +100,7 @@ fn a_video_needs_a_permission_and_a_folder() {
     let allowed = folder.to_str().unwrap();
     let modest = machine.connector(&["--level", "edit", "--folder", allowed]);
     let trusted = machine.connector(&["--level", "edit", "--folder", allowed, "--export"]);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let own = json!({ "path": folder.join("film.mp4") });
     let modest = service.connect(&modest).unwrap();
     // Спросить не у кого: окна нет.
@@ -117,7 +123,7 @@ fn a_program_exports_a_video_without_a_window() {
     std::fs::create_dir(&folder).unwrap();
     let allowed = folder.to_str().unwrap();
     let trusted = machine.connector(&["--level", "edit", "--folder", allowed, "--export"]);
-    let service = machine.serve_on_a_card(&film);
+    let service = machine.serve_on_a_card(Some(&film));
     let client = service.connect(&trusted).unwrap();
     let output = folder.join("film.mp4");
     let job = client.export(json!({ "path": output })).unwrap();

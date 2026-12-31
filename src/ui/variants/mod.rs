@@ -17,7 +17,7 @@ pub mod panel;
 pub mod words;
 
 use crate::state::variants::Spot;
-use protocol::{Variant, VariantId};
+use protocol::{RemoveVariant, Variant, VariantId};
 
 /// Как зовут главную ветку: своего имени у неё нет.
 pub const MAIN: &str = "Main";
@@ -29,8 +29,8 @@ pub enum VariantWish {
     /// Завести ветку от показанной и показать её. Без имени — придумать его.
     Make(Option<String>),
     Rename(VariantId, String),
-    /// Человек уже ответил, что убрать надо.
-    Remove(VariantId),
+    /// Человек уже ответил, что убрать надо: ту ветку и в той версии, о которой его спросили.
+    Remove(RemoveVariant),
     /// Открыть панель с работой этой ветки.
     OpenChanges(VariantId),
     CloseChanges,

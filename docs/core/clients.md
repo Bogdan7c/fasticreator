@@ -12,9 +12,10 @@
 | Все сообщения, причины отказа и действия ядра | [`protocol.json`](protocol.json) |
 | Готовая библиотека для Rust | крейт `client`, пример [`minimal.rs`](../../crates/client/examples/minimal.rs) |
 | Кадр в файл, секунда звука и вывод видео с ходом | пример [`media.rs`](../../crates/client/examples/media.rs) |
+| Весь круг чужой программой: открыть, прочитать, поправить, услышать, увидеть кадр, вывести отрезок | пример [`tour.rs`](../../crates/client/examples/tour.rs); его запускает `tests/serve_sdk.rs` против `--serve` |
 | Страница для браузера | [`web/index.html`](../../crates/client/examples/web/index.html), её отдаёт пример `web_bench` |
 
-Язык ещё не заморожен (версия 0.4): до первой большой версии он может меняться и в младшем числе.
+Язык ещё не заморожен (версия 0.7): до первой большой версии он может меняться и в младшем числе.
 
 ## 1. Получить коннектор
 
@@ -74,13 +75,17 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
-← {"type":"welcome","version":{"major":0,"minor":6},"session":"…","client":2,"project":"…","grants":"…","limits":"…","capabilities":"…"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
+← {"type":"welcome","version":{"major":0,"minor":7},"session":"…","client":2,"project":"…","event":"…","grants":"…","limits":"…","capabilities":"…"}
 ```
 
-`session` и `client` запомните: с ними программа вернётся на своё место после обрыва. В `limits` — наибольший размер сообщения, сколько просьб
+`session` и `client` запомните: с ними программа вернётся на своё место после обрыва. `event` — последнее событие на тот же миг, что и
+`project`: с него и подписывайтесь (`after`), и смену проекта, случившуюся позже, ядро расскажет разрывом. В `limits` — наибольший размер сообщения, сколько просьб
 может ждать ответа разом и сколько секунд ядро помнит ответ на ключ операции. Отпечаток `capabilities` не изменился — список возможностей
 перечитывать незачем.
+
+Номера событий и версии документа каждый запуск редактора считает со своих случайных чисел. В разговорах ниже они написаны так, будто оба счёта
+идут с нуля.
 
 Неверный секрет и незнакомый коннектор отвечают одинаково:
 
@@ -96,10 +101,10 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":3}
 → {"type":"request","id":1,"do":"situation"}
-← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"file":"never_saved","can_undo":false,"can_redo":false}}
+← {"type":"situation","id":1,"situation":{"project":"…","variant":1,"revision":1,"event":4,"work":1,"file":"never_saved","can_undo":false,"can_redo":false}}
 → {"type":"request","id":2,"do":"availability","place":{"variant":1},"operations":["marker.add"]}
 ← {"type":"availability","id":2,"revision":1,"list":{"marker.add":"ready"}}
 → {"type":"request","id":3,"do":"read","query":"marker.list","place":{"variant":1},"page":{"most":50}}
@@ -135,15 +140,22 @@ macOS отвечает «connection refused» и живому редактору
 `told` говорит, до какого события вам рассказано всё. `gap` — часть событий выброшена, потому что вы не успевали читать: перечитайте `situation`
 и продолжайте с его `event`. Ждать медленную программу ядро не станет: перестала читать совсем — связь закончится.
 
+`project_renamed` приходит всем, на какие бы темы они ни подписались: тот же проект записали отдельной копией (`project.save_as`), и личность
+`project` у него теперь новая. Читать заново нечего, но сравнивать после перезапуска редактора надо с ней. Выброшенную такую весть называет сам
+`gap` полем `renamed`. Если с тех пор открыли и другой проект, `gap` с полем `project` перечисляет в `renamings` записи копией, о которых вы
+могли не услышать: по порядку, каждая — `{"at": …, "from": …, "to": …}`. Примените к известной вам личности те, что с неё начинаются: после
+перезапуска редактора это тот проект, который вы знали. Ответ `done` на `project.save` и `project.save_as` говорит то же: `output` — `{"event": …, "project": …}`, а `null` значит,
+что пока писали, открыли другой проект.
+
 ## 6. Отказы
 
 Отказ — это `code`, постоянная причина `reason` и подробности. Слов для человека в нём нет, их значения — в списке `reasons`.
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":4}
-→ {"type":"request","id":1,"do":"act","operation":"copy-1","seen":9,"action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
+→ {"type":"request","id":1,"do":"act","operation":"copy-1","seen":"…","action":"project.save_as","input":{"path":"/somewhere/else.fcreator"}}
 ← {"type":"refused","id":1,"refusal":{"code":"forbidden","reason":"right.not_granted","missing_right":"write_files"}}
 → {"type":"request","id":2,"do":"dance"}
 ← {"type":"refused","id":2,"refusal":{"code":"malformed","reason":"message.malformed"}}
@@ -164,7 +176,7 @@ macOS отвечает «connection refused» и живому редактору
 
 | Причина | Что случилось | Что делать |
 | --- | --- | --- |
-| `file.changed_outside` (`conflict`) | Файл изменила другая программа, и её работа цела | Сохранить в другой файл; заменить чужое — `project.save_as` в тот же файл с `"if_exists": "replace"` (нужно право `write_files`); взять чужое — `project.open` с `"unsaved": "discard"` |
+| `file.changed_outside` (`conflict`) | Файл изменила другая программа, и её работа цела | Сохранить в другой файл; заменить чужое — `project.save_as` в тот же файл с `"if_exists": "replace"` (нужно право `write_files`); взять чужое — `project.open` с `"unsaved": "discard"` и `work` из `situation` |
 | `file.open_elsewhere` (`not_allowed_here`) | Проект открыт в другом окне или службе, пишет в него она | Сохранить в другой файл или повторить, когда там закроют |
 | `file.lock_unreadable` (`not_allowed_here`) | Рядом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него | Сохранить в другой файл |
 
@@ -179,7 +191,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","resume":{"session":"…","client":4}}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","resume":{"session":"…","client":4}}
 ← {"type":"welcome","client":4}
 ```
 
@@ -188,6 +200,18 @@ macOS отвечает «connection refused» и живому редактору
 `limits.operations_kept_s` приветствия: столько ядро помнит ключ, а позже повтор применился бы второй раз. Своим правом возвращаться нельзя, если владелец отключил
 коннектор или этого клиента.
 
+Другая `session` в приветствии — редактор перезапустили. Всё, что вы помнили номерами, осталось в прошлом запуске, и ядро этим номерам не верит:
+на старый `expected` отвечает `revision.unknown`, на старый `seen` — `project.replaced` или `event.unknown`, на старый `after` — разрывом. Номера
+работ, аренд и вопросов тоже начинаются со случайных чисел: под прежним номером чужой работы не окажется, ядро ответит, что его не знает. Прочтите
+`situation`, и если `project` другой, решайте заново: это чужой для вас проект. Сравнивают с последней известной личностью: после `save_as`
+исходный файл — уже другой проект.
+
+Библиотека `client` следит за этим сама. Пакет, жест, отмена и действие несут то, с чем их готовили: приготовленное до перезапуска отклоняется с
+`project.replaced`, даже если другой поток программы уже прочитал новый проект, и повторы после `busy` этого не меняют. Отказывает здесь сама
+библиотека, и в `details.read` она называет, что прочитать, прежде чем решать заново: `situation`. Действия не о проекте
+(настройки, полки) проходят: библиотека называет в них `seen` нулём, а что о проекте, решает ядро. Подписка с номера, которого
+ещё не было (`subscribe_after`), отвечает разрывом.
+
 ## 8. Свой вариант рядом с проектом
 
 Предложить большую переделку лучше не поверх работы человека, а рядом: завести **рабочую ветку**, править её как обычный проект и показать, что
@@ -195,33 +219,36 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":5}
-→ {"type":"request","id":1,"do":"act","operation":"cut-1","seen":9,"action":"variant.make","input":{"name":"Tighter cut"}}
+→ {"type":"request","id":1,"do":"act","operation":"cut-1","seen":"…","action":"variant.make","input":{"name":"Tighter cut"}}
 ← {"type":"done","id":1,"output":{"id":2,"name":"Tighter cut","made_by":"…","parent":1,"revision":4,"is_yours":true}}
 → {"type":"request","id":2,"do":"edit","operation":"cut-2","place":{"variant":2},"expected":4,"commands":[{"op":"marker.add","input":{"at":"2s"}}]}
 ← {"type":"receipt","id":2,"receipt":{"operation":"cut-2","mode":"apply","repeated":false}}
 → {"type":"request","id":3,"do":"read","query":"variant.compare","place":{"variant":2}}
-← {"type":"page","id":3,"page":{"items":[{"side":"theirs","unit":"…","theirs":"…"}]}}
-→ {"type":"request","id":4,"do":"act","operation":"cut-3","seen":9,"action":"variant.accept","input":{"from":2,"label":"Tighter cut"}}
+← {"type":"page","id":3,"page":{"revision":5,"items":[{"side":"theirs","unit":"…","theirs":"…"}]}}
+→ {"type":"request","id":4,"do":"act","operation":"cut-3","seen":"…","action":"variant.accept","input":{"from":2,"at":5,"label":"Tighter cut"}}
 ← {"type":"done","id":4,"output":{"from":2,"into":1,"receipt":{"operation":"cut-3","repeated":false},"taken":"…"}}
 ```
 
 | Просьба | Вид | Что делает | Права |
 | --- | --- | --- | --- |
 | `variant.make` | действие | Заводит ветку `name` от версии `at` ветки `parent`. Без них — от нынешней версии главной. То, что в родителе вам закрыто, а в своей ветке открылось бы, — отказ | `edit_own_variant` |
-| `variant.rename` | действие | Называет ветку `variant` иначе: `name` | как править эту ветку |
-| `variant.remove` | действие | Убирает ветку `variant` вместе с непринятым. Чужую убирает только владелец | как править эту ветку |
+| `variant.rename` | действие | Называет ветку `variant` иначе: `name`. `at` — обязательна, как у `variant.remove`: версия ветки, которую видели | как править эту ветку |
+| `variant.remove` | действие | Убирает ветку `variant` вместе с непринятым. `at` — обязательна: версия ветки, которую видели, когда решали (`revision` из `variant.list`). Появилось в ней с тех пор новое — ветка остаётся, `variant.changed_since`. Чужую убирает только владелец | как править эту ветку |
 | `variant.choose` | действие | О какой ветке, `variant`, рассказывает `situation` | `read_project` |
 | `variant.list` | чтение | Ветки, которые вам видно | `read_project` |
 | `variant.compare` | чтение | Чем ветка места просьбы отличается от родителя: `theirs` — сделано в ней, `ours` — в родителе, `dispute` — и там и там по-разному. Ответ называет обе сравнённые версии: свою — `revision`, родителя — `against`. Следующая страница — о них же: её просят тем же входом и `after` из прошлого ответа | `read_project`, `read_content` |
-| `variant.accept` | действие | Принимает работу из `from` в `into` (без него — в родителя) одной записью истории, её имя — `label`. `at` — версия, на которую смотрели, `choice` — какая часть, `prevails` — споры, решённые в пользу этой работы, `into_at` — версия `into`, на которую при этом смотрели, `mode`: `dry_run` — примерка. В ответе `taken` — что вошло, `pulled` — что потянулось за названным, `left` — что брать разрешали, а таким, как в работе, оно не стало | `merge` в принимающей ветке |
+| `variant.accept` | действие | Принимает работу из `from` в `into` (без него — в родителя) одной записью истории, её имя — `label`. `at` — обязательна: версия `from`, на которую смотрели (`revision` из `variant.compare`), берут именно её, `choice` — какая часть, `prevails` — споры, решённые в пользу этой работы, `into_at` — версия `into`, на которую при этом смотрели, `mode`: `dry_run` — примерка. В ответе `taken` — что вошло, `pulled` — что потянулось за названным, `left` — что брать разрешали, а таким, как в работе, оно не стало | `merge` в принимающей ветке |
 | `history.list` | чтение | Правки ветки от новых к старым: кто сделал, `made_at` — когда, в секундах от начала 1970 года, `touched` — чего коснулась, самое заметное первым, `touched_in_all` — сколько всего объектов | `read_project` |
 | `history.revert` | действие | Отменяет в ветке `variant` свою правку `edit` — её версию из `history.list`, — даже если после неё были другие. `reach` — одну её или с вашими следующими, `mode`: `dry_run` — примерка. Чужую — только владелец | как править эту ветку |
 
 Список длиннее страницы продолжают, прислав в `page.after` то, что пришло в `next`, и ничего больше: версию помнит само продолжение. Так во всех
 чтениях. Списка, который вы начали читать, может уже не быть: приняли часть работы, забыли старую версию, сделал шаг жест. Тогда приходит `conflict`
 с причиной `page.moved` — читайте с первой страницы. Библиотека `client` перечитывает сама.
+
+Убрать, переименовать и принять решают о виденном: без `at` — `variant.unseen`. Номера веток в каждом проекте начинаются заново, а номера версий — нет,
+поэтому решённое о ветке прежнего проекта на ветку с тем же номером в новом не ляжет: `project.replaced`.
 
 Принятие ничего не затирает: где человек и вы поменяли одно и то же, приходит `conflict` со спорными местами. Решает их человек, или вы берёте
 остальное: `"choice":{"except":[…]}`. Беря свежее из проекта в свою ветку (`"from":1,"into":2`), спор можно решить в пользу проекта: спорное
@@ -239,8 +266,8 @@ macOS отвечает «connection refused» и живому редактору
 | --- | --- | --- |
 | `project.save` | — | `save_project` |
 | `project.save_as` | `path`, `if_exists`: `refuse` или `replace` | `save_project`, `write_files` |
-| `project.open` | `path`, `unsaved`: `refuse` или `discard` | `edit_directly`, `read_files` |
-| `project.new` | `unsaved` | `edit_directly` |
+| `project.open` | `path`, `unsaved`: `refuse` или `discard`, `work` | `edit_directly`, `read_files` |
+| `project.new` | `unsaved`, `work` | `edit_directly` |
 | `job.cancel` | `job` | своя работа |
 | `settings.set` | `values`, `expected` | `change_settings`; для папок и файлов — ещё право на это место |
 | `settings.reset` | `names`, `expected` | то же |
@@ -252,11 +279,18 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
-`window.busy`. `seen` в просьбе — последнее событие, о котором вы знаете: действие, посланное до смены проекта, к новому не применится.
+`window.busy`. `seen` в просьбе — последнее событие, при котором вы знаете, какой проект открыт: действие, посланное до смены проекта, к
+новому не применится. Ответ `done` на `project.open` и `project.new` сам называет событие смены и новый проект — в `output` лежит
+`{"event": …, "project": …}`; это число и присылайте в `seen` следующего действия. Проект, открытый кем-то другим, вы знаете, только
+прочитав `situation` или разрыв с его именем: одного `told` с большим номером мало. Библиотека `client` держит это правило сама и увиденным
+считает только прочитанное программой и названное приветствием. Называет она то, что программа прочла к мигу самой просьбы, а решение бывает
+принято раньше — человек отвечал на вопрос, пока другой поток читал уже новый проект. Тогда событие, по которому решали, называют сами:
+`act_seeing(seen, …)`, где `seen` — `event` из того `situation` или ответа на открытие. Так просят `unsaved: discard`.
 
 Просьба относится к проекту, который был открыт, когда она пришла. Успели открыть другой — ответ `project.replaced`: ни `project.save`, ни
-согласие заменить файл (`if_exists: replace`) его не касаются. `unsaved: discard` — согласие потерять ту работу, что уже была: человек или
-другая программа успели сделать что-то ещё — `project.unsaved`, и решать надо заново.
+согласие заменить файл (`if_exists: replace`) его не касаются. `unsaved: discard` — согласие потерять ту работу, что вы видели:
+`work` — её версия из `situation`. Без `work` согласия нет. Человек или другая программа сделали после неё что-то ещё, пока вы решали
+или ждали повтора после `busy`, — `project.unsaved`, в `details.work` новая версия, и решать надо заново.
 Тот же ответ, `window.busy`, получает и правка, пока человек закрывает проект или открывает другой: повторите её немного позже под тем же ключом.
 Окно закрылось совсем — будет `session.closing`, открыло другой проект — `project.replaced`.
 У `settings.*` и `shelf.*` его не нужно: настройки и полки не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
@@ -279,7 +313,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a window
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":"…"}
 → {"type":"request","id":1,"do":"read","query":"window.state","place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"revision":"…","event":"…","items":{"version":"…","place":{"variant":1},"player":{"at":"0s","is_playing":false,"rate":1.0,"sound":"heard","is_without_gaps":false},"chosen":{},"open":{},"tools":{"on_clips":"select","links_clips":true,"closes_gaps":true}}}}
@@ -291,7 +325,7 @@ macOS отвечает «connection refused» и живому редактору
 ← {"type":"refused","id":4,"refusal":{"code":"out_of_range","reason":"value.out_of_range","field":"at","details":{"least":"0s","most":"8s"}}}
 ```
 
-- **Место** в `read` называют корнем любой ветки: окно открыто на своей, и она названа в ответе. В `seen` стоит `event` из последнего ответа или события.
+- **Место** в `read` называют корнем любой ветки: окно открыто на своей, и она названа в ответе. В `seen` стоит `event` из последнего ответа на чтение.
 - **Подсветка** у коннектора одна: новая снимает прежнюю, `"nothing"` гасит. Она переживает ваш уход: сценарий может показать и закончить. Гаснет она,
   когда человек нажал `Show` или закрыл подпись, предмет пропал, проект сменился или коннектору закрыли вход. `why` — одна строка до 200 знаков.
   Указать можно на клип, переход, маркер, ключ, слова, отрезок, а внутри клипа — на правку, маску, булавку, зону, силу и предмет слежения. Предмет в
@@ -322,13 +356,13 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with a card
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper","deliveries":["raw"]}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","deliveries":["raw"]}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1s","within":{"width":320,"height":320}},"place":{"variant":1}}
-← {"type":"lease","id":1,"lease":{"id":1,"revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
-→ {"type":"request","id":2,"do":"fetch","resource":1,"offset":0}
-← {"type":"piece","id":2,"resource":1,"offset":0,"total":230400,"bytes":"…"}
-→ {"type":"request","id":3,"do":"release","resource":1}
+← {"type":"lease","id":1,"lease":{"id":"…","revision":1,"shape":"picture","width":320,"height":180,"pixel":"rgba8","delivery":"raw","is_draft":false,"inputs":"…"}}
+→ {"type":"request","id":2,"do":"fetch","resource":"…","offset":0}
+← {"type":"piece","id":2,"resource":"…","offset":0,"total":230400,"bytes":"…"}
+→ {"type":"request","id":3,"do":"release","resource":"…"}
 ← {"type":"done","id":3}
 ```
 
@@ -367,7 +401,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the settings
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"read","query":"settings.get","input":{"names":["noise.strength","interface.theme"]},"place":{"variant":1}}
 ← {"type":"page","id":1,"page":{"items":{"version":1,"values":{"noise.strength":100,"interface.theme":"dark"}}}}
@@ -407,7 +441,7 @@ macOS отвечает «connection refused» и живому редактору
 
 ```json dialog with the shelves
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":2}
 → {"type":"request","id":1,"do":"act","operation":"shelf-1","action":"shelf.put","input":{"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","content":{"radius":37.5}}}
 ← {"type":"done","id":1,"output":{"version":2,"shelf":"effect_presets","effect":"gaussian_blur","name":"Dream","changed":true}}
@@ -507,9 +541,9 @@ SIGTERM, SIGHUP, Ctrl+C и закрытый stdin (с `--stdin`) заканчи�
 
 ```json dialog
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
-→ {"type":"hello","version":{"major":0,"minor":6},"name":"My helper"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
 ← {"type":"welcome","client":"…"}
-→ {"type":"request","id":1,"do":"act","operation":"play-1","seen":9,"action":"player.play"}
+→ {"type":"request","id":1,"do":"act","operation":"play-1","seen":"…","action":"player.play"}
 ← {"type":"refused","id":1,"refusal":{"code":"unavailable","reason":"window.absent"}}
 ```
 

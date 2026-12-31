@@ -13,8 +13,8 @@ use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Link, Rights, Session, Standing};
 use protocol::{
     AcceptWork, Choice, ClientKind, ClientName, CompareVariants, ConnectorId, Decision, EditMode,
-    Grant, Greeting, MakeVariant, Pick, Reach, RefusalCode, RevertWork, Right, Scope, Side, Unit,
-    VariantId,
+    Grant, Greeting, MakeVariant, Pick, Reach, RefusalCode, RemoveVariant, RevertWork, Right,
+    Scope, Side, Unit, VariantId,
 };
 
 const UNTOUCHED: f32 = 100.0;
@@ -48,11 +48,20 @@ fn opacity(window: &mut Window, clip: ClipId) -> f32 {
     window.app().document().clip(clip).unwrap().style().opacity
 }
 
-fn everything_of(from: VariantId) -> AcceptWork {
+/// Убрать ветку в той версии, какая у неё сейчас: окно о своих же правках узнаёт только со следующим кадром.
+fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
+    let known = session.variants(link).unwrap().into_iter();
+    let mut found = known.filter(|own| own.id == variant);
+    let at = found.next().expect("ветка на месте").revision;
+    RemoveVariant { variant, at }
+}
+
+/// Всё из ветки — в той версии, какой окно видит её сейчас.
+fn everything_of(window: &WindowController, from: VariantId) -> AcceptWork {
     AcceptWork {
         from,
         into: None,
-        at: None,
+        at: window.removal_of(from).at,
         choice: Choice::Everything,
         prevails: Vec::new(),
         into_at: None,
@@ -173,7 +182,8 @@ fn a_late_answer_lands_where_it_was_asked() {
     let controller = &mut window.app().controller;
     controller.show_variant(made).unwrap();
     let asked = controller.seat();
-    controller.remove_variant(made).unwrap();
+    let wanted = controller.removal_of(made);
+    controller.remove_variant(wanted).unwrap();
     assert_eq!(controller.variant(), VariantId::MAIN, "окно в родителе");
     assert!(!controller.has_variant(made));
     assert!(controller.read_near(asked).is_err());
@@ -198,13 +208,16 @@ fn a_branch_removed_beside_the_window_leaves_it_in_the_parent() {
     fade(&mut window, clip, 40.0);
     window.app().apply_actions(vec![EditorAction::BeginGesture]);
     assert!(
-        session.remove_variant(link, made).is_err(),
+        session
+            .remove_variant(link, removal(&session, link, made))
+            .is_err(),
         "рука ещё ведёт"
     );
     window
         .app()
         .apply_actions(vec![EditorAction::CommitGesture]);
-    session.remove_variant(link, made).unwrap();
+    let wanted = removal(&session, link, made);
+    session.remove_variant(link, wanted).unwrap();
     // Кадра с тех пор не было: нажатое сейчас метило в убранную.
     window.app().apply_command(fading(clip, 10.0));
     assert!(window.app().state.last_notice.is_some());
@@ -241,7 +254,7 @@ fn the_window_compares_and_accepts() {
     let work = AcceptWork {
         choice: Choice::Only(vec![Pick::Part(unit)]),
         mode: EditMode::DryRun,
-        ..everything_of(made)
+        ..everything_of(controller, made)
     };
     let told = controller.accept_work(&work).unwrap();
     assert_eq!(told.taken.len(), 1);
@@ -277,19 +290,21 @@ fn a_dispute_is_settled_either_way() {
     let disputed = disputed.filter(|one| one.side == Side::Dispute);
     let disputed: Vec<_> = disputed.map(|one| Pick::Part(one.unit)).collect();
     assert_eq!(disputed.len(), 1);
-    let refused = controller.accept_work(&everything_of(made)).unwrap_err();
+    let refused = controller
+        .accept_work(&everything_of(controller, made))
+        .unwrap_err();
     assert_eq!(refused.code, RefusalCode::Conflict);
     let mine = AcceptWork {
         choice: Choice::Except(disputed.clone()),
         mode: EditMode::DryRun,
-        ..everything_of(made)
+        ..everything_of(controller, made)
     };
     assert_eq!(controller.accept_work(&mine).unwrap().overruled, []);
     let theirs = AcceptWork {
         prevails: disputed,
-        at: Some(at),
+        at,
         into_at: Some(into_at),
-        ..everything_of(made)
+        ..everything_of(controller, made)
     };
     assert_eq!(controller.accept_work(&theirs).unwrap().overruled.len(), 1);
     window.settle();

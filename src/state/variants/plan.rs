@@ -172,7 +172,7 @@ impl Plan {
             from: self.comparison.from,
             into: Some(self.comparison.into),
             // Берут то, на что смотрели, даже если ветка тем временем ушла вперёд.
-            at: Some(self.comparison.at),
+            at: self.comparison.at,
             choice,
             prevails: parts(&self.won),
             into_at: Some(self.comparison.since),

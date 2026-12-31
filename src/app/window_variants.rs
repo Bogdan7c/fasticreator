@@ -6,7 +6,7 @@
 use super::WindowController;
 use protocol::{
     AcceptWork, AcceptedWork, CompareVariants, Comparison, MakeVariant, PastEdit, Refusal,
-    RenameVariant, RevertWork, RevertedWork, Variant, VariantId,
+    RemoveVariant, RenameVariant, RevertWork, RevertedWork, Variant, VariantId,
 };
 
 /// Почему окно осталось в прежней ветке.
@@ -86,16 +86,30 @@ impl WindowController {
         let wanted = RenameVariant {
             variant,
             name: name.to_owned(),
+            at: self.seen_revision(variant),
         };
         let done = self.session.rename_variant(self.link, &wanted);
         self.look_at_variants();
         done
     }
 
+    /// Версия, в которой окно сейчас знает ветку. Незнакомой ветки нет ни в какой версии, и ядро откажет.
+    fn seen_revision(&self, variant: VariantId) -> protocol::Revision {
+        let found = self.variants.iter().find(|own| own.id == variant);
+        found.map_or(protocol::Revision(0), |own| own.revision)
+    }
+
+    /// Просьба убрать ветку такой, какой её сейчас знает окно.
+    #[cfg(test)]
+    pub fn removal_of(&self, variant: VariantId) -> RemoveVariant {
+        let at = self.seen_revision(variant);
+        RemoveVariant { variant, at }
+    }
+
     /// Убирает ветку вместе с тем, чего из неё не приняли. Вернуть её нечем, поэтому спрашивают об этом раньше. Показывали
     /// её — окно оказывается в той, из которой она выросла.
-    pub fn remove_variant(&mut self, variant: VariantId) -> Result<(), Refusal> {
-        let done = self.session.remove_variant(self.link, variant);
+    pub fn remove_variant(&mut self, wanted: RemoveVariant) -> Result<(), Refusal> {
+        let done = self.session.remove_variant(self.link, wanted);
         self.look_at_variants();
         self.follow();
         done

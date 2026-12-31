@@ -4,7 +4,7 @@
 use super::{VariantWish, name_of};
 use crate::{
     config::AppConfig,
-    state::variants::{Naming, VariantsView},
+    state::variants::{Naming, Removing, VariantsView},
     theme::shape::{CONTROL_RADIUS, ICON_BUTTON, SMALL_RADIUS},
     widgets::{
         button::quiet_list_button,
@@ -151,7 +151,7 @@ fn entry(
                 view.naming = Some(Naming::known(variant.id, name));
             }
             if deed(deeds, config, "Remove…") {
-                view.removing = Some(variant.id);
+                view.removing = Some(Removing::of(variant.id));
             }
         });
     });
@@ -221,7 +221,7 @@ fn row(
 
 /// Сколько в ветке непринятого и чужая ли это работа: своей человек уже видел, а чужая — новость.
 fn standing(variant: &Variant, view: &VariantsView) -> Option<(String, bool)> {
-    let ahead = view.ahead.get(&variant.id).copied();
+    let ahead = view.ahead.get(&variant.id).map(|own| own.count);
     let ahead = ahead.filter(|ahead| *ahead > 0)?;
     let is_news = variant.made_by.is_some();
     let word = if is_news { "new" } else { "ahead" };

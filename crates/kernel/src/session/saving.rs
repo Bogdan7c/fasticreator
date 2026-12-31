@@ -40,10 +40,8 @@ impl From<Project> for Whole {
     }
 }
 
-/// До какого места дошла работа над проектом. Растёт с каждой правкой в любой ветке и с каждой переменой самих веток: завели, закрыли,
-/// переименовали. Назад не идёт, поэтому по ней и судят, что новее: копия, файл или то, с чем человек согласился расстаться.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WorkVersion(pub u64);
+// Назад версия работы не идёт, поэтому по ней и судят, что новее: копия, файл или то, с чем человек согласился расстаться.
+pub use protocol::WorkVersion;
 
 /// Каким проект был в один миг: до какого места дошла работа и какую ветку показывали. Выбор ветки — не работа, расставаясь с ним, никого
 /// не спрашивают, но файл открывается на ней же, и поэтому в счёт он входит.
@@ -197,18 +195,18 @@ impl Inside {
         let Some(written) = self.writing.remove(&ticket).filter(|_| is_own) else {
             return is_own;
         };
-        if let Some(Ok(project)) = identity.map(name_of) {
-            if project != self.world.project {
-                self.hub.rename_project(&project);
-            }
-            self.world.project = project;
-        }
         let Writing {
             cause,
             grown,
             main,
             changes,
         } = written;
+        if let Some(Ok(project)) = identity.map(name_of)
+            && project != self.world.project
+        {
+            let former = std::mem::replace(&mut self.world.project, project.clone());
+            self.hub.rename_project(former, project, cause.clone(), now);
+        }
         record::saved(main.revision, &cause);
         self.branches.changes_in_file = changes;
         self.tell_saved(VariantId::MAIN, main, cause.clone(), now);

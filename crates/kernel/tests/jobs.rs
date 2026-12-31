@@ -497,6 +497,18 @@ fn finished_jobs_are_forgotten_honestly() {
     assert_eq!(never.0, RefusalCode::NotFound);
 }
 
+/// Счёт работ запуска начат не с нуля: номер до начала счёта — не «забыл, чем кончилась», а «не было».
+#[test]
+fn a_number_from_before_the_count_was_never_a_job() {
+    let mut hub = hub_with(limits());
+    hub.count_handles_from(100);
+    let owner = join_owner(&mut hub, at(0));
+    for number in [1, 7, 100] {
+        let never = code(hub.job(owner, JobId(number), at(0)));
+        assert_eq!(never.0, RefusalCode::NotFound, "{number}");
+    }
+}
+
 #[test]
 fn progress_is_told_now_and_then() {
     let mut calm = limits();
@@ -612,4 +624,20 @@ fn work_stops_with_the_session() {
     let run = next(&mut hub, at(0));
     drop(hub);
     assert!(run.should_stop());
+}
+
+/// Номера, которые клиенты держат у себя, считаются с заданного: у нового запуска ядра под ними не окажется чужого.
+#[test]
+fn jobs_and_leases_are_numbered_from_the_given_one() {
+    let mut hub = hub();
+    hub.count_handles_from(500);
+    let job = own(&mut hub, order(PROXY, Priority::Background));
+    assert_eq!(job, JobId(501));
+    let link = join_guest(&mut hub, "viewer", vec![allow(Right::ReadFrames)], at(0));
+    let need = Need::new(Right::ReadFrames);
+    let offer = picture(1, Duration::from_secs(5));
+    assert_eq!(
+        hub.lend(link, &need, offer, at(0)).unwrap().id,
+        ResourceId(501)
+    );
 }

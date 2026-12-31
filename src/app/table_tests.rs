@@ -349,7 +349,8 @@ fn a_file_asked_for_in_a_lost_variant_goes_nowhere() {
     let app = studio.window.app();
     app.relink_table(table, &file);
     assert!(app.show_variant(protocol::VariantId::MAIN));
-    app.controller.remove_variant(other).unwrap();
+    let wanted = app.controller.removal_of(other);
+    app.controller.remove_variant(wanted).unwrap();
     app.state.last_notice = None;
     studio.wait("отказ", |studio| {
         let state = &studio.window.harness.state().state;

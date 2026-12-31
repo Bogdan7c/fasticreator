@@ -1,9 +1,11 @@
 //! Отказы, которые ещё не ответ: «позже» и «спросили владельца».
 use crate::{
     Client, Error, OwnerDecides,
-    link::{Decided, Sent, request},
+    link::{Basis, Decided, Sent, request},
 };
-use protocol::{ClientMessage, QuestionId, Refusal, RefusalCode, Request, ServerMessage};
+use protocol::{
+    ClientMessage, QuestionId, Refusal, RefusalCode, Request, ServerMessage, SessionId,
+};
 use std::time::{Duration, Instant};
 
 /// Перерывы между повторами растут от первого к последнему. Не настройки: сколько повторять всего, решает
@@ -16,7 +18,19 @@ const NEWS_ON_THE_WAY: Duration = Duration::from_secs(2);
 
 impl Client {
     pub(crate) fn ask(&self, wanted: Request) -> Result<ServerMessage, Error> {
-        self.ask_again(&mut request(wanted), &mut None)
+        self.ask_again(&mut request(wanted), &mut None, &Basis::AnyKernel)
+    }
+
+    /// Ответ вместе с запуском ядра, чьи в нём номера.
+    pub(crate) fn ask_naming_the_kernel(
+        &self,
+        wanted: Request,
+        basis: &Basis,
+    ) -> Result<(ServerMessage, SessionId), Error> {
+        let mut sent = None;
+        let answer = self.ask_again(&mut request(wanted), &mut sent, basis)?;
+        let kernel = sent.and_then(Sent::answered_by).ok_or(Error::Unexpected)?;
+        Ok((answer, kernel))
     }
 
     /// `sent` — посылали ли её раньше: см. [`Sent`].
@@ -24,11 +38,12 @@ impl Client {
         &self,
         message: &mut ClientMessage,
         sent: &mut Option<Sent>,
+        basis: &Basis,
     ) -> Result<ServerMessage, Error> {
         let give_up = Instant::now() + self.link.settings().retry_for;
         let mut pause = FIRST_PAUSE;
         loop {
-            let refusal = match self.link.ask(message, sent)? {
+            let refusal = match self.link.ask(message, sent, basis)? {
                 ServerMessage::Refused { refusal, .. } => refusal,
                 answer => return Ok(answer),
             };

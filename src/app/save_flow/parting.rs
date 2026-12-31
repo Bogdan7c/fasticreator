@@ -1,6 +1,6 @@
 //! Расставание с проектом: закрыть окно, открыть другой, начать новый. Спрашивают, только когда без ответа работа
 //! пропала бы. Если проект и так сохраняется сам, вопрос был бы лишним.
-use super::{Purpose, SaveFlow, WindowController};
+use super::{Purpose, Question, SaveFlow, WindowController};
 use crate::{
     editor::SaveState,
     saving::{PendingIntent, SaveEvent},
@@ -87,7 +87,7 @@ impl SaveFlow {
         } else if self.keeps_itself() && self.start_write(controller, events, Purpose::Autosave) {
             self.after_write = Some(Waiting::writing(intent));
         } else {
-            self.question = Some(intent);
+            self.question = Some(Question::about(intent));
             self.follow_clients(controller);
         }
     }
@@ -132,7 +132,7 @@ impl SaveFlow {
         if needs_warning(controller.save_state()) {
             return;
         }
-        if let Some(intent) = self.question.take() {
+        if let Some(intent) = self.question.take().map(|question| question.intent) {
             self.request(intent, controller, events);
         }
     }

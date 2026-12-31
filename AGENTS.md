@@ -82,6 +82,20 @@ Owner's rule (26.12.2026, block 4.Core). Plan, coverage and evidence: `docs/core
 8. Before a merge, run the mandatory checks, including live scenarios. A difference between UI and API, a silently skipped check, a new bypass, lost data or an unexplained regression is not accepted. This holds for the future 3D too.
 9. Audio time is counted in samples and does not depend on frames per second. The device callback never waits for the GPU, UI, network or journal. Generators and DSP go through one graph. There are no intermediate copies between compatible GPU passes; for every outer boundary the real path is measured and stated.
 
+Where the rules live (contracts: `docs/core/contracts.md`; how clients connect: `docs/core/clients.md`):
+
+| Rules | Code and documents |
+| --- | --- |
+| 1 | `crates/kernel` (the session every client talks to), `crates/operations` (command and query registry), `crates/protocol` (messages), `crates/channel` (local and web doors), `crates/client` (SDK), `src/serve` (headless service); `docs/core/language.json`, `docs/core/protocol.json` |
+| 2 | `crates/document` (the document and `EditorController`); only the kernel session holds it, architecture rule `bypass` |
+| 3 | coverage matrix `docs/core/coverage/*.jsonl` and `docs/core/coverage.md`, checked by `tools/coverage_check.py` |
+| 4 | `cargo xtask language` (`--write` after an intentional contract change) |
+| 5 | `crates/kernel/src/jobs`, `docs/core/events.md`, `docs/core/variants.md` |
+| 6 | typed local path `crates/kernel/src/session/typed.rs` (`crates/kernel/tests/local_path.rs`), sleeping doors (`crates/channel/tests/idle.rs`), diagnostics `crates/recorder` and `crates/trace` |
+| 7 | `crates/kernel/src/rights`, connectors `src/session/door` |
+| 8 | `cargo xtask check` before a merge, `cargo xtask check --fast` after each edit, `cargo xtask selftest` after changing a rule; what CI cannot verify: `docs/core/checks.md` |
+| 9 | `crates/sound`, `crates/media-engine/src/audio` |
+
 ## "Build it yourself": nothing the user could want to choose is hardcoded
 
 Owner's rule (24.12.2026). The editor is a set of parts the user assembles: every behavior a person may reasonably want different is a setting, with a sensible default, so nobody has to open Settings to get a good result.

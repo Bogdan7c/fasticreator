@@ -1,8 +1,9 @@
 //! Что клиент знает о своей связи: фаза, ответы по номерам просьб и новости. Меняет это поток, читающий связь.
-use super::news::{Listening, News, Queue};
+use super::news::{Listening, News, Queue, Return};
 use crate::{Error, line::Hangup};
 use protocol::{
-    Decision, EventBody, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage, Topic, Welcome,
+    Decision, EventBody, EventNumber, Job, JobId, QuestionId, Refusal, RequestId, ServerMessage,
+    Topic, Welcome,
 };
 use std::collections::BTreeMap;
 
@@ -105,6 +106,43 @@ impl State {
         }
     }
 
+    /// Ответ на приветствие. Другой запуск ядра — всё, что держалось на номерах прежнего, кончается здесь, под одним замком
+    /// с этим: читать новости старыми номерами не успеет никто.
+    pub fn welcomed(&mut self, welcome: Welcome) {
+        let former = self.welcome.replace(welcome.clone());
+        let is_another_kernel = self.listening.meet(&welcome);
+        // Первое приветствие: рассказывать программе нечего.
+        let Some(former) = former else {
+            self.news.count_from(welcome.event);
+            return;
+        };
+        // Что стало с работами, пока связи не было, скажет положение дел.
+        self.gaps += 1;
+        if is_another_kernel {
+            // Номера вопросов тоже свои у каждого запуска.
+            self.news.forget_all();
+            self.news.count_from(welcome.event);
+            self.decisions.clear();
+        }
+        let is_same_place = !is_another_kernel && former.client == welcome.client;
+        self.news.push(News::Back(if is_same_place {
+            Return::SamePlace
+        } else {
+            Return::Anew
+        }));
+        if is_another_kernel {
+            // Прежние события остались в прежнем ядре: всё, что программа знала, она перечитает.
+            self.news.push(News::Gap(protocol::Gap {
+                lost: None,
+                topics: self.listening.wanted_topics(),
+                resume_after: welcome.event,
+                project: Some(welcome.project),
+                renamed: None,
+                renamings: Vec::new(),
+            }));
+        }
+    }
+
     pub fn next_request(&mut self) -> RequestId {
         self.last_request += 1;
         RequestId(self.last_request)
@@ -122,6 +160,10 @@ impl State {
             ServerMessage::Refused { id: None, refusal } => self.take_last_words(refusal),
             ServerMessage::Event(event) => {
                 self.learn(&event.body);
+                if let EventBody::ProjectRenamed { project } = &event.body {
+                    let knowledge = &mut self.listening.knowledge;
+                    knowledge.named(event.number, project.clone());
+                }
                 if self.listening.is_new(&event) {
                     self.news.push(News::Event(event));
                 }
@@ -129,12 +171,20 @@ impl State {
             ServerMessage::Gap(gap) => {
                 self.gaps += 1;
                 self.listening.jump_to(gap.resume_after);
+                let knowledge = &mut self.listening.knowledge;
+                if let Some(project) = &gap.project {
+                    knowledge.switched(gap.resume_after, project.clone(), &gap.renamings);
+                }
+                if let Some(project) = &gap.renamed {
+                    knowledge.named(gap.resume_after, project.clone());
+                }
                 let topics = gap.topics.iter().copied();
                 let wanted: Vec<Topic> = topics
                     .filter(|topic| self.listening.wants(*topic))
                     .collect();
-                // Разрыв в том, о чём просила только сама библиотека, программе ни к чему.
-                if gap.project.is_some() || !wanted.is_empty() {
+                // Разрыв в том, о чём просила только сама библиотека, программе ни к чему. Но личность проекта касается любой
+                // подписки.
+                if gap.project.is_some() || gap.renamed.is_some() || !wanted.is_empty() {
                     self.news.push(News::Gap(protocol::Gap {
                         topics: wanted,
                         ..gap
@@ -143,18 +193,41 @@ impl State {
             }
             ServerMessage::Told(told) => {
                 self.listening.is_told(told.up_to);
+                self.news.is_told(told.up_to);
                 self.news.thinned(told.thinned);
             }
             answer => {
                 let asked = id_of(&answer).and_then(|id| self.asked.get_mut(&id));
                 if let Some(asked) = asked {
-                    if let ServerMessage::Subscribed { event, .. } = &answer {
-                        self.listening.has_begun(*event);
-                    }
+                    let begun = match &answer {
+                        ServerMessage::Subscribed { event, .. } => Some(*event),
+                        _ => None,
+                    };
                     *asked = Asked::Answered(Box::new(answer));
+                    if let Some(event) = begun {
+                        self.begin_listening(event);
+                    }
                 }
             }
         }
+    }
+
+    /// Подписка встала. Просили с события, которого ещё не было, — это номер из другого запуска: всё новое теперь придёт, а о
+    /// пропущенном программе честно говорят разрывом.
+    fn begin_listening(&mut self, event: EventNumber) {
+        let topics = self.listening.has_begun(event);
+        if topics.is_empty() {
+            return;
+        }
+        self.gaps += 1;
+        self.news.push(News::Gap(protocol::Gap {
+            lost: None,
+            topics,
+            resume_after: event,
+            project: None,
+            renamed: None,
+            renamings: Vec::new(),
+        }));
     }
 
     fn take_last_words(&mut self, refusal: Refusal) {

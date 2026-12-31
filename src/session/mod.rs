@@ -27,7 +27,11 @@ pub use settings::ClientSettings;
 
 #[cfg(test)]
 use crate::model::project::Project;
-use crate::{editor::HistoryLimits, identity::SystemIdentities, model::identity::IdentitySource};
+use crate::{
+    editor::HistoryLimits,
+    identity::{SystemIdentities, random_count_start},
+    model::identity::IdentitySource,
+};
 use engine_ports::{AllActions, AllReadings};
 use kernel::{
     Actions, Arrival, DiskFiles, Host, Joined, Opened, Ports, Readings, Session, Settings,
@@ -36,7 +40,10 @@ use kernel::{
 use project::ProjectActions;
 #[cfg(test)]
 use project::ProjectHome;
-use protocol::{ClientKind, ClientName, Greeting, Refusal, RequestId, SessionId, Subscribe, Topic};
+use protocol::{
+    ClientKind, ClientName, EventNumber, Greeting, Refusal, RequestId, Revision, SessionId,
+    Subscribe, Topic,
+};
 use std::sync::Arc;
 
 /// Как окно представляется ядру: это имя владелец видит среди подключённых.
@@ -100,6 +107,9 @@ pub fn start(
         hub: limits.of_clients(),
         session: limits.of_session(),
         history,
+        events_from: EventNumber(random_count_start()),
+        revisions_from: Revision(random_count_start()),
+        handles_from: random_count_start(),
     };
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();

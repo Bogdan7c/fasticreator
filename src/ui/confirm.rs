@@ -28,6 +28,17 @@ pub enum UnsavedAnswer {
     Cancel,
 }
 
+/// Что человеку показали, когда спрашивали о потере: версия того, что пропадёт. Поменялась она или сам текст вопроса —
+/// кнопки становятся другими, и нажатие по прежним не засчитывается: egui сверяет щелчок с тем, что было нарисовано в
+/// прошлом кадре.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AskedAbout(pub u64);
+
+impl AskedAbout {
+    /// Вопрос не о том, что меняется само.
+    pub const FIXED: Self = Self(0);
+}
+
 // Ширина вопроса: длинная фраза переносится по строкам.
 const DIALOG_WIDTH: f32 = 380.0;
 
@@ -58,12 +69,18 @@ impl ButtonRole {
 
 // Показываем вопрос о несохранённых изменениях.
 // Возвращаем ответ пользователя, если он его дал в этом кадре.
-pub fn show(ui: &mut Ui, config: &AppConfig, title: &str, question: &str) -> Option<UnsavedAnswer> {
+pub fn show(
+    ui: &mut Ui,
+    config: &AppConfig,
+    title: &str,
+    question: &str,
+    about: AskedAbout,
+) -> Option<UnsavedAnswer> {
     ask(
         ui,
         config,
         Id::new("unsaved_changes"),
-        (title, question),
+        (title, question, about),
         // Порядок справа налево.
         &[
             (notices::UNSAVED_SAVE, ButtonRole::Main, UnsavedAnswer::Save),
@@ -88,7 +105,11 @@ pub fn show_export_close(ui: &mut Ui, config: &AppConfig) -> Option<ExportCloseA
         ui,
         config,
         Id::new("close_during_export"),
-        (notices::EXPORT_CLOSE_TITLE, notices::EXPORT_CLOSE_QUESTION),
+        (
+            notices::EXPORT_CLOSE_TITLE,
+            notices::EXPORT_CLOSE_QUESTION,
+            AskedAbout::FIXED,
+        ),
         &[
             (
                 notices::EXPORT_CLOSE_KEEP,
@@ -110,6 +131,7 @@ pub fn show_changed_outside(ui: &mut Ui, config: &AppConfig) -> Option<FileChoic
     let texts = (
         notices::CHANGED_OUTSIDE_TITLE,
         notices::CHANGED_OUTSIDE_QUESTION,
+        AskedAbout::FIXED,
     );
     ask(
         ui,
@@ -143,6 +165,7 @@ pub fn show_open_elsewhere(ui: &mut Ui, config: &AppConfig) -> Option<FileChoice
     let texts = (
         notices::OPEN_ELSEWHERE_TITLE,
         notices::OPEN_ELSEWHERE_QUESTION,
+        AskedAbout::FIXED,
     );
     ask_for_another_name(ui, config, Id::new("file_open_elsewhere"), texts)
 }
@@ -152,6 +175,7 @@ pub fn show_lock_unreadable(ui: &mut Ui, config: &AppConfig) -> Option<FileChoic
     let texts = (
         notices::LOCK_UNREADABLE_TITLE,
         notices::LOCK_UNREADABLE_QUESTION,
+        AskedAbout::FIXED,
     );
     ask_for_another_name(ui, config, Id::new("file_lock_unreadable"), texts)
 }
@@ -161,7 +185,7 @@ fn ask_for_another_name(
     ui: &mut Ui,
     config: &AppConfig,
     id: Id,
-    texts: (&str, &str),
+    texts: (&str, &str, AskedAbout),
 ) -> Option<FileChoice> {
     ask(
         ui,
@@ -194,12 +218,14 @@ pub fn show_homeless(
     ui: &mut Ui,
     config: &AppConfig,
     words: &notices::HomelessWords,
+    text: &str,
+    about: AskedAbout,
 ) -> Option<HomelessAnswer> {
     ask(
         ui,
         config,
         Id::new("homeless_work"),
-        (words.title, &words.text),
+        (words.title, text, about),
         &[
             (notices::SAVE_AS, ButtonRole::Main, HomelessAnswer::SaveAs),
             (
@@ -223,7 +249,7 @@ pub fn show_lost_work(ui: &mut Ui, config: &AppConfig, text: &str) -> bool {
         ui,
         config,
         Id::new("lost_work"),
-        (notices::LOST_TITLE, text),
+        (notices::LOST_TITLE, text, AskedAbout::FIXED),
         &[(notices::LOST_SEEN, ButtonRole::Main, ())],
         (),
     )
@@ -250,7 +276,11 @@ pub fn show_kept_copy(
         ui,
         config,
         Id::new("kept_copy"),
-        (notices::KEPT_COPY_TITLE, &notices::kept_copy_text(copies)),
+        (
+            notices::KEPT_COPY_TITLE,
+            &notices::kept_copy_text(copies),
+            AskedAbout::FIXED,
+        ),
         &[
             (notices::OPEN_COPY, ButtonRole::Main, CopyAnswer::Open),
             (
@@ -274,7 +304,11 @@ pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
         ui,
         config,
         Id::new("system_file_dialog"),
-        (notices::FILE_DIALOG_TITLE, notices::FILE_DIALOG_HINT),
+        (
+            notices::FILE_DIALOG_TITLE,
+            notices::FILE_DIALOG_HINT,
+            AskedAbout::FIXED,
+        ),
         &[(notices::FILE_DIALOG_CANCEL, ButtonRole::Secondary, ())],
         (),
     )
@@ -294,12 +328,13 @@ pub fn show_removal(
     config: &AppConfig,
     title: &str,
     question: &str,
+    about: AskedAbout,
 ) -> Option<RemovalAnswer> {
     ask(
         ui,
         config,
         Id::new("removal"),
-        (title, question),
+        (title, question, about),
         &[
             ("Keep", ButtonRole::Main, RemovalAnswer::Keep),
             ("Remove", ButtonRole::Secondary, RemovalAnswer::Remove),
@@ -313,8 +348,8 @@ fn ask<Answer: Copy>(
     ui: &mut Ui,
     config: &AppConfig,
     id: Id,
-    // Заголовок и пояснение: что именно произойдёт.
-    (title, question): (&str, &str),
+    // Заголовок, пояснение (что именно произойдёт) и версия того, что пропадёт.
+    (title, question, about): (&str, &str, AskedAbout),
     // Кнопки справа налево.
     choices: &[(&str, ButtonRole, Answer)],
     // Ответ на Escape и щелчок мимо окна: обязан быть безопасным.
@@ -328,23 +363,18 @@ fn ask<Answer: Copy>(
         ui.add_space(6.0);
         ui.colored_label(config.theme.text_secondary, question);
         ui.add_space(14.0);
-        // Кнопки стоят справа: главное действие ближе к правому краю.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
-            row.spacing_mut().item_spacing.x = 8.0;
-            for (label, role, choice) in choices {
-                if labelled_button(
-                    row,
-                    None,
-                    label,
-                    role.look(),
-                    Availability::enabled(),
-                    config,
-                )
-                .clicked()
-                {
-                    answer = Some(*choice);
+        // Кнопки принадлежат тому, что сейчас написано: см. [`AskedAbout`].
+        ui.push_id((question, about), |ui| {
+            // Кнопки стоят справа: главное действие ближе к правому краю.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |row| {
+                row.spacing_mut().item_spacing.x = 8.0;
+                for (label, role, choice) in choices {
+                    let enabled = Availability::enabled();
+                    if labelled_button(row, None, label, role.look(), enabled, config).clicked() {
+                        answer = Some(*choice);
+                    }
                 }
-            }
+            });
         });
     });
     if modal.should_close() && answer.is_none() {
@@ -398,14 +428,18 @@ mod tests {
         // Рисуем кадр: первый кадр только измеряет размер окна вопроса.
         let mut first = context.run_ui(input.clone(), |ui| {
             // Ответ без ввода не приходит.
-            assert!(show(ui, &AppConfig::default(), "Save changes?", "Question?").is_none());
+            let about = AskedAbout::FIXED;
+            let config = AppConfig::default();
+            assert!(show(ui, &config, "Save changes?", "Question?", about).is_none());
         });
         // Освобождаем то, что собрал кадр: тест не проверяет текстуры.
         first.textures_delta.clear();
         // Второй кадр рисует подтверждение уже с известным размером.
         let mut second = context.run_ui(input, |ui| {
             // Ответ без ввода не приходит.
-            assert!(show(ui, &AppConfig::default(), "Save changes?", "Question?").is_none());
+            let about = AskedAbout::FIXED;
+            let config = AppConfig::default();
+            assert!(show(ui, &config, "Save changes?", "Question?", about).is_none());
         });
         // Освобождаем то, что собрал кадр.
         second.textures_delta.clear();

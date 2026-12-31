@@ -12,8 +12,8 @@ use crate::{
     rights::Permit,
 };
 use protocol::{
-    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Right, Topic,
-    Value, VariantId,
+    ClientId, Event, EventBody, EventNumber, Gap, JobId, OperationId, ProjectId, Renaming, Right,
+    Topic, Value, VariantId,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -137,6 +137,8 @@ impl Posted {
 
 pub(crate) struct Stream {
     last: EventNumber,
+    /// С какого номера этот запуск начал счёт. Номер меньше — из другого запуска: таких здесь не выдавали.
+    counted_from: EventNumber,
     /// Важное, от старого к новому.
     kept: VecDeque<Posted>,
     kept_weight: usize,
@@ -147,18 +149,40 @@ pub(crate) struct Stream {
     forgotten: BTreeMap<Topic, EventNumber>,
     /// Какой проект открыли последним и под каким номером.
     replaced: Option<(EventNumber, ProjectId)>,
+    /// Как переименовали открытый проект последний раз. Само событие могут и забыть, а личность разрыв назовёт всегда.
+    renamed: Option<(EventNumber, ProjectId)>,
+    /// Последние переименования запуска, из всех проектов: их называет разрыв о смене проекта.
+    renamings: VecDeque<Renaming>,
 }
+
+/// Сколько переименований помнить. Не настройка: это предел памяти, а клиенту нужны лишь те, что случились, пока он не
+/// читал вестей. Записей копией столько подряд не бывает.
+const RENAMINGS_KEPT: usize = 64;
 
 impl Stream {
     pub fn new() -> Self {
         Self {
             last: EventNumber(0),
+            counted_from: EventNumber(0),
             kept: VecDeque::new(),
             kept_weight: 0,
             latest: BTreeMap::new(),
             forgotten: BTreeMap::new(),
             replaced: None,
+            renamed: None,
+            renamings: VecDeque::new(),
         }
+    }
+
+    /// Считает дальше с `number`. Зовут до первого события.
+    pub fn count_from(&mut self, number: EventNumber) {
+        self.last = number;
+        self.counted_from = number;
+    }
+
+    /// Выдан ли такой номер не этим запуском: счёт здесь начался позже него.
+    pub fn is_before_counting(&self, number: EventNumber) -> bool {
+        number < self.counted_from
     }
 
     /// Новости прежнего проекта к новому не относятся: их отдают, чтобы освободить вне замка. Номер достаётся самой перемене:
@@ -169,11 +193,26 @@ impl Stream {
         self.kept_weight = 0;
         self.latest.clear();
         self.replaced = Some((self.last, project));
+        self.renamed = None;
         (self.last, former)
     }
 
     pub fn last(&self) -> EventNumber {
         self.last
+    }
+
+    /// Запоминает, чем был переименованный проект: в самой новости прежней личности нет.
+    pub fn remember_renaming(&mut self, renaming: Renaming) {
+        self.renamings.push_back(renaming);
+        if self.renamings.len() > RENAMINGS_KEPT {
+            self.renamings.pop_front();
+        }
+    }
+
+    /// Переименования после `after`, по порядку.
+    pub fn renamings_after(&self, after: EventNumber) -> Vec<Renaming> {
+        let later = self.renamings.iter().filter(|own| own.at > after);
+        later.cloned().collect()
     }
 
     /// Записывает новость. Вместе с ней отдаёт те, которым не осталось места.
@@ -184,6 +223,9 @@ impl Stream {
         most_kept: usize,
     ) -> (Posted, Vec<Posted>) {
         self.last = EventNumber(self.last.0 + 1);
+        if let EventBody::ProjectRenamed { project } = &news.body {
+            self.renamed = Some((self.last, project.clone()));
+        }
         let posted = Posted {
             event: Arc::new(Event {
                 number: self.last,
@@ -237,8 +279,8 @@ impl Stream {
     /// адресованное самому клиенту. Если что-то нужное уже забыто, ничего не досказывает: состояние придётся
     /// перечитать целиком, и старые события его только запутали бы.
     pub fn after(&self, after: EventNumber, topics: &[Topic]) -> Result<Vec<&Posted>, Gap> {
-        // Номер из будущего бывает у того, кто помнит другой запуск ядра.
-        let is_foreign = after > self.last;
+        // Номер из будущего или из времён до начала счёта бывает у того, кто помнит другой запуск ядра.
+        let is_foreign = after > self.last || self.is_before_counting(after);
         // Перемены в своих правах важны любому, а лежат они среди вестей о клиентах.
         let mut needed = topics.to_vec();
         needed.push(Topic::Clients);
@@ -250,9 +292,16 @@ impl Stream {
         };
         let replaced = self.replaced.as_ref();
         let replaced = replaced.filter(|(number, _)| is_foreign || *number > after);
+        let renamed = self.renamed.as_ref();
+        let renamed = renamed.filter(|(number, _)| is_foreign || *number > after);
         if is_foreign || replaced.is_some() || needed.iter().any(is_forgotten) {
+            // Чужой номер ни с чем здесь не сравнить: называют всё, что помнят.
+            let since = if is_foreign { EventNumber(0) } else { after };
+            let renamings = replaced.map(|_| self.renamings_after(since));
             return Err(Gap {
                 project: replaced.map(|(_, project)| project.clone()),
+                renamed: renamed.map(|(_, project)| project.clone()),
+                renamings: renamings.unwrap_or_default(),
                 lost: None,
                 topics: needed,
                 resume_after: self.last,

@@ -55,6 +55,7 @@ impl Session {
                 session: inside.hub.session().clone(),
                 client: link.client(),
                 project: inside.world.project.clone(),
+                event: inside.hub.last_event(),
                 grants: inside.hub.grants(link)?,
                 deliveries: connected.deliveries,
                 limits,
