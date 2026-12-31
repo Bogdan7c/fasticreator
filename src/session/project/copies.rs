@@ -349,14 +349,28 @@ impl KeptCopy {
         self.has_our_note() && self.file.is_as_we_left()
     }
 
-    /// Та ли это работа, которую сюда клали. Диска не касается.
+    /// Та ли это работа, которая здесь лежит. Спасённую узнают по содержимому: открыли её и ничего не поменяли — вторая такая же ни к чему.
+    /// Диска не касается.
     pub fn holds(&self, work: &Work) -> bool {
-        self.held == Some(work.at)
+        match self.held {
+            Some(held) => held == work.at,
+            None => work
+                .prepared()
+                .is_ok_and(|ready| ready.print() == self.print),
+        }
     }
 
     /// С неё проект открыли, а не она с него снята.
     pub(super) fn is_rescued(&self) -> bool {
         self.held.is_none()
+    }
+
+    /// Работа снова лежит только здесь: при следующем запуске о копии спросят, даже если уже решили не спрашивать.
+    pub(super) fn is_the_last(&self) {
+        let is_told = |note: Note| note.print == self.print && note.is_told;
+        if Note::of(&self.path).is_some_and(is_told) {
+            self.tell(false);
+        }
     }
 
     /// Человеку есть что открыть и поновее: копия остаётся ему, а спрашивать о ней больше не станут.

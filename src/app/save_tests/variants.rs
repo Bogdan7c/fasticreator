@@ -221,12 +221,16 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
         panic!("своего файла ещё нет");
     };
     assert_eq!(marks_in(&copy), [1, 1]);
-    let shown = || load_document(&copy).unwrap().variants.shown;
-    assert_eq!(shown(), MAIN.0);
+    let shown_in = |copy: &Path| load_document(copy).unwrap().variants.shown;
+    assert_eq!(shown_in(&copy), MAIN.0);
     // Перешли в другую ветку — правки нет, а копия обязана показать её.
     assert!(app.show_variant(made));
-    last.keep(Duration::from_millis(50), &|| false).unwrap();
-    assert_eq!(shown(), made.0);
+    let kept = last.keep(Duration::from_millis(50), &|| false).unwrap();
+    assert!(!copy.exists(), "прежняя своя копия больше не нужна");
+    let Kept::Aside { copy, .. } = kept else {
+        panic!("своего файла ещё нет");
+    };
+    assert_eq!(shown_in(&copy), made.0);
     assert!(app.show_variant(MAIN));
     slow.carry_out(&host, &AtomicProjectWriter::new()).unwrap();
     assert_eq!(marks_in(&film), [1, 0], "дошла старая версия");

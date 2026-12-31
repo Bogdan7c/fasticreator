@@ -75,6 +75,70 @@ fn copies_of_a_nameless_project_do_not_pile_up() {
     }
 }
 
+/// Спасённую работу открыли и ничего в ней не поменяли. Просят сберечь — второй такой же не кладут, и спросят о той же самой. Поменяли — новая
+/// ложится рядом, и спросят уже о ней одной.
+#[test]
+fn a_rescued_copy_left_as_it_was_is_not_doubled() {
+    let desk = Desk::of_service();
+    let copy = desk.open_the_rescued_copy_as_it_is();
+    let places = desk.home.safe_places();
+    let own_file = crate::ending::AtTheEnd::AskAutosaving;
+    let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
+    let mut keep = || {
+        let kept = last.keep(PATIENCE, &|| false).unwrap();
+        let crate::ending::Kept::Aside { copy, .. } = kept else {
+            panic!("файла у проекта нет");
+        };
+        copy
+    };
+    assert_eq!(keep(), copy);
+    assert_eq!(projects_in(copy.parent().unwrap()), 1);
+    // Открытую копию держим мы сами: спросить о ней сможет только следующий запуск.
+    desk.home.let_go();
+    assert_eq!(places.untold(&[]), std::slice::from_ref(&copy));
+    desk.mark(2.0);
+    let changed = keep();
+    assert_ne!(changed, copy);
+    assert_eq!(projects_in(copy.parent().unwrap()), 2);
+    // Программа ушла — и следующий запуск спросит об одной, последней.
+    desk.home.let_go();
+    assert_eq!(places.untold(&[]), [changed]);
+}
+
+/// На диске места нет, и копия ложится в память. Следующая заменяет её, а ту, что лежит на диске, — нет: перезагрузку переживёт она одна.
+#[test]
+fn a_copy_in_memory_does_not_replace_one_on_the_disk() {
+    let desk = Desk::of_service();
+    let places = SafePlaces::within(desk.folder.path());
+    desk.home.keep_copies_in(places.clone());
+    let own_file = crate::ending::AtTheEnd::AskAutosaving;
+    let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
+    desk.mark(1.0);
+    last.keep(PATIENCE, &|| false).unwrap();
+    let on_disk = places.untold(&[]).remove(0);
+    let memory = desk.folder.file("memory");
+    fs::create_dir(&memory).unwrap();
+    let is_memory = |place: &Path| place.components().any(|part| part.as_os_str() == "memory");
+    let both = SafePlaces::of(Some(desk.folder.path().to_owned()), [memory]).that_answer(is_memory);
+    desk.home.keep_copies_in(both);
+    let allow = |mode| {
+        let folder = on_disk.parent().unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o500);
+    let kept = [2.0, 3.0].map(|second| {
+        desk.mark(second);
+        last.keep(PATIENCE, &|| false)
+    });
+    allow(0o700);
+    let [_, Err(crate::ending::NotSafe::UntilRestart { copy, .. })] = kept else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(projects_in(copy.parent().unwrap()), 1);
+    assert_eq!(markers_in(&copy), desk.markers());
+    assert_eq!(markers_in(&on_disk), desk.markers() - 2);
+}
+
 /// Места не стало: новая копия не легла. Прежняя цела, отказ называет причину, и открыт по-прежнему этот проект.
 #[test]
 fn a_full_disk_costs_no_copy() {

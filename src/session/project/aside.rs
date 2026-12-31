@@ -93,7 +93,8 @@ impl ProjectHome {
     /// Кладёт копию туда, где она проживёт `wanted`. Каждого места ждут не дольше `patience`. Ошибка — первая: дальше пробовали уже
     /// запасные места.
     ///
-    /// Прежних копий не переписывают никогда: лежит в них не эта работа — новая ложится рядом. Дальше она копия проекта, как и они.
+    /// Прежних копий не переписывают никогда: лежит в них не эта работа — новая ложится рядом. Дальше она копия проекта, как и они. А лежит в
+    /// какой-то ровно эта — она и нужна.
     pub fn put_somewhere(
         &self,
         work: &Arc<Work>,
@@ -105,7 +106,13 @@ impl ProjectHome {
         for copy in work.copies().iter().filter(|copy| copy.holds(work)) {
             let (kept, places) = (copy.clone(), places.clone());
             // Убрать её могли и мимо нас.
-            let is_there = move || places.lifetime_of(kept.path()) == wanted && kept.is_in_place();
+            let is_there = move || {
+                let is_there = places.lifetime_of(kept.path()) == wanted && kept.is_in_place();
+                if is_there {
+                    kept.is_the_last();
+                }
+                is_there
+            };
             match within(patience, is_there) {
                 Some(true) => return Ok(copy.clone()),
                 Some(false) => {}

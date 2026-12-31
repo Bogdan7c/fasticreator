@@ -626,7 +626,7 @@ impl WindowController {
         self.tell_the_look();
     }
 
-    pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {
+    pub(super) fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         let (view, cause) = (self.view.kept(), Cause::client(self.link.client()));
         // Человек просит о том проекте, который видит.
         let about = self.sight.project;

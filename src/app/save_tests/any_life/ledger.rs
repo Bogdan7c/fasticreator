@@ -95,9 +95,7 @@ impl Ledger {
             let is_here = |found: &Found| found.work == *former;
             let took_its_place = |found: &Found| {
                 let is_agreed = match found.is_copy {
-                    true => {
-                        self.set_aside.contains(&found.work) && !self.rescued.contains(former)
-                    }
+                    true => self.set_aside.contains(&found.work) && !self.rescued.contains(former),
                     false => self.asked_to_save.contains(&found.work),
                 };
                 is_agreed && self.has_grown_into(former, &found.work)

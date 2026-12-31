@@ -275,7 +275,8 @@ fn a_copy_that_was_swapped_is_not_opened() {
     next.answer_copy_question(CopyAnswer::Open);
     next.apply_unsaved_answer(UnsavedAnswer::Discard);
     next.wait_for_opening();
-    assert_eq!(next.document().markers().len(), 1, "открыли подмену");
+    let open = next.controller.stored_document();
+    assert_eq!(open.markers().len(), 1, "открыли подмену");
     let notice = next.state.last_notice.clone().unwrap();
     assert!(notice.contains("Could not open"), "{notice}");
     assert_eq!(markers_in(&copy), 5);

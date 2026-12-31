@@ -9,7 +9,7 @@
 //!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
-    KeptCopy, PutAside, Reached, Work,
+    KeptCopy, Lifetime, PutAside, Reached, SafePlaces, Work,
     home::{Place, ProjectHome, whole},
 };
 use crate::{project_file::OwnFile, terminal::say};
@@ -36,8 +36,9 @@ pub(super) struct Confirmed {
 enum Kind {
     /// Его собственный файл: сюда работу просили записать, и копии отслужили все.
     OwnFile,
-    /// Ещё одна копия. Прежнюю свою она заменяет, а спасённую — нет: какой человек её открыл, такой она и лежит, пока он не сохранит проект.
-    Copy,
+    /// Ещё одна копия, которая проживёт столько. Прежнюю свою она заменяет, а спасённую — нет: какой человек её открыл, такой она и лежит,
+    /// пока он не сохранит проект.
+    Copy(Lifetime),
 }
 
 /// Что делать с копией, раз её работа есть и в другом месте.
@@ -59,21 +60,28 @@ impl Confirmed {
         }
     }
 
-    pub fn in_copy(work: &Work, copy: &KeptCopy) -> Self {
+    pub fn in_copy(work: &Work, copy: &KeptCopy, lives: Lifetime) -> Self {
         Self {
-            kind: Kind::Copy,
+            kind: Kind::Copy(lives),
             ..Self::in_file(work.turn, work.at, copy.file())
         }
     }
 
-    /// Что ждёт эту копию, если место и правда на месте.
-    fn fate_of(&self, copy: &KeptCopy) -> Fate {
+    /// Что ждёт эту копию, если место и правда на месте. Спрашивает диск.
+    fn fate_of(&self, copy: &KeptCopy, places: &SafePlaces) -> Fate {
         if copy.file().real() == self.file.real() || !copy.is_covered_by(self.saved) {
-            Fate::Stays
-        } else if self.kind == Kind::Copy && copy.is_rescued() {
-            Fate::StaysQuiet
-        } else {
-            Fate::Goes
+            return Fate::Stays;
+        }
+        match self.kind {
+            Kind::OwnFile => Fate::Goes,
+            // Ту, что лежит на диске, не заменит та, которую сотрёт перезагрузка.
+            Kind::Copy(Lifetime::UntilRestart)
+                if places.lifetime_of(copy.path()) == Lifetime::Lasting =>
+            {
+                Fate::Stays
+            }
+            Kind::Copy(_) if copy.is_rescued() => Fate::StaysQuiet,
+            Kind::Copy(_) => Fate::Goes,
         }
     }
 }
@@ -158,9 +166,9 @@ impl ProjectHome {
         }
     }
 
-    /// То же, а лежит она в копии `kept`: из своих остаётся одна эта.
-    pub fn is_safe_in_copy(&self, work: &Work, kept: &KeptCopy) {
-        self.tidy(&Confirmed::in_copy(work, kept));
+    /// То же, а лежит она в копии `kept`, которая проживёт столько: из своих остаётся одна эта.
+    pub fn is_safe_in_copy(&self, work: &Work, kept: &KeptCopy, lives: Lifetime) {
+        self.tidy(&Confirmed::in_copy(work, kept, lives));
     }
 
     /// Убирает копии открытого проекта, всё из которых есть и в подтверждённом месте. Копии другого не трогают: пока один берегли, открыть
@@ -184,7 +192,10 @@ impl ProjectHome {
 
     /// Убирает лишние и отдаёт те, о которых помнить больше незачем. Диск не отдал — помнить надо: уберут со следующей записью.
     fn remove_spare(&self, copies: &[KeptCopy], confirmed: &Confirmed) -> Vec<KeptCopy> {
-        let spare = copies.iter().map(|copy| (copy, confirmed.fate_of(copy)));
+        let places = self.safe_places();
+        let spare = copies
+            .iter()
+            .map(|copy| (copy, confirmed.fate_of(copy, &places)));
         let spare: Vec<_> = spare.filter(|(_, fate)| *fate != Fate::Stays).collect();
         // Место, где та же работа, читают и сверяют, только когда и правда есть что убирать.
         if spare.is_empty() || !confirmed.file.is_as_we_left() {
@@ -217,7 +228,7 @@ impl ProjectHome {
             own.file.let_go();
         }
         let gone = aside.map(|aside| {
-            let confirmed = Confirmed::in_copy(aside.work(), aside.copy());
+            let confirmed = Confirmed::in_copy(aside.work(), aside.copy(), Lifetime::Lasting);
             self.remove_spare(&former.copies, &confirmed)
         });
         // О той, что отложена, человеку ещё скажут: при следующем запуске.

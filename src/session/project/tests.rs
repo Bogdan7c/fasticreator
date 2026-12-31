@@ -21,7 +21,7 @@ use crate::{
     session::{ClientSettings, EnginePorts, ProgramPorts, connect_window},
     test_support::TempDir,
 };
-use kernel::{Arrival, DiskFiles, Link, Opened, Rights, Session, Standing};
+use kernel::{Arrival, DiskFiles, Link, Opened, Parting, Rights, Session, Standing};
 use protocol::{
     Action, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, OperationId, Request,
     RequestId, Scope, ServerMessage,
@@ -478,6 +478,13 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
 impl Desk {
     /// Открывает спасённую копию проекта и правит её. Отдаёт её путь и сколько в проекте меток.
     fn open_the_rescued_copy(&self) -> (PathBuf, usize) {
+        let path = self.open_the_rescued_copy_as_it_is();
+        self.mark(2.0);
+        (path, self.markers())
+    }
+
+    /// То же, а править её ещё не начали.
+    fn open_the_rescued_copy_as_it_is(&self) -> PathBuf {
         self.home
             .keep_copies_in(SafePlaces::within(self.folder.path()));
         self.mark(1.0);
@@ -491,8 +498,7 @@ impl Desk {
             .replace(&self.host, next, self.host.parting_with_all())
             .unwrap();
         assert!(self.home.rescued_from().is_some());
-        self.mark(2.0);
-        (path, self.markers())
+        path
     }
 
     /// То же, а потом начинает запись прямо поверх копии.

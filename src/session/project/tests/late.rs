@@ -25,32 +25,28 @@ fn a_copy_is_written_once() {
     let desk = Desk::of_service();
     let (path, marks) = desk.open_the_rescued_copy();
     let before = fs::read(&path).unwrap();
-    let work = Arc::new(Work::of(&desk.host, &desk.home));
     let keep = || {
+        let work = Arc::new(Work::of(&desk.host, &desk.home));
         let kept = desk
             .home
             .put_somewhere(&work, Lifetime::Lasting, &|| PATIENCE);
-        kept.unwrap()
+        (work, kept.unwrap())
     };
-    let kept = keep();
+    let (_, kept) = keep();
     assert_ne!(kept.path(), path);
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(markers_in(kept.path()), marks);
     // Лежит уже ровно эта работа: второй раз её не пишут.
-    assert!(keep().is_same(&kept));
+    assert!(keep().1.is_same(&kept));
     desk.mark(3.0);
-    let work = Arc::new(Work::of(&desk.host, &desk.home));
-    let next = desk
-        .home
-        .put_somewhere(&work, Lifetime::Lasting, &|| PATIENCE);
-    let next = next.unwrap();
+    let (work, next) = keep();
     // Новую копию унесли мимо нас, и прежняя своя — последнее, что есть.
     let aside = desk.file("carried away.fcreator");
     fs::rename(next.path(), &aside).unwrap();
-    desk.home.is_safe_in_copy(&work, &next);
+    desk.home.is_safe_in_copy(&work, &next, Lifetime::Lasting);
     assert_eq!(markers_in(kept.path()), marks);
     fs::rename(&aside, next.path()).unwrap();
-    desk.home.is_safe_in_copy(&work, &next);
+    desk.home.is_safe_in_copy(&work, &next, Lifetime::Lasting);
     assert!(!kept.path().exists());
     assert_eq!(markers_in(next.path()), marks + 1);
     assert_eq!(fs::read(&path).unwrap(), before);

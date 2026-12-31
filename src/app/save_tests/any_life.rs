@@ -7,7 +7,7 @@
 //! `FASTICREATOR_RANDOM_FILES=2000 cargo test any_life`, один номер — `FASTICREATOR_RANDOM_FILES_FROM=17 FASTICREATOR_RANDOM_FILES=1`.
 mod ledger;
 
-use super::*;
+use super::{foreign::last_event, *};
 use crate::{
     app::{Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_of},
     model::{
@@ -134,6 +134,11 @@ fn work_of(document: &Project) -> Work {
     }
 }
 
+/// Работа, которая открыта. Увиденное окном отстаёт от подтверждённого, а беречь надо подтверждённое.
+fn open_in(app: &EditorApp) -> Work {
+    work_of(app.controller.stored_document())
+}
+
 fn places(folder: &TempDir) -> SafePlaces {
     SafePlaces::within(&folder.file("own"))
 }
@@ -154,7 +159,7 @@ impl Life {
         let (disk, hand) = (Disk::default(), Hand::default());
         let mut app = window(&folder, &disk, &hand);
         let neighbour = neighbour_of(&mut app);
-        let open = work_of(app.document());
+        let open = open_in(&app);
         let mut life = Self {
             dice: Dice::of(number + 7_300_000),
             folder,
@@ -233,7 +238,7 @@ impl Life {
 
     /// Правка или отмена: открытая работа стала другой.
     fn has_edited(&mut self) {
-        let now = work_of(self.app.document());
+        let now = open_in(&self.app);
         if now != self.open {
             self.ledger.grows(&self.open, &now);
             self.open = now;
@@ -242,6 +247,7 @@ impl Life {
 
     fn check(&mut self) {
         self.settle();
+        self.app.controller.look();
         let turn = self.app.controller.project_turn();
         self.follow_consents();
         let disk = self.found();
@@ -249,14 +255,14 @@ impl Life {
         if turn != self.turn {
             verdict = self.ledger.check_parted(&self.open, &disk);
             self.turn = turn;
-            self.open = work_of(self.app.document());
+            self.open = open_in(&self.app);
             let is_rescued = |found: &Found| found.is_copy && found.work == self.open;
             if self.app.controller.home().rescued_from().is_some() && disk.iter().any(is_rescued) {
                 self.ledger.is_rescued(&self.open);
             }
             self.aimed = None;
             self.is_saving_everything = false;
-        } else if work_of(self.app.document()) != self.open {
+        } else if open_in(&self.app) != self.open {
             verdict = Err("открытая работа изменилась сама".to_owned());
         }
         let is_held = self.disk.now().is_held;
@@ -294,7 +300,7 @@ impl Life {
         self.app = window(&self.folder, &self.disk, &self.hand);
         self.neighbour = neighbour_of(&mut self.app);
         self.context = Context::default();
-        self.open = work_of(self.app.document());
+        self.open = open_in(&self.app);
         self.turn = self.app.controller.project_turn();
         self.aimed = None;
         self.is_saving_everything = false;
