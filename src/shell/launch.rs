@@ -35,6 +35,7 @@ pub fn usage() -> String {
         "Fasticreator\nUsage: fasticreator [<project file>] [--fixture <name>] [--window <WxH>] [--workspace <file>]\n\
          \x20      fasticreator --serve [<project file>]   without a window, for other programs (--serve --help)\n\
          \x20      fasticreator --connectors               who may connect (--connectors --help)\n\
+         \x20      fasticreator --check-report <folder>    is a saved report whole and what it can tell\n\
          \x20      fasticreator --list-fixtures\n\
          Fixtures:\n",
     );

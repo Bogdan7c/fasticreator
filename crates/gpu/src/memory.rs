@@ -37,10 +37,12 @@ pub enum Purpose {
     Sound,
     /// Поверхности декодеров. Их выделяет не Vulkan, поэтому размер сообщает владелец.
     Decoder,
+    /// Снимки кадра изнутри для чёрного ящика. Ноль, пока человек захвата не просил.
+    Capture,
 }
 
 impl Purpose {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Canvas,
         Self::Picture,
         Self::Source,
@@ -52,6 +54,7 @@ impl Purpose {
         Self::Simulation,
         Self::Sound,
         Self::Decoder,
+        Self::Capture,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Purpose {
             Self::Simulation => "Simulations",
             Self::Sound => "Sound",
             Self::Decoder => "Decoders",
+            Self::Capture => "Captured moments",
         }
     }
 }
@@ -115,6 +119,49 @@ impl MemoryReport {
     }
 }
 
+impl Allowance {
+    /// Какая доля дозволенного занята. `None` — драйвер назвал нулевой бюджет, и сказать нечего.
+    pub fn share(self) -> Option<f64> {
+        (self.budget > 0).then(|| self.used as f64 / self.budget as f64)
+    }
+}
+
+/// На сколько должно измениться занятое, чтобы о заполнении сказали снова: на сотую долю бюджета. Порог беды выбирает человек целыми
+/// процентами, и чаще записи ему ничего не прибавят.
+const TOLD_EVERY: u64 = 100;
+
+/// Когда в последний раз смотрели, сколько видеопамяти занято. Спрашивать драйвер при каждом выделении дорого, поэтому сначала
+/// смотрят на свой счёт.
+#[derive(Default)]
+pub(crate) struct Fullness {
+    /// Сколько было занято нами в прошлый раз.
+    seen: AtomicU64,
+    /// Насколько оно должно измениться, чтобы посмотреть снова. Ноль — ещё не смотрели.
+    step: AtomicU64,
+}
+
+impl Device {
+    /// Занятого стало больше: если намного, журнал узнаёт, какая доля дозволенного занята. Порог беды стоит у того, кто читает
+    /// журнал.
+    pub(crate) fn note_fullness(&self) {
+        if !self.reports_budget || !trace::is_recorded(&journal::FILLED) {
+            return;
+        }
+        let taken = self.ledger.total();
+        let Fullness { seen, step } = &self.fullness;
+        let changed = taken.abs_diff(seen.load(Ordering::Relaxed));
+        if changed < step.load(Ordering::Relaxed) {
+            return;
+        }
+        let allowance = read_allowance(self);
+        // Двое разом скажут одно и то же дважды: замка ради этого не держат.
+        seen.store(taken, Ordering::Relaxed);
+        let next = (allowance.budget / TOLD_EVERY).max(1);
+        step.store(next, Ordering::Relaxed);
+        journal::filled(allowance);
+    }
+}
+
 /// Запись о памяти, которую выделил не Vulkan. Исчезает вместе со значением.
 pub struct Reservation {
     purpose: Purpose,
@@ -132,6 +179,7 @@ impl Gpu {
     /// Учитывает чужую память в общем бюджете.
     pub fn reserve(&self, purpose: Purpose, bytes: u64) -> Reservation {
         self.device().ledger.add(purpose, bytes);
+        self.device().note_fullness();
         Reservation {
             purpose,
             bytes,
@@ -275,7 +323,9 @@ pub(crate) const BUDGET_EXTENSION: &std::ffi::CStr = ext::memory_budget::NAME;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Validation, journal::tests::listen};
     use std::sync::atomic::AtomicU64;
+    use trace::{Level, Number};
 
     /// Запас известного размера.
     struct Shelf(AtomicU64);
@@ -291,6 +341,38 @@ mod tests {
     fn weak(shelf: &Arc<Shelf>) -> Weak<dyn Evictable> {
         let shared: Arc<dyn Evictable> = shelf.clone();
         Arc::downgrade(&shared)
+    }
+
+    /// Первое же выделение называет занятую долю, и она та же, что в отчёте о памяти. Мелочь вслед за ним журнал не засоряет, а заметная
+    /// прибавка говорит снова.
+    #[test]
+    fn the_journal_is_told_how_full_the_card_is() {
+        let journal = listen(Level::Events);
+        let card = Gpu::headless(Validation::Off).unwrap();
+        let shares = || -> Vec<f64> {
+            let told = journal.told(&journal::FILLED);
+            let shares = told.iter().map(|one| one.value("share").unwrap().number);
+            shares
+                .map(|share| match share {
+                    Number::Real(share) => share,
+                    Number::Whole(_) => panic!("доля не целая"),
+                })
+                .collect()
+        };
+        let first = card.create_storage(Purpose::Simulation, 4096).unwrap();
+        let allowance = card.memory().allowance.unwrap();
+        let [share] = shares()[..] else {
+            panic!("{:?}", shares());
+        };
+        assert!((share - allowance.share().unwrap()).abs() < 0.01);
+        let second = card.create_storage(Purpose::Simulation, 4096).unwrap();
+        assert_eq!(shares().len(), 1, "мелочь");
+        let decoder = card.reserve(Purpose::Decoder, allowance.budget / 50);
+        assert_eq!(shares().len(), 2);
+        drop((first, second, decoder));
+        // Освободили и снова заняли: занятое падало, и сказать о нём снова есть что.
+        let _again = card.create_storage(Purpose::Simulation, 4096).unwrap();
+        assert_eq!(shares().len(), 3);
     }
 
     #[test]

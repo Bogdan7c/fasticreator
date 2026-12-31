@@ -105,7 +105,7 @@ impl EditorApp {
             return self.state.notify(BEHIND_THE_TABLE);
         }
         // Стереть невидимое нельзя: человек не узнал бы, что стёр.
-        if !self.state.is_choice_in_sight() {
+        if !self.state.is_choice_shown() {
             return self.state.notify(OUT_OF_SIGHT);
         }
         if let Err(reason) = self.delete(last, gap) {
@@ -301,7 +301,7 @@ impl EditorApp {
         if self.state.last_choice() != LastChoice::Clips {
             return Some(ONLY_CLIPS_ARE_CUT);
         }
-        (!self.state.is_choice_in_sight()).then_some(OUT_OF_SIGHT)
+        (!self.state.is_choice_shown()).then_some(OUT_OF_SIGHT)
     }
 
     /// Клип, которому принадлежат открытые инструменты.

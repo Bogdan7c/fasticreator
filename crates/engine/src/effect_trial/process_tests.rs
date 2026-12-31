@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     effect_trial::fake::FakeJudge,
     helpers::{Alone, Running},
+    journal::{HELPER, HELPER_FAILED, heard},
     test_support::{DirectEdits, sample_effect},
 };
 use effect_catalog::{EffectFiles, Fingerprint};
@@ -15,6 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use trace::Phase;
 
 fn flare() -> Arc<Effect> {
     let kind = sample_effect();
@@ -89,6 +91,21 @@ fn an_effect_that_kills_the_helper_stays_off_until_asked() {
     assert!(matches!(judged(&judge, &flare()), Outcome::Passed(_)));
 }
 
+/// Помощник не запустился вовсе. В журнале это сбой с названным итогом, а не рассказ, оборванный на полуслове.
+#[test]
+fn a_helper_that_did_not_start_is_told_as_a_failure() {
+    let desk = Desk::new("absent");
+    let mut judge = desk.judge(PASS);
+    judge.program = "/nonexistent/helper".into();
+    let (outcome, told) = heard::while_doing(|| judged(&judge, &flare()));
+    assert!(matches!(outcome, Outcome::Refused(Refusal::NotStarted(_))));
+    let is_end = |record: &&trace::Record| record.is(&HELPER) && record.phase == Phase::End;
+    let ends: Vec<_> = told.iter().filter(is_end).collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(heard::whole(ends[0], "result"), HelperIs::Failed as i64);
+    assert!(told.iter().any(|record| record.is(&HELPER_FAILED)));
+}
+
 #[test]
 fn a_hanging_helper_is_stopped() {
     let desk = Desk::new("hang");
@@ -119,8 +136,13 @@ fn a_stopped_trial_leaves_no_mark() {
             cancel.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(judge.judge(&effect, &Alone::until(&cancel)), Err(Stopped));
+        let (outcome, told) = heard::while_doing(|| judge.judge(&effect, &Alone::until(&cancel)));
+        assert_eq!(outcome, Err(Stopped));
         assert!(started.elapsed() < Duration::from_secs(10));
+        // И в журнале это не сбой: иначе остановленную пробу искали бы среди поломок.
+        let is_end = |record: &&trace::Record| record.is(&HELPER) && record.phase == Phase::End;
+        let ends: Vec<_> = told.iter().filter(is_end).collect();
+        assert_eq!(heard::whole(ends[0], "result"), HelperIs::Cancelled as i64);
     });
     assert_eq!(desk.records.read(effect.fingerprint()).unwrap(), None);
     let judge = desk.judge(PASS);

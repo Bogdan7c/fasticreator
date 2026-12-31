@@ -45,6 +45,8 @@ const ORDER: &[&str] = &[
     "shelves",
     "state",
     "widgets",
+    // Проверка отчёта о беде: ни окна, ни проекта ей не нужно.
+    "report_check",
     // Служба без окна: берёт у программы одни настройки.
     "serve",
     "ui",
@@ -84,6 +86,7 @@ const ENGINE_ORDER: &[&str] = &[
     "refusal",
     "helper_channel",
     "helpers",
+    "journal",
     "black_box",
     // Что известно об этой видеокарте, эффектах и моделях.
     "recipe_check",

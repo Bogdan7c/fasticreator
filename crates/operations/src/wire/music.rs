@@ -648,11 +648,6 @@ pub struct Meter {
     pub unit: u8,
 }
 
-impl Meter {
-    /// Доли, которыми пишут размер.
-    const UNITS: [u8; 7] = [1, 2, 4, 8, 16, 32, 64];
-}
-
 impl Wire for Meter {
     type Model = ModelMeter;
 
@@ -661,8 +656,11 @@ impl Wire for Meter {
         if self.beats == 0 {
             return Err(wrong().with("least", 1).inside("beats"));
         }
-        ModelMeter::new(self.beats, self.unit)
-            .ok_or_else(|| wrong().with("allowed", Self::UNITS.to_vec()).inside("unit"))
+        ModelMeter::new(self.beats, self.unit).ok_or_else(|| {
+            wrong()
+                .with("allowed", ModelMeter::UNITS.to_vec())
+                .inside("unit")
+        })
     }
 
     fn write(model: &ModelMeter) -> Self {

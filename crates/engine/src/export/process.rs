@@ -4,6 +4,7 @@ use super::queue::{ExportRun, ExportRunner, ExportSnapshot, RunEvent};
 use crate::{
     cache_folder::share_cache_home,
     helper_channel::{HelperMessage, to_line},
+    journal::{self, Helper, HelperIs},
 };
 use media_engine::{
     export::{DraftFile, DraftOfAnother},
@@ -197,6 +198,7 @@ struct Watch {
 
 impl Watch {
     fn run(self, task: &str, output: ChildStdout) {
+        let story = journal::helper(Helper::Export);
         self.hand_over(task);
         let mut last = None;
         let mut draft = None;
@@ -230,6 +232,11 @@ impl Watch {
                 self.after_a_crash(draft.as_ref(), &status)
             }
         };
+        story.is_over(match &event {
+            RunEvent::Cancelled => HelperIs::Cancelled,
+            RunEvent::Failed(_) => HelperIs::Failed,
+            _ => HelperIs::Done,
+        });
         self.report(event);
     }
 

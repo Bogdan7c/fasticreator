@@ -2,6 +2,7 @@
 //! функцией, что и действие человека: второй реализации рядом нет. Отказ означает, что в окне не изменилось ничего.
 use super::super::EditorApp;
 use crate::{
+    app::keys_in_turn,
     session::{
         project::Asker,
         window::{WindowWish, busy_with, moved_to},
@@ -66,21 +67,23 @@ impl EditorApp {
 /// Нажал ли человек что-нибудь в этом кадре. Нажимал он, глядя на прежний, поэтому такой кадр достаётся ему одному: просьбы
 /// программ исполнят в следующем, и новое он увидит раньше, чем нажмёт снова.
 pub(in crate::app) fn has_person_acted(context: &Context) -> bool {
-    context.input(|input| {
-        let mut events = input.events.iter();
-        events.any(|event| {
-            matches!(
-                event,
-                Event::Key { pressed: true, .. }
-                    | Event::PointerButton { .. }
-                    | Event::Text(_)
-                    | Event::Ime(_)
-                    | Event::Copy
-                    | Event::Cut
-                    | Event::Paste(_)
-                    | Event::Touch { .. }
-                    | Event::AccessKitActionRequest(_)
-            )
+    // Нажатие, которое ещё ждёт своего кадра, сделано: правка программы перед ним подменила бы то, на что смотрел человек.
+    keys_in_turn::is_waiting(context)
+        || context.input(|input| {
+            let mut events = input.events.iter();
+            events.any(|event| {
+                matches!(
+                    event,
+                    Event::Key { pressed: true, .. }
+                        | Event::PointerButton { .. }
+                        | Event::Text(_)
+                        | Event::Ime(_)
+                        | Event::Copy
+                        | Event::Cut
+                        | Event::Paste(_)
+                        | Event::Touch { .. }
+                        | Event::AccessKitActionRequest(_)
+                )
+            })
         })
-    })
 }

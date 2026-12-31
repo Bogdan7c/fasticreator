@@ -185,7 +185,7 @@ impl std::fmt::Debug for PreparedFile {
 }
 
 // Описываем документ целиком.
-fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
+pub(super) fn project_file(project: &Project, next_number: Option<u64>) -> ProjectFile {
     // Файл всегда описывает главный монтаж, даже если сейчас открыт составной клип.
     let MontageFile {
         tracks,

@@ -2,6 +2,7 @@
 use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
+    journal::{self, Sought, Store, WhyRebuilt},
     model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
     plan::Purpose,
     smooth_frames::SmoothRecipe,
@@ -20,6 +21,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
+use trace::{PlanTrace, RevisionId};
 
 /// Какой монтаж нужен.
 pub(super) struct Need {
@@ -40,6 +42,20 @@ struct Key {
     purpose: Purpose,
     show: Show,
     looks: Looks,
+}
+
+impl Key {
+    /// Из-за чего прежний монтаж не годится. `None` — прежнего не было.
+    fn differs_from(&self, known: Option<&Self>) -> WhyRebuilt {
+        match known {
+            Some(known) if known.project != self.project => WhyRebuilt::Opened,
+            Some(known) if known.revision != self.revision => WhyRebuilt::Edited,
+            Some(known) if known.knowledge != self.knowledge => WhyRebuilt::Answered,
+            Some(known) if known.looks != self.looks => WhyRebuilt::Shelved,
+            Some(_) => WhyRebuilt::Viewed,
+            None => WhyRebuilt::Opened,
+        }
+    }
 }
 
 /// Как человек просил улучшать и считать: с другим выбором нашлись бы другие готовые копии.
@@ -96,8 +112,13 @@ impl Montages {
         if let Some((known, montage)) = &self.last
             && *known == key
         {
+            journal::looked(Store::Montage, Sought::Found);
             return Ok(Arc::clone(montage));
         }
+        journal::looked(Store::Montage, Sought::Missed);
+        let why = key.differs_from(self.last.as_ref().map(|(known, _)| known));
+        let version = RevisionId::new(key.revision.0);
+        let rebuilding = journal::rebuilding(why, PlanTrace::fresh(), version);
         let Frozen {
             document,
             knowledge,
@@ -121,6 +142,7 @@ impl Montages {
             cancel: stop,
         });
         let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
+        rebuilding.is_handed_over();
         self.last = Some((key, Arc::clone(&montage)));
         Ok(montage)
     }

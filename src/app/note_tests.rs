@@ -76,7 +76,7 @@ pub(in crate::app) fn place(window: &Window, quarter: f64, row: usize) -> Pos2 {
     Pos2::new(x, y)
 }
 
-fn drag(window: &mut Window, from: Pos2, to: Pos2) {
+pub(in crate::app) fn drag(window: &mut Window, from: Pos2, to: Pos2) {
     window.harness.hover_at(from);
     window.settle();
     window.harness.drag_at(from);

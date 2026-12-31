@@ -231,7 +231,7 @@ impl Inside {
             undone,
             touched,
         };
-        record::undone(case.link.client(), &case.operation, revision);
+        record::undone(case.link.client(), &case.operation, (variant, revision));
         let receipt = self.announce(case, (variant, revision), composed, Some(body), now);
         self.follow_the_bases((variant, revision), &published, shifted, now);
         self.spent.leave(outcome);

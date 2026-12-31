@@ -83,13 +83,9 @@ pub enum AutosaveStart {
 impl Branches {
     /// Ветки, какими они ложатся в файл.
     fn saved(&self) -> Variants {
-        let list = self.each_grown().map(|(variant, grown)| SavedVariant {
-            id: variant.0,
-            name: grown.name.clone(),
-            parent: grown.parent.0,
-            made_by: grown.made_by.as_ref().map(|own| own.as_str().to_owned()),
-            base: grown.base.document().clone(),
-            document: grown.branch.editor.confirmed_document().clone(),
+        let list = self.each_grown().map(|(variant, grown)| {
+            let document = grown.branch.editor.confirmed_document();
+            grown.saved(variant, document.clone())
         });
         Variants {
             shown: self.shown().0,
@@ -107,6 +103,18 @@ impl Branches {
 }
 
 impl Grown {
+    /// Какой ветка ложится в файл с этим документом.
+    pub fn saved(&self, variant: VariantId, document: Project) -> SavedVariant {
+        SavedVariant {
+            id: variant.0,
+            name: self.name.clone(),
+            parent: self.parent.0,
+            made_by: self.made_by.as_ref().map(|own| own.as_str().to_owned()),
+            base: self.base.document().clone(),
+            document,
+        }
+    }
+
     /// Есть ли в ветке то, чего нет в файле. Той, которой в файле ещё нет, нет там и целиком. `None` — это ещё сверяют.
     pub fn is_unsaved(&self) -> Option<bool> {
         let editor = &self.branch.editor;

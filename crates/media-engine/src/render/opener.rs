@@ -152,6 +152,8 @@ impl Desk {
         let work = move || {
             trace::name_thread(&journal::OPENING_THREAD);
             for order in incoming {
+                #[cfg(any(test, feature = "test-support"))]
+                crate::faults::idle_before_opening();
                 if reply.send(open(order)).is_err() {
                     return;
                 }

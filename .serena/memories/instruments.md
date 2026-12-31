@@ -15,9 +15,10 @@ Human-readable: `docs/core/instruments.md` (design, studio groundwork, what the 
 - Constant knob values belong to the instrument (shared by its clips), keys and leads belong to the clip.
 - Unknown instruments, knobs and note properties are kept in the file and named by `not_understood`.
 - A project without instruments and nodes takes the old sound path bit for bit.
+- Meter (beside the tempo), pattern name and length (chip at the start of the grid header) and instrument name (inspector) are edited in the window; a number drag is one gesture, one undo (`notes/header.rs::one_gesture`). Allowed meter units: `Meter::UNITS`.
 - Notes outside the scale always keep their row in the grid.
 
 ## Known gaps
 Ears and waves do not hear an instrument that answers hits; named outputs are stored but there are no buses; a placed note is not played at once. See `docs/backlog.md`.
 
-Tests: `crates/document/src/editor/tests/music.rs`, `crates/engine/src/music_tests.rs`, `crates/engine/src/export/music_tests.rs`, `src/app/note_tests.rs`.
+Tests: `crates/document/src/editor/tests/music.rs`, `crates/engine/src/music_tests.rs`, `crates/engine/src/export/music_tests.rs`, `src/app/note_tests.rs`, `src/app/music_handle_tests.rs`.

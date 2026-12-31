@@ -107,7 +107,13 @@ pub(crate) fn keeps_point(now: &[ContourPoint], was: &[ContourPoint], index: usi
     let (Some(point), Some(former)) = (now.get(index), was.get(index)) else {
         return false;
     };
-    let is_a_neighbour = point != former && was.contains(point);
+    let is_a_neighbour = if point == former {
+        // Одинаковые точки различить нечем: ушла с места хоть одна такая же — под номером может стоять уже другая.
+        let mut places = was.iter().zip(now);
+        places.any(|(then, current)| then == former && current != former)
+    } else {
+        was.contains(point)
+    };
     now.len() == was.len() && !is_a_neighbour
 }
 

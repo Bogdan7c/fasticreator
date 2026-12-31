@@ -1,27 +1,38 @@
 //! Приёмник на диске: своя очередь и свой поток. Собирающий поток только кладёт готовую главу в очередь;
 //! полна она — глава пропущена и посчитана. Диска не ждёт никто, кроме самого пишущего потока.
+mod files;
+mod former;
+mod marks;
+mod pins;
 mod writer;
 
 use crate::{
     chapter::Opening,
+    coverage::FileNumber,
     entry::Period,
     forms::named_kinds,
-    fragments::Holds,
+    fragments::{FragmentId, Holds},
     settings::{Disk, Settings},
     storage::Storages,
     trigger::DISK_WRITER,
 };
+pub(crate) use files::{is_journal_file, run_and_number, run_name};
+pub(crate) use former::FormerFolder;
+pub(crate) use marks::{Marks, Missed};
+pub use pins::KeptBefore;
 use serde::Serialize;
 use std::{
     collections::VecDeque,
     fmt, io,
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 use writer::Writer;
-pub(crate) use writer::{is_journal_file, run_and_number};
 
 /// Готовая глава на пути к диску.
 pub(crate) struct Parcel {
@@ -63,7 +74,7 @@ named_kinds! {
 pub struct DiskStatus {
     pub state: DiskState,
     pub folder: Option<PathBuf>,
-    /// Весь журнал в папке, вместе с прошлыми запусками.
+    /// Весь журнал в папке, вместе с прошлыми запусками. Отметки о сбережённом не в счёт.
     pub used_bytes: u64,
     pub quota_bytes: u64,
     pub free_bytes: Option<u64>,
@@ -82,6 +93,12 @@ pub struct DiskStatus {
     pub last_failure: Option<String>,
     /// Какую долю времени пишущий поток занят, в тысячных.
     pub busy_permille: u32,
+    /// Моменты, сбережённые в прошлые запуски: их файлы в папке не стирают, пока не разрешат забыть. Пусто и до первой записи: папку
+    /// ради одного этого не открывают.
+    pub kept_before: Vec<KeptBefore>,
+    /// Моменты, которые человек сберёг, а на диске это не отмечено: перезапуска они не переживут. Не вышло поставить отметку — её пробуют
+    /// снова, пока не встанет. Не поместилась сама запись — отмечать нечего. Считают сразу по всем папкам этого запуска.
+    pub unmarked: Vec<FragmentId>,
 }
 
 impl DiskStatus {
@@ -101,6 +118,8 @@ impl DiskStatus {
             stuck_files: 0,
             last_failure: None,
             busy_permille: 0,
+            kept_before: Vec::new(),
+            unmarked: Vec::new(),
         }
     }
 }
@@ -110,11 +129,18 @@ struct Line {
     bytes: usize,
     /// Просьба стереть прошлые файлы.
     is_clearing: bool,
+    /// Сколько раз человек менял закреплённое и сколько из этого пишущий поток уже разобрал. Что отметить не вышло, названо в
+    /// [`waiting`](Marks::waiting), и поток вернётся к этому сам.
+    pin_changes: u64,
+    pins_settled: u64,
+    /// Закрепления прошлых запусков, которые разрешили забыть: имена их файлов.
+    forgotten: Vec<String>,
     is_closing: bool,
     /// Поток закончил и отпустил файлы.
     is_closed: bool,
     /// Пропущенное из-за полной очереди, о чём ещё не сказано в файле.
     skipped: Option<(u64, Period)>,
+    marks: Marks,
     status: DiskStatus,
 }
 
@@ -141,6 +167,14 @@ pub(crate) struct Run {
     pub next_file: Arc<AtomicU64>,
     pub opening: Opening,
     pub holds: Holds,
+    pub missed: Missed,
+}
+
+impl Run {
+    /// Завёл ли этот запуск хоть один файл, в какой бы то ни было папке.
+    fn has_files(&self) -> bool {
+        self.next_file.load(Ordering::Relaxed) > FileNumber::FIRST.0
+    }
 }
 
 pub(crate) struct DiskSink {
@@ -163,9 +197,14 @@ impl DiskSink {
                 parcels: VecDeque::new(),
                 bytes: 0,
                 is_clearing: false,
+                // Просьбу мог не исполнить прежний приёмник этой папки: новый начинает с неё.
+                pin_changes: 1,
+                pins_settled: 0,
+                forgotten: Vec::new(),
                 is_closing: false,
                 is_closed: false,
                 skipped: None,
+                marks: Marks::default(),
                 status: DiskStatus::resting(DiskState::Writing, &disk),
             }),
             changed: Condvar::new(),
@@ -218,10 +257,33 @@ impl DiskSink {
         }
     }
 
+    pub fn marks(&self) -> Marks {
+        self.desk.line().marks.clone()
+    }
+
     /// Просит стереть всё, кроме нынешнего файла и закреплённого.
     pub fn clear(&self) {
         self.desk.line().is_clearing = true;
         self.desk.changed.notify_all();
+    }
+
+    /// Закрепили, оставили или отпустили фрагмент: на диске должно стать так же.
+    pub fn pins_changed(&self) {
+        self.desk.line().pin_changes += 1;
+        self.desk.changed.notify_all();
+    }
+
+    /// Разрешает забыть момент из прошлого запуска. `false` — такого не держат.
+    pub fn forget_kept_before(&self, name: &str) -> bool {
+        let mut line = self.desk.line();
+        let is_known = line.status.kept_before.iter().any(|own| own.name == name);
+        if is_known {
+            line.forgotten.push(name.to_owned());
+            line.pin_changes += 1;
+            drop(line);
+            self.desk.changed.notify_all();
+        }
+        is_known
     }
 
     /// Просит дописать очередь и закончить. Сама просьба ничего не ждёт.
@@ -245,7 +307,8 @@ impl Watching {
     /// ждут до закрытия файла: после него он ещё удаляет старые. `false` — диск не успел.
     pub fn wait_until_idle(&self, patience: Duration) -> bool {
         self.wait(patience, |line| {
-            line.is_closed || (line.bytes == 0 && !line.is_closing)
+            let is_idle = line.bytes == 0 && line.pin_changes == line.pins_settled;
+            line.is_closed || (is_idle && !line.is_closing)
         })
     }
 

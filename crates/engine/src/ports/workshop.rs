@@ -278,25 +278,43 @@ fn not_opened(error: &GpuError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media_engine::test_support::gpu;
+    use crate::music_tests::{heard, loudest, opened, song, timeline_on};
+    use gpu::TransferDirection;
+    use media_engine::test_support::{gpu, own_gpu};
 
-    /// Графы звука собраны на той карте, что была под рукой. Окно показало новую — процессорный граф не остаётся, забрало — не
-    /// остаётся граф карты.
+    /// Сколько раз карта отдавала процессору посчитанное: по этому видно, на которой из двух считали.
+    fn given_back(gpu: &Gpu) -> u64 {
+        gpu.transfers().total(TransferDirection::FromCard).count
+    }
+
+    /// Графы звука собраны на той карте, что была под рукой. Окно показало другую — звук считают уже на ней и слышат то же;
+    /// забрало — граф карты не остаётся.
     #[test]
     fn sound_graphs_follow_the_card() {
         let window = LentCard::default();
         let shelves = Shelves::within("/nonexistent");
         let trials = FormatTrials::within("/nonexistent".into(), "test card");
         let neural = Neural::start(gpu(), || {}).unwrap();
-        let graphs = || {
-            window
-                .lent(|lent| Some(lent.shelves.sounds.clone()))
-                .unwrap()
-        };
-        for card in [None, Some(gpu()), Some(gpu()), None] {
-            window.lend(card.as_ref().map(|gpu| (gpu, &neural)), &shelves, &trials);
-            assert!(graphs().is_for(card.as_ref()));
+        let song = opened(song());
+        let lent = || window.lent(|lent| Some(lent.shelves.clone())).unwrap();
+        // Два отдельно открытых устройства: на одном и том же перемену карты не увидеть.
+        let (first, second) = (own_gpu(), own_gpu());
+        assert!(!first.is_same_device(&second));
+        let mut sounds = Vec::new();
+        for card in [&first, &second] {
+            window.lend(Some((card, &neural)), &shelves, &trials);
+            assert!(lent().sounds.is_for(Some(card)));
+            let before = [given_back(&first), given_back(&second)];
+            sounds.push(heard(&timeline_on(&song, &lent()), 2.0));
+            let after = [given_back(&first), given_back(&second)];
+            let counted = [after[0] > before[0], after[1] > before[1]];
+            let own = [card.is_same_device(&first), card.is_same_device(&second)];
+            assert_eq!(counted, own, "считала не та карта");
         }
+        assert!(loudest(&sounds[0]) > 0.01);
+        assert_eq!(sounds[0], sounds[1]);
+        window.lend(None, &shelves, &trials);
+        assert!(lent().sounds.is_for(None));
     }
 
     #[test]

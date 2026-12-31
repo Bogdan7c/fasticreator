@@ -92,7 +92,7 @@ fn no_shape_of_a_broken_file_is_touched_or_stops_the_owner() {
             let home = ShelvesHome::in_folder(folder.path());
             home.look_now();
             let shown: String = text.chars().take(60).collect();
-            let ticket = home.ask_as_owner(good(layout));
+            let ticket = home.ask_as_owner(Cause::kernel(), good(layout));
             assert!(home.do_asked());
             let (answered, answer) = home.take_answer().unwrap();
             assert_eq!(answered, ticket);

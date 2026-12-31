@@ -17,6 +17,9 @@ pub mod error;
 pub mod export;
 pub mod faces;
 pub mod facets;
+/// Неисправности, которые вносят проверки.
+#[cfg(any(test, feature = "test-support"))]
+pub mod faults;
 mod ff;
 pub mod films;
 mod fingerprint;
@@ -28,6 +31,7 @@ pub mod render;
 pub mod reshape;
 pub mod scopes;
 pub mod smooth;
+pub mod snaps;
 pub mod stacks;
 pub mod steady;
 mod surface;
@@ -39,6 +43,7 @@ pub mod tracking;
 pub mod transcript;
 pub mod used_mark;
 pub mod veils;
+pub mod versions;
 
 pub use decode::stream::DecodePath;
 /// Видеокарта, на которой работает движок: её открывает тот, кто его запускает.

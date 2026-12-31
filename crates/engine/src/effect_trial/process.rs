@@ -7,6 +7,7 @@ use super::{
 use crate::{
     cache_folder::{cache_folder, share_cache_home},
     helpers::Nurse,
+    journal::{self, Helper, HelperIs},
 };
 use effect_catalog::Effect;
 use media_engine::Gpu;
@@ -83,11 +84,23 @@ impl HelperJudge {
             }
             Some(Record::Started) | None => {}
         }
-        self.run_helper(effect, nurse)?;
-        match self.records.read(fingerprint)? {
+        let story = journal::helper(Helper::EffectTrial);
+        let ran = self.run_helper(effect, nurse);
+        let record = ran.and_then(|()| self.records.read(fingerprint));
+        // Не ждут уже, а итога нет: помощника остановили, и винить в этом некого.
+        let is_stopped =
+            !matches!(&record, Ok(Some(Record::Finished(_))) | Err(_)) && !nurse.keeps_waiting();
+        // Отказать незнакомому эффекту — тоже сделанная работа. Плохо, когда помощник не сказал ничего, не запустился или итог его
+        // не прочесть: о каждом таком случае сказано раньше, чем ошибка уйдёт дальше.
+        story.is_over(match &record {
+            Ok(Some(Record::Finished(_))) => HelperIs::Done,
+            _ if is_stopped => HelperIs::Cancelled,
+            Ok(Some(Record::Started) | None) | Err(_) => HelperIs::Failed,
+        });
+        match record? {
             // Успел и закончить: итог честный, даже если ждать его уже перестали.
             Some(Record::Finished(outcome)) => Ok(Some(outcome)),
-            _ if !nurse.keeps_waiting() => {
+            _ if is_stopped => {
                 self.records.forget_mark(fingerprint)?;
                 Ok(None)
             }

@@ -223,6 +223,13 @@ fn a_point_is_the_same_until_a_neighbour_takes_its_number() {
     let swapped = PenPath::new(swapped).unwrap();
     assert!(!swapped.keeps_point(&path, 1), "точки поменяли местами");
     assert!(!path.keeps_point(&path, 9));
+
+    // Две точки на одном месте различить нечем: уехала одна — под номером может стоять другая.
+    let [one, two] = [path.points()[0], path.points()[1]];
+    let pair = PenPath::new(vec![one, one, two]).unwrap();
+    assert!(pair.keeps_point(&pair, 0));
+    let rolled = PenPath::new(vec![one, two, one]).unwrap();
+    assert!(!rolled.keeps_point(&pair, 0), "двойник переехал");
 }
 
 fn named(name: &str) -> KnobValue {

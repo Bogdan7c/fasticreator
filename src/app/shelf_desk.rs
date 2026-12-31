@@ -111,7 +111,10 @@ impl EditorApp {
 
     /// Просит хозяина полок. Что сделать с ответом, говорит `awaited`.
     pub(super) fn ask_shelf(&mut self, order: impl Into<Order>, awaited: Awaited) {
-        let ticket = self.shelves.home.ask_as_owner(order);
+        let ticket = self
+            .shelves
+            .home
+            .ask_as_owner(self.controller.sign(), order);
         self.shelves.waiting.insert(ticket, awaited);
     }
 

@@ -37,13 +37,23 @@ pub(crate) enum BlockKind {
     Chapter = 2,
     /// Файл закончен как положено. Последний блок.
     Closing = 3,
+    /// Закреплённый момент: единственный блок своего файла.
+    Pin = 4,
+    /// Первый блок копии, сложенной для отчёта. Содержимое то же, что у [`Opening`](Self::Opening), а вид другой: такой файл принадлежит
+    /// человеку, и рекордер его не стирает, где бы он ни лежал.
+    Copied = 5,
 }
 
 impl BlockKind {
     fn from_code(code: u8) -> Option<Self> {
-        [Self::Opening, Self::Chapter, Self::Closing]
-            .into_iter()
-            .find(|kind| *kind as u8 == code)
+        let known = [
+            Self::Opening,
+            Self::Chapter,
+            Self::Closing,
+            Self::Pin,
+            Self::Copied,
+        ];
+        known.into_iter().find(|kind| *kind as u8 == code)
     }
 }
 
@@ -120,6 +130,29 @@ impl Header {
             stored_length: number(12) as usize,
             stored_sum: number(16),
         })
+    }
+}
+
+/// Столько байт в начале файла говорят, что он за файл.
+pub(crate) const BEGINNING_BYTES: usize = SIGNATURE.len() + HEADER_BYTES;
+
+/// Что за файл, судя по первым [`BEGINNING_BYTES`] байтам.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Beginning {
+    /// Подписи рекордера нет.
+    Strangers,
+    /// Подпись есть, а первый блок испорчен, оборван или его вида эта версия не знает.
+    Unclear,
+    Known(BlockKind),
+}
+
+impl Beginning {
+    pub fn of(bytes: &[u8]) -> Self {
+        let Some(block) = bytes.strip_prefix(SIGNATURE) else {
+            return Self::Strangers;
+        };
+        let kind = Header::read(block).and_then(|header| BlockKind::from_code(header.kind));
+        kind.map_or(Self::Unclear, Self::Known)
     }
 }
 

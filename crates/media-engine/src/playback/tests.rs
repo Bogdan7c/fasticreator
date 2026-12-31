@@ -310,6 +310,7 @@ fn a_light_frame_on_pause_gives_way_to_the_exact_one() {
             frames: ReadyFrames::Ignored,
             proxies: Some(shelf.clone()),
             stills,
+            ..PictureSources::default()
         });
         let at = seconds(1.0);
         player.seek(at);
@@ -345,6 +346,7 @@ fn a_light_frame_at_the_end_of_the_montage_is_sharpened_too() {
         frames: ReadyFrames::Ignored,
         proxies: Some(shelf),
         stills: Stills::ExactAfter(Duration::from_millis(60)),
+        ..PictureSources::default()
     });
     player.seek(seconds(5.6));
     player.play(1.0);

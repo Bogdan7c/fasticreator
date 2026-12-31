@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     num::NonZeroUsize,
 };
-use trace::{EventId, Id, Level, Moment, Subsystem};
+use trace::{EventId, Id, Level, Moment, Subsystem, VariantId};
 
 /// Кого касаются записи.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +53,8 @@ impl Page {
 #[derive(Clone, Debug)]
 pub struct Query {
     pub scope: Scope,
+    /// Только эта ветка: её версии и всё, что из них выросло. Дело, которое ни к какой ветке не привело, сюда не входит.
+    pub branch: Option<VariantId>,
     /// Пусто — любые.
     pub subsystems: Vec<Subsystem>,
     /// Имена меток. Пусто — любые.
@@ -69,6 +71,7 @@ impl Query {
     pub const fn everything(page: Page) -> Self {
         Self {
             scope: Scope::Everything,
+            branch: None,
             subsystems: Vec::new(),
             names: Vec::new(),
             during: Period::ALWAYS,
@@ -114,6 +117,7 @@ pub struct Answer<'a> {
 impl Story {
     pub fn answer(&self, query: &Query) -> Answer<'_> {
         let scope = Reached::of(self, query.scope);
+        let branch = query.branch.map(|branch| self.of_branch(branch));
         let is_asked = |entry: &&Entry| {
             let subsystem = entry.kind.subsystem;
             let is_of_subsystem = query.subsystems.is_empty()
@@ -124,6 +128,7 @@ impl Story {
                 && is_named
                 && query.during.contains(entry.written)
                 && scope.contains(entry)
+                && branch.as_ref().is_none_or(|branch| branch.contains(entry))
         };
         let matching = self.entries().iter().filter(is_asked);
         let matched = matching.clone().count();
@@ -188,7 +193,7 @@ impl Story {
         // Цепочка причин идёт через любые подсистемы, даже если показать просят не все.
         let is_of_causes = match query.scope {
             Scope::OriginsOf(_) | Scope::ConsequencesOf(_) => true,
-            Scope::Everything | Scope::About(_) => false,
+            Scope::Everything | Scope::About(_) => query.branch.is_some(),
         };
         if is_of_causes {
             blind.extend(self.blind_below(query.depth.max(Level::Telemetry), during));
@@ -249,9 +254,26 @@ impl Story {
         frames
     }
 
+    /// Записи ветки: о каждой её версии и обо всём, что из этих версий выросло.
+    fn of_branch(&self, branch: VariantId) -> Reached {
+        let versions = self.graph().events(branch).iter();
+        let versions = versions.filter_map(|event| self.entry(*event));
+        let mut ids = HashSet::from([Id::Variant(branch)]);
+        for version in versions.flat_map(Entry::subjects) {
+            // Операция, из-за которой версия вышла, могла задеть и другую ветку: её последствий здесь не ищут.
+            if matches!(version, Id::Revision(_)) && ids.insert(version) {
+                ids.extend(self.followed(version));
+            }
+        }
+        Reached {
+            ids: Some(ids),
+            unknown: Vec::new(),
+        }
+    }
+
     /// Всё, что выросло из него. За записью идёт и то, о чём она: медленное чтение ради работы 7 задевает
     /// всех, кто ждал работу 7.
-    fn followed(&self, by: Id) -> Vec<Id> {
+    pub(crate) fn followed(&self, by: Id) -> Vec<Id> {
         let mut starts = vec![by];
         if let Id::Event(event) = by
             && let Some(entry) = self.entry(event)

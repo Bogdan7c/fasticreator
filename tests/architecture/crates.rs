@@ -129,7 +129,8 @@ const RULES: &[Rule] = &[
     core("trace", Internal::Only(&[])),
     // Описания инструментов и счёт долей такта документ берёт у `sound`; обратно ссылаться нельзя.
     core("document", Internal::PureAnd(&["trace", "sound"])),
-    core("recorder", Internal::Only(&["trace"])),
+    // `free-place` ставит готовый пакет на место, не затирая чужого.
+    core("recorder", Internal::Only(&["trace", "free-place"])),
     core("sound", Internal::PureAnd(&["trace"])),
     core("protocol", Internal::Only(&["trace"])),
     core(

@@ -302,8 +302,12 @@ impl Storages for Chatty {
         self.0.publish(ready, target)
     }
 
-    fn discard(&self, path: &Path) -> io::Result<()> {
-        self.0.discard(path)
+    fn create_folder(&self, path: &Path) -> io::Result<Box<dyn Storage>> {
+        Ok(Box::new(ChattyFolder(self.0.create_folder(path)?)))
+    }
+
+    fn remove_empty(&self, path: &Path) -> io::Result<()> {
+        self.0.remove_empty(path)
     }
 }
 
