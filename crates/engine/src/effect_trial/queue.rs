@@ -123,7 +123,7 @@ impl EffectTrials {
         &self.permits
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    /// Идёт ли проба хоть одного эффекта: до её конца он не рисуется.
     pub fn is_checking(&self) -> bool {
         let mut known = self.known.values();
         known.any(|standing| *standing == EffectStanding::Checking)
