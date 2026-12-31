@@ -173,6 +173,7 @@ impl Bench {
                 assert!(Instant::now() < until, "просьба так и не исполнилась");
                 let now = window.harness.ctx.input(|input| input.time);
                 window.harness.input_mut().time = Some(now + NAP.as_secs_f64());
+                window.app().fake_playback().is_measured_now();
                 window.harness.step();
                 std::thread::sleep(NAP);
             }

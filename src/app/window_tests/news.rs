@@ -41,9 +41,7 @@ fn reading_needs_no_frame_of_the_window() {
     let mut desk = Desk::new();
     desk.done("player.play", json!({ "from": "1s" }));
     // Часы проигрывателя проверок ведёт кадр. Здесь нужно, чтобы нынешний кадр пришёлся на настоящее сейчас.
-    let time = desk.window().harness.ctx.input(|input| input.time);
-    let epoch = Instant::now().checked_sub(Duration::from_secs_f64(time));
-    desk.app().fake_playback().state().epoch = epoch.unwrap();
+    desk.app().fake_playback().is_measured_now();
     // Место измеряют заново не каждый кадр, а через заданный промежуток.
     desk.window().settle();
     let frames = desk.window().harness.ctx.cumulative_frame_nr();

@@ -72,6 +72,16 @@ fn a_slow_answer_does_not_run_the_film_to_its_end() {
     assert!(at < seconds(1.0), "{at:?}");
 }
 
+/// Проверка шла дольше самого монтажа, а показ только что пустили: программа видит, что он идёт.
+#[test]
+fn a_slow_machine_does_not_end_the_film_for_the_program() {
+    let mut desk = Desk::new();
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(20));
+    desk.app().fake_playback().state().epoch = long_ago.unwrap();
+    desk.done("player.play", json!({}));
+    assert!(desk.state().player.is_playing);
+}
+
 /// Кусок играют один раз и встают на его конце, в обе стороны.
 #[test]
 fn a_piece_is_played_once() {
