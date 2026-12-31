@@ -214,7 +214,7 @@ pub fn size(bytes: u64) -> String {
     // Только целой мерой без остатка: свой предел в 1536 МБ не должен читаться как «1 GB».
     let step = STEPS
         .iter()
-        .find(|(step, _)| bytes >= *step && bytes % step == 0);
+        .find(|(step, _)| bytes >= *step && bytes.is_multiple_of(*step));
     match step {
         Some((step, unit)) => format!("{} {unit}", bytes / step),
         None => format!("{bytes} B"),
