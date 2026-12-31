@@ -2,7 +2,7 @@
 //!
 //! События берут из партитуры, по которой считают узлы, а путь — из прохода, который эти узлы считает. Описания графа, которое могло бы
 //! от них отстать, здесь нет.
-use super::{described as measured, told};
+use super::{described as measured, empty_range, told};
 use crate::{
     model::{
         ids::{ClipId, NoteId},
@@ -140,9 +140,15 @@ impl EventsQuestion {
             Ok::<_, Refusal>(at.transpose()?.map(to_media_time))
         };
         let clip = input.clip.map(|clip| input::field(clip, &around, "clip"));
+        let within = [moment(input.from, "from")?, moment(input.to, "to")?];
+        if let [from, Some(to)] = within
+            && to <= from.unwrap_or(MediaTime::ZERO)
+        {
+            return Err(empty_range());
+        }
         Ok(Self {
             need: need_of(frozen, Place::MAIN),
-            within: [moment(input.from, "from")?, moment(input.to, "to")?],
+            within,
             clip: clip.transpose()?,
             most: (input.most.get() as usize).min(MOST_EVENTS),
         })
@@ -531,26 +537,29 @@ fn graph_told(graph: &TrackGraph, format: AudioFormat) -> Result<GraphTold, Grap
 }
 
 pub(super) fn described() -> [Capability; 2] {
-    let refusals = [
-        reasons::CARD_NOT_OPENED,
-        reasons::ENGINE_FAILED,
-        reasons::SOUND_NOT_PLAYED,
-        reasons::RESOURCE_LACKING,
-    ];
     [
         measured::<EventsInput, EventsTold>(
             EVENTS,
             "События звука в отсчётах: каждая нота, каждый удар, на который отвечает инструмент, и каждый стук предмета. Берут их из \
              партитуры, по которой считает граф, поэтому номера отсчётов те же, что в файле.",
             Right::ReadSound,
-            &refusals[..2],
+            &[
+                reasons::CARD_NOT_OPENED,
+                operations::reasons::RANGE_EMPTY,
+                reasons::ENGINE_FAILED,
+            ],
         ),
         measured::<RouteInput, RouteTold>(
             ROUTE,
             "Каким путём звук клипа идёт на самом деле: проходы видеокарты по порядку, какие байты каких буферов каждый читает и пишет, \
              сколько раз звук переходит границу с процессором и на сколько граф отстаёт.",
             Right::ReadSound,
-            &refusals,
+            &[
+                reasons::CARD_NOT_OPENED,
+                reasons::SOUND_NOT_PLAYED,
+                reasons::RESOURCE_LACKING,
+                reasons::ENGINE_FAILED,
+            ],
         ),
     ]
 }

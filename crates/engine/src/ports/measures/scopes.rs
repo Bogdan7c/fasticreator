@@ -64,6 +64,8 @@ struct PlaceInput {
 
 /// Подробностей, которых хватает на вопрос «что с картинкой», а ответ остаётся коротким.
 const USUAL: NonZeroU16 = NonZeroU16::new(32).unwrap();
+/// Карта различает столько ступеней яркости: подробнее делить нечего.
+const MOST_LEVELS: NonZeroU16 = NonZeroU16::new(256).unwrap();
 /// Больше столбцов волны в ответе не бывает: он обязан остаться коротким.
 const MOST_COLUMNS: NonZeroU16 = NonZeroU16::new(512).unwrap();
 
@@ -166,7 +168,7 @@ impl Question {
         Ok(Self {
             place: place.map(order).transpose()?,
             picture: order(input.look)?,
-            levels: usize::from(input.levels.get().min(256)),
+            levels: usize::from(input.levels.min(MOST_LEVELS).get()),
             columns: input.columns.min(MOST_COLUMNS).into(),
         })
     }

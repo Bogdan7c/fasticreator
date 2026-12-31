@@ -1,7 +1,7 @@
 //! Чтение `sound.measure`: громкость, уровни, огибающая и спектр названного отрезка.
 //!
 //! Отрезок сводит тот же микшер, что пишет звук в файл, а показания снимают те же измерители, что и у человека в окне.
-use super::{described as measured, told};
+use super::{described as measured, empty_range, told};
 use crate::{
     model::{ids::TrackId, project::Place},
     ports::{
@@ -20,7 +20,7 @@ use media_engine::{
     time::MediaTime,
 };
 use operations::wire::{Around, ids::Numbered as _, time::Moment};
-use protocol::{Capability, Refusal, RefusalCode, Right, Value};
+use protocol::{Capability, Refusal, Right, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU16, sync::atomic::AtomicBool};
@@ -119,19 +119,18 @@ impl Question {
             Ok::<_, Refusal>(to_media_time(at).max(MediaTime::ZERO).to_samples(rate))
         };
         let (first, end) = (sample(input.from, "from")?, sample(input.to, "to")?);
-        let frames = u32::try_from(end - first).ok().filter(|frames| *frames > 0);
-        let frames = frames.ok_or_else(|| {
-            let refusal = Refusal::new(RefusalCode::OutOfRange);
-            refusal
-                .because(operations::reasons::RANGE_EMPTY)
-                .in_field("to")
-        })?;
+        if end <= first {
+            return Err(empty_range());
+        }
+        // Отрезок длиннее, чем помещается в число, длиннее и любого предела: об этом и скажет отказ.
+        let frames = u32::try_from(end - first).unwrap_or(u32::MAX);
         let (_, order) = sound_of(
             (frozen, Place::MAIN),
             (first, frames),
             input.if_lacking,
             limits,
-        )?;
+        )
+        .map_err(in_own_words)?;
         Ok(Self {
             order,
             span: (first, frames),
@@ -152,11 +151,7 @@ impl Question {
             lacking, levels, ..
         } = craft
             .mix(self.order, kit, stop, |block| meter.push(block))
-            .map_err(|refusal| match refusal.field.as_deref() {
-                // Ресурс называет начало номером отсчёта, а здесь его назвали временем.
-                Some("first_frame") => refusal.in_field("from"),
-                _ => refusal,
-            })?;
+            .map_err(in_own_words)?;
         let heard = meter.finish();
         let seconds = f64::from(frames) / f64::from(format.sample_rate.max(1));
         let SoundLevels {
@@ -197,6 +192,15 @@ impl Question {
                 })
                 .collect(),
         })
+    }
+}
+
+/// Ресурс `project.sound` называет отрезок номером отсчёта и длиной, а здесь его назвали двумя моментами.
+fn in_own_words(refusal: Refusal) -> Refusal {
+    match refusal.field.as_deref() {
+        Some("first_frame") => refusal.in_field("from"),
+        Some("frames") => refusal.in_field("to"),
+        _ => refusal,
     }
 }
 

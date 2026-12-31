@@ -141,6 +141,13 @@ const ABOUT_FRAME: [&str; 4] = [
     reasons::ENGINE_FAILED,
 ];
 
+/// Конец названного отрезка не позже начала: мерить нечего, и это не то же, что тишина.
+fn empty_range() -> Refusal {
+    Refusal::new(RefusalCode::OutOfRange)
+        .because(operations::reasons::RANGE_EMPTY)
+        .in_field("to")
+}
+
 /// Ответ значением. Не перевёлся — это сбой, а не пустой ответ.
 pub(super) fn told(answer: &impl Serialize) -> Result<Value, Refusal> {
     serde_json::to_value(answer).map_err(|error| {

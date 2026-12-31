@@ -113,8 +113,8 @@ fn a_piece_of_sound_is_measured_as_it_lies_in_the_file() {
 fn a_wrong_piece_is_refused_with_its_reason() {
     let bench = Bench::new(tone_of(2));
     let program = bench.program("listener", &TO_HEAR);
-    let why = |from: &str, to: &str| {
-        let refused = read(&program, "sound.measure", json!({ "from": from, "to": to }));
+    let why = |query: &str, from: &str, to: &str| {
+        let refused = read(&program, query, json!({ "from": from, "to": to }));
         let refused = refused.unwrap_err();
         (
             reason(&refused).to_owned(),
@@ -122,12 +122,22 @@ fn a_wrong_piece_is_refused_with_its_reason() {
         )
     };
     let told = |reason: &str, field: &str| (reason.to_owned(), Box::<str>::from(field));
-    assert_eq!(why("9s", "10s"), told(reasons::MOMENT_OUTSIDE, "from"));
-    assert_eq!(why("0s", "9s"), told(reasons::SOUND_TOO_LONG, "frames"));
     assert_eq!(
-        why("1s", "1s"),
-        told(operations::reasons::RANGE_EMPTY, "to")
+        why("sound.measure", "9s", "10s"),
+        told(reasons::MOMENT_OUTSIDE, "from")
     );
+    assert_eq!(
+        why("sound.measure", "0s", "9s"),
+        told(reasons::SOUND_TOO_LONG, "to")
+    );
+    // Больше суток: отсчётов столько, что их число не влезает в четыре байта.
+    assert_eq!(
+        why("sound.measure", "0s", "100000s"),
+        told(reasons::SOUND_TOO_LONG, "to")
+    );
+    let empty = told(operations::reasons::RANGE_EMPTY, "to");
+    assert_eq!(why("sound.measure", "1s", "1s"), empty);
+    assert_eq!(why("sound.events", "1s", "0.5s"), empty);
     let deaf = bench.program("deaf", &[Right::ReadProject, Right::ReadFrames]);
     for (query, input) in [
         ("sound.measure", json!({ "from": "0s", "to": "1s" })),
