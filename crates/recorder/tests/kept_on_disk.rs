@@ -447,29 +447,34 @@ fn a_request_to_keep_waits_for_the_folder() {
     }
 }
 
-/// Сберегли то, что на диск уже не поместилось. Отмечать там нечего, и человек об этом знает: перезапуска этот момент не переживёт.
+/// Сберегли то, что на диск уже не поместилось. Отмечать там нечего, и человек об этом знает: перезапуска этот момент не переживёт. Место
+/// нашлось, пишет уже другой приёмник, а потерянного на диске так и нет.
 #[test]
 fn a_moment_that_never_reached_the_disk_is_told_about() {
-    let stand = stand(small());
-    let written = pour(&stand, 0, 60);
-    stand.flight.pin(AROUND).unwrap();
-    let written = pour(&stand, written, 20);
-    assert_eq!(stand.flight.status().disk.state, DiskState::QuotaHeld);
+    let mut settings = small();
+    let stand = stand(settings.clone());
+    let written = pour(&stand, 0, 2);
+    let whole = stand.flight.pin(AROUND).unwrap();
+    stand.flight.flush(PATIENCE);
+    stand.storages.set_capacity(Some(0));
+    std::thread::sleep(Duration::from_millis(5));
     let now = Window {
         before: Duration::from_millis(1),
         after: Duration::ZERO,
     };
-    std::thread::sleep(Duration::from_millis(5));
     let lost = stand.flight.pin(now).unwrap();
-    pour(&stand, written, 1);
-    assert_eq!(stand.flight.status().disk.unmarked, [lost]);
-    assert_eq!(pins(&stand.storages), 1);
-    // Настройки сменили, пишет уже другой приёмник, а потерянное так и не нашлось.
-    let mut settings = small();
+    let written = pour(&stand, written, 1);
+    let status = stand.flight.status().disk;
+    assert_eq!(
+        (status.state, status.unmarked),
+        (DiskState::StorageFull, vec![lost])
+    );
+    stand.storages.set_capacity(None);
     settings.disk.flush_every = Duration::from_secs(59);
     stand.flight.apply(settings);
-    stand.flight.flush(PATIENCE);
+    pour(&stand, written, 1);
     assert_eq!(stand.flight.status().disk.unmarked, [lost]);
+    assert_eq!(pins(&stand.storages), 1, "отмечен только целый: {whole:?}");
 }
 
 /// Запись на диск выключили, кончилось её время или выбрали другую папку, а человек сберегает то, что уже лежит в прежней. Отметка нужна там
