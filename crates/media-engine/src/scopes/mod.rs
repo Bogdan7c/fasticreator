@@ -4,6 +4,7 @@
 //! ним картинку прибора. Кадр в процессор не попадает, оттуда приходят только готовые числа:
 //! сколько пересвечено и какой цвет под указателем. Проигрыватель о приборах не знает, поэтому
 //! открытые приборы не могут ни задержать кадр, ни испортить его.
+mod measure;
 mod pending;
 mod shaders;
 /// Формулы, общие для шейдеров и подписей.
@@ -12,6 +13,7 @@ mod signal;
 mod tests;
 mod tones;
 
+pub use measure::{Direction, ScopeNumbers, WaveColumn};
 pub use pending::Pending;
 pub use signal::{
     FALSE_COLOR_STEPS, FalseColorStep, LAST_STEP, PARADE_MARGIN, chroma, luma, with_chroma,
@@ -92,6 +94,18 @@ pub struct Extremes {
     pub burnt: f32,
     /// Чисто чёрное.
     pub crushed: f32,
+}
+
+impl Extremes {
+    /// Пересвеченные, провалившиеся и все посчитанные точки.
+    fn of([burnt, crushed, counted]: [u32; 3]) -> Self {
+        // Под маской могло не оказаться ни одной точки.
+        let counted = counted.max(1) as f32;
+        Self {
+            burnt: burnt as f32 / counted,
+            crushed: crushed as f32 / counted,
+        }
+    }
 }
 
 /// Нарисованные приборы.
@@ -176,13 +190,7 @@ impl ScopePainter {
         )?;
         if let (Some(picture), Some(before)) = (subject.before, &before) {
             count(&mut recorder, shaders, picture, subject.within, before)?;
-            recorder.dispatch(&Dispatch {
-                pipeline: &shaders.edges,
-                textures: &[],
-                buffers: &[before],
-                parameters: &[],
-                groups: [bins::COLUMNS.div_ceil(GROUP), 1, 1],
-            })?;
+            find_edges(&mut recorder, shaders, before)?;
         }
         if let (Some(picture), Some(sample)) = (subject.sample, &sample) {
             count(&mut recorder, shaders, picture, None, sample)?;
@@ -228,13 +236,8 @@ impl ScopePainter {
         Ok(DrawnScopes {
             pictures,
             extremes: Pending::new(self.gpu.clone(), marked, submission, move |bytes| {
-                let number = |place| pending::number(bytes, place, u32::from_le_bytes) as f32;
-                // Под маской могло не оказаться ни одной точки.
-                let counted = number(2).max(1.0);
-                Extremes {
-                    burnt: number(0) / counted,
-                    crushed: number(1) / counted,
-                }
+                let number = |place| pending::number(bytes, place, u32::from_le_bytes);
+                Extremes::of([0, 1, 2].map(number))
             }),
         })
     }
@@ -345,6 +348,18 @@ fn count(
         buffers: &[bins],
         parameters: &[],
         groups: [1, bins::PLANES, 1],
+    })?;
+    Ok(())
+}
+
+/// Находит края следа в каждом столбце волны.
+fn find_edges(recorder: &mut Recorder, shaders: &Shaders, bins: &Buffer) -> Result<()> {
+    recorder.dispatch(&Dispatch {
+        pipeline: &shaders.edges,
+        textures: &[],
+        buffers: &[bins],
+        parameters: &[],
+        groups: [bins::COLUMNS.div_ceil(GROUP), 1, 1],
     })?;
     Ok(())
 }

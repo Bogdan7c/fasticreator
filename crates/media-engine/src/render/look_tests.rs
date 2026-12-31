@@ -327,6 +327,7 @@ fn an_effect_works_only_inside_its_mask() {
         clip.effects = Effects::Constant(vec![MaskedEffect {
             effect: effect("monochrome", &[]),
             masks: vec![mask],
+            origin: None,
         }]);
         let pixels = draw(vec![vec![clip]]);
         let gray = point(&pixels, inside, 0.0);
@@ -353,6 +354,7 @@ fn a_masked_blur_leaves_the_rest_sharp() {
     layer.effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("gaussian_blur", &[("radius", 30.0)]),
         masks: vec![mask(MaskShape::Line)],
+        origin: None,
     }]);
     let pixels = draw(vec![vec![plain(1, "000000")], vec![edge], vec![layer]]);
     let (above, below) = (point(&pixels, -5.0, -100.0), point(&pixels, -5.0, 100.0));

@@ -384,3 +384,70 @@ fn the_sample_is_outlined_on_the_vectorscope() {
     assert_eq!(white_near(&shown(None)), 0);
     assert!(white_near(&shown(Some(&red))) > 20);
 }
+
+fn measured<'a>(subject: impl Into<Subject<'a>>) -> ScopeNumbers {
+    arrived(&ScopePainter::new(gpu()).measure(subject).unwrap())
+}
+
+/// Направление, в которое смотрит этот цвет, градусы от «вправо» против часовой стрелки.
+fn direction_of(color: [u8; 3]) -> usize {
+    let [across, up] = chroma(color.map(|channel| f32::from(channel) / 255.0));
+    let turn = up.atan2(across).to_degrees().rem_euclid(360.0);
+    (turn / 5.0) as usize
+}
+
+/// Приборы и числа считают одни и те же счётчики: след стоит там, где говорят числа.
+#[test]
+fn numbers_say_what_the_scopes_draw() {
+    let picture = picture(1024, 64, |x, _| match x {
+        0..256 => [255; 3],
+        256..512 => [0; 3],
+        _ => [200, 40, 40],
+    });
+    let numbers = measured(&picture);
+    assert_eq!(numbers.points, 1024 * 64);
+    let (_, extremes) = drawn(&picture, ScopeKind::Histogram);
+    assert_eq!(numbers.extremes, extremes, "доли те же, что у прибора");
+    assert_eq!((extremes.burnt, extremes.crushed), (0.25, 0.25));
+    let [red, green, _, luma] = &numbers.histogram;
+    assert_eq!((red[255], red[0], red[200]), (16384, 16384, 32768));
+    assert_eq!(green[40], 32768);
+    assert_eq!(luma.iter().sum::<u32>(), numbers.points);
+
+    let wave = &numbers.wave[0];
+    assert_eq!(wave.len(), 512, "по две точки на столбец");
+    let at = |column: usize| wave[column].unwrap();
+    assert_eq!((at(10).low, at(10).high), (1.0, 1.0));
+    assert_eq!((at(200).low, at(200).high), (0.0, 0.0));
+    assert!((at(400).high - 200.0 / 255.0).abs() < 1e-6);
+
+    assert_eq!(numbers.neutral, 32768, "белое и чёрное цвета не имеют");
+    let red_way = direction_of([200, 40, 40]);
+    for (place, direction) in numbers.directions.iter().enumerate() {
+        let expected = if place == red_way { 32768 } else { 0 };
+        assert_eq!(direction.points, expected, "{place}");
+    }
+    let [across, up] = chroma([200, 40, 40].map(|channel| f32::from(channel as u8) / 255.0));
+    let expected = across.hypot(up);
+    let saturation = numbers.directions[red_way];
+    assert!((saturation.mean - expected).abs() < 0.01, "{saturation:?}");
+    assert!((saturation.most - expected).abs() < 0.01);
+}
+
+/// Место ограничивает числа так же, как прибор, а пустое место не делит на ноль.
+#[test]
+fn numbers_of_a_place_are_only_about_it() {
+    let shown = picture(200, 100, |x, _| if x < 100 { [255; 3] } else { [90; 3] });
+    let right = picture(200, 100, |x, _| [if x < 100 { 0 } else { 255 }; 3]);
+    let nowhere = picture(200, 100, |_, _| [0; 3]);
+    let within = |place| Subject {
+        within: Some(place),
+        ..Subject::from(&shown)
+    };
+    let numbers = measured(within(&right));
+    assert_eq!((numbers.points, numbers.extremes.burnt), (100 * 100, 0.0));
+    assert_eq!(numbers.wave[3][10], None, "слева ничего не считали");
+    assert!(numbers.wave[3][150].is_some());
+    let empty = measured(within(&nowhere));
+    assert_eq!((empty.points, empty.extremes), (0, Extremes::default()));
+}

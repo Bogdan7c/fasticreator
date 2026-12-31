@@ -53,6 +53,8 @@ pub enum Unapplied {
     WholeEffect,
     /// Эти ручки.
     Knobs(Vec<Id>),
+    /// Сработало всё, и там, где велят её маски: картинка сразу после правки.
+    Nothing,
 }
 
 impl FrameLook {
@@ -141,10 +143,15 @@ impl ToolInput {
         };
         let own = self.unfinished(&instances[place]).map(Arc::new);
         let earlier = earlier_than(stack, place);
+        let is_whole = self.not_yet_applied == Unapplied::Nothing;
+        let own_id = self.effect;
         clip_effects(
             clip,
             footage,
             Arc::new(move |effect: &EffectInstance, at: &Moment<'_>| {
+                if is_whole && Some(effect.id()) == own_id {
+                    return masked_effect(effect, at, &around);
+                }
                 if let Some(own) = own.as_ref().filter(|own| own.id() == effect.id()) {
                     // Вся картинка, а не только место под маской: взяться можно и рядом с ней.
                     return masked_effect(own, at, &around).map(|own| MaskedEffect {
@@ -272,6 +279,7 @@ impl EffectSource<MaskedEffect> for Reach {
         effects.push(MaskedEffect {
             effect: VideoEffect::Stencil(1.0),
             masks: masks_at(&self.masks, &moment),
+            origin: None,
         });
         effects
     }

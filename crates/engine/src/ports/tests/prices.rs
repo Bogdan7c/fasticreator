@@ -167,8 +167,8 @@ fn a_frame_nobody_waits_for_is_not_drawn() {
     let input = json!({ "at": "1s" });
     let order = || frames::order(&wanted("project.frame", &input, frozen.clone()), &serving());
     let mut craft = FrameCraft::new();
-    let drawn = craft.make(order().unwrap().1, kit(), &AtomicBool::new(false));
+    let drawn = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(false));
     assert!(drawn.is_ok());
-    let stopped = craft.make(order().unwrap().1, kit(), &AtomicBool::new(true));
+    let stopped = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(true));
     assert!(closing(stopped));
 }

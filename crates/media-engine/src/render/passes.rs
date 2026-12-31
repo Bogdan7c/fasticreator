@@ -2,6 +2,7 @@
 //! параметры. Сами проходы складываются в граф кадра и выполняются все вместе.
 use super::{
     colour,
+    colour_path::{ColourStep, Notes},
     fusion::{Contract, Program, Programs, RenderPace, Section, Signature, Step},
 };
 use crate::{color_range, error::Result, timeline::PixelSize};
@@ -618,6 +619,8 @@ pub(super) struct Passes {
     tools: HashMap<(&'static str, &'static str), ComputePipeline>,
     /// Шейдеры цепочек эффектов.
     programs: Programs,
+    /// Путь цвета кадра, который сейчас собирают. `None` — о нём не спрашивали.
+    pub(super) notes: Option<Notes>,
 }
 
 impl Passes {
@@ -632,6 +635,14 @@ impl Passes {
             dust_steps: None,
             dust_fields: HashMap::new(),
             tools: HashMap::new(),
+            notes: None,
+        }
+    }
+
+    /// Записывает стадию, если путь цвета просили. Не просили — `step` и не строят.
+    pub(super) fn note(&mut self, step: impl FnOnce() -> ColourStep) {
+        if let Some(notes) = &mut self.notes {
+            notes.note(step());
         }
     }
 

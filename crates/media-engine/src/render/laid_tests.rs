@@ -91,6 +91,7 @@ fn the_picture_inside_is_in_perspective_too() {
     clip.effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("monochrome", &[]),
         masks: vec![right_half(MaskAnchor::Clip)],
+        origin: None,
     }]);
     let pixels = draw(clip);
     for y in [-120.0, 0.0, 120.0] {

@@ -66,6 +66,7 @@ pub(super) fn masked_effect(
     Some(MaskedEffect {
         effect,
         masks: masks_at(instance.masks(), at),
+        origin: Some(instance.id().value()),
     })
 }
 

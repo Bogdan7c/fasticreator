@@ -9,6 +9,7 @@
 //! | `studio` | Поток, который держит тяжёлое между просьбами и отпускает, когда просить перестали |
 //! | `montages` | Монтаж одной версии, собранный так, как для файла, и чего ему не хватает |
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
+//! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes` |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //!
@@ -18,7 +19,9 @@ pub mod diagnostics;
 pub mod exports;
 mod frames;
 pub mod input;
+mod measures;
 mod montages;
+mod pictures;
 mod sounds;
 mod studio;
 #[cfg(test)]
@@ -30,6 +33,7 @@ pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Worksho
 
 use frames::FrameCraft;
 use kernel::{Prepared, Resources, Wanted, reasons};
+use pictures::{PictureMade, PictureWork};
 use protocol::{Capability, Refusal, RefusalCode, Right};
 use sounds::SoundCraft;
 use std::{
@@ -120,7 +124,11 @@ impl Resources for MediaResources {
             frames::FRAME => {
                 let (bytes, order) = frames::order(wanted, &self.limits)?;
                 Ok(Prepared::new(bytes, move |stop| {
-                    self.frames.make(order, self.workshop.kit()?, stop)
+                    let order = PictureWork::Frame(order);
+                    match self.frames.make(order, self.workshop.kit()?, stop)? {
+                        PictureMade::Lent(supply) => Ok(supply),
+                        PictureMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
+                    }
                 }))
             }
             sounds::SOUND => {

@@ -513,7 +513,12 @@ fn transition_print(mark: &mut Fingerprint, transition: &Transition, at: MediaTi
 }
 
 fn effect_print(mark: &mut Fingerprint, masked: &MaskedEffect) {
-    let MaskedEffect { effect, masks } = masked;
+    let MaskedEffect {
+        effect,
+        masks,
+        // Чья это правка, картинке безразлично.
+        origin: _,
+    } = masked;
     match effect {
         VideoEffect::Catalog {
             settings,

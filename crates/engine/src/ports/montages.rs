@@ -38,9 +38,12 @@ struct Key {
     knowledge: KnowledgeRevision,
     place: Place,
     purpose: Purpose,
-    show: Show,
     looks: Looks,
 }
+
+/// Столько видов одной версии помнят разом: прибор берёт кадр и место, которое в нём считать. Не настройка: больше двух за одну просьбу
+/// не бывает.
+const VIEWS: usize = 2;
 
 /// Как человек просил улучшать и считать: с другим выбором нашлись бы другие готовые копии.
 #[derive(PartialEq)]
@@ -72,7 +75,7 @@ impl Looks {
 #[derive(Default)]
 pub(super) struct Montages {
     solids: Option<SolidsWorks>,
-    last: Option<(Key, Arc<WholeMontage>)>,
+    last: Option<(Key, Vec<(Show, Arc<WholeMontage>)>)>,
 }
 
 impl Montages {
@@ -90,12 +93,15 @@ impl Montages {
             knowledge: need.frozen.knowledge.revision(),
             place: need.place,
             purpose: need.purpose,
-            show: need.show.clone(),
             looks: Looks::of(kit),
         };
-        if let Some((known, montage)) = &self.last
-            && *known == key
-        {
+        let views = match self.last.take() {
+            Some((known, views)) if known == key => views,
+            // Прежняя версия больше не нужна.
+            _ => Vec::new(),
+        };
+        let (_, views) = self.last.insert((key, views));
+        if let Some((_, montage)) = views.iter().find(|(show, _)| *show == need.show) {
             return Ok(Arc::clone(montage));
         }
         let Frozen {
@@ -117,11 +123,14 @@ impl Montages {
             shelves: kit.shelves.clone(),
             solids: &solids,
             purpose: need.purpose,
-            show: need.show,
+            show: need.show.clone(),
             cancel: stop,
         });
         let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
-        self.last = Some((key, Arc::clone(&montage)));
+        if views.len() == VIEWS {
+            views.remove(0);
+        }
+        views.push((need.show, Arc::clone(&montage)));
         Ok(montage)
     }
 

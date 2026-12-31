@@ -19,6 +19,16 @@ pub fn schema_of<T: JsonSchema>() -> Value {
     schema.to_value()
 }
 
+/// Схема ответа: слова, которыми он говорит, описаны в ней же.
+pub(super) fn answer_schema_of<T: JsonSchema>() -> Value {
+    let settings = SchemaSettings::draft2020_12().for_serialize();
+    let settings = settings.with(|settings| settings.inline_subschemas = true);
+    let mut schema = settings.into_generator().into_root_schema_for::<T>();
+    schema.remove("$schema");
+    schema.remove("title");
+    schema.to_value()
+}
+
 /// Вход без условий можно не присылать.
 pub fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
     let nothing = json!({});

@@ -127,6 +127,8 @@ pub struct MaskedEffect {
     pub effect: VideoEffect,
     /// Без масок эффект действует везде.
     pub masks: Vec<Mask>,
+    /// Номер правки в документе: по нему о ней рассказывают. На картинку не влияет. `None` — её поставил сам движок.
+    pub origin: Option<u64>,
 }
 
 impl MaskedEffect {
@@ -146,6 +148,7 @@ impl From<VideoEffect> for MaskedEffect {
         Self {
             effect,
             masks: Vec::new(),
+            origin: None,
         }
     }
 }

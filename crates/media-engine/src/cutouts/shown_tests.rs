@@ -176,6 +176,7 @@ fn an_effect_waits_for_the_object_and_changes_only_it() {
         clip.effects = Effects::Constant(vec![MaskedEffect {
             effect: effect("monochrome", &[]),
             masks: vec![object(&cutout)],
+            origin: None,
         }]);
         clip
     };
@@ -383,6 +384,7 @@ fn the_montage_names_every_object_once_and_with_its_part_of_the_file() {
     clip.effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("monochrome", &[]),
         masks: vec![object(&cutout)],
+        origin: None,
     }]);
     clip.content = VisualContent::Media(MediaSegment {
         pace: steady(-1),

@@ -116,7 +116,8 @@ pub fn start(
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let mut all_actions: Vec<Arc<dyn Actions>> = vec![actions.clone(), engine.exports.clone()];
     all_actions.extend(program.actions);
-    let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone()];
+    let mut all_readings: Vec<Arc<dyn Readings>> =
+        vec![engine.diagnostics.clone(), engine.resources.clone()];
     all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),

@@ -126,6 +126,7 @@ impl SoundCraft {
 
 impl Craft for SoundCraft {
     type Order = SoundOrder;
+    type Made = Supply;
 
     fn make(&mut self, order: SoundOrder, kit: Kit, stop: &AtomicBool) -> Result<Supply, Refusal> {
         let (variant, revision) = (order.need.frozen.variant, order.need.frozen.revision);
