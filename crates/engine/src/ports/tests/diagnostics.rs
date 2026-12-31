@@ -314,3 +314,86 @@ fn the_engine_tells_its_memory_cache_and_physics() {
     assert_eq!(physics["is_counted_here"], false);
     assert_eq!(physics["revision"], bench.host.revision().0);
 }
+
+/// Ждёт, пока в журнале появится запись с этим именем, и отдаёт страницу журнала с такими записями.
+pub(super) fn wait_for_rows(program: &Program, name: &str) -> Value {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let input = json!({ "seconds": 60, "names": [name] });
+        let page = program.read("diagnostics.journal", input, None);
+        let page = page.unwrap().items;
+        if !page["rows"].as_array().unwrap().is_empty() {
+            return page;
+        }
+        assert!(Instant::now() < deadline, "записи «{name}» нет: {page}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Набранный человеком текст не уходит сам ни в журнал, ни в отчёт: только если он отметил содержимое.
+#[test]
+fn typed_text_stays_out_of_the_journal_and_the_report() {
+    const SECRET: &str = "zebra says hello";
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "titles");
+    let range = TimeRange::new(Time::ZERO, seconds(4.0)).unwrap();
+    let title = ClipSpec::text("title", "before", range);
+    project.add_clip(track, title).unwrap();
+    let bench = Bench::without_card(project);
+    let mut settings = RecorderSettings::default();
+    settings.triggers.after = Duration::ZERO;
+    let journal = crate::journal::heard::journal().clone();
+    let black_box = BlackBox::on(journal.clone(), settings);
+    black_box.watch_project(&bench.host);
+    bench.diagnostics.follow(&black_box);
+    let owner = bench.owner();
+    let clip = bench.document().tracks()[0].clips()[0].id().value();
+    let clip = format!("clip:{clip}");
+    owner.edit(
+        "type",
+        "title.write",
+        json!({ "clip": clip, "text": SECRET }),
+    );
+    let writer = journal.writer(&WRITER).unwrap();
+    let late = trace::Value::duration(Duration::from_millis(400));
+    writer
+        .event(&media_engine::journal::LATE)
+        .about(FrameId::fresh())
+        .value(late)
+        .send();
+
+    // Правка в журнале есть, а её слов нет.
+    let rows = wait_for_rows(&owner, "commands.applied");
+    assert!(!rows.to_string().contains("zebra"), "{rows}");
+
+    let deadline = Instant::now() + PATIENCE;
+    let incident = loop {
+        let fragments = black_box.status().unwrap().fragments;
+        let ready = fragments
+            .iter()
+            .rfind(|own| own.state == recorder::FragmentState::Ready);
+        if let Some(own) = ready {
+            break own.id;
+        }
+        assert!(Instant::now() < deadline, "беду не закрепили");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let folder = crate::test_support::TempDir::new("typed-text");
+    let saved = |draft: &crate::black_box::ReportDraft, name: &str| {
+        let target = folder.path().join(name);
+        draft.save(&target, &recorder::Cancel::new()).unwrap();
+        let files = std::fs::read_dir(&target).unwrap().flatten();
+        let read = files.map(|file| std::fs::read(file.path()).unwrap());
+        read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .collect::<String>()
+    };
+    let mut draft = black_box.witness().prepare_report(incident).unwrap();
+    let by_itself = saved(&draft, "plain");
+    assert!(!by_itself.contains("zebra"), "{by_itself}");
+    // Отмеченное содержимое уезжает: значит, проверка выше смотрела туда, где текст мог оказаться.
+    let ids: Vec<_> = draft.items().map(|item| item.id).collect();
+    for id in ids {
+        assert!(draft.choose(id, recorder::Choice::Include));
+    }
+    assert!(saved(&draft, "all").contains(SECRET));
+}
