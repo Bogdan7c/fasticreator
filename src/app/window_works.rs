@@ -32,6 +32,12 @@ pub struct DoneWork {
     pub variant: Option<VariantId>,
 }
 
+/// Имя новой операции окна. Каждое новое: повторов у окна не бывает.
+pub(super) fn new_operation() -> Result<OperationId, String> {
+    let name = OperationId::new(format!("window:{}", SystemIdentities.fresh()));
+    name.map_err(|error| format!("{error:?}"))
+}
+
 impl WindowController {
     /// Просит службу взяться за дело. Просьба относится к проекту, который сейчас на экране: пока её составят, могут открыть другой, и тогда
     /// её не примут.
@@ -44,9 +50,7 @@ impl WindowController {
             Ok(input) => input,
             Err(error) => return failed(error.to_string()),
         };
-        // Каждая просьба новая: повторов у окна не бывает.
-        let operation = OperationId::new(format!("window:{}", SystemIdentities.fresh()));
-        match operation {
+        match new_operation() {
             Ok(operation) => {
                 let ticket = self.clerk.ask(Action {
                     operation,
@@ -57,7 +61,7 @@ impl WindowController {
                 self.wanted.add(action, &ticket);
                 ticket
             }
-            Err(error) => failed(format!("{error:?}")),
+            Err(why) => failed(why),
         }
     }
 

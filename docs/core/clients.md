@@ -281,6 +281,8 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep` |
+| `diagnostics.save_report` | `incident`, `path` | `read_deep`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
 `window.busy`. `seen` в просьбе — последнее событие, при котором вы знаете, какой проект открыт: действие, посланное до смены проекта, к
@@ -600,14 +602,45 @@ macOS отвечает «connection refused» и живому редактору
 ### Что внутри редактора
 
 Чтения `diagnostics.status`, `diagnostics.incidents`, `engine.memory`, `engine.cache` и `engine.physics` открывает `read_telemetry`: оно есть у всех
-ступеней, кроме `none`. Записи чёрного ящика — `diagnostics.journal`, `diagnostics.report`, `diagnostics.explain` — открывает `read_deep`. В ступени его
-нет: коннектору его дают ключом `--diagnostics`. Читают их у корня и без `state`: они рассказывают о программе, а не о месте в монтаже.
+ступеней, кроме `none`. Остальное о чёрном ящике открывает `read_deep`. В ступени его нет: коннектору его дают ключом `--diagnostics`. Читают это у
+корня и без `state`: рассказ идёт о программе, а не о месте в монтаже.
+
+| Что | Зачем |
+| --- | --- |
+| `diagnostics.journal` | Записи по порядку. Отбирают по времени (`seconds`, `from_ns` и `to_ns`), происшествию, предмету (`about`), своей операции (`operation` — имя, под которым вы её прислали), ветке (`branch`), подсистемам и именам |
+| `diagnostics.explain` | На что ушло время у кадра, плана или работы |
+| `diagnostics.chain` | Путь от просьбы до показа со всеми разветвлениями. Концы пути — в `arrivals`, погрешность часов — в `error_ns` |
+| `diagnostics.captures` | Что снято: точка, размеры, цвет, чем ужато, кому рисовали кадр (`drawn_for`). Сами байты — ресурсы `diagnostics.captured_picture`, `diagnostics.captured_sound`, `diagnostics.captured_numbers` |
+| `diagnostics.report` | Что известно о происшествии |
+| `diagnostics.contents` | Из чего составился бы отчёт, чего в нём нет и чего по нему не сказать |
+
+- `diagnostics.capture` снимает ближайшие кадры и звук изнутри и отвечает номером происшествия. `diagnostics.save_report` пишет отчёт в новую
+  папку.
+- Байты снятого открывает право на их содержимое: картинку — `read_frames`, звук — `read_sound`, числа физики — `read_deep`.
+- Просьба снимет не больше, чем человек разрешил в настройках: точки, кадры, размер. Кадры до просьбы есть, только если захват держали
+  наготове.
+- Снимается то, что на экране: идёт игра — ближайшие кадры, стоит пауза — один стоящий кадр. Нужны кадры, которые вы сами просите через
+  `project.frame`, — скажите `own_frames: true`. У программы без окна других кадров нет, и снимаются они. Чужих кадров съёмка не берёт, а у
+  вашего в `drawn_for` стоят номер подключения и ветка. Что бы ни было разрешено снимать самому редактору, по просьбе снимут то, что просили.
+- Звук приходит отрезками без разрывов: пауза и прыжок начинают новый. `taken_ns` у отрезка — когда свели его последний отсчёт.
+- Имён, текстов, картинок, звука и отпечатков исходников отчёт программы не содержит никогда. Добавляет их только человек в окне.
+- Поле `is_complete` со значением `false` значит, что часть записей потеряна, обрезана или не велась. Молчание такого ответа ничего не
+  доказывает: кто молчал, сказано в `blind`, что потеряно — в `losses`.
+- Готовый отчёт проверяет сама программа, ни окна, ни проекта ей не нужно: `fasticreator --check-report <папка>`. Код выхода 0 — отчёт цел и
+  читается, 1 — повреждён, 2 — это не отчёт, 3 — за отведённое время ответа нет. Времени минута; другое называют ключом `--within <секунды>`.
+- В `diagnostics.status` поле `disk.kept_before` перечисляет моменты, сбережённые в прошлые запуски. Отпускает их только человек в окне.
+  Поле `disk.unmarked` называет номера моментов этого запуска, которые на диске не отмечены: перезапуска они не переживут. Либо отметку пока не
+  дали поставить, и её пробуют снова, либо сама запись о них туда не поместилась.
+- `is_certain` в ответах о причине — `true`, только если записей хватает и причина явно впереди: считают всё её время, а не самый долгий отрезок.
+  Поровну или почти поровну (разница меньше десятой доли) — `false`.
+- В строении проекта, которое программа получает в отчёте, контуры, ноты и пути предметов условные: по нему воспроизводят устройство монтажа, а не
+  картинку. От рисунка SVG остаётся только число деталей.
 
 **Почему физику посчитали заново.** Сравнивают не правки, а то, что расчёт получает на вход: силуэты и записи шагов. Перекрасили препятствие — силуэт
 прежний, и всё посчитанное взято готовым. Стало другим само препятствие — падение считают с первого шага. `engine.physics` говорит это о том, что
 сейчас в окне: в `basis` — причина, до какого мига взято готовое, у кого изменился силуэт (`reshaped`) и кого правили (`edited`); в `broken` — с
 какого мига предметы стоят, потому что расчёт сорвался. В журнале это записи
-`physics.counted`, у окна и у службы:
+`physics.compared`, у окна и у службы:
 
 ```json dialog with a fall
 → {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
@@ -624,7 +657,7 @@ macOS отвечает «connection refused» и живому редактору
 → {"type":"request","id":5,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
 ← {"type":"lease","id":5,"lease":{"revision":3,"is_draft":false}}
 → {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"]},"place":{"variant":1}}
-← {"type":"page","id":6,"page":{"items":{"rows":[{"entry":{"name":"physics.counted","values":[{"name":"because","whole":0},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.counted","values":[{"name":"because","whole":2},{"name":"kept_steps","whole":"…"},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.counted","values":[{"name":"because","whole":4},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":4}]}}]}}}
+← {"type":"page","id":6,"page":{"items":{"rows":[{"entry":{"name":"physics.compared","values":[{"name":"because","whole":0},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":2},{"name":"kept_steps","whole":"…"},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.compared","values":[{"name":"because","whole":4},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":4}]}}]}}}
 ```
 
 Здесь `clip:4` — пол. Первый расчёт — с нуля (`because` 0), после краски готовым взято всё (2), после сужения — ничего (4), и назван клип, чей силуэт

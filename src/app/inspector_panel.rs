@@ -99,6 +99,9 @@ fn follow(app: &mut EditorApp, outcome: InspectorOutcome, context: &egui::Contex
         app.state.recording.take_knob();
     }
     app.apply_actions(outcome.actions);
+    if let Some(notice) = outcome.notice {
+        app.state.notify(notice);
+    }
     for chosen in outcome.in_sight {
         app.state.see(chosen);
     }

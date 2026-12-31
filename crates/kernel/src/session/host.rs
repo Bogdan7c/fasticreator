@@ -5,6 +5,7 @@ use super::{
     Session, Shared,
     endings::{InputsNow, JobEnd},
     lock::{Lock, LockCost},
+    past::Past,
     ports::Ports,
     reads::Frozen,
     results::{Finished, JobEdit},
@@ -337,6 +338,14 @@ impl Host {
         })
     }
 
+    /// Весь проект, каким он был `ago` назад, если это было несколько секунд назад, а не раньше. Документы не копируются: снимок
+    /// стоит нескольких указателей на ветку. Ветка, которую с тех пор завели, входит первой своей версией, а закрытой в нём нет.
+    ///
+    /// Можно звать под своим замком: сессия здесь ничего чужого не освобождает и никого не зовёт.
+    pub fn whole_ago(&self, ago: Duration) -> Past {
+        self.0.glance(|inside, now| inside.whole_ago(ago, now))
+    }
+
     /// Лежит ли проект в файле таким, какой он сейчас.
     pub fn file_state(&self) -> FileState {
         self.0.within(|inside, _| inside.file_state())
@@ -531,6 +540,11 @@ impl Host {
         inputs: &InputsNow<'_>,
     ) -> Result<(), NotPublished> {
         self.0.begin_publishing(run, inputs)
+    }
+
+    /// Файлов несколько, и один уже на месте: можно ли ставить следующий. Спрашивают перед каждым: терпение смотрителя на каждый своё.
+    pub fn begin_next_file(&self, run: &JobRun) -> Result<(), NotPublished> {
+        self.0.within(|inside, _| inside.hub.begin_next_file(run))
     }
 
     /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.

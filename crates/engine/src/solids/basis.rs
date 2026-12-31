@@ -25,7 +25,7 @@ use std::{
 };
 use trace::{Causes, Label, Level, Subsystem, Value};
 
-static COUNTED: Label = Label::new(Subsystem::Physics, Level::Events, "physics.counted")
+static COMPARED: Label = Label::new(Subsystem::Physics, Level::Events, "physics.compared")
     .with_values(&["because", "kept_steps", "steps", "clip"]);
 static SAME_WORLD: Label = Label::new(Subsystem::Physics, Level::Events, "physics.same_world");
 
@@ -116,7 +116,7 @@ fn against(
 fn note(basis: &Basis, layout: &Layout, kept: usize, causes: &Causes) {
     // Место под числа в записи одно на всех: остальных называет `engine.physics`.
     let first = basis.reshaped.first().map_or(0, |clip| clip.value());
-    trace::event(&COUNTED)
+    trace::event(&COMPARED)
         .caused_by_all(causes)
         .value(Value::code(code_of(basis.reason)))
         .value(Value::count(kept as u64))

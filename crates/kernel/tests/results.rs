@@ -5,7 +5,7 @@ mod common;
 
 use common::{
     allow,
-    branch::everything_of,
+    branch::{everything_of, only, property},
     cut::{Cut, desk_with_cuts},
     desk::{
         Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, package,
@@ -471,39 +471,85 @@ fn sides(client: &Client, made: VariantId) -> Vec<Side> {
 }
 
 /// Приняли ветку, а итог просит дописать его к этой же правке. У принятия своя отмена, и у итога своя: сними отмена обоих разом, начало ветки не узнало бы свою
-/// правку, и принятое больше никто бы не предложил.
+/// правку, и принятое больше никто бы не предложил. Так при любом принятии и что бы ни случилось с самой веткой потом.
 #[test]
 fn a_result_does_not_join_an_acceptance() {
-    let (desk, _) = desk();
-    let ann = desk.editor("ann");
-    let made = ann.branch("beside");
-    ann.send_in(made, "work", vec![mark(1.0)]).unwrap();
-    let offered = sides(&ann, made);
-    assert_eq!(offered, [Side::Theirs]);
-    let before = desk.document();
-    let accepted = ann.accept("one", &everything_of(made)).unwrap();
-    let after = desk.document();
-    order(&ann, "dim", json!({}));
-    let dim = first_clip(&desk.document());
-    let finished = desk.host.finish_job_editing(
-        start(&desk),
-        &JobEdit {
-            place: Address::MAIN,
-            while_in_hand: WhileInHand::GoesBeside,
-            completes: Some(accepted.receipt.revision),
-            told: &|_| Map::new(),
-            inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
-            commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
-        },
-    );
-    assert_eq!(settled(finished), Settled::Accepted);
-    assert_eq!(opacity(&desk), DIMMED as f32);
-    ann.undo("the result", desk.revision()).unwrap();
-    assert_eq!(desk.document(), after, "принятое стоит");
-    assert_eq!(sides(&ann, made), []);
-    ann.undo("the work", desk.revision()).unwrap();
-    assert_eq!(desk.document(), before);
-    assert_eq!(sides(&ann, made), offered, "принятое снова не принято");
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum How {
+        AtOnce,
+        /// Отменили и вернули: версия у правки теперь другая.
+        Redone,
+        /// Ветки больше нет, и спросить о правке, кроме истории, некого.
+        BranchRemoved,
+        /// Приняли одну вещь из двух.
+        InPart,
+        /// Приняли, ветка сделала ещё, и приняли снова.
+        Again,
+        /// Последняя правка — отмена чужими словами: сняли само принятие.
+        Reverted,
+    }
+    use How::*;
+    for how in [AtOnce, Redone, BranchRemoved, InPart, Again, Reverted] {
+        let (desk, _) = desk();
+        let ann = desk.editor("ann");
+        let clip = clips(&desk.document())[0].clone();
+        let made = ann.branch("beside");
+        let work = vec![mark(1.0), turn(&clip, 15.0)];
+        ann.send_in(made, "work", work).unwrap();
+        let work = match how {
+            InPart => only(made, vec![property(made, &clip, "look.rotation")]),
+            _ => everything_of(made),
+        };
+        let first = ann.accept("one", &work).unwrap();
+        match how {
+            AtOnce | InPart => {}
+            Redone => {
+                ann.undo("back", desk.revision()).unwrap();
+                ann.redo("again", desk.revision()).unwrap();
+            }
+            BranchRemoved => {
+                ann.drop_branch("gone", made).unwrap();
+            }
+            Again => {
+                ann.send_in(made, "more", vec![mark(2.0)]).unwrap();
+                ann.accept("two", &everything_of(made)).unwrap();
+            }
+            Reverted => {
+                let edit = (MAIN, first.receipt.revision);
+                ann.revert("no", edit, Reach::ThisEdit).unwrap();
+            }
+        }
+        let after = desk.document();
+        let is_here = how != BranchRemoved;
+        let offered = is_here.then(|| sides(&ann, made));
+        order(&ann, "dim", json!({}));
+        let dim = first_clip(&desk.document());
+        let finished = desk.host.finish_job_editing(
+            start(&desk),
+            &JobEdit {
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::GoesBeside,
+                completes: Some(desk.revision()),
+                told: &|_| Map::new(),
+                inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
+            },
+        );
+        assert_eq!(settled(finished), Settled::Accepted, "{how:?}");
+        assert_eq!(opacity(&desk), DIMMED as f32, "{how:?}");
+        ann.undo("the result", desk.revision()).unwrap();
+        assert_eq!(desk.document(), after, "{how:?}: снято и принятое");
+        ann.undo("the acceptance", desk.revision()).unwrap();
+        assert_ne!(
+            desk.document(),
+            after,
+            "{how:?}: вторая отмена ничего не сняла"
+        );
+        // Начало ветки пошло за отменой: в ветке снова видно то же, что и до последнего шага.
+        ann.redo("returned", desk.revision()).unwrap();
+        assert_eq!(desk.document(), after, "{how:?}");
+        assert_eq!(is_here.then(|| sides(&ann, made)), offered, "{how:?}");
+    }
 }
 
 /// Программа заканчивает или человек расстаётся с проектом: готовое не выходит, но и не пропадает. Остались — выйдет.

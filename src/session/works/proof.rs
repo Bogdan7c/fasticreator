@@ -8,7 +8,8 @@
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
-    craft::{About, Asking, Craft, End, Inputs, Made},
+    craft::{About, Asking, Craft, End, Goods, Inputs, Made},
+    drafts::Draft,
     fake::{self, NoCard},
     helpers::Helpers,
     standing::Situation,
@@ -236,6 +237,7 @@ impl<'a> Lab<'a> {
                 revision: self.host.revision(),
                 project,
             }],
+            remembered: None,
             files: Vec::new(),
         };
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
@@ -298,16 +300,23 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
     fn lay_on(&self, document: &Project, knowledge: &Knowledge) -> Laid {
         let why = |refusal: &Refusal| refusal.reason.as_deref().map(str::to_owned);
         let made = self.made.as_ref().map_err(why)?;
-        let files = made.files.iter();
+        let look = |file: &dyn Draft| (file.place().map(PathBuf::from), file.content());
         let mut laid = Outcome {
             document: document.clone(),
             told: Map::new(),
             answers: Vec::new(),
-            files: files
-                .map(|file| (file.place().map(PathBuf::from), file.content()))
-                .collect(),
+            files: Vec::new(),
         };
-        let edit = match &made.end {
+        let (files, end) = match made.goods() {
+            Goods::Usual { files, end } => (files, end),
+            Goods::Replacing { told, file } => {
+                laid.told = told.clone();
+                laid.files.push(look(file.seen()));
+                return Ok(laid);
+            }
+        };
+        laid.files.extend(files.iter().map(|file| look(&**file)));
+        let edit = match end {
             End::Told(told) => {
                 laid.told = told.clone();
                 return Ok(laid);

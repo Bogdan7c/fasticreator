@@ -151,6 +151,10 @@ pub fn replace_if<Why>(
 /// Готовый файл или папка встаёт на место, только если оно свободно в этот миг: занято — `AlreadyExists`, и чужое цело.
 pub use free_place::{Settled, settle};
 
+/// Щель перед самым переездом: проверкам.
+#[cfg(feature = "test-support")]
+pub use free_place::test_support;
+
 /// Заводит в папке черновик: файл, которого там ещё не было. В уже лежащий не пишут никогда, даже в похожий на свой: он мог остаться вторым
 /// именем готового файла.
 pub fn new_draft(folder: &Path) -> std::io::Result<(PathBuf, fs::File)> {
@@ -194,7 +198,7 @@ pub fn put_if_free(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
 /// Занимает имя пустым файлом и ставит на его место черновик, который пишет `draft`.
 ///
 /// Свободно только то, что система сама дала занять: `create_new` отказывает на всём, что там лежит, включая ссылку в
-/// никуда, а всякая другая его ошибка — не «свободно». Не вышло — своё пустое убирают.
+/// никуда, а всякая другая его ошибка — не «свободно». Не вышло — своё пустое убирают, но только своё: не узнать, чей там файл, — он остаётся.
 fn claim_and_fill(
     path: &Path,
     draft: impl FnOnce() -> io::Result<PathBuf>,
@@ -203,7 +207,17 @@ fn claim_and_fill(
     let ours = claim.metadata().map(|own| Look::of(&own));
     // Файл закрыт до переезда: открытый Windows заменить не даст.
     drop(claim);
-    let ours = ours.inspect_err(|_| discard_temporary(path))?;
+    fill_the_claim(path, ours, draft)
+}
+
+/// Ставит черновик на место своей пустышки `ours`.
+fn fill_the_claim(
+    path: &Path,
+    ours: io::Result<Look>,
+    draft: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<SystemTime> {
+    // Своё ли там до сих пор, уже не проверить: пока диск молчал, место мог занять человек. Лишний пустой файл лучше пропавшего чужого.
+    let ours = ours?;
     let moved = draft().and_then(|draft| {
         // Пока писали черновик, наше пустое могли убрать и положить своё.
         let replaced = match is_still_claimed(path, &ours) {

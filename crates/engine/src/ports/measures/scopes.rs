@@ -3,6 +3,7 @@ use super::{FrameTold, described as measured, told};
 use crate::{
     model::project::Place,
     ports::{
+        asker::Asker,
         frames::{ColourNotes, FrameCraft, FrameInput, FrameOrder, Handing, IfLacking, Look},
         frames::{Quality, Room, frame_of, shown_color},
         input,
@@ -148,10 +149,10 @@ pub(in crate::ports) struct Question {
 }
 
 impl Question {
-    pub fn read(asked: &ReadingAsked<'_>) -> Result<Self, Refusal> {
+    pub fn read(asked: &ReadingAsked<'_>, asker: Asker) -> Result<Self, Refusal> {
         let input: ScopesInput = input::read(asked.input)?;
         let about = (&asked.frozen, Place::MAIN);
-        let order = |look| {
+        let order = |look, asker| {
             let frame = FrameInput {
                 at: input.at.clone(),
                 within: input.within,
@@ -159,15 +160,18 @@ impl Question {
                 if_lacking: input.if_lacking,
                 look,
             };
-            frame_of(frame, about, Handing::Texture).map(|(_, order)| order)
+            frame_of(frame, about, Handing::Texture, asker).map(|(_, order)| order)
         };
         let place = input.place.clone().map(|own| Look::Reach {
             clip: own.clip,
             effect: own.effect,
         });
         Ok(Self {
-            place: place.map(order).transpose()?,
-            picture: order(input.look)?,
+            // Кадр места нужен только счёту: в снимки просившему он попасть не должен.
+            place: place
+                .map(|place| order(place, Asker::nobody()))
+                .transpose()?,
+            picture: order(input.look, asker)?,
             levels: usize::from(input.levels.min(MOST_LEVELS).get()),
             columns: input.columns.min(MOST_COLUMNS).into(),
         })

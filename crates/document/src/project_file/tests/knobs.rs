@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Слой эффекта на весь монтаж: ему не нужен файл с картинкой.
-fn project_with(kind: EffectKind) -> (Project, ClipId, EffectId) {
+pub(super) fn project_with(kind: EffectKind) -> (Project, ClipId, EffectId) {
     let mut project = Project::new(Default::default());
     let end = Time::try_from_secs_f64(4.0).unwrap();
     let range = TimeRange::new(Time::ZERO, end).unwrap();

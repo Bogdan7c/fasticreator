@@ -20,13 +20,17 @@ struct Inner {
     panics: bool,
     /// Удаление этих файлов не удаётся.
     undeletable: Vec<String>,
+    /// Эти файлы не открываются.
+    unreadable: Vec<String>,
+    /// Файлы с таким концом имени не заводятся.
+    uncreatable: Option<&'static str>,
     /// Обращения любого рода.
     calls: usize,
     /// Папки, в которые сейчас пишут.
     claimed: BTreeSet<PathBuf>,
     /// Сколько раз дожидались носителя.
     settles: usize,
-    /// Наибольший размер папки за всё время.
+    /// Наибольший размер журнала в папке за всё время. Отметки о сбережённом не в счёт: в квоту они не входят.
     peak: BTreeMap<PathBuf, usize>,
 }
 
@@ -73,6 +77,16 @@ impl FakeStorages {
 
     pub fn forbid_removing(&self, name: &str) {
         self.change(|inner| inner.undeletable.push(name.to_owned()));
+    }
+
+    /// С этого мига не открываются только названные файлы.
+    pub fn forbid_opening(&self, names: Vec<String>) {
+        self.change(|inner| inner.unreadable = names.clone());
+    }
+
+    /// С этого мига не заводятся файлы с таким концом имени.
+    pub fn forbid_creating(&self, ending: Option<&'static str>) {
+        self.change(|inner| inner.uncreatable = ending);
     }
 
     pub fn calls(&self) -> usize {
@@ -195,7 +209,8 @@ impl Write for OpenFile {
             let file = folder.get_mut(&self.name).ok_or_else(not_found)?;
             file.bytes.extend_from_slice(&bytes[..fits]);
             file.modified = SystemTime::now();
-            let size: usize = folder.values().map(|file| file.bytes.len()).sum();
+            let journal = folder.iter().filter(|(name, _)| !name.ends_with(".fckept"));
+            let size: usize = journal.map(|(_, file)| file.bytes.len()).sum();
             let peak = inner.peak.entry(self.folder.clone()).or_default();
             *peak = size.max(*peak);
             Ok(fits)
@@ -261,6 +276,12 @@ impl Storage for Folder {
 
     fn create(&mut self, name: &str) -> io::Result<Box<dyn Sink>> {
         self.storages.call(&mut |inner| {
+            if inner
+                .uncreatable
+                .is_some_and(|ending| name.ends_with(ending))
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let folder = inner.folders.entry(self.path.clone()).or_default();
             if folder.contains_key(name) {
                 return Err(io::ErrorKind::AlreadyExists.into());
@@ -282,6 +303,9 @@ impl Storage for Folder {
 
     fn open(&mut self, name: &str) -> io::Result<Box<dyn Read>> {
         self.storages.call(&mut |inner| {
+            if inner.unreadable.iter().any(|own| own == name) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let folder = inner.folders.get(&self.path).ok_or_else(not_found)?;
             let file = folder.get(name).ok_or_else(not_found)?;
             Ok(Box::new(io::Cursor::new(file.bytes.clone())) as Box<dyn Read>)
@@ -314,17 +338,36 @@ impl Storages for FakeStorages {
         self.call(&mut |inner| Ok(inner.folders.contains_key(path)))
     }
 
+    fn create_folder(&self, path: &Path) -> io::Result<Box<dyn Storage>> {
+        self.call(&mut |inner| {
+            if inner.folders.contains_key(path) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            inner.folders.insert(path.to_path_buf(), BTreeMap::new());
+            Ok(())
+        })?;
+        self.folder(path)
+    }
+
     fn publish(&self, ready: &Path, target: &Path) -> io::Result<()> {
         self.call(&mut |inner| {
+            if inner.folders.contains_key(target) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
             let folder = inner.folders.remove(ready).ok_or_else(not_found)?;
             inner.folders.insert(target.to_path_buf(), folder);
             Ok(())
         })
     }
 
-    fn discard(&self, path: &Path) -> io::Result<()> {
+    fn remove_empty(&self, path: &Path) -> io::Result<()> {
         // Уборка удаётся и на полном носителе.
-        self.change(|inner| inner.folders.remove(path));
-        Ok(())
+        self.change(|inner| match inner.folders.get(path) {
+            Some(files) if !files.is_empty() => Err(io::ErrorKind::DirectoryNotEmpty.into()),
+            _ => {
+                inner.folders.remove(path);
+                Ok(())
+            }
+        })
     }
 }

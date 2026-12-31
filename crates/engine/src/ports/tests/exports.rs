@@ -105,6 +105,7 @@ fn a_video_of_another_project_is_not_ordered_instead() {
     };
     let asked = kernel::Asked {
         frozen: Vec::new(),
+        remembered: None,
         client: bench.program("maker", &TO_EXPORT).link.client(),
         operation: OperationId::new("one").unwrap(),
         project: bench.host.project_turn(),

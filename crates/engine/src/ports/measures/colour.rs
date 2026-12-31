@@ -11,6 +11,7 @@ use crate::{
         project::{Place, Project},
     },
     ports::{
+        asker::Asker,
         frames::{FrameCraft, FrameInput, FrameOrder, Handing, IfLacking, Look},
         frames::{Quality, Room, frame_of, shown_color},
         input,
@@ -223,7 +224,7 @@ pub(in crate::ports) struct Question {
 }
 
 impl Question {
-    pub fn read(asked: &ReadingAsked<'_>) -> Result<Self, Refusal> {
+    pub fn read(asked: &ReadingAsked<'_>, asker: Asker) -> Result<Self, Refusal> {
         let input: PathInput = input::read(asked.input)?;
         let frozen = &asked.frozen;
         let (names, document) = (input::no_names(), &frozen.document);
@@ -241,7 +242,7 @@ impl Question {
             if_lacking: input.if_lacking,
             look: Look::Finished,
         };
-        let (_, order) = frame_of(frame, (frozen, Place::MAIN), Handing::Texture)?;
+        let (_, order) = frame_of(frame, (frozen, Place::MAIN), Handing::Texture, asker)?;
         Ok(Self {
             order,
             clips,

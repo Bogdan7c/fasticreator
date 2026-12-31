@@ -159,8 +159,8 @@ fn a_result_nobody_can_hand_in_ends_honestly() {
     bench.lingers.open();
 }
 
-/// Терпение к переезду вышло, а он кончился ровно между взглядом смотрителя и ядром. Работа идёт дальше, и поток остаётся при ней и под присмотром: брошенный
-/// зависал бы потом сколько угодно. Завис на следующем файле — тогда его не ждут.
+/// Терпение к переезду вышло, а он кончился ровно между взглядом смотрителя и ядром. Работа идёт дальше, и поток остаётся при ней и под присмотром: зависни он на
+/// следующем файле, разбудить смотрителя было бы некому, поэтому срок ему назначают тут же. Завис — тогда его не ждут.
 #[test]
 fn a_move_that_ended_just_in_time_is_not_abandoned() {
     let bench = Bench::new();
@@ -168,42 +168,42 @@ fn a_move_that_ended_just_in_time_is_not_abandoned() {
     let job = bench.host.order_job(order).unwrap();
     let run = bench.host.start_job(job).unwrap();
     let staff = ClientSettings::default().staff();
+    let wait = staff.patience.wait;
     let files = craft::Occupation::Files;
     let crew = Crew::new(&staff, [files]);
     let hand = crew.join(Post::Does(files));
     crew.begin(hand, &run);
     let nothing = |_: &Project, _: &Knowledge| Default::default();
-    let stuck_after = |since: Instant| {
-        bench.host.begin_publishing(&run, &nothing).unwrap();
-        assert!(crew.look(since).stuck.is_empty());
-        let late = since + staff.patience.wait;
-        let stuck = crew.look(late).stuck;
-        assert_eq!(stuck.len(), 1);
-        (stuck[0], late)
+    // Ставят файл дольше, чем ждут, и смотритель это заметил.
+    let overdue = |since: Instant| {
+        assert_eq!(crew.look(since).again_in, Some(wait));
+        let late = since + wait;
+        let looked = crew.look(late);
+        assert_eq!(looked.stuck.len(), 1);
+        (looked, late)
     };
-    let (stuck, late) = stuck_after(Instant::now());
+    bench.host.begin_publishing(&run, &nothing).unwrap();
+    let (looked, late) = overdue(Instant::now());
     bench.host.end_publishing(&run);
-    assert!(!crew.give_up_on(&bench.host, stuck));
+    let answer = crew.give_up_on_all(&bench.host, looked, late);
+    assert_eq!(answer, (Vec::new(), None), "никто ничего не ставит");
     assert_eq!(crew.awaited(), [hand], "поток бросили, а работа идёт");
     let state = bench.job(job).state;
     assert!(is_running(&state), "{state:?}");
-    // Посреди переезда встал один файл: на следующий терпение своё.
-    bench.host.begin_publishing(&run, &nothing).unwrap();
-    assert!(crew.look(late).stuck.is_empty());
-    run.placed_one();
-    assert!(crew.look(late + staff.patience.wait).stuck.is_empty());
-    bench.host.end_publishing(&run);
 
     // Встал один файл из многих, пока решение смотрителя шло к ядру: едет уже другой, и прежнее решение не о нём.
-    let (stuck, late) = stuck_after(late + staff.patience.wait * 2);
-    run.placed_one();
-    assert!(!crew.give_up_on(&bench.host, stuck));
+    bench.host.begin_publishing(&run, &nothing).unwrap();
+    let (looked, late) = overdue(late);
+    bench.host.begin_next_file(&run).unwrap();
+    let answer = crew.give_up_on_all(&bench.host, looked, late);
+    assert_eq!(answer, (Vec::new(), Some(wait)), "второй файл проспали бы");
     assert_eq!(crew.awaited(), [hand]);
     assert!(!run.should_stop(), "работу остановили за чужой переезд");
-    bench.host.end_publishing(&run);
 
-    let (stuck, _) = stuck_after(late + staff.patience.wait * 2);
-    assert!(crew.give_up_on(&bench.host, stuck));
+    // Завис и он.
+    let (looked, late) = overdue(late);
+    let (abandoned, _) = crew.give_up_on_all(&bench.host, looked, late);
+    assert_eq!(abandoned, [job]);
     assert!(!crew.end(hand), "его место уже чужое");
     assert!(bench.job(job).state.is_over());
 }

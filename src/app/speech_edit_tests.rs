@@ -163,6 +163,8 @@ fn a_blade_cut_is_crossed_out_and_can_be_restored() {
     }
     let middle = window.video(1);
     window.app().state.select_clip(middle);
+    // Удаляют только то, что уже показали выбранным.
+    window.settle();
     window
         .app()
         .delete_chosen(crate::model::project::GapPolicy::Close);

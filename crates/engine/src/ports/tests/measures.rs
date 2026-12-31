@@ -7,7 +7,10 @@ use crate::{
         ids::{ClipId, EffectId},
         project::Place as DocumentPlace,
     },
-    ports::frames::{FrameCraft, FrameInput, Handing, frame_of},
+    ports::{
+        asker::Asker,
+        frames::{FrameCraft, FrameInput, Handing, frame_of},
+    },
     test_support::knob,
 };
 use media_engine::test_support::{media, own_gpu};
@@ -107,7 +110,8 @@ fn asking_for_the_path_again_draws_nothing() {
         let frozen = bench.host.frozen(turn, VariantId(1)).unwrap();
         let input = json!({ "at": at, "within": within() });
         let input: FrameInput = serde_json::from_value(input).unwrap();
-        let order = frame_of(input, (&frozen, DocumentPlace::MAIN), Handing::Texture);
+        let about = (&frozen, DocumentPlace::MAIN);
+        let order = frame_of(input, about, Handing::Texture, Asker::nobody());
         let (_, order) = order.unwrap();
         craft
             .colour_path(order, &kit, &AtomicBool::new(false))

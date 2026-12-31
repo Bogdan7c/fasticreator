@@ -5,7 +5,7 @@ use super::{
     host::{ProjectTurn, name_inputs},
     lock::shielded,
     package::{Case, Halt},
-    ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
+    ports::{Acted, Asked, LentBytes, Prepared, Remembered, Supply, Wanted, not_available},
     reads::{Frozen, address},
     sent::refusal_in,
     state::{Ground, Inside},
@@ -265,6 +265,7 @@ pub(super) struct Begun {
     project: ProjectTurn,
     capability: Capability,
     frozen: Vec<Frozen>,
+    remembered: Option<Remembered>,
     /// Держится ли просьба за этот проект.
     is_about_project: bool,
 }
@@ -368,6 +369,10 @@ impl Session {
             _ => None,
         };
         let is_job = capability.is_some_and(|own| own.kind == CapabilityKind::Job);
+        let remembered = match capability {
+            Some(_) => shielded(|| self.0.ports.actions.remembered(id))?,
+            None => None,
+        };
         let (ground, project, frozen) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
@@ -409,6 +414,7 @@ impl Session {
             project,
             capability,
             frozen,
+            remembered,
             is_about_project: seen.is_some(),
         })
     }
@@ -426,6 +432,7 @@ impl Session {
             project,
             capability,
             frozen,
+            remembered,
             is_about_project,
         } = begun;
         let id = action.action.as_str();
@@ -451,6 +458,7 @@ impl Session {
             operation: case.operation.clone(),
             variant: ground.variant(),
             frozen,
+            remembered,
             files: demands.files,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));

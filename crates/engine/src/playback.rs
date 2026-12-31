@@ -6,8 +6,12 @@ use gpu::Texture;
 use media_engine::{
     Gpu,
     audio::SoundLevels,
-    playback::{PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, Player, ViewTag, Wake},
+    playback::{
+        PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, Player, SourcesChange, ViewTag,
+        Wake,
+    },
     render::LayerIssue,
+    snaps::FrameSnaps,
     time::MediaTime,
     timeline::{AfterEnd, AudioFormat, MasterOutput, PixelSize, Timeline},
 };
@@ -26,6 +30,8 @@ pub struct DeviceFrame {
     pub views: Vec<(ViewTag, Texture)>,
     /// Откуда кадр: по этой метке показ в окне находит в журнале план и правку.
     pub trace: FrameTrace,
+    /// Снимки кадра изнутри, если чёрный ящик их просил. Отдают их ему, когда кадр ушёл на экран.
+    pub snaps: Option<Arc<FrameSnaps>>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,8 +60,8 @@ pub trait PlaybackDevice {
     fn pause(&mut self);
     fn seek(&mut self, at: MediaTime);
     fn set_muted(&mut self, muted: bool);
-    /// Откуда брать картинку.
-    fn draw_from(&mut self, sources: PictureSources);
+    /// Откуда брать картинку. Отвечает, соберут ли заново уже нарисованное.
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange;
     /// Где плейхед прямо сейчас; готовый кадр при этом не забирается.
     fn poll_position(&mut self) -> MediaTime;
     fn poll(&mut self) -> DeviceStatus;
@@ -133,8 +139,8 @@ impl PlaybackDevice for EnginePlayback {
         self.0.set_muted(muted);
     }
 
-    fn draw_from(&mut self, sources: PictureSources) {
-        self.0.draw_from(sources);
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
+        self.0.draw_from(sources)
     }
 
     fn poll_position(&mut self) -> MediaTime {
@@ -158,6 +164,7 @@ impl PlaybackDevice for EnginePlayback {
                 is_rough: frame.is_rough,
                 views: frame.views,
                 trace: frame.trace,
+                snaps: frame.snaps,
             }),
             levels: status.levels,
             sound_issues: status.sound_issues,

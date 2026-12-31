@@ -6,7 +6,7 @@ use super::{
     actor::moment_of,
     track::{Course, REEL_STEPS},
 };
-use crate::{black_box::PHYSICS_FAILED, model::time::Time};
+use crate::{journal::PHYSICS_FAILED, model::time::Time};
 use media_engine::error::EngineError;
 use physics::PhysicsError;
 use std::ops::Range;

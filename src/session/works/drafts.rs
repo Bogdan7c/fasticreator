@@ -54,8 +54,12 @@ pub struct Placed(Pending);
 enum Pending {
     /// Такого не убирают, чем бы работа ни кончилась.
     Nothing,
-    /// Поставлен этой работой на названное ей место. `look` — каким он встал: другой на его месте — уже не наш.
-    Own { look: FileLook, mark: Mark },
+    /// Поставлен этой работой на названное ей место. `look` — каким он встал: другой на его месте — уже не наш. `sum` — сумма содержимого.
+    Own {
+        look: FileLook,
+        sum: String,
+        mark: Mark,
+    },
     /// Назван по содержимому или остался от упавшего запуска. Нужен ли он кому-нибудь ещё, не узнать, поэтому его только берут, но не убирают. Не приняли — пометка
     /// остаётся, и повтор того же заказа найдёт его готовым.
     Kept(Mark),
@@ -88,7 +92,13 @@ impl Placed {
     fn chore(&mut self, verdict: Verdict) -> Option<(DraftBook, impl FnOnce() + Send + use<>)> {
         let pending = std::mem::replace(&mut self.0, Pending::Nothing);
         let (look, mark) = match (pending, verdict) {
-            (Pending::Own { look, mark }, Verdict::Refused) => (Some(look), mark),
+            // Имя обещает содержимое всем, и такой же файл мог здесь найти и принять кто угодно, в том числе другой запуск. Кто и как его ставил, неважно.
+            (Pending::Own { look, sum, .. }, Verdict::Refused)
+                if is_named_by_content(look.path(), &sum) =>
+            {
+                return None;
+            }
+            (Pending::Own { look, mark, .. }, Verdict::Refused) => (Some(look), mark),
             (Pending::Own { mark, .. } | Pending::Kept(mark), Verdict::Accepted) => (None, mark),
             // О непринятом помнят дальше.
             (Pending::Nothing | Pending::Kept(_), _) => return None,
@@ -106,6 +116,13 @@ impl Placed {
         };
         Some((book, chore))
     }
+}
+
+/// Зовут ли файл по его содержимому: [`Place::ByContent`]. Большие буквы или малые, неважно: на Windows и macOS это одно и то же имя.
+fn is_named_by_content(place: &Path, sum: &str) -> bool {
+    let name = place.file_name().and_then(|name| name.to_str());
+    let head = name.and_then(|name| name.get(..sum.len()));
+    head.is_some_and(|head| head.eq_ignore_ascii_case(sum))
 }
 
 /// Одно дело с диском на всю работу, сколько бы файлов она ни поставила.
@@ -126,30 +143,24 @@ impl Drop for Placed {
 }
 
 /// Ставит готовое на место, когда разрешит `begin`. Не разрешили — черновики исчезают вместе с `drafts`. Не встал один или велели остановиться — убирают и те, что
-/// встали раньше: половины не бывает. О каждом вставшем говорят `placed_one`: зависшим переезд считают по одному файлу, а не по всем вместе.
+/// встали раньше: половины не бывает. На каждый следующий спрашивают разрешения у `next`: и «Стоп» между ними слышат, и зависшим считают один файл, а не все вместе.
 pub(super) fn publish(
     drafts: Vec<Box<dyn Draft>>,
     begin: impl FnOnce() -> Result<(), NotPublished>,
-    placed_one: impl Fn(),
-    should_stop: impl Fn() -> bool,
+    next: impl Fn() -> Result<(), NotPublished>,
 ) -> Result<Vec<Placed>, NotPublished> {
     begin()?;
     let mut placed = Vec::new();
     for draft in drafts {
         // Первый встаёт всегда: разрешили именно это, и «Стоп» после разрешения его уже не касается.
-        let next = if !placed.is_empty() && should_stop() {
-            Err(NotPublished::Stopped)
-        } else {
-            draft.publish().map_err(NotPublished::Refused)
-        };
-        match next {
+        let may_go = if placed.is_empty() { Ok(()) } else { next() };
+        match may_go.and_then(|()| draft.publish().map_err(NotPublished::Refused)) {
             Ok(next) => placed.push(next),
             Err(why) => {
                 Placed::take_back_all(placed);
                 return Err(why);
             }
         }
-        placed_one();
     }
     Ok(placed)
 }
@@ -393,7 +404,7 @@ impl Draft for ReadyFile {
             draft.book.remember(&place, look);
             Placed(Pending::Kept(mark))
         } else {
-            Placed(Pending::Own { look, mark })
+            Placed(Pending::Own { look, sum, mark })
         };
         sync_folder(draft.goal.folder()).map_err(not_placed)?;
         Ok(placed)
@@ -424,10 +435,21 @@ impl OverDraft {
 /// [`Made::replacing`](super::craft::Made::replacing).
 pub struct Replacement(ReadyFile);
 
+#[cfg(test)]
 impl Replacement {
-    pub(super) fn into_draft(self) -> Box<dyn Draft> {
-        Box::new(self.0)
+    /// Взглянуть на неё, но не поставить: проверка сверяет файлы двух работ.
+    pub(super) fn seen(&self) -> &dyn Draft {
+        &self.0
     }
+}
+
+/// Ставит замену на место, когда разрешит `begin`. В обычный [`Draft`] она не превращается ни здесь, ни где-либо ещё: оттуда ей была бы дорога и в набор файлов.
+pub(super) fn publish_over(
+    file: Replacement,
+    begin: impl FnOnce() -> Result<(), NotPublished>,
+) -> Result<Placed, NotPublished> {
+    begin()?;
+    Box::new(file.0).publish().map_err(NotPublished::Refused)
 }
 
 /// Ставит черновик поверх файла, на замену которого согласились. Пометки о нём нет: убирать его некому, что бы ни случилось дальше.

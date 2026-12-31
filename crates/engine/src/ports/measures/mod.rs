@@ -10,6 +10,7 @@ pub(super) mod sound;
 
 use super::{
     MediaResources,
+    asker::Asker,
     frames::FrameFacts,
     input,
     pictures::{PictureMade, PictureWork},
@@ -64,6 +65,11 @@ impl MediaResources {
         }
     }
 
+    fn asker(&self, asked: &ReadingAsked<'_>) -> Asker {
+        let witness = self.known().clone().unwrap_or_default();
+        Asker::new(witness, asked.client, asked.frozen.variant)
+    }
+
     fn sound(&self, order: SoundWork) -> Result<Value, Refusal> {
         let kit = self.workshop.kit()?;
         match self.sounds.make(order, kit, &Arc::default())? {
@@ -90,12 +96,14 @@ impl Readings for MediaResources {
 
     fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
         let items = match asked.query {
-            colour::PATH => self.picture(PictureWork::ColourPath(Box::new(
-                colour::Question::read(asked)?,
-            ))),
-            scopes::SCOPES => self.picture(PictureWork::Scopes(Box::new(scopes::Question::read(
-                asked,
-            )?))),
+            colour::PATH => {
+                let question = colour::Question::read(asked, self.asker(asked))?;
+                self.picture(PictureWork::ColourPath(Box::new(question)))
+            }
+            scopes::SCOPES => {
+                let question = scopes::Question::read(asked, self.asker(asked))?;
+                self.picture(PictureWork::Scopes(Box::new(question)))
+            }
             sound::MEASURE => {
                 let question = sound::Question::read(asked, &self.limits)?;
                 self.sound(SoundWork::Measure(question))

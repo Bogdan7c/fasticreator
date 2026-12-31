@@ -352,12 +352,9 @@ impl History {
     /// Продолжает последнюю запись тем же изменением: отмена вернёт сразу к его началу. Если последняя запись про другое,
     /// чужая или после неё документ менял кто-то ещё, заводится новая.
     pub(super) fn extend(&mut self, edit: Edit, memory: &mut Memory) {
-        let continues = |last: &Entry| {
-            last.change == edit.change
-                && last.place == edit.place
-                && last.signature.author == edit.signature.author
-        };
-        if self.last_done(edit.before_revision).is_some_and(continues) {
+        let continues = |last: &Entry| last.change == edit.change && last.place == edit.place;
+        let last = self.takes_more(edit.signature.author, edit.before_revision);
+        if last.is_some_and(continues) {
             self.replace_last(edit, memory);
         } else {
             self.record(edit, memory);
@@ -365,20 +362,23 @@ impl History {
     }
 
     /// Последняя запись теперь кончается этим состоянием, а описание у неё прежнее. Если дописывать нечего — правок ещё не
-    /// было, часть их отменена или последняя чужая, — это обычная новая запись.
+    /// было, часть их отменена, последняя чужая или стоит особняком, — это обычная новая запись.
     pub(super) fn amend(&mut self, edit: Edit, memory: &mut Memory) {
-        let is_own = |last: &Entry| last.signature.author == edit.signature.author;
-        if self.last_done(edit.before_revision).is_some_and(is_own) {
+        let last = self.takes_more(edit.signature.author, edit.before_revision);
+        if last.is_some() {
             self.replace_last(edit, memory);
         } else {
             self.record(edit, memory);
         }
     }
 
-    /// Последняя запись, если документ и сейчас такой, каким она его оставила.
-    fn last_done(&self, revision: DocumentRevision) -> Option<&Entry> {
+    /// Запись, к которой этому автору можно дописать: последняя, своя, стоящая и не особняком ([`Signature::standing_alone`]). `revision` — версия, которой она
+    /// вышла: ушёл документ дальше — дописывать уже не к чему.
+    pub(super) fn takes_more(&self, author: Author, revision: DocumentRevision) -> Option<&Entry> {
         let last = self.entries.back()?;
-        (last.state == State::Done && last.last.revision == revision).then_some(last)
+        let is_last = last.state == State::Done && last.last.revision == revision;
+        let is_own = last.signature.author == author && !last.signature.stands_alone;
+        (is_last && is_own).then_some(last)
     }
 
     fn replace_last(&mut self, edit: Edit, memory: &mut Memory) {

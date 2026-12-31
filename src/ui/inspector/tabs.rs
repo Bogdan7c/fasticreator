@@ -2,12 +2,13 @@
 //!
 //! Строка вкладок стоит над прокруткой: до неё не нужно возвращаться с середины длинного списка.
 
+use super::InspectorPage;
 use super::selection_view::InspectorSelection;
-use super::{InspectorPage, anchor};
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
 use crate::model::physics::{MatterKind, Physics};
 use crate::model::project::Clip;
+use crate::ui::anchor;
 use crate::widgets::segmented::segmented;
 use egui::{Context, Margin, ScrollArea, Ui};
 
@@ -180,6 +181,6 @@ pub(super) fn scrolled<R>(
             (top, frame.show(ui, add).inner)
         });
     let (content_top, answer) = area.inner;
-    anchor::hold(ui, area.id, content_top, area.inner_rect);
+    anchor::hold_pressed(ui, area.id, content_top, area.inner_rect);
     answer
 }

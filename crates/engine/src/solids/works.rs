@@ -13,6 +13,7 @@ use super::{
     track::{Course, REEL_STEPS},
 };
 use crate::{
+    journal::{self, Counting, Sought, Store, WorldIs},
     model::{ids::ClipId, physics::Bodies},
     plan::{World, WorldMaker, track::PlaybackClip},
 };
@@ -68,6 +69,7 @@ struct Desk {
 
 struct Order {
     course: Arc<Course>,
+    asked: Instant,
     /// Мир, из которого можно взять начало.
     before: Option<Arc<Course>>,
     /// Файл, где всё уже посчитано.
@@ -184,9 +186,11 @@ impl WorldMaker for Maker {
         let course = match same.and_then(|place| desk.known.remove(place)) {
             Some(course) => {
                 basis::note_same_world(&self.causes);
+                journal::looked(Store::World, Sought::Found);
                 course
             }
             None => {
+                journal::looked(Store::World, Sought::Missed);
                 let course = Arc::new(Course::new(world));
                 // Из равных `max_by_key` отдаёт последний, а нужен самый свежий мир: старые от нынешнего отличаются больше.
                 let before = desk.known.iter();
@@ -197,6 +201,7 @@ impl WorldMaker for Maker {
                 }
                 desk.queue.push(Order {
                     course: course.clone(),
+                    asked: Instant::now(),
                     before,
                     kept,
                     shelf: self.stock.shelves.physics.clone(),
@@ -301,11 +306,13 @@ impl Shared {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
+                    job.tell(None);
                     // Собранные тела ещё пригодятся: по ним возвращают выброшенные куски ленты.
                     job.is_done = true;
                 }
                 Err(error) => {
                     // Клипы останутся там, где их застал отказ: это лучше, чем плеер, который ждёт вечно.
+                    job.tell(Some(WorldIs::Failed));
                     failure::settle(&job.course, &error, &job.causes);
                     job.course.finish();
                     running.remove(next);
@@ -360,6 +367,7 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
             // Мир давно посчитан, и тела разобрали. Соберут их снова, а всё готовое он возьмёт у самого себя.
             running.push(Running::new(Order {
                 course: course.clone(),
+                asked: Instant::now(),
                 before: (!is_lost).then(|| course.clone()),
                 kept: None,
                 shelf: KeptShelf::default(),
@@ -454,6 +462,12 @@ struct Running {
     /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
     batch: usize,
     is_done: bool,
+    /// Что об этом расчёте узнает журнал. `None` — уже рассказано.
+    story: Option<Counting>,
+    /// Сколько первых шагов не пришлось считать: они взяты у прежнего мира.
+    reused: usize,
+    /// Всё посчитанное лежало на диске.
+    is_read: bool,
 }
 
 /// До чего дошла работа.
@@ -490,15 +504,34 @@ impl Running {
             stage: Stage::New,
             batch: 4,
             is_done: false,
+            story: Some(journal::counting(order.asked.elapsed())),
+            reused: 0,
+            is_read: false,
         }
     }
 
     /// Считать придётся с первого шага: прежнее пропало.
     fn start_over(&mut self) {
         self.is_done = false;
+        self.is_read = false;
+        self.reused = 0;
+        self.story = Some(journal::counting(Duration::ZERO));
         self.kept = None;
         self.before = None;
         self.stage = Stage::New;
+    }
+
+    /// Рассказывает журналу, чем кончился расчёт. `None` — сам досчитал до конца или прочёл готовое.
+    fn tell(&mut self, trouble: Option<WorldIs>) {
+        let usual = if self.is_read {
+            WorldIs::Read
+        } else {
+            WorldIs::Counted
+        };
+        if let Some(story) = self.story.take() {
+            let steps = self.course.progress().steps().len();
+            story.is_over(steps, self.reused, trouble.unwrap_or(usual));
+        }
     }
 
     fn advance(
@@ -598,6 +631,7 @@ impl Running {
         let script = Script::of(&self.course.world, &ready.cast, ready.span);
         let whole = (script.last - script.first) as usize;
         let here = ready.solver.keep()?;
+        let mut steps_again = 0;
         while let Some(number) = self.course.next_wanted() {
             let first = number * REEL_STEPS;
             let length = (whole - first).min(REEL_STEPS);
@@ -618,6 +652,10 @@ impl Running {
                 place += count;
             }
             self.course.restore(number, reel);
+            steps_again += length;
+        }
+        if steps_again > 0 {
+            journal::brought_back(steps_again);
         }
         ready.solver.rewind(Some(here));
         Ok(())
@@ -660,6 +698,7 @@ impl Running {
         if let Some(kept) = self.kept_for(own, &layout, &cast, &script) {
             basis::settle_read(&self.course, &layout, &self.causes);
             self.course.begin_read(layout, kept);
+            self.is_read = true;
             return Ok(None);
         }
         let before = self.before.take();
@@ -675,6 +714,7 @@ impl Running {
             let progress = self.course.progress();
             (progress.steps().len(), progress.start())
         };
+        self.reused = done;
         let programs = match programs {
             Some(ready) => ready,
             None => programs.insert(Programs::build(gpu)?),

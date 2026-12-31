@@ -33,7 +33,7 @@ fn look(client: &Client) {
 
 /// Сколько раз мир считали и с чем.
 fn counted(client: &Client) -> Vec<Value> {
-    entries_of(client, "physics.counted")
+    entries_of(client, "physics.compared")
 }
 
 /// Записи журнала по порядку, числа — по именам.

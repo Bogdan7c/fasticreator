@@ -85,7 +85,7 @@ impl Lock {
 
     /// Поток, упавший под замком, мог оставить документ и историю несогласованными. Терять из-за этого работу человека
     /// нельзя, а править дальше опасно: сессия остаётся открытой для чтения и записи в файл.
-    fn enter(&self) -> MutexGuard<'_, Inside> {
+    pub(super) fn enter(&self) -> MutexGuard<'_, Inside> {
         self.0.lock().unwrap_or_else(|poisoned| {
             self.0.clear_poison();
             let mut inside = poisoned.into_inner();
@@ -97,7 +97,7 @@ impl Lock {
 }
 
 impl Session {
-    /// Единственный вход к состоянию. Который час, узнают до него, а убирают за собой — после.
+    /// Вход к состоянию для всех, кто его меняет. Который час, узнают до него, а убирают за собой — после.
     pub(super) fn within<T>(&self, quick: impl FnOnce(&mut Inside, Now) -> T) -> T {
         check_outside();
         let now = self.0.ports.clock.now();
@@ -122,6 +122,21 @@ impl Session {
         if catch_unwind(AssertUnwindSafe(|| drop(spent))).is_err() {
             record::crashed();
         }
+        answer
+    }
+}
+
+impl Session {
+    /// Взгляд на состояние, после которого ничего не убирают: ни чужого, ни большого здесь не освобождают и никого не зовут. Для
+    /// того, кто сам стоит под чужим замком: чужое, отпущенное под ним, могло бы за этот же замок и взяться. Уберёт следующий вход.
+    pub(super) fn glance<T>(&self, look: impl FnOnce(&Inside, Now) -> T) -> T {
+        check_outside();
+        let now = self.0.ports.clock.now();
+        let mut inside = self.0.lock.enter();
+        let _mark = Mark::new();
+        let since = Instant::now();
+        let answer = look(&inside, now);
+        inside.cost.note(since.elapsed());
         answer
     }
 }

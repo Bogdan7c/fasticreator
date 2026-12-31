@@ -21,7 +21,7 @@ use crate::{
     export::{ExportDesk, HelperProcess},
     model::time::Time,
 };
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use std::sync::Arc;
@@ -117,6 +117,7 @@ impl EnginePorts {
     /// О каком чёрном ящике рассказывать.
     pub fn follow(&self, black_box: &BlackBox) {
         self.diagnostics.follow(black_box);
+        self.resources.follow(black_box);
     }
 
     /// Есть ли видео, которые заказали клиенты и которые ещё не кончились.
@@ -218,6 +219,10 @@ impl Actions for AllActions {
         // Чужого здесь нет: остальные действия у самой сессии, а о незнакомом скажут дальше.
         let owner = self.owner_of(action);
         owner.map_or(true, |owner| owner.is_about_project(action, input))
+    }
+
+    fn remembered(&self, action: &str) -> Option<Remembered> {
+        self.owner_of(action).ok()?.remembered(action)
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

@@ -2,6 +2,7 @@
 use super::{input, sounds::lacks_voices, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
+    journal::{self, Sought, Store, WhyRebuilt},
     model::{
         knowledge::KnowledgeRevision,
         project::Place,
@@ -29,7 +30,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
-use trace::{Causes, RevisionId};
+use trace::{Causes, PlanTrace, RevisionId};
 
 /// Какой монтаж нужен.
 pub(super) struct Need {
@@ -54,6 +55,20 @@ pub(super) struct MontageKey {
 /// Столько видов одной версии помнят разом: прибор берёт кадр и место, которое в нём считать. Не настройка: больше двух за одну просьбу
 /// не бывает.
 const VIEWS: usize = 2;
+
+impl MontageKey {
+    /// Из-за чего прежний монтаж не годится. `None` — прежнего не было.
+    fn differs_from(&self, known: Option<&Self>) -> WhyRebuilt {
+        match known {
+            Some(known) if known.project != self.project => WhyRebuilt::Opened,
+            Some(known) if known.revision != self.revision => WhyRebuilt::Edited,
+            Some(known) if known.knowledge != self.knowledge => WhyRebuilt::Answered,
+            Some(known) if known.looks != self.looks => WhyRebuilt::Shelved,
+            Some(_) => WhyRebuilt::Viewed,
+            None => WhyRebuilt::Opened,
+        }
+    }
+}
 
 /// Как человек просил улучшать и считать: с другим выбором нашлись бы другие готовые копии.
 #[derive(PartialEq)]
@@ -114,6 +129,8 @@ impl Montages {
     ) -> Result<Arc<WholeMontage>, Refusal> {
         go_on(stop)?;
         let key = MontageKey::of(&need, kit);
+        let why = key.differs_from(self.last.as_ref().map(|(known, _)| known));
+        let version = RevisionId::new(key.revision.0);
         let views = match self.last.take() {
             Some((known, views)) if known == key => views,
             // Прежняя версия больше не нужна.
@@ -121,8 +138,11 @@ impl Montages {
         };
         let (_, views) = self.last.insert((key, views));
         if let Some((_, montage)) = views.iter().find(|(show, _)| *show == need.show) {
+            journal::looked(Store::Montage, Sought::Found);
             return Ok(Arc::clone(montage));
         }
+        journal::looked(Store::Montage, Sought::Missed);
+        let rebuilding = journal::rebuilding(why, PlanTrace::fresh(), version);
         let Frozen {
             document,
             knowledge,
@@ -147,6 +167,7 @@ impl Montages {
             because: Causes::UNKNOWN.with(RevisionId::new(need.frozen.revision.0)),
         });
         let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
+        rebuilding.is_handed_over();
         if views.len() == VIEWS {
             views.remove(0);
         }

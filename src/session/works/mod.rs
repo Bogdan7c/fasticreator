@@ -71,11 +71,11 @@ use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
 use crew::{Crew, Post};
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service, limited};
+use service::{Of, Service, crashed, limited};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -155,9 +155,17 @@ impl Actions for WorksPort {
         self.service(action).is_ok()
     }
 
+    /// Настройки, какими они были, когда нажали кнопку: составлять просьбу начнут чуть позже, и за это время их могли сменить.
+    fn remembered(&self, _: &str) -> Option<Remembered> {
+        Some(Arc::new(self.settings.now()))
+    }
+
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
-        let settings = self.settings.now();
-        let asking = Asking::new(asked, self.tools.models.known().catalogue(), &settings);
+        let settings = asked.remembered.as_ref();
+        let settings = settings.and_then(|own| own.downcast_ref::<Chosen>());
+        // Без них просьба пришла бы мимо ядра, а такой дороги нет.
+        let settings = settings.ok_or_else(crashed)?;
+        let asking = Asking::new(asked, self.tools.models.known().catalogue(), settings);
         let service = self.service(action)?;
         let order = service.order(input, &asking)?;
         let order = limited(service, &self.staff.silence, order);

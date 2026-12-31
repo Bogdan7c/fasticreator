@@ -20,9 +20,17 @@ impl News {
     pub fn add(&mut self, names: &[&'static str], version: u64, cause: Cause) {
         self.names.extend(names);
         self.version = version;
-        let is_same = self.cause.as_ref().is_none_or(|known| *known == cause);
-        // Меняли разные люди — новость ничья.
-        self.cause = Some(if is_same { cause } else { Cause::kernel() });
+        self.cause = Some(match self.cause.take() {
+            None => cause,
+            Some(known) if known == cause => cause,
+            // Один человек, несколько операций: новость его, но ни об одной из них в отдельности.
+            Some(known) if known.client == cause.client => Cause {
+                operation: None,
+                ..cause
+            },
+            // Меняли разные люди — новость ничья.
+            Some(_) => Cause::kernel(),
+        });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -44,5 +52,33 @@ impl News {
             version: self.version,
         };
         (self.cause.take().unwrap_or_default(), body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::{ClientId, OperationId};
+
+    fn told(changes: &[Cause]) -> Cause {
+        let mut news = News::default();
+        for (version, cause) in changes.iter().enumerate() {
+            news.add(&["theme"], version as u64, cause.clone());
+        }
+        news.take(Instant::now()).0
+    }
+
+    #[test]
+    fn gathered_news_names_only_what_all_its_changes_share() {
+        let by = |client, name: &str| {
+            Cause::operation(ClientId(client), OperationId::new(name).unwrap())
+        };
+        assert_eq!(told(&[by(1, "a"), by(1, "a")]), by(1, "a"));
+        assert_eq!(told(&[by(1, "a"), by(1, "b")]), Cause::client(ClientId(1)));
+        assert_eq!(told(&[by(1, "a"), by(2, "b")]), Cause::kernel());
+        assert_eq!(
+            told(&[by(1, "a"), Cause::kernel(), by(1, "a")]),
+            Cause::kernel()
+        );
     }
 }

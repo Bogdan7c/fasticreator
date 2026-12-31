@@ -1,5 +1,6 @@
-//! Запись пакета: рядом с целью, под временным именем, и одно переименование в конце. Отмена, предел или
-//! отказ диска не оставляют на месте цели ничего.
+//! Запись пакета: рядом с целью, в новой папке со случайным именем, и одно переименование в конце. Отмена, предел или отказ диска
+//! не оставляют на месте цели ничего. Убирая за собой, стирают поимённо только то, что записали сами: чужого, кто бы его сюда ни
+//! положил, не трогают.
 use super::{
     Draft, Evidence, Missing, WhyMissing,
     draft::{Content, Piece},
@@ -8,12 +9,13 @@ use super::{
 use crate::storage::{Sink, Storage, Storages};
 use flate2::Crc;
 use std::{
-    fmt,
+    ffi::{OsStr, OsString},
+    fmt::{self, Write as _},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -37,7 +39,7 @@ impl Cancel {
 }
 
 /// Готовый пакет.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Exported {
     pub path: PathBuf,
     pub bytes: u64,
@@ -110,7 +112,7 @@ impl Draft {
         storages: &dyn Storages,
         cancel: &Cancel,
     ) -> Result<Exported, ExportError> {
-        let unfinished = unfinished_beside(target)?;
+        let name = target.file_name().ok_or(ExportError::NoName)?;
         if storages.is_taken(target)? {
             return Err(ExportError::TargetIsTaken);
         }
@@ -119,24 +121,32 @@ impl Draft {
                 limit_bytes: self.limit_bytes,
             });
         }
-        let written = self
-            .write_into(&unfinished, storages, cancel)
-            .and_then(|exported| {
-                // За время записи место могли занять.
-                if storages.is_taken(target)? {
-                    return Err(ExportError::TargetIsTaken);
-                }
-                storages.publish(&unfinished, target)?;
-                Ok(exported)
-            });
+        // Подложить что-нибудь под случайное имя заранее нельзя, а если оно всё же занято, папку заводить откажутся.
+        let unfinished = target.with_file_name(unfinished_name(name)?);
+        let mut parcel = Folder {
+            storage: storages.create_folder(&unfinished)?,
+            created: Vec::new(),
+            limit_bytes: self.limit_bytes,
+            written: 0,
+            cancel,
+        };
+        let written = self.write_into(&mut parcel).and_then(|manifest| {
+            // За время записи место могли занять: решает это само переименование.
+            let published = storages.publish(&unfinished, target);
+            published.map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => ExportError::TargetIsTaken,
+                _ => error.into(),
+            })?;
+            Ok(manifest)
+        });
         match written {
-            Ok((bytes, manifest)) => Ok(Exported {
+            Ok(manifest) => Ok(Exported {
                 path: target.to_path_buf(),
-                bytes,
+                bytes: parcel.written,
                 files: manifest.files,
                 missing: manifest.missing,
             }),
-            Err(error) => Err(match storages.discard(&unfinished) {
+            Err(error) => Err(match parcel.discard(storages, &unfinished) {
                 Ok(()) => error,
                 Err(_) => ExportError::LeftBehind {
                     path: unfinished,
@@ -146,18 +156,7 @@ impl Draft {
         }
     }
 
-    fn write_into(
-        &self,
-        folder: &Path,
-        storages: &dyn Storages,
-        cancel: &Cancel,
-    ) -> Result<(u64, Manifest), ExportError> {
-        let mut parcel = Folder {
-            storage: storages.folder(folder)?,
-            limit_bytes: self.limit_bytes,
-            written: 0,
-            cancel,
-        };
+    fn write_into(&self, parcel: &mut Folder) -> Result<Manifest, ExportError> {
         let mut manifest = Manifest {
             format: PACKAGE_FORMAT,
             created_unix_ms: unix_milliseconds(SystemTime::now()),
@@ -188,19 +187,29 @@ impl Draft {
         };
         // Печать последняя: пока её нет, пакет не считается законченным.
         parcel.put(SEAL, &serde_json::to_vec(&seal).map_err(io::Error::from)?)?;
-        Ok((parcel.written, manifest))
+        Ok(manifest)
     }
 }
 
-/// Папка, в которую пишется пакет.
+/// Папка, в которую пишется пакет. Завели её здесь же.
 struct Folder<'a> {
     storage: Box<dyn Storage>,
+    /// Файлы, которые записаны в неё нами.
+    created: Vec<String>,
     limit_bytes: u64,
     written: u64,
     cancel: &'a Cancel,
 }
 
 impl Folder<'_> {
+    /// Убирает начатое: свои файлы по списку, а потом папку, если в ней больше ничего нет.
+    fn discard(&mut self, storages: &dyn Storages, path: &Path) -> io::Result<()> {
+        for name in self.created.drain(..) {
+            self.storage.remove(&name)?;
+        }
+        storages.remove_empty(path)
+    }
+
     fn put(&mut self, name: &str, content: &[u8]) -> Result<(u64, u32), ExportError> {
         let mut outlet = self.outlet(name)?;
         let written = outlet.write_all(content);
@@ -219,7 +228,7 @@ impl Folder<'_> {
         let name = format!("{:03}-{}.{}", item.id.0, item.kind.name(), piece.extension);
         let mut outlet = self.outlet(&name)?;
         let written = match &piece.content {
-            Content::Ready(content) => outlet.write_all(content),
+            Content::Ready(content) | Content::Captured(content, _) => outlet.write_all(content),
             Content::Asked(key) => evidence.write(key, &mut outlet, self.cancel),
             Content::Facts(_) => Ok(()),
         };
@@ -227,6 +236,7 @@ impl Folder<'_> {
         if is_evidence_to_blame && !self.cancel.is_cancelled() {
             drop(outlet);
             self.storage.remove(&name)?;
+            self.created.retain(|own| *own != name);
             return Ok(None);
         }
         let finished = outlet.finish(written)?;
@@ -239,6 +249,10 @@ impl Folder<'_> {
             sensitivity: item.sensitivity.clone(),
             bytes: finished.bytes,
             crc32: finished.sum,
+            capture: match &piece.content {
+                Content::Captured(_, note) => Some((**note).clone()),
+                _ => None,
+            },
         }))
     }
 
@@ -246,8 +260,10 @@ impl Folder<'_> {
         if self.cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
+        let sink = self.storage.create(name)?;
+        self.created.push(name.to_owned());
         Ok(Outlet {
-            sink: self.storage.create(name)?,
+            sink,
             sum: Crc::new(),
             bytes: 0,
             room: self.limit_bytes.saturating_sub(self.written),
@@ -325,14 +341,19 @@ impl Write for Outlet {
     }
 }
 
-/// Папка рядом с целью: переименование внутри одного носителя неделимо.
-fn unfinished_beside(target: &Path) -> Result<PathBuf, ExportError> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = target.file_name().ok_or(ExportError::NoName)?;
-    let mut unfinished = name.to_os_string();
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    unfinished.push(format!(".{}-{number}.unfinished", std::process::id()));
-    Ok(target.with_file_name(unfinished))
+/// Имя папки рядом с целью: переименование внутри одного носителя неделимо.
+fn unfinished_name(target: &OsStr) -> io::Result<OsString> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random)?;
+    let mut ending = String::from(".");
+    for byte in random {
+        // В строку пишется всегда.
+        let _ = write!(ending, "{byte:02x}");
+    }
+    ending.push_str(".unfinished");
+    let mut name = target.to_os_string();
+    name.push(ending);
+    Ok(name)
 }
 
 /// Часы до 1970 года дают ноль: настоящими такие не бывают.

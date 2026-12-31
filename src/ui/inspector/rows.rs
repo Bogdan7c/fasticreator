@@ -1,6 +1,5 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
-use super::anchor::note_heading;
 use super::columns::{label_width, slider_width};
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
@@ -20,6 +19,7 @@ use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::state::last_choice::LastChoice;
 use crate::state::recording::RecordRequest;
 use crate::theme::fonts;
+use crate::ui::anchor::note_heading;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
     IconButtonSpec, SliderName, SliderScale, SliderTrack, icon_button_with, toggle_switch_with,
@@ -137,6 +137,8 @@ pub(super) struct Edits {
     pub(super) mask: Option<MaskRequest>,
     /// Нажали на настройки открытой маски.
     pub(super) touches_mask: bool,
+    /// Что сказать человеку.
+    pub(super) notice: Option<&'static str>,
     pub(super) title: Option<TitleRequest>,
     pub(super) hand: Option<HandRequest>,
     pub(super) pivot: Option<PivotRequest>,
@@ -478,7 +480,10 @@ pub(super) fn number_row_on(
         // 80,33 % между ключевыми кадрами само превращалось бы в новый ключ «80 %».
         let value = number_value(&current)
             .filter(|_| edited)
-            .map(|value| number_spec.normalize_value(value) as f32)
+            .map(|value| match edited_with {
+                NumberEditor::Slider => number_spec.snap_to_step(value) as f32,
+                NumberEditor::Field => number_spec.normalize_value(value) as f32,
+            })
             .filter(|next| original != Some(*next));
         NumberRow {
             value,

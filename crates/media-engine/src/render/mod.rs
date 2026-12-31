@@ -40,6 +40,7 @@ mod settle;
 mod shapes;
 mod shards;
 mod smooth;
+mod snaps;
 mod source;
 mod stack;
 mod steady;
@@ -104,6 +105,7 @@ use crate::{
     error::Result,
     journal::{self, Lookups},
     playback::ViewTag,
+    snaps::{FrameSnaps, SnapPoint},
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
@@ -136,6 +138,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 use trace::FrameTrace;
@@ -173,6 +176,8 @@ pub struct RenderedFrame {
     pub submission: Option<Submission>,
     /// Номера кадра в журнале. Кто показывает кадр, отдаёт их окну: [`gpu::WindowFrame::carry`].
     pub trace: FrameTrace,
+    /// Снимки кадра изнутри, если их заказали: [`FrameRenderer::snap_next`].
+    pub snaps: Option<Arc<FrameSnaps>>,
 }
 
 /// Какой именно клип читает файл: номера от внешнего составного клипа к вложенному. Один и тот
@@ -293,6 +298,8 @@ pub struct FrameRenderer {
     trace: FrameTrace,
     /// Сколько раз кадр файла уже лежал в видеопамяти.
     pictures_seen: Lookups,
+    /// Что в кадре снимают для чёрного ящика.
+    snaps: snaps::Snapper,
 }
 
 /// Что зритель увидит там, где на холсте пусто.
@@ -403,6 +410,7 @@ impl FrameRenderer {
             is_rough: false,
             trace: FrameTrace::UNKNOWN,
             pictures_seen: Lookups::default(),
+            snaps: snaps::Snapper::default(),
         }
     }
 
@@ -603,6 +611,7 @@ impl FrameRenderer {
         self.frame_number += 1;
         self.adopt_opened();
         self.is_rough = false;
+        self.snaps.begin();
         self.masks.begin_frame();
         self.objects.begin_frame();
         self.texts.begin_frame();
@@ -795,6 +804,7 @@ impl FrameRenderer {
         self.passes.note_drawn(&source);
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
+                self.snap_source(assembly, clip.id, &source);
                 let size = placement.picture_size;
                 let rim = self.unnoted(|own| own.rim_picture(assembly, clip, source.from(), false));
                 let chain = match &clip.steady {
@@ -826,6 +836,9 @@ impl FrameRenderer {
                 )
             }
             ClipPicture::Exposed(pictures) => {
+                for (picture, _) in &pictures {
+                    self.snap_source(assembly, clip.id, picture);
+                }
                 let size = placement.picture_size;
                 let moments = pictures.iter().map(|(picture, _)| picture.from());
                 let rims: Vec<_> = moments
@@ -878,6 +891,7 @@ impl FrameRenderer {
                 )
             }
             ClipPicture::Matter(matter, room) => {
+                self.snap_matter(assembly, clip.id, matter.as_deref());
                 let picture = self.matter_picture(&mut assembly.graph, matter.as_deref(), &room)?;
                 (
                     Chain::over(Picture::on_screen(picture), room.size),
@@ -930,6 +944,7 @@ impl FrameRenderer {
         };
         self.apply_effects(assembly, &mut chain, clip, &ground)?;
         let picture = self.finish_chain(assembly, clip, chain)?;
+        self.snap_image(assembly, (SnapPoint::Clip, clip.id), Some(picture));
         let pinned = clip
             .pins
             .as_ref()
@@ -947,6 +962,11 @@ impl FrameRenderer {
                     (project, output),
                 )?;
             }
+            self.snap_image(
+                assembly,
+                (SnapPoint::Mask, clip.id),
+                canvas_mask.or(own_mask),
+            );
             let own = (picture, own_mask);
             let rubber =
                 pinned.map(|pinned| self.rubber(&mut assembly.graph, own, extent, &style, &pinned));
@@ -1044,6 +1064,7 @@ impl FrameRenderer {
                 (project, output),
             )?;
         }
+        self.snap_image(assembly, (SnapPoint::Mask, clip.id), layer.mask);
         layer.lay(
             &mut self.passes,
             &mut assembly.graph,
@@ -1060,6 +1081,7 @@ impl FrameRenderer {
         clip: &VisualClip,
         ground: &effects::Ground,
     ) -> Result<()> {
+        self.luts.frame = self.trace;
         let mut tools = effects::Tools {
             passes: &mut self.passes,
             luts: &mut self.luts,

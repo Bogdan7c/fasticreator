@@ -4,7 +4,7 @@ use super::{
     meter_tape::MeterTape,
     pace::PaceLog,
     programme::{PlannedProgramme, SideView, ViewPace},
-    ready_frames::{FramePurpose, PictureSources, Stills},
+    ready_frames::{FramePurpose, Motion, PictureSources, SourcesChange, Stills},
     skips::{LastFrame, Mark, Room, Stride},
     stumble::{Shown, StumbleWatch},
 };
@@ -12,6 +12,7 @@ use crate::{
     audio::SoundLevels,
     journal::{self, Skip, WhySkipped},
     render::{Detail, LayerIssue, RenderedFrame},
+    snaps::{SnapOrder, SoundTape},
     stacks::StackShelf,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
@@ -56,6 +57,8 @@ pub(super) struct PictureJob {
     pub(super) purpose: FramePurpose,
     /// Сколько кадров уже ждали показа, когда заказали этот.
     pub(super) ready_frames: usize,
+    /// Что в этом кадре снять.
+    pub(super) snaps: Option<Arc<SnapOrder>>,
     /// Когда его заказали.
     ordered: Mark,
     document: u64,
@@ -228,9 +231,23 @@ impl Session {
         }
     }
 
-    pub(super) fn draw_from(&mut self, sources: PictureSources) {
+    /// Куда складывать звук, который уходит к карте.
+    pub(super) fn sound_tape(&self) -> Option<Arc<SoundTape>> {
+        self.sources.snaps.as_ref()?.sound.clone()
+    }
+
+    /// Дальше картинку берут отсюда. Отвечает, соберут ли заново уже нарисованное.
+    pub(super) fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
+        let motion = match self.phase {
+            PlaybackPhase::Playing | PlaybackPhase::Buffering => Motion::Plays,
+            PlaybackPhase::Paused | PlaybackPhase::Ended => Motion::Stands,
+        };
+        let change = self.sources.change_to(&sources, motion);
         self.sources = sources;
-        self.redraw();
+        if change == SourcesChange::Redraws {
+            self.redraw();
+        }
+        change
     }
 
     /// Тот же монтаж, но рисуется теперь иначе: готовые кадры надо собрать заново.
@@ -434,6 +451,7 @@ impl Session {
 
     pub(super) fn picture_work(&self, now: Instant) -> PictureWork {
         let job = |at, index: Option<i64>, purpose| {
+            let trace = FrameTrace::ordered(Some(self.plan.plan));
             PictureWork::Render(PictureJob {
                 timeline: self.timeline.clone(),
                 views: self.views_for(index),
@@ -441,9 +459,10 @@ impl Session {
                 detail: self.sources.detail_for(purpose),
                 at,
                 output: self.output,
-                trace: FrameTrace::ordered(Some(self.plan.plan)),
+                trace,
                 purpose,
                 ready_frames: self.ready.len(),
+                snaps: self.sources.snaps_for(purpose, trace),
                 ordered: self.mark(now),
                 document: self.document,
                 content: self.content,

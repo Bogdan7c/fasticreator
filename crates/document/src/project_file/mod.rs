@@ -14,6 +14,8 @@
 // Подмодуль атомарной записи: временный файл рядом с целевым и замена одним действием.
 mod atomic;
 mod belonging;
+/// Строение проекта без слов человека.
+mod blank;
 mod charts;
 mod compounds;
 /// Счёт номеров в готовом файле.
@@ -74,6 +76,7 @@ mod write;
 
 // Отдаём наружу исполнителя записи и сохранение документа.
 pub use atomic::{AtomicProjectWriter, Over, ProjectWriter, SavedFile, save_document, save_over};
+pub use blank::{Blanked, Seed, blank};
 pub use counter::{CounterError, InFile, raise_counter};
 /// Язык правок сверяет с файлом эффекты, которых программа не знает.
 pub use effects::as_opened;

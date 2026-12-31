@@ -1,12 +1,15 @@
 //! Ресурс `project.frame`: кадр подтверждённого проекта.
 use super::{
-    ServingLimits, input,
+    ServingLimits,
+    asker::Asker,
+    input, journal,
     montages::{Lacking, MontageKey, Montages, Need},
     noted::{ColourTold, NotedPath},
     studio::go_on,
     workshop::Kit,
 };
 use crate::{
+    black_box::Witness,
     frame_look::{FrameLook, ToolInput, Unapplied},
     model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
@@ -37,6 +40,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+use trace::FrameTrace;
 
 pub(super) const FRAME: &str = "project.frame";
 
@@ -233,6 +237,7 @@ pub(super) struct FrameOrder {
     quality: Quality,
     if_lacking: IfLacking,
     handing: Handing,
+    asker: Asker,
 }
 
 /// Какой кадр монтажа рисуют: миг, рамка и точность. Одинаковые дают одну и ту же картинку.
@@ -252,6 +257,7 @@ pub(super) enum Handing {
 pub(super) fn order(
     wanted: &Wanted<'_>,
     limits: &ServingLimits,
+    witness: Witness,
 ) -> Result<(u64, FrameOrder), Refusal> {
     let input: FrameInput = input::read(wanted.input)?;
     let handing = wanted
@@ -266,7 +272,8 @@ pub(super) fn order(
         });
     let handing = handing
         .ok_or_else(|| Refusal::new(RefusalCode::Unavailable).because(reasons::LEASE_DELIVERY))?;
-    frame_of(input, (&wanted.frozen, wanted.place), handing)
+    let asker = Asker::new(witness, wanted.client, wanted.frozen.variant);
+    frame_of(input, (&wanted.frozen, wanted.place), handing, asker)
 }
 
 /// Разбирает, какой кадр нужен. `place` — монтаж, о котором просьба.
@@ -274,6 +281,7 @@ pub(super) fn frame_of(
     input: FrameInput,
     (frozen, place): (&Frozen, Place),
     handing: Handing,
+    asker: Asker,
 ) -> Result<(u64, FrameOrder), Refusal> {
     let (document, knowledge) = (&frozen.document, &frozen.knowledge);
     let names = input::no_names();
@@ -294,6 +302,7 @@ pub(super) fn frame_of(
         quality: input.quality,
         if_lacking: input.if_lacking,
         handing,
+        asker,
     };
     Ok((bytes, order))
 }
@@ -386,7 +395,8 @@ impl FrameCraft {
         scopes.get_or_insert_with(|| ScopePainter::new(kit.gpu.clone()))
     }
 
-    /// Путь цвета кадра. Тот же монтаж, миг и размер — тот же и путь: второй раз его не рисуют.
+    /// Путь цвета кадра. Тот же монтаж, миг и размер — тот же и путь: второй раз его не рисуют. Рисуют, только если кадр этого клиента
+    /// сейчас снимают: снимкам нужен сам кадр, а не память о нём.
     pub fn colour_path(
         &mut self,
         order: FrameOrder,
@@ -395,7 +405,9 @@ impl FrameCraft {
     ) -> Result<Arc<ColourTold>, Refusal> {
         let montage = MontageKey::of(&order.need, kit);
         let wish = FrameWish(order.at, order.within, order.quality);
-        if let Some(known) = self.noted.recall(&montage, &wish) {
+        if order.asker.order().is_none()
+            && let Some(known) = self.noted.recall(&montage, &wish)
+        {
             order.if_lacking.check(&known.about.lacking)?;
             return Ok(Arc::clone(known));
         }
@@ -413,6 +425,7 @@ impl FrameCraft {
         kit: &Kit,
         stop: &AtomicBool,
     ) -> Result<Drawn, Refusal> {
+        let revision = order.need.frozen.revision;
         let montage = self.montages.ready(order.need, kit, stop)?;
         let timeline = &montage.timeline;
         let shown = frame_around(timeline, order.at)?;
@@ -422,7 +435,10 @@ impl FrameCraft {
         let mut lacking = Lacking::of(&montage, shown);
         lacking.note_prepared(&print.lacking);
         let size = size_of(timeline.canvas, order.within, order.handing)?;
-        let tools = self.tools.get_or_insert_with(|| Tools::new(kit));
+        let tools = self.tools.get_or_insert_with(|| {
+            order.asker.describe_card(&kit.gpu);
+            Tools::new(kit)
+        });
         if !lacking.is_empty() {
             self.montages.look_again(kit);
             // Рисовальщик помнит и то, чего на диске не нашёл.
@@ -430,7 +446,11 @@ impl FrameCraft {
         }
         order.if_lacking.check(&lacking)?;
         go_on(stop)?;
+        let trace = FrameTrace::ordered(None);
+        let drawing = journal::drawing(trace, shown.start, revision);
         let renderer = &mut tools.renderer;
+        renderer.work_for(trace);
+        renderer.snap_next(order.asker.order());
         let drawn = match notes {
             ColourNotes::Skip => {
                 let frame = renderer.render(timeline, shown.start, size);
@@ -438,7 +458,9 @@ impl FrameCraft {
             }
             ColourNotes::Write => renderer.render_noting(timeline, shown.start, size),
         };
-        let (frame, path) = drawn.map_err(|error| input::engine_failed(&error))?;
+        let (mut frame, path) = drawn.map_err(|error| input::engine_failed(&error))?;
+        drawing.end();
+        order.asker.got(frame.snaps.take());
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);

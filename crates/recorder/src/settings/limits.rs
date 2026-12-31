@@ -12,39 +12,7 @@ pub struct Correction {
     pub used: u64,
 }
 
-const KIB: u64 = 1024;
-const MIB: u64 = 1024 * KIB;
-const GIB: u64 = 1024 * MIB;
-const SECOND: u64 = 1000;
-const HOUR: u64 = 3600 * SECOND;
-const DAY: u64 = 24 * HOUR;
-
-// Пределы защищают от описки, а не выбирают за человека: снизу — наименьшее, при котором запись ещё
-// работает, сверху — заведомо больше любой разумной нужды.
-const RINGS_BYTES: RangeInclusive<u64> = MIB..=4 * GIB;
-const RECORDS_PER_THREAD: RangeInclusive<u64> = 64..=1 << 20;
-const PINNED_BYTES: RangeInclusive<u64> = 64 * KIB..=4 * GIB;
-const LEAST_FRAGMENT: u64 = 16 * KIB;
-const QUOTA_BYTES: RangeInclusive<u64> = 256 * KIB..=1024 * GIB;
-/// Файл журнала читают целиком в память, поэтому сверху он ограничен строже остальных.
-const SEGMENT_BYTES: RangeInclusive<u64> = 64 * KIB..=256 * MIB;
-const SEGMENT_LENGTH: RangeInclusive<u64> = SECOND..=DAY;
-const KEEP_FOR: RangeInclusive<u64> = HOUR..=3650 * DAY;
-const STOP_AFTER: RangeInclusive<u64> = SECOND..=365 * DAY;
-const QUEUE_BYTES: RangeInclusive<u64> = 32 * KIB..=GIB;
-const BLOCK_BYTES: RangeInclusive<u64> = 4 * KIB..=16 * MIB;
-const FLUSH_EVERY: RangeInclusive<u64> = 10..=60 * SECOND;
-const RETRY_AFTER: RangeInclusive<u64> = 10..=HOUR;
-const COMPRESSION: RangeInclusive<u64> = 0..=9;
-const WINDOW: RangeInclusive<u64> = 0..=HOUR;
-const FRAGMENTS: RangeInclusive<u64> = 1..=1000;
-const THRESHOLD: RangeInclusive<u64> = 1..=HOUR;
-const PERCENT: RangeInclusive<u64> = 1..=100;
-const CAPTURE_BYTES: RangeInclusive<u64> = MIB..=64 * GIB;
-const EVERY_FRAME: RangeInclusive<u64> = 1..=1 << 20;
-const PACKAGE_BYTES: RangeInclusive<u64> = MIB..=1024 * GIB;
-const COLLECT_EVERY: RangeInclusive<u64> = 5..=5 * SECOND;
-const PATIENCE: RangeInclusive<u64> = 0..=60 * SECOND;
+use super::bounds::*;
 
 /// Во сколько раз файл журнала меньше квоты самое меньшее: квота освобождается целыми файлами.
 const SEGMENTS_IN_QUOTA: u64 = 4;
@@ -140,7 +108,7 @@ impl Settings {
         judge.clamp(
             "memory.fragment_bytes",
             &mut memory.fragment_bytes,
-            LEAST_FRAGMENT..=memory.pinned_bytes,
+            FRAGMENT_BYTES.min_end(memory.pinned_bytes),
         );
 
         let disk = &mut self.disk;
@@ -195,6 +163,29 @@ impl Settings {
             &mut captures.every_frame,
             EVERY_FRAME,
         );
+        for (setting, frames) in [
+            ("captures.before_frames", &mut captures.before_frames),
+            ("captures.after_frames", &mut captures.after_frames),
+        ] {
+            judge.clamp(setting, frames, CAPTURED_FRAMES);
+        }
+        judge.clamp(
+            "captures.longest_side",
+            &mut captures.longest_side,
+            LONGEST_SIDE,
+        );
+        judge.clamp(
+            "captures.numbers_bytes",
+            &mut captures.numbers_bytes,
+            NUMBERS_BYTES,
+        );
+        for (setting, length) in [
+            ("captures.sound_before_ms", &mut captures.sound_before),
+            ("captures.sound_after_ms", &mut captures.sound_after),
+        ] {
+            judge.clamp(setting, length, CAPTURED_SOUND);
+        }
+        judge.clamp("captures.wait_ms", &mut captures.wait, CAPTURE_WAIT);
         judge.clamp(
             "captures.memory_bytes",
             &mut captures.memory_bytes,
@@ -208,6 +199,11 @@ impl Settings {
             PACKAGE_BYTES,
         );
         judge.clamp("package.compression", &mut package.compression, COMPRESSION);
+        judge.clamp(
+            "package.wait_for_files_ms",
+            &mut package.wait_for_files,
+            WAIT_FOR_FILES,
+        );
 
         let pace = &mut self.pace;
         judge.clamp("pace.collect_ms", &mut pace.collect_every, COLLECT_EVERY);
