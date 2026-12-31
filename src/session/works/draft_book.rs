@@ -63,18 +63,11 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Закрывают её, ничего на диске не трогая: он мог и зависнуть, а ждала бы его вся программа, уже уходя. Замок отпускает сама система, а папку убирает следующий запуск.
 struct Page {
     folder: PathBuf,
     /// Пока он держится, чужая уборка сюда не придёт.
     _lock: File,
-}
-
-impl Drop for Page {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(self.folder.join(LOCK));
-        // Осталась пометка — останется и папка: уберут при следующем запуске.
-        let _ = fs::remove_dir(&self.folder);
-    }
 }
 
 /// Пометка о черновике. Уходит вместе с ним.

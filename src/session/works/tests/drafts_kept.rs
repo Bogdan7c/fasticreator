@@ -550,6 +550,23 @@ fn drafts_of_a_crashed_run_are_swept() {
     assert_eq!(place.files(), ["film.mp4"]);
 }
 
+/// Программа ушла по-хорошему. На диск её книга при этом не ходит: зависни он, выход ждал бы его вечно. Страница остаётся без замка, и убирает её следующий запуск.
+#[test]
+fn a_book_is_closed_without_the_disk() {
+    let place = Place::new("closing-book");
+    let book = place.book();
+    drop(book.draft(by_content(&place), "any", None).unwrap());
+    let pages = || {
+        let pages = std::fs::read_dir(place.book_folder()).unwrap().flatten();
+        pages.filter(|page| page.file_name() != "made").count()
+    };
+    assert_eq!(pages(), 1);
+    drop(book);
+    assert_eq!(pages(), 1, "закрываясь, сходили на диск");
+    place.book().sweep();
+    assert_eq!(pages(), 0);
+}
+
 /// Из двух файлов встал один. Половины не бывает: убирают и его.
 #[test]
 fn half_of_the_files_is_not_left() {
