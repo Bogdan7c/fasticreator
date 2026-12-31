@@ -94,6 +94,8 @@ impl From<cache_making::Stop> for Stop {
         match stop {
             cache_making::Stop::Cancelled => Self::Cancelled,
             cache_making::Stop::Failed(reason) => Self::Failed(reason),
+            // Так отвечают только о готовых кадрах, а их экспорт не просит.
+            cache_making::Stop::Skipped(_) => "The helper had nothing to do".to_owned().into(),
             cache_making::Stop::NotStarted(why) => format!("Cannot start: {why}").into(),
         }
     }

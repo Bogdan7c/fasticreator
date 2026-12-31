@@ -138,7 +138,7 @@ impl Craft for Measure {
             shown.says(Some(*format), all - place);
             match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
                 // Числа записал помощник.
-                Ok(()) => trials.refresh(*format),
+                Ok(_) => trials.refresh(*format),
                 Err(failure) => {
                     eprintln!("Формат {} не годится: {failure:?}", format.key());
                     trials.remember(*format, Verdict::Fails);

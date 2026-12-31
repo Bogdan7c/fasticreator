@@ -2,11 +2,11 @@
 //! об этом надо до того, как её включили.
 use super::EditorApp;
 use crate::{
-    engine::ahead::footage::detail_effort,
     session::services::ahead::{making::effort_of, pieces::Piece},
     state::enhance::DetailWaits,
 };
 use media_engine::detail::{DetailLook, DetailQuality};
+use std::path::Path;
 
 impl EditorApp {
     /// Сколько ещё прибавлять детали выделенному клипу. Недостающие куски считает план, а здесь лишь умножают.
@@ -17,12 +17,12 @@ impl EditorApp {
         let Some((part, left)) = clip.and_then(|clip| plan.detail_of(clip.value())) else {
             return DetailWaits::default();
         };
-        let document = self.controller.document();
+        let effort = |file: &Path, look: DetailLook| plan.detail_effort(file, look);
         let running = known.preparing.running();
         // Первый же кусок говорит о скорости ещё до того, как кончится.
         if let Some(running) = &running
             && let (Some(timing), Some(effort)) =
-                (running.timing, effort_of(&running.piece, document))
+                (running.timing, effort_of(&running.piece, effort))
         {
             known.detail_pace.guess(effort, timing);
         }
@@ -31,7 +31,7 @@ impl EditorApp {
                 quality: DetailQuality::ALL[place],
                 ..part.look
             };
-            let effort = detail_effort(document, &part.source, look)?;
+            let effort = effort(&part.source, look)?;
             // Сделанную часть начатого куска ждать уже не надо.
             let own = running.as_ref();
             let own = own.filter(|running| makes_quality(&running.piece, look.quality));

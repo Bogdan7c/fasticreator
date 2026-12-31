@@ -4,7 +4,7 @@
 //! отпечаток узнаёт он сам.
 use super::{
     helper::Pace,
-    making::{LOOKS_EVERY, Work, do_one, is_cache_full, told},
+    making::{Ended, LOOKS_EVERY, WhenFull, Work, do_one, is_cache_full, told, wait_for_room},
     pieces::{Piece, UnseenPart},
 };
 use crate::{
@@ -20,13 +20,16 @@ use crate::{
         to_media_time,
     },
     model::project::Project,
-    session::works::{
-        craft::Made,
-        tools::Chosen,
-        underway::{Underway, left},
+    session::{
+        services::objects::masks::MaskMemory,
+        works::{
+            craft::Made,
+            tools::Chosen,
+            underway::{Underway, left},
+        },
     },
 };
-use kernel::{Frozen, reasons};
+use kernel::{Frozen, ProjectTurn, reasons};
 use media_engine::{
     films::FilmStyle,
     stacks::{StackGrid, StackOrder, StackPrint},
@@ -38,7 +41,10 @@ use protocol::{FormatId, LookId, Place, Refusal, RefusalCode, Sequence};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+/// Как часто смотреть, делают ли ещё маски. Обычно об этом позвонят.
+const LOOKS_FOR_MASKS_EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +76,7 @@ pub enum FramesFor {
 
 /// Отрезок и монтаж, в котором его просили.
 pub struct AskedRange {
+    project: ProjectTurn,
     range: MediaRange,
     shelf: FramesShelf,
     version: SeenVersion,
@@ -118,6 +125,7 @@ impl FramesInput {
         Ok((
             seen,
             AskedRange {
+                project: frozen.project,
                 range,
                 shelf,
                 version,
@@ -130,27 +138,85 @@ fn in_frames(refusal: Refusal) -> Refusal {
     refusal.in_field("frames")
 }
 
-/// Чем кончилось с кусками отрезка.
+/// Чем кончилось с кусками отрезка. Кусок, которому не хватило места в кеше, сюда не попадает: его дожидаются.
 #[derive(Default)]
 struct Tally {
     ready: usize,
-    /// До них дело не дошло: кеш полон, в кадре не всё посчитано или готовое убрали из-под рук.
+    /// Ничего не нарисовано, и писать нечего.
+    empty: usize,
+    /// В кадре не всё посчитано, и считать это никто не собирается.
     missing: usize,
     failed: usize,
     /// Пока рисовали, эти куски поправили: прежние никому не нужны.
     outdated: usize,
 }
 
-/// Как сейчас обстоят дела с куском.
-enum Now {
+impl Tally {
+    const fn settled(&self) -> usize {
+        self.ready + self.empty + self.missing + self.failed + self.outdated
+    }
+
+    const fn of(&mut self, outcome: Outcome) -> &mut usize {
+        match outcome {
+            Outcome::Ready => &mut self.ready,
+            Outcome::Empty => &mut self.empty,
+            Outcome::Early => &mut self.missing,
+            Outcome::Failed => &mut self.failed,
+            Outcome::Outdated => &mut self.outdated,
+        }
+    }
+}
+
+/// Чем кончилось с одним куском.
+#[derive(Clone, Copy)]
+enum Outcome {
     Ready,
-    /// В нём ничего не нарисовано.
     Empty,
     /// Не всё, что должно быть в кадре, посчитано.
-    Waiting,
+    Early,
+    Failed,
     Outdated,
+}
+
+/// Как сейчас обстоят дела с куском.
+enum Now {
+    /// Рисовать его незачем или рано.
+    Known(Outcome),
     /// `None` — отпечатка не знает никто: монтажа нет на экране.
     Missing(Option<StackPrint>),
+}
+
+/// Как рисуют весь отрезок.
+struct Way<'a> {
+    asked: &'a AskedRange,
+    document: &'a Project,
+    pace: Pace,
+    underway: &'a Underway<'a>,
+    /// Какими куски были в той версии, о которой просили.
+    prints: HashMap<i64, StackPrint>,
+}
+
+impl Way<'_> {
+    fn masks(&self) -> &MaskMemory {
+        self.underway.tools().objects.memory().masks()
+    }
+
+    /// Дожидается масок и накидок, которые прямо сейчас делает другая служба. Ответ — прибавилось ли их с тех пор, как `seen`: если нет, то и кадрам, которым чего-то не хватило,
+    /// взять это неоткуда. Отказ — работу остановили.
+    fn gets_more_than(&self, seen: [u64; 2]) -> Result<bool, Refusal> {
+        let (project, variant) = (self.asked.project, self.asked.version.variant);
+        let is_coming = || self.masks().is_any_coming(project, variant);
+        if !self.underway.wait_while(LOOKS_FOR_MASKS_EVERY, is_coming) {
+            return Err(left());
+        }
+        let has_grown = self.masks().grown() != seen;
+        if has_grown {
+            // План монтажа об этом мог ещё не услышать.
+            let known = &self.underway.tools().ahead.known;
+            known.frames.sources_arrived();
+        }
+        Ok(has_grown)
+    }
 }
 
 /// Рисует кадры отрезка. Сперва готовит файлы, по которым их рисуют, — тоже только этого отрезка.
@@ -171,7 +237,7 @@ pub(super) fn do_range(
         let (pieces, plan) = work.footage()?;
         Ok((pieces, super::told::totals_of_footage(&plan)))
     };
-    let mut rows = work.one_by_one(&lacking, &mut |share| {
+    let mut rows = work.one_by_one(&lacking, WhenFull::Waits, &mut |share| {
         underway.report(share * share_of_files)
     })?;
     let mut say = |share: f32| underway.report(share_of_files + share * (1.0 - share_of_files));
@@ -190,6 +256,7 @@ fn row_of(shelf: FramesShelf, tally: &Tally) -> Value {
     json!({
         "what": shelf.kind(),
         "ready": tally.ready,
+        "empty": tally.empty,
         "missing": tally.missing,
         "failed": tally.failed,
         "outdated": tally.outdated,
@@ -255,48 +322,74 @@ impl<'a> Parts<'a> {
         } else {
             Pace::ASKED
         };
-        let prints = self.prints_in(&*Self::plan(underway)?);
+        let way = Way {
+            asked: self.asked,
+            document,
+            pace,
+            underway,
+            prints: self.prints_in(&*Self::plan(underway)?),
+        };
+        let whole = self.numbers.len() as f32;
         let mut tally = Tally::default();
-        for (done, number) in self.numbers.iter().enumerate() {
+        let mut left = self.numbers.clone();
+        loop {
+            let seen = way.masks().grown();
+            let mut early = Vec::new();
+            for number in std::mem::take(&mut left) {
+                let done = tally.settled() + early.len();
+                let mut say = |share: f32| say((done as f32 + share) / whole);
+                match self.draw_one(number, &way, &mut say)? {
+                    Outcome::Early => early.push(number),
+                    outcome => *tally.of(outcome) += 1,
+                }
+            }
+            if early.is_empty() || !way.gets_more_than(seen)? {
+                tally.missing += early.len();
+                return Ok(tally);
+            }
+            left = early;
+        }
+    }
+
+    fn draw_one(
+        &self,
+        number: i64,
+        way: &Way<'_>,
+        say: &mut dyn FnMut(f32),
+    ) -> Result<Outcome, Refusal> {
+        let underway = way.underway;
+        let is_playback = self.asked.shelf == FramesShelf::Playback;
+        let mut draw = |piece| {
+            let piece = Arc::new(piece);
+            do_one(&piece, way.document, way.pace, underway, say)
+        };
+        loop {
             let plan = Self::plan(underway)?;
-            let print = match self.look_at(*number, &plan, &prints) {
-                Now::Ready => {
-                    tally.ready += 1;
-                    continue;
-                }
-                Now::Empty => continue,
-                Now::Waiting => {
-                    tally.missing += 1;
-                    continue;
-                }
-                Now::Outdated => {
-                    tally.outdated += 1;
-                    continue;
-                }
+            let print = match self.look_at(number, &plan, &way.prints) {
+                Now::Known(outcome) => return Ok(outcome),
                 Now::Missing(print) => print,
             };
             if is_playback && is_cache_full(underway) {
-                tally.missing += 1;
+                // Пока ждали, монтаж могли и поправить: смотрят снова.
+                wait_for_room(underway)?;
                 continue;
             }
-            let whole = self.numbers.len() as f32;
-            let mut say = |share: f32| say((done as f32 + share) / whole);
-            let mut draw = |piece| {
-                let piece = Arc::new(piece);
-                do_one(&piece, document, pace, underway, &mut say)
-            };
-            let mut outcome = draw(self.piece(*number, print))?;
+            let mut ended = draw(self.piece(number, print))?;
             // Пока готовили файлы, монтаж на экране стал другим, а окно его ещё не пересобрало. Каким выйдет кусок, скажет помощник.
-            if print.is_some() && outcome.as_ref().is_err_and(is_about_another_montage) {
-                outcome = draw(self.piece(*number, None))?;
+            if print.is_some()
+                && let Ended::Lost(refusal) = &ended
+                && is_about_another_montage(refusal)
+            {
+                ended = draw(self.piece(number, None))?;
             }
-            match outcome {
-                Ok(()) => tally.ready += 1,
-                Err(refusal) if refusal.code == RefusalCode::Busy => tally.missing += 1,
-                Err(_) => tally.failed += 1,
-            }
+            return Ok(match ended {
+                Ended::Ready => Outcome::Ready,
+                Ended::Empty => Outcome::Empty,
+                Ended::TooEarly => Outcome::Early,
+                Ended::Lost(_) => Outcome::Failed,
+                Ended::Swept => continue,
+            });
         }
-        Ok(tally)
     }
 
     fn piece(&self, part: i64, print: Option<StackPrint>) -> Piece {
@@ -349,16 +442,16 @@ impl<'a> Parts<'a> {
         };
         if *version == self.asked.version {
             let Some(part) = plan.part(number) else {
-                return Now::Empty;
+                return Now::Known(Outcome::Empty);
             };
             let is_ready = match self.asked.shelf {
                 FramesShelf::Playback => part.verdict == Verdict::Ready,
                 FramesShelf::Originals => part.original == OriginalState::Ready,
             };
             return if is_ready {
-                Now::Ready
+                Now::Known(Outcome::Ready)
             } else if part.is_waiting {
-                Now::Waiting
+                Now::Known(Outcome::Early)
             } else {
                 Now::Missing(Some(part.whole))
             };
@@ -369,7 +462,7 @@ impl<'a> Parts<'a> {
                 if plan.has(print) {
                     Now::Missing(Some(print))
                 } else {
-                    Now::Outdated
+                    Now::Known(Outcome::Outdated)
                 }
             }
             _ => Now::Missing(None),

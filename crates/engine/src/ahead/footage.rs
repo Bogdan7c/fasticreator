@@ -8,13 +8,14 @@ use media_engine::{
     denoise::{CleanPart, CleanShelf, NoiseLook},
     detail::{DetailLook, DetailPart, DetailQuality, DetailShelf},
     films::FilmFormat,
-    smooth::{SmoothNeed, SmoothPart, SmoothShelf},
+    smooth::{SmoothLook, SmoothNeed, SmoothPart, SmoothShelf, Wanted},
     time::{MediaRange, MediaTime},
-    timeline::{PixelSize, RetouchShelves, Timeline},
+    timeline::{PixelSize, RetouchMark, Timeline},
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Как улучшают кадры файла.
@@ -71,19 +72,73 @@ impl FootageJob {
     }
 }
 
-/// С какими файлами не вышло и каким форматом их писали. Не вышло с одним куском файла — не выйдет и с остальными.
+/// Что не вышло. Неудача — об одном куске с его ручками и о формате, которым его писали: соседние куски тут ни при чём, и другим форматом его попробуют снова. Только беда самого файла
+/// касается их всех.
 #[derive(Default)]
-pub(super) struct Hopeless(HashSet<(FootageKind, PathBuf, FilmFormat)>);
+pub(super) struct Hopeless {
+    files: HashSet<(FootageKind, PathBuf)>,
+    clean: HashSet<(CleanPart, FilmFormat)>,
+    detail: HashSet<(DetailPart, FilmFormat)>,
+    /// Кадры одного дела вместе: рисовал их один помощник.
+    smooth: Vec<(SmoothPart, FilmFormat)>,
+}
 
 impl Hopeless {
-    pub fn add(&mut self, kind: FootageKind, source: PathBuf, format: FilmFormat) {
-        self.0.insert((kind, source, format));
+    /// С файлом не вышло вообще: остальные его куски и пробовать незачем.
+    pub fn add_file(&mut self, job: &FootageJob) {
+        self.files.insert((job.kind(), job.source().to_owned()));
     }
 
-    fn of(&self, wanted: FootageKind, format: FilmFormat) -> Vec<PathBuf> {
-        let own = self.0.iter();
-        let own = own.filter(|(kind, _, with)| *kind == wanted && *with == format);
-        own.map(|(_, source, _)| source.clone()).collect()
+    pub fn add(&mut self, job: FootageJob, format: FilmFormat) {
+        match job {
+            FootageJob::Clean(part) => {
+                self.clean.insert((part, format));
+            }
+            FootageJob::Detail(part) => {
+                self.detail.insert((part, format));
+            }
+            FootageJob::Smooth(part) => self.smooth.push((part, format)),
+        }
+    }
+
+    fn has_file(&self, kind: FootageKind, source: &Path) -> bool {
+        !self.files.is_empty() && self.files.contains(&(kind, source.to_owned()))
+    }
+}
+
+/// Чего не ждут, если писать этим форматом.
+#[derive(Clone, Copy)]
+struct GivenUp<'a> {
+    hopeless: &'a Hopeless,
+    format: FilmFormat,
+}
+
+impl GivenUp<'_> {
+    fn has_clean(self, part: &CleanPart) -> bool {
+        let Self { hopeless, format } = self;
+        hopeless.has_file(FootageKind::Clean, &part.source)
+            || !hopeless.clean.is_empty() && hopeless.clean.contains(&(part.clone(), format))
+    }
+
+    fn has_detail(self, part: &DetailPart) -> bool {
+        let Self { hopeless, format } = self;
+        hopeless.has_file(FootageKind::Detail, &part.source)
+            || !hopeless.detail.is_empty() && hopeless.detail.contains(&(part.clone(), format))
+    }
+
+    /// Кадры клипа, которые ещё стоит рисовать.
+    fn left_of(self, need: &SmoothNeed, look: SmoothLook) -> Vec<Wanted> {
+        let Self { hopeless, format } = self;
+        if hopeless.has_file(FootageKind::Smooth, &need.source) {
+            return Vec::new();
+        }
+        let lost = hopeless.smooth.iter().filter(|(part, with)| {
+            let is_same_look = part.retouch == need.retouch && part.look == look;
+            *with == format && is_same_look && part.source == need.source
+        });
+        let lost: HashSet<_> = lost.flat_map(|(part, _)| &part.frames).collect();
+        let is_left = |frame: &Wanted| !lost.contains(frame);
+        need.frames.iter().copied().filter(is_left).collect()
     }
 }
 
@@ -103,14 +158,51 @@ impl FootageShelves {
             smooth: shelves.smooth.clone(),
         }
     }
+
+    /// Которые по счёту перемены на полках: стали другими — на диске прибавилось или убавилось.
+    pub fn editions(&self) -> [u64; 3] {
+        [
+            self.clean.edition(),
+            self.detail.edition(),
+            self.smooth.edition(),
+        ]
+    }
+}
+
+/// Размер и частота кадров файлов монтажа: по ним судят, сколько труда прибавить деталей.
+#[derive(Debug, Default, PartialEq)]
+pub struct FileFrames(HashMap<PathBuf, (PixelSize, f64)>);
+
+impl FileFrames {
+    /// Файла, о кадре которого ничего не известно, здесь нет.
+    pub fn of(document: &Project) -> Self {
+        let known = document.media_sources().iter().filter_map(|source| {
+            let (size, rate) = (source.frame_size()?, source.frame_rate()?);
+            let size = PixelSize {
+                width: size.width(),
+                height: size.height(),
+            };
+            let path = PathBuf::from(source.asset_path()?);
+            Some((path, (size, rate.ratio().as_f64())))
+        });
+        Self(known.collect())
+    }
+
+    /// Сколько труда прибавить деталей одному куску этого файла. `None` — о кадре файла ничего не известно.
+    pub fn detail_effort(&self, file: &Path, look: DetailLook) -> Option<f64> {
+        let (size, rate) = self.0.get(file)?;
+        Some(look.effort(*size, *rate))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PartState {
     Ready,
     Missing,
-    /// Делать пока нельзя: не готово то, из чего его делают, с файлом не выходит или его нет на месте.
+    /// Делать пока нельзя: не готово то, из чего его делают, или файла нет на месте.
     Waits,
+    /// Не вышел, и этим форматом его больше не пробуют.
+    Lost,
 }
 
 /// Клип, который просил копию.
@@ -119,7 +211,6 @@ struct Copied<L> {
     need: CopyNeed<L>,
     /// В порядке кусков.
     states: Vec<PartState>,
-    is_hopeless: bool,
 }
 
 /// Клип, который просил плавности.
@@ -127,9 +218,10 @@ struct Copied<L> {
 struct Smoothed {
     need: SmoothNeed,
     ready: usize,
+    /// Сколько кадров не вышло.
+    lost: usize,
     /// Следующие кадры, если рисовать их уже можно.
     next: Option<SmoothPart>,
-    is_hopeless: bool,
 }
 
 /// Чего не хватает одному монтажу.
@@ -142,6 +234,7 @@ pub struct FootagePlan {
     /// Скольких кусков клипу не хватает в каждом качестве, в порядке [`DetailQuality::ALL`]. Клипы те же, что в `detail`.
     detail_left: Vec<[u32; 2]>,
     smooth: Vec<Smoothed>,
+    files: Arc<FileFrames>,
 }
 
 /// Как идут дела у одного клипа.
@@ -152,7 +245,7 @@ pub struct ClipState<'a> {
     pub share: f32,
     /// Сколько всего ему нужно: кусков или кадров.
     pub count: usize,
-    /// С файлом не вышло, и показывают его без улучшения.
+    /// Больше делать нечего, а вышло не всё: на этих местах файл показывают без улучшения.
     pub is_hopeless: bool,
 }
 
@@ -161,7 +254,7 @@ pub struct ClipState<'a> {
 pub struct FootageTotals {
     pub ready: usize,
     pub missing: usize,
-    /// У скольких клипов не вышло.
+    /// У скольких клипов вышло не всё.
     pub hopeless_clips: usize,
 }
 
@@ -208,9 +301,14 @@ impl FootagePlan {
 
     /// `None` — клип об этом не просил.
     pub fn state_of(&self, kind: FootageKind, clip: u64) -> Option<ClipState<'_>> {
-        let mut clips = self.clips();
-        let own = clips.find(|(of, number, _)| *of == kind && *number == clip);
-        own.map(|(.., state)| state)
+        match kind {
+            FootageKind::Clean => state_in(&self.clean, clip),
+            FootageKind::Detail => state_in(&self.detail, clip),
+            FootageKind::Smooth => {
+                let own = self.smooth.iter().find(|own| own.need.clip == clip);
+                own.map(Smoothed::state)
+            }
+        }
     }
 
     /// Каждый клип, который о чём-нибудь просил.
@@ -231,6 +329,11 @@ impl FootagePlan {
         Some((first, self.detail_left.get(place).copied()?))
     }
 
+    /// Сколько труда прибавить деталей одному куску этого файла монтажа. `None` — о кадре файла ничего не известно.
+    pub fn detail_effort(&self, file: &Path, look: DetailLook) -> Option<f64> {
+        self.files.detail_effort(file, look)
+    }
+
     pub fn totals(&self, kind: FootageKind) -> FootageTotals {
         match kind {
             FootageKind::Clean => totals_of(&self.clean),
@@ -239,11 +342,8 @@ impl FootagePlan {
                 let mut totals = FootageTotals::default();
                 for clip in &self.smooth {
                     totals.ready += clip.ready;
-                    if clip.is_hopeless {
-                        totals.hopeless_clips += 1;
-                    } else {
-                        totals.missing += clip.need.frames.len() - clip.ready;
-                    }
+                    totals.missing += clip.left();
+                    totals.hopeless_clips += usize::from(clip.lost > 0);
                 }
                 totals
             }
@@ -257,24 +357,31 @@ impl<L: CopyLook> Copied<L> {
         let ready = ready.filter(|state| **state == PartState::Ready).count();
         let count = self.states.len();
         let first = self.need.parts.first();
+        let has = |state| self.states.contains(&state);
         ClipState {
             // Кусок у клипа есть всегда: без отрезка файла он о копии не просит.
             source: first.map_or(Path::new(""), |part| &part.source),
             share: ready as f32 / count.max(1) as f32,
             count,
-            is_hopeless: self.is_hopeless,
+            is_hopeless: has(PartState::Lost) && !has(PartState::Missing) && !has(PartState::Waits),
         }
     }
 }
 
 impl Smoothed {
+    /// Сколько кадров ещё не нарисовано, не считая тех, что не вышли.
+    const fn left(&self) -> usize {
+        let settled = self.ready + self.lost;
+        self.need.frames.len().saturating_sub(settled)
+    }
+
     fn state(&self) -> ClipState<'_> {
         let count = self.need.frames.len();
         ClipState {
             source: &self.need.source,
             share: self.ready as f32 / count.max(1) as f32,
             count,
-            is_hopeless: self.is_hopeless,
+            is_hopeless: self.lost > 0 && self.left() == 0,
         }
     }
 }
@@ -293,6 +400,11 @@ fn in_order<L: CopyLook>(clips: &[Copied<L>], playhead: MediaTime) -> Vec<CopyPa
     missing.filter(|part| seen.insert(*part)).cloned().collect()
 }
 
+fn state_in<L: CopyLook>(clips: &[Copied<L>], clip: u64) -> Option<ClipState<'_>> {
+    let own = clips.iter().find(|own| own.need.clip == clip);
+    own.map(Copied::state)
+}
+
 fn has_part<L: CopyLook>(clips: &[Copied<L>], part: &CopyPart<L>) -> bool {
     clips.iter().any(|clip| clip.need.parts.contains(part))
 }
@@ -301,15 +413,15 @@ fn totals_of<L: CopyLook>(clips: &[Copied<L>]) -> FootageTotals {
     let mut totals = FootageTotals::default();
     let mut seen = HashSet::new();
     for clip in clips {
-        totals.hopeless_clips += usize::from(clip.is_hopeless);
+        totals.hopeless_clips += usize::from(clip.states.contains(&PartState::Lost));
         for (part, state) in clip.need.parts.iter().zip(&clip.states) {
             if !seen.insert(part) {
                 continue;
             }
             match state {
                 PartState::Ready => totals.ready += 1,
-                PartState::Missing | PartState::Waits if clip.is_hopeless => {}
                 PartState::Missing | PartState::Waits => totals.missing += 1,
+                PartState::Lost => {}
             }
         }
     }
@@ -319,6 +431,7 @@ fn totals_of<L: CopyLook>(clips: &[Copied<L>]) -> FootageTotals {
 /// Составляет план отрезка `within`. Ходит на диск: на месте ли файл и лежит ли кусок.
 pub(super) fn plan(
     (montage, within): (&Timeline, MediaRange),
+    files: &Arc<FileFrames>,
     shelves: &FootageShelves,
     format: FilmFormat,
     hopeless: &Hopeless,
@@ -328,29 +441,37 @@ pub(super) fn plan(
         detail,
         smooth,
     } = shelves;
-    let noisy = hopeless.of(FootageKind::Clean, format);
-    let plain = hopeless.of(FootageKind::Detail, format);
-    let jerky = hopeless.of(FootageKind::Smooth, format);
-    let is_clean = |part: &DetailPart| {
-        noisy.contains(&part.source) || part.made_from().iter().all(|part| clean.has(part))
-    };
+    let given_up = GivenUp { hopeless, format };
+    // Чего не вышло, того и не ждут: следующий шаг берёт это место из файла.
+    let is_clean = |part: &CleanPart| clean.has(part) || given_up.has_clean(part);
+    let is_detailed = |part: &DetailPart| detail.has(part) || given_up.has_detail(part);
     let cleaned = montage.footage_to_clean(within).into_iter();
-    let cleaned = cleaned.map(|need| copied(need, clean, &noisy, &|_| true));
+    let cleaned = cleaned.map(|need| {
+        let is_lost = |part: &CleanPart| given_up.has_clean(part);
+        copied(need, clean, &is_lost, &|_| true)
+    });
     let detailed = montage.footage_to_detail(within).into_iter();
     let detailed: Vec<_> = detailed
-        .map(|need| copied(need, detail, &plain, &is_clean))
+        .map(|need| {
+            let is_lost = |part: &DetailPart| given_up.has_detail(part);
+            let can_make = |part: &DetailPart| part.made_from().iter().all(is_clean);
+            copied(need, detail, &is_lost, &can_make)
+        })
         .collect();
-    let ready = RetouchShelves { clean, detail };
-    let can_draw = |need: &SmoothNeed| {
-        !jerky.contains(&need.source) && is_retouched(need, ready, [&noisy, &plain])
-    };
     let smoothed = montage.frames_to_smooth(within).into_iter();
-    let smoothed = smoothed.map(|need| Smoothed {
-        ready: (smooth.share(&need) * need.frames.len() as f32).round() as usize,
-        // Который из клипов ближе, решают потом, а внутри клипа кадры идут подряд.
-        next: smooth.lacking(std::slice::from_ref(&need), MediaTime::ZERO, can_draw),
-        is_hopeless: jerky.contains(&need.source),
-        need,
+    let smoothed = smoothed.map(|need| {
+        let left = SmoothNeed {
+            frames: given_up.left_of(&need, smooth.look()),
+            ..need.clone()
+        };
+        let can_draw = |need: &SmoothNeed| is_retouched(need, &is_clean, &is_detailed);
+        Smoothed {
+            ready: (smooth.share(&need) * need.frames.len() as f32).round() as usize,
+            lost: need.frames.len() - left.frames.len(),
+            // Который из клипов ближе, решают потом, а внутри клипа кадры идут подряд.
+            next: smooth.lacking(&[left], MediaTime::ZERO, can_draw),
+            need,
+        }
     });
     let left = detailed.iter();
     let left = left.map(|clip| left_in_each_quality(&clip.need, detail));
@@ -360,6 +481,7 @@ pub(super) fn plan(
         detail_left: left.collect(),
         detail: detailed,
         smooth: smoothed.collect(),
+        files: Arc::clone(files),
     }
 }
 
@@ -372,6 +494,7 @@ pub(crate) fn left_unimproved(
     // Чем писали бы недостающее, здесь не важно: смотрят только на то, что лежит.
     let plan = plan(
         (montage, within),
+        &Arc::default(),
         &shelves,
         FilmFormat::default(),
         &Hopeless::default(),
@@ -393,14 +516,15 @@ pub(crate) fn left_unimproved(
 fn copied<L: CopyLook>(
     need: CopyNeed<L>,
     shelf: &CopyShelf<L>,
-    hopeless: &[PathBuf],
+    is_lost: &dyn Fn(&CopyPart<L>) -> bool,
     can_make: &dyn Fn(&CopyPart<L>) -> bool,
 ) -> Copied<L> {
-    let is_hopeless = |part: &CopyPart<L>| hopeless.contains(&part.source);
     let states = need.parts.iter().map(|part| {
         if shelf.has(part) {
             PartState::Ready
-        } else if !is_hopeless(part) && shelf.is_missing(part) && can_make(part) {
+        } else if is_lost(part) {
+            PartState::Lost
+        } else if shelf.is_missing(part) && can_make(part) {
             PartState::Missing
         } else {
             PartState::Waits
@@ -408,13 +532,16 @@ fn copied<L: CopyLook>(
     });
     Copied {
         states: states.collect(),
-        is_hopeless: need.parts.first().is_some_and(is_hopeless),
         need,
     }
 }
 
 /// Готов ли материал, по которому рисуют кадры клипа. Клип без ретуши ничего не ждёт.
-fn is_retouched(need: &SmoothNeed, ready: RetouchShelves<'_>, refused: [&[PathBuf]; 2]) -> bool {
+fn is_retouched(
+    need: &SmoothNeed,
+    is_clean: &dyn Fn(&CleanPart) -> bool,
+    is_detailed: &dyn Fn(&DetailPart) -> bool,
+) -> bool {
     let moments = || need.frames.iter().map(|frame| frame.at);
     let (Some(first), Some(last)) = (moments().min(), moments().max()) else {
         return true;
@@ -423,7 +550,10 @@ fn is_retouched(need: &SmoothNeed, ready: RetouchShelves<'_>, refused: [&[PathBu
         MediaTime::from_ticks(first),
         MediaTime::from_ticks(last + 1),
     );
-    ready.is_ready(need.retouch, &need.source, used, refused)
+    let RetouchMark { clean, detail } = need.retouch;
+    let clean = clean.map(|mark| CleanPart::covering(&need.source, mark.look, used));
+    let detail = detail.map(|mark| DetailPart::covering(&need.source, mark.look, used));
+    clean.iter().flatten().all(is_clean) && detail.iter().flatten().all(is_detailed)
 }
 
 /// Точная сеть считает минутами и часами, и сколько её ждать, говорят до того, как её включили.
@@ -441,18 +571,6 @@ fn left_in_each_quality(need: &CopyNeed<DetailLook>, shelf: &DetailShelf) -> [u3
         });
         u32::try_from(lacking.count()).unwrap_or(u32::MAX)
     })
-}
-
-/// Сколько труда прибавить деталей одному куску этого файла. `None` — о кадре файла ничего не известно.
-pub fn detail_effort(document: &Project, file: &Path, look: DetailLook) -> Option<f64> {
-    let mut sources = document.media_sources().iter();
-    let source = sources.find(|source| source.asset_path().map(Path::new) == Some(file))?;
-    let size = source.frame_size()?;
-    let original = PixelSize {
-        width: size.width(),
-        height: size.height(),
-    };
-    Some(look.effort(original, source.frame_rate()?.ratio().as_f64()))
 }
 
 #[cfg(test)]
@@ -478,6 +596,7 @@ mod tests {
     }
 
     struct Bench {
+        #[expect(dead_code, reason = "папка живёт, пока жив стенд")]
         home: TempDir,
         shelves: Shelves,
         film: Project,
@@ -518,7 +637,8 @@ mod tests {
             let shelves = FootageShelves::of(&self.shelves);
             let montage = timeline_of(&self.film, &self.shelves).unwrap();
             let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
-            plan((&montage, whole), &shelves, HEVC, &self.hopeless)
+            let files = Arc::new(FileFrames::of(&self.film));
+            plan((&montage, whole), &files, &shelves, HEVC, &self.hopeless)
         }
 
         /// Имя файла и номер куска каждого дела, по порядку.
@@ -553,31 +673,54 @@ mod tests {
         assert_eq!(bench.order(13), named(&from_there));
     }
 
-    /// Готовое не просят. С файлом не вышло — о нём не просят тоже, пока пишут тем же форматом, а человеку говорят правду.
+    /// Готовое не просят. Не вышедшее — тоже, пока его пишут тем же форматом, и неудача эта только о нём: соседний кусок и другие ручки ни при чём.
     #[test]
     fn ready_and_hopeless_parts_are_not_asked_for() {
         let mut bench = Bench::of("footage-states", &["a.mov", "b.mov"]);
-        let FootageJob::Clean(part) = bench.plan().in_order(MediaTime::ZERO).remove(0) else {
+        let jobs = bench.plan().in_order(MediaTime::ZERO);
+        let FootageJob::Clean(part) = jobs[0].clone() else {
             panic!("ждали чистки");
         };
         bench.shelves.clean.keep_unmade(&part).unwrap();
-        let hopeless = bench.home.path().join("b.mov");
-        bench.hopeless.add(FootageKind::Clean, hopeless, HEVC);
-        assert_eq!(bench.order(0), named(&[("a.mov", 1)]));
-        let plan = bench.plan();
-        let states: Vec<_> = plan.clips().map(|(.., state)| state).collect();
-        assert_eq!((states[0].share, states[0].is_hopeless), (0.5, false));
-        assert_eq!((states[1].share, states[1].is_hopeless), (0.0, true));
-        let totals = FootageTotals {
-            ready: 1,
-            missing: 1,
+        bench.hopeless.add(jobs[2].clone(), HEVC);
+        assert_eq!(bench.order(0), named(&[("a.mov", 1), ("b.mov", 1)]));
+        let share_of_second = |bench: &Bench| {
+            let plan = bench.plan();
+            let (.., state) = plan.clips().nth(1).unwrap();
+            (state.share, state.is_hopeless)
+        };
+        assert_eq!(share_of_second(&bench), (0.0, false), "ещё делают");
+        let totals = |ready, missing| FootageTotals {
+            ready,
+            missing,
             hopeless_clips: 1,
         };
-        assert_eq!(plan.totals(FootageKind::Clean), totals);
-        assert!(plan.still_wants(&FootageJob::Clean(part)));
-        // Другой формат ещё не подводил.
-        bench.hopeless = Hopeless::default();
-        assert_eq!(bench.order(0).len(), 3);
+        let plan = bench.plan();
+        assert_eq!(plan.totals(FootageKind::Clean), totals(1, 2));
+        assert!(plan.still_wants(&FootageJob::Clean(part.clone())));
+        let FootageJob::Clean(last) = &jobs[3] else {
+            panic!("ждали чистки");
+        };
+        bench.shelves.clean.keep_unmade(last).unwrap();
+        assert_eq!(share_of_second(&bench), (0.5, true), "делать больше нечего");
+        assert_eq!(bench.plan().totals(FootageKind::Clean), totals(2, 1));
+        // Чистят иначе — это уже другой кусок.
+        bench.shelves.clean = bench.shelves.clean.with_look(NoiseLook {
+            neighbours: part.look.neighbours + 1,
+        });
+        assert_eq!(bench.order(0).len(), 4);
+    }
+
+    /// Файл не открыть — и остальные его куски пробовать незачем. Другого файла это не касается.
+    #[test]
+    fn a_broken_file_is_given_up_whole() {
+        let mut bench = Bench::of("footage-broken", &["a.mov", "b.mov"]);
+        let jobs = bench.plan().in_order(MediaTime::ZERO);
+        bench.hopeless.add_file(&jobs[0]);
+        assert_eq!(bench.order(0), named(&[("b.mov", 0), ("b.mov", 1)]));
+        let plan = bench.plan();
+        let (.., state) = plan.clips().next().unwrap();
+        assert!(state.is_hopeless);
     }
 
     /// Готовому файлу важно только одно: лежит ли улучшенное. Половины клипу мало, и назван он один раз.

@@ -3,14 +3,10 @@
 //! Какие куски стоит нарисовать, считает [`KnownFrames`](crate::engine::ahead::KnownFrames), а рисует служба `cache.prepare`.
 use super::EditorApp;
 use crate::{
-    engine::{
-        ahead::{
-            OnScreen,
-            frames::{FramesShelf, SeenVersion, Shown},
-        },
-        to_project_time,
+    engine::ahead::{
+        OnScreen,
+        frames::{FramesShelf, SeenVersion, Shown},
     },
-    model::time::TimeRange,
     session::services::ahead::told::rendering,
     state::ready_strip::ReadyStrip,
     workspace::FrameChoice,
@@ -18,9 +14,9 @@ use crate::{
 use media_engine::{
     films::FilmStyle,
     playback::{PaceNews, ReadyFrames},
-    time::MediaRange,
 };
 use protocol::Revision;
+use std::sync::Arc;
 
 /// Что окно помнит о прошлом кадре.
 #[derive(Default)]
@@ -51,11 +47,7 @@ impl EditorApp {
         let known = self.engine_ports.ahead().frames.clone();
         let footage = self.proxies.footage();
         let document = self.controller.document();
-        let version = SeenVersion {
-            variant: self.controller.variant(),
-            revision: Revision(self.controller.revision().value()),
-            place: document.place(),
-        };
+        let version = self.version_of_frames();
         let montage = self.playback.document_montage();
         let seen = montage.map(|(montage, size)| OnScreen {
             montage,
@@ -76,6 +68,15 @@ impl EditorApp {
         known.seek(seen, &rules, style);
         if has_stopped || has_news && !is_playing {
             known.rests();
+        }
+    }
+
+    /// О каком монтаже какой версии должен быть план, чтобы верить ему о том, что на экране.
+    pub(super) fn version_of_frames(&self) -> SeenVersion {
+        SeenVersion {
+            variant: self.controller.variant(),
+            revision: Revision(self.controller.revision().value()),
+            place: self.controller.document().place(),
         }
     }
 
@@ -100,18 +101,15 @@ impl EditorApp {
             return;
         }
         let known = self.engine_ports.ahead();
+        let plan = known.frames.plan();
         let now = rendering(&known.preparing, FramesShelf::Playback);
-        let mut strip = ReadyStrip::default();
-        for (range, readiness) in known.frames.plan().readiness(now) {
-            strip.add(project_range(range), readiness);
-        }
-        strip.is_stuck = self.is_cache_full();
-        self.state.ready_strip = strip;
+        let now = now.and_then(|(order, share)| Some((plan.place_of(&order)?, share)));
+        self.state.ready_strip = ReadyStrip {
+            settled: Arc::clone(plan.strip()),
+            rendering: now,
+            is_stuck: self.is_cache_full(),
+        };
     }
-}
-
-pub(super) fn project_range(range: MediaRange) -> TimeRange {
-    TimeRange::assume(to_project_time(range.start), to_project_time(range.end))
 }
 
 #[cfg(test)]

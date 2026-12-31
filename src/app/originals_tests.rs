@@ -2,11 +2,12 @@
 use super::*;
 use crate::{
     app::{
-        cache_stand::{ends, until},
+        cache_stand::{does, ends, until},
         editing_tests::Window,
         frames_desk::tests::Bench,
     },
     cache_making::Stop,
+    editor::EditorCommand,
     model::time::Time,
 };
 use egui::{Key, Modifiers};
@@ -150,4 +151,65 @@ fn a_failure_is_said_and_the_picture_stays_live() {
         started,
         "второй раз не пробуют"
     );
+}
+
+/// Монтаж поправили и тут же нажали Original. Прежний план говорит, что всё готово, но он о другом монтаже: показывать ещё нечего.
+#[test]
+fn a_plan_of_the_montage_before_the_edit_is_not_believed() {
+    let mut bench = Bench::new("originals-stale");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+    bench.window.click("Original");
+    bench.window.settle();
+    let device = device(&mut bench.window);
+    bench
+        .window
+        .app()
+        .apply_transport_action(TransportAction::Pause);
+    bench.window.settle();
+    let app = bench.window.app();
+    let clip = app.document().tracks()[0].clips()[0].id();
+    let mut style = app.document().clip(clip).unwrap().style().clone();
+    style.opacity = 50.0;
+    app.apply_command(EditorCommand::SetClipStyle { clip, style });
+    app.toggle_originals();
+    bench.window.harness.step();
+    let work = checked(&mut bench.window).unwrap().work;
+    assert!(matches!(work, OriginalsWork::Rendering(_)), "{work:?}");
+    assert_ne!(device.state().phase, PlaybackPhase::Playing);
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
+}
+
+/// Кадры посчитаны все, а файл ещё дописывают. Играть с диска пока нечего.
+#[test]
+fn everything_counted_is_not_everything_written() {
+    let mut bench = Bench::new("originals-written");
+    bench.window.seek(0.5);
+    bench.window.press(Modifiers::NONE, Key::I);
+    bench.window.seek(2.5);
+    bench.window.press(Modifiers::NONE, Key::O);
+    bench.window.click("Original");
+    bench.window.settle();
+    bench.draws();
+    does(&mut bench.window, 1.0);
+    says(&mut bench.window, "Original · rendering 100%");
+    let work = checked(&mut bench.window).unwrap().work;
+    assert_eq!(work, OriginalsWork::Rendering(1.0));
+    let device = device(&mut bench.window);
+    assert_ne!(device.state().phase, PlaybackPhase::Playing);
+    bench.finish();
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
 }

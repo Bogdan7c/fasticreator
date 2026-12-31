@@ -8,7 +8,7 @@ use crate::{
     time::MediaRange,
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Ретушь материала.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,24 +32,6 @@ pub struct RetouchShelves<'a> {
 }
 
 impl RetouchShelves<'_> {
-    /// Готово ли всё для отрезка файла `used`. `refused` — с какими файлами не вышло: чистить и прибавлять детали.
-    /// Их ждать незачем.
-    pub fn is_ready(
-        self,
-        mark: RetouchMark,
-        file: &Path,
-        used: MediaRange,
-        refused: [&[PathBuf]; 2],
-    ) -> bool {
-        let is_waited = |refused: &[PathBuf]| !refused.iter().any(|known| known == file);
-        let [noisy, plain] = refused.map(is_waited);
-        let retouch = self.retouch(RetouchMark {
-            clean: mark.clean.filter(|_| noisy),
-            detail: mark.detail.filter(|_| plain),
-        });
-        retouch.is_ready(file, used)
-    }
-
     /// Ретушь по её описанию.
     pub fn retouch(self, mark: RetouchMark) -> Retouch {
         Retouch {

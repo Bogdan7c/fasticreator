@@ -37,15 +37,16 @@ use crate::{
     cache_making::{self, CacheTask, Minder, Stop},
     effect_trial::{HelperJudge, Judge, KnownEffects},
     engine::{
-        ahead::{KnownFootage, KnownFrames, KnownProxies, frames::FramesShelf},
+        ahead::{AheadRules, KnownFootage, KnownFrames, KnownProxies, frames::FramesShelf},
         cache_gate::CacheGates,
         cache_kind::CacheKind,
     },
     session::works::{Served, attention::Attention, underway::Underway},
 };
+use kernel::ProjectTurn;
 use media_engine::playback::Wake;
 use protocol::Refusal;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub(super) fn all() -> Vec<Served> {
     let urgent = turns::Urgent::default();
@@ -57,7 +58,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(tries::Try {
             urgent: urgent.clone(),
         }),
-        Served::by(prepare::Prepare { urgent }),
+        Served::by(prepare::Prepare::beside(urgent)),
     ]
 }
 
@@ -85,6 +86,8 @@ pub struct KnownAhead {
     pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
     pub preparing: turns::Preparing,
+    /// О каком проекте всё это.
+    opened: Arc<Mutex<Option<ProjectTurn>>>,
 }
 
 impl KnownAhead {
@@ -97,7 +100,36 @@ impl KnownAhead {
             frames,
             detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
+            opened: Arc::default(),
         }
+    }
+
+    /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
+    /// новый монтаж, и служба: окна может и не быть.
+    pub fn opens(&self, project: ProjectTurn) {
+        // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *opened;
+        if before.is_some_and(|known| known >= project) {
+            return;
+        }
+        *opened = Some(project);
+        if before.is_some() {
+            self.proxies.forget_project();
+            self.footage.forget_project();
+            self.frames.forget_project();
+        }
+    }
+
+    /// Чем пишут недостающее: формат выбирают настройки и пробы, и без кадра окна он тоже бывает другим.
+    fn writes_with(&self, rules: &AheadRules) {
+        let Some(trials) = self.films.trials() else {
+            return;
+        };
+        let style = rules.style(&trials);
+        self.footage.writes_with(style.format);
+        self.frames.writes_with(style);
+        self.proxies.writes_with(trials.best());
     }
 
     /// Кого звать, когда узнали новое.

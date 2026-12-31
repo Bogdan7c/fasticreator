@@ -12,7 +12,7 @@ use crate::{
     ears::hear_for_motions,
     file_paces::{FileNote, FilePaces},
     format_trials::{FormatTrials, Verdict},
-    helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line},
+    helper_channel::{HelperFailure, HelperMessage, Skipped, Spoken, leave_anyway, to_line},
     mask_making::{clip_cut_by, not_cut_out},
     model::project::Project,
     project_file, recipe_check,
@@ -54,6 +54,7 @@ const MOTION_SHARE_BESIDE_CUTOUTS: f32 = 0.1;
 pub fn run() -> ExitCode {
     let message = match read_task().and_then(|(task, orders)| perform(&task, &orders)) {
         Ok(()) => HelperMessage::Finished,
+        Err(Failure::Skipped(why)) => HelperMessage::Skipped(why),
         Err(Failure::Cancelled) => HelperMessage::Cancelled,
         Err(Failure::Broken(reason)) => HelperMessage::Failed(reason),
     };
@@ -70,6 +71,8 @@ pub fn run() -> ExitCode {
 #[derive(Debug)]
 pub(super) enum Failure {
     Cancelled,
+    /// Ничего не сломалось, но и писать нечего.
+    Skipped(Skipped),
     Broken(HelperFailure),
 }
 

@@ -230,7 +230,10 @@ impl Watch {
             Some(HelperMessage::Cancelled) => RunEvent::Cancelled,
             // Итога не сказано: помощник упал, или его добили.
             Some(
-                HelperMessage::Progress(_) | HelperMessage::Draft(_) | HelperMessage::Unimproved(_),
+                HelperMessage::Progress(_)
+                | HelperMessage::Draft(_)
+                | HelperMessage::Unimproved(_)
+                | HelperMessage::Skipped(_),
             )
             | None => self.after_a_crash(draft.as_ref(), &status),
         };

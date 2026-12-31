@@ -898,10 +898,10 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.engine_ports.ahead().footage.forget_project();
-        self.engine_ports.ahead().frames.forget_project();
+        self.engine_ports
+            .ahead()
+            .opens(self.controller.project_turn());
         self.originals.close();
-        self.proxies.forget_project();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();

@@ -132,5 +132,8 @@ fn state_text(noise: PreparedView) -> Option<String> {
             "Background rendering is off, so noise is removed on export.".to_owned()
         }
         PreparedView::Failed => "Noise cannot be removed from this file.".to_owned(),
+        PreparedView::PartlyFailed => {
+            "Noise could not be removed from some parts of this file.".to_owned()
+        }
     })
 }

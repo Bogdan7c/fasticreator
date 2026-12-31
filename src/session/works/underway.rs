@@ -419,6 +419,25 @@ impl<'a> Underway<'a> {
         }
     }
 
+    /// Спит на паузе, пока правда `is_held`: ждут не видеокарту, а места на диске или чужую работу. Смотрят снова, когда кого-нибудь будит [`Attention`], и не реже чем через
+    /// `looks_every`. `false` — велели остановиться.
+    ///
+    /// [`Attention`]: super::attention::Attention
+    pub fn wait_while(&self, looks_every: Duration, is_held: impl Fn() -> bool) -> bool {
+        let _woken = self.tools().attention.wakes(self.waker());
+        loop {
+            self.look_at_inputs();
+            if self.should_stop() {
+                return false;
+            }
+            if !is_held() {
+                return self.resume();
+            }
+            self.pause();
+            self.sleep(looks_every);
+        }
+    }
+
     fn pause(&self) {
         if !self.is_paused.load(Ordering::Acquire) && self.host.pause_job(self.run).is_ok() {
             self.is_paused.store(true, Ordering::Release);

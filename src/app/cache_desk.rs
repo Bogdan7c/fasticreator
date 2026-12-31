@@ -73,7 +73,7 @@ impl CacheDesk {
                     match outcome {
                         Ok(()) => ready.push(part),
                         // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
-                        Err(Stop::Cancelled | Stop::NotStarted(_)) => {}
+                        Err(Stop::Cancelled | Stop::NotStarted(_) | Stop::Skipped(_)) => {}
                         Err(Stop::Failed(failure)) => {
                             let reason = notices::helper_failure_text(&failure);
                             eprintln!("Края {} не достроены: {reason}", part.source.display());
@@ -158,6 +158,10 @@ impl EditorApp {
         let style = settings.style(&self.format_trials);
         let lacking = self.playback.lacking_edges();
         self.follow_edges(&lacking, style, context);
+        // Планы прежнего проекта забывают раньше, чем покажут новый монтаж.
+        self.engine_ports
+            .ahead()
+            .opens(self.controller.project_turn());
         // Раньше самих вопросов: ответ мог бы прийти раньше, чем службы узнают, что им мешает.
         self.tell_obstacles(self.needs_helper(&lacking, style));
         self.follow_proxies();

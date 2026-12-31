@@ -1,6 +1,6 @@
 //! Как делают то, что готовят впрок: одно дело и всё, чего не хватает монтажу, одно за другим.
 use super::{
-    helper::{self, Pace, Watch},
+    helper::{self, Done, Pace, Watch},
     pieces::{Materials, Piece},
     told::totals_of,
     tries::not_written,
@@ -9,13 +9,13 @@ use super::{
 use crate::{
     engine::{
         ahead::{
-            footage::{FootageJob, FootagePlan, detail_effort},
+            footage::{FileFrames, FootageJob, FootagePlan},
             frames::FrameJob,
             proxies::{ProxyJob, ProxyPlan},
             timeline_of,
         },
         cache_gate::Writing,
-        helper_channel::HelperFailure,
+        helper_channel::{HelperFailure, Skipped},
         refusal::EngineRefusal,
         shelves::Shelves,
         to_media_time,
@@ -28,6 +28,7 @@ use crate::{
 };
 use kernel::reasons;
 use media_engine::{
+    detail::DetailLook,
     films::{FilmCoder, FilmFormat},
     time::{MediaRange, MediaTime},
     timeline::Timeline,
@@ -36,6 +37,7 @@ use protocol::{Refusal, RefusalCode};
 use serde_json::{Map, Value};
 use std::{
     collections::HashSet,
+    path::Path,
     sync::{
         Arc,
         mpsc::{Receiver, TryRecvError},
@@ -45,6 +47,9 @@ use std::{
 
 /// Как часто смотреть, составлен ли план: считает его соседний поток.
 pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
+
+/// Как часто смотреть, не появилось ли места. Обычно об этом позвонят, а это на случай, если место освободили мимо программы.
+const LOOKS_FOR_ROOM_EVERY: Duration = Duration::from_millis(500);
 
 /// Окно говорит, чем помощник занят и сколько осталось.
 struct Seen<'a> {
@@ -68,14 +73,28 @@ impl Drop for Seen<'_> {
     }
 }
 
-/// Делает одно дело и рассказывает памяти, что вышло. Внутренний отказ — о самом деле: повторять его тем же способом незачем.
+/// Чем кончилось одно дело.
+#[derive(Debug)]
+pub(super) enum Ended {
+    Ready,
+    /// В этом месте ничего не нарисовано, и писать нечего.
+    Empty,
+    /// Рано: в кадре не всё посчитано. Досчитают — это будет уже другой кадр.
+    TooEarly,
+    /// То, из чего рисуют, убрали из-под рук. Решать о нём будут заново.
+    Swept,
+    /// Не вышло, и повторять тем же способом незачем.
+    Lost(Refusal),
+}
+
+/// Делает одно дело и рассказывает памяти, что вышло. Отказ — работу остановили.
 pub(super) fn do_one(
     piece: &Arc<Piece>,
     document: &Project,
     pace: Pace,
     underway: &Underway<'_>,
     say: &mut dyn FnMut(f32),
-) -> Result<Result<(), Refusal>, Refusal> {
+) -> Result<Ended, Refusal> {
     let tools = underway.tools();
     let known = &tools.ahead.known;
     let settings = underway.settings();
@@ -91,7 +110,7 @@ pub(super) fn do_one(
         Err(reason) => {
             let failure = HelperFailure::from(reason);
             lost(piece, &failure, underway);
-            return Ok(Err(not_made(piece, &failure)));
+            return Ok(Ended::Lost(not_made(piece, &failure)));
         }
     };
     let seen = Seen {
@@ -109,14 +128,16 @@ pub(super) fn do_one(
             Err(refusal) if refusal.reason.as_deref() == Some(reasons::HELPER_NOT_STARTED) => {
                 let failure = HelperFailure::from("The helper did not start".to_owned());
                 lost(piece, &failure, underway);
-                return Ok(Err(refusal));
+                return Ok(Ended::Lost(refusal));
             }
             made => made?,
         };
         let timing = known.preparing.ends();
         let was_cleared = || eras_of(piece, underway) != before;
         match made {
-            Ok(()) => {
+            Ok(Done::Skipped(Skipped::Empty)) => return Ok(Ended::Empty),
+            Ok(Done::Skipped(Skipped::TooEarly)) => return Ok(Ended::TooEarly),
+            Ok(Done::Written) => {
                 // Пока смотрят и рассказывают, полку не чистят. Почистили раньше — готового уже нет, и делают снова.
                 let Some(_writing) = hold_shelf(piece, underway) else {
                     return Err(left());
@@ -126,23 +147,23 @@ pub(super) fn do_one(
                     tools.media.memory.cache.has_grown();
                 }
                 if arrived(piece, &kept, underway) || !was_cleared() {
-                    let effort = effort_of(piece, document);
+                    let files = FileFrames::of(document);
+                    let effort = effort_of(piece, |file, look| files.detail_effort(file, look));
                     if let (Some(timing), Some(effort)) = (timing, effort) {
                         known.detail_pace.learn(effort, timing);
                     }
-                    return Ok(Ok(()));
+                    return Ok(Ended::Ready);
                 }
             }
             // Из-под рук убрали то, из чего он делал: ни файл, ни формат не виноваты. Кадры без этих плёнок были бы уже другими, и решать о них будут заново.
             Err(_) if was_cleared() => {
                 if matches!(**piece, Piece::Frames(_) | Piece::UnseenFrames(_)) {
-                    // О такой неудаче не помнят.
-                    return Ok(Err(Refusal::new(RefusalCode::Busy)));
+                    return Ok(Ended::Swept);
                 }
             }
             Err(failure) => {
                 lost(piece, &failure, underway);
-                return Ok(Err(not_made(piece, &failure)));
+                return Ok(Ended::Lost(not_made(piece, &failure)));
             }
         }
     }
@@ -155,12 +176,25 @@ fn eras_of(piece: &Piece, underway: &Underway<'_>) -> Vec<u64> {
     shelves.map(|shelf| gates.era(shelf)).collect()
 }
 
-/// Готовить дальше — значит выбрасывать нужное. Об этом говорит и окно, а без него служба смотрит сама.
 pub(super) fn is_cache_full(underway: &Underway<'_>) -> bool {
     let tools = underway.tools();
-    let limit = underway.settings().media.cache.limit;
-    let is_told = tools.ahead.known.preparing.obstacles().is_cache_full;
-    is_told || tools.media.memory.cache.is_full(limit)
+    let preparing = &tools.ahead.known.preparing;
+    preparing.is_cache_full(&tools.media.memory.cache)
+}
+
+/// Ждёт места в кеше. Отказ — работу остановили.
+pub(super) fn wait_for_room(underway: &Underway<'_>) -> Result<(), Refusal> {
+    let has_room = underway.wait_while(LOOKS_FOR_ROOM_EVERY, || is_cache_full(underway));
+    has_room.then_some(()).ok_or_else(left)
+}
+
+/// Что делать, если кеш полон, а сделано не всё.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WhenFull {
+    /// Кончить и сказать, чего не хватает.
+    Ends,
+    /// Ждать места: этого просил человек, и просьба живёт до конца.
+    Waits,
 }
 
 /// `None` — велели остановиться раньше, чем полка освободилась.
@@ -178,6 +212,8 @@ fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
     match piece {
         Piece::Footage(job, _) => {
             known.footage.arrived(job, kept);
+            // Кадры рисуют по этим файлам.
+            known.frames.sources_arrived();
             match job {
                 FootageJob::Clean(part) => kept.clean.has(part),
                 FootageJob::Detail(part) => kept.detail.has(part),
@@ -216,7 +252,7 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
             let source = job.source().display();
             eprintln!("{:?} для {source} не вышло: {failure:?}", job.kind());
             suspect(style.format, failure, underway);
-            known.footage.lost(job, style.format);
+            known.footage.lost(job, style.format, failure);
         }
         Piece::Proxy(ProxyJob::Weigh { source, .. }) => {
             eprintln!("Файл {} не измерен: {failure:?}", source.display());
@@ -282,11 +318,14 @@ fn not_made(piece: &Piece, failure: &HelperFailure) -> Refusal {
 }
 
 /// Труд одного куска с деталями. `None` — дело не о них, или о файле ничего не известно.
-pub fn effort_of(piece: &Piece, document: &Project) -> Option<f64> {
+pub fn effort_of(
+    piece: &Piece,
+    detail_effort: impl Fn(&Path, DetailLook) -> Option<f64>,
+) -> Option<f64> {
     let Piece::Footage(FootageJob::Detail(part), _) = piece else {
         return None;
     };
-    detail_effort(document, &part.source, part.look)
+    detail_effort(&part.source, part.look)
 }
 
 /// Готовит всё, чего не хватает этому монтажу, одно за другим: сперва улучшенные файлы, потом лёгкие копии.
@@ -305,7 +344,9 @@ pub(super) fn do_everything(document: &Project, underway: &Underway<'_>) -> Resu
         pieces.extend(copies);
         Ok((pieces, totals_of(&footage, &proxies)))
     };
-    let totals = work.one_by_one(&lacking, &mut |share| underway.report(share))?;
+    let totals = work.one_by_one(&lacking, WhenFull::Ends, &mut |share| {
+        underway.report(share)
+    })?;
     Ok(told(totals))
 }
 
@@ -345,6 +386,7 @@ impl<'a> Work<'a> {
     pub fn one_by_one(
         &self,
         lacking: &dyn Fn() -> Result<Lacking, Refusal>,
+        when_full: WhenFull,
         say: &mut dyn FnMut(f32),
     ) -> Result<Vec<Value>, Refusal> {
         let mut tried = HashSet::new();
@@ -353,6 +395,11 @@ impl<'a> Work<'a> {
             let next = pieces
                 .into_iter()
                 .find(|piece| !tried.contains(&piece.key()));
+            if next.is_some() && when_full == WhenFull::Waits && is_cache_full(self.underway) {
+                wait_for_room(self.underway)?;
+                // Пока ждали, могло перемениться всё.
+                continue;
+            }
             let next = next.filter(|_| !is_cache_full(self.underway));
             let Some(piece) = next else {
                 return Ok(totals);
@@ -373,7 +420,8 @@ impl<'a> Work<'a> {
         let style = style.style(&tools.workshop.for_file()?.trials);
         let asked = (Arc::clone(&self.montage), self.within);
         let known = &tools.ahead.known.footage;
-        let plan = self.answer(&known.plan_of(asked, &self.shelves, style.format))?;
+        let plan =
+            self.answer(&known.plan_of(asked, self.document, &self.shelves, style.format))?;
         let jobs = plan.in_order(self.playhead()).into_iter();
         let pieces = jobs.map(|job| Piece::Footage(job, style)).collect();
         Ok((pieces, plan))

@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     cache_making::CacheTask,
-    engine::cache_kind::CacheKind,
+    engine::{
+        ahead::frames::{Verdict, WhichFrames},
+        cache_kind::CacheKind,
+    },
     model::{
         clip_style::ClipStyle,
         detail::DetailCare,
@@ -29,6 +32,7 @@ use kernel::Opened;
 use media_engine::{
     denoise::CleanPart,
     detail::DetailPart,
+    films::FilmFormat,
     smooth::SmoothPart,
     time::{MediaRange, MediaTime},
 };
@@ -43,7 +47,19 @@ enum Asks {
 impl Lab {
     /// Две секунды файла, снятого вдвое медленнее показа.
     fn with_footage(asks: Asks) -> Self {
+        Self::with_long_footage(asks, 2.0)
+    }
+
+    fn with_long_footage(asks: Asks, length: f64) -> Self {
         let lab = Self::new();
+        lab.opens_footage(asks, length);
+        lab.bench.chosen.lock().unwrap().calm = Duration::from_millis(1);
+        lab
+    }
+
+    /// Открывает проект с этим файлом: новый, даже если такой уже был открыт.
+    fn opens_footage(&self, asks: Asks, length: f64) {
+        let lab = self;
         let file = lab.folder.path().join("street.mp4");
         std::fs::write(&file, "video").unwrap();
         let mut film = Project::new(Default::default());
@@ -53,7 +69,7 @@ impl Lab {
             .with_path(file.to_str().unwrap());
         let media = film.add_source(source).unwrap();
         let track = film.add_track(TrackKind::Video, "V1");
-        let range = TimeRange::new(Time::ZERO, seconds(2.0)).unwrap();
+        let range = TimeRange::new(Time::ZERO, seconds(length)).unwrap();
         let half = Speed::from_multiplier(0.5).unwrap();
         let clip = ClipSpec::media("street.mp4", media, range, Time::ZERO, half);
         let clip = film.add_clip(track, clip).unwrap();
@@ -73,8 +89,14 @@ impl Lab {
         film.set_clip_style(clip, style, &Knowledge::default())
             .unwrap();
         lab.bench.host.open(Opened::new(film)).unwrap();
-        lab.bench.chosen.lock().unwrap().calm = Duration::from_millis(1);
-        lab
+    }
+
+    /// Каким форматом велено писать это дело.
+    fn format_of(&self, number: usize) -> FilmFormat {
+        match self.waits_for(number) {
+            CacheTask::Clean { style, .. } => style.format,
+            other => panic!("ждали чистки: {other:?}"),
+        }
     }
 
     fn cleans(&self, number: usize) -> CleanPart {
@@ -147,9 +169,12 @@ fn a_file_that_cannot_be_cleaned_does_not_stop_the_rest() {
     lab.details(2);
     assert_eq!(lab.reads(CLIPS)[0]["state"], "failed");
     lab.fails();
-    lab.draws(3);
+    // Неудача первого куска о втором ничего не говорит.
+    lab.details(3);
     lab.fails();
-    lab.waits_for(4);
+    lab.draws(4);
+    lab.fails();
+    lab.waits_for(5);
     lab.fails();
     let JobState::Done { result } = lab.bench.ended(job) else {
         panic!("неудача одного шага не должна срывать просьбу");
@@ -237,4 +262,84 @@ fn footage_waits_for_the_export_unless_originals_are_checked() {
         ..Default::default()
     });
     lab.cleans(1);
+}
+
+/// Окно показало монтаж и свернулось: кадров у него больше нет. Каждое готовое дело всё равно ведёт к следующему, и цепочка доходит до готовых кадров.
+#[test]
+fn a_hidden_window_does_not_stop_the_chain() {
+    let lab = Lab::with_footage(Asks::Everything);
+    lab.bench.chosen.lock().unwrap().proxies.in_use = false;
+    lab.wants(WhichFrames::Everything);
+    lab.shows();
+    lab.puts_clean(1);
+    for number in [2, 3] {
+        let part = lab.details(number);
+        lab.shelves.detail.keep_unmade(&part).unwrap();
+        lab.ends(Ok(()));
+    }
+    let part = lab.draws(4);
+    lab.shelves.smooth.keep_unpainted(&part).unwrap();
+    lab.ends(Ok(()));
+    let film = lab.film_at(5);
+    lab.renders(&film, film.print().unwrap());
+    let known = &lab.known().frames;
+    until("готовые кадры", || {
+        let plan = known.settled();
+        plan.is_some_and(|plan| plan.count(Verdict::Ready) == 1)
+    });
+    lab.stays_with(5);
+}
+
+/// Формат видеокарты не дался, и проба это подтвердила. Другим пишут сразу, хотя окно свёрнуто и о пробе не слышало.
+#[test]
+fn another_format_is_taken_without_a_frame_of_the_window() {
+    let lab = Lab::with_footage(Asks::CleanOnly);
+    lab.shows();
+    let part = lab.cleans(1);
+    assert_eq!(lab.format_of(1), FilmFormat::Hevc);
+    lab.fails();
+    assert!(matches!(lab.waits_for(2), CacheTask::Trial { .. }));
+    lab.fails();
+    assert_eq!(lab.cleans(3), part);
+    assert_ne!(lab.format_of(3), FilmFormat::Hevc);
+}
+
+/// Не вышел один кусок — остальные куски того же файла тут ни при чём.
+#[test]
+fn a_failed_piece_does_not_give_up_the_rest_of_the_file() {
+    let lab = Lab::with_long_footage(Asks::CleanOnly, 16.0);
+    lab.bench.chosen.lock().unwrap().proxies.in_use = false;
+    let job = lab.bench.orders(lab.bench.owner, PREPARE, json!({}));
+    let first = lab.cleans(1);
+    lab.fails();
+    let next = lab.cleans(2);
+    assert_ne!(next.number, first.number);
+    lab.puts_clean(2);
+    let JobState::Done { result } = lab.bench.ended(job) else {
+        panic!("неудача одного куска не должна срывать просьбу");
+    };
+    let clean = &result.unwrap()["prepared"][0];
+    let numbers = ["ready", "missing", "failed_clips"].map(|name| clean[name].as_u64().unwrap());
+    assert_eq!(numbers, [1, 0, 1]);
+}
+
+/// Не вышло, причину устранили и открыли другой проект с тем же файлом: пробуют снова. А в прежнем проекте сами второй раз не начинают.
+#[test]
+fn a_failure_is_forgotten_with_the_project() {
+    let lab = Lab::with_footage(Asks::CleanOnly);
+    {
+        let mut chosen = lab.bench.chosen.lock().unwrap();
+        chosen.ahead.format = Some(FilmFormat::Hevc);
+        chosen.proxies.in_use = false;
+    }
+    lab.shows();
+    let part = lab.cleans(1);
+    lab.fails();
+    assert!(matches!(lab.waits_for(2), CacheTask::Trial { .. }));
+    lab.ends(Ok(()));
+    lab.shows();
+    lab.stays_with(2);
+    lab.opens_footage(Asks::CleanOnly, 2.0);
+    lab.shows();
+    assert_eq!(lab.cleans(3), part);
 }

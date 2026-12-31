@@ -30,10 +30,6 @@ impl ProxyDesk {
         self.known.shelf()
     }
 
-    pub(super) fn forget_project(&self) {
-        self.known.forget_project();
-    }
-
     /// По чему сейчас идёт монтаж. `None` — то так, то этак или ещё считают: судить о скорости рано.
     pub(super) fn footage(&self) -> Option<Footage> {
         self.known.settled()?.footage()
@@ -67,7 +63,6 @@ impl EditorApp {
         let obstacles = Obstacles {
             shows: Some(self.controller.project_turn()),
             is_being_set_up: self.state.settings.is_open(),
-            is_cache_full: self.is_cache_full(),
             // Ленты кадров и миниатюры рисует та же видеокарта.
             reads_files: !self.media.is_idle(),
             window_needs_helper,

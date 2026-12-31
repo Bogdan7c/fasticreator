@@ -7,6 +7,7 @@ use crate::{
     broken_physics::PhysicsGuard,
     frame_costs::{Footage, FrameCosts, SeenAs},
     frame_look::FrameLook,
+    helper_channel::Skipped,
     model::knowledge::Knowledge,
     plan::Purpose,
     refusal::EngineRefusal,
@@ -21,9 +22,6 @@ use media_engine::{
 };
 use std::sync::{Arc, atomic::AtomicBool};
 
-/// Кусок нарисовать можно, но не сейчас.
-const NOT_COUNTED: &str = "Something in these frames is still being prepared";
-
 pub fn make(
     gpu: &Gpu,
     task: &FramesTask,
@@ -37,12 +35,10 @@ pub fn make(
         None => {
             let part = SurveyedPart::alone(timeline, task.part);
             if part.is_waiting {
-                // Кадр без того, что ещё досчитывают, показали бы и потом.
-                return Err(NOT_COUNTED.to_owned().into());
+                return Err(Failure::Skipped(Skipped::TooEarly));
             }
             let Some(print) = part.whole() else {
-                // В куске ничего не нарисовано.
-                return Ok(());
+                return Err(Failure::Skipped(Skipped::Empty));
             };
             print
         }

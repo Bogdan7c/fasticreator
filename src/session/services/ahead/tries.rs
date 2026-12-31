@@ -85,7 +85,7 @@ impl Craft for Try {
             recipe: recipe.clone(),
         };
         let tried = match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
-            Ok(()) => recipe_check::last(&recipe).map_or_else(
+            Ok(_) => recipe_check::last(&recipe).map_or_else(
                 || Tried::Fails("The result was not saved".to_owned().into()),
                 Tried::Works,
             ),

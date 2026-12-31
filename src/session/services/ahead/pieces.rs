@@ -13,7 +13,7 @@ use crate::{
     },
     model::project::Project,
 };
-use media_engine::{detail::DetailLook, films::FilmStyle, stacks::StackPrint, timeline::PixelSize};
+use media_engine::{detail::DetailLook, films::FilmStyle, stacks::StackOrder, timeline::PixelSize};
 use std::path::Path;
 
 /// Плёнки, из которых рисуют готовые кадры.
@@ -118,9 +118,9 @@ impl Piece {
     }
 
     /// Какой кусок каких кадров рисуют. `None` — дело не о них, или каким он выйдет, ещё неизвестно.
-    pub const fn drawn(&self) -> Option<(FramesShelf, StackPrint)> {
+    pub const fn drawn(&self) -> Option<(FramesShelf, StackOrder)> {
         match self {
-            Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, order.print)),
+            Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, *order)),
             _ => None,
         }
     }

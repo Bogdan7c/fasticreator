@@ -11,13 +11,13 @@ use crate::{
         ahead::frames::{FramesShelf, WhichFrames},
         cache_kind::CacheKind,
         frame_costs::{Footage, FrameCosts, SeenAs},
-        helper_channel::HelperFailure,
+        helper_channel::{HelperFailure, Skipped},
         refusal::EngineRefusal,
     },
     model::{
         clip_style::ClipStyle,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, Speed, TrackKind},
+        project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
         time::TimeRange,
     },
     session::services::ahead::{
@@ -80,7 +80,7 @@ impl Lab {
         self.ends(Ok(()));
     }
 
-    fn film_at(&self, number: usize) -> FramesTask {
+    pub(super) fn film_at(&self, number: usize) -> FramesTask {
         match self.waits_for(number) {
             CacheTask::Frames(task) => task,
             other => panic!("ждали кадров: {other:?}"),
@@ -88,7 +88,7 @@ impl Lab {
     }
 
     /// Помощник дописал кусок. Каким он вышел, говорит `print`: задание называет отпечаток не всегда.
-    fn renders(&self, task: &FramesTask, print: StackPrint) {
+    pub(super) fn renders(&self, task: &FramesTask, print: StackPrint) {
         self.puts(task.shelf, &task.order(print));
         self.ends(Ok(()));
     }
@@ -168,6 +168,69 @@ fn a_program_renders_a_range_without_a_window() {
     assert_eq!((task.part, task.shelf), (2, FramesShelf::Originals));
     lab.fails();
     assert_eq!(counts(&lab.row(job)), [0, 0, 1, 0]);
+}
+
+/// Между клипами пусто, и рисовать там нечего. Готовым такое место не называют: на полке ничего не прибавилось.
+#[test]
+fn an_empty_place_is_not_called_ready() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    let clips = lab.bench.document().tracks()[0].clips()[..2].to_vec();
+    lab.bench.person(EditorCommand::DeleteClips {
+        clips: clips.iter().map(|clip| clip.id()).collect(),
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    });
+    // Последний клип начинается с восьмой секунды, а до него теперь пусто.
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "2s"));
+    lab.film_at(1);
+    // Так отвечает помощник, когда соберёт монтаж и увидит, что рисовать нечего.
+    lab.ends(Err(Stop::Skipped(Skipped::Empty)));
+    let row = lab.row(job);
+    assert_eq!((&row["empty"], counts(&row)), (&json!(1), [0, 0, 0, 0]));
+}
+
+/// Кадру не хватает маски, а вырезать её никто не собирается. Ждать нечего, и готовым такой кусок не называют.
+#[test]
+fn what_nobody_counts_is_named_missing() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("1s", "2s"));
+    lab.film_at(1);
+    lab.ends(Err(Stop::Skipped(Skipped::TooEarly)));
+    assert_eq!(counts(&lab.row(job)), [0, 1, 0, 0]);
+    assert_eq!(lab.started(), 1);
+}
+
+/// Кеш полон, и рисовать отрезок некуда. Просьба не пропадает: она ждёт места и берётся за дело сама, как только оно появилось.
+#[test]
+fn a_range_waits_for_room() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.fills_cache(true);
+    let order = || {
+        lab.bench
+            .orders(lab.bench.owner, PREPARE, range("1s", "2s"))
+    };
+    let job = order();
+    lab.stays_with(0);
+    assert!(!lab.bench.job(job).state.is_over(), "просьба ждёт места");
+    assert!(matches!(lab.bench.job(job).state, JobState::Paused));
+    lab.fills_cache(false);
+    lab.film_at(1);
+    lab.ends(Ok(()));
+    assert_eq!(counts(&lab.row(job)), [1, 0, 0, 0]);
+    // Ждать можно сколько угодно, но «Стоп» слышат и тут.
+    lab.fills_cache(true);
+    let job = order();
+    lab.stays_with(1);
+    let session = lab.bench.host.session();
+    session.cancel_job(lab.bench.owner, job).unwrap();
+    assert!(matches!(lab.bench.ended(job), JobState::Cancelled));
 }
 
 /// Отрезка в монтаже нет, готовые кадры выключены, такого монтажа не бывает: отказывают сразу и по имени.

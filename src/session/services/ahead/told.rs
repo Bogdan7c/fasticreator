@@ -12,9 +12,12 @@ use crate::{
         to_project_time,
     },
     model::time::TimeRange,
-    session::works::craft::Telling,
+    session::{services::media::cache::CacheShelf, works::craft::Telling},
 };
-use media_engine::{stacks::StackPrint, time::MediaRange};
+use media_engine::{
+    stacks::{StackOrder, StackPrint},
+    time::MediaRange,
+};
 use operations::wire::{Wire as _, time::Span};
 use protocol::{ActsOn, Right, Value};
 use serde_json::json;
@@ -61,18 +64,23 @@ pub(super) fn frames_total(plan: &FramesPlan) -> Value {
 }
 
 /// Какие кадры рисуют на эту полку прямо сейчас и какая доля готова.
-pub fn rendering(preparing: &Preparing, on: FramesShelf) -> Option<(StackPrint, f32)> {
+pub fn rendering(preparing: &Preparing, on: FramesShelf) -> Option<(StackOrder, f32)> {
     let running = preparing.running()?;
-    let (shelf, print) = running.piece.drawn()?;
-    (shelf == on).then_some((print, running.progress))
+    let (shelf, order) = running.piece.drawn()?;
+    (shelf == on).then_some((order, running.progress))
+}
+
+fn rendered_print(preparing: &Preparing, on: FramesShelf) -> Option<(StackPrint, f32)> {
+    rendering(preparing, on).map(|(order, share)| (order.print, share))
 }
 
 /// По строке на каждый кусок, которого коснулась подготовка: сперва обычный показ, потом отрезок, который проверяют по исходникам.
-pub fn frames_of(plan: &FramesPlan, preparing: &Preparing) -> Vec<Value> {
+pub fn frames_of(plan: &FramesPlan, preparing: &Preparing, cache: &CacheShelf) -> Vec<Value> {
     let obstacles = preparing.obstacles();
+    let is_cache_full = preparing.is_cache_full(cache);
     let row = |shelf: FramesShelf, (range, readiness): (MediaRange, Readiness)| {
         let range = TimeRange::assume(to_project_time(range.start), to_project_time(range.end));
-        let is_stuck = obstacles.is_cache_full && shelf == FramesShelf::Playback;
+        let is_stuck = is_cache_full && shelf == FramesShelf::Playback;
         let (state, share) = match readiness {
             Readiness::Ready => ("ready", 1.0),
             Readiness::Rendering(share) => ("rendering", share),
@@ -86,11 +94,11 @@ pub fn frames_of(plan: &FramesPlan, preparing: &Preparing) -> Vec<Value> {
             "ready": share,
         })
     };
-    let playback = plan.readiness(rendering(preparing, FramesShelf::Playback));
+    let playback = plan.readiness(rendered_print(preparing, FramesShelf::Playback));
     let playback = playback.into_iter();
     let playback = playback.map(|part| row(FramesShelf::Playback, part));
     let checked = obstacles.checks.map(|range| {
-        let now = rendering(preparing, FramesShelf::Originals);
+        let now = rendered_print(preparing, FramesShelf::Originals);
         plan.originals_readiness(range, now)
     });
     let checked = checked.into_iter().flatten();
