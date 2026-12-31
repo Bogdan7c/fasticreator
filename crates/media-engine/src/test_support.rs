@@ -24,6 +24,16 @@ pub const CANVAS: PixelSize = PixelSize {
     height: 360,
 };
 
+/// Проверке было нечем проверить (нет шрифта, устройства): строка идёт прямо в поток ошибок, мимо захвата libtest, и
+/// прогон `cargo xtask check` собирает такие в список «НЕ ПРОВЕРЕНО», а не считает пройденными.
+pub fn not_checked(why: &str) {
+    std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!("НЕ ПРОВЕРЕНО: {why}\n"),
+    )
+    .expect("поток ошибок открыт");
+}
+
 /// Видеокарта проверок. Нарушения правил Vulkan ищет строгая проверка; для замеров скорости
 /// её выключает `FASTICREATOR_GPU_CHECK=0`.
 pub fn gpu() -> gpu::Gpu {

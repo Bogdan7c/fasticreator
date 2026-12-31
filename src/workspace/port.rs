@@ -170,7 +170,7 @@ impl Readings for SettingsPort {
                 LIST,
                 "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть. О закрытых сказано, что они есть и почему закрыты.",
                 json!({}),
-                json!({ "type": "array", "items": { "type": "object" } }),
+                listed_shape(),
                 &[],
             ),
             reading(
@@ -424,6 +424,24 @@ fn settled(setting: &Setting, value: &Value, asked: &Asked) -> Result<Value, Ref
         Value::Array(_) => paths_in(value).into_iter().map(text).collect(),
         other => Ok(other.clone()),
     }
+}
+
+/// Что отдаёт `settings.list`: по настройке на строку, с именами полей из [`described`].
+fn listed_shape() -> Value {
+    json!({ "type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "name": { "type": "string" },
+            "summary": { "type": "string" },
+            "applies": { "enum": ["at_once", "after_restart"] },
+            "page": { "type": "string", "description": "Страница окна настроек, где лежит та же ручка." },
+            "access": { "enum": ["open", "owner_only", "place"] },
+            "why": { "type": "string", "description": "Почему настройку меняет только хозяин." },
+            "schema": { "type": "object", "additionalProperties": true, "description": "Каким бывает значение." },
+            "also_needs": { "type": "string", "description": "Право, без которого это место не назвать." },
+        },
+        "required": ["name", "summary", "applies", "access"],
+    } })
 }
 
 /// Описание одной настройки. Имена здесь — часть языка: по ним чужая программа строит свою форму.

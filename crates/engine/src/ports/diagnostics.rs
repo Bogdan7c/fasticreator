@@ -3,6 +3,7 @@
 //! Ничего нового ради клиента не считают и не копят: каждый ответ собран из того, что уже есть, в его же потоке. Числа и
 //! происшествия открывает право `read_telemetry`, сами записи — `read_deep`.
 use super::{
+    answers,
     captures::{self, CAPTURES},
     chains::{self, CHAIN},
     input,
@@ -539,6 +540,25 @@ impl Actions for Diagnostics {
     }
 }
 
+/// Какие поля отвечает каждое чтение этого порта.
+fn answer_of(id: &str) -> Value {
+    match id {
+        STATUS => answers::status(),
+        INCIDENTS => answers::incidents(),
+        REPORT => answers::report(),
+        JOURNAL => answers::journal(),
+        CHAIN => answers::chain(),
+        EXPLAIN => answers::explain(),
+        CAPTURES => answers::captures(),
+        CONTENTS => answers::contents(),
+        MEMORY => answers::memory(),
+        CACHE => answers::cache(),
+        PHYSICS => answers::physics(),
+        // Новое чтение без полей проверка описания программы не пропустит.
+        _ => json!({ "type": "object" }),
+    }
+}
+
 fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability {
     let of_black_box = id.starts_with("diagnostics.");
     let refusals: &[&str] = match id {
@@ -557,7 +577,7 @@ fn described(id: &str, summary: &str, input: Value, right: Right) -> Capability 
         kind: CapabilityKind::Query,
         summary: summary.to_owned(),
         input,
-        output: json!({ "type": if id == INCIDENTS { "array" } else { "object" } }),
+        output: answer_of(id),
         rights: vec![right],
         // Журнал, память и кеш у программы одни на все ветки. Про ветку спрашивает только физика.
         acts_on: if id == PHYSICS {

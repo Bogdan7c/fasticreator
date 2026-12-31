@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stock::MixedBlock;
+use trace::PlanId;
 
 mod callback;
 mod card;
@@ -99,6 +100,8 @@ struct Order {
     /// Номер запуска: новый велит начать с `position`.
     start: u64,
     content: u64,
+    /// План, по которому собран этот монтаж: по нему в журнале видно, что правка дошла до звука.
+    plan: PlanId,
     rate: f64,
     /// Куда чёрный ящик просил складывать сведённое.
     tape: Option<Arc<SoundTape>>,
@@ -136,6 +139,8 @@ struct SoundRoom<'a, H: CardHost> {
     /// Номер запуска, для которого всё готово.
     ready_start: u64,
     content: u64,
+    /// О каком плане уже сказано, что его звук отдан карте.
+    handed: Option<PlanId>,
     block: MixedBlock,
     /// Внутри какого куска сейчас сводят.
     work: CurrentWork,
@@ -170,6 +175,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             has_complained: false,
             ready_start: 0,
             content: 0,
+            handed: None,
             block: MixedBlock::silent(),
         }
     }
@@ -196,6 +202,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
                     position: session.position(Instant::now()),
                     start: session.start_number(),
                     content: session.content_number(),
+                    plan: session.plan_number(),
                     rate,
                     tape: session.sound_tape(),
                 });
@@ -383,6 +390,10 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
                 tape.hear(self.block.heard(), order.start, format, Instant::now());
             }
             device.stock.put(&self.block);
+            if self.handed != Some(order.plan) {
+                journal::sound_handed(order.plan);
+                self.handed = Some(order.plan);
+            }
             self.watch.look(self.speakers.report(), done);
             let prefilled = device.stock.frames() as f64 >= sample_rate * PREFILL_SECONDS;
             let mut session = self.shared.lock();

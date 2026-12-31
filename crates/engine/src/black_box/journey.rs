@@ -7,12 +7,13 @@ use recorder::{Entry, Fired, Kin, Signal, Story, TriggerKind};
 use std::{num::NonZeroUsize, time::Duration};
 use trace::Id;
 
-/// Чем кончается путь, лучшее первым: система показа кадр прошла, хотя бы приняла его, он отдан чужой программе, файл готов.
-/// Увидел ли картинку человек, не знает никто.
+/// Чем кончается путь, лучшее первым: система показа кадр прошла, хотя бы приняла его, он отдан чужой программе, звук отдан
+/// звуковой карте, файл готов. Увидел ли картинку и услышал ли звук человек, не знает никто.
 pub const ARRIVALS: &[&str] = &[
     "card.present.passed",
     "card.present.accepted",
     "clients.frame",
+    "sound.handed",
     "export.finished",
     "project.saved",
 ];
