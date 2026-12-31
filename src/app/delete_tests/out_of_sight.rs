@@ -60,6 +60,9 @@ fn roads(kind: Kind) -> &'static [Road] {
         Kind::Transition | Kind::Marker | Kind::Range | Kind::TableCells => &[NO_TIMELINE],
         Kind::Keys => &[
             NO_TIMELINE,
+            ("свернули ряды", |bench| {
+                bench.app().state.toggle_key_panel();
+            }),
             ("открыли другую кривую", |bench| {
                 let clip = bench.hosts.path;
                 let parameter = StyleParameter::Rotation.into();
@@ -127,6 +130,7 @@ impl Bench {
             ..app.workspace.memory().scopes
         };
         app.workspace.set_scopes(scopes);
+        app.state.timeline.keys.open();
         app.state.timeline.keys.view = KeyView::Keys;
         app.state.timeline.notes.choices.open = true;
         app.state.library.query.search.clear();

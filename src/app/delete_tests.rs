@@ -44,6 +44,7 @@ use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
 use sound::{Anchor, Beat};
 
+mod collapsed;
 mod elsewhere;
 mod let_go;
 mod out_of_sight;
