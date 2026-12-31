@@ -41,6 +41,7 @@ use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, t
 const SAVE_WAIT_STEPS: usize = 2_000;
 
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
+mod any_life;
 mod asked;
 mod branding;
 mod close;
@@ -150,6 +151,15 @@ fn edit_document(
 
 // Дожидаемся ответа диска: пишут и читают проект свои потоки, независимо от кадров теста.
 fn wait_for_save(app: &mut EditorApp) {
+    // Отсутствие ответа — ошибка теста, а не рабочее состояние.
+    assert!(
+        settles(app),
+        "фоновая запись не завершилась за отведённое время"
+    );
+}
+
+/// То же, а не дождались — решает тот, кто спросил.
+fn settles(app: &mut EditorApp) -> bool {
     // Ждём ограниченное время: вечно висящий поток означает ошибку теста.
     for _ in 0..SAVE_WAIT_STEPS {
         // У свободного писаря рассказано уже всё, и ближайший кадр это разберёт.
@@ -161,13 +171,12 @@ fn wait_for_save(app: &mut EditorApp) {
             || app.save.opening().is_some()
             || app.controller.save_in_progress();
         if !was_writing && !is_writing && !app.controller.is_counting() {
-            return;
+            return true;
         }
         // Даём потоку время на запись файла.
         std::thread::sleep(Duration::from_millis(1));
     }
-    // Отсутствие ответа — ошибка теста, а не рабочее состояние.
-    panic!("фоновая запись не завершилась за отведённое время");
+    false
 }
 
 impl EditorApp {
