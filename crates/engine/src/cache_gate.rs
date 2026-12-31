@@ -57,11 +57,6 @@ impl CacheGates {
         self.shelves()[kind as usize].era
     }
 
-    /// То же обо всех полках сразу: стало другим — какую-то из них очищали.
-    pub fn eras(&self) -> u64 {
-        self.shelves().iter().map(|gate| gate.era).sum()
-    }
-
     /// Занимает для экспорта все полки, откуда он берёт готовое, пока жив ответ. Ни очистка, ни уборка их не тронут, а начатая раньше уступит. Никого не ждёт и на диск не ходит:
     /// звать можно и под кадром, в тот миг, когда просьбу взяли в очередь.
     pub fn keep_for_export(&self) -> KeptForExport {
@@ -288,7 +283,11 @@ mod tests {
                 assert!(Instant::now() < deadline, "полку так и не закрыли");
                 thread::yield_now();
             }
-            assert_eq!(gates.eras(), 0, "полку ещё пишут, и стирать рано");
+            assert_eq!(
+                gates.era(CacheKind::Cutouts),
+                0,
+                "полку ещё пишут, и стирать рано"
+            );
             drop(gates.write(CacheKind::Frames, &never).unwrap());
             drop(writing);
             let closed = clearing.join().unwrap().unwrap();

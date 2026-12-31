@@ -161,6 +161,43 @@ fn the_storage_page_shows_and_clears_what_is_on_disk() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// Маски очистили, и их тут же считают заново: плёнка растёт кадр за кадром, и работа об этом ещё ничего не сказала. Пока страница открыта, числа на ней идут за диском, и очистить
+/// можно снова. Ушли на другую страницу и вернулись — показано нынешнее.
+#[test]
+fn the_storage_page_follows_the_disk_while_it_is_open() {
+    let home = std::env::temp_dir().join(format!("fasticreator-storage-{}", std::process::id()));
+    let masks = home.join(CacheKind::Cutouts.folder());
+    std::fs::create_dir_all(&masks).unwrap();
+    let film = masks.join("00000000000000aa");
+    std::fs::write(&film, vec![0; 2_500_000]).unwrap();
+    let mut window = Window::with_cache(home.clone());
+    let context = window.harness.ctx.clone();
+    let open = EditorActionRequest::OpenSettings;
+    window.app().invoke_editor_action(open, &context);
+    window.app().state.settings.page = SettingsPage::Storage;
+    let shows = |text: &'static str| {
+        move |window: &mut Window| window.harness.query_by_label(text).is_some()
+    };
+    window.wait_until("первого взгляда", shows("2.5 MB"));
+    window.click("Clear");
+    window.wait_until("очистки", |window| {
+        let known = window.app().state.settings.cache;
+        known.is_some_and(|usage| usage.whole() == 0)
+    });
+
+    std::fs::write(&film, vec![0; 4_000_000]).unwrap();
+    window.wait_until("полка выросла", shows("4.0 MB"));
+    window.click("Clear");
+    window.wait_until("очистили и новое", |_| !film.exists());
+
+    std::fs::write(&film, vec![0; 1_500_000]).unwrap();
+    window.app().state.settings.page = SettingsPage::General;
+    window.settle();
+    window.app().state.settings.page = SettingsPage::Storage;
+    window.wait_until("страницу открыли снова", shows("1.5 MB"));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 #[test]
 fn a_chosen_folder_gets_its_own_corner_and_waits_for_a_restart() {
     let home = std::env::temp_dir().join(format!("fasticreator-folder-{}", std::process::id()));

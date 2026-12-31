@@ -698,10 +698,10 @@ impl EditorApp {
                 services.trials,
             )
             .with_physics(services.solids),
-            voices_on_montage: Default::default(),
             sound: sound_keeper::SoundKeeper::default(),
             balance: None,
             gaps: Default::default(),
+            voices_on_montage: Default::default(),
             searches: Default::default(),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
@@ -1105,7 +1105,7 @@ impl EditorApp {
         self.follow_objects(ui.ctx());
         self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
-        self.follow_cache();
+        self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
