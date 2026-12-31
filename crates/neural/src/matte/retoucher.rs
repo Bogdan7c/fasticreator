@@ -5,7 +5,7 @@ use super::{
     pieces::{Cells, MARGIN, pieces},
 };
 use crate::{
-    engine::{Desk, Job, Neural, Step, Ticket, Urgency},
+    engine::{Desk, Job, Neural, Step, Ticket, Urgency, Waited},
     error::{NeuralError, Result},
     picture::Grid,
     retina::{Light, Retina},
@@ -92,19 +92,34 @@ impl Retoucher {
     /// `size` — в каком размере смотреть на край, `side` — клеток по стороне грубой формы. Загружает модель и
     /// ждёт её. Окну так ждать нельзя: зовут это рабочие потоки.
     pub fn open(gpu: Gpu, neural: Neural, folder: PathBuf, size: Size, side: u32) -> Result<Self> {
+        let own = Self::open_while_wanted((gpu, neural), folder, (size, side), &|| true)?;
+        own.ok_or(NeuralError::Stopped)
+    }
+
+    /// То же, но ждут модель, только пока она нужна. `None` — стала не нужна.
+    pub fn open_while_wanted(
+        (gpu, neural): (Gpu, Neural),
+        folder: PathBuf,
+        (size, side): (Size, u32),
+        is_wanted: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
         let prepare = Prepare { folder, size, side };
         let ready = neural.run(Urgency::Interactive, prepare);
-        let table = ready.wait(LOADING).unwrap_or(Err(NeuralError::Stopped))?;
+        let table = match ready.wait_while_wanted(LOADING, is_wanted) {
+            Waited::Answered(outcome) => outcome?,
+            Waited::NotWanted => return Ok(None),
+            Waited::Late => return Err(NeuralError::Stopped),
+        };
         let grid = Grid {
             width: size.width,
             height: size.height,
         };
-        Ok(Self {
+        Ok(Some(Self {
             retina: Retina::new(&gpu, "matte", grid, Light::EVEN)?,
             gpu,
             neural,
             table: Arc::new(Mutex::new(table)),
-        })
+        }))
     }
 
     /// Отправляет кадр и не ждёт. `rough` — грубая форма квадратом на весь кадр, строка за строкой: 128 и

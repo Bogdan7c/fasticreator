@@ -2,7 +2,7 @@
 //! Маска на весь отрезок файла: от чтения кадров до плёнки, которую увидит рендер.
 use super::{
     Films, MakingOrder, OpenFilm,
-    film::Cover,
+    film::{Cover, FilmWriter},
     making::{Watch, make},
     missing,
     scouts::{Crew, Edger, First, Holder, IsWanted},
@@ -101,6 +101,10 @@ impl Stub {
 }
 
 impl Holder for Stub {
+    fn side(&self) -> u32 {
+        SIDE
+    }
+
     fn show(&mut self, picture: &Texture, first: First, _: IsWanted<'_>) -> Result<Cover> {
         self.first.replace(Some(first));
         Ok(self.cover('п', picture))
@@ -135,11 +139,17 @@ impl Edger for Stub {
 }
 
 impl Crew for Stub {
-    fn holder(&self) -> Result<Box<dyn Holder>> {
+    fn holder(&self, _: IsWanted<'_>) -> Result<Box<dyn Holder>> {
         Ok(Box::new(self.clone()))
     }
 
-    fn edger(&self, _: &EdgeCare, _: PixelSize, side: u32) -> Result<Box<dyn Edger>> {
+    fn edger(
+        &self,
+        _: &EdgeCare,
+        _: PixelSize,
+        side: u32,
+        _: IsWanted<'_>,
+    ) -> Result<Box<dyn Edger>> {
         assert_eq!(side, SIDE);
         Ok(Box::new(self.clone()))
     }
@@ -272,6 +282,48 @@ fn stopped_work_goes_on_where_it_stopped() {
     run(&stub, &need, MakingOrder::Whole);
     assert_eq!(ready + stub.count('к'), 21);
     check(&open(&need).1, 6..27);
+}
+
+/// Сеть, которую загружают с диска, пока её не бросят.
+struct Slow {
+    films: Films,
+}
+
+impl Crew for Slow {
+    fn holder(&self, is_wanted: IsWanted<'_>) -> Result<Box<dyn Holder>> {
+        // Пока она загружается, плёнку берёт экспорт.
+        let of_export = FilmWriter::open(&self.films.rough, &|| false);
+        assert!(of_export.is_ok(), "плёнка занята, хотя писать в неё нечего");
+        while is_wanted() {}
+        Err(EngineError::Cancelled)
+    }
+
+    fn edger(&self, _: &EdgeCare, _: PixelSize, _: u32, _: IsWanted<'_>) -> Result<Box<dyn Edger>> {
+        unreachable!("до края не дошло")
+    }
+}
+
+/// Модель загружается и две минуты. Плёнка всё это время свободна, а передумать можно и посреди загрузки.
+#[test]
+fn a_network_is_loaded_before_the_films_are_taken_and_can_be_dropped() {
+    let shelf = Shelf::new("loading");
+    let need = need(&shelf, 0.51, range(0.2, 0.9));
+    let films = Films::of(&need.cutout).unwrap();
+    let left = Cell::new(3);
+    let watch = Watch {
+        is_wanted: &|| {
+            left.set(left.get() - 1);
+            left.get() > 0
+        },
+        report: &|_| {},
+    };
+    for order in [MakingOrder::Whole, MakingOrder::RoughFirst] {
+        left.set(3);
+        let films = films.clone();
+        let outcome = make(&gpu(), &Slow { films }, &need, order, &watch);
+        assert_eq!(outcome, Err(EngineError::Cancelled));
+        assert_eq!(left.get(), 0, "спрашивали, пока загружалась");
+    }
 }
 
 #[test]

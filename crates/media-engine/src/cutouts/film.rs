@@ -418,6 +418,7 @@ impl FilmWriter {
         self.index.at(moment).is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn covers(&self, span: MediaRange) -> bool {
         self.index.first_gap(span).is_none()
     }
