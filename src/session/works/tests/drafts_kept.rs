@@ -51,7 +51,7 @@ pub(super) fn marks(place: &Place) -> usize {
 }
 
 /// Программа упала, когда файл `piece 1` стоял на месте, а правку ещё не приняли. Ответ — слова, по которым его узнает повтор.
-fn crash(place: &Place) -> String {
+pub(super) fn crash(place: &Place) -> String {
     let made_for = format!("{} 1", place.folder().join("film").display());
     let book = place.book();
     let draft = book.draft(drafts::Place::Exactly(place.piece(1)), &made_for, None);

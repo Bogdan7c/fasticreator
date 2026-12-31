@@ -2,7 +2,7 @@
 use super::{
     draft_book::Disk,
     drafts::{self, FileSeen},
-    drafts_kept::{by_content, marks, note, placed, tidied},
+    drafts_kept::{by_content, crash, marks, note, placed, tidied},
     endings::Place,
     replacing::told,
     *,
@@ -174,6 +174,18 @@ fn a_link_is_not_a_file_named_by_its_content() {
     std::fs::rename(&named, &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &named).unwrap();
     assert!(placed(&book, by_content(&place), "same").is_err());
+}
+
+/// Файл упавшего запуска переложили, а на его месте оставили ссылку на него же. Готовым её не берут: за ней уже не своё место.
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_a_file_of_a_crashed_run() {
+    let place = Place::new("crashed-link");
+    let made_for = crash(&place);
+    std::fs::rename(place.piece(1), place.piece(2)).unwrap();
+    std::os::unix::fs::symlink(place.piece(2), place.piece(1)).unwrap();
+    assert!(place.book().made_before(&made_for, None).is_none());
+    assert_eq!(place.files(), ["film.1.dat", "film.2.dat"]);
 }
 
 /// Диск самой книги завис, а файлы лежат на другом. Отвергнутое с живого диска исчезает одно за другим, и ждут зависшего только пометки.
