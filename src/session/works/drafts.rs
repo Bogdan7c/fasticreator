@@ -118,10 +118,11 @@ impl Placed {
     }
 }
 
-/// Зовут ли файл по его содержимому: [`Place::ByContent`].
+/// Зовут ли файл по его содержимому: [`Place::ByContent`]. Большие буквы или малые, неважно: на Windows и macOS это одно и то же имя.
 fn is_named_by_content(place: &Path, sum: &str) -> bool {
     let name = place.file_name().and_then(|name| name.to_str());
-    name.is_some_and(|name| name.starts_with(sum))
+    let head = name.and_then(|name| name.get(..sum.len()));
+    head.is_some_and(|head| head.eq_ignore_ascii_case(sum))
 }
 
 /// Одно дело с диском на всю работу, сколько бы файлов она ни поставила.

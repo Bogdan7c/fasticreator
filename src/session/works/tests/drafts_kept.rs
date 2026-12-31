@@ -466,6 +466,13 @@ fn a_file_that_bears_the_name_of_its_content_is_everybodys() {
         // О непринятом помнят: повтор заказа найдёт его готовым.
         assert!(book.made_before("same", None).is_some());
     }
+    // Там, где большие и малые буквы в имени не различают, это тот же самый файл.
+    let place = Place::new("everybodys-in-capitals");
+    let loud = format!("{}.dat", sum.to_uppercase());
+    let exactly = drafts::Place::Exactly(place.folder().join(&loud));
+    let book = place.book();
+    decide(&book, placed(&book, exactly, "same").unwrap(), false);
+    assert_eq!(place.files(), [loud]);
 }
 
 /// Под именем по содержимому лежит файл того же размера, но внутри другое. Это чужой файл: его не принимают за свой и не трогают. Подменили его уже после того, как
