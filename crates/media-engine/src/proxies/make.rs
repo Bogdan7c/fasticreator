@@ -5,6 +5,7 @@
 use super::{ProxyPart, ProxyShelf};
 use crate::{
     copies::{About, FILM, Unfinished},
+    course::{Course, Stopwatch},
     error::{EngineError, Result},
     films::{FilmRecipe, FilmWriter},
     render::{FootageFrame, FrameRenderer, RenderPace},
@@ -14,7 +15,7 @@ use gpu::Gpu;
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Как мерить, а не что выбирать, поэтому это не настройки. Первые кадры не считаются: декодер отдаёт
@@ -83,7 +84,14 @@ pub fn make_proxy(
             break None;
         }
     };
-    writer.finish()?;
+    // Медленный кодер почти всю работу делает здесь: он копил кадры, а отдаёт их только теперь.
+    writer.finish_in_steps(&mut || {
+        progress(1.0);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
+        Ok(())
+    })?;
     let about = About {
         original,
         starts,
@@ -93,12 +101,13 @@ pub fn make_proxy(
 }
 
 /// Сколько занимает кадр файла, если читать их подряд с момента `from`. `None` —
-/// файл слишком короткий, чтобы судить.
+/// файл слишком короткий, чтобы судить. `progress` зовут на каждом кадре: пока он не вернётся, замер стоит, и это время кадру не приписывают.
 pub fn file_pace(
     gpu: &Gpu,
     source: &Path,
     from: MediaTime,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
 ) -> Result<Option<FilePace>> {
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     let mut frame = renderer.footage_frame(source, from)?;
@@ -107,11 +116,11 @@ pub fn file_pace(
         return Ok(None);
     }
     let mut best: Option<FilePace> = None;
-    let mut run = Run::from(&frame);
-    for number in 1..=WARMING + WEIGHED * RUNS {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(EngineError::Cancelled);
-        }
+    let all = WARMING + WEIGHED * RUNS;
+    let mut course = Course::new(all, cancel, progress);
+    let mut run = Run::from(&frame, &course);
+    for number in 1..=all {
+        course.step()?;
         let Some(next) = frame.until else { break };
         let last = frame.from;
         frame = renderer.footage_frame(source, next)?;
@@ -120,41 +129,41 @@ pub fn file_pace(
         }
         run.frames += 1;
         if number == WARMING {
-            run = Run::from(&frame);
+            run = Run::from(&frame, &course);
         } else if number > WARMING && run.frames == WEIGHED {
-            let pace = run.pace(&frame);
+            let pace = run.pace(&frame, &course);
             best = Some(best.map_or(pace, |best| best.min(pace)));
-            run = Run::from(&frame);
+            run = Run::from(&frame, &course);
         }
     }
     // У ролика короче замера верят тому, что успели.
     if best.is_none() && run.frames >= FEWEST {
-        best = Some(run.pace(&frame));
+        best = Some(run.pace(&frame, &course));
     }
     Ok(best)
 }
 
 /// Несколько кадров подряд.
 struct Run {
-    started: Instant,
+    watch: Stopwatch,
     from: MediaTime,
     frames: usize,
 }
 
 impl Run {
-    fn from(frame: &FootageFrame) -> Self {
+    fn from(frame: &FootageFrame, course: &Course<'_>) -> Self {
         Self {
-            started: Instant::now(),
+            watch: course.watch(),
             from: frame.from,
             frames: 0,
         }
     }
 
-    fn pace(&self, last: &FootageFrame) -> FilePace {
+    fn pace(&self, last: &FootageFrame, course: &Course<'_>) -> FilePace {
         let frames = self.frames.max(1) as u32;
         let length = last.from.saturating_sub(self.from).as_secs_f64();
         FilePace {
-            takes: self.started.elapsed() / frames,
+            takes: self.watch.worked(course) / frames,
             frame: Duration::from_secs_f64(length.max(0.0)) / frames,
         }
     }

@@ -430,6 +430,7 @@ fn check(
         Some(RecipeCheck::Working) => "Trying…".to_owned(),
         Some(RecipeCheck::Works(trial)) => numbers(*trial),
         Some(RecipeCheck::Fails(reason)) => format!("Does not work: {reason}"),
+        Some(RecipeCheck::Unfinished(reason)) => reason.clone(),
     };
     hint(ui, config, &text);
 }
