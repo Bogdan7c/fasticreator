@@ -92,8 +92,8 @@ fn sound_across_a_silence_is_never_joined() {
 fn a_busy_sheet_costs_the_sound_nothing() {
     let tape = tape(4 * SHEET);
     tape.hear(&[1.0], RUN, MONO, Instant::now());
-    let place = tape.pen.lock().unwrap().place;
-    let reading = tape.sheets[place].lock().unwrap();
+    let own = tape.sheets().find(|sheet| sheet.number() == 1).unwrap();
+    let reading = own.content.lock().unwrap();
     tape.hear(&[2.0], RUN, MONO, Instant::now());
     drop(reading);
     let heard = tape.heard();
@@ -110,7 +110,8 @@ fn a_busy_sheet_costs_the_sound_nothing() {
 fn a_block_with_nowhere_to_lie_is_counted_and_leaves_a_gap() {
     let tape = tape(1);
     tape.hear(&[1.0], RUN, MONO, Instant::now());
-    let reading: Vec<_> = tape.sheets.iter().map(|own| own.lock().unwrap()).collect();
+    let sheets = tape.sheets();
+    let reading: Vec<_> = sheets.map(|own| own.content.lock().unwrap()).collect();
     tape.hear(&[2.0], RUN, MONO, Instant::now());
     drop(reading);
     tape.hear(&[3.0], RUN, MONO, Instant::now());
@@ -152,4 +153,73 @@ fn a_tape_takes_its_place_and_gives_it_back() {
     assert!(SoundTape::of(1 << 20, &room).is_none(), "места не хватало");
     drop(tape);
     assert_eq!(room.used(), 0);
+}
+
+/// Ленту удлинили посреди отрезка, когда на ней уже стирали старое. Написанное осталось, продолжается без разрыва, а стирать начинают,
+/// только когда кончатся чистые листы.
+#[test]
+fn a_longer_tape_remembers_what_the_short_one_heard() {
+    let room = SnapRoom::of(1 << 30);
+    let tape = SoundTape::of(2 * SHEET, &room).unwrap();
+    let now = Instant::now();
+    let hear = |parts: std::ops::Range<usize>| {
+        for part in parts {
+            tape.hear(&numbers(part * 1000, 1000), RUN, MONO, now);
+        }
+    };
+    hear(0..30);
+    let short = tape.heard().stretches.remove(0).samples;
+    assert!(short[0] > 0.0, "старого уже нет");
+    assert!(tape.grow(20 * SHEET, &room));
+    hear(30..80);
+    let heard = tape.heard();
+    assert_eq!((heard.stretches.len(), heard.missed), (1, 0));
+    let first = short[0] as usize;
+    assert_eq!(heard.stretches[0].samples, numbers(first, 80_000 - first));
+    hear(80..200);
+    let samples = tape.heard().stretches.remove(0).samples;
+    assert!(samples.len() >= 20 * SHEET, "{}", samples.len());
+    let first = 200_000 - samples.len();
+    assert_eq!(
+        samples,
+        numbers(first, samples.len()),
+        "стирали самое старое"
+    );
+}
+
+/// Ленту удлиняют, читают и пишут разом: ни одного пропуска. А память у неё ровно та, что нужна, и возвращается вся.
+#[test]
+fn a_growing_tape_does_not_take_a_single_block_from_the_sound() {
+    let room = SnapRoom::of(1 << 30);
+    let tape = SoundTape::of(SHEET, &room).unwrap();
+    let block = numbers(0, 1024);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for sheets in 1..100 {
+                assert!(tape.grow(sheets * SHEET, &room));
+                drop(tape.heard());
+            }
+        });
+        for _ in 0..500 {
+            tape.hear(&block, RUN, MONO, Instant::now());
+            thread::sleep(Duration::from_micros(100));
+        }
+    });
+    let heard = tape.heard();
+    assert_eq!((heard.stretches.len(), heard.missed), (1, 0));
+    assert_eq!(tape.bytes(), SoundTape::lacking_bytes(None, 99 * SHEET));
+    assert_eq!(SoundTape::lacking_bytes(Some(&tape), 99 * SHEET), 0);
+    assert_eq!(room.used(), tape.bytes());
+    drop(tape);
+    assert_eq!(room.used(), 0);
+}
+
+#[test]
+fn a_tape_with_no_place_to_grow_stays_as_it_was() {
+    let room = SnapRoom::of(1 << 20);
+    let tape = SoundTape::of(10 * SHEET, &room).unwrap();
+    tape.hear(&[1.0], RUN, MONO, Instant::now());
+    let (before, used) = (tape.heard(), room.used());
+    assert!(!tape.grow(1 << 20, &room));
+    assert_eq!((tape.heard(), room.used()), (before, used));
 }

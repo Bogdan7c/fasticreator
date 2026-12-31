@@ -10,7 +10,7 @@ use super::{
     describe::{point_of, snap_of},
     front::Seen,
     journal,
-    tape::{Hearing, Tape, TapeOrder},
+    tape::{Hearing, Made, Tape, TapeOrder},
 };
 use media_engine::snaps::{FrameSnaps, SnapOrder, SnapRefusal, SnapRoom, SoundTape};
 use protocol::{ClientId, VariantId};
@@ -576,20 +576,38 @@ impl Desk {
         }
     }
 
-    /// Ленты не хватает: какую завести. Отвечает один раз, потому что заведёт её тот, кто спросил. Это мегабайты, и под замком стола их не
-    /// выделяют.
+    /// Ленты не хватает или она коротка: что с этим сделать. Отвечает один раз, потому что сделает это тот, кто спросил. Это мегабайты, и под
+    /// замком стола их не выделяют.
     pub fn tape_to_make(&mut self) -> Option<TapeOrder> {
         let settings = &self.settings;
         let length = settings.sound_before + settings.sound_after + NOTICE_DELAY;
-        self.tape.order(length, &self.room)
+        let wanted = self.tape.order(length, &self.room)?;
+        self.make_room(wanted.bytes());
+        Some(wanted)
     }
 
-    /// Ленту завели. `None` — места ей не нашлось: об этом говорят один раз, а кадры снимают и без звука.
-    pub fn give_tape(&mut self, made: Option<SoundTape>) {
-        let is_refused = made.is_none() && self.tape.is_coming();
-        let left = self.tape.arrive(made);
-        self.spent.tapes.extend(left);
-        if is_refused {
+    /// Отпускает кадры, которые держат наготове, если без них столько поместится: они наберутся снова, а ленту второй раз не попросят.
+    fn make_room(&mut self, needed: u64) {
+        let bytes = |shown: &Shown| shown.snaps.bytes();
+        let mut left = self.room.left() + self.spent.frame_bytes();
+        // Кадр, который только что показали, держат всегда.
+        let spare: u64 = self.ready.iter().rev().skip(1).map(bytes).sum();
+        if left + spare < needed {
+            return;
+        }
+        while left < needed
+            && let Some(shown) = self.ready.pop_front()
+        {
+            left += bytes(&shown);
+            self.spent.frames.push(shown);
+        }
+    }
+
+    /// За лентой сходили. Места не нашлось — об этом говорят один раз, а снимают дальше без звука или на прежнюю.
+    pub fn give_tape(&mut self, made: Made) {
+        let arrived = self.tape.arrive(made);
+        self.spent.tapes.extend(arrived.left);
+        if arrived.is_refused {
             self.refuse(CapturePoint::Sound, Refusal::NoRoom, FrameTrace::UNKNOWN);
         }
         self.renew();

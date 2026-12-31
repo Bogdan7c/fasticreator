@@ -1,17 +1,20 @@
 //! Последние мгновения звука, который ушёл к звуковой карте. Память занимает тот, кто ленту завёл, и заранее: поток звука не
 //! выделяет ничего и никого не ждёт.
 //!
-//! Лента — кольцо листов, и замок у каждого свой. Читатель держит один лист за раз, а поток звука, застав свой лист занятым, просто
-//! начинает следующий: пока ленту читают, звук в неё ложится дальше.
+//! Лента — листы, и замок у каждого свой. Пишут всегда на самом старом. Читатель держит один лист за раз, а поток звука, застав свой лист
+//! занятым, просто начинает следующий: пока ленту читают, звук в неё ложится дальше.
+//!
+//! Ленту можно удлинить на ходу ([`grow`](SoundTape::grow)): чистые листы встают рядом с исписанными. Написанное остаётся, а поток звука
+//! ничего не замечает: чистый лист для него старше любого другого.
 //!
 //! На листе звук без разрывов. После паузы, прыжка или заминки начинается новый, поэтому звук по разные стороны тишины не склеить:
 //! читатель получает отдельные отрезки, и у каждого своё время.
 use super::room::{SnapRoom, TakenRoom};
 use std::{
-    fmt,
+    fmt, iter,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -50,18 +53,26 @@ pub struct HeardSound {
 }
 
 pub struct SoundTape {
-    sheets: Vec<Mutex<Sheet>>,
+    first: Shelf,
     /// Место пишущего. Берёт его только поток звука.
     pen: Mutex<Pen>,
-    /// На каком листе пишут: читателю, чтобы начать с самого старого.
-    newest: AtomicUsize,
     missed: AtomicU64,
+}
+
+/// Листы, заведённые за один раз. Прибавляют их следующей полкой, а прежние с места не сходят: ни писать, ни читать это не мешает.
+struct Shelf {
+    sheets: Vec<Sheet>,
+    more: OnceLock<Box<Shelf>>,
     room: TakenRoom,
 }
 
 struct Sheet {
-    /// Которым по счёту его начали. Ноль — на нём ещё не писали.
-    number: u64,
+    /// Которым по счёту его начали. Ноль — на нём ещё не писали. Меняет его только тот, кто держит сам лист.
+    number: AtomicU64,
+    content: Mutex<Content>,
+}
+
+struct Content {
     /// Чей это отрезок: у соседних листов одного отрезка звук продолжается.
     stretch: u64,
     format: TapeFormat,
@@ -72,9 +83,7 @@ struct Sheet {
 
 #[derive(Default)]
 struct Pen {
-    /// На каком листе пишут.
-    place: usize,
-    /// Сколько листов уже начато.
+    /// Сколько листов уже начато. Пишут на последнем из них.
     begun: u64,
     stretch: u64,
     /// Чем кончился последний кусок: какой пуск, какая карта и когда. `None` — следующий ничего не продолжает.
@@ -104,32 +113,90 @@ fn at_once<T>(guarded: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
     }
 }
 
-impl SoundTape {
-    /// Лента, на которой помещается столько отсчётов вместе со всеми каналами. Вся память занимается здесь. `None` — места ей не
-    /// нашлось.
-    pub fn of(samples: usize, room: &Arc<SnapRoom>) -> Option<Self> {
-        let sheets = samples.div_ceil(SHEET) + SPARE;
-        let room = room.take((sheets * SHEET * size_of::<f32>()) as u64)?;
-        let sheet = || {
-            Mutex::new(Sheet {
-                number: 0,
+/// Сколько листов нужно, чтобы поместилось столько отсчётов.
+const fn sheets_for(samples: usize) -> usize {
+    samples.div_ceil(SHEET) + SPARE
+}
+
+const fn bytes_of(sheets: usize) -> u64 {
+    (sheets * SHEET * size_of::<f32>()) as u64
+}
+
+impl Shelf {
+    /// Вся память занимается здесь. `None` — места ей не нашлось.
+    fn of(sheets: usize, room: &Arc<SnapRoom>) -> Option<Self> {
+        let room = room.take(bytes_of(sheets))?;
+        let sheet = || Sheet {
+            number: AtomicU64::new(0),
+            content: Mutex::new(Content {
                 stretch: 0,
                 format: TapeFormat::default(),
                 samples: Vec::with_capacity(SHEET),
                 until: None,
-            })
+            }),
         };
         Some(Self {
-            sheets: std::iter::repeat_with(sheet).take(sheets).collect(),
-            pen: Mutex::default(),
-            newest: AtomicUsize::new(0),
-            missed: AtomicU64::new(0),
+            sheets: iter::repeat_with(sheet).take(sheets).collect(),
+            more: OnceLock::new(),
             room,
         })
     }
+}
 
-    pub const fn bytes(&self) -> u64 {
-        self.room.bytes()
+impl Sheet {
+    fn number(&self) -> u64 {
+        self.number.load(Ordering::Relaxed)
+    }
+}
+
+impl SoundTape {
+    /// Лента, на которой помещается столько отсчётов вместе со всеми каналами. Вся память занимается здесь. `None` — места ей не
+    /// нашлось.
+    pub fn of(samples: usize, room: &Arc<SnapRoom>) -> Option<Self> {
+        Some(Self {
+            first: Shelf::of(sheets_for(samples), room)?,
+            pen: Mutex::default(),
+            missed: AtomicU64::new(0),
+        })
+    }
+
+    /// Удлиняет ленту, пока на ней не поместится столько отсчётов: звук в это время пишут и читают как обычно. Память занимается здесь.
+    /// `false` — места не нашлось, и лента осталась прежней.
+    pub fn grow(&self, samples: usize, room: &Arc<SnapRoom>) -> bool {
+        let lacking = sheets_for(samples).saturating_sub(self.sheets().count());
+        if lacking == 0 {
+            return true;
+        }
+        let Some(shelf) = Shelf::of(lacking, room) else {
+            return false;
+        };
+        let mut shelf = Box::new(shelf);
+        loop {
+            let last = self.shelves().last().unwrap_or(&self.first);
+            match last.more.set(shelf) {
+                Ok(()) => return true,
+                // Кто-то прибавил свою раньше: эта встанет за ней.
+                Err(own) => shelf = own,
+            }
+        }
+    }
+
+    /// Сколько байтов ещё занять, чтобы на ленте поместилось столько отсчётов. `None` — ленты пока нет.
+    pub fn lacking_bytes(tape: Option<&Self>, samples: usize) -> u64 {
+        let known = tape.map_or(0, |tape| tape.sheets().count());
+        bytes_of(sheets_for(samples).saturating_sub(known))
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.shelves().map(|shelf| shelf.room.bytes()).sum()
+    }
+
+    fn shelves(&self) -> impl Iterator<Item = &Shelf> {
+        iter::successors(Some(&self.first), |shelf| shelf.more.get().map(Box::as_ref))
+    }
+
+    fn sheets(&self) -> impl Iterator<Item = &Sheet> {
+        self.shelves().flat_map(|shelf| &shelf.sheets)
     }
 
     /// Кладёт сведённый кусок пуска `run`. Зовёт поток звука: занятого листа он не ждёт.
@@ -151,35 +218,69 @@ impl SoundTape {
         let length = SHEET - SHEET % (format.channels.max(1) as usize);
         let mut rest = block;
         while !rest.is_empty() {
-            let mut sheet = pen.sheet(&self.sheets, length)?;
+            let mut sheet = self.sheet_for(&mut pen, length)?;
             let (now, later) = rest.split_at(rest.len().min(length - sheet.samples.len()));
             sheet.format = format;
             sheet.samples.extend_from_slice(now);
             sheet.until = Some(at);
             rest = later;
         }
-        self.newest.store(pen.place, Ordering::Relaxed);
         pen.last = Some((run, format, at));
         Some(())
     }
 
+    /// Лист, на котором ещё есть место: прежний или самый старый. `None` — заняты и он, и следующий за ним.
+    fn sheet_for<'tape>(
+        &'tape self,
+        pen: &mut Pen,
+        length: usize,
+    ) -> Option<MutexGuard<'tape, Content>> {
+        let mut begun = self.sheets().filter(|sheet| sheet.number() > 0);
+        let own = begun.find(|sheet| sheet.number() == pen.begun);
+        let own = own.and_then(|sheet| at_once(&sheet.content));
+        let has_room = |content: &MutexGuard<'_, Content>| {
+            content.stretch == pen.stretch && content.samples.len() < length
+        };
+        if let Some(content) = own.filter(has_room) {
+            return Some(content);
+        }
+        // Читатель держит самое большее один лист, поэтому из двух самых старых свободен хотя бы один.
+        let mut busy: Option<&Sheet> = None;
+        for _ in 0..2 {
+            let is_busy = |sheet: &Sheet| busy.is_some_and(|busy| std::ptr::eq(busy, sheet));
+            let others = self.sheets().filter(|sheet| !is_busy(sheet));
+            let oldest = others.min_by_key(|sheet| sheet.number())?;
+            if let Some(mut content) = at_once(&oldest.content) {
+                pen.begun += 1;
+                oldest.number.store(pen.begun, Ordering::Relaxed);
+                content.stretch = pen.stretch;
+                content.samples.clear();
+                content.until = None;
+                return Some(content);
+            }
+            busy = Some(oldest);
+        }
+        None
+    }
+
     /// Всё, что ещё помнится. Лента при этом остаётся и пишется дальше. Копирует её всю, поэтому зовут не из потока окна.
     pub fn heard(&self) -> HeardSound {
-        let mut read: Vec<(u64, u64, Stretch)> = Vec::new();
         // Начинают с самого старого: если поток звука обгонит читателя, пропадёт оно, а не свежее.
-        let oldest = self.newest.load(Ordering::Relaxed) + 1;
-        for place in 0..self.sheets.len() {
-            let sheet = &self.sheets[(oldest + place) % self.sheets.len()];
-            let sheet = sheet.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(until) = sheet.until.filter(|_| sheet.number > 0) else {
+        let numbered = self.sheets().map(|sheet| (sheet.number(), sheet));
+        let mut sheets: Vec<_> = numbered.filter(|(number, _)| *number > 0).collect();
+        sheets.sort_by_key(|(number, _)| *number);
+        let mut read: Vec<(u64, u64, Stretch)> = Vec::new();
+        for (_, sheet) in sheets {
+            let content = sheet.content.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(until) = content.until else {
                 continue;
             };
             let own = Stretch {
-                format: sheet.format,
-                samples: sheet.samples.clone(),
+                format: content.format,
+                samples: content.samples.clone(),
                 until,
             };
-            read.push((sheet.number, sheet.stretch, own));
+            read.push((sheet.number(), content.stretch, own));
         }
         read.sort_by_key(|(number, ..)| *number);
         let mut stretches: Vec<(u64, u64, Stretch)> = Vec::new();
@@ -197,38 +298,6 @@ impl SoundTape {
             stretches: stretches.into_iter().map(|(.., own)| own).collect(),
             missed: self.missed.load(Ordering::Relaxed),
         }
-    }
-}
-
-impl Pen {
-    /// Лист, на котором ещё есть место: прежний или следующий. `None` — заняты оба.
-    fn sheet<'a>(
-        &mut self,
-        sheets: &'a [Mutex<Sheet>],
-        length: usize,
-    ) -> Option<MutexGuard<'a, Sheet>> {
-        let own = at_once(&sheets[self.place]);
-        let has_room = |sheet: &MutexGuard<'_, Sheet>| {
-            let is_own = (sheet.number, sheet.stretch) == (self.begun, self.stretch);
-            is_own && sheet.number > 0 && sheet.samples.len() < length
-        };
-        if let Some(sheet) = own.filter(has_room) {
-            return Some(sheet);
-        }
-        // Читатель держит самое большее один лист, поэтому из двух следующих свободен хотя бы один.
-        for step in 1..=2 {
-            let place = (self.place + step) % sheets.len();
-            if let Some(mut sheet) = at_once(&sheets[place]) {
-                self.place = place;
-                self.begun += 1;
-                sheet.number = self.begun;
-                sheet.stretch = self.stretch;
-                sheet.samples.clear();
-                sheet.until = None;
-                return Some(sheet);
-            }
-        }
-        None
     }
 }
 
