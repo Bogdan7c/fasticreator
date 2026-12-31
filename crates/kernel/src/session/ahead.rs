@@ -2,7 +2,7 @@
 //!
 //! Чего не хватает, решает служба, и решает заново после каждой перемены. Здесь то, что ей для этого нужно: звонок о переменах, снимок всего открытого и
 //! свои работы, до которых клиентам дела нет.
-use super::{Host, ProjectTurn, host::name_inputs, reads::Frozen};
+use super::{Host, ProjectTurn, reads::Frozen};
 use crate::{
     bell::Ear,
     jobs::{JobOrder, OwnJob},
@@ -51,7 +51,7 @@ impl Host {
             if let Some(input) = order.input {
                 inside.branch(input.variant)?;
             }
-            name_inputs(&mut order, inside.world.number);
+            order.belong_to(project)?;
             inside.hub.order_ahead(order, now)
         })
     }

@@ -2,19 +2,19 @@
 use super::{
     Session,
     files::Demands,
-    host::{ProjectTurn, name_inputs},
+    host::ProjectTurn,
     lock::shielded,
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Remembered, Supply, Wanted, not_available},
     reads::{Frozen, address},
-    sent::refusal_in,
+    sent::answer_in,
     state::{Ground, Inside},
 };
 use crate::{
     clients::Link,
     detail::ToldRefusal,
     events::News,
-    jobs::{JobOrder, JobSeries, PROJECT_INPUT, SeriesLook, StopFlag},
+    jobs::{JobOrder, JobSeries, SeriesLook, StopFlag},
     leases::Reserved,
     operations::{Fingerprint, Kept},
     reasons, record,
@@ -78,6 +78,8 @@ struct Admission {
     permits: Vec<Permit>,
     /// При каком проекте.
     world: u64,
+    /// Сколько работ возьмут из одной просьбы.
+    jobs_at_most: usize,
 }
 
 /// Чем действие кончилось. Составлено снаружи: ответ бывает велик.
@@ -135,6 +137,7 @@ impl Inside {
         Ok(Admission {
             permits,
             world: self.world.number,
+            jobs_at_most: self.hub.jobs_in_series(),
         })
     }
 
@@ -150,17 +153,18 @@ impl Inside {
         let link = case.link;
         self.underway
             .remove(&(link.client(), case.operation.clone()));
-        let Admission { permits, world } = admission;
+        let Admission { permits, world, .. } = admission;
         let needs = permits.iter().flat_map(Permit::needs).collect();
         let (ended, job) = match ended {
             Ended::Ordered(mut order, stop) => {
                 order.operation = Some(case.operation.clone());
                 // Заказывали для того проекта, при котором действие начали, а сейчас мог открыться другой.
-                name_inputs(&mut order, world);
+                let belongs = order.belong_to(ProjectTurn(world));
                 // Отказали — поручение освобождают уже вне замка: внутри бывает целый проект.
                 self.spent.leave(order.errand.clone());
                 let mut answer = std::mem::take(&mut order.answer);
-                let ordered = self.check_input_of(&order, world).and_then(|()| {
+                let checked = belongs.and_then(|()| self.check_input_of(&order));
+                let ordered = checked.and_then(|()| {
                     let ordered = (*order, stop);
                     self.hub.order_permitted_job(link, permits, ordered, now)
                 });
@@ -219,13 +223,15 @@ impl Inside {
     ) -> Ended {
         for own in &mut series.jobs {
             own.order.operation = Some(case.operation.clone());
-            name_inputs(&mut own.order, world);
             // Отказали — поручения освобождают уже вне замка.
             self.spent.leave(own.order.errand.clone());
         }
         let mut answer = std::mem::take(&mut series.answer);
-        let mut orders = series.jobs.iter().map(|own| &own.order);
-        let checked = orders.try_for_each(|order| self.check_input_of(order, world));
+        let mut orders = series.jobs.iter_mut().map(|own| &mut own.order);
+        let checked = orders.try_for_each(|order| {
+            order.belong_to(ProjectTurn(world))?;
+            self.check_input_of(order)
+        });
         let ordered = checked.and_then(|()| {
             let ordered = (series, stop);
             self.hub
@@ -244,11 +250,11 @@ impl Inside {
 
     /// Пока действие шло, могли открыть другой проект или убрать ветку, для которой заказали работу. Считать такую было бы зря, а остановить уже
     /// некому.
-    fn check_input_of(&self, order: &JobOrder, world: u64) -> Result<(), Refusal> {
-        if !order.versions.contains_key(PROJECT_INPUT) {
+    fn check_input_of(&self, order: &JobOrder) -> Result<(), Refusal> {
+        let Some(project) = order.project else {
             return Ok(());
-        }
-        self.check_world(world)?;
+        };
+        self.check_world(project.number())?;
         order
             .input
             .map_or(Ok(()), |input| self.branch(input.variant).map(drop))
@@ -346,26 +352,38 @@ impl PlacedOrder {
 }
 
 /// Просьба своего кода к службе: принята, но ещё не составлена. Составляют её вне потока, которому нельзя ждать.
-pub struct Placing {
-    session: Session,
-    case: Case,
-    action: Action,
-    begun: Begun,
-    stop: StopFlag,
+///
+/// Повторённую просьбу составлять не надо: её ответ уже помнят. Работа из неё вышла раньше и под прежним знаком, поэтому новым её не отозвать, только по номеру.
+pub struct Placing(Rest);
+
+/// Что от просьбы осталось.
+enum Rest {
+    Compose {
+        session: Session,
+        case: Case,
+        action: Action,
+        begun: Box<Begun>,
+        stop: StopFlag,
+    },
+    Answered(Arc<Value>),
 }
 
 impl Placing {
     /// Составляет заказ. Ответ — номер работы или нескольких. Просьбу отозвали раньше — такими они и родятся: отменёнными.
     pub fn place(self) -> Result<PlacedOrder, Refusal> {
-        let Self {
-            session,
-            case,
-            action,
-            begun,
-            stop,
-        } = self;
-        let done = session.fulfil(&case, &action, begun, stop);
-        let output = session.concluded(&case, done).map_err(refusal_in)?;
+        let output = match self.0 {
+            Rest::Answered(output) => output,
+            Rest::Compose {
+                session,
+                case,
+                action,
+                begun,
+                stop,
+            } => {
+                let done = session.fulfil(&case, &action, *begun, stop);
+                answer_in(session.concluded(&case, done))?
+            }
+        };
         PlacedOrder::read(&output).ok_or_else(|| {
             // Действие оказалось не работой: просить о нём этим путём незачем.
             Refusal::new(RefusalCode::NotAllowedHere).because(reasons::ACTION_NOT_AVAILABLE)
@@ -385,14 +403,17 @@ impl Session {
         let fingerprint = Fingerprint::of(&Request::Act(action.clone()))?;
         let (case, seen) = self.case_of(link, &action, fingerprint)?;
         let begun = self.begin(&case, &action, seen);
-        let begun = self.concluded(&case, begun).map_err(refusal_in)?;
-        Ok(Placing {
-            session: self.clone(),
-            case,
-            action,
-            begun,
-            stop,
-        })
+        let rest = match self.concluded(&case, begun) {
+            Ok(begun) => Rest::Compose {
+                session: self.clone(),
+                case,
+                action,
+                begun: Box::new(begun),
+                stop,
+            },
+            Err(reply) => Rest::Answered(answer_in(Err(reply))?),
+        };
+        Ok(Placing(rest))
     }
 
     /// Заказчик передумал, и неважно, успела ли из просьбы выйти работа.
@@ -544,6 +565,7 @@ impl Session {
             frozen,
             remembered,
             files: demands.files,
+            jobs_at_most: admission.jobs_at_most,
         };
         let acted = shielded(|| port.perform(&asked, id, &action.input));
         // Что успело выполниться до падения, не знает никто. Повторять такое само собой нельзя.

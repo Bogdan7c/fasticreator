@@ -384,6 +384,22 @@ const CASES: &[Case] = &[
         expected: &["новое нарушение: service | src/session/services/relink.rs | agreed_by_person"],
     },
     Case {
+        title: "служба пишет на диск чужими руками: через документ, личные файлы и под другим именем",
+        changes: &[Change::Append(
+            "src/session/services/relink.rs",
+            "\nfn probe(path: &std::path::Path) {
+                drop(document::atomic_file::replace(path, b\"\"));
+                drop(crate::personal_file::keep_file(path));
+            }
+            use document::{atomic_file as quiet, project_file::save_over};\n",
+        )],
+        expected: &[
+            "новое нарушение: service | src/session/services/relink.rs | atomic_file",
+            "новое нарушение: service | src/session/services/relink.rs | personal_file",
+            "новое нарушение: service | src/session/services/relink.rs | save_over",
+        ],
+    },
+    Case {
         title: "служба, которая заводит процесс мимо ряда: зависшего некому убить",
         changes: &[Change::Append(
             "src/session/services/relink.rs",

@@ -28,6 +28,7 @@ pub mod ratchet;
 pub mod services;
 pub mod source;
 pub mod window;
+mod writers;
 
 use anyhow::Result;
 use std::{fmt, path::Path};
@@ -73,7 +74,7 @@ pub fn check(root: &Path, lockfile: Lockfile) -> Result<Report> {
     let mut problems = Vec::new();
     let mut findings = Vec::new();
     layers::check(&program, &engine, &document, &mut findings, &mut problems);
-    services::check(&program, &mut findings);
+    services::check(&program, &document, &mut findings);
     // Владельцы записи живут и в документе, и в программе, а обойти их может и движок: методы и обходы ищутся везде.
     let everything = [program, engine, document].concat();
     bypass::check(&everything, &mut findings, &mut problems);
