@@ -2,7 +2,7 @@
 //! новая при каждом сохранении, поэтому вместо числа ставят то, на какую запись полки оно указывает.
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Cursor, path::Path};
-use template_file::{Limits, TemplateFile};
+use template_file::{AttachedFile, Folder, Limits, TemplateFile};
 
 /// Полки по именам файлов.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,11 +57,22 @@ impl Shelved {
         self.keys.push((key, edition, name.to_owned()));
         let project = template.project().unwrap();
         let project: Value = serde_json::from_slice(&project).unwrap();
-        let media: Vec<&str> = manifest.media.iter().map(|file| file.name()).collect();
+        let media = manifest.media.iter();
+        let media: Vec<Value> = media
+            .map(|file| unpacked(&mut template, Folder::Media, file))
+            .collect();
+        let fonts = manifest.fonts.iter().map(|font| {
+            let files = font.files.iter();
+            let files: Vec<Value> = files
+                .map(|file| unpacked(&mut template, Folder::Fonts, file))
+                .collect();
+            json!({ "family": font.family, "files": files })
+        });
+        let fonts: Vec<Value> = fonts.collect();
         json!({
             "edition": manifest.edition,
             "media": media,
-            "fonts": manifest.fonts.len(),
+            "fonts": fonts,
             "project": project,
         })
     }
@@ -70,6 +81,19 @@ impl Shelved {
     pub(super) fn name_keys(&self, document: &mut Value) {
         name_keys(document, &self.keys);
     }
+}
+
+/// Приложение распаковывают, а не верят описи: имя файла — отпечаток содержимого, и распаковка сверяет одно с другим.
+fn unpacked(
+    template: &mut TemplateFile<Cursor<&Vec<u8>>>,
+    folder: Folder,
+    file: &AttachedFile,
+) -> Value {
+    let content = match template.unpack(folder, file, std::io::sink()) {
+        Ok(()) => "цело".to_owned(),
+        Err(why) => why.to_string(),
+    };
+    json!({ "name": file.name(), "content": content })
 }
 
 pub(super) fn name_keys(value: &mut Value, keys: &[(String, String, String)]) {
