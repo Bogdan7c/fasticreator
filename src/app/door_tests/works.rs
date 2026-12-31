@@ -649,9 +649,11 @@ fn a_share_does_not_fall_while_the_result_moves_in() {
     bench.window.settle();
     let is_moving = |job: &Job| matches!(job.state, JobState::Publishing { .. });
     let (session, person) = bench.window.app().controller.line_for_reading();
-    let job = (1..).map(protocol::JobId);
-    let job = job.map_while(|id| session.job(person, id).ok()).last();
-    assert!(job.as_ref().is_some_and(is_moving), "{job:?}");
+    let asked = session.handle(person, protocol::RequestId(0), protocol::Request::Situation);
+    let protocol::ServerMessage::Situation { situation, .. } = asked else {
+        panic!("{asked:?}");
+    };
+    assert!(situation.jobs.iter().any(is_moving), "{:?}", situation.jobs);
     assert!(share(&mut bench.window) >= before);
     bench.window.wait_until("Stop виден", |window| {
         is_told(window, "Stop: Downloading neural networks")

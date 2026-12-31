@@ -7,7 +7,6 @@ use super::{
     package::{Case, Halt},
     ports::{Acted, Asked, LentBytes, Prepared, Supply, Wanted, not_available},
     reads::{Frozen, address},
-    saving::WorkVersion,
     sent::refusal_in,
     state::{Ground, Inside},
 };
@@ -264,7 +263,6 @@ impl Inside {
 pub(super) struct Begun {
     ground: Ground,
     project: ProjectTurn,
-    work: WorkVersion,
     capability: Capability,
     frozen: Vec<Frozen>,
     /// Держится ли просьба за этот проект.
@@ -370,7 +368,7 @@ impl Session {
             _ => None,
         };
         let is_job = capability.is_some_and(|own| own.kind == CapabilityKind::Job);
-        let (ground, project, work, frozen) = self.within(|inside, now| {
+        let (ground, project, frozen) = self.within(|inside, now| {
             let rights = rights.unwrap_or_default().iter().copied();
             let ground = match acts_on {
                 ActsOn::OneVariant => {
@@ -391,7 +389,7 @@ impl Session {
                 Ground::Whole => inside.frozen_all(),
             };
             let project = ProjectTurn(inside.world.number);
-            Ok::<_, Halted>((ground, project, inside.branches.work_version(), frozen))
+            Ok::<_, Halted>((ground, project, frozen))
         })?;
         let Some(capability) = capability.cloned() else {
             if let Some(refusal) = shielded(|| self.0.ports.actions.why_absent(id))? {
@@ -409,7 +407,6 @@ impl Session {
         Ok(Begun {
             ground,
             project,
-            work,
             capability,
             frozen,
             is_about_project: seen.is_some(),
@@ -427,7 +424,6 @@ impl Session {
         let Begun {
             ground,
             project,
-            work,
             capability,
             frozen,
             is_about_project,
@@ -451,7 +447,6 @@ impl Session {
             self.within(|inside, now| inside.begin_action(case, &demands, about, now))?;
         let asked = Asked {
             project,
-            work,
             client: case.link.client(),
             operation: case.operation.clone(),
             variant: ground.variant(),

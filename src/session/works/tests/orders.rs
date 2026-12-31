@@ -28,12 +28,14 @@ fn the_window_does_not_wait_for_its_order() {
     ticket.give_up(&session, bench.owner);
     assert_eq!(state(&ticket), JobState::Cancelled);
     bench.thinks.open();
-    let first = JobId(1);
     let deadline = Instant::now() + PATIENCE;
-    while session.job(bench.owner, first).is_err() {
+    let first = loop {
+        if let Some(job) = ticket.job() {
+            break job;
+        }
         assert!(Instant::now() < deadline, "заказ так и не дошёл");
         std::thread::sleep(Duration::from_millis(1));
-    }
+    };
     assert_eq!(
         session.job(bench.owner, first).unwrap().state,
         JobState::Cancelled

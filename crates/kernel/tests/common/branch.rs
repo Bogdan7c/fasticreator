@@ -21,11 +21,14 @@ pub fn property(variant: VariantId, name: &str, part: &str) -> Pick {
     })
 }
 
+/// «Посмотрел и решил»: вместо такой версии [`Client::accept`] называет ту, что клиент видит в миг просьбы.
+pub const AS_SEEN_NOW: Revision = Revision(u64::MAX);
+
 pub fn everything_of(from: VariantId) -> AcceptWork {
     AcceptWork {
         from,
         into: None,
-        at: None,
+        at: AS_SEEN_NOW,
         choice: Choice::Everything,
         prevails: Vec::new(),
         into_at: None,
@@ -55,8 +58,34 @@ impl Client {
         self.make(name, name).unwrap().id
     }
 
+    /// Версия ветки в списке этого клиента. Нет ветки в нём — называют несуществующую, и откажет ядро своей причиной.
+    pub fn seen_now(&self, variant: VariantId) -> Revision {
+        let found = self.list().into_iter().find(|own| own.id == variant);
+        found.map_or(AS_SEEN_NOW, |own| own.revision)
+    }
+
+    /// Та же просьба с версией, которую клиент видит сейчас. Потоку, который останавливают на входе в замок, версию называют
+    /// заранее: иначе его остановили бы на самом чтении списка.
+    pub fn looked(&self, mut work: AcceptWork) -> AcceptWork {
+        if work.at == AS_SEEN_NOW {
+            work.at = self.seen_now(work.from);
+        }
+        work
+    }
+
+    /// Убирает ветку, только что посмотрев на неё.
     pub fn drop_branch(&self, key: &str, variant: VariantId) -> Result<Value, Refusal> {
-        self.act(key, "variant.remove", json!({ "variant": variant }))
+        self.drop_branch_at(key, variant, self.seen_now(variant))
+    }
+
+    pub fn drop_branch_at(
+        &self,
+        key: &str,
+        variant: VariantId,
+        at: Revision,
+    ) -> Result<Value, Refusal> {
+        let input = json!({ "variant": variant, "at": at });
+        self.act(key, "variant.remove", input)
     }
 
     pub fn choose(&self, key: &str, variant: VariantId) -> Result<Value, Refusal> {
@@ -64,7 +93,7 @@ impl Client {
     }
 
     pub fn accept(&self, key: &str, work: &AcceptWork) -> Result<AcceptedWork, Refusal> {
-        let input = serde_json::to_value(work).unwrap();
+        let input = serde_json::to_value(self.looked(work.clone())).unwrap();
         self.act(key, "variant.accept", input).map(told)
     }
 
@@ -145,7 +174,7 @@ impl Client {
         let disputes = seen.differences.into_iter();
         let disputes = disputes.filter(|one| one.side == Side::Dispute);
         AcceptWork {
-            at: Some(seen.theirs.revision),
+            at: seen.theirs.revision,
             prevails: disputes.map(|one| Pick::Part(one.unit)).collect(),
             into_at: Some(seen.ours.revision),
             ..everything_of(variant)

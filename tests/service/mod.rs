@@ -110,13 +110,13 @@ impl Machine {
     }
 
     /// Служба, которой видна видеокарта этого компьютера, с одним локальным каналом.
-    pub fn serve_on_a_card(&self, project: &Path) -> Service {
+    pub fn serve_on_a_card(&self, project: Option<&Path>) -> Service {
         let mut command = self.command();
         match std::env::var_os("VK_DRIVER_FILES") {
             Some(chosen) => command.env("VK_DRIVER_FILES", chosen),
             None => command.env_remove("VK_DRIVER_FILES"),
         };
-        Self::started(command, 1, Some(project))
+        Self::started(command, 1, project)
     }
 
     /// Служба, для которой сеть — это вот этот адрес на этом компьютере. Наружу она не выйдет.

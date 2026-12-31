@@ -574,6 +574,9 @@ pub fn pending_intent_text(
     }
 }
 
+/// Приписка к вопросу о потере, пока тот висел, а то, что пропадёт, изменилось. Ответить надо заново.
+pub const CHANGED_WHILE_ASKED: &str = "It was changed while you were reading.";
+
 // Заголовок вопроса о несохранённых изменениях.
 pub const UNSAVED_TITLE: &str = "Save changes?";
 // Подпись кнопки сохранения перед действием.

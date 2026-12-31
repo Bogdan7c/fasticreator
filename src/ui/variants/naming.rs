@@ -4,7 +4,10 @@ use crate::{
     config::AppConfig,
     state::variants::{Naming, NamingOf, VariantsView},
     theme::{fonts, shape::BUTTON_HEIGHT},
-    ui::confirm::{self, RemovalAnswer},
+    ui::{
+        confirm::{self, AskedAbout, RemovalAnswer},
+        notices::CHANGED_WHILE_ASKED,
+    },
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
@@ -13,7 +16,7 @@ use crate::{
     },
 };
 use egui::{Align, Id, Key, Layout, TextEdit, Ui, Vec2, WidgetInfo, WidgetType};
-use protocol::Variant;
+use protocol::{RemoveVariant, Variant};
 
 const WIDTH: f32 = 340.0;
 const TITLE: f32 = 14.0;
@@ -37,28 +40,50 @@ pub fn show(
             }
         }
     }
-    let asked = view.removing?;
+    ask_removal(ui, config, variants, view)
+}
+
+/// Спрашивает, точно ли убрать ветку. Отвечают о той версии, что показана: ветку поправили, пока читали, — вопрос
+/// обновляется и говорит об этом.
+fn ask_removal(
+    ui: &mut Ui,
+    config: &AppConfig,
+    variants: &[Variant],
+    view: &mut VariantsView,
+) -> Option<VariantWish> {
+    let removing = view.removing.as_mut()?;
+    let asked = removing.variant;
     let Some(variant) = variants.iter().find(|own| own.id == asked) else {
         // Пока спрашивали, её убрали и без человека.
         view.removing = None;
         return None;
     };
+    let known = view.ahead.get(&asked).filter(|own| own.is_current);
+    let known = known.map(|own| own.count);
+    let is_changed = removing.has_changed(variant.revision, known);
     let title = format!("Remove “{}”?", name_of(variant));
-    let lost = match view.ahead.get(&asked) {
+    let lost = match known {
         Some(0) => "Everything in it is already taken.".to_owned(),
         Some(count) => {
-            let verb = if *count == 1 { "is" } else { "are" };
+            let verb = if count == 1 { "is" } else { "are" };
             format!(
                 "{} in it {verb} not taken and will be lost.",
-                changes(*count)
+                changes(count)
             )
         }
         None => "Changes in it that are not taken will be lost.".to_owned(),
     };
-    let question = format!("{lost} There is no undo for this.");
-    let answer = confirm::show_removal(ui, config, &title, &question)?;
+    let mut question = format!("{lost} There is no undo for this.");
+    if is_changed {
+        question = format!("{CHANGED_WHILE_ASKED} {question}");
+    }
+    let about = AskedAbout(variant.revision.0);
+    let answer = confirm::show_removal(ui, config, &title, &question, about)?;
     view.removing = None;
-    (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(asked))
+    (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(RemoveVariant {
+        variant: asked,
+        at: variant.revision,
+    }))
 }
 
 enum NameAnswer {

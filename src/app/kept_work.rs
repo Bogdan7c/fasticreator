@@ -156,7 +156,14 @@ impl EditorApp {
             return;
         };
         let words = notices::homeless_words(why);
-        if let Some(answer) = confirm::show_homeless(ui, &self.config, &words) {
+        // Пока спрашивают, чужие программы правят: ответ относится к той работе, о которой написано.
+        let work = self.controller.seen_work();
+        let mut text = words.text.clone();
+        if *self.homeless_asked_at.get_or_insert(work) != work {
+            text = format!("{} {text}", notices::CHANGED_WHILE_ASKED);
+        }
+        let about = confirm::AskedAbout(work);
+        if let Some(answer) = confirm::show_homeless(ui, &self.config, &words, &text, about) {
             self.answer_homeless(answer);
         }
     }

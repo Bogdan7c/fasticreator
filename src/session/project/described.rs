@@ -1,8 +1,9 @@
 //! Описание действий с файлом проекта: их имена, входы и права.
 use crate::project_file::{LoadError, WriteError};
-use kernel::reasons;
+use kernel::{WorkVersion, reasons};
 use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, Refusal, RefusalCode, Right, Value,
+    ActsOn, Capability, CapabilityKind, HistoryEffect, ProjectOpened, ProjectSaved, Refusal,
+    RefusalCode, Right, Value, output_schema,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -43,12 +44,16 @@ pub(super) struct OpenInput {
     pub path: String,
     #[serde(default)]
     pub unsaved: Unsaved,
+    /// Версия работы, которую видели, соглашаясь её потерять.
+    #[serde(default)]
+    pub work: Option<WorkVersion>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct NewInput {
     pub unsaved: Unsaved,
+    pub work: Option<WorkVersion>,
 }
 
 /// Вход действия. Действию без условий входа не присылают.
@@ -67,9 +72,14 @@ pub(super) fn all() -> Vec<Capability> {
         "default": "refuse",
         "description": "Что делать с работой, которой нет в файле.",
     });
+    let work = json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "Версия работы из situation: вместе с unsaved = discard говорит, что именно согласны потерять.",
+    });
     let path = json!({ "type": "string", "description": "Полный путь к файлу .fcreator." });
     vec![
-        action(
+        saving(action(
             SAVE,
             "Записывает проект в его файл. Чужой записи на его месте не затирает.",
             json!({}),
@@ -84,8 +94,8 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
-        ),
-        action(
+        )),
+        saving(action(
             SAVE_AS,
             "Записывает проект в другой файл, и дальше он живёт там.",
             json!({
@@ -104,11 +114,11 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_LOCK_UNREADABLE,
                 reasons::FILE_NOT_WRITTEN,
             ],
-        ),
-        action(
+        )),
+        replacing(action(
             OPEN,
             "Открывает другой проект вместо нынешнего.",
-            json!({ "path": path, "unsaved": unsaved.clone() }),
+            json!({ "path": path, "unsaved": unsaved.clone(), "work": work.clone() }),
             &["path"],
             &[Right::EditDirectly, Right::ReadFiles],
             &[
@@ -117,11 +127,11 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::FILE_NOT_READ,
                 reasons::WINDOW_BUSY,
             ],
-        ),
-        action(
+        )),
+        replacing(action(
             NEW,
             "Начинает новый проект вместо нынешнего.",
-            json!({ "unsaved": unsaved }),
+            json!({ "unsaved": unsaved, "work": work }),
             &[],
             &[Right::EditDirectly],
             &[
@@ -129,8 +139,24 @@ pub(super) fn all() -> Vec<Capability> {
                 reasons::PROJECT_REPLACED,
                 reasons::WINDOW_BUSY,
             ],
-        ),
+        )),
     ]
+}
+
+/// Запись отвечает тем, под какой личностью проект открыт теперь. `null` — пока писали, открыли другой.
+fn saving(action: Capability) -> Capability {
+    Capability {
+        output: output_schema::<Option<ProjectSaved>>(),
+        ..action
+    }
+}
+
+/// Действие, после которого открыт другой проект, отвечает тем, что открылось.
+fn replacing(action: Capability) -> Capability {
+    Capability {
+        output: output_schema::<ProjectOpened>(),
+        ..action
+    }
 }
 
 fn action(

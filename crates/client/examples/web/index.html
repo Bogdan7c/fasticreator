@@ -62,7 +62,7 @@
 </main>
 <script>
 "use strict";
-const VERSION = { major: 0, minor: 6 };
+const VERSION = { major: 0, minor: 7 };
 const PLACE = { variant: 1 };
 const byId = (id) => document.getElementById(id);
 const show = (id, text) => { byId(id).textContent = text; };
@@ -119,6 +119,8 @@ let editor = null;
 /** Прежнее место и последнее услышанное: с ними обрыв не теряет ни клиента, ни событий. */
 let place = null;
 let heard = 0;
+/** Событие, при котором страница читала, какой проект открыт. Только его называют действию: `told` о проекте не говорит. */
+let seen = 0;
 /** Версия, которую человек видит на странице: от неё он и правит. */
 let revision = 0;
 let isReading = false;
@@ -131,6 +133,7 @@ async function read() {
   show("file", situation.file.replaceAll("_", " "));
   show("rights", situation.grants.filter((one) => one.decision !== "deny").map((one) => one.right).join(", ") || "none");
   heard = Math.max(heard, situation.event);
+  seen = situation.event;
   const { page } = await editor.ask("read", { query: "project.get", place: PLACE });
   show("duration", page.items.duration);
   show("clips", page.items.counts.clips);
@@ -222,7 +225,7 @@ byId("mark").addEventListener("click", () => act("edit", {
 byId("undo").addEventListener("click", () => act("undo", { variant: 1, expected: revision },
   (answer) => `Undone: version ${answer.receipt.revision}`));
 byId("forbidden").addEventListener("click", () => act("act", {
-  seen: heard, action: "project.save_as", input: { path: "/fasticreator-web-bench.fcreator" },
+  seen, action: "project.save_as", input: { path: "/fasticreator-web-bench.fcreator" },
 }, () => "Saved: this page may write files"));
 </script>
 </body>

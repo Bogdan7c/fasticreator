@@ -337,13 +337,15 @@ fn accept_without_a_pause(host: &Host) {
     let ServerMessage::Receipt { receipt, .. } = told(&program, edit) else {
         panic!("метки не встали");
     };
+    // Принимают из одной и той же версии ветки: с метками в неё больше не пишут.
+    let seen = receipt.revision;
     let marks: Vec<_> = receipt.created.into_iter().map(|own| own.object).collect();
     std::thread::spawn(move || {
         let (mut number, mut taken) = (0, 0);
         loop {
             number += 1;
             let mark = json!({ "only": [{ "object": marks[taken] }] });
-            let input = json!({ "from": made, "choice": mark });
+            let input = json!({ "from": made, "at": seen, "choice": mark });
             let refusal = refused(&program, act(number, "variant.accept", input));
             taken += usize::from(refusal.is_none());
             println!("{}", refusal.as_deref().unwrap_or(CONFIRMED));

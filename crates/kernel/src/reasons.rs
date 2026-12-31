@@ -82,6 +82,8 @@ operations::reasons! {
     VARIANT_NOT_RELATED = "variant.not_related", "Работу принимают между веткой и той, из которой она выросла.";
     VARIANT_SAME = "variant.same", "Ветку не сравнивают с ней самой.";
     VARIANT_NOT_YOUR_DISPUTE = "variant.not_your_dispute", "Спор с чужой работой решает владелец.";
+    VARIANT_UNSEEN = "variant.unseen", "Это решают о том, что видели. Назовите версию ветки, которую видели: at.";
+    VARIANT_CHANGED_SINCE = "variant.changed_since", "В ветке есть то, чего не было в названной версии. Посмотрите на неё и решите заново.";
     VARIANT_DECIDED_UNSEEN = "variant.decided_unseen", "Спор решают о том, что видели. Назовите обе сравнённые версии: at и into_at.";
     VARIANT_WORK_MOVED_ON = "variant.work_moved_on", "Часть этой работы уже приняли после названной версии. Сравнить надо заново.";
     VARIANT_NOTHING_TO_ACCEPT = "variant.nothing_to_accept", "Принимать нечего: в названном ветки не расходятся.";
@@ -185,7 +187,7 @@ operations::reasons! {
     SHELF_WRONG_FILE = "shelf.wrong_file", "Файл не тот, какие лежат на этой полке, или испорчен. Что с ним не так, сказано в why.";
 
     // Файл проекта.
-    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard. Согласие — о той работе, что была, когда просьба пришла: сделали за это время ещё что-то — нужно новое.";
+    PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard и work — версия работы из situation, которую вы видели (в отказе она тоже названа). Сделали после неё ещё что-то — нужно новое согласие.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
     FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
     FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";

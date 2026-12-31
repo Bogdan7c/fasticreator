@@ -229,7 +229,8 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     slow.carry_out(&host, &AtomicProjectWriter::new()).unwrap();
     assert_eq!(marks_in(&film), [1, 0], "дошла старая версия");
     assert_eq!(marks_in(&copy), [1, 1], "а новая лежит только здесь");
-    app.controller.remove_variant(made).unwrap();
+    let wanted = app.controller.removal_of(made);
+    app.controller.remove_variant(wanted).unwrap();
     let (to, about) = (Destination::OwnFile, host.project_turn());
     write(&host, &home, to, about, Cause::kernel()).unwrap();
     assert_eq!(markers_in(&film), 1);

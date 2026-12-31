@@ -10,7 +10,7 @@ use crate::{
     session::connect_window,
     test_support::sample_effect,
 };
-use kernel::{AllowedFile, Arrival, DiskFiles, Link, MayLose, Opened, RealPath, Rights, Standing};
+use kernel::{AllowedFile, Arrival, DiskFiles, Link, Opened, RealPath, Rights, Standing};
 use protocol::{
     ClientId, ClientKind, ClientName, ConnectorId, Decision, Grant, Greeting, OperationId, Scope,
 };
@@ -68,16 +68,11 @@ impl Desk {
     }
 
     fn asked_by(&self, client: ClientId) -> Asked {
-        let parting = self.host.parting_with_all();
-        let MayLose::Version(work) = parting.may_lose else {
-            panic!("согласились на всё, что есть");
-        };
         Asked {
             frozen: Vec::new(),
             client,
             operation: OperationId::new("one").unwrap(),
-            project: parting.project,
-            work,
+            project: self.host.project_turn(),
             variant: VariantId::MAIN,
             files: Vec::new(),
         }

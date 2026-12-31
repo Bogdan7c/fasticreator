@@ -73,6 +73,8 @@ impl Eyes<'_> {
             EventBody::SettingsChanged { .. } => {
                 self.whole_if(self.sees(Right::ReadSettings, None))
             }
+            // Личность открытого проекта называет уже приветствие, поэтому знать о её перемене вправе каждый.
+            EventBody::ProjectRenamed { .. } => Sight::Full,
             // Имена человек придумывал сам, поэтому это содержимое. Полки общие на все проекты: права на один вариант мало.
             EventBody::ShelfChanged { .. } => self.whole_if(self.sees(Right::ReadContent, None)),
             body => self.whole_if(self.is_owner || self.is_personal(event, body)),
@@ -90,6 +92,7 @@ impl Eyes<'_> {
     /// О самом клиенте: приходит ему, на какие бы темы он ни подписался.
     fn is_addressed(&self, event: &Event) -> bool {
         match &event.body {
+            EventBody::ProjectRenamed { .. } => true,
             EventBody::RightsChanged { of, .. } => *of == self.client,
             EventBody::Asked { question } => question.client == self.client,
             EventBody::Answered { to, .. }

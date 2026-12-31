@@ -31,14 +31,14 @@ pub use event::{Event, EventBody, Topic};
 pub use ids::{
     BadObjectId, ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId,
     LookId, ObjectId, ObjectKind, OperationId, OutOfRange, Place, ProjectId, QuestionId, RequestId,
-    ResourceId, Revision, Sequence, SessionId, VariantId,
+    ResourceId, Revision, Sequence, SessionId, VariantId, WorkVersion,
 };
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use knock::{BadSecret, Knock, Secret};
 pub use message::{
     Action, Ask, ClientMessage, DocumentState, FileState, Gap, GestureStep, Greeting, Limits,
-    OpenGesture, Page, PageOf, PlaybackOf, Read, Request, Resume, ServerMessage, Situation,
-    Subscribe, Told, VERSION, Version, Welcome,
+    OpenGesture, Page, PageOf, PlaybackOf, ProjectOpened, ProjectSaved, Read, Renaming, Request,
+    Resume, ServerMessage, Situation, Subscribe, Told, VERSION, Version, Welcome,
 };
 pub use refusal::{Conflict, Dispute, Refusal, RefusalCode, Unit, Written};
 pub use resource::{ColorMeaning, CopyCost, Delivery, Lease, ResourceShape, Shown};
@@ -46,8 +46,9 @@ pub use rights::{Decision, Grant, Question, Right, Scope};
 pub use shelf::{ShelfItem, ShelfName};
 pub use variant::{
     AcceptWork, AcceptedWork, Choice, CompareVariants, Comparison, Difference, MakeVariant,
-    NamedObject, NoInput, OneVariant, PastEdit, Pick, Pulled, Reach, RenameVariant, RevertWork,
-    RevertedWork, Side, Variant, VariantChange, VariantVersion, input_schema, output_schema,
+    NamedObject, NoInput, OneVariant, PastEdit, Pick, Pulled, Reach, RemoveVariant, RenameVariant,
+    RevertWork, RevertedWork, Side, Variant, VariantChange, VariantVersion, input_schema,
+    output_schema,
 };
 
 pub use serde_json::Value;

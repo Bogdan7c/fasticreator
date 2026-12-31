@@ -1,10 +1,10 @@
 //! Поток, который возвращает оборвавшуюся связь.
 use super::{
-    News, Return, Shared,
+    Shared,
     state::{Over, Phase},
 };
 use crate::Error;
-use protocol::{Gap, Resume, Welcome};
+use protocol::{Resume, Welcome};
 use std::{
     io,
     sync::Arc,
@@ -74,36 +74,9 @@ impl Shared {
             session: former.session.clone(),
             client: former.client,
         });
-        let (turn, welcome) = self.come_in(resume)?;
-        let is_same_kernel = former.is_some_and(|former| former.session == welcome.session);
-        let is_same_client = former.is_some_and(|former| former.client == welcome.client);
-        {
-            let mut state = self.state();
-            if !is_same_kernel {
-                state.listening.start_over();
-            }
-            // Что стало с работами, пока связи не было, скажет положение дел.
-            state.gaps += 1;
-            state
-                .news
-                .push(News::Back(if is_same_kernel && is_same_client {
-                    Return::SamePlace
-                } else {
-                    Return::Anew
-                }));
-        }
-        let begun = self.subscribe_on(turn)?.ok_or(Error::Disconnected)?;
-        if !is_same_kernel {
-            let mut state = self.state();
-            let topics = state.listening.wanted_topics();
-            // Прежние события остались в прежнем ядре: всё, что программа знала, она перечитает.
-            state.news.push(News::Gap(Gap {
-                lost: None,
-                topics,
-                resume_after: begun.from,
-                project: Some(welcome.project),
-            }));
-        }
+        // Что нового в этой связи для программы, записано вместе с приветствием: см. `State::welcomed`.
+        let (turn, _) = self.come_in(resume)?;
+        self.subscribe_on(turn)?.ok_or(Error::Disconnected)?;
         self.changed.notify_all();
         Ok(())
     }

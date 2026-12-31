@@ -96,17 +96,17 @@ fn a_variant_is_exported_and_outlived() {
     let program = bench.program("maker", &TO_EXPORT);
     let hidden = json!({ "look": { "opacity": 0.0 } });
     let beside = branch_with(&program, &bench, "clip.set_look", hidden);
-    let document = bench
+    let frozen = bench
         .host
         .frozen(bench.host.project_turn(), beside)
-        .unwrap()
-        .document;
+        .unwrap();
+    let (document, seen) = (frozen.document, frozen.revision);
     let input = json!({ "path": target(&bench, "beside.mp4"), "variant": beside });
     let job = job_of(&program.act("export", "export.video", input).unwrap());
     wait_for_start(&bench, 1);
     assert_eq!(bench.runner.script().started[0].project(), &document);
     assert_ne!(document, bench.document());
-    let gone = json!({ "variant": beside });
+    let gone = json!({ "variant": beside, "at": seen });
     program.act("remove", "variant.remove", gone).unwrap();
     bench.runner.send(RunEvent::Finished);
     let done = program.wait_for_job(job, JobState::is_over);

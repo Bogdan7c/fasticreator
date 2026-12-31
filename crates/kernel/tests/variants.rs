@@ -126,7 +126,12 @@ fn names_are_checked_and_changed() {
     let made = ann.make("make", "  Bright  ").unwrap();
     assert_eq!(made.name.as_deref(), Some("Bright"));
     let rename = |key, variant: VariantId| {
-        let input = json!({ "variant": variant, "name": "Dark" });
+        // Ветки, которой нет, и читать нечего: версию называют любую.
+        let at = match ann.list().iter().find(|own| own.id == variant) {
+            Some(own) => own.revision,
+            None => Revision(0),
+        };
+        let input = json!({ "variant": variant, "name": "Dark", "at": at });
         ann.act(key, "variant.rename", input)
     };
     bob.listen(&[Topic::Document]);
@@ -354,7 +359,11 @@ fn a_branch_waits_for_the_hand_of_the_owner() {
     session.begin_gesture(window, PLACE).unwrap();
     let busy = (RefusalCode::Busy, reasons::VARIANT_IN_HAND.to_owned());
     assert_eq!(code(ann.drop_branch("drop", made)), busy);
-    assert_eq!(code(session.remove_variant(window, made)), busy);
+    let wanted = RemoveVariant {
+        variant: made,
+        at: ann.seen_now(made),
+    };
+    assert_eq!(code(session.remove_variant(window, wanted)), busy);
     session.commit_gesture(window).unwrap();
     // «Занято» не запоминают: тот же ключ теперь проходит.
     ann.drop_branch("drop", made).unwrap();

@@ -61,9 +61,22 @@ pub struct RenameVariant {
     pub variant: VariantId,
     /// От одного до 128 знаков.
     pub name: String,
+    /// Версия, в которой ветку видели: номера веток в каждом проекте начинаются заново. Появилось в ней с тех пор новое —
+    /// имя остаётся прежним, `variant.changed_since`.
+    pub at: Revision,
 }
 
-/// Действие над одной веткой: убрать её или показывать.
+/// Убрать ветку вместе с тем, чего из неё не приняли. Вернуть её нечем.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveVariant {
+    pub variant: VariantId,
+    /// Версия ветки, которую видели, когда решали: [`Variant::revision`]. Стала другой — в ветке есть то, чего не видели, и она
+    /// остаётся. Номера веток в каждом проекте начинаются заново, поэтому по одному номеру убирать нельзя.
+    pub at: Revision,
+}
+
+/// Действие над одной веткой, которое ничего в ней не меняет: показывать её.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OneVariant {
@@ -173,9 +186,9 @@ pub struct AcceptWork {
     /// Куда. `None` — туда, откуда `from` выросла.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<VariantId>,
-    /// Версия `from`, на которую смотрели, когда решали. `None` — нынешняя.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at: Option<Revision>,
+    /// Версия `from`, на которую смотрели, когда решали: берут именно её, даже если ветка с тех пор ушла дальше. Без неё не
+    /// принимают: номера веток в каждом проекте начинаются заново, и решённое об одной ветке легло бы на другую.
+    pub at: Revision,
     #[serde(default)]
     pub choice: Choice,
     /// Споры, решённые в пользу этой работы: части, как их назвало сравнение. Без этого поверх сделанного в `into` ничего не

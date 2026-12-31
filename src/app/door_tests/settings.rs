@@ -484,6 +484,8 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
         .carry_exports(&host, Finished::StaysListed)
         .unwrap();
     bench.window.settle();
+    // Проект сменили у окна: программа сначала смотрит, что теперь открыто, иначе её заказ был бы о прежнем.
+    helper.situation().unwrap();
     let export = |name: &str| {
         let path = bench.folder.file(name);
         helper.act("export.video", json!({ "path": path })).unwrap();

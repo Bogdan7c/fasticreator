@@ -49,7 +49,9 @@ use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
     why_not_written,
 };
-use kernel::{Acted, Actions, Asked, Cause, Host, Parting, WeakHost, reasons};
+use kernel::{
+    Acted, Actions, Asked, Cause, Host, Parting, ProjectTurn, WeakHost, WorkVersion, reasons,
+};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -141,8 +143,12 @@ impl ProjectActions {
             operation: Some(asked.operation.clone()),
         };
         match write(&host, &self.home, to, asked.project, cause) {
-            // Какая версия легла в файл, скажет событие `saved`.
-            Ok(()) => Ok(Acted::Done(Value::Null)),
+            // Какая версия легла в файл, скажет событие `saved`, а под какой личностью проект открыт теперь — ответ.
+            Ok(()) => {
+                let saved = serde_json::to_value(host.saved_as(asked.project));
+                let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
+                saved.map(Acted::Done).map_err(|_| unknown())
+            }
             Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
             Err(NotWritten::Replaced) => {
@@ -160,43 +166,63 @@ impl ProjectActions {
 
     fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
         let path = real(asked, &input.path)?;
-        self.check_unsaved(input.unsaved)?;
+        self.check_unsaved(input.unsaved, input.work)?;
         let file = self.home.read(path.to_owned()).map_err(|error| {
             let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
             refusal.with("why", why_not_read(&error))
         })?;
         let next = Next::File(Box::new(file));
-        self.replaces.replace(next, input.unsaved.parting(asked))?;
-        Ok(Acted::Done(Value::Null))
+        let parting = input.unsaved.parting(asked, input.work);
+        self.replaces.replace(next, parting)?;
+        self.opened_instead_of(asked.project)
     }
 
-    fn start_new(&self, asked: &Asked, unsaved: Unsaved) -> Result<Acted, Refusal> {
-        self.check_unsaved(unsaved)?;
+    fn start_new(&self, asked: &Asked, input: &NewInput) -> Result<Acted, Refusal> {
+        self.check_unsaved(input.unsaved, input.work)?;
         let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
-        self.replaces.replace(next, unsaved.parting(asked))?;
-        Ok(Acted::Done(Value::Null))
+        let parting = input.unsaved.parting(asked, input.work);
+        self.replaces.replace(next, parting)?;
+        self.opened_instead_of(asked.project)
+    }
+
+    /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог
+    /// открыть третий проект, и клиент принял бы его за свой. Замена удалась — значит, проект `former` сменила именно она.
+    fn opened_instead_of(&self, former: ProjectTurn) -> Result<Acted, Refusal> {
+        let opened = self.host()?.replaced_with(former);
+        let output = opened.and_then(|opened| serde_json::to_value(opened).ok());
+        let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
+        output.map(Acted::Done).ok_or_else(unknown)
     }
 
     /// Отказывает заранее, чтобы не читать файл зря. Последнее слово — у самой замены.
-    fn check_unsaved(&self, unsaved: Unsaved) -> Result<(), Refusal> {
-        match self.host()?.file_state() {
-            _ if unsaved == Unsaved::Discard => Ok(()),
+    fn check_unsaved(&self, unsaved: Unsaved, seen: Option<WorkVersion>) -> Result<(), Refusal> {
+        let host = self.host()?;
+        let now = host.work_version();
+        match host.file_state() {
+            // Согласились потерять ровно то, что есть.
+            _ if unsaved == Unsaved::Discard && seen == Some(now) => Ok(()),
             FileState::Saved | FileState::NeverSaved => Ok(()),
             // Мгновение, и терять будет нечего.
             FileState::Saving => Err(busy()),
             FileState::Unsaved | FileState::Failed => {
-                Err(not_here(reasons::PROJECT_UNSAVED).in_field("unsaved"))
+                let field = match unsaved {
+                    Unsaved::Refuse => "unsaved",
+                    Unsaved::Discard => "work",
+                };
+                let refusal = not_here(reasons::PROJECT_UNSAVED).in_field(field);
+                Err(refusal.with("work", now.0))
             }
         }
     }
 }
 
 impl Unsaved {
-    /// То же словами ядра. Согласились потерять то, что уже было, когда просили: о следующей правке программа ещё не знает.
-    const fn parting(self, asked: &Asked) -> Parting {
-        match self {
-            Self::Refuse => Parting::losing_nothing(asked.project),
-            Self::Discard => Parting::losing(asked.project, asked.work),
+    /// То же словами ядра. Согласие — на работу той версии, которую программа видела и назвала: о следующей правке она ещё не
+    /// знает, сколько бы раз просьбу ни повторяли. Не назвала — терять не разрешено ничего.
+    const fn parting(self, asked: &Asked, seen: Option<WorkVersion>) -> Parting {
+        match (self, seen) {
+            (Self::Discard, Some(seen)) => Parting::losing(asked.project, seen),
+            (Self::Refuse, _) | (Self::Discard, None) => Parting::losing_nothing(asked.project),
         }
     }
 }
@@ -233,7 +259,7 @@ impl Actions for ProjectActions {
             SAVE => self.save(asked),
             SAVE_AS => self.save_as(asked, &read(input)?),
             OPEN => self.open(asked, &read(input)?),
-            NEW => self.start_new(asked, read::<NewInput>(input)?.unsaved),
+            NEW => self.start_new(asked, &read(input)?),
             _ => Err(Refusal::new(RefusalCode::UnknownOperation).because(reasons::ACTION_UNKNOWN)),
         }
     }

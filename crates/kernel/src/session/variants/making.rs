@@ -18,8 +18,8 @@ use crate::{
 use document::project_file::MOST_VARIANTS;
 use operations::fault_of_gesture;
 use protocol::{
-    Decision, EventBody, MakeVariant, PageOf, Read, Refusal, RefusalCode, RenameVariant, Right,
-    Variant, VariantChange, VariantId,
+    Decision, EventBody, MakeVariant, PageOf, Read, Refusal, RefusalCode, RemoveVariant,
+    RenameVariant, Revision, Right, Variant, VariantChange, VariantId,
 };
 use std::sync::Arc;
 
@@ -184,12 +184,13 @@ impl Inside {
     fn rename(
         &mut self,
         case: &Case,
-        variant: VariantId,
+        wanted: &RenameVariant,
         name: String,
         now: Now,
     ) -> Result<(), Halted> {
         self.begin_deed(case, now)?;
-        let permits = self.permit_on(case, variant, now)?;
+        let variant = wanted.variant;
+        let permits = self.permit_on(case, variant, wanted.at, now)?;
         let grown = self.branches.grown_mut(variant);
         let grown = grown.ok_or_else(|| no_such(variant))?;
         let former = std::mem::replace(&mut grown.name, name);
@@ -208,6 +209,8 @@ impl Inside {
         &mut self,
         case: &Case,
         variant: VariantId,
+        // Версия, в которой ветку видели.
+        seen: Revision,
         now: Now,
     ) -> Result<Vec<Permit>, Halted> {
         let site = self.site(case.link, variant, now)?;
@@ -217,13 +220,30 @@ impl Inside {
         foreseen.map_err(Halted::Told)?;
         not_main(variant)?;
         self.branch(variant)?;
+        // Версию сверяют раньше, чем тратят согласие «один раз».
+        self.check_unchanged(variant, seen)?;
         let permits = self.hub.authorize_all(case.link, needs, now);
         permits.map_err(Halted::Told)
     }
 
-    fn remove(&mut self, case: &Case, variant: VariantId, now: Now) -> Result<(), Halted> {
+    /// Та ли это ветка, о которой решали: в ней нет ничего нового против версии `seen`.
+    fn check_unchanged(&self, variant: VariantId, seen: Revision) -> Result<(), Refusal> {
+        self.check_seen(variant, seen)
+            .map_err(|refusal| refusal.in_field("at"))?;
+        let now = self.revision(variant)?;
+        if seen == now {
+            return Ok(());
+        }
+        Err(Refusal::new(RefusalCode::Conflict)
+            .because(reasons::VARIANT_CHANGED_SINCE)
+            .in_field("at")
+            .with("revision", now.0))
+    }
+
+    fn remove(&mut self, case: &Case, wanted: &RemoveVariant, now: Now) -> Result<(), Halted> {
         self.begin_deed(case, now)?;
         let link = case.link;
+        let variant = wanted.variant;
         let is_owner = self.is_owner(link);
         // Правку чужой ветки ещё можно отменить, а убранную не вернуть: права править её для этого мало.
         if !is_owner && self.branches.grown(variant).is_some() && !self.is_own(link, variant) {
@@ -238,7 +258,7 @@ impl Inside {
                 .into());
         }
         let children: Vec<_> = self.branches.children_of(variant).collect();
-        let permits = self.permit_on(case, variant, now)?;
+        let permits = self.permit_on(case, variant, wanted.at, now)?;
         if !children.is_empty() {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere)
                 .because(reasons::VARIANT_HAS_CHILDREN)
@@ -343,11 +363,11 @@ impl Session {
 
     pub(super) fn rename(&self, case: &Case, wanted: &RenameVariant) -> Result<(), Halted> {
         let name = checked_name(&wanted.name)?;
-        self.within(|inside, now| inside.rename(case, wanted.variant, name, now))
+        self.within(|inside, now| inside.rename(case, wanted, name, now))
     }
 
-    pub(super) fn remove(&self, case: &Case, variant: VariantId) -> Result<(), Halted> {
-        self.within(|inside, now| inside.remove(case, variant, now))
+    pub(super) fn remove(&self, case: &Case, wanted: &RemoveVariant) -> Result<(), Halted> {
+        self.within(|inside, now| inside.remove(case, wanted, now))
     }
 
     pub(super) fn choose(&self, case: &Case, variant: VariantId) -> Result<(), Halted> {

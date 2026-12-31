@@ -69,6 +69,8 @@ const NOT_BORN_YET: &str = "variant.make";
 struct Guest {
     session: Session,
     link: Link,
+    /// Событие, при котором гость знает, какой проект открыт: из приветствия. Счёт у каждого запуска начат со случайного числа.
+    seen: protocol::EventNumber,
     asked: std::cell::Cell<u64>,
 }
 
@@ -87,7 +89,8 @@ impl Guest {
         let place = protocol::Place::root(home);
         let input = match one.id.as_str() {
             "variant.compare" => json!({ "with": home }),
-            "variant.accept" => json!({ "from": home, "into": home }),
+            // Версия любая: ветка сама в себя не принимается раньше, чем до неё дойдёт.
+            "variant.accept" => json!({ "from": home, "into": home, "at": 0 }),
             "variant.make" => json!({ "name": "One more", "parent": home }),
             // Одной ветки касается только то, что берут из монтажа.
             "shelf.put" => {
@@ -113,7 +116,7 @@ impl Guest {
                 place,
             },
             CapabilityKind::Action | CapabilityKind::Job => {
-                Request::Act(act(operation, &one.id, input))
+                Request::Act(act(self.seen, operation, &one.id, input))
             }
             CapabilityKind::Command => unreachable!("правки едут пакетом"),
         });
@@ -124,10 +127,10 @@ impl Guest {
     }
 }
 
-fn act(operation: OperationId, action: &str, input: Value) -> Action {
+fn act(seen: protocol::EventNumber, operation: OperationId, action: &str, input: Value) -> Action {
     Action {
         operation,
-        seen: Some(protocol::EventNumber(0)),
+        seen: Some(seen),
         action: action.to_owned(),
         input,
     }
@@ -194,17 +197,30 @@ fn guest_at_home(host: &Host) -> (Guest, VariantId) {
         kind: ClientKind::Program,
         deliveries: Vec::new(),
     });
+    let joined = joined.unwrap();
     let guest = Guest {
         session: session.clone(),
-        link: joined.unwrap().link,
+        link: joined.link,
+        seen: joined.welcome.event,
         asked: Default::default(),
     };
-    let made = guest
-        .ask(|operation| Request::Act(act(operation, "variant.make", json!({ "name": "Mine" }))));
+    let made = guest.ask(|operation| {
+        Request::Act(act(
+            guest.seen,
+            operation,
+            "variant.make",
+            json!({ "name": "Mine" }),
+        ))
+    });
     assert!(matches!(made, ServerMessage::Done { .. }), "{made:?}");
     let home = VariantId(2);
     let stood = guest.ask(|operation| {
-        Request::Act(act(operation, "variant.choose", json!({ "variant": home })))
+        Request::Act(act(
+            guest.seen,
+            operation,
+            "variant.choose",
+            json!({ "variant": home }),
+        ))
     });
     assert!(matches!(stood, ServerMessage::Done { .. }), "{stood:?}");
     // Всё, что можно дать, но только в этой ветке.
@@ -219,7 +235,7 @@ fn a_right_to_one_branch_does_not_open_the_shelves() {
     let host = whole_program();
     let (guest, home) = guest_at_home(&host);
     let ask = |action: &str, input: Value| {
-        let answer = guest.ask(|operation| Request::Act(act(operation, action, input)));
+        let answer = guest.ask(|operation| Request::Act(act(guest.seen, operation, action, input)));
         match answer {
             ServerMessage::Refused { refusal, .. } => refusal.code,
             other => panic!("на полках ничего нет: {other:?}"),

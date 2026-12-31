@@ -115,6 +115,8 @@ pub struct Setting {
     pub actions: Arc<dyn Actions>,
     pub resources: Arc<dyn Resources>,
     pub readings: Arc<dyn Readings>,
+    /// С какого номера считать события. Программа начинает со случайного, и ноль — «ничего не видела» — у неё всегда чужой.
+    pub events_from: EventNumber,
 }
 
 impl Default for Setting {
@@ -125,6 +127,7 @@ impl Default for Setting {
             actions: Arc::new(NothingHere),
             resources: Arc::new(NothingHere),
             readings: Arc::new(NothingHere),
+            events_from: EventNumber(0),
         }
     }
 }
@@ -155,6 +158,9 @@ impl Bench {
             hub: setting.hub,
             session,
             history: HistoryLimits::default(),
+            events_from: setting.events_from,
+            revisions_from: Revision(0),
+            handles_from: 0,
         };
         let ports = Ports {
             clock: Arc::new(SystemClock::started_now()),

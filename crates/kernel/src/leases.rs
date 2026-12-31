@@ -194,6 +194,11 @@ impl Leases {
         self.begun.remove(&reserved.number)
     }
 
+    /// Считает дальше с `number`. Зовут до первой аренды.
+    pub fn count_from(&mut self, number: u64) {
+        self.last = number;
+    }
+
     pub fn add(&mut self, offer: Offer, permit: Permit, now: Duration, longest: Duration) -> Lease {
         self.last += 1;
         let id = ResourceId(self.last);

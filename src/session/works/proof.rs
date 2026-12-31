@@ -24,7 +24,7 @@ use document::{
     editor::{Basis, Batch, Rehearsal},
     project_file::{Variation, variations},
 };
-use kernel::{Asked, Frozen, Host, JobOrder, MayLose, NotMade, Opened};
+use kernel::{Asked, Frozen, Host, JobOrder, NotMade, Opened};
 use protocol::{InputVersions, OperationId, Priority, Refusal, Value, VariantId};
 use serde_json::Map;
 use std::{sync::Arc, time::Duration};
@@ -148,22 +148,18 @@ impl<'a> Lab<'a> {
         document: &Project,
         knowledge: &Knowledge,
     ) -> Worked<Own::Errand> {
-        let parting = self.host.parting_with_all();
-        let MayLose::Version(work) = parting.may_lose else {
-            panic!("согласились на всё, что есть");
-        };
+        let project = self.host.parting_with_all().project;
         let asked = Asked {
             client: protocol::ClientId(1),
             operation: OperationId::new("trial").unwrap(),
-            project: parting.project,
-            work,
+            project,
             variant: VariantId::MAIN,
             frozen: vec![Frozen {
                 document: document.clone(),
                 knowledge: knowledge.clone(),
                 variant: VariantId::MAIN,
                 revision: self.host.revision(),
-                project: parting.project,
+                project,
             }],
             files: Vec::new(),
         };

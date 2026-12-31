@@ -58,7 +58,7 @@ fn close_folder(folder: &TempDir) {
 }
 
 /// Окно, которому работу положить некуда, и просьба системы закончить.
-fn homeless(folder: &TempDir) -> EditorApp {
+pub(super) fn homeless(folder: &TempDir) -> EditorApp {
     let mut app = app_with_files(None, None, writer());
     app.keep_copies_in(SafePlaces::within(folder.path()));
     edit_document(&mut app, 1.0);

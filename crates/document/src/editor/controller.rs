@@ -143,6 +143,16 @@ impl EditorController {
         }
     }
 
+    /// То же, но версии считают с `first`. Номер живёт только в запуске программы и в файл не пишется: со случайным началом
+    /// версия, запомненная при прошлом запуске, не совпадёт с нынешней. Зовут до первой правки и до веток.
+    #[must_use]
+    pub fn counting_revisions_from(mut self, first: DocumentRevision) -> Self {
+        self.revision = first;
+        self.revisions = Revisions::after(first);
+        self.versions = Versions::new(&self.confirmed, first);
+        self
+    }
+
     /// То же, но каждый проект отсюда получает личность: открытый сейчас, новый, прочитанный без неё и независимая копия.
     #[must_use]
     pub fn naming_projects(mut self, identities: Box<dyn IdentitySource>) -> Self {
