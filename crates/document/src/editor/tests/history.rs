@@ -921,7 +921,7 @@ fn an_empty_track_lives_while_it_is_tuned() {
 #[test]
 fn an_outcome_says_whether_the_history_has_its_entry() {
     let mut test = test_document();
-    let track = test.controller.document().tracks()[0].id();
+    let track = test.audio_track;
     let volume = |level: f64| EditorCommand::SetTrackState {
         track,
         state: TrackState::Volume(crate::model::sound_mix::Volume::from_db(level)),
