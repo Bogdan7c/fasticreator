@@ -3,6 +3,7 @@ use super::{
     stands::{SECOND_STOCK, STOCK},
     *,
 };
+use crate::session::works::attention::SoundsSought;
 use crate::{
     model::{
         media::MediaKind,
@@ -407,4 +408,29 @@ fn nothing_is_begun_at_the_end() {
     bench.engine.close();
     assert!(began.elapsed() < Duration::from_secs(2));
     assert_eq!(bench.begun().len(), 1);
+}
+
+/// Список нужных звуков окно отдаёт в каждом кадре, а службы будит, только когда на экране стало другое. Без окна он пуст.
+#[test]
+fn sounds_ring_only_when_the_screen_has_changed() {
+    let bench = Bench::new();
+    let attention = bench.engine.attention();
+    assert_eq!(*attention.sounds_sought(), SoundsSought::default());
+    // Работ с таким именем не бывает, и сама программа в это ухо не позвонит.
+    let mut ear = bench.host.ear_for_executors(&["nobody"]);
+    let _woken = attention.wakes(ear.waker());
+    let mut rings = |sought: &Arc<SoundsSought>| {
+        attention.seeks_sounds(sought);
+        ear.has_news()
+    };
+    let on_screen = Arc::new(SoundsSought {
+        waves: vec![bench.document().media_sources()[0].content_key()],
+        ..Default::default()
+    });
+    assert!(!rings(&Arc::default()), "пустой список — не новость");
+    assert!(rings(&on_screen));
+    assert!(!rings(&on_screen));
+    assert!(!rings(&Arc::new((*on_screen).clone())), "собрали то же");
+    assert_eq!(attention.sounds_sought(), on_screen);
+    assert!(rings(&Arc::default()));
 }
