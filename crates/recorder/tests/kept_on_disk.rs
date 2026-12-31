@@ -569,3 +569,43 @@ fn a_mark_in_the_former_folder_is_tried_again() {
         stand.flight.status().disk.unmarked.is_empty()
     });
 }
+
+/// Папка была занята, и к ней собирались вернуться только через минуту, а сосед ушёл сразу. Следующая просьба сберечь открывает её тут же: оба
+/// момента отмечены, сказано, что запись идёт, и первая же глава ложится, а не пропускается до конца той минуты.
+#[test]
+fn a_folder_opened_for_a_mark_is_open_for_the_journal_too() {
+    let storages = FakeStorages::default();
+    let mut settings = small();
+    settings.disk.retry_after = Duration::from_secs(60);
+    let stand = stand_on(settings.clone(), storages.clone());
+    pour(&stand, 0, 1);
+    settings.disk.enabled = false;
+    stand.flight.apply(settings.clone());
+    stand.flight.flush(PATIENCE);
+    let neighbour = stand_on(small(), storages.clone());
+    pour(&neighbour, 0, 1);
+    settings.disk.enabled = true;
+    stand.flight.apply(settings);
+    let first = stand.flight.pin(AROUND).unwrap();
+    stand.flight.flush(PATIENCE);
+    let status = stand.flight.status().disk;
+    assert_eq!(
+        (status.state, status.unmarked),
+        (DiskState::FolderBusy, vec![first])
+    );
+    let skipped = status.skipped_records;
+    neighbour.flight.stop();
+    stand.flight.pin(AROUND).unwrap();
+    wait_until("обе отметки на диске", || {
+        pins(&storages) == 2
+    });
+    wait_until("папка снова своя", || {
+        stand.flight.status().disk.state == DiskState::Writing
+    });
+    pour(&stand, 1000, 1);
+    let status = stand.flight.status().disk;
+    assert_eq!(
+        (status.state, status.skipped_records),
+        (DiskState::Writing, skipped)
+    );
+}
