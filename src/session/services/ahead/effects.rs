@@ -295,17 +295,12 @@ fn told_of(known: &KnownEffect) -> Value {
         }
         Some(EffectStanding::Refused(trouble)) => {
             told["can_check_again"] = json!(trouble.can_change());
-            told["why"] = json!(match trouble {
-                Trouble::Broken { file, line, reason } => {
-                    told["file"] = json!(file);
-                    told["line"] = json!(line);
-                    told["reason"] = json!(reason);
-                    "broken"
-                }
-                Trouble::Interrupted => "interrupted",
-                Trouble::NotStarted(_) => "not_started",
-                Trouble::Stopped => "stopped",
-            });
+            told["why"] = json!(trouble.name());
+            if let Trouble::Broken { file, line, reason } = trouble {
+                told["file"] = json!(file);
+                told["line"] = json!(line);
+                told["reason"] = json!(reason);
+            }
         }
         None | Some(EffectStanding::Checking) => {}
     }

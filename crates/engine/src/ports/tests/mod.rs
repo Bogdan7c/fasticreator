@@ -262,7 +262,7 @@ impl Bench {
                 diagnostics.clone(),
                 resources.clone(),
                 exports.clone(),
-                Arc::new(Findings),
+                Arc::new(Findings::default()),
             ])),
         };
         let opened = Opened {

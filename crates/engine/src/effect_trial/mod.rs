@@ -58,6 +58,16 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// Постоянное имя причины: его видят чужие программы.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Broken { .. } => "broken",
+            Self::Interrupted => "interrupted",
+            Self::NotStarted(_) => "not_started",
+            Self::Stopped => "stopped",
+        }
+    }
+
     /// Есть ли смысл пробовать снова. Тот же код на том же драйвере дал бы тот же ответ.
     pub const fn can_change(&self) -> bool {
         !matches!(self, Self::Broken { .. })
