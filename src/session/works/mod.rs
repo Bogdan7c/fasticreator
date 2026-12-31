@@ -51,7 +51,7 @@ mod tools;
 mod turns;
 mod underway;
 
-pub use clerk::{Clerk, Ticket};
+pub use clerk::{Clerk, Counted, Look, Ticket};
 pub use crew::Patience;
 pub use draft_book::DraftBook;
 pub use drafts::FileSeen;
@@ -66,11 +66,11 @@ use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
 use crew::{Crew, Post};
-use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
+use kernel::{Acted, Actions, Asked, Host, JobOrder, Reading, ReadingAsked, Readings, reasons};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service, limited};
+use service::{Of, Service, limit};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -156,9 +156,16 @@ impl Actions for WorksPort {
         let settings = self.settings.now();
         let asking = Asking::new(asked, self.tools.models.known().catalogue(), &settings);
         let service = self.service(action)?;
-        let order = service.order(input, &asking)?;
-        let order = limited(service, &self.staff.silence, order);
-        Ok(Acted::Ordered(Box::new(order)))
+        let mut acted = service.order(input, &asking)?;
+        let limit = |order: &mut JobOrder| limit(service, &self.staff.silence, order);
+        match &mut acted {
+            Acted::Ordered(order) => limit(order),
+            Acted::OrderedAll(series) => {
+                series.jobs.iter_mut().for_each(|own| limit(&mut own.order));
+            }
+            Acted::Done(_) => {}
+        }
+        Ok(acted)
     }
 }
 

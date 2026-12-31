@@ -19,6 +19,15 @@ pub struct Ordered {
     pub told: Value,
 }
 
+/// Принятый заказ из нескольких работ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrderedAll {
+    /// По одной на каждую часть просьбы, в том же порядке. Кончаются они сами по себе.
+    pub jobs: Vec<JobId>,
+    /// Весь ответ.
+    pub told: Value,
+}
+
 impl Client {
     /// Делает что-то вне документа: сохраняет, открывает, выводит. Завелась долгая работа — в ответе её номер, `job`.
     pub fn act(&self, action: &str, input: Value) -> Result<Value, Error> {
@@ -76,6 +85,19 @@ impl Client {
         let job = told["job"].as_u64().ok_or(Error::Unexpected)?;
         Ok(Ordered {
             job: JobId(job),
+            told,
+        })
+    }
+
+    /// То же для действия, из которого выходит несколько работ: их завели все. Чем кончится каждая, скажет
+    /// [`wait_for_job`](Self::wait_for_job).
+    pub fn order_all(&self, action: &str, input: Value) -> Result<OrderedAll, Error> {
+        let told = self.act(action, input)?;
+        let jobs = told["jobs"].as_array().ok_or(Error::Unexpected)?;
+        let jobs = jobs.iter().map(|job| job.as_u64().map(JobId));
+        let jobs: Option<Vec<JobId>> = jobs.collect();
+        Ok(OrderedAll {
+            jobs: jobs.ok_or(Error::Unexpected)?,
             told,
         })
     }

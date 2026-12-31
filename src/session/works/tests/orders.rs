@@ -208,7 +208,7 @@ fn a_late_order_does_not_replace_what_came_meanwhile() {
     let newer = bench.orders(bench.owner, relink::RELINK, newer);
     assert!(matches!(bench.ended(newer), JobState::Done { .. }));
     let late = late.place().unwrap();
-    assert_eq!(bench.ended(late), JobState::Outdated);
+    assert_eq!(bench.ended(late.job().unwrap()), JobState::Outdated);
     let document = bench.document();
     let path = document.media_source(bench.media).unwrap().asset_path();
     let real = std::fs::canonicalize(&file).unwrap();

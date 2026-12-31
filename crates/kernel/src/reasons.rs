@@ -219,6 +219,8 @@ operations::reasons! {
 
     // Работы.
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
+    JOB_SERIES_TOO_LONG = "job.series_too_long", "Столько работ в одном заказе не бывает. Предел назван в most: закажите несколькими просьбами.";
+    JOB_WAITS_FOR_LATER = "job.waits_for_later", "Работа заказа ждёт той, что стоит в нём позже или самой себя. Ждать можно только названных раньше.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
     JOB_SILENT = "job.silent", "Работа слишком долго не подавала признаков жизни, и её остановили: чаще всего молчит диск или сеть. Сколько она молчала, говорит seconds.";

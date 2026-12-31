@@ -1,7 +1,7 @@
 //! Порты сессии: всё, что она просит у программы. Зовут их только вне замка.
 use super::{files::AllowedFile, host::ProjectTurn, reads::Frozen};
 use crate::{
-    jobs::JobOrder,
+    jobs::{JobOrder, JobSeries},
     leases::Offer,
     rights::{Files, RealPath},
     time::Clock,
@@ -60,6 +60,8 @@ pub enum Acted {
     Done(Value),
     /// Дело долгое. Сессия заведёт работу и ответит её номером.
     Ordered(Box<JobOrder>),
+    /// Дело из нескольких долгих. Заведут все или ни одной, а ответят номерами: `jobs`, в том же порядке.
+    OrderedAll(Box<JobSeries>),
 }
 
 /// Действия вне документа: сохранить, открыть, вывести, показать, поменять настройку.

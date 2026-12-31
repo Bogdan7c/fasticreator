@@ -14,7 +14,7 @@ use crate::{
     clients::Link,
     detail::ToldRefusal,
     events::News,
-    jobs::{JobOrder, PROJECT_INPUT, StopFlag},
+    jobs::{JobOrder, JobSeries, PROJECT_INPUT, SeriesLook, StopFlag},
     leases::Reserved,
     operations::{Fingerprint, Kept},
     reasons, record,
@@ -85,6 +85,7 @@ enum Ended {
     Done(Arc<Value>, Kept),
     /// Заказ и знак, с которым работа родится.
     Ordered(Box<JobOrder>, StopFlag),
+    OrderedAll(Box<JobSeries>, StopFlag),
     Refused(ToldRefusal, Kept),
 }
 
@@ -96,6 +97,7 @@ impl Ended {
                 Self::Done(Arc::clone(&output), Kept::done(output))
             }
             Ok(Acted::Ordered(order)) => Self::Ordered(order, stop),
+            Ok(Acted::OrderedAll(series)) => Self::OrderedAll(series, stop),
             Err(refusal) => Self::refused(refusal),
         }
     }
@@ -172,6 +174,11 @@ impl Inside {
                     Err(refusal) => (Ended::refused(refusal), None),
                 }
             }
+            Ended::OrderedAll(series, stop) => {
+                let ended = self.end_series(case, (permits, world), (*series, stop), now);
+                // Работ несколько, и названы они в ответе и в событиях самих работ: просьба у всех одна.
+                (ended, None)
+            }
             other => (other, None),
         };
         let (done, kept) = match ended {
@@ -191,13 +198,48 @@ impl Inside {
                 self.hub.publish_refusal(case.cause(), told, now);
                 (Err(Halt::Told(refusal)), kept)
             }
-            Ended::Ordered(..) => return Err(Halt::Told(super::typed::unexpected())),
+            Ended::Ordered(..) | Ended::OrderedAll(..) => {
+                return Err(Halt::Told(super::typed::unexpected()));
+            }
         };
         // Действие могло открыть другой проект: ответ о нём помнит уже он.
         if let Some(memo) = self.memo_of(case) {
             self.hub.remember(link, &memo, kept.on(needs), now);
         }
         done
+    }
+
+    /// Заводит работы заказа, все или ни одной.
+    fn end_series(
+        &mut self,
+        case: &Case,
+        (permits, world): (Vec<Permit>, u64),
+        (mut series, stop): (JobSeries, StopFlag),
+        now: Now,
+    ) -> Ended {
+        for own in &mut series.jobs {
+            own.order.operation = Some(case.operation.clone());
+            name_inputs(&mut own.order, world);
+            // Отказали — поручения освобождают уже вне замка.
+            self.spent.leave(own.order.errand.clone());
+        }
+        let mut answer = std::mem::take(&mut series.answer);
+        let mut orders = series.jobs.iter().map(|own| &own.order);
+        let checked = orders.try_for_each(|order| self.check_input_of(order, world));
+        let ordered = checked.and_then(|()| {
+            let ordered = (series, stop);
+            self.hub
+                .order_permitted_series(case.link, permits, ordered, now)
+        });
+        match ordered {
+            Ok(jobs) => {
+                let jobs: Vec<u64> = jobs.into_iter().map(|job| job.0).collect();
+                answer.insert("jobs".to_owned(), json!(jobs));
+                let output = Arc::new(Value::Object(answer));
+                Ended::Done(Arc::clone(&output), Kept::done(output))
+            }
+            Err(refusal) => Ended::refused(refusal),
+        }
     }
 
     /// Пока действие шло, могли открыть другой проект или убрать ветку, для которой заказали работу. Считать такую было бы зря, а остановить уже
@@ -269,6 +311,39 @@ pub(super) struct Begun {
     is_about_project: bool,
 }
 
+/// Что вышло из просьбы к службе.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacedOrder {
+    Job(JobId),
+    /// Несколько работ. Номера их идут подряд.
+    Series {
+        first: JobId,
+        count: usize,
+    },
+}
+
+impl PlacedOrder {
+    /// Работа, если она одна.
+    pub const fn job(self) -> Option<JobId> {
+        match self {
+            Self::Job(job) => Some(job),
+            Self::Series { .. } => None,
+        }
+    }
+
+    fn read(output: &Value) -> Option<Self> {
+        if let Some(job) = output.get("job").and_then(Value::as_u64) {
+            return Some(Self::Job(JobId(job)));
+        }
+        let jobs = output.get("jobs")?.as_array()?;
+        let first = jobs.first().and_then(Value::as_u64);
+        Some(Self::Series {
+            first: JobId(first.unwrap_or_default()),
+            count: jobs.len(),
+        })
+    }
+}
+
 /// Просьба своего кода к службе: принята, но ещё не составлена. Составляют её вне потока, которому нельзя ждать.
 pub struct Placing {
     session: Session,
@@ -279,8 +354,8 @@ pub struct Placing {
 }
 
 impl Placing {
-    /// Составляет заказ. Ответ — номер работы. Просьбу отозвали раньше — такой она и родится: отменённой.
-    pub fn place(self) -> Result<JobId, Refusal> {
+    /// Составляет заказ. Ответ — номер работы или нескольких. Просьбу отозвали раньше — такими они и родятся: отменёнными.
+    pub fn place(self) -> Result<PlacedOrder, Refusal> {
         let Self {
             session,
             case,
@@ -290,8 +365,7 @@ impl Placing {
         } = self;
         let done = session.fulfil(&case, &action, begun, stop);
         let output = session.concluded(&case, done).map_err(refusal_in)?;
-        let job = output.get("job").and_then(Value::as_u64);
-        job.map(JobId).ok_or_else(|| {
+        PlacedOrder::read(&output).ok_or_else(|| {
             // Действие оказалось не работой: просить о нём этим путём незачем.
             Refusal::new(RefusalCode::NotAllowedHere).because(reasons::ACTION_NOT_AVAILABLE)
         })
@@ -323,6 +397,16 @@ impl Session {
     /// Заказчик передумал, и неважно, успела ли из просьбы выйти работа.
     pub fn recall_order(&self, link: Link, stop: &StopFlag) -> Result<(), Refusal> {
         self.within(|inside, now| inside.hub.recall_order(link, stop, now))
+    }
+
+    /// Как дела у заказа из нескольких работ: [`PlacedOrder::Series`]. Стоит одного замка, сколько бы их ни было.
+    pub fn look_at_series(
+        &self,
+        link: Link,
+        first: JobId,
+        all: usize,
+    ) -> Result<SeriesLook, Refusal> {
+        self.within(|inside, _| inside.hub.look_at_series(link, first, all))
     }
 
     /// `seen` — что клиент видел последним. `None` — до проекта этому действию дела нет.

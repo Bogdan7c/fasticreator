@@ -172,7 +172,7 @@ fn an_order_can_be_taken_back_at_any_moment() {
         } else {
             cut.before_entry(entry, recall);
         }
-        let job = placing.place().unwrap();
+        let job = placing.place().unwrap().job().unwrap();
         // Последний вход — уже после заказа.
         let run = desk.host.start_next_job(&[FIND]);
         assert!(cut.has_happened(), "вход {entry}");
@@ -197,7 +197,7 @@ fn an_order_is_about_what_was_there_when_it_was_asked() {
     desk.session
         .apply(desk.window, Address::MAIN, newer)
         .unwrap();
-    let job = placing.place().unwrap();
+    let job = placing.place().unwrap().job().unwrap();
     let run = start(&desk);
     assert_eq!(hand_in(&desk, run, "/films/late.mp4"), Settled::Outdated);
     assert_eq!(state(&desk.owner(), job), JobState::Outdated);

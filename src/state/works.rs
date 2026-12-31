@@ -1,4 +1,5 @@
 //! Работы, которых человек ждёт: что о них показывает окно.
+use crate::session::works::Counted;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -8,6 +9,8 @@ pub struct AwaitedWork {
     /// Чем она занята: «Balancing sound».
     pub doing: &'static str,
     pub stage: WorkStage,
+    /// Сколько работ заказа уже кончилось. `None` — она одна.
+    pub counted: Option<Counted>,
     /// Сколько прошло с просьбы. Сделанное сразу мелькать в полосе не должно.
     pub age: Duration,
 }

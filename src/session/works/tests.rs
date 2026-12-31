@@ -10,6 +10,7 @@ mod hearing;
 mod orders;
 mod reads;
 mod self_ordered;
+mod series;
 mod silence;
 mod sound;
 mod stands;

@@ -1,6 +1,8 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife},
+    craft::{
+        About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife, Yields,
+    },
     drafts::{self, Draft, Placed},
     row::Silence,
     standing::Situation,
@@ -12,8 +14,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Errand, Finished, Host, InputsNow, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished,
-    Outcome, ProjectTurn, ResultIs, Settled, reasons,
+    Acted, Errand, Finished, Host, InputsNow, JobEdit, JobEnd, JobOrder, JobRun, JobSeries,
+    Learned, NotPublished, Outcome, ProjectTurn, ResultIs, Settled, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
@@ -32,7 +34,7 @@ pub(super) trait Service: Send + Sync {
     /// Чем она занята, словами для человека.
     fn doing(&self) -> &'static str;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
-    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal>;
+    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
     /// За что она взялась бы сама.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
@@ -49,13 +51,12 @@ pub(super) struct WantedOrder<'a> {
     pub order: Box<dyn FnOnce() -> JobOrder + 'a>,
 }
 
-/// Та же просьба вместе с тем, сколько такой работе можно молчать.
-pub(super) fn limited(service: &dyn Service, silence: &Silence, mut order: JobOrder) -> JobOrder {
+/// Говорит просьбе, сколько такой работе можно молчать.
+pub(super) fn limit(service: &dyn Service, silence: &Silence, order: &mut JobOrder) {
     if service.signs() == SignsOfLife::Given {
         let silent = silence.of(service.occupation());
         order.limits.silent_ms = u64::try_from(silent.as_millis()).ok();
     }
-    order
 }
 
 /// Сдаёт готовое ядру.
@@ -132,7 +133,13 @@ impl<Own: Craft> Service for Of<Own> {
     fn capability(&self) -> Capability {
         let own = self.0.described();
         let mut answer = own.answer;
-        answer.insert("job".to_owned(), json!({ "type": "integer" }));
+        match self.0.yields() {
+            Yields::One => answer.insert("job".to_owned(), json!({ "type": "integer" })),
+            Yields::Many(_) => {
+                let jobs = json!({ "type": "array", "items": { "type": "integer" } });
+                answer.insert("jobs".to_owned(), jobs)
+            }
+        };
         let required: Vec<String> = answer.keys().cloned().collect();
         let shared = [
             reasons::CRASHED,
@@ -186,9 +193,20 @@ impl<Own: Craft> Service for Of<Own> {
         self.0.variant_of(&input::read(input).ok()?)
     }
 
-    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal> {
-        let ordered = self.0.order(input::read(input)?, asking)?;
-        Ok(self.job_of(ordered, asking.settings))
+    fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal> {
+        let input = input::read(input)?;
+        let order = |input| {
+            let ordered = self.0.order(input, asking)?;
+            Ok(self.job_of(ordered, asking.settings))
+        };
+        Ok(match self.0.yields() {
+            Yields::One => Acted::Ordered(Box::new(order(input)?)),
+            Yields::Many(split) => {
+                let orders = split(input).into_iter().map(order);
+                let orders = orders.collect::<Result<Vec<_>, Refusal>>()?;
+                Acted::OrderedAll(Box::new(JobSeries::of(orders)))
+            }
+        })
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {

@@ -1,5 +1,9 @@
 //! Одна незаконченная работа: состояние и допустимые переходы.
-use super::{Customer, JobOrder, JobView, WhenClientLeaves, run::Signal};
+use super::{
+    Customer, JobOrder, JobView, WhenClientLeaves,
+    run::Signal,
+    series::{Membership, OrderNumber},
+};
 use crate::rights::Permit;
 use protocol::{ClientId, Job, JobCost, JobId, JobState};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
@@ -9,6 +13,8 @@ pub(super) struct Entry {
     pub order: JobOrder,
     /// `None` — завело само ядро.
     pub customer: Option<Customer>,
+    /// `None` — работа в своём заказе одна.
+    pub series: Option<Membership>,
     /// По какому праву заказана: отозвали право — остановлена и работа.
     pub permit: Option<Permit>,
     pub stage: Stage,
@@ -99,6 +105,7 @@ impl Entry {
             signal,
             order,
             customer,
+            series: None,
             permit,
             stage: Stage::Queued,
             waits_for,
@@ -112,6 +119,12 @@ impl Entry {
             awaits_customer: false,
             own_files: Vec::new(),
         }
+    }
+
+    /// Из какого она заказа.
+    pub fn order_number(&self) -> OrderNumber {
+        let series = self.series.as_ref();
+        series.map_or(OrderNumber(self.id), |series| series.number)
     }
 
     pub fn owner(&self) -> Option<ClientId> {
@@ -281,6 +294,7 @@ impl Entry {
         };
         JobView {
             job,
+            order: self.order_number(),
             permit: self.permit.clone(),
         }
     }

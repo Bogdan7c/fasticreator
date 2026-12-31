@@ -72,9 +72,9 @@ impl WindowController {
         works: &Works,
         name_of: impl Fn(ClientId) -> String,
     ) -> Vec<AwaitedWork> {
-        let state = |ticket: &Ticket| self.work_state(ticket);
+        let look = |ticket: &Ticket| ticket.look(&self.session, self.link);
         self.wanted
-            .awaited(works, self.link.client(), state, name_of)
+            .awaited(works, self.link.client(), look, name_of)
     }
 
     /// Человек нажал Stop в общей полосе. Узнаёт об этом и тот стол, который работу заказал: она кончится отменой.

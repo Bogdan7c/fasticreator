@@ -8,13 +8,15 @@ mod overdue;
 mod own;
 mod publishing;
 mod run;
+mod series;
 
 pub use errand::Errand;
-pub use order::{JobOrder, ResultIs, WhenClientLeaves};
+pub use order::{InSeries, JobOrder, JobSeries, ResultIs, WhenClientLeaves};
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
 pub use publishing::NotPublished;
 pub use run::{JobRun, Moving, Pulse, StopFlag};
+pub use series::SeriesLook;
 
 pub(crate) use customer::Customer;
 pub(crate) use order::{Inputs, PROJECT_INPUT};
@@ -34,6 +36,7 @@ use overdue::over_limit;
 use protocol::{
     ClientId, InputVersions, Job, JobId, JobInput, JobState, Priority, Refusal, RefusalCode, Value,
 };
+use series::OrderNumber;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
@@ -92,23 +95,28 @@ pub struct Report {
 #[derive(Clone)]
 pub(crate) struct JobView {
     pub job: Job,
+    pub order: OrderNumber,
     pub permit: Option<Permit>,
 }
 
 pub(crate) struct Jobs {
     active: BTreeMap<JobId, Entry>,
     finished: VecDeque<JobView>,
+    /// Из каких заказов кончившиеся: помнят столько заказов, а не работ.
+    finished_orders: BTreeSet<OrderNumber>,
     last: u64,
     /// С какого номера начат счёт этого запуска: всё до него и он сам здесь не выдавались.
     counted_from: u64,
     /// Когда коннектор обслужили в последний раз: сотня работ одного не держит остальных.
     served: BTreeMap<Standing, u64>,
     kernel_served: u64,
+    /// То же у заказов из нескольких работ: сотня файлов одного заказа не держит следующую просьбу того же заказчика.
+    series_served: BTreeMap<OrderNumber, u64>,
     turns: u64,
     loads: BTreeMap<ClientId, Load>,
     /// О чём ещё не рассказано событием.
     changes: Vec<JobView>,
-    /// Поручения работ, до которых исполнитель так и не дошёл.
+    /// Поручения, которых исполнитель так и не взял.
     unstarted: Vec<Errand>,
     /// Виды работ, исполнять которые некому.
     unserved: BTreeMap<String, Unserved>,
@@ -125,10 +133,12 @@ impl Jobs {
         Self {
             active: BTreeMap::new(),
             finished: VecDeque::new(),
+            finished_orders: BTreeSet::new(),
             last: 0,
             counted_from: 0,
             served: BTreeMap::new(),
             kernel_served: 0,
+            series_served: BTreeMap::new(),
             turns: 0,
             loads: BTreeMap::new(),
             changes: Vec::new(),
@@ -201,10 +211,14 @@ impl Jobs {
         of: Option<&Standing>,
         limits: &QueueLimits,
     ) -> Result<(), Refusal> {
-        if let Some(why) = self.unserved.get(&order.kind) {
-            return Err(why.refusal());
-        }
+        self.serves(&order.kind)?;
         self.has_room(of, limits)
+    }
+
+    /// Есть ли кому делать такие работы.
+    fn serves(&self, kind: &str) -> Result<(), Refusal> {
+        let unserved = self.unserved.get(kind);
+        unserved.map_or(Ok(()), |why| Err(why.refusal()))
     }
 
     /// Делать такое сейчас некому: стоящее в очереди кончается этим отказом, и новому отвечают им же. Начатое не трогают.
@@ -239,8 +253,8 @@ impl Jobs {
         });
     }
 
-    /// Поместится ли ещё одна работа этого коннектора; `None` — самого ядра. Общего предела нет: иначе чужие
-    /// работы вытеснили бы из очереди работы окна.
+    /// Поместится ли ещё один заказ этого коннектора; `None` — самого ядра. Общего предела нет: иначе чужие
+    /// работы вытеснили бы из очереди работы окна. Считают заказы, а не работы: триста файлов, которые перетащили разом, — одна просьба.
     fn has_room(&self, of: Option<&Standing>, limits: &QueueLimits) -> Result<(), Refusal> {
         let most = match of {
             Some(_) => limits.waiting_per_connector,
@@ -251,7 +265,8 @@ impl Jobs {
             standing == of && job.is_queued()
         };
         let waiting = self.active.values().filter(is_his);
-        if waiting.count() < most {
+        let waiting: BTreeSet<OrderNumber> = waiting.map(Entry::order_number).collect();
+        if waiting.len() < most {
             return Ok(());
         }
         Err(Refusal::new(RefusalCode::Busy)
@@ -291,13 +306,25 @@ impl Jobs {
         waits_for: BTreeSet<JobId>,
         now: Duration,
     ) -> JobId {
+        let id = self.next_number();
+        let entry = Entry::new(id, (order, stop.0), customer, permit, waits_for);
+        self.enter(entry, now);
+        id
+    }
+
+    const fn next_number(&mut self) -> JobId {
         self.last += 1;
-        let id = JobId(self.last);
-        self.hurry(&waits_for, order.priority, customer.as_ref(), now);
-        if let Some(customer) = &customer {
+        JobId(self.last)
+    }
+
+    /// Ставит работу в очередь.
+    fn enter(&mut self, entry: Entry, now: Duration) {
+        let id = entry.id;
+        let (priority, customer) = (entry.order.priority, entry.customer.as_ref());
+        self.hurry(&entry.waits_for, priority, customer, now);
+        if let Some(customer) = customer {
             self.loads.entry(customer.client).or_default().unfinished += 1;
         }
-        let entry = Entry::new(id, (order, stop.0), customer, permit, waits_for);
         self.changes.push(entry.view(entry.state(), now));
         let is_recalled = entry.signal.is_stopped();
         if !is_recalled && entry.is_ready() {
@@ -308,14 +335,6 @@ impl Jobs {
             // Передумали, пока просьбу составляли: такой работы не увидит ни один исполнитель.
             self.settle(id, JobState::Cancelled, now);
         }
-        id
-    }
-
-    /// Работа, которая вышла из просьбы с этим знаком.
-    pub fn signed(&self, stop: &StopFlag) -> Option<JobId> {
-        let mut active = self.active.values();
-        let own = active.find(|job| Arc::ptr_eq(&job.signal, &stop.0));
-        own.map(|job| job.id)
     }
 
     /// К праву, по которому работу заказали, прибавилось ещё: она дошла до файла, и её туда пустили.
@@ -368,7 +387,14 @@ impl Jobs {
             .filter(|job| !is_background_turn || is_background(job))
             .min_by_key(|job| {
                 let served = self.last_served(job.customer.as_ref());
-                (std::cmp::Reverse(job.order.priority), served, job.id)
+                let series = self.series_served.get(&job.order_number());
+                let series = series.copied().unwrap_or(0);
+                (
+                    std::cmp::Reverse(job.order.priority),
+                    served,
+                    series,
+                    job.id,
+                )
             })?;
         let (chosen, priority) = (chosen.id, chosen.order.priority);
         let background: Vec<JobId> = ready
@@ -414,6 +440,9 @@ impl Jobs {
                 self.served.insert(customer.standing.clone(), self.turns);
             }
             None => self.kernel_served = self.turns,
+        }
+        if let Some(series) = &entry.series {
+            self.series_served.insert(series.number, self.turns);
         }
         self.changes.push(entry.view(entry.state(), now));
         Ok(JobRun {
@@ -566,6 +595,8 @@ impl Jobs {
         now: Duration,
     ) -> Settled {
         run.is_settled = true;
+        // Исполнитель мог кончить, так и не взяв поручения.
+        self.unstarted.extend(run.errand.take());
         let Some(entry) = self.entry_of(&run) else {
             return Settled::Stopped;
         };
@@ -624,7 +655,12 @@ impl Jobs {
             }
             let told = entry.view(state, now);
             self.changes.push(told.clone());
+            let order = told.order;
             self.finished.push_back(told);
+            self.finished_orders.insert(order);
+            if entry.series.is_some() && !self.is_going(order) {
+                self.series_served.remove(&order);
+            }
             for waiting in self.active.values_mut() {
                 if !waiting.waits_for.remove(&id) {
                     continue;
@@ -639,10 +675,10 @@ impl Jobs {
         }
     }
 
-    pub fn forget_finished(&mut self, most: usize) {
-        while self.finished.len() > most {
-            self.finished.pop_front();
-        }
+    /// Есть ли у этого заказа незаконченные работы.
+    fn is_going(&self, order: OrderNumber) -> bool {
+        let mut active = self.active.range(order.0..).map(|(_, job)| job);
+        active.any(|job| job.order_number() == order)
     }
 
     pub fn forget_client(&mut self, client: ClientId) {
