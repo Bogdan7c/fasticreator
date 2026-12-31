@@ -43,10 +43,10 @@ pub(super) fn follow_object(
     let profile = source.and_then(|source| source.color().profile());
     let mut sightings = Vec::new();
     let order = order_for(place, file, profile, None);
-    let is_wanted = true;
-    media_engine::tracking::track(&gpu, &neural, &order, &mut |sighting, _| {
+    // Кроме этого, сценарий ничем не занят: ждёт до конца.
+    let is_wanted = || true;
+    media_engine::tracking::track(&gpu, &neural, &order, &is_wanted, &mut |sighting, _| {
         sightings.push(sighting);
-        is_wanted
     })
     .map_err(|error| engine_error_text(&error))?;
     // Кадры до рамки приходят задом наперёд.

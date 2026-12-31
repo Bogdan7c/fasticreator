@@ -158,14 +158,15 @@ fn fulfil(
     order: &TrackOrder,
     on_change: &dyn Fn(),
 ) {
+    // Под тем же номером мог появиться уже другой заказ.
+    let is_wanted = || {
+        let mut state = shared.lock();
+        !state.is_closed && state.job(number).is_some_and(|job| job.order == *order)
+    };
     let mut report = |sighting: Sighting, share: f32| {
         let mut state = shared.lock();
-        if state.is_closed {
-            return false;
-        }
-        // Под тем же номером мог появиться уже другой заказ.
         let Some(job) = state.job(number).filter(|job| job.order == *order) else {
-            return false;
+            return;
         };
         job.share = share;
         // Первым всегда приходит кадр с рамкой: всё, что раньше него, — путь назад.
@@ -181,9 +182,8 @@ fn fulfil(
         way.push(sighting);
         drop(state);
         on_change();
-        true
     };
-    let outcome = track(gpu, neural, order, &mut report);
+    let outcome = track(gpu, neural, order, &is_wanted, &mut report);
     if let Err(error) = &outcome
         && *error != EngineError::Cancelled
     {

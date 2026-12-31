@@ -81,15 +81,20 @@ pub(super) fn neural() -> Neural {
 fn path(order: &TrackOrder) -> Vec<(i32, Sighting)> {
     let mut seen = Vec::new();
     let mut last = 0.0;
-    track(&gpu(), &neural(), order, &mut |sighting, share| {
-        assert!(share >= last, "доля работы не убывает");
-        last = share;
-        seen.push((
-            (sighting.from.as_secs_f64() / FRAME).round() as i32,
-            sighting,
-        ));
-        true
-    })
+    track(
+        &gpu(),
+        &neural(),
+        order,
+        &|| true,
+        &mut |sighting, share| {
+            assert!(share >= last, "доля работы не убывает");
+            last = share;
+            seen.push((
+                (sighting.from.as_secs_f64() / FRAME).round() as i32,
+                sighting,
+            ));
+        },
+    )
     .unwrap();
     seen.sort_by_key(|(number, _)| *number);
     seen
@@ -243,13 +248,13 @@ fn frames_from_the_hardware_decoder_are_followed() {
 fn plain_surface_gives_nothing_to_hold_on_to() {
     let file = crate::test_support::solid("406080");
     let order = order(file, 0.0, [160.0, 90.0], [100.0, 60.0]);
-    let outcome = track(&gpu(), &neural(), &order, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &order, &|| true, &mut |_, _| ());
     assert_eq!(outcome, Err(EngineError::NothingToTrack));
     let missing = TrackOrder {
         file: "/нет/такого.mp4".into(),
         ..order
     };
-    let outcome = track(&gpu(), &neural(), &missing, &mut |_, _| true);
+    let outcome = track(&gpu(), &neural(), &missing, &|| true, &mut |_, _| ());
     assert!(
         matches!(outcome, Err(EngineError::SourceMissing(_))),
         "{outcome:?}"

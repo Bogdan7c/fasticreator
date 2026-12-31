@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Сколько кусков лежит у видеокарты сразу. Один считается, второй ждёт готовым: видеокарта
@@ -24,6 +24,8 @@ const PIECES_AHEAD: usize = 2;
 const PIECE_PATIENCE: Duration = Duration::from_secs(20);
 /// Сколько модель лежит в видеопамяти без дела.
 const MODEL_REST: Duration = Duration::from_secs(60);
+/// Как часто тот, кто ждёт ответа, спрашивает, нужен ли он ещё. Не настройка: отмену человек слышит сразу, а вопрос ничего не стоит.
+const GLANCE: Duration = Duration::from_millis(50);
 
 /// Кто ждёт ответа. Порядок вариантов — порядок исполнения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +91,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Чем кончилось ожидание ответа, который мог стать не нужен.
+pub enum Waited<T> {
+    Answered(Outcome<T>),
+    /// Ответ больше никому не нужен.
+    NotWanted,
+    /// За отведённое время не успели.
+    Late,
+}
+
 /// Квитанция на задание. Если её бросить, задание отменяется: так устаревший расчёт сам
 /// исчезает, когда вместо него заказали новый.
 #[must_use = "без квитанции задание сразу отменится"]
@@ -109,6 +120,25 @@ impl<T> Ticket<T> {
             .wait_timeout_while(outcome, timeout, |outcome| outcome.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         outcome.take()
+    }
+
+    /// Ждёт ответа, пока он нужен. `is_wanted` спрашивают много раз в секунду, даже пока задание стоит за чужим: по этим вопросам и видно, что
+    /// ждущий не завис. Вопрос вправе и задержать, пока работа отложена: в срок это время не идёт.
+    pub fn wait_while_wanted(&self, patience: Duration, is_wanted: &dyn Fn() -> bool) -> Waited<T> {
+        let mut deadline = Instant::now() + patience;
+        loop {
+            if let Some(outcome) = self.wait(GLANCE) {
+                return Waited::Answered(outcome);
+            }
+            let asked = Instant::now();
+            if !is_wanted() {
+                return Waited::NotWanted;
+            }
+            deadline += asked.elapsed();
+            if Instant::now() > deadline {
+                return Waited::Late;
+            }
+        }
     }
 
     /// Какая доля готова, от нуля до единицы.
