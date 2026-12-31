@@ -1,0 +1,261 @@
+{
+  "format": "opencut-project",
+  "version": 1,
+  "project": {
+    "settings": {
+      "frame_size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "frame_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "audio": {
+        "sample_rate_hz": 48000,
+        "channels": 2
+      }
+    },
+    "sources": [
+      {
+        "id": 6,
+        "name": "Interview.mp4",
+        "kind": "video",
+        "duration_ticks": 423360000,
+        "path": null
+      },
+      {
+        "id": 9,
+        "name": "Voice.wav",
+        "kind": "audio",
+        "duration_ticks": 423360000,
+        "path": null
+      },
+      {
+        "id": 12,
+        "name": "Music.wav",
+        "kind": "audio",
+        "duration_ticks": 423360000,
+        "path": null
+      }
+    ],
+    "tracks": [
+      {
+        "id": 1,
+        "kind": "text",
+        "name": "T1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 2,
+            "name": "Title",
+            "content": {
+              "kind": "text",
+              "text": "Title"
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 158760000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            }
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "kind": "text",
+        "name": "T2",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 4,
+            "name": "Subtitle",
+            "content": {
+              "kind": "text",
+              "text": "Subtitle"
+            },
+            "timeline": {
+              "start_ticks": 176400000,
+              "end_ticks": 282240000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            }
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "kind": "video",
+        "name": "V1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 7,
+            "name": "Interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 6
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 423360000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            }
+          }
+        ]
+      },
+      {
+        "id": 8,
+        "kind": "audio",
+        "name": "A1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 10,
+            "name": "Voice.wav",
+            "content": {
+              "kind": "media",
+              "source": 9
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 423360000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            }
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "kind": "audio",
+        "name": "A2",
+        "visible": true,
+        "locked": false,
+        "muted": true,
+        "clips": [
+          {
+            "id": 13,
+            "name": "Music.wav",
+            "content": {
+              "kind": "media",
+              "source": 12
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 423360000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "volume": 100.0,
+              "exposure": 0.0,
+              "saturation": 0.0,
+              "blend": true,
+              "stabilize": false,
+              "denoise": false,
+              "auto_reframe": false,
+              "animation": null
+            }
+          }
+        ]
+      }
+    ],
+    "markers": []
+  }
+}

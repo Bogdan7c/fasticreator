@@ -15,7 +15,7 @@ use crate::{
     },
     stacks::{FramePrint, Printer},
     steady::{
-        Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish, steady_now,
+        CameraPath, Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish, steady_now,
         video_tests::{NOBODY, film, filmed, moment},
     },
     test_support::*,
@@ -348,7 +348,9 @@ fn the_mask_stays_on_the_object_when_the_camera_is_steadied() {
     let mut renderer = renderer();
     let mut shoot = |masks: Vec<Mask>, steady: bool, frame: usize| {
         let mut clip = shown(&cutout, masks, VisualStyle::default());
-        clip.steady = steady.then(|| steadied.clone());
+        if steady {
+            clip.steady = CameraPath::Ready(steadied.clone());
+        }
         shoot(&mut renderer, &timeline(vec![vec![clip]]), moment(frame)).tight()
     };
     // Насколько кадр с маской отличается от того, что должно выйти, если маска стоит верно.

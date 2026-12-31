@@ -20,6 +20,7 @@ use crate::{
     titles,
 };
 use media_engine::{
+    steady::CameraPath,
     time::{MediaRange, MediaTime},
     timeline::{
         LayerMatte, LayerShutter, MatteReading, Sides, TrackSights, Transition, Veil, VeilFrame,
@@ -243,9 +244,9 @@ impl<'plan> MontagePicture<'plan> {
             pins: clip.pins().is_some().then(|| pins::source_of(clip)),
             fall: fall::source_of(clip),
             copies: clip.copies().is_some().then(|| copies::source_of(clip)),
-            steady: clip
-                .steady_order()
-                .and_then(|order| materials.shelves.steadied.get(&order).cloned()),
+            steady: clip.steady_order().map_or(CameraPath::AsFilmed, |order| {
+                materials.shelves.steadied.camera(&order)
+            }),
             blend: masks::blend_mode(clip.style().blend),
             shutter: clip.shutter().map(|shutter| LayerShutter {
                 share: shutter.angle.share(),

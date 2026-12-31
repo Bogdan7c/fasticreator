@@ -16,7 +16,6 @@ use protocol::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -33,7 +32,7 @@ pub(super) const LINE: &str = "export";
 struct Nothing {}
 
 /// Одно видео глазами того, кто спросил.
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 struct Told {
     export: u64,
     /// Работа последней попытки. Нет её — заказ ещё не дошёл до ядра.
@@ -108,7 +107,7 @@ pub(super) fn listed() -> Capability {
                   повторить действием export.retry, а куда кладут чужое, здесь не сказано."
             .to_owned(),
         input: input::schema_of::<Nothing>(),
-        output: json!({ "type": "array" }),
+        output: input::answer_schema_of::<Vec<Told>>(),
         rights: vec![Right::ReadProject],
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,

@@ -68,7 +68,8 @@ pub fn make_stack(
     if shelf.has(order.print) {
         return Ok(());
     }
-    let prints = Printer::default().part(timeline, order.part);
+    let mut printer = Printer::default();
+    let prints = printer.part(timeline, order.part);
     let height = prints.iter().position(|print| *print == order.print);
     let Some(height) = height else {
         return Err(EngineError::InvalidRequest(
@@ -90,7 +91,7 @@ pub fn make_stack(
     let film = unfinished.0.join(FILM);
     let mut writer = FilmWriter::create(gpu.clone(), &film, order.size, order.style)?;
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-    renderer.demand_ready_masks();
+    renderer.demand_everything_ready();
     let mut eye = SolidEye::new(gpu, order.size)?;
     let mut is_solid = true;
     renderer.demand_counted_physics();
@@ -118,6 +119,7 @@ pub fn make_stack(
         frames: moments.len(),
         is_solid,
     };
+    printer.check_files()?;
     shelf.put(order.print, about, &unfinished.0)
 }
 

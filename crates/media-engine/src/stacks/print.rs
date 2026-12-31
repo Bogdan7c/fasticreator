@@ -9,9 +9,9 @@
 use super::{StackGrid, StackPrint};
 use crate::{
     cutouts::{Films, OpenFilm},
-    fingerprint::Fingerprint,
+    fingerprint::{Fingerprint, SeenFile},
     render::{active_transition, wanted_by},
-    steady::SteadyFrame,
+    steady::{CameraPath, SteadyFrame},
     time::{MediaRange, MediaTime},
     timeline::Retouch,
     timeline::{
@@ -36,7 +36,8 @@ const VERSION: u32 = 1;
 /// Опрашивает слои. Помнит то, что дорого узнавать дважды: живёт не дольше одной версии монтажа.
 #[derive(Default)]
 pub(crate) struct Printer {
-    files: HashMap<PathBuf, u64>,
+    /// Каким каждый файл увидели. `None` — его нет на месте.
+    files: HashMap<PathBuf, Option<SeenFile>>,
     veils: HashMap<*const Veil, String>,
     /// Плёнки с масками предметов: те, что покажут, когда всё готово.
     cutouts: HashMap<*const Cutout, Option<OpenFilm>>,
@@ -75,6 +76,8 @@ pub enum Lack {
     ObjectMask,
     /// Накидка, которой закрыт предмет.
     Cover,
+    /// Путь камеры без тряски.
+    SteadyPath,
     /// Расчёт физики сорвался, и ждать его незачем. Узнаёт об этом тот, кто рисует: опрос слоёв о расчётах не спрашивает.
     Physics,
 }
@@ -225,7 +228,8 @@ impl Printer {
                 }
                 self.media(mark, segment, (at, passed), range.contains(at));
                 self.smooth(mark, clip, segment, passed);
-                if let Some(steadied) = steady {
+                self.wait(*steady != CameraPath::Awaited, Lack::SteadyPath);
+                if let Some(steadied) = steady.ready() {
                     note(mark, &steadied.aspect());
                     if let Some(frame) = steadied.frame_at(segment.source_time(passed)) {
                         steady_print(mark, frame);
@@ -408,12 +412,14 @@ impl Printer {
 
     /// Отпечаток файла. Пропавший файл — тоже ответ: слоя в кадре тогда нет.
     fn file(&mut self, path: &Path) -> u64 {
-        if let Some(known) = self.files.get(path) {
-            return *known;
-        }
-        let number = Fingerprint::of_file(path).map_or(0, |mark| mark.number());
-        self.files.insert(path.to_owned(), number);
-        number
+        let seen = self.files.entry(path.to_owned());
+        let seen = seen.or_insert_with(|| SeenFile::of(path).ok());
+        seen.as_ref().map_or(0, SeenFile::number)
+    }
+
+    /// Те же ли ещё файлы, по которым считали отпечаток. Ходит на диск.
+    pub(crate) fn check_files(&self) -> crate::error::Result<()> {
+        self.files.values().flatten().try_for_each(SeenFile::check)
     }
 
     /// Готовы ли на этом кадре вырезанные предметы: без них клип виден целиком.

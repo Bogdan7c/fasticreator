@@ -13,7 +13,7 @@ use crate::{
     },
     session::{
         services::media::captions::{CaptionsInput, EXPORT_CAPTIONS},
-        works::FileSeen,
+        works::{FileSeen, WARNING},
     },
     state::{client_view::Seat, title_tool::CaptionScope, transcript::SubtitlesView},
     ui::notices,
@@ -102,8 +102,15 @@ impl EditorApp {
 
     pub(super) fn end_subtitles(&mut self, order: SubtitlesOrder, ending: Ending) {
         let refusal = match ending.state {
-            JobState::Done { .. } => {
-                return self.state.notify(notices::subtitles_saved(&order.file));
+            JobState::Done { result } => {
+                // Файл на месте, а диск этого, может быть, не подтвердил: прежнего уже нет, и человек должен знать.
+                let is_doubtful = result.is_some_and(|told| told.get(WARNING).is_some());
+                let said = if is_doubtful {
+                    notices::subtitles_unconfirmed(&order.file)
+                } else {
+                    notices::subtitles_saved(&order.file)
+                };
+                return self.state.notify(said);
             }
             // Субтитры поправили, пока файл писался: записать надо нынешние.
             JobState::Outdated if ending.is_same_project => return self.order_subtitles(order),

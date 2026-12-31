@@ -400,3 +400,88 @@ fn what_can_be_put_right_is_said_before_the_card() {
     }
     assert!(bench.desk.queue().jobs().is_empty());
 }
+
+/// Правка доходит до файла. Помощник пишет свой журнал отдельно, поэтому путь от версии монтажа до готового файла обязан быть виден
+/// в общем: по нему `diagnostics.chain` отвечает, попала ли правка в ролик.
+#[test]
+fn a_chain_leads_from_an_edit_to_the_finished_file() {
+    let journal = crate::journal::heard::journal().clone();
+    let bench = Bench::new(counting_film());
+    let mut settings = recorder::Settings::default();
+    settings.triggers.after = Duration::ZERO;
+    let black_box = crate::black_box::BlackBox::on(journal, settings);
+    bench.diagnostics.follow(&black_box);
+    let rights = [&TO_EXPORT[..], &[Right::ReadTelemetry, Right::ReadDeep]].concat();
+    let program = bench.program("maker", &rights);
+    // Соседние проверки пишут в тот же журнал, а номера версий у них тоже с начала: уходим подальше от их номеров.
+    for step in 0..40 {
+        let input = json!({ "at": format!("{step}/25s") });
+        program.edit(&format!("mark-{step}"), "marker.add", input);
+    }
+    let revision = bench.host.revision();
+    let path = target(&bench, "chain.mp4");
+    let output = program.act("one", "export.video", json!({ "path": path }));
+    let job = job_of(&output.unwrap());
+    wait_for_start(&bench, 1);
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(job, JobState::is_over);
+    let about = format!("revision:{}", revision.0);
+    let chain = program
+        .read(
+            "diagnostics.chain",
+            json!({ "about": about, "seconds": 60 }),
+            None,
+        )
+        .unwrap()
+        .items;
+    let arrivals = chain["arrivals"].as_array().unwrap();
+    let file = arrivals.iter().find(|own| own["by"] == "export.finished");
+    let file = file.unwrap_or_else(|| panic!("файла в цепочке нет: {chain}"));
+    let links = chain["links"].as_array().unwrap();
+    let link = links.iter().find(|own| own["id"] == file["id"]).unwrap();
+    let causes = link["causes"].as_array().unwrap();
+    assert!(causes.iter().any(|cause| *cause == about), "{link}");
+}
+
+/// Проба под рукой ещё не правка: ни файл, ни кадр другой программе её не видят.
+#[test]
+fn what_is_in_hand_reaches_neither_the_file_nor_another_program() {
+    let bench = Bench::new(drawn_film());
+    let hand = bench.program("hand", &frames::TO_SEE);
+    let rights = [&TO_EXPORT[..], &[Right::ReadFrames]].concat();
+    let other = bench.program("other", &rights);
+    let frame = || {
+        let lease = other.lease("project.frame", json!({ "at": "1s" })).unwrap();
+        (lease.inputs.clone(), other.bytes(&lease))
+    };
+    let confirmed = bench.document();
+    let before = frame();
+    let clip = confirmed.tracks()[0].clips()[0].id().value();
+    let clip = format!("clip:{clip}");
+    let gesture = |step: Value| {
+        let step = serde_json::from_value(step).unwrap();
+        let answer = hand.ask(Request::Gesture(step));
+        assert!(
+            !matches!(answer, ServerMessage::Refused { .. }),
+            "{answer:?}"
+        );
+    };
+    let expected = bench.host.revision();
+    let place = json!({ "variant": 1 });
+    gesture(json!({ "step": "begin", "gesture": 1, "expected": expected, "place": place }));
+    let hide = json!({ "clip": clip, "look": { "opacity": 0.0 } });
+    let commands = json!([{ "op": "clip.set_look", "input": hide }]);
+    gesture(json!({ "step": "show", "gesture": 1, "number": 1, "commands": commands }));
+
+    assert_eq!(frame(), before, "кадр другой программы увидел пробу");
+    let path = target(&bench, "film.mp4");
+    let output = other.act("one", "export.video", json!({ "path": path }));
+    output.unwrap();
+    wait_for_start(&bench, 1);
+    assert_eq!(bench.runner.script().started[0].project(), &confirmed);
+    bench.runner.send(RunEvent::Finished);
+    // Проба была настоящей: подтверждённая, она меняет и документ, и кадр.
+    gesture(json!({ "step": "commit", "gesture": 1, "number": 1, "operation": "drag" }));
+    assert_ne!(bench.document(), confirmed);
+    assert_ne!(frame().1, before.1);
+}

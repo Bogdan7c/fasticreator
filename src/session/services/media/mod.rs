@@ -21,6 +21,7 @@ pub mod pages;
 pub mod speech;
 mod under_import;
 pub mod voice;
+mod wishes;
 
 use crate::{
     drawings::SpareFonts,

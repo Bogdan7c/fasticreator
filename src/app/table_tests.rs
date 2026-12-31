@@ -420,6 +420,34 @@ fn a_crooked_table_is_read_and_its_troubles_are_listed() {
     }
 }
 
+/// Кривую таблицу дочитали, когда открыта уже другая ветка. Что в ней показалось странным, видно и тогда, когда в прежнюю вернутся.
+#[test]
+fn oddities_of_a_table_from_another_variant_are_not_lost() {
+    let mut studio = Studio::new();
+    studio.write("City,People\nLviv,#REF!\nOdesa,\"old\n");
+    let app = studio.window.app();
+    // За файлом не идут: перечитать таблицу и заметить то же самое было бы некому.
+    app.change_settings(|own| own.tables.follows_file = false);
+    let here = app.controller.variant();
+    let other = app.controller.make_variant("Try").unwrap();
+    studio.window.settle();
+    let file = studio.folder.file("cities.csv");
+    let app = studio.window.app();
+    app.import_files(&[file]);
+    assert!(app.show_variant(other));
+    studio.window.wait_for_files();
+    assert_eq!(studio.tables().count(), 0);
+    assert!(studio.window.app().show_variant(here));
+    studio.window.settle();
+    let table = studio.tables().next().unwrap().id();
+    studio.window.app().open_table(table);
+    studio.window.settle();
+    for words in ["quote", "an error"] {
+        let shown = studio.window.harness.query_all_by_label_contains(words);
+        assert!(shown.count() > 0, "{words}");
+    }
+}
+
 /// Двоякое число не угадывают: диаграммы нет, пока человек не выбрал.
 #[test]
 fn a_number_with_two_meanings_waits_for_an_answer() {

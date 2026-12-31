@@ -5,7 +5,7 @@ use crate::{
     copies::away_from,
     error::{EngineError, Result},
     films::film_moment,
-    fingerprint::Fingerprint,
+    fingerprint::{Fingerprint, SeenFile},
     render::OriginalFrame,
     time::MediaTime,
     timeline::RetouchMark,
@@ -105,7 +105,7 @@ type Base = (PathBuf, RetouchMark);
 #[derive(Default)]
 struct Known {
     /// Папки файлов: узнавать отпечаток на каждом кадре дорого. `None` — файла нет на месте.
-    folders: HashMap<Base, Option<PathBuf>>,
+    folders: HashMap<Base, Option<(SeenFile, PathBuf)>>,
     ready: HashMap<Base, Arc<Ready>>,
     edition: u64,
 }
@@ -296,17 +296,24 @@ impl SmoothShelf {
 
     /// Папка кадров одного файла. `None` — файла нет на месте.
     fn folder_of(&self, source: &Path, retouch: RetouchMark) -> Option<PathBuf> {
+        let (_, folder) = self.seen(source, retouch)?;
+        Some(folder)
+    }
+
+    /// Файл, каким его увидели впервые, и папка его кадров. `None` — его нет на месте.
+    fn seen(&self, source: &Path, retouch: RetouchMark) -> Option<(SeenFile, PathBuf)> {
         let base = (source.to_owned(), retouch);
         let known = self.known().folders.get(&base).cloned();
         known.unwrap_or_else(|| {
-            let folder = Fingerprint::of_file(source).ok().map(|mut name| {
+            let folder = SeenFile::of(source).ok().map(|file| {
+                let mut name = file.print();
                 name.add(&VERSION.to_le_bytes());
                 // Числа, от которых зависит картинка.
                 name.add(format!("{:?}", self.look).as_bytes());
                 if retouch != RetouchMark::default() {
                     name.add(format!("{retouch:?}").as_bytes());
                 }
-                self.folder.join(name.name())
+                (file, self.folder.join(name.name()))
             });
             self.known().folders.insert(base, folder.clone());
             folder
@@ -347,11 +354,13 @@ impl SmoothShelf {
         )
     }
 
-    /// Кладёт дописанный кусок на место.
+    /// Кладёт дописанный кусок на место. Куда ему лечь, узнавали до чтения: заменили файл с тех пор — отказ.
     pub(super) fn put(&self, part: &SmoothPart, about: &About, unfinished: &Path) -> Result<()> {
-        let Some(target) = self.home_of(part) else {
+        let seen = self.seen(&part.source, part.retouch);
+        let Some(((file, _), target)) = seen.zip(self.home_of(part)) else {
             return Err(EngineError::SourceMissing(part.source.clone()));
         };
+        file.check()?;
         let failure = |error: std::io::Error| EngineError::Output {
             path: target.clone(),
             reason: error.to_string(),

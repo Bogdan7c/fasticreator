@@ -91,6 +91,7 @@ mod asked_files;
 mod asked_works;
 mod balance_actions;
 mod black_box_desk;
+pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
@@ -234,7 +235,7 @@ use window_controller::WindowController;
 
 use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
-    EnginePorts, Keeper, ProgramPorts,
+    EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
         Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
@@ -278,6 +279,7 @@ pub struct EditorApp {
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
+    voices_on_montage: voice_cleaning::VoicesOnMontage,
     /// Поиски предметов, за которыми поедут титры и маски.
     searches: search_desk::SearchDesk,
     tracking_network: tracking_network::TrackingNetwork,
@@ -289,6 +291,8 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
+    voice_end: Option<protocol::window::VoiceRecordingEnd>,
     /// Движение, которое сейчас ведут рукой.
     hand: record_desk::Hand,
     #[cfg(test)]
@@ -354,9 +358,6 @@ pub struct EditorApp {
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
-    /// Картинка с диска, которую ждут частицы.
-    /// Файлы, которые служба знает под другим именем: человек назвал их через ссылку.
-    real_paths: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -655,16 +656,16 @@ impl EditorApp {
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
         let opened = Opened::new(document);
-        let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
-        let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
         let screen_teller = screen_desk::ScreenTeller::default();
         let screen_port = ScreenPort::new(screen_teller.desk().clone());
-        let program = ProgramPorts::of(settings_port)
-            .and(shelves_port)
-            .and(Arc::new(window_port))
-            .and_told_by(Arc::new(screen_port));
+        let program = described::window_ports(
+            SettingsPort::new(workspace.home().clone()),
+            ShelvesPort::new(shelves_home.clone()),
+            window_port,
+            screen_port,
+        );
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -732,6 +733,7 @@ impl EditorApp {
             sound: sound_keeper::SoundKeeper::default(),
             balance: None,
             gaps: Default::default(),
+            voices_on_montage: Default::default(),
             searches: Default::default(),
             tracking_network: tracking_network::TrackingNetwork::new(
                 engine_ports.known_models().clone(),
@@ -752,6 +754,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            voice_end: None,
             hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
@@ -800,7 +803,6 @@ impl EditorApp {
             controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            real_paths: Default::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports,
@@ -911,6 +913,7 @@ impl EditorApp {
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
+        self.voice_end = None;
         self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -1134,7 +1137,7 @@ impl EditorApp {
         self.follow_objects(ui.ctx());
         self.follow_transcript();
         self.follow_voice_recording(ui.ctx());
-        self.follow_cache();
+        self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
@@ -2310,6 +2313,8 @@ mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
 mod provider_route_tests;

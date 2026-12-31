@@ -690,17 +690,22 @@ pub struct Stock {
     pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
     pub is_second: AtomicBool,
+    /// Берётся за дело для самой новой ветки, а не для главной.
+    pub is_for_newest: AtomicBool,
     pub asked: AtomicUsize,
     /// О какой версии документа её спрашивали в последний раз.
     pub seen: AtomicU64,
     /// За что бралась, по порядку.
     pub begun: Mutex<Vec<String>>,
+    /// И для какой ветки.
+    pub customers: Mutex<Vec<VariantId>>,
     /// Что бросила на полпути.
     pub left: Mutex<Vec<String>>,
 }
 
 pub struct StockErrand {
     name: String,
+    variant: VariantId,
     clip: crate::model::ids::ClipId,
 }
 
@@ -745,7 +750,12 @@ impl craft::Craft for Stocking {
         if !stock.is_open.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let film = &now.open.documents[0];
+        let films = &now.open.documents;
+        let film = if stock.is_for_newest.load(Ordering::SeqCst) {
+            &films[films.len() - 1]
+        } else {
+            &films[0]
+        };
         stock.asked.fetch_add(1, Ordering::SeqCst);
         stock.seen.store(film.revision.0, Ordering::SeqCst);
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
@@ -762,8 +772,12 @@ impl craft::Craft for Stocking {
                 key = format!("{key}@{}", film.revision.0);
             }
             let wanted = craft::Wanted::new(key, || {
-                let (name, clip) = (clip.name().to_owned(), clip.id());
-                craft::Ordered::ahead(film.clone(), StockErrand { name, clip })
+                let errand = StockErrand {
+                    name: clip.name().to_owned(),
+                    variant: film.variant,
+                    clip: clip.id(),
+                };
+                craft::Ordered::ahead(film.clone(), errand)
             });
             if overtaking.contains(&clip.name()) {
                 wanted.overtaking()
@@ -787,6 +801,7 @@ impl craft::Craft for Stocking {
         underway: &underway::Underway<'_>,
     ) -> Result<craft::Made, Refusal> {
         let stock = &self.0;
+        stock.customers.lock().unwrap().push(errand.variant);
         stock.begun.lock().unwrap().push(errand.name.clone());
         while stock.holds.load(Ordering::SeqCst) {
             if underway.should_stop() {

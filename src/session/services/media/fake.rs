@@ -349,6 +349,8 @@ pub enum VoiceAnswer {
         share: f32,
     },
     Failed(EngineError),
+    /// Падает.
+    Crashes,
 }
 
 /// Чистка голосов, которой распоряжается проверка: на диск ничего не ложится. Копия — та же самая чистка.
@@ -399,6 +401,7 @@ impl FakeVoices {
                     VoiceAnswer::StuckAt { .. } => unreachable!("разобрано выше"),
                     VoiceAnswer::Cleaned => return Ok(Box::new(|| Ok(()))),
                     VoiceAnswer::Failed(error) => return Err(NotCleaned::Engine(error)),
+                    VoiceAnswer::Crashes => panic!("проверка велела упасть"),
                     VoiceAnswer::Stuck(share) => {
                         if !watch(share) {
                             return Err(NotCleaned::Engine(EngineError::Cancelled));

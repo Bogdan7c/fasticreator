@@ -342,6 +342,20 @@ impl Bench {
         }
     }
 
+    /// Просьба, которую приняли, а составить ещё не успели: окно просит именно так, и составляют их в своих потоках.
+    fn accepts(&self, action: &str, input: Value) -> kernel::Placing {
+        self.asked.set(self.asked.get() + 1);
+        let session = self.host.session();
+        let action = Action {
+            operation: OperationId::new(format!("ask-{}", self.asked.get())).unwrap(),
+            seen: Some(session.view(self.owner).unwrap().event),
+            action: action.to_owned(),
+            input,
+        };
+        let accepted = session.begin_order(self.owner, action, Default::default());
+        accepted.unwrap()
+    }
+
     fn orders(&self, link: Link, action: &str, input: Value) -> JobId {
         let told = self.acts(link, action, input).unwrap();
         JobId(told["job"].as_u64().unwrap())

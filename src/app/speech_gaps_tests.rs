@@ -27,8 +27,17 @@ fn heard() -> (Window, FakeSpeech) {
     window.click("Transcribe");
     say(&speech, &[("раз два", 1.0), ("три пять", 5.0)]);
     speech.state().progress = Some(SpeechProgress::Ready);
-    window.settle();
+    waits_for_the_rest(&mut window);
     (window, speech)
+}
+
+/// Служба узнаёт о правке не в тот же миг: ждут, пока она скажет, что расслышала всё нынешнее.
+fn waits_for_the_rest(window: &mut Window) {
+    window.wait_until("всё расслышано", |window| {
+        let app = window.app();
+        app.transcript.has_heard(&app.controller)
+    });
+    window.settle();
 }
 
 fn is_shown(window: &Window, text: &str) -> bool {
@@ -241,6 +250,42 @@ fn hesitations_are_found_when_asked() {
     assert_eq!(video(&mut window), [(0.0, 3.267), (3.267, 6.5)]);
 }
 
+/// Монтаж удлинили, а служба об этом ещё не знает: диск задумался. Новое место не выдают за тишину и не вырезают, пока его не расслышат.
+#[test]
+fn a_fresh_edit_waits_until_it_is_heard() {
+    let (mut window, speech) = heard();
+    window.click("Pauses");
+    assert!(is_enabled(&window, "Shorten"));
+    speech.state().is_stuck = true;
+    let revision = {
+        let app = window.app();
+        // Клип сдвигают по его же файлу: звучит уже другое место.
+        let clip = app
+            .document()
+            .clips_everywhere()
+            .find(|clip| clip.stream() == crate::model::media::MediaKind::Audio);
+        let clip = clip.unwrap().id();
+        app.changed_by(EditorCommand::TrimClip {
+            clip,
+            edge: crate::model::project::ClipEdge::End,
+            at: seconds(6.0),
+        });
+        // Кнопку показали до правки, а нажали после.
+        app.apply_gaps_action(GapsAction::Shorten);
+        assert_eq!(
+            app.state.last_notice.as_deref(),
+            Some(notices::STILL_LISTENING)
+        );
+        app.controller.revision()
+    };
+    window.settle();
+    assert!(!is_enabled(&window, "Shorten"));
+    assert_eq!(window.app().controller.revision(), revision);
+    speech.state().is_stuck = false;
+    waits_for_the_rest(&mut window);
+    assert!(is_enabled(&window, "Shorten"));
+}
+
 /// Нерасслышанное не выдаётся за паузу, а гигабайты без просьбы не качаются.
 #[test]
 fn unheard_speech_is_not_a_pause() {
@@ -258,7 +303,7 @@ fn unheard_speech_is_not_a_pause() {
     assert!(!is_shown(&window, "Pause 2.0 s"));
     assert!(!is_enabled(&window, "Listen"));
     speech.state().progress = Some(SpeechProgress::Ready);
-    window.settle();
+    waits_for_the_rest(&mut window);
     assert!(is_shown(&window, "Pause 2.0 s"));
 
     let (mut window, speech, absent) = super::super::transcript_tests::window(Presence::Absent);

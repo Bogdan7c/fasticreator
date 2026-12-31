@@ -130,7 +130,7 @@ impl Timeline {
                 Wanted::of(segment, offset, frame, shelf.shutter())
             })
             // Кадры, снятые на ходу и выправленные, складывать в один нельзя: каждый выправлен по-своему.
-            .filter(|wanted| clip.steady.is_none() || !wanted.is_smeared())
+            .filter(|wanted| clip.steady.ready().is_none() || !wanted.is_smeared())
             .collect();
         frames.dedup();
         frames
