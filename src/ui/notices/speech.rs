@@ -64,6 +64,12 @@ pub(crate) fn subtitles_saved(file: &Path) -> String {
     format!("Subtitles saved: {}", name.to_string_lossy())
 }
 
+/// Файл записан, а диск не подтвердил, что он переживёт обрыв питания.
+pub(crate) fn subtitles_unconfirmed(file: &Path) -> String {
+    let saved = subtitles_saved(file);
+    format!("{saved}. The disk did not confirm it: a power cut right now could lose this file.")
+}
+
 pub(crate) fn subtitles_name_taken(file: &Path) -> String {
     let name = file.file_name().unwrap_or(file.as_os_str());
     let name = name.to_string_lossy();

@@ -30,7 +30,7 @@ use std::{
 };
 
 /// Под этим именем в итоге готовой работы лежит то, что заказчику стоит знать: `reason` и `why`, как у отказа.
-const WARNING: &str = "warning";
+pub const WARNING: &str = "warning";
 
 pub(super) trait Service: Send + Sync {
     fn capability(&self) -> Capability;
