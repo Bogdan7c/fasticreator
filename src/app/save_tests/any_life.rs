@@ -14,7 +14,7 @@ use crate::{
         project::Project,
         settings::{FrameSize, SettingsEdit},
     },
-    project_file::{WriteError, save_document},
+    project_file::{Locks, OwnFile, WriteError, encode},
     session::project::SafePlaces,
     ui::confirm::{CopyAnswer, HomelessAnswer},
 };
@@ -121,6 +121,8 @@ struct Life {
     aimed: Option<PathBuf>,
     /// Человек велел записать и сделать дальше: согласие на всё, что выйдет до тех пор.
     is_saving_everything: bool,
+    /// Проект, который держит открытым другой редактор.
+    elsewhere: Option<OwnFile>,
     /// Правки ставят то, чего раньше не было.
     unique: u32,
     told: Vec<String>,
@@ -173,6 +175,7 @@ impl Life {
             open,
             aimed: None,
             is_saving_everything: false,
+            elsewhere: None,
             unique: 0,
             told: Vec::new(),
         };
@@ -341,7 +344,7 @@ impl Life {
         )
     }
 
-    /// Просьба чужой программы. Пока она ждёт, окно живёт своей жизнью. Ответ — исполнили ли её.
+    /// Просьба чужой программы. Пока она ждёт, окно живёт своей жизнью, а человек иногда ещё и правит. Ответ — исполнили ли её.
     fn program(&mut self, action: &str, input: Value) -> Result<Value, Refusal> {
         self.unique += 1;
         self.told.push(format!("  {action} {input}"));
@@ -353,6 +356,15 @@ impl Life {
             input,
         });
         let asking = std::thread::spawn(move || session.handle(link, RequestId(1), request));
+        if self.dice.roll(3) == 0 {
+            // Просили о работе, какой она будет, когда до неё дойдут: правка вошла и в просьбу.
+            let is_asked = self.ledger.was_asked_to_save(&self.open);
+            self.told.push("  а человек правит".to_owned());
+            person_edits(self);
+            if is_asked {
+                self.ledger.is_asked_to_save(&self.open);
+            }
+        }
         while !asking.is_finished() {
             self.app.pump_save();
             self.app.follow_door(&self.context);
@@ -396,7 +408,7 @@ impl Life {
 type Act = (&'static str, fn(&mut Life));
 
 /// Что бывает. Повторённое бывает чаще.
-const ACTS: [Act; 32] = [
+const ACTS: [Act; 36] = [
     ("правит человек", person_edits),
     ("правит человек", person_edits),
     ("правит человек", person_edits),
@@ -408,6 +420,8 @@ const ACTS: [Act; 32] = [
     ("Ctrl+S", person_saves),
     ("Save As", person_saves_as),
     ("открывает файл", person_opens),
+    ("открывает файл и передумывает", person_changes_their_mind),
+    ("открывает файл, а потом другой", person_asks_twice),
     ("новый проект", person_starts_anew),
     ("закрывает окно", person_closes),
     ("закрывает окно", person_closes),
@@ -421,6 +435,11 @@ const ACTS: [Act; 32] = [
     ("редактор убили", crash),
     ("чужая запись", someone_writes),
     ("файл удалили", someone_deletes),
+    (
+        "файл открыли или закрыли в другом редакторе",
+        another_editor,
+    ),
+    ("чужая запись прежней версии", someone_writes_as_before),
     ("переключает автосохранение", person_toggles_autosave),
     ("диск ломается или чинится", disk_breaks),
     ("диск зависает или отвечает", disk_hangs),
@@ -490,6 +509,27 @@ fn person_opens(life: &mut Life) {
     let path = life.file();
     life.told.push(format!("  {}", path.display()));
     life.app.apply_file_choice(FileMenuChoice::OpenRecent(path));
+}
+
+/// Пока файл читают, выходит ещё одна правка, и человек остаётся с тем, что было.
+fn person_changes_their_mind(life: &mut Life) {
+    person_opens(life);
+    if life.dice.roll(2) == 0 {
+        person_edits(life);
+    }
+    let app = &mut life.app;
+    app.save.stop_opening(&mut app.save_events);
+    app.flush_save_events();
+}
+
+/// Вторая просьба, пока первую ещё не исполнили.
+fn person_asks_twice(life: &mut Life) {
+    person_opens(life);
+    match life.dice.roll(3) {
+        0 => person_starts_anew(life),
+        1 => person_closes(life),
+        _ => person_opens(life),
+    }
 }
 
 fn person_starts_anew(life: &mut Life) {
@@ -600,14 +640,43 @@ fn crash(life: &mut Life) {
 }
 
 fn someone_writes(life: &mut Life) {
-    let path = life.file();
-    life.told.push(format!("  {}", path.display()));
-    is_robbed(life, &path);
+    let theirs = encode(&new_work(life)).unwrap();
+    is_written_over(life, &theirs);
+}
+
+/// Файл записал редактор постарше: формат у него прежний.
+fn someone_writes_as_before(life: &mut Life) {
+    let theirs = encode(&new_work(life)).unwrap();
+    let mut theirs: Value = serde_json::from_slice(&theirs).unwrap();
+    theirs["version"] = json!(theirs["version"].as_u64().unwrap() - 1);
+    is_written_over(life, &serde_json::to_vec(&theirs).unwrap());
+}
+
+fn new_work(life: &mut Life) -> Project {
     life.unique += 1;
     let mut theirs = Project::new(Default::default());
     let at = Time::try_from_secs_f64(f64::from(life.unique)).unwrap();
     theirs.add_marker(at).unwrap();
-    save_document(&theirs, &path, &AtomicProjectWriter::new()).unwrap();
+    theirs
+}
+
+fn is_written_over(life: &mut Life, theirs: &[u8]) {
+    let path = life.file();
+    life.told.push(format!("  {}", path.display()));
+    is_robbed(life, &path);
+    fs::write(&path, theirs).unwrap();
+}
+
+fn another_editor(life: &mut Life) {
+    if life.elsewhere.take().is_some() {
+        life.told.push("  закрыли".to_owned());
+        return;
+    }
+    let path = life.file();
+    let opened = OwnFile::read(&path, &Locks::default());
+    life.told
+        .push(format!("  {}: {}", path.display(), opened.is_ok()));
+    life.elsewhere = opened.ok().map(|(_, file)| file);
 }
 
 fn someone_deletes(life: &mut Life) {

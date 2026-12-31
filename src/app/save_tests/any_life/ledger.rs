@@ -57,6 +57,10 @@ impl Ledger {
         self.asked_to_save.insert(work.clone());
     }
 
+    pub fn was_asked_to_save(&self, work: &Work) -> bool {
+        self.asked_to_save.contains(work)
+    }
+
     pub fn is_set_aside(&mut self, work: &Work) {
         self.set_aside.insert(work.clone());
     }
