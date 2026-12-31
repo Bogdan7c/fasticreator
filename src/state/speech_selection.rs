@@ -46,7 +46,7 @@ impl SpeechSelection {
         self.span
     }
 
-    pub const fn select(&mut self, span: WordSpan) {
+    pub(super) const fn select(&mut self, span: WordSpan) {
         self.span = Some(span);
         self.is_correcting = false;
     }
@@ -112,6 +112,11 @@ impl<'a> SelectedWords<'a> {
             first: anchor.min(head),
             last: anchor.max(head),
         })
+    }
+
+    /// Фразы, в которых стоят эти слова.
+    pub fn lines(&self) -> &'a [TranscriptLine] {
+        &self.lines[self.first.0..=self.last.0]
     }
 
     pub fn contains(&self, row: usize, word: usize) -> bool {

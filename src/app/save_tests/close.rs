@@ -227,8 +227,6 @@ fn close_save_waits_for_the_latest_document_not_the_first_written_snapshot() {
     wait_for_save(&mut app);
     let document = app.document().clone();
     app.state.select_clip(document.tracks()[2].clips()[0].id());
-    app.state
-        .activate_input_zone(crate::state::EditorInputZone::Timeline);
     let mut output = run_frame_output(
         &context,
         &mut app,

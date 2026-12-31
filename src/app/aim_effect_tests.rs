@@ -9,7 +9,7 @@ use super::{
 };
 use crate::test_support::DirectEdits;
 use crate::{
-    library::LibraryTab,
+    library::{CardKey, LibraryTab},
     model::{
         mask::{MaskLook, MaskVector},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
@@ -17,9 +17,10 @@ use crate::{
         settings::FrameSize,
         time::{Time, TimeRange},
     },
+    state::last_choice::LastChoice,
     workspace::TrackingSettings,
 };
-use egui::Modifiers;
+use egui::{Key, Modifiers};
 
 const TILE: &str = "Pixelate";
 
@@ -236,4 +237,48 @@ fn an_undone_effect_stops_the_search_and_settings_choose_what_a_hidden_face_does
     let effect = &document.clip(clip).unwrap().effects().instances()[0];
     let follow = effect.masks().masks()[0].follow().unwrap();
     assert_eq!(follow.when_hidden, WhenHidden::Fade);
+}
+
+/// Пока искали, чем ограничить эффект, человек выбрал карточку. Маска встаёт, но Delete по-прежнему о карточке. Не выбирал ничего — у лица
+/// выбран сам эффект, а у предмета маска, которую открыли поправить.
+#[test]
+fn a_late_mask_does_not_take_the_choice_away() {
+    let places = [
+        (ON_FACE, MaskShape::Ellipse),
+        ([-200.0, 60.0], MaskShape::Object),
+    ];
+    for (place, shape) in places {
+        for chooses in [false, true] {
+            let mut window = effects();
+            let clip = window.video(0);
+            // Ищут медленно: пока лица не нашли, о предмете тоже не решают.
+            window.app().fake_faces.state().is_slow = true;
+            drop_tile(&mut window, TILE, place, Modifiers::NONE);
+            let last = window.app().state.last_choice();
+            assert!(matches!(last, LastChoice::Effect { .. }), "{last:?}");
+            assert_eq!(effect_masks(&window, clip), []);
+            let source = window.app().document().media_sources()[0].id();
+            let card = CardKey::Source(source);
+            if chooses {
+                window.app().state.library.select_tab(LibraryTab::Media);
+                window.app().state.choose_card(card);
+            }
+            window.app().fake_faces.state().is_slow = false;
+            window.settle();
+            assert_eq!(effect_masks(&window, clip), [shape], "маска не встала");
+            let last = window.app().state.last_choice();
+            if chooses {
+                assert_eq!(last, LastChoice::Card(card), "{shape:?}");
+                assert!(!window.app().state.mask_tool.is_open());
+                continue;
+            }
+            match shape {
+                MaskShape::Ellipse => assert!(matches!(last, LastChoice::Effect { .. })),
+                _ => assert!(matches!(last, LastChoice::Mask(_)), "{last:?}"),
+            }
+            window.press(Modifiers::NONE, Key::Delete);
+            assert!(window.app().document().clip(clip).is_some(), "стёрт клип");
+            assert_eq!(is_bare(&window, clip), shape == MaskShape::Ellipse);
+        }
+    }
 }

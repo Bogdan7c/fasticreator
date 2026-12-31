@@ -25,12 +25,10 @@ impl EditorApp {
         let playhead = self.edit_point();
         match edit {
             RangeEdit::SetStart => {
-                self.state.timeline.range.set_start(playhead);
-                self.state.focus_range();
+                self.state.mark_range_start(playhead);
             }
             RangeEdit::SetEnd => {
-                self.state.timeline.range.set_end(playhead);
-                self.state.focus_range();
+                self.state.mark_range_end(playhead);
             }
             RangeEdit::AroundClip => self.range_around_clip(),
             RangeEdit::Clear => self.state.timeline.range.clear(),

@@ -148,10 +148,9 @@ pub enum KeyboardOwner {
     Editor,
     /// Курсор стоит в поле ввода: остаются только команды файла.
     TextField,
-    /// Таблица закрывает таймлайн: правок монтажа нет, а ход показа, история и команды программы остаются.
+    /// Таблица закрывает таймлайн: правок монтажа нет, а ход показа, история и команды программы остаются. Удаление тоже: выбрать
+    /// могли карточку библиотеки или маску на кадре.
     Table,
-    /// То же, но выбрано что-то в библиотеке: удаление относится к нему.
-    Shelf,
     /// Поверх монтажа открыто окно: остаётся только выход.
     Dialog,
 }
@@ -175,9 +174,6 @@ impl EditorActionRequest {
                 self.works_under(KeyboardOwner::TextField)
                     || self.moves_playback()
                     || matches!(self, Self::Undo | Self::Redo | Self::OpenSettings)
-            }
-            KeyboardOwner::Shelf => {
-                self.works_under(KeyboardOwner::Table)
                     || matches!(self, Self::DeleteSelection | Self::RippleDeleteSelection)
             }
             KeyboardOwner::Dialog => matches!(self, Self::Quit),

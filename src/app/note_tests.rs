@@ -2,7 +2,7 @@
 use super::editing_tests::{PRIMARY, Window, seconds};
 use crate::{
     editor::{CompoundEdit, EditorCommand},
-    library::{AudioShelf, LibraryTab},
+    library::{AudioShelf, CardKey, LibraryTab},
     model::{
         ids::NoteId,
         pattern::Note,
@@ -488,6 +488,27 @@ fn a_click_on_a_card_takes_delete_from_the_notes() {
     assert_eq!(score(&window), before);
 }
 
+/// Выбирали ноты, потом карточку, потом с Shift ещё одну ноту: выбрана она одна, а прежние целы. Подряд Shift набор продолжает.
+#[test]
+fn shift_after_a_break_starts_new_notes() {
+    for has_break in [false, true] {
+        let mut window = window_with("Bell");
+        let at = [0.1, 4.1].map(|quarter| place(&window, quarter, 1));
+        for at in at {
+            window.click_at(at, PRIMARY, NONE);
+        }
+        window.click_at(at[0], PRIMARY, NONE);
+        if has_break {
+            let source = window.app().document().media_sources()[0].id();
+            window.app().state.choose_card(CardKey::Source(source));
+            window.settle();
+        }
+        window.click_at(at[1], PRIMARY, Modifiers::SHIFT);
+        window.press(NONE, Key::Delete);
+        assert_eq!(notes(&window).len(), usize::from(has_break));
+    }
+}
+
 /// Ноты выбраны, а сетки больше не видно: ушли в другой монтаж или спрятали таймлайн. Клавиши к невидимым нотам не относятся.
 #[test]
 fn notes_out_of_sight_are_not_edited() {
@@ -560,4 +581,30 @@ fn notes_out_of_sight_are_not_edited() {
     window.press(Modifiers::CTRL, Key::D);
     window.press(NONE, Key::Delete);
     assert_eq!(window.app().controller.revision(), revision);
+}
+
+/// Нота, которую поставили щелчком или протянули, выбрана, и Delete убирает её. А следующий щелчок мимо ставит ещё одну: снимать выбор,
+/// которого человек не делал, он не должен.
+#[test]
+fn delete_takes_the_note_just_placed_and_the_next_click_places_another() {
+    let mut window = window_with("Bell");
+    let clip = instrument_clip(&window).id();
+    let at = [(1.2, 0), (3.2, 1)].map(|(quarter, row)| place(&window, quarter, row));
+    window.click_at(at[0], PRIMARY, NONE);
+    window.click_at(at[1], PRIMARY, NONE);
+    let both = score(&window);
+    assert_eq!(both.len(), 2, "второй щелчок только снял выбор");
+    window.press(NONE, Key::Delete);
+    assert_eq!(score(&window), both[..1]);
+    let (from, to) = (place(&window, 4.1, 2), place(&window, 6.3, 2));
+    drag(&mut window, from, to);
+    assert_eq!(score(&window).len(), 2);
+    window.press(NONE, Key::Delete);
+    assert_eq!(score(&window), both[..1], "протянутая нота");
+    assert!(window.app().document().clip(clip).is_some());
+
+    // Ноту выбрали сами: щелчок мимо по-прежнему только снимает выбор.
+    window.click_at(at[0], PRIMARY, NONE);
+    window.click_at(at[1], PRIMARY, NONE);
+    assert_eq!(score(&window), both[..1]);
 }

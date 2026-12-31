@@ -6,12 +6,9 @@
 use super::EditorApp;
 use crate::editor::{EditorAction, EditorCommand};
 use crate::engine::solids::KeepPlace;
-use crate::library::CardKey;
-use crate::model::ids::TableId;
-use crate::model::project::GapPolicy;
-use crate::model::project::Material;
+use crate::model::ids::ClipId;
+use crate::model::project::{Clip, ClipClipboard, GapPolicy};
 use crate::model::time::TimeSpan;
-use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 pub(crate) use crate::ui::editor_request::EditorActionRequest;
 use crate::ui::editor_request::{KeyboardOwner, collect_shortcuts};
@@ -45,18 +42,9 @@ impl EditorApp {
             KeyboardOwner::TextField
         } else if self.state.tables.open_table().is_none() {
             KeyboardOwner::Editor
-        } else if self.has_library_choice() {
-            KeyboardOwner::Shelf
         } else {
             KeyboardOwner::Table
         }
-    }
-
-    /// Есть ли в библиотеке то, к чему относится Delete: карточка, материал или слова расшифровки.
-    fn has_library_choice(&self) -> bool {
-        self.selected_speech().is_some()
-            || self.selected_table_to_delete().is_some()
-            || self.library_selection_to_delete().is_some()
     }
 
     /// Команда файла во время набора: поле отпускает фокус и отдаёт набранное в этом кадре,
@@ -82,7 +70,7 @@ impl EditorApp {
         }
         let owner = self.keyboard_owner(context);
         match owner {
-            KeyboardOwner::Editor | KeyboardOwner::Table | KeyboardOwner::Shelf => {}
+            KeyboardOwner::Editor | KeyboardOwner::Table => {}
             KeyboardOwner::TextField => {
                 let actions = collect_shortcuts(context, owner);
                 self.finish_typing_before(actions, context);
@@ -168,28 +156,8 @@ impl EditorApp {
             EditorActionRequest::Undo => self.apply_actions(vec![EditorAction::Undo]),
             EditorActionRequest::Redo => self.apply_actions(vec![EditorAction::Redo]),
             EditorActionRequest::SelectTool(tool) => self.state.timeline.select_tool(tool),
-            // Щелчок был по словам расшифровки: из монтажа уходят они.
-            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if self.selected_speech().is_some() =>
-            {
-                self.cut_speech();
-            }
-            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if let Some(table) = self.selected_table_to_delete() =>
-            {
-                self.apply_library_actions(vec![LibraryAction::DeleteTable(table)]);
-            }
-            // Щелчок был по карточке библиотеки: стереть вместо неё клип монтажа нельзя.
-            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if let Some(material) = self.library_selection_to_delete() =>
-            {
-                self.apply_library_actions(vec![match material {
-                    Material::Media(media) => LibraryAction::DeleteSource { media },
-                    Material::Compound(compound) => LibraryAction::DeleteCompound { compound },
-                }]);
-            }
-            EditorActionRequest::DeleteSelection => self.delete_selection(self.gap_policy()),
-            EditorActionRequest::RippleDeleteSelection => self.delete_selection(GapPolicy::Close),
+            EditorActionRequest::DeleteSelection => self.delete_chosen(self.gap_policy()),
+            EditorActionRequest::RippleDeleteSelection => self.delete_chosen(GapPolicy::Close),
             EditorActionRequest::SplitAtPlayhead => self.split_at_playhead(),
             EditorActionRequest::SplitAllAtPlayhead => self.split_all_at_playhead(),
             EditorActionRequest::TrimToPlayhead(edge) => self.trim_to_playhead(edge),
@@ -235,22 +203,10 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::GoToStart)
             }
             EditorActionRequest::GoToEnd => self.apply_transport_action(TransportAction::GoToEnd),
-            EditorActionRequest::CutSelection => {
-                self.invoke_editor_action(EditorActionRequest::CopySelection, context);
-                self.delete_selection(self.gap_policy());
-            }
+            EditorActionRequest::CutSelection => self.cut_clips(context),
             EditorActionRequest::CopySelection => {
-                let selected = self.state.selection().clips();
-                match self.controller.document().copy_clip_fragment(selected) {
-                    Ok(fragment) => {
-                        self.clipboard = Some(fragment);
-                        // Fragment остаётся у editor, а текстовая подпись обеспечивает native
-                        // Paste event даже при ранее пустом системном clipboard. Это не формат
-                        // межпроцессного обмена монтажом; TextEdit получает обычный текст.
-                        context.copy_text("Fasticreator clip selection".to_owned());
-                        self.state.notify("Copied selected clips.");
-                    }
-                    Err(error) => self.state.notify(notices::clip_error_text(error)),
+                if let Some(copied) = self.copied(&self.taken_clips()) {
+                    self.put_in_clipboard(copied, context);
                 }
             }
             EditorActionRequest::PasteAtPlayhead => {
@@ -262,35 +218,7 @@ impl EditorApp {
                     }
                 }
             }
-            EditorActionRequest::DuplicateSelection => {
-                let selected = self.state.selection().clips();
-                match self.controller.document().copy_clip_fragment(selected) {
-                    Ok(fragment) => {
-                        let latest_end = selected
-                            .iter()
-                            .filter_map(|clip| {
-                                self.controller
-                                    .document()
-                                    .clip(*clip)
-                                    .map(|clip| clip.end())
-                            })
-                            .max();
-                        // Fragment собран, значит выделение непусто; но состояние не доверяем
-                        // слепо: исчезнувший клип — видимый отказ, а не panic в UI-пути.
-                        let Some(at) = latest_end else {
-                            self.state.notify(notices::clip_error_text(
-                                crate::model::project::ClipOpError::ClipNotFound,
-                            ));
-                            return;
-                        };
-                        // Буфер обмена не трогаем: там может лежать другой клип.
-                        if self.paste_fragment(fragment, at).is_some() {
-                            self.state.notify("Duplicated.");
-                        }
-                    }
-                    Err(error) => self.state.notify(notices::clip_error_text(error)),
-                }
-            }
+            EditorActionRequest::DuplicateSelection => self.duplicate_clips(),
             EditorActionRequest::SelectAllClips => {
                 let clips = self
                     .controller
@@ -314,18 +242,49 @@ impl EditorApp {
         }
     }
 
-    /// Материал, к которому относится Delete: последний щелчок был в библиотеке.
-    fn library_selection_to_delete(&self) -> Option<Material> {
-        (self.state.input_zone() == EditorInputZone::Library)
-            .then(|| self.state.library.selected_material())
-            .flatten()
+    /// Копия клипов. `None` — не вышло, и причина уже на экране.
+    fn copied(&mut self, clips: &[ClipId]) -> Option<ClipClipboard> {
+        let copied = self.controller.document().copy_clip_fragment(clips);
+        copied
+            .map_err(|error| self.state.notify(notices::clip_error_text(error)))
+            .ok()
     }
 
-    fn selected_table_to_delete(&self) -> Option<TableId> {
-        let is_here = self.state.input_zone() == EditorInputZone::Library;
-        match self.state.library.selected_card() {
-            Some(CardKey::Table(table)) if is_here => Some(table),
-            _ => None,
+    fn put_in_clipboard(&mut self, copied: ClipClipboard, context: &Context) {
+        self.clipboard = Some(copied);
+        // Fragment остаётся у editor, а текстовая подпись обеспечивает native
+        // Paste event даже при ранее пустом системном clipboard. Это не формат
+        // межпроцессного обмена монтажом; TextEdit получает обычный текст.
+        context.copy_text("Fasticreator clip selection".to_owned());
+        self.state.notify("Copied selected clips.");
+    }
+
+    /// Вырезает ровно то, что легло в буфер: список клипов один на копию и на удаление. Удалить не вышло — в буфере прежнее.
+    fn cut_clips(&mut self, context: &Context) {
+        let clips = self.taken_clips();
+        let Some(copied) = self.copied(&clips) else {
+            return;
+        };
+        let removal = self.clip_removal(clips, self.gap_policy());
+        if self.changed_by(removal).is_some() {
+            self.put_in_clipboard(copied, context);
+        }
+    }
+
+    /// Ставит копию следом за выделенными. Буфер не трогает: там может лежать другой клип.
+    fn duplicate_clips(&mut self) {
+        let clips = self.taken_clips();
+        let Some(copied) = self.copied(&clips) else {
+            return;
+        };
+        let document = self.controller.document();
+        let ends = clips.iter().filter_map(|clip| document.clip(*clip));
+        // Копия снята, значит клипы на месте.
+        let Some(at) = ends.map(Clip::end).max() else {
+            return;
+        };
+        if self.paste_fragment(copied, at).is_some() {
+            self.state.notify("Duplicated.");
         }
     }
 
@@ -341,24 +300,10 @@ impl EditorApp {
             {
                 Availability::disabled(EMPTY_CLIPBOARD)
             }
-            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if self.selected_speech().is_some()
-                    || self.selected_table_to_delete().is_some()
-                    || self.library_selection_to_delete().is_some() =>
-            {
-                Availability::enabled()
+            EditorActionRequest::CutSelection if let Some(reason) = self.why_not_cut() => {
+                Availability::disabled(reason)
             }
-            EditorActionRequest::DeleteSelection | EditorActionRequest::RippleDeleteSelection
-                if self.state.selection().clips().is_empty()
-                    && (self.state.selection().transition().is_some()
-                        || self.state.marker.selected().is_some()
-                        || self.selected_range().is_some()) =>
-            {
-                Availability::enabled()
-            }
-            EditorActionRequest::DeleteSelection
-            | EditorActionRequest::RippleDeleteSelection
-            | EditorActionRequest::PasteAttributes
+            EditorActionRequest::PasteAttributes
             | EditorActionRequest::PasteEffects
             | EditorActionRequest::LinkSelection
             | EditorActionRequest::DetachAudio

@@ -240,3 +240,6 @@ pub fn real_place(path: &Path) -> Result<PathBuf, NoPlace> {
         Err(error) => Err(NoPlace::Unreachable(error)),
     }
 }
+
+#[cfg(test)]
+mod tests;

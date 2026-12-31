@@ -14,7 +14,6 @@ use crate::{
     session::project::Asker,
     spoken::WordKey,
     state::{
-        EditorInputZone,
         client_view::Seat,
         effect_choice::ChosenEffect,
         format_timecode_compact,
@@ -51,13 +50,13 @@ impl EditorApp {
         // Отключить коннектор могли, пока просьба ждала.
         let gone = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_ADMITTED);
         let by_whom = connector.ok_or_else(gone)?;
-        if point.at == PointTarget::Nothing {
-            self.state.pointing.stop_pointing(&by_whom.id);
-            return Ok(());
-        }
         if point.place.is_none() {
             // Номера вещей в другой ветке те же, а вещи другие: просили не о том, что открыто теперь.
             self.check_place(by)?;
+        }
+        if point.at == PointTarget::Nothing {
+            self.state.pointing.stop_pointing(&by_whom.id);
+            return Ok(());
         }
         let why = why_told(point.why.as_deref())?;
         let ground = self.ground_at(point.place.as_ref().unwrap_or(&by.place))?;
@@ -339,10 +338,9 @@ impl EditorApp {
         if self.state.tables.open_table().is_some() {
             self.close_table();
         }
-        // Клавиши переходят туда, где показанное: иначе Delete стёр бы карточку, выбранную в библиотеке раньше.
-        self.state.activate_input_zone(EditorInputZone::Timeline);
+        // Показанное и есть последний выбор. Место выбрать нельзя, и того, что выбрали до него, Delete не касается.
         if *what == Pointed::Place {
-            return;
+            return self.state.forget_choice();
         }
         self.state.select_nothing();
         match what {
@@ -355,14 +353,13 @@ impl EditorApp {
             }
             Pointed::Words(words, span) => {
                 self.show_speech();
-                self.state.activate_input_zone(EditorInputZone::Library);
                 // Пока подсветка ждала, слова могли вырезать.
                 let is_heard = self.hear_speech().is_ok();
                 let lines = &self.state.transcript.lines;
                 if is_heard && SelectedWords::find(lines, *words).is_none() {
                     return self.state.notify(WORDS_ARE_GONE);
                 }
-                self.state.speech_selection.select(*words);
+                self.state.choose_words(*words);
                 self.seek_to(Some(span.start()));
             }
             Pointed::Span(span) => {
@@ -429,8 +426,8 @@ impl EditorApp {
                 let pin = Some(pin);
                 self.follow_pin_request(PinRequest::Choose { clip, pin });
             }
-            DocumentObject::Zone { zone, .. } => self.state.zones.choose(clip, zone),
-            DocumentObject::Force { force, .. } => self.state.particles.choose(clip, force),
+            DocumentObject::Zone { zone, .. } => self.state.choose_zone(clip, zone),
+            DocumentObject::Force { force, .. } => self.state.choose_force(clip, force),
             DocumentObject::Tracked(object) => {
                 self.follow_track_request(TrackRequest::Open(object));
             }

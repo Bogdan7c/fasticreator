@@ -378,6 +378,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         select,
         seek,
         mask,
+        touches_mask,
         title,
         hand,
         pivot,
@@ -395,6 +396,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         play,
         request,
         scope,
+        in_sight,
     } = edits;
     let mut actions = Vec::new();
     if drag.started {
@@ -414,6 +416,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         select,
         seek,
         mask,
+        touches_mask,
         title,
         hand,
         pivot,
@@ -431,6 +434,7 @@ fn outcome(edits: Edits, speed: Option<EditorCommand>) -> InspectorOutcome {
         play,
         request,
         scope,
+        in_sight,
     }
 }
 

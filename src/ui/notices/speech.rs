@@ -12,6 +12,7 @@ pub(crate) const ONLY_MUSIC: &str = "All sound here looks like music. \
      If someone speaks in it, open the icon in the track header and choose Voice.";
 pub(crate) const NO_SPEECH_HEARD: &str = "No speech was found in these clips.";
 pub(crate) const DOUBTFUL_LINE: &str = "Hard to hear: check this line.";
+pub(crate) const WORDS_HAVE_MOVED: &str = "These words have moved. Select them again.";
 pub(crate) const WORDS_ALREADY_CUT: &str = "These words are already cut.";
 pub(crate) const STARTING_MODEL: &str = "Getting the model ready…";
 pub(crate) const CHECKING_MODEL: &str = "Checking the model…";

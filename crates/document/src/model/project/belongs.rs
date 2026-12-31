@@ -20,6 +20,7 @@ use crate::model::{
     simulation::Simulation,
     time::{Time, TimeRange},
 };
+use std::collections::HashSet;
 
 const GROUP_NAME: &str = "Group";
 
@@ -161,17 +162,18 @@ impl Project {
 
     /// Названные клипы, а у групп — и всё, что внутри: группу переносят, копируют и удаляют целиком.
     pub fn with_members(&self, clips: &[ClipId]) -> Vec<ClipId> {
-        let mut all: Vec<ClipId> = Vec::with_capacity(clips.len());
-        let mut add = |id: ClipId| {
-            if !all.contains(&id) {
-                all.push(id);
-            }
-        };
+        let every = self.tracks().iter().flat_map(|track| track.clips());
+        let groups: HashSet<_> = every.filter(|clip| clip.is_group()).map(Clip::id).collect();
+        let mut known = HashSet::with_capacity(clips.len());
+        let mut all = Vec::with_capacity(clips.len());
         for id in clips {
-            add(*id);
-            if self.clip(*id).is_some_and(Clip::is_group) {
-                self.members_of(*id).into_iter().for_each(&mut add);
-            }
+            let members = if groups.contains(id) {
+                self.members_of(*id)
+            } else {
+                Vec::new()
+            };
+            let named = std::iter::once(*id).chain(members);
+            all.extend(named.filter(|id| known.insert(*id)));
         }
         all
     }

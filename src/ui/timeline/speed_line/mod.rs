@@ -9,7 +9,7 @@ mod paint;
 
 use super::TimelineAction;
 use super::clips::ClipsContext;
-use super::gesture::select_with_links;
+use super::gesture::hold_clip;
 use super::grab::edge_grab_width;
 use crate::editor::speed_edit::{
     GripShift, RampSide, SpeedGrip, dragged_curve, set_speed, with_point_shown_at,
@@ -281,9 +281,7 @@ impl SpeedLineView<'_> {
     ) {
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
             let linked = self.ctx.modes.linked;
-            if !state.is_clip_selected(self.clip.id()) {
-                select_with_links(state, self.ctx.document, self.clip.id(), linked);
-            }
+            hold_clip(state, self.ctx.document, self.clip.id(), linked);
         }
         self.follow_drag(ui, state, grip, response, actions);
         match grip {

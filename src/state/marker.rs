@@ -78,7 +78,7 @@ impl MarkerState {
     }
 
     // Выбираем маркер: повторный клик по другому маркеру меняет выбор.
-    pub fn select(&mut self, marker: MarkerId) {
+    pub(super) fn select(&mut self, marker: MarkerId) {
         // Запоминаем выбранный маркер.
         self.selected = Some(marker);
     }
@@ -140,7 +140,7 @@ impl MarkerState {
     }
 
     // Открываем редактор имени маркера: так работает двойной клик по линейке.
-    pub fn open_editor(&mut self, marker: MarkerId) {
+    pub(super) fn open_editor(&mut self, marker: MarkerId) {
         // Запоминаем маркер, чьё имя правится.
         self.editor = Some(marker);
         // Правимый маркер считается выбранным: подсветка и удаление работают с ним.

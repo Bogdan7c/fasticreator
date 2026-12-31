@@ -18,6 +18,7 @@ mod parameter;
 mod plane;
 mod stack;
 
+pub(crate) use contour::keeps_point;
 pub use contour::{Contour, ContourPoint, MaskVector};
 pub use object::{
     ClueSide, FixAction, FixFigure, FixStroke, MaskObject, ObjectClue, ObjectEdge, ObjectFix,

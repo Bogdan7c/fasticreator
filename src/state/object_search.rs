@@ -5,6 +5,7 @@ use crate::model::{
     ids::MaskId,
     mask::{ClueSide, MaskVector},
 };
+use crate::state::last_choice::ChoiceTurn;
 use std::collections::HashMap;
 
 /// Куда показывает рука и что она этим хочет.
@@ -55,6 +56,8 @@ pub struct ObjectSearch {
     step: i32,
     /// Предмет под рукой уже выбрали: осталось дождаться ответа.
     is_picked: bool,
+    /// На каком ходу выбора щёлкнули или обвели.
+    asked_on: ChoiceTurn,
     /// Где начали тянуть рамку.
     pub corner: Option<MaskVector>,
     drawn: Option<(MaskVector, MaskVector)>,
@@ -81,14 +84,20 @@ impl ObjectSearch {
     }
 
     /// Взять то, что лежит в этой точке.
-    pub const fn pick(&mut self, hand: Pointing) {
+    pub const fn pick(&mut self, hand: Pointing, asked_on: ChoiceTurn) {
+        self.asked_on = asked_on;
         self.hand = Some(hand);
         self.is_picked = true;
     }
 
     /// Взять то, что обведено рамкой.
-    pub const fn pick_box(&mut self, from: MaskVector, to: MaskVector) {
+    pub const fn pick_box(&mut self, from: MaskVector, to: MaskVector, asked_on: ChoiceTurn) {
+        self.asked_on = asked_on;
         self.drawn = Some((from, to));
+    }
+
+    pub const fn asked_on(&self) -> ChoiceTurn {
+        self.asked_on
     }
 
     pub fn answer(&mut self, here: Option<ObjectsHere>) {
@@ -211,7 +220,7 @@ mod tests {
         let mut search = ObjectSearch::default();
         search.hover(hand(1.0));
         search.answer(Some(here(hand(1.0), 1, 0)));
-        search.pick(hand(2.0));
+        search.pick(hand(2.0), ChoiceTurn::default());
         assert_eq!(search.take_picked(), None, "ответ ещё о прошлой точке");
         search.hover(hand(3.0));
         search.leave();
@@ -219,7 +228,7 @@ mod tests {
         assert_eq!(search.take_picked(), Some(PickedObject::Nothing));
         assert_eq!(search.take_picked(), None);
         let corner = |x| MaskVector::new(x, x);
-        search.pick_box(corner(0.0), corner(9.0));
+        search.pick_box(corner(0.0), corner(9.0), ChoiceTurn::default());
         assert_eq!(
             search.take_picked(),
             Some(PickedObject::Box(corner(0.0), corner(9.0)))

@@ -52,7 +52,7 @@ pub(super) fn title(ui: &mut Ui, header: Rect, state: &mut UiState, config: &App
     );
     let hint = "Show or hide the keyframe panel";
     if response.on_hover_text(hint).clicked() {
-        state.timeline.keys.toggle();
+        state.toggle_key_panel();
     }
 }
 
@@ -344,11 +344,11 @@ mod tests {
         let clip = project.clip(clip).expect("clip remains");
         let mut state = UiState::default();
         state.select_clip(clip.id());
-        state.timeline.keys.select(KeyframeSelection {
+        state.choose_keys(vec![KeyframeSelection {
             clip: clip.id(),
             parameter: StyleParameter::PositionX.into(),
             at: seconds(1.0),
-        });
+        }]);
 
         assert_eq!(
             neighbouring_key(clip, &state, seconds(1.0), Neighbour::Next).map(|key| key.at),

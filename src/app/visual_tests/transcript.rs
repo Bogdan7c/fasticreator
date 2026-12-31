@@ -91,7 +91,7 @@ fn by_text(theme: &str, name: &str, mode: Evidence) {
         let state = &mut ui.state_mut().state;
         let line = &state.transcript.lines[1];
         let [anchor, head] = words.map(|word| WordKey::of(&line.words[word]));
-        state.speech_selection.select(WordSpan { anchor, head });
+        state.choose_words(WordSpan { anchor, head });
         settle(ui);
     };
     select(&mut ui, [2, 3]);

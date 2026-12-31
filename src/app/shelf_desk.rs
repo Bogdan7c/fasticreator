@@ -11,7 +11,7 @@ use crate::{
         Also, Content, Contents, Deed, Done, NotDone, Order, Pace, ShelfHands, ShelvesHome, Source,
         Taken, Ticket, words::not_done,
     },
-    state::effect_note::EffectSubject,
+    state::{effect_note::EffectSubject, last_choice::ChoiceTurn},
     ui::{inspector::FontTarget, notices},
 };
 use effect_catalog::Effect;
@@ -50,6 +50,8 @@ pub(super) enum Awaited {
     Table {
         destination: EffectDestination,
         dropped: Option<DroppedTable>,
+        /// На каком ходу выбора о ней просили.
+        asked: ChoiceTurn,
     },
     /// Поставить копию эффекта на место оригинала и открыть её файлы.
     Copy {
@@ -287,14 +289,15 @@ impl EditorApp {
                 Awaited::Table {
                     destination,
                     dropped,
+                    asked,
                 },
                 Also::Table(table),
-            ) => {
-                let added = self.put_table(destination, table);
+            ) => self.answering(asked, |app| {
+                let added = app.put_table(destination, table);
                 if let (Some(effect), Some(dropped)) = (added, dropped) {
-                    self.follow_dropped(effect, dropped);
+                    app.follow_dropped(effect, dropped);
                 }
-            }
+            }),
             (Awaited::Copy { subject, code }, Also::Place(folder)) => {
                 self.wear_copy(subject, code);
                 self.show_folder(&folder);

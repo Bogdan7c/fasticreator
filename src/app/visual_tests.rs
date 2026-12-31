@@ -253,7 +253,7 @@ fn state_gallery(mode: Evidence) {
     let video = selected_video(&mut ui);
     evidence(&mut ui, "selected-video", mode);
     animate(&mut ui, video);
-    ui.state_mut().state.timeline.keys.toggle();
+    ui.state_mut().state.toggle_key_panel();
     settle(&mut ui);
     evidence(&mut ui, "keyframes", mode);
     // Меню плавности открывает щелчок по ходу между ключами.
@@ -434,7 +434,7 @@ fn light_gallery(mode: Evidence) {
     selected_video(&mut ui);
     evidence(&mut ui, "light-selected-video", mode);
     ui.state_mut().state.library.select_tab(LibraryTab::Effects);
-    ui.state_mut().state.timeline.keys.toggle();
+    ui.state_mut().state.toggle_key_panel();
     settle(&mut ui);
     evidence(&mut ui, "light-effects-keyframes", mode);
 

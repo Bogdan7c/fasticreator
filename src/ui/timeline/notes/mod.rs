@@ -25,7 +25,7 @@ use crate::{
         knowledge::KnownProject,
         project::{Clip, PatternEdit, Project},
     },
-    state::UiState,
+    state::{UiState, last_choice::LastChoice},
     timeline::{layout::TimelineFrame, note_rows::step_from, view::TimelineView},
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -124,11 +124,11 @@ pub(super) fn show(
     ui.painter().hline(area.x_range(), header.top(), edge);
     header::show(ui, header, state, &score, actions);
     let body = Rect::from_min_max(Pos2::new(area.min.x, header.max.y), area.max);
-    let desk = &mut state.timeline.notes;
-    desk.is_drawn = desk.choices.open && body.height() >= config.layout.notes.row;
-    if !desk.is_drawn {
+    // Свёрнутую сетку и ту, которой не хватило высоты, не рисуют.
+    if !state.timeline.notes.choices.open || body.height() < config.layout.notes.row {
         return;
     }
+    state.see(LastChoice::Notes);
     ui.painter().rect_filled(body, 0.0, theme.lane_bg);
     let music = document.music();
     let desk = &mut state.timeline.notes;

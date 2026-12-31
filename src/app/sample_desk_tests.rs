@@ -5,7 +5,12 @@ use super::super::{
     scope_desk::tests::{painted, show_pictures, window as window_on_gpu},
 };
 use super::*;
-use crate::{app::frame_looks::LookPurpose, engine::FrameLook, state::compare::CompareView};
+use crate::{
+    app::frame_looks::LookPurpose,
+    engine::FrameLook,
+    library::CardKey,
+    state::{compare::CompareView, effect_choice::ChosenEffect, last_choice::LastChoice},
+};
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 use property::KnobValue;
@@ -173,4 +178,30 @@ fn a_closed_comparison_drops_unfinished_work_but_keeps_the_sample() {
     assert_eq!(effects(&window, clip), []);
     window.click("Compare");
     assert!(window.app().state.compare.is_against_sample());
+}
+
+/// Пока видеокарта считала подгонку, выбрали карточку. Коррекция легла, а Delete по-прежнему о карточке.
+#[test]
+fn a_late_match_does_not_take_the_choice_away() {
+    for chooses in [false, true] {
+        let (mut window, clip) = comparing();
+        take_sample(&mut window);
+        window.click("Match color");
+        let source = window.app().document().media_sources()[0].id();
+        let card = CardKey::Source(source);
+        if chooses {
+            window.app().state.choose_card(card);
+        }
+        deliver(&mut window, COLD, COLD);
+        finish_work(&mut window);
+        let made = effects(&window, clip);
+        assert_eq!(made.len(), 1);
+        let effect = ChosenEffect::Placed(made[0].id());
+        let expected = if chooses {
+            LastChoice::Card(card)
+        } else {
+            LastChoice::Effect { clip, effect }
+        };
+        assert_eq!(window.app().state.last_choice(), expected);
+    }
 }

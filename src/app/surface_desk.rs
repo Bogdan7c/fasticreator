@@ -207,6 +207,7 @@ impl EditorApp {
             surface: Some(surface.on_picture),
             completes: None,
             when_hidden: WhenHidden::default(),
+            asked: self.turn_of_request(),
         };
         self.tracking.start(order, Purpose::New(object));
         self.state.track_tool.close();

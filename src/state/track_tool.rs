@@ -204,7 +204,7 @@ impl TrackTool {
         self.open
     }
 
-    pub fn open(&mut self, object: ObjectId) {
+    pub(super) fn open(&mut self, object: ObjectId) {
         self.open = Some(object);
         self.fixing = None;
         self.fitting = None;
@@ -217,7 +217,7 @@ impl TrackTool {
     }
 
     /// Открывает предмет и даёт поправить его рамку.
-    pub fn fix(&mut self, object: ObjectId) {
+    pub(super) fn fix(&mut self, object: ObjectId) {
         if self.fixed_object() != Some(object) {
             self.close();
             self.open(object);
@@ -239,7 +239,7 @@ impl TrackTool {
     }
 
     /// Открывает предмет и даёт поставить углы его поверхности.
-    pub fn fit(&mut self, object: ObjectId) {
+    pub(super) fn fit(&mut self, object: ObjectId) {
         if self.fitted_object() != Some(object) {
             self.close();
             self.open(object);

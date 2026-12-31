@@ -382,7 +382,7 @@ impl EditorApp {
             }
             TranscriptAction::CreateCaptions(length) => self.create_captions(length),
             TranscriptAction::ExportSubtitles => self.ask_where_to_save_subtitles(),
-            TranscriptAction::Select(span) => self.state.speech_selection.select(span),
+            TranscriptAction::Select(span) => self.state.choose_words(span),
             TranscriptAction::Cut => self.cut_speech(),
             TranscriptAction::Restore => self.restore_speech(),
             TranscriptAction::ToggleKeepMusic => {
