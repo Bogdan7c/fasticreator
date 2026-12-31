@@ -315,3 +315,53 @@ fn a_held_undo_shows_what_it_brought_back_before_delete_takes_it() {
     desk.window.settle();
     assert_eq!(desk.standing(), [false, true], "Delete пропал");
 }
+
+/// Фокус ушёл, пока стирающая клавиша ждала своего кадра: что человек видел к этому времени, уже не узнать.
+#[test]
+fn a_waiting_delete_is_forgotten_when_the_window_loses_focus() {
+    let lost = vec![Event::WindowFocused(false)];
+    for erase in [stroke(NONE, Key::Delete), vec![Event::Cut]] {
+        let mut desk = Desk::new();
+        let second = click(desk.on_half[1]);
+        at_once(&mut desk.window, &[second, erase.clone(), lost.clone()]);
+        assert_eq!(desk.standing(), [true, true], "{erase:?}");
+        assert_eq!(desk.lit(), [false, true], "щелчок пропал: {erase:?}");
+    }
+}
+
+/// То же, когда фокус ушёл уже после того, как щелчок разобрали, а Delete остался ждать.
+#[test]
+fn a_delete_still_waiting_is_forgotten_by_a_later_focus_loss() {
+    let mut desk = Desk::new();
+    let second = click(desk.on_half[1]);
+    let events = [second, stroke(NONE, Key::Delete)].concat();
+    desk.window.harness.input_mut().events.extend(events);
+    desk.window.harness.step();
+    let lost = Event::WindowFocused(false);
+    desk.window.harness.input_mut().events.push(lost);
+    desk.window.settle();
+    desk.window.settle();
+    assert_eq!(desk.standing(), [true, true]);
+}
+
+/// Отпускание ушло в другое окно. Вернулись, щёлкнули и нажали снова: это новое нажатие, а не повтор прежнего.
+#[test]
+fn a_key_released_elsewhere_is_not_taken_for_a_held_one() {
+    let mut desk = Desk::new();
+    desk.window.click_at(desk.on_marker, PRIMARY, NONE);
+    let pressed = Event::Key {
+        key: Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    };
+    desk.window.harness.input_mut().events.push(pressed.clone());
+    desk.window.harness.step();
+    assert_eq!(desk.markers(), 0);
+    desk.window.click_at(desk.on_half[0], PRIMARY, NONE);
+    let back = vec![Event::WindowFocused(false), Event::WindowFocused(true)];
+    let second = click(desk.on_half[1]);
+    at_once(&mut desk.window, &[back, second, vec![pressed]]);
+    assert_eq!(desk.standing(), [true, false], "стёрт выбранный до щелчка");
+}

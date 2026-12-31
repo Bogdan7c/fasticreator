@@ -92,7 +92,26 @@ fn leaves_the_click(event: &Event, released_at: Option<Pos2>, click_reach: f32) 
     released_at.is_some_and(|click| click.distance(*pos) > click_reach)
 }
 
+fn is_focus_loss(event: &Event) -> bool {
+    matches!(event, Event::WindowFocused(false))
+}
+
+/// Стирающее, нажатое до ухода фокуса, но так и не дождавшееся своего кадра, не исполняют: что человек к этому времени видел, уже
+/// не узнать.
+fn forget_erasing_left_behind(waiting: &mut Vec<Event>) {
+    let Some(lost) = waiting.iter().rposition(is_focus_loss) else {
+        return;
+    };
+    let pressed_later = waiting.split_off(lost);
+    waiting.retain(|event| !erases_chosen(event));
+    waiting.extend(pressed_later);
+}
+
 fn weight(event: &Event, held: &mut HashSet<Key>) -> Weight {
+    // Вместе с фокусом уходят и удерживаемые клавиши: их отпускания достанутся другому окну.
+    if is_focus_loss(event) {
+        held.clear();
+    }
     if let Event::Key { key, pressed, .. } = event {
         if !*pressed {
             held.remove(key);
@@ -125,11 +144,16 @@ impl egui::Plugin for KeysInTurn {
 
     fn input_hook(&mut self, context: &Context, input: &mut RawInput) {
         let mut events = std::mem::take(&mut self.waiting);
+        // Ждавшее к уходу фокуса не исполняют, даже если его черёд как раз подошёл.
+        if input.events.iter().any(is_focus_loss) {
+            events.retain(|event| !erases_chosen(event));
+        }
         events.append(&mut input.events);
         let held = context.input(|input| input.keys_down.iter().copied().collect());
         let click_reach = context.options(|options| options.input_options.max_click_dist);
         let turn = Turn::of(&events, held, self.has_just_chosen, click_reach);
         self.waiting = events.split_off(turn.length);
+        forget_erasing_left_behind(&mut self.waiting);
         self.has_just_chosen = turn.chooses;
         if !self.waiting.is_empty() {
             // Без новых событий окно не проснётся само, а нажатое ждёт.
