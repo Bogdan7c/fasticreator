@@ -5,6 +5,7 @@ use super::{
     name::Named,
     row::{DOT_WIDTH, FOLDER_INDENT, MARK_SIZE, Switch},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     editor::EditorCommand,
     model::{
@@ -97,7 +98,7 @@ impl EffectList<'_> {
             set_collapsed(ui, folder.id, is_open);
         }
         if self.availability.is_enabled() {
-            if row.double_clicked() {
+            if row.was_double_clicked() {
                 // Первый щелчок пары папку уже свернул: возвращаем как было.
                 set_collapsed(ui, folder.id, is_open);
                 self.start_typing(ui, Named::Folder(folder.id), name);

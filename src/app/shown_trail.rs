@@ -56,6 +56,7 @@ impl ShownTrail {
             at: to_project_time(frame.at),
             size: frame.picture.size(),
             is_rough: frame.is_rough,
+            lacking: frame.lacking.clone(),
             failed,
         };
         self.drawn = Some((drawn, plan));

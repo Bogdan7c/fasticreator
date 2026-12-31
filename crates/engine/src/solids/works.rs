@@ -65,6 +65,8 @@ struct Desk {
     /// Что записать на диск.
     keeping: VecDeque<Keeping>,
     is_closed: bool,
+    /// Поток упал, и вот номер этого сбоя: считать больше некому.
+    crashed: Option<u64>,
 }
 
 struct Order {
@@ -119,7 +121,13 @@ impl SolidsWorks {
         let path = shelf.path_for(place, &course.world)?;
         let keeping = Keeping::new(course, path);
         let report = keeping.report().clone();
-        self.0.shared.desk().keeping.push_back(keeping);
+        let mut desk = self.0.shared.desk();
+        if desk.crashed.is_some() {
+            report.finish(Err("the physics has stopped working".to_owned()));
+        } else {
+            desk.keeping.push_back(keeping);
+        }
+        drop(desk);
         self.0.shared.asked.notify_all();
         Some(report)
     }
@@ -196,6 +204,9 @@ impl WorldMaker for Maker {
                 let before = desk.known.iter();
                 let before = before.max_by_key(|known| known.world.shared_with(&course.world));
                 let before = before.cloned();
+                if let Some(number) = desk.crashed {
+                    course.give_up(number);
+                }
                 if desk.is_closed {
                     course.finish();
                 }
@@ -240,16 +251,21 @@ impl Shared {
     }
 
     fn work(&self, gpu: &Gpu, wake: &Wake) {
-        let _closing = Closing(self);
-        let mut running: Vec<Running> = Vec::new();
+        let mut closing = Closing {
+            shared: self,
+            running: Vec::new(),
+            keeping: VecDeque::new(),
+        };
+        let Closing {
+            running, keeping, ..
+        } = &mut closing;
         let mut studio = Studio::default();
         let mut programs = None;
         let mut glance = None;
-        let mut keeping: VecDeque<Keeping> = VecDeque::new();
         loop {
             let (next, curious) = {
                 let mut desk = self.desk();
-                while next_of(&running).is_none()
+                while next_of(running).is_none()
                     && desk.queue.is_empty()
                     && desk.curious.is_empty()
                     && desk.keeping.is_empty()
@@ -278,13 +294,13 @@ impl Shared {
                 running.retain(|job| {
                     Arc::strong_count(&job.course) > 1 && (!job.is_done || job.course.is_watched())
                 });
-                (next_of(&running), std::mem::take(&mut desk.curious))
+                (next_of(running), std::mem::take(&mut desk.curious))
             };
             // Ответ короткий, а рука ждёт его прямо сейчас: сначала он.
-            bring_back(&curious, &mut running, gpu);
+            bring_back(&curious, running, gpu);
             if let Some(order) = keeping.front_mut()
                 && order.advance(gpu, |course| {
-                    bring_back(std::slice::from_ref(course), &mut running, gpu);
+                    bring_back(std::slice::from_ref(course), running, gpu);
                 })
             {
                 keeping.pop_front();
@@ -323,7 +339,7 @@ impl Shared {
             if tell(&[course], gpu, &mut glance) {
                 wake();
             }
-            if next_of(&running).is_none() {
+            if next_of(running).is_none() {
                 studio.rest();
             }
             wake();
@@ -432,15 +448,38 @@ fn next_of(running: &[Running]) -> Option<usize> {
     })
 }
 
-/// Поток кончился сам или упал: ждать его больше некому.
-struct Closing<'a>(&'a Shared);
+/// Работа потока. Кончился он сам или упал — ждать его больше некому, и сказать об этом надо всем, кто ждёт.
+struct Closing<'a> {
+    shared: &'a Shared,
+    running: Vec<Running>,
+    /// Что записывают на диск.
+    keeping: VecDeque<Keeping>,
+}
 
 impl Drop for Closing<'_> {
     fn drop(&mut self) {
-        let mut desk = self.0.desk();
+        let mut desk = self.shared.desk();
         desk.is_closed = true;
-        desk.known.iter().for_each(|course| course.finish());
-        desk.queue.iter().for_each(|order| order.course.finish());
+        if std::thread::panicking() {
+            // Досчитанному верить можно и дальше: чего в нём нет, видно по ленте.
+            let busy = self.running.iter().find(|job| !job.is_done);
+            desk.crashed = Some(failure::crashed(
+                busy.map(|job| (&*job.course, &job.causes)),
+            ));
+        }
+        let running = self.running.iter().map(|job| &job.course);
+        let queue = desk.queue.iter().map(|order| &order.course);
+        for course in running.chain(queue).chain(&desk.known) {
+            if let Some(number) = desk.crashed {
+                course.give_up(number);
+            }
+            course.finish();
+        }
+        let orders = self.keeping.drain(..);
+        for order in orders.chain(std::mem::take(&mut desk.keeping)) {
+            let reason = "the physics has stopped working".to_owned();
+            order.report().finish(Err(reason));
+        }
     }
 }
 
@@ -554,9 +593,10 @@ impl Running {
             Stage::Filming { left, films, .. } => {
                 let started = Instant::now();
                 while let Some((clip, shooting)) = left.last_mut() {
-                    let film = studio
-                        .known(shooting)
-                        .or_else(|| studio.shoot(gpu, shooting));
+                    let film = match studio.known(shooting) {
+                        Some(film) => Some(film),
+                        None => studio.shoot(gpu, shooting)?,
+                    };
                     if let Some(film) = film {
                         films.insert(*clip, film);
                         left.pop();

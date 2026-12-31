@@ -16,6 +16,7 @@ use crate::template_shelf::{ShelvedTemplate, TemplateTrouble};
 use crate::theme::shape::{CARD_RADIUS, icon_in};
 use crate::ui::{effect_menu, notices};
 use crate::widgets::chrome::report_button_accessibility;
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::control::{Availability, allocate_control};
 use crate::widgets::icons::{IconKind, draw_icon};
 use crate::widgets::menu::menu_row;
@@ -227,7 +228,7 @@ fn show_group(
             {
                 actions.push(LibraryAction::ToggleFavorite { effect: id });
             }
-            if tile.clicked() && !tile.double_clicked() {
+            if tile.clicked() && !tile.was_double_clicked() {
                 actions.push(action_for(entry));
             }
             let changes_picture = match entry {

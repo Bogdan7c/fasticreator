@@ -2,14 +2,19 @@
 //!
 //! ```text
 //! <папка>/<запуск>/lock            замок: программа жива
-//! <папка>/<запуск>/17              путь черновика
+//! <папка>/<запуск>/17              черновик: где лежит и каким файлом заведён
 //! <папка>/made/<заказ>-<запуск>-18 поставленный файл, которого ещё не приняли
 //! ```
 //!
 //! За каждую пометку кто-то отвечает: работа, пока идёт, или запуск, пока жив. Чужого не берут и не убирают: файл, которого ждёт соседняя работа,
 //! пропал бы у неё из-под рук. Берут только то, что осталось от мёртвых.
-use super::{drafts::not_written, tools::FileLook, underway::Steps};
-use document::atomic_file;
+use super::{
+    drafts::not_written,
+    own_draft::{OwnDraft, sweep_away},
+    tools::FileLook,
+    underway::Steps,
+};
+use document::{atomic_file, file_identity::FileIdentity};
 use protocol::Refusal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -29,7 +34,7 @@ use std::{
 };
 
 /// С этого начинается имя всякого черновика, а дальше в нём страница его запуска и номер. Номер процесса система раздаёт снова, а страница не повторяется
-/// никогда. Уборка трогает только черновики своей страницы, что бы ни говорила пометка.
+/// никогда. Уборка трогает только черновики своей страницы, что бы ни говорила пометка, и только пока это те самые файлы.
 const DRAFT: &str = ".fasticreator-draft-";
 /// Сколько байт читать за раз, когда считают сумму.
 const CHUNK: usize = 1 << 20;
@@ -65,6 +70,9 @@ struct Book {
     /// Проверка стоит в начале каждого такого дела: так зависает диск.
     #[cfg(test)]
     before_chore: Mutex<Option<BeforeChore>>,
+    /// Проверка стоит сразу за записью пометки: так долго её пишет задумавшийся диск.
+    #[cfg(test)]
+    once_marked: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,6 +119,14 @@ impl Drop for Mark {
     }
 }
 
+/// Черновик, о котором помнят, пока он есть.
+#[derive(Serialize, Deserialize)]
+struct Begun {
+    draft: String,
+    /// Каким файлом он заведён. `None` — система о нём не сказала, и убирать его некому.
+    created: Option<FileIdentity>,
+}
+
 /// Поставленное, о котором помнят до приёма.
 #[derive(Serialize, Deserialize)]
 struct Made {
@@ -126,7 +142,8 @@ impl Made {
     /// Лежит ли там до сих пор то самое, и каким его застали.
     fn is_still_there(&self, steps: Option<&Steps>) -> io::Result<Option<FileLook>> {
         let look = FileLook::at(self.place.clone());
-        let found = match fs::metadata(&self.place) {
+        // Ссылка — уже не то, что ставили: файл за ней чужой, хотя бы внутри лежало то же самое.
+        let found = match fs::symlink_metadata(&self.place) {
             Ok(found) => found,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -210,6 +227,8 @@ impl DraftBook {
             chores: Arc::default(),
             #[cfg(test)]
             before_chore: Mutex::default(),
+            #[cfg(test)]
+            once_marked: Mutex::default(),
         }))
     }
 
@@ -262,6 +281,12 @@ impl DraftBook {
         *lock(&self.0.before_chore) = Some(Arc::new(deed));
     }
 
+    /// Случится, пока пишут каждую следующую пометку.
+    #[cfg(test)]
+    pub(super) fn once_marked(&self, deed: impl Fn() + Send + 'static) {
+        *lock(&self.0.once_marked) = Some(Box::new(deed));
+    }
+
     /// Дверь к этому месту. Сверить файл и тут же убрать или заменить его — два шага, и работа, вставшая между ними, потеряла бы своё.
     pub(super) fn spot(&self, place: &Path) -> Arc<Spot> {
         let mut spots = lock(&self.0.spots);
@@ -292,7 +317,7 @@ impl DraftBook {
         &self,
         folder: &Path,
         extension: Option<OsString>,
-    ) -> Result<(PathBuf, Noted), Refusal> {
+    ) -> Result<(OwnDraft, Noted), Refusal> {
         let page = self.page().map_err(|error| not_written(folder, &error))?;
         let number = self.next();
         let mut name = OsString::from(format!("{}{number}", drafts_of(&page)));
@@ -302,11 +327,12 @@ impl DraftBook {
             name.push(extension);
         }
         let draft = folder.join(name);
-        let noted = fs::create_dir_all(folder)
-            .and_then(|()| note(&page.join(number.to_string()), &draft))
-            .and_then(|noted| File::create_new(&draft).map(|_| noted));
-        let noted = noted.map_err(|error| not_written(&draft, &error))?;
-        Ok((draft, noted))
+        // Пометка — после черновика: в ней сказано, каким он заведён. Не записалась — черновик уходит сам.
+        let begun = fs::create_dir_all(folder)
+            .and_then(|()| OwnDraft::create(draft.clone()))
+            .and_then(|file| Ok((note(&page.join(number.to_string()), &file)?, file)));
+        let (noted, file) = begun.map_err(|error| not_written(&draft, &error))?;
+        Ok((file, noted))
     }
 
     /// Папка страницы этого запуска.
@@ -346,6 +372,8 @@ impl DraftBook {
             fs::create_dir_all(self.0.folder.join(MADE))?;
             let mark = self.hold(self.mark_of(&order_of(made_for))?);
             atomic_file::replace(&mark.path, &serde_json::to_vec(&made)?)?;
+            #[cfg(test)]
+            lock(&self.0.once_marked).iter().for_each(|deed| deed());
             Ok(mark)
         });
         marked.map_err(|error| not_written(place, &error))
@@ -516,8 +544,8 @@ fn sweep_page(folder: &Path) {
     }
     let marks = fs::read_dir(folder).into_iter().flatten().flatten();
     for mark in marks.filter(|mark| mark.file_name() != LOCK) {
-        if let Some(draft) = draft_named_in(&mark.path(), &drafts_of(folder)) {
-            remove(&draft);
+        if let Some((draft, created)) = draft_named_in(&mark.path(), &drafts_of(folder)) {
+            sweep_away(&draft, created.as_ref());
         }
         remove(&mark.path());
     }
@@ -531,18 +559,23 @@ fn drafts_of(page: &Path) -> String {
     format!("{DRAFT}{run}-")
 }
 
-/// Записывает на странице, где лежит черновик.
-fn note(place: &Path, draft: &Path) -> io::Result<Noted> {
-    fs::write(place, draft.as_os_str().as_encoded_bytes())?;
+/// Записывает на странице, где лежит черновик и который это файл.
+fn note(place: &Path, draft: &OwnDraft) -> io::Result<Noted> {
+    let begun = Begun {
+        // Имя, которое не записать текстом, уборка потом просто не найдёт.
+        draft: draft.path().to_string_lossy().into_owned(),
+        created: draft.created().copied(),
+    };
+    fs::write(place, serde_json::to_vec(&begun)?)?;
     Ok(Noted(place.to_owned()))
 }
 
 /// Черновик, о котором говорит пометка. Имя у него этой же страницы, иначе это не её черновик, а испорченная пометка.
-fn draft_named_in(mark: &Path, own: &str) -> Option<PathBuf> {
-    let known = fs::read(mark).ok()?;
-    let draft = PathBuf::from(String::from_utf8(known).ok()?);
-    let name = draft.file_name()?.to_str()?;
-    name.starts_with(own).then_some(draft)
+fn draft_named_in(mark: &Path, own: &str) -> Option<(PathBuf, Option<FileIdentity>)> {
+    let begun: Begun = serde_json::from_slice(&fs::read(mark).ok()?).ok()?;
+    let draft = PathBuf::from(begun.draft);
+    let is_own = draft.file_name()?.to_str()?.starts_with(own);
+    is_own.then_some((draft, begun.created))
 }
 
 /// Сумма содержимого. Читает целиком, и на каждом куске спрашивает, не пора ли бросить: ответ тогда — ошибка `Interrupted`.

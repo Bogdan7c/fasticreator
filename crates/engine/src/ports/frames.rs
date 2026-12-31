@@ -11,9 +11,12 @@ use super::{
 use crate::{
     black_box::Witness,
     frame_look::{FrameLook, ToolInput, Unapplied},
-    model::project::{FrameFormat, Place, Project, SequenceId},
+    model::{
+        ids::{ClipId, EffectId},
+        project::{FrameFormat, Place, Project, SequenceId},
+    },
     plan::Purpose,
-    timeline::{to_media_time, to_project_time},
+    timeline::to_media_time,
     whole_montage::Show,
 };
 use kernel::{Frozen, LentBytes, Offer, Supply, Wanted, reasons};
@@ -161,19 +164,20 @@ impl Look {
             Self::Finished => FrameLook::Finished,
             Self::WithoutEffects { effects } => {
                 let effects = effects.into_iter().map(|own| {
-                    let clip = input::field(own.clip, around, "look.effects.clip")?;
-                    let effect = input::field(own.effect, around, "look.effects.effect")?;
-                    Ok((clip, effect))
+                    let fields = ["look.effects.clip", "look.effects.effect"];
+                    own_effect(around, (own.clip, own.effect), fields)
                 });
                 FrameLook::WithoutEffects(effects.collect::<Result<_, Refusal>>()?)
             }
             Self::Bare { clips: own } => FrameLook::Bare(clips(own)?),
             Self::WithoutLayers { clips: own } => FrameLook::WithoutLayers(clips(own)?),
-            Self::Reach { clip, effect } => {
-                let clip = input::field(clip, around, "look.clip")?;
-                let effect = effect.map(|own| input::field(own, around, "look.effect"));
-                FrameLook::Reach(vec![(clip, effect.transpose()?)])
-            }
+            Self::Reach { clip, effect } => FrameLook::Reach(vec![match effect {
+                Some(effect) => {
+                    let own = own_effect(around, (clip, effect), LOOK_FIELDS)?;
+                    (own.0, Some(own.1))
+                }
+                None => (input::field(clip, around, LOOK_FIELDS[0])?, None),
+            }]),
             Self::BeforeEffect { clip, effect } => {
                 stage(around, (clip, effect), Unapplied::WholeEffect)?
             }
@@ -184,19 +188,31 @@ impl Look {
     }
 }
 
+/// Как клип и его правку называют в просьбе о виде.
+const LOOK_FIELDS: [&str; 2] = ["look.clip", "look.effect"];
+
+/// Правка этого самого клипа. Правка, которая есть, но стоит на другом клипе, на дорожке или на самом файле, здесь не найдена.
+fn own_effect(
+    around: &Around<'_>,
+    (clip, effect): (ClipRef, EffectRef),
+    [clip_field, effect_field]: [&'static str; 2],
+) -> Result<(ClipId, EffectId), Refusal> {
+    let clip = input::field(clip, around, clip_field)?;
+    let effect = input::field(effect, around, effect_field)?;
+    let owner = around.project.clip(clip);
+    if owner.is_none_or(|owner| owner.effects().instance(effect).is_none()) {
+        return Err(Refusal::new(RefusalCode::NotFound).in_field(effect_field));
+    }
+    Ok((clip, effect))
+}
+
 /// Кадр посреди правок клипа.
 fn stage(
     around: &Around<'_>,
-    (clip, effect): (ClipRef, EffectRef),
+    own: (ClipRef, EffectRef),
     not_yet_applied: Unapplied,
 ) -> Result<FrameLook, Refusal> {
-    let clip = input::field(clip, around, "look.clip")?;
-    let effect = input::field(effect, around, "look.effect")?;
-    let owner = around.project.clip(clip);
-    if owner.is_none_or(|owner| owner.effects().instance(effect).is_none()) {
-        // Правка есть, но стоит на другом клипе, на дорожке или на самом файле.
-        return Err(Refusal::new(RefusalCode::NotFound).in_field("look.effect"));
-    }
+    let (clip, effect) = own_effect(around, own, LOOK_FIELDS)?;
     let input = ToolInput::new(around.project, clip, Some(effect), not_yet_applied);
     Ok(FrameLook::ToolInput(input))
 }
@@ -355,6 +371,15 @@ pub(super) struct FrameFacts {
     pub is_draft: bool,
 }
 
+impl FrameFacts {
+    /// Ответ стоит на двух картинках разом: чего не хватило любой из них, того не хватило и ему.
+    pub fn along_with(mut self, other: Self) -> Self {
+        self.lacking.join(other.lacking);
+        self.is_draft |= other.is_draft;
+        self
+    }
+}
+
 struct Tools {
     renderer: FrameRenderer,
     /// Собирается первой просьбой о байтах.
@@ -430,10 +455,9 @@ impl FrameCraft {
         let timeline = &montage.timeline;
         let shown = frame_around(timeline, order.at)?;
         let print = FramePrint::of(timeline, shown.start);
-        let physics =
-            montage.physics_over(to_project_time(shown.start)..to_project_time(shown.end));
+        let physics = montage.physics_over(shown);
         let mut lacking = Lacking::of(&montage, shown);
-        lacking.note_prepared(&print.lacking);
+        lacking.note_lacks(&print.lacking);
         let size = size_of(timeline.canvas, order.within, order.handing)?;
         let tools = self.tools.get_or_insert_with(|| {
             order.asker.describe_card(&kit.gpu);

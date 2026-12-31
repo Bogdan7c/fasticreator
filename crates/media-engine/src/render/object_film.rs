@@ -157,6 +157,12 @@ impl Known {
         });
     }
 
+    /// Лежит ли в видеопамяти окончательный кадр этого момента, а не форма, которую показывают, пока край считается.
+    pub(super) fn is_final_at(&self, moment: MediaTime) -> bool {
+        let mut known = self.frames.iter();
+        known.any(|frame| frame.is_final && frame.seen.contains(moment))
+    }
+
     /// Кадр плёнки в видеопамяти: готовый с мягким краем или хотя бы форма.
     fn frame(&mut self, gpu: &Gpu, moment: MediaTime) -> Result<Option<Frame>> {
         let show = self.used_at;

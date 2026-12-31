@@ -14,12 +14,19 @@ impl EditorApp {
             return;
         }
         // Сорваться могло сразу несколько миров, а строка внизу окна одна.
-        let mut has_news = false;
+        let (mut is_broken, mut has_news) = (false, false);
         for number in self.playback.physics_breaks() {
+            is_broken = true;
             has_news |= self.told_breaks.insert(number);
         }
         if has_news {
             self.state.notify(STOPPED);
+        } else if !is_broken
+            && self.state.shows_notice(STOPPED)
+            && self.playback.is_physics_counted()
+        {
+            // Пока новый расчёт идёт, неизвестно, удался ли он, и старая строка ещё верна.
+            self.state.withdraw_notice(STOPPED);
         }
     }
 }

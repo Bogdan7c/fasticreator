@@ -9,6 +9,7 @@ use super::{
     plot::{Plot, height_of, scale_of},
     strokes::{WHOLE_CLIP_POINTS, moved_line, paint_grid, paint_line, paint_motions, tag, told},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
@@ -215,7 +216,7 @@ fn ground(
     };
     let pointer = response.interact_pointer_pos().or(response.hover_pos());
     let is_on_line = pointer.is_some_and(|pointer| nearest(plot, graph, pointer));
-    if response.double_clicked() && !context.locked && is_on_line {
+    if response.was_double_clicked() && !context.locked && is_on_line {
         if let Some(pointer) = pointer {
             add_key(plot, active, pointer, state, actions);
         }

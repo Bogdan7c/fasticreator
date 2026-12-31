@@ -1,18 +1,18 @@
 //! Что на экране и что слышно у живого окна: чтения `preview.shown`, `player.levels` и `window.notice`.
 //!
 //! «Правку приняли», «кадр посчитан» и «кадр на экране» — три разных события, и здесь они разведены. Рассказывает о них само окно: кладёт
-//! снимок на стол, когда рисует себя и когда его кадр ушёл в показ. Чтение окна не будит. Чего кадру ещё не хватает, выясняют уже в потоке
-//! того, кто спросил.
+//! снимок на стол, когда рисует себя и когда его кадр ушёл в показ. Чтение окна не будит. Чего кадру не хватило, назвал тот, кто его рисовал,
+//! и заново этого не выясняют.
 use super::window::{absent, moment, parsed};
 use crate::{
-    engine::ports::awaited_by,
+    engine::ports::names_of_lacks,
     model::{
         ids::{ClipId, TrackId},
         time::Time,
     },
 };
 use kernel::{Reading, ReadingAsked, Readings, reasons};
-use media_engine::timeline::{PixelSize, Timeline};
+use media_engine::{stacks::Lack, timeline::PixelSize};
 use operations::{Content, wire::ids::Numbered as _};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, NoInput, Place, Refusal, RefusalCode,
@@ -21,8 +21,9 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::{
-    sync::{Arc, Mutex, PoisonError, Weak},
-    time::{Duration, Instant},
+    collections::BTreeSet,
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 use trace::FrameId;
 
@@ -53,6 +54,8 @@ pub struct DrawnFrame {
     pub size: PixelSize,
     /// Облегчён: по лёгким копиям или по готовым кадрам мельче экрана.
     pub is_rough: bool,
+    /// Чего не хватило ему самому. Монтаж с тех пор могли сменить, а недостающее — доделать: на этой картинке его всё равно нет.
+    pub lacking: BTreeSet<Lack>,
     /// Клипы, которые не нарисовались.
     pub failed: Vec<ClipId>,
 }
@@ -79,7 +82,7 @@ pub enum ScreenStatus {
     Offline,
 }
 
-/// Чего ждёт само окно. Остальное видно по кадру.
+/// Чего ждёт само окно. Чего не хватило картинке, знает кадр.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowAwaits {
     /// Кадра этой версии и этого мига.
@@ -90,6 +93,10 @@ pub enum WindowAwaits {
     EffectTrial,
     /// Пути камеры без дрожи у какого-то клипа.
     SteadyPath,
+    /// Расчёта физики до плейхеда.
+    Physics,
+    /// Голоса без шума: пока он звучит, как записан.
+    CleanVoice,
 }
 
 impl WindowAwaits {
@@ -99,6 +106,8 @@ impl WindowAwaits {
             Self::Playback => "playback",
             Self::EffectTrial => "effect_trial",
             Self::SteadyPath => "steady_path",
+            Self::Physics => "physics",
+            Self::CleanVoice => "clean_voice",
         }
     }
 }
@@ -117,8 +126,8 @@ pub struct ScreenTold {
     /// Кадр на экране нарисован по последнему монтажу и для нынешнего мига.
     pub is_current: bool,
     pub awaits: Vec<WindowAwaits>,
-    /// Монтаж, по которому рисуют, и размер кадра проекта.
-    pub montage: Option<(Arc<Timeline>, PixelSize)>,
+    /// Размер кадра проекта.
+    pub canvas: Option<PixelSize>,
     pub is_playing: bool,
     pub levels: ShownLevels,
     /// Последнее сообщение внизу окна и подробность к нему.
@@ -153,12 +162,7 @@ pub struct ScreenDesk(Mutex<Option<Arc<ScreenTold>>>);
 
 impl ScreenDesk {
     pub fn tell(&self, told: ScreenTold) {
-        let told = Some(Arc::new(told));
-        let mut place = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let former = std::mem::replace(&mut *place, told);
-        // С прежним снимком может уйти целый монтаж: освобождают его уже без замка.
-        drop(place);
-        drop(former);
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(told));
     }
 
     #[cfg(test)]
@@ -188,8 +192,8 @@ struct ShownTold {
     is_current: bool,
     /// Чем кадр на экране отличается от того, что ляжет в файл. Пусто — ничем.
     draft_because: Vec<DraftBecause>,
-    /// Чего ждут: «frame», «playback», «effect_trial», «steady_path», «clean_voice», «improved_copy», «smooth_frame», «object_mask»,
-    /// «cover», «physics». Докуда физика посчитана, говорит engine.physics.
+    /// Чего ждут: «frame», «playback», «effect_trial», «steady_path», «clean_voice», «physics», «improved_copy», «smooth_frame»,
+    /// «object_mask», «cover». Докуда физика посчитана, говорит engine.physics.
     awaits: Vec<String>,
 }
 
@@ -211,6 +215,9 @@ struct FrameTold {
     at: String,
     width: u32,
     height: u32,
+    /// Чего не хватило этому самому кадру: «improved_copy», «smooth_frame», «object_mask», «cover» и «physics», если расчёт сорвался.
+    /// Появилось оно уже или нет, нарисованный кадр не изменится: придёт новый.
+    lacking: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -233,6 +240,8 @@ enum DraftBecause {
     Smaller,
     /// Чего-то ещё ждут: оно названо в `awaits`.
     Waits,
+    /// Физика этого кадра сорвалась: предметы стоят там, где их застал отказ. Ждать нечего, пока не изменят проект.
+    PhysicsFailed,
     /// Часть клипов не нарисовалась.
     FailedClips,
     /// Это не документ, а проба.
@@ -249,18 +258,22 @@ impl FrameTold {
             at: moment(frame.at),
             width: frame.size.width,
             height: frame.size.height,
+            lacking: names_of_lacks(&frame.lacking),
         }
     }
 }
 
 impl ScreenTold {
-    /// `missing` — чего не хватает кадру на экране, см. [`ScreenPort::awaited`].
-    fn shown(&self, now: Instant, missing: Vec<String>) -> ShownTold {
+    fn shown(&self, now: Instant) -> ShownTold {
         let (revision, shows, at) = self.accepted;
         let mut awaits: Vec<String> = self.awaits.iter().map(|own| own.name().into()).collect();
         let on_screen = self.on_screen.as_ref();
-        // Путь камеры назвало само окно: по готовому монтажу его не видно.
-        awaits.extend(missing);
+        if let Some((frame, _)) = on_screen {
+            let mut coming = frame.lacking.clone();
+            // Сорвавшийся расчёт сам не придёт.
+            coming.remove(&Lack::Physics);
+            awaits.extend(names_of_lacks(&coming));
+        }
         ShownTold {
             place: self.place.clone(),
             status: self.status,
@@ -285,8 +298,7 @@ impl ScreenTold {
     }
 
     fn draft_because(&self, frame: &DrawnFrame, waits: bool) -> Vec<DraftBecause> {
-        let project = self.montage.as_ref().map(|(_, project)| *project);
-        let is_smaller = project.is_some_and(|own| frame.size.width < own.width);
+        let is_smaller = self.canvas.is_some_and(|own| frame.size.width < own.width);
         let is_document = frame
             .ordered_for
             .is_none_or(|(_, own)| own == Shows::Document);
@@ -294,6 +306,10 @@ impl ScreenTold {
             (frame.is_rough, DraftBecause::LightCopies),
             (is_smaller, DraftBecause::Smaller),
             (waits, DraftBecause::Waits),
+            (
+                frame.lacking.contains(&Lack::Physics),
+                DraftBecause::PhysicsFailed,
+            ),
             (!frame.failed.is_empty(), DraftBecause::FailedClips),
             (!is_document, DraftBecause::NotTheDocument),
         ]
@@ -369,55 +385,12 @@ struct TrackTold {
     peaks: StereoPeaks,
 }
 
-/// Чаще этого кадр на экране не перепроверяют: чтобы узнать, чего ему не хватает, обходят его слои и заглядывают на диск, а спрашивают о
-/// показе и по многу раз за кадр. Не настройка: готовое копится секундами, и на ответе эта доля секунды не видна.
-const LOOKS_EVERY: Duration = Duration::from_millis(250);
-
-/// Чего не хватало кадру, когда его проверяли последний раз.
-struct Awaited {
-    /// Монтаж уже могли закрыть: держать его ради ответа незачем.
-    montage: Weak<Timeline>,
-    at: Time,
-    looked: Instant,
-    names: Vec<String>,
-}
-
-/// Порт живого окна.
-pub struct ScreenPort {
-    desk: Arc<ScreenDesk>,
-    awaited: Mutex<Option<Awaited>>,
-}
+/// Порт живого окна. Отвечает снимком, который окно положило само: ни монтажа, ни диска он не видит, поэтому спрашивать можно сколько угодно.
+pub struct ScreenPort(Arc<ScreenDesk>);
 
 impl ScreenPort {
-    pub fn new(desk: Arc<ScreenDesk>) -> Self {
-        Self {
-            desk,
-            awaited: Mutex::default(),
-        }
-    }
-
-    /// Чего ждёт кадр на экране, кроме названного самим окном.
-    fn awaited(&self, told: &ScreenTold, now: Instant) -> Vec<String> {
-        let (Some((montage, _)), Some((frame, _))) = (&told.montage, &told.on_screen) else {
-            return Vec::new();
-        };
-        let known = || self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_fresh = |own: &&Awaited| {
-            let is_same = own.montage.as_ptr() == Arc::as_ptr(montage) && own.at == frame.at;
-            is_same && now.saturating_duration_since(own.looked) < LOOKS_EVERY
-        };
-        if let Some(own) = known().as_ref().filter(is_fresh) {
-            return own.names.clone();
-        }
-        // Замка здесь уже нет: соседняя программа взгляда на диск не ждёт.
-        let names = awaited_by(montage, frame.at);
-        *known() = Some(Awaited {
-            montage: Arc::downgrade(montage),
-            at: frame.at,
-            looked: now,
-            names: names.clone(),
-        });
-        names
+    pub const fn new(desk: Arc<ScreenDesk>) -> Self {
+        Self(desk)
     }
 }
 
@@ -427,19 +400,16 @@ impl Readings for ScreenPort {
     }
 
     fn ready(&self, _: &str) -> Result<(), Refusal> {
-        self.desk.told().map(drop)
+        self.0.told().map(drop)
     }
 
     fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
         parsed::<NoInput>(asked.input)?;
-        let told = self.desk.told()?;
+        let told = self.0.told()?;
         let items = match asked.query {
             LEVELS => serde_json::to_value(told.heard()),
             NOTICE => serde_json::to_value(told.notice(asked.content)),
-            _ => {
-                let now = Instant::now();
-                serde_json::to_value(told.shown(now, self.awaited(&told, now)))
-            }
+            _ => serde_json::to_value(told.shown(Instant::now())),
         };
         Ok(Reading {
             items: items.map_err(|_| Refusal::new(RefusalCode::Failed))?,
@@ -509,10 +479,6 @@ fn reading(id: &str, summary: &str, output: Value, right: Right) -> Capability {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media_engine::{
-        test_support::timeline as timeline_of, time::MediaTime, timeline::Reckoning,
-    };
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// У службы экрана нет: в списке этих имён нет, а на прямой вопрос отвечают причиной.
     #[test]
@@ -523,69 +489,6 @@ mod tests {
             assert_eq!(reason(&own.id).as_deref(), Some(reasons::WINDOW_ABSENT));
         }
         assert_eq!(reason("preview.nothing"), None);
-    }
-
-    /// Считает, сколько раз кадр проверяли.
-    #[derive(Debug, Default)]
-    struct Looks(AtomicUsize);
-
-    impl Reckoning for Looks {
-        fn is_done_until(&self, _: MediaTime) -> bool {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            false
-        }
-    }
-
-    /// Программа спрашивает о показе сто раз подряд, а кадр ради неё проверяют однажды. Сменился монтаж — проверяют сразу: старый ответ не о нём.
-    #[test]
-    fn a_question_asked_again_does_not_look_at_the_frame_again() {
-        let port = ScreenPort::new(Arc::default());
-        let looks = Arc::new(Looks::default());
-        let count = || looks.0.load(Ordering::Relaxed);
-        let montage = || {
-            Arc::new(Timeline {
-                reckoning: Some(looks.clone()),
-                ..timeline_of(Vec::new())
-            })
-        };
-        let now = Instant::now();
-        let ask = |montage: &Arc<Timeline>, now: Instant| {
-            let size = PixelSize {
-                width: 2,
-                height: 2,
-            };
-            let frame = DrawnFrame {
-                frame: None,
-                ordered_for: None,
-                at: Time::ZERO,
-                size,
-                is_rough: false,
-                failed: Vec::new(),
-            };
-            let told = ScreenTold {
-                place: Place::root(protocol::VariantId::MAIN),
-                status: ScreenStatus::Ready,
-                accepted: (Revision(1), Shows::Document, Time::ZERO),
-                drawn: Some(frame.clone()),
-                on_screen: Some((frame, now)),
-                is_current: true,
-                awaits: Vec::new(),
-                montage: Some((Arc::clone(montage), size)),
-                is_playing: false,
-                levels: ShownLevels::default(),
-                notice: None,
-            };
-            port.awaited(&told, now)
-        };
-        let first = montage();
-        for _ in 0..100 {
-            assert_eq!(ask(&first, now), ["physics"]);
-        }
-        assert_eq!(count(), 1);
-        ask(&first, now + LOOKS_EVERY);
-        assert_eq!(count(), 2, "ответ состарился");
-        ask(&montage(), now + LOOKS_EVERY);
-        assert_eq!(count(), 3, "монтаж другой");
     }
 
     /// Пока окно не нарисовало ни одного кадра, рассказывать нечего, и это названо.

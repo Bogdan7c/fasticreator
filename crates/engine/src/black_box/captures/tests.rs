@@ -199,7 +199,7 @@ fn a_capture_nobody_asked_for_costs_nothing() {
     assert_eq!(bench.captures().status(), CaptureStatus::default());
     assert_eq!(bench.frames(incident), Vec::<f64>::new());
     let shared = bench.captures().0.unwrap();
-    assert!(!shared.state.lock().is_working);
+    assert!(shared.state.lock().working.is_empty());
     // Наготове снимки ждут на видеокарте, а процессор за ними не ходит.
     let ready = settings(|own| own.captures.enabled = true);
     bench.black_box.apply(ready);

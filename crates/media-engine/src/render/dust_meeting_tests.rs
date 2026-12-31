@@ -130,7 +130,7 @@ fn shelf(size: [f64; 2], middle: [f64; 2]) -> VisualClip {
 fn on_track(clip: VisualClip) -> Vec<VisualTrack> {
     vec![VisualTrack {
         clips: vec![clip],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     }]
 }
 

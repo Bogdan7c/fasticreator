@@ -188,13 +188,12 @@ pub(super) const CUT_WORD: Intent = Intent {
         start.prepared(&[("track.set_role", json!({ "track": track, "role": "voice" }))])
     },
     hand: |window, start| {
-        let (speech, models) = (
-            window.app().fake_speech.clone(),
-            window.app().fake_models.clone(),
-        );
-        models.put(transcript_tests::BEST, Presence::Ready);
-        models.put(transcript_tests::WORDS, Presence::Ready);
+        let speech = window.app().fake_speech.clone();
+        for model in [transcript_tests::BEST, transcript_tests::WORDS] {
+            window.app().puts_model(model, Presence::Ready);
+        }
         click_leftmost(window, "Captions");
+        transcript_tests::waits_to_transcribe(window);
         window.click("Transcribe");
         let file = (start.tone_file.clone(), vec![spoken(PHRASE, 1.0, 2.0)]);
         speech.state().transcripts = Transcripts::from_iter([file]);

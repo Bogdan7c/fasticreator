@@ -22,7 +22,13 @@ pub(super) enum WorkError {
     Physics(#[from] PhysicsError),
     #[error(transparent)]
     Engine(#[from] EngineError),
+    /// Не вышло обвести предмет, о который стукаются остальные.
+    #[error("силуэт не снялся: {0}")]
+    Silhouette(String),
 }
+
+/// Код причины «поток расчёта упал». Описан там же, где остальные.
+const CRASHED: i64 = 3;
 
 impl WorkError {
     /// Код причины в журнале. Описан в `docs/core/events.md` и не меняется.
@@ -30,6 +36,7 @@ impl WorkError {
         match self {
             Self::Physics(PhysicsError::Gpu(_)) | Self::Engine(_) => 0,
             Self::Physics(PhysicsError::Mismatch(_)) => 1,
+            Self::Silhouette(_) => 2,
         }
     }
 }
@@ -38,6 +45,13 @@ impl WorkError {
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn staged(course: &Course) -> Result<(), WorkError> {
     let done = course.progress().steps().len();
+    assert!(
+        !course
+            .world
+            .names()
+            .any(|name| on_purpose::is_crash(name, done)),
+        "так велела проверка"
+    );
     if course
         .world
         .names()
@@ -64,6 +78,7 @@ pub mod on_purpose {
 
     const ALWAYS: &str = "Физика сорвётся на шаге ";
     const ONCE: &str = "Физика один раз сорвётся на шаге ";
+    const CRASH: &str = "Поток физики упадёт на шаге ";
     /// Имена, которые свой единственный сбой уже устроили.
     static DONE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -75,6 +90,17 @@ pub mod on_purpose {
     /// Со второго раза такой мир посчитают. `whose` отличает одну проверку от другой: имена помнит вся программа.
     pub fn once(step: usize, whose: &str) -> String {
         format!("{ONCE}{step} {whose}")
+    }
+
+    /// Такой мир роняет весь поток расчёта.
+    pub fn crash(step: usize) -> String {
+        format!("{CRASH}{step}")
+    }
+
+    pub(super) fn is_crash(name: &str, done: usize) -> bool {
+        let step = name.strip_prefix(CRASH);
+        step.and_then(|step| step.parse().ok())
+            .is_some_and(|step: usize| done >= step)
     }
 
     pub(super) fn is_due(name: &str, done: usize) -> bool {
@@ -96,14 +122,30 @@ pub mod on_purpose {
 /// Бросает расчёт. Подробности драйвера — в терминал владельца, вид беды — в журнал.
 pub(super) fn settle(course: &Course, error: &WorkError, causes: &Causes) {
     eprintln!("Физика не посчиталась: {error}");
+    write_down(course, error.code(), causes);
+    course.give_up(next_number());
+}
+
+/// Поток расчёта упал, и бросил он всё сразу. `busy` — мир, который он считал. Ответ — номер сбоя, один на всех.
+pub(super) fn crashed(busy: Option<(&Course, &Causes)>) -> u64 {
+    if let Some((course, causes)) = busy {
+        write_down(course, CRASHED, causes);
+    }
+    next_number()
+}
+
+fn next_number() -> u64 {
+    BREAKS.fetch_add(1, Ordering::Relaxed)
+}
+
+fn write_down(course: &Course, because: i64, causes: &Causes) {
     let progress = course.progress();
     let done = progress.steps().len();
     let all = progress.layout().map_or(0, |layout| layout.steps());
     drop(progress);
-    course.give_up(BREAKS.fetch_add(1, Ordering::Relaxed));
     trace::event(&PHYSICS_FAILED)
         .caused_by_all(causes)
-        .value(Value::code(error.code()))
+        .value(Value::code(because))
         .value(Value::count(done as u64))
         .value(Value::count(all as u64))
         .send();

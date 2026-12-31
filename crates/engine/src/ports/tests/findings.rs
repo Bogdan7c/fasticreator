@@ -282,3 +282,36 @@ fn a_motion_under_sound_tells_what_it_really_hears() {
             "because": "still_listening" }])
     );
 }
+
+/// Чтобы нарисовать кадр, файл прослушали. Услышанное знают теперь все, кто спрашивает о той же версии, и второй раз его не слушают.
+#[test]
+fn what_was_heard_for_a_frame_is_known_to_everyone() {
+    let project = after(
+        &tone_of(2),
+        json!([
+            {"op": "clip.connect", "as": "star", "input": {"new": {
+                "name": "Звезда", "content": {"shape": {"kind": "star"}},
+                "timeline": {"start": "0s", "end": "2s"}}}},
+            {"op": "motion.add", "input": {"clip": {"$created": "star"}, "motion": {"cycle": {
+                "kind": "pulse", "period": "1s", "strength": 50.0, "unit": "whole",
+                "ear": {"hears": "loudness", "low": 300, "high": 600, "quiet": 10, "fade": "0.2s"}}}}}
+        ]),
+    );
+    let star = wire(clip_named(&project, "Звезда"));
+    let bench = Bench::new(project);
+    let artist = bench.program("artist", &[Right::ReadProject, Right::ReadFrames]);
+    let reader = bench.program("reader", &TO_READ);
+    let ear = || {
+        let input = json!({ "clip": star, "parts": 4 });
+        reader.read("motion.heard", input, None).unwrap().items["ears"][0].clone()
+    };
+    assert_eq!(ear()["trouble"], "still_listening");
+    let before = bench.host.revision();
+    artist
+        .lease("project.frame", json!({ "at": "1s" }))
+        .unwrap();
+    let told = ear();
+    assert_eq!(told["trouble"], Value::Null, "{told}");
+    assert!(told["levels"][2].as_f64() > Some(0.1), "{told}");
+    assert_eq!(bench.host.revision(), before);
+}

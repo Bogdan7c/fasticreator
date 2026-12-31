@@ -10,7 +10,6 @@ use super::{
 use crate::{
     model::project::Place,
     plan::Purpose,
-    timeline::to_project_time,
     whole_montage::{Show, WholeMontage},
 };
 use kernel::{Frozen, LentBytes, Offer, Supply, Wanted, reasons};
@@ -206,10 +205,7 @@ impl SoundCraft {
         let heard = heard_range(timeline, order.first_frame, order.frames)?;
         let mut lacking = Lacking::of(&montage, heard);
         lacking.note(lacks_voices(timeline, heard), Lacking::CLEAN_VOICE);
-        lacking.note(
-            montage.lacks_strikes(to_project_time(heard.end)),
-            Lacking::STRIKES,
-        );
+        lacking.note(montage.physics_over(heard).has_broken(), Lacking::STRIKES);
         if !lacking.is_empty() {
             self.montages.look_again(kit);
         }
@@ -218,6 +214,8 @@ impl SoundCraft {
         self.mixer.retry_broken();
         // Показания прежней просьбы сюда не относятся.
         self.mixer.take_levels();
+        let end = order.first_frame + i64::from(order.frames);
+        self.mixer.measure_within(order.first_frame..end);
         let channels = usize::from(format.channels);
         let mut block = vec![0.0; BLOCK * channels];
         let mut left = order.frames as usize;

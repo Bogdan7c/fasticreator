@@ -58,8 +58,7 @@ fn moment_of(at: MediaTime) -> Moment {
 impl MediaResources {
     /// Чтение никто не отменяет: оно короткое, а закрытие программы бросает его и так.
     fn picture(&self, order: PictureWork) -> Result<Value, Refusal> {
-        let kit = self.workshop.kit()?;
-        match self.frames.make(order, kit, &Arc::default())? {
+        match self.make(&self.frames, order, &Arc::default())? {
             PictureMade::Told(items) => Ok(items),
             PictureMade::Lent(_) => Err(Refusal::new(RefusalCode::Failed)),
         }
@@ -71,8 +70,7 @@ impl MediaResources {
     }
 
     fn sound(&self, order: SoundWork) -> Result<Value, Refusal> {
-        let kit = self.workshop.kit()?;
-        match self.sounds.make(order, kit, &Arc::default())? {
+        match self.make(&self.sounds, order, &Arc::default())? {
             SoundMade::Told(items) => Ok(items),
             SoundMade::Lent(_) => Err(Refusal::new(RefusalCode::Failed)),
         }

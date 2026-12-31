@@ -12,6 +12,7 @@ use super::{
     applies_to::EditedClips,
     rows::{Edits, is_low},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::EditorCommand,
@@ -216,7 +217,7 @@ impl EffectList<'_> {
         if !self.availability.is_enabled() {
             return;
         }
-        if row.double_clicked() {
+        if row.was_double_clicked() {
             self.start_typing(ui, Named::Effect(effect), title);
         }
         if self.clips.is_single() {

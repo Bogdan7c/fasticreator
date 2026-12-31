@@ -16,6 +16,7 @@ use super::{
     track_canvas::Brush,
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::{
@@ -257,7 +258,7 @@ impl Stage<'_> {
         }
         self.follow_pointer(ui, state, clip, id, &figure);
         self.drag(ui, state, clip, id, moment);
-        if self.response.double_clicked()
+        if self.response.was_double_clicked()
             && let Some(MaskHit::Grip(MaskGrip::Point(index))) = hovered
         {
             self.change(clip, id, moment, &toggled_corner(&look, index));

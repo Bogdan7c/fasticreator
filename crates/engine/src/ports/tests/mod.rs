@@ -248,6 +248,7 @@ impl Bench {
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();
         exports.serve(&host);
+        resources.serve(&host);
         let worker = ExportWorker::start(&host, desk.clone(), Finished::StaysListed).unwrap();
         Self {
             host,

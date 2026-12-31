@@ -838,16 +838,42 @@ impl PlaybackBridge {
             ),
             (self.trials.is_checking(), WindowAwaits::EffectTrial),
             (self.awaits_steady, WindowAwaits::SteadyPath),
+            (self.awaits_physics(), WindowAwaits::Physics),
+            (self.awaits_voice(), WindowAwaits::CleanVoice),
         ]
         .into_iter()
         .filter_map(|(is_so, what)| is_so.then_some(what))
         .collect()
     }
 
-    /// Монтаж, по которому рисуют, и размер кадра проекта.
-    pub(super) fn montage_on_screen(&self) -> Option<(Arc<Timeline>, PixelSize)> {
-        let (montage, _) = self.built.as_ref()?;
-        Some((Arc::clone(montage), montage.canvas))
+    /// Досчитана ли физика до плейхеда. Сорвавшуюся не ждут: о ней говорит сам кадр.
+    fn awaits_physics(&self) -> bool {
+        self.built.as_ref().is_some_and(|(montage, _)| {
+            let rate = montage.frame_rate;
+            let next = rate.frame_index(self.position) + 1;
+            !montage.is_known_until(rate.frame_start(next))
+        })
+    }
+
+    /// Кончился ли расчёт физики всего монтажа, чем бы он ни кончился.
+    pub(super) fn is_physics_counted(&self) -> bool {
+        let montage = self.built.as_ref().map(|(montage, _)| montage);
+        montage.is_none_or(|own| own.is_known_until(own.duration))
+    }
+
+    /// Звучит ли под плейхедом голос, который ещё не вычистили. Спрашивают ту же очередь очистки, что и инспектор.
+    fn awaits_voice(&self) -> bool {
+        let is_noisy = |clip: &u64| {
+            let progress = self.voices.progress(ClipId::from_value(*clip));
+            progress.is_some_and(|progress| progress != CleaningProgress::Ready)
+        };
+        let montage = self.built.as_ref().map(|(montage, _)| montage);
+        montage.is_some_and(|own| own.voices_at(self.position).iter().any(is_noisy))
+    }
+
+    /// Размер кадра монтажа, по которому рисуют.
+    pub(super) fn canvas(&self) -> Option<PixelSize> {
+        self.built.as_ref().map(|(montage, _)| montage.canvas)
     }
 
     pub(super) const fn is_rough(&self) -> bool {
@@ -1081,8 +1107,11 @@ impl PlaybackBridge {
     /// Номера сбоев физики, из-за которых в этом монтаже стоят предметы.
     pub(super) fn physics_breaks(&self) -> impl Iterator<Item = u64> {
         self.loaded.iter().flat_map(|loaded| {
-            let watch = || PhysicsWatch::of_whole(&loaded.plan);
-            loaded.physics.get_or_init(watch).breaks()
+            let shown = self.built.iter();
+            shown.flat_map(|(timeline, _)| {
+                let watch = || PhysicsWatch::of_whole(timeline);
+                loaded.physics.get_or_init(watch).breaks()
+            })
         })
     }
 

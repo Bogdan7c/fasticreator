@@ -10,6 +10,7 @@ use crate::{
     copies::{CopyFrame, CopyLook, CopyShelf},
     decode::stream::{DecodePath, Footage},
     error::Result,
+    stacks::Lack,
     time::MediaTime,
     timeline::{PixelSize, Retouch},
 };
@@ -76,6 +77,15 @@ fn layers(retouch: &Retouch, file: &Path, at: MediaTime) -> Vec<Layer> {
     layers
 }
 
+/// Не хватает ли чего-то среди готовых слоёв. Сплошные детали закрывают собой чистку: под ними её не видно.
+fn is_incomplete(retouch: &Retouch, layers: &[Layer]) -> bool {
+    let has = |readers| layers.iter().any(|layer| layer.readers == readers);
+    let is_covered = layers.first().is_some_and(|layer| layer.share >= 1.0);
+    let lacks_detail = retouch.detail.is_some() && !has(DETAIL_READERS);
+    let lacks_clean = retouch.noise.is_some() && !has(CLEAN_READERS) && !is_covered;
+    lacks_detail || lacks_clean
+}
+
 impl FrameRenderer {
     /// Кадр файла в его момент `at`, каким его хочет клип.
     pub(super) fn clip_pictures(
@@ -89,9 +99,14 @@ impl FrameRenderer {
         let mut shown: Option<ClipPictures> = None;
         // Сколько картинки ещё не набрано.
         let mut rest = 1.0;
-        for layer in layers(retouch, file, at) {
+        let ready = layers(retouch, file, at);
+        if is_incomplete(retouch, &ready) {
+            self.lacking.insert(Lack::ImprovedCopy);
+        }
+        for layer in ready {
             let Some((picture, decode_path)) = self.layer_picture(clip, retouch, &layer, reading)
             else {
+                self.lacking.insert(Lack::ImprovedCopy);
                 continue;
             };
             let part = (picture, rest * layer.share);

@@ -436,7 +436,7 @@ fn a_particle_can_be_any_picture() {
     let plate = VisualContent::Shape(ShapeContent::Constant(Box::new(plate)));
     let track = VisualTrack {
         clips: vec![clip(9, plate, VisualStyle::default())],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     };
     let shown = |tracks| {
         let neighbours = DustNeighbours {

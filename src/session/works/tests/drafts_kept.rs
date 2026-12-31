@@ -7,14 +7,18 @@ use super::{
 };
 
 /// Кладёт файл с таким содержимым по этой книге. Приём ещё впереди.
-fn placed(book: &DraftBook, place: drafts::Place, content: &str) -> Result<Placed, Refusal> {
+pub(super) fn placed(
+    book: &DraftBook,
+    place: drafts::Place,
+    content: &str,
+) -> Result<Placed, Refusal> {
     let draft = book.draft(place, content, None)?;
     std::fs::write(draft.path(), content).unwrap();
     draft.seal()?.publish()
 }
 
 /// Приём кончился так.
-fn decide(book: &DraftBook, file: Placed, is_kept: bool) {
+pub(super) fn decide(book: &DraftBook, file: Placed, is_kept: bool) {
     if is_kept {
         Placed::keep_all(vec![file]);
     } else {
@@ -24,7 +28,7 @@ fn decide(book: &DraftBook, file: Placed, is_kept: bool) {
 }
 
 /// Убирают в стороне: дожидаются, пока уберут.
-fn tidied(book: &DraftBook) {
+pub(super) fn tidied(book: &DraftBook) {
     let deadline = Instant::now() + PATIENCE;
     while !book.is_tidy() {
         assert!(Instant::now() < deadline, "уборка так и не кончилась");
@@ -32,7 +36,7 @@ fn tidied(book: &DraftBook) {
     }
 }
 
-fn by_content(place: &Place) -> drafts::Place {
+pub(super) fn by_content(place: &Place) -> drafts::Place {
     drafts::Place::ByContent {
         folder: place.folder(),
         extension: "dat".to_owned(),
@@ -41,13 +45,13 @@ fn by_content(place: &Place) -> drafts::Place {
 }
 
 /// Сколько поставленных файлов помнит книга как непринятые.
-fn marks(place: &Place) -> usize {
+pub(super) fn marks(place: &Place) -> usize {
     let marks = std::fs::read_dir(place.book_folder().join("made"));
     marks.into_iter().flatten().count()
 }
 
 /// Программа упала, когда файл `piece 1` стоял на месте, а правку ещё не приняли. Ответ — слова, по которым его узнает повтор.
-fn crash(place: &Place) -> String {
+pub(super) fn crash(place: &Place) -> String {
     let made_for = format!("{} 1", place.folder().join("film").display());
     let book = place.book();
     let draft = book.draft(drafts::Place::Exactly(place.piece(1)), &made_for, None);
@@ -126,10 +130,8 @@ fn a_file_of_a_crashed_run_is_taken_ready() {
 /// новым файлом, файлом по содержимому или заменой прежнего.
 #[test]
 fn a_draft_written_after_it_was_sealed_takes_no_place() {
-    let refused = |outcome: Result<Placed, Refusal>, place: &Place, files: &[&str]| {
-        let Err(refusal) = outcome else {
-            panic!("недописанное встало на место");
-        };
+    let refused = |outcome: Option<Refusal>, place: &Place, files: &[&str]| {
+        let refusal = outcome.expect("недописанное встало на место");
         assert_eq!(reason(&refusal), reasons::RESULT_NOT_STORED);
         assert_eq!(place.files(), files);
     };
@@ -141,7 +143,7 @@ fn a_draft_written_after_it_was_sealed_takes_no_place() {
         std::fs::write(&path, "half").unwrap();
         let ready = draft.seal().unwrap();
         std::fs::write(&path, "half and the rest").unwrap();
-        refused(ready.publish(), &place, &[]);
+        refused(ready.publish().err(), &place, &[]);
     }
     std::fs::write(place.piece(1), "former").unwrap();
     let agreed = FileSeen::at(&place.piece(1)).unwrap();
@@ -150,11 +152,7 @@ fn a_draft_written_after_it_was_sealed_takes_no_place() {
     let ready = draft.seal().unwrap();
     std::fs::write(&path, "the rest").unwrap();
     let outcome = drafts::publish_over(ready, || Ok(()));
-    let outcome = outcome.map_err(|why| match why {
-        kernel::NotPublished::Refused(refusal) => refusal,
-        other => panic!("{other:?}"),
-    });
-    refused(outcome, &place, &["film.1.dat"]);
+    refused(replacing::told(outcome).err(), &place, &["film.1.dat"]);
     assert_eq!(std::fs::read_to_string(place.piece(1)).unwrap(), "former");
 }
 
@@ -246,247 +244,6 @@ fn drafts_of_two_runs_never_share_a_name() {
     assert_ne!(drafts[0].path(), drafts[1].path());
 }
 
-/// Заменяют только с согласия, и согласие — на тот файл, который человек видел. Просьба ждала очереди или файл писали, а прежний тем временем поправили, стёрли или
-/// положили другой — чужое цело, а черновика не остаётся. Права заменённого прежние.
-#[test]
-fn only_the_file_agreed_on_is_replaced() {
-    type Meanwhile = fn(&std::path::Path);
-    let edited: Meanwhile = |place| std::fs::write(place, "edited").unwrap();
-    let moved_over: Meanwhile = |place| {
-        let other = place.with_extension("other");
-        std::fs::write(&other, "other").unwrap();
-        std::fs::rename(other, place).unwrap();
-    };
-    let gone: Meanwhile = |place| std::fs::remove_file(place).unwrap();
-    let cases = [
-        (None, "new"),
-        (Some(edited), "edited"),
-        (Some(moved_over), "other"),
-        (Some(gone), ""),
-    ];
-    // Файл меняют, пока просьба ждёт очереди, или уже при написанном черновике.
-    for (case, (meanwhile, expected)) in cases.into_iter().enumerate() {
-        for is_waiting in [true, false] {
-            let place = Place::new(&format!("over-{case}-{is_waiting}"));
-            let book = place.book();
-            let target = place.piece(1);
-            std::fs::write(&target, "former").unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let private = std::fs::Permissions::from_mode(0o600);
-                std::fs::set_permissions(&target, private).unwrap();
-            }
-            let agreed = FileSeen::at(&target).unwrap();
-            let change = || meanwhile.iter().for_each(|change| change(&target));
-            if is_waiting {
-                change();
-            }
-            let draft = book.draft_over(target.clone(), agreed, None).unwrap();
-            std::fs::write(draft.path(), "new").unwrap();
-            if !is_waiting {
-                change();
-            }
-            match drafts::publish_over(draft.seal().unwrap(), || Ok(())) {
-                // Даже брошенный остаётся: прежнего не вернуть, и убрать его значило бы оставить человека ни с чем.
-                Ok(placed) => {
-                    assert!(meanwhile.is_none(), "случай {case}");
-                    decide(&book, placed, false);
-                }
-                Err(why) => {
-                    let kernel::NotPublished::Refused(refusal) = why else {
-                        panic!("случай {case}: {why:?}");
-                    };
-                    assert!(meanwhile.is_some(), "случай {case}: {refusal:?}");
-                    assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
-                    // С этим видом можно согласиться и попросить снова.
-                    let lies = refusal.details["lies"].clone();
-                    let lies = serde_json::from_value::<Option<FileSeen>>(lies).unwrap();
-                    assert_eq!(lies, FileSeen::at(&target));
-                }
-            }
-            let left = std::fs::read_to_string(&target).unwrap_or_default();
-            assert_eq!(left, expected, "случай {case}");
-            #[cfg(unix)]
-            if meanwhile.is_none() {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = std::fs::metadata(&target).unwrap().permissions().mode();
-                assert_eq!(mode & 0o777, 0o600, "права стали другими");
-            }
-            let files = usize::from(!expected.is_empty());
-            assert_eq!((place.files().len(), marks(&place)), (files, 0));
-        }
-    }
-}
-
-/// Служба, которая кладёт файл поверх лежащего: `place` — куда, `agreed` — вид, на который согласились, `greedy` — положить ли рядом ещё один.
-struct Replacing(Gate, OnInputs);
-
-/// Что случается каждый раз, когда спрашивают её входы: так монтаж правят наперегонки с ней.
-type OnInputs = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
-
-impl craft::Craft for Replacing {
-    type Input = ReplacingInput;
-    type Errand = ReplacingInput;
-
-    fn described(&self) -> craft::Described {
-        craft::Described {
-            id: "file.replace",
-            summary: "Заменяет файл.",
-            ..Listening.described()
-        }
-    }
-
-    fn order(
-        &self,
-        input: ReplacingInput,
-        asking: &Asking<'_>,
-    ) -> Result<craft::Ordered<ReplacingInput>, Refusal> {
-        Ok(craft::Ordered::about(asking.frozen()?, input))
-    }
-
-    fn inputs(&self, _: &ReplacingInput, _: &Project, _: &Knowledge) -> craft::Inputs {
-        self.1.lock().unwrap().iter().for_each(|happens| happens());
-        craft::Inputs::none("ей нечего читать")
-    }
-
-    fn make(
-        &self,
-        errand: &ReplacingInput,
-        underway: &underway::Underway<'_>,
-    ) -> Result<craft::Made, Refusal> {
-        // Просьба стояла в очереди.
-        self.0.pass();
-        let place = errand.place.clone();
-        let told = serde_json::Map::new();
-        let Some(agreed) = errand.agreed.clone() else {
-            let draft = underway.draft(drafts::Place::Exactly(place))?;
-            std::fs::write(draft.path(), "new").unwrap();
-            let file = draft.seal()?;
-            return Ok(craft::Made::told(told).with_files([file]));
-        };
-        let draft = underway.draft_over(place, agreed)?;
-        std::fs::write(draft.path(), "new").unwrap();
-        let made = craft::Made::replacing(told, draft.seal()?);
-        if !errand.greedy {
-            return Ok(made);
-        }
-        let beside = drafts::Place::Exactly(errand.place.with_extension("beside"));
-        let beside: drafts::Ready = underway.draft(beside)?.seal()?;
-        Ok(made.with_files([beside]))
-    }
-
-    fn trial(&self) -> proof::Trial {
-        // Подстава: её саму не проверяют.
-        proof::Trial::Beside
-    }
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct ReplacingInput {
-    place: std::path::PathBuf,
-    #[serde(default)]
-    agreed: Option<FileSeen>,
-    #[serde(default)]
-    greedy: bool,
-}
-
-/// Рядом с заменой служба просит положить ещё один файл. Не вышел бы он — прежнего было бы уже не вернуть, поэтому такая просьба кончается, пока на диске ничего не
-/// тронуто. Правку рядом с заменой не собрать вовсе: поля [`craft::Made`] закрыты.
-#[test]
-fn nothing_goes_beside_a_replacement() {
-    let place = Place::new("greedy");
-    let target = place.piece(1);
-    std::fs::write(&target, "former").unwrap();
-    let gate = Gate::default();
-    gate.open();
-    let bench = Bench::serving(Arc::new(Of(Replacing(gate, Default::default()))), |tools| {
-        tools.drafts = place.book();
-    });
-    let agreed = FileSeen::agreed_by_person(&target);
-    let input = json!({ "place": target, "agreed": agreed, "greedy": true });
-    let job = bench.orders(bench.owner, "file.replace", input);
-    assert_eq!(why(&bench.ended(job)), reasons::CRASHED);
-    bench.quiet("file.replace");
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "former");
-    assert_eq!(place.files(), ["film.1.dat"]);
-}
-
-/// Файл уже заменён, а монтаж правят и правят: сценарий или другой клиент. Прежнего файла не вернуть, поэтому и отказывать не в чем: работа готова, и рассказ о ней цел.
-#[test]
-fn a_replaced_file_is_told_about_whatever_happens_next() {
-    let place = Place::new("replaced-in-a-storm");
-    let target = place.piece(1);
-    std::fs::write(&target, "former").unwrap();
-    let gate = Gate::default();
-    gate.open();
-    let storm = OnInputs::default();
-    let service = Replacing(gate, Arc::clone(&storm));
-    let bench = Bench::serving(Arc::new(Of(service)), |tools| {
-        tools.drafts = place.book();
-    });
-    let (host, owner, seen) = (bench.host.clone(), bench.owner, target.clone());
-    let turn = AtomicU64::new(0);
-    *storm.lock().unwrap() = Some(Box::new(move || {
-        if std::fs::read_to_string(&seen).unwrap() != "new" {
-            return;
-        }
-        let second = turn.fetch_add(1, Ordering::SeqCst).cast_signed() + 1;
-        let at = Time::from_ticks(second * crate::model::time::TICKS_PER_SECOND);
-        let command = EditorCommand::AddMarker { at };
-        let place = crate::model::project::Place::MAIN;
-        host.session().apply(owner, place, command).unwrap();
-    }));
-    let input = json!({ "place": target, "agreed": FileSeen::at(&target) });
-    let job = bench.orders(bench.owner, "file.replace", input);
-    let state = bench.ended(job);
-    storm.lock().unwrap().take();
-    assert!(
-        matches!(state, JobState::Done { result: Some(_) }),
-        "{state:?}"
-    );
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
-}
-
-/// Вся дорога согласия. Просьба без него — отказ, а в нём вид лежащего. Согласились, а пока просьба стояла в очереди, файл стал другим — снова отказ, и чужое цело.
-/// Согласились на то, что лежит, — заменён.
-#[test]
-fn consent_belongs_to_the_file_that_was_seen() {
-    let place = Place::new("consent");
-    let target = place.piece(1);
-    std::fs::write(&target, "former").unwrap();
-    let mut agreed = Value::Null;
-    for step in 0..3 {
-        let gate = Gate::default();
-        let own = gate.clone();
-        let bench = Bench::serving(Arc::new(Of(Replacing(own, Default::default()))), |tools| {
-            tools.drafts = place.book();
-        });
-        let input = json!({ "place": target, "agreed": agreed });
-        let job = bench.orders(bench.owner, "file.replace", input);
-        gate.wait_for_work();
-        if step == 1 {
-            std::fs::write(&target, "edited by hand").unwrap();
-        }
-        gate.open();
-        let state = bench.ended(job);
-        if step == 2 {
-            assert!(matches!(state, JobState::Done { .. }), "{state:?}");
-            assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
-            continue;
-        }
-        assert_eq!(why(&state), reasons::PLACE_TAKEN);
-        let expected = ["former", "edited by hand"][step];
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), expected);
-        let JobState::Failed { refusal } = state else {
-            unreachable!()
-        };
-        agreed = refusal.details["lies"].clone();
-        assert!(agreed.is_string(), "{refusal:?}");
-    }
-    assert_eq!(place.files(), ["film.1.dat"]);
-}
-
 /// Готовое ждало приёма, а файл на его месте тем временем заменили: рука человека, другая программа или соседняя работа, которой разрешили. Правку отвергли — убирают
 /// только своё, а своего там уже нет.
 #[test]
@@ -502,7 +259,8 @@ fn a_refused_work_never_removes_a_file_that_is_not_its_own() {
         let agreed = FileSeen::at(place).unwrap();
         let draft = book.draft_over(place.to_owned(), agreed, None).unwrap();
         std::fs::write(draft.path(), "other 3").unwrap();
-        drop(drafts::publish_over(draft.seal().unwrap(), || Ok(())).unwrap());
+        let replaced = drafts::publish_over(draft.seal().unwrap(), || Ok(()));
+        assert_eq!(replacing::told(replaced).unwrap().warning(), None);
     };
     let cases = [by_hand, by_other_program, by_next_work];
     for (case, meanwhile) in (1..).zip(cases) {
@@ -689,6 +447,13 @@ fn a_cleanup_that_hangs_holds_nobody() {
     assert_eq!(marks(&place), 0);
 }
 
+/// Пометка о черновике, какой её оставляет программа.
+pub(super) fn note(mark: &std::path::Path, draft: &std::path::Path) {
+    let created = document::file_identity::FileIdentity::at(draft);
+    let begun = json!({ "draft": draft, "created": created });
+    std::fs::write(mark, begun.to_string()).unwrap();
+}
+
 /// Черновики упавшего запуска убирают при следующем. Живого запуска не трогают, и чужого файла тоже, что бы ни говорила пометка.
 #[test]
 fn drafts_of_a_crashed_run_are_swept() {
@@ -699,15 +464,15 @@ fn drafts_of_a_crashed_run_are_swept() {
     std::fs::write(crashed.join("lock"), b"").unwrap();
     let left = place.folder().join(".fasticreator-draft-1-1-0-0.dat");
     std::fs::write(&left, b"half").unwrap();
-    std::fs::write(crashed.join("0"), left.to_str().unwrap()).unwrap();
+    note(&crashed.join("0"), &left);
     let film = place.folder().join("film.mp4");
     std::fs::write(&film, b"mine").unwrap();
-    std::fs::write(crashed.join("1"), film.to_str().unwrap()).unwrap();
+    note(&crashed.join("1"), &film);
     let alive = place.book();
     let held = alive.draft(drafts::Place::Exactly(place.piece(7)), "alive", None);
     let held = held.unwrap();
     // Номер процесса система отдала снова, и запись мёртвого указывает на живой черновик.
-    std::fs::write(crashed.join("2"), held.path().to_str().unwrap()).unwrap();
+    note(&crashed.join("2"), held.path());
 
     let _bench = place.bench();
     let deadline = Instant::now() + PATIENCE;

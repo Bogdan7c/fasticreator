@@ -13,6 +13,7 @@ use super::{
     met_canvas,
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::is_double_click;
 use crate::{
     config::AppConfig,
     engine::{untouched_area, visible_area},
@@ -90,8 +91,7 @@ pub(super) fn show(
         let at = ui.input(|input| input.pointer.interact_pos());
         let at = at.filter(|_| !is_over_tool(ui, response));
         if let Some(at) = at.filter(|at| is_click(press, *at)) {
-            let is_double =
-                ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary));
+            let is_double = is_double_click(ui.ctx(), PointerButton::Primary);
             click(stage, at, modifiers, is_double, state);
         }
     }

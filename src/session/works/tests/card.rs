@@ -145,6 +145,7 @@ fn the_kit_improves_frames_as_it_was_ordered() {
         neural,
         shelves: Shelves::within(folder.file("shelves")),
         prepared: Default::default(),
+        overheard: Default::default(),
     };
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
         tools.workshop = Arc::new(LiveShop(kit));

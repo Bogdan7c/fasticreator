@@ -154,6 +154,17 @@ const CASES: &[Case] = &[
         expected: &[],
     },
     Case {
+        title: "двойной щелчок спрашивают у egui мимо своего счёта",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(tile: &egui::Response) -> bool {\n    tile.double_clicked() || egui::Response::triple_clicked(tile)\n}\n",
+        )],
+        expected: &[
+            "новое нарушение: bypass | src/app/preview.rs | double_clicked",
+            "новое нарушение: bypass | src/app/preview.rs | triple_clicked",
+        ],
+    },
+    Case {
         title: "настройки и полки меняют мимо их столов",
         changes: &[Change::Append(
             "src/app/preview.rs",
@@ -382,6 +393,22 @@ const CASES: &[Case] = &[
             "\nfn probe(path: &std::path::Path) { drop(FileSeen::agreed_by_person(path)); }\n",
         )],
         expected: &["новое нарушение: service | src/session/services/relink.rs | agreed_by_person"],
+    },
+    Case {
+        title: "служба пишет на диск чужими руками: через документ, личные файлы и под другим именем",
+        changes: &[Change::Append(
+            "src/session/services/relink.rs",
+            "\nfn probe(path: &std::path::Path) {
+                drop(document::atomic_file::replace(path, b\"\"));
+                drop(crate::personal_file::keep_file(path));
+            }
+            use document::{atomic_file as quiet, project_file::save_over};\n",
+        )],
+        expected: &[
+            "новое нарушение: service | src/session/services/relink.rs | atomic_file",
+            "новое нарушение: service | src/session/services/relink.rs | personal_file",
+            "новое нарушение: service | src/session/services/relink.rs | save_over",
+        ],
     },
     Case {
         title: "служба, которая заводит процесс мимо ряда: зависшего некому убить",

@@ -5,9 +5,13 @@
 //! которых звук затухает или переходит в другой: спад гасит всё, вместе с хвостом.
 use super::{
     AudioClip, ClipLook, ClipVoice, Material, Materials, MontagePlan, PlaybackTrack, Transitions,
-    fade_length, knocks,
-    sound_path::{Piece, Player, StageKind, Studio, shape_of, sound_path, sound_time},
-    to_media_range, to_media_time, tracks_from_below,
+    fade_length,
+    falls::OneWorld,
+    knocks,
+    sound_path::{
+        Piece, Player, StageKind, Studio, longest_tail, shape_of, sound_path, sound_time,
+    },
+    to_media_range, to_media_time, to_project_time, tracks_from_below,
 };
 use crate::{
     model::{
@@ -23,13 +27,13 @@ use crate::{
         track::PlaybackClip,
         tune::{Tune, TunedHits, TunedPattern},
     },
-    sound_graphs::key_at,
+    sound_graphs::{SoundChoices, key_at},
 };
 use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{
-        FrameFill, MediaSegment, Moment, Pace, Pitch, PlaybackSpeed, Retouch, StyleSource,
-        VisualStyle,
+        Echo, FrameFill, MediaSegment, Moment, Pace, Pitch, PlaybackSpeed, Reckoning, Retouch,
+        Ringing, StyleSource, VisualStyle,
     },
 };
 use property::Id;
@@ -58,12 +62,39 @@ pub(super) fn instruments(
 ) -> Vec<AudioClip> {
     let tracks = tracks_from_below(montage);
     let companies = tracks.flat_map(|(height, track)| {
-        let companies = companies_of(track, materials, transitions).into_iter();
+        let companies =
+            companies_of(track, materials.studio().longest_tail(), transitions).into_iter();
         companies.map(move |company| (height, company))
     });
     companies
         .filter_map(|(height, company)| company.sound(height, montage, materials))
         .collect()
+}
+
+/// Инструменты, которые отвечают на удары, даже если ни одного удара ещё нет.
+pub(super) fn echoes(
+    montage: &MontagePlan,
+    materials: &Materials<'_>,
+    transitions: &Transitions<'_>,
+    world: &OneWorld,
+) -> Vec<Echo> {
+    let mut echoes = Vec::new();
+    for (height, track) in tracks_from_below(montage) {
+        for company in companies_of(track, materials.studio().longest_tail(), transitions) {
+            for own in &company.0 {
+                let Tune::Hits(hits) = own.tune else {
+                    continue;
+                };
+                let struck = knocks::struck(montage, hits.of()).find_map(PlaybackClip::bodies);
+                echoes.extend(
+                    world
+                        .of(struck)
+                        .map(|reckoning| company.echo(own, hits, (height, reckoning), materials)),
+                );
+            }
+        }
+    }
+    echoes
 }
 
 /// Звук одного клипа на его месте монтажа: без обработок, громкости и соседей. Так его слушают уши и рисует таймлайн.
@@ -118,12 +149,26 @@ pub(super) fn listened(montage: &MontagePlan) -> impl Iterator<Item = ClipId> + 
         .copied()
 }
 
+/// Чей граф играет этот инструмент: подряд стоящие клипы одного инструмента играет граф первого из них. `None` — играть клипу нечем или
+/// он выключен.
+pub(crate) fn player_of(
+    montage: &MontagePlan,
+    clip: ClipId,
+    choices: &SoundChoices,
+) -> Option<ClipId> {
+    let transitions = Transitions::new(montage);
+    let has = |company: &Company<'_>| company.0.iter().any(|own| own.clip.id() == clip);
+    let companies = tracks_from_below(montage)
+        .flat_map(|(_, track)| companies_of(track, longest_tail(choices), &transitions));
+    let own = companies.into_iter().find(has)?;
+    own.0.first().map(|first| first.clip.id())
+}
+
 fn companies_of<'a>(
     track: &'a PlaybackTrack,
-    materials: &Materials<'_>,
+    longest_tail: MediaTime,
     transitions: &Transitions<'_>,
 ) -> Vec<Company<'a>> {
-    let longest_tail = materials.studio().longest_tail();
     let mut companies: Vec<Company<'a>> = Vec::new();
     let clips = track.clips().iter();
     // У стоп-кадра звука нет: время в нём стоит.
@@ -155,6 +200,13 @@ impl<'a> Performer<'a> {
 
     fn within(&self) -> TimeRange {
         self.clip.timeline()
+    }
+
+    fn piece(&self) -> Piece<'_> {
+        Piece {
+            within: self.within(),
+            effects: self.clip.effects(),
+        }
     }
 
     /// Когда клип слышно вместе с половинами переходов.
@@ -200,14 +252,7 @@ impl Company<'_> {
         materials: &Materials<'_>,
     ) -> Option<AudioClip> {
         let (first, last) = (self.0.first()?, self.0.last()?);
-        let pieces: Vec<Piece<'_>> = self
-            .0
-            .iter()
-            .map(|own| Piece {
-                within: own.within(),
-                effects: own.clip.effects(),
-            })
-            .collect();
+        let pieces: Vec<Piece<'_>> = self.0.iter().map(Performer::piece).collect();
         let clips: Vec<&PlaybackClip> = self.0.iter().map(|own| own.clip).collect();
         let player = self.player(first.node, montage, materials.hurries)?;
         let path = sound_path(Some(player), &pieces, &clips, materials.studio())?;
@@ -236,6 +281,46 @@ impl Company<'_> {
             fade_in: fade_length(first.halves.0, first.clip.fades().fade_in()),
             fade_out: fade_length(last.halves.1, last.clip.fades().fade_out()),
         })
+    }
+
+    /// Что слышно от ударов, на которые отвечает клип `own`.
+    fn echo(
+        &self,
+        own: &Performer<'_>,
+        hits: &TunedHits,
+        (height, reckoning): (usize, Arc<dyn Reckoning>),
+        materials: &Materials<'_>,
+    ) -> Echo {
+        let within = own.within();
+        let studio = materials.studio();
+        // Сколько тянется хвост, знает только собранный звук, поэтому играют один пробный удар.
+        let mut played = Played::on(own.node);
+        played.respond((0, within.start()), 1.0, hits);
+        // Барабану на удар ноты не нужно: он звенит, пока звенит.
+        let held = (!played.notes.is_empty()).then(|| hits.clone());
+        let pieces: Vec<Piece<'_>> = self.0.iter().map(Performer::piece).collect();
+        let clips: Vec<&PlaybackClip> = self.0.iter().map(|own| own.clip).collect();
+        let player = played.score().map(|score| Player {
+            nodes: vec![own.node],
+            score,
+            performances: self.0.iter().map(|own| own.performance).collect(),
+        });
+        let path = player.and_then(|own| sound_path(Some(own), &pieces, &clips, studio));
+        let tail = path.map_or(studio.longest_tail(), |path| path.tail);
+        let last = held.as_ref().map(|hits| hits.let_go_after(within.end()));
+        let last = last.map_or(within.end(), |let_go| let_go.max(within.end()));
+        let silent = to_media_time(last).saturating_add(tail);
+        // Спад у конца гасит всё вместе с хвостом.
+        let falls = self.0.last().filter(|last| last.falls());
+        let end = falls.map_or(MediaTime::MAX, |last| last.heard().end);
+        let heard = own.heard();
+        Echo {
+            height,
+            reckoning,
+            strikes: to_media_range(within),
+            rings: Arc::new(Answered { held, tail }),
+            heard: MediaRange::new(heard.start, heard.end.max(silent).min(end)),
+        }
     }
 
     /// Инструмент со всем, что ему играть.
@@ -412,13 +497,6 @@ impl Played {
         montage: &MontagePlan,
         hurries: bool,
     ) {
-        // Своей высоты удара у инструмента может и не быть, а человек вправе назвать другую.
-        let pitch = hits.pitch();
-        let pitch = if self.node.hits().is_none() {
-            Some(pitch.unwrap_or(hits.tonic()))
-        } else {
-            pitch
-        };
         for struck in knocks::struck(montage, hits.of()) {
             let strikes = knocks::audible(struck, hurries);
             for (number, strike) in strikes.iter().enumerate() {
@@ -426,19 +504,30 @@ impl Played {
                     continue;
                 }
                 let id = knocks::id_of(struck.id().value(), number);
-                let at = sound_time(strike.at);
-                let strength = strike.effect().min(1.0);
-                let Some(pitch) = pitch else {
-                    self.strikes.push(Strike { id, at, strength });
-                    continue;
-                };
-                // Удар приходится на один клип: второго звучания у него нет.
-                let id = sound::NoteId::once(id);
-                let let_go = sound_time(hits.let_go_after(strike.at));
-                let note = Note::new(id, at, let_go, sound::Pitch(pitch));
-                self.notes.push(note.with_strength(strength));
+                self.respond((id, strike.at), strike.effect().min(1.0), hits);
             }
         }
+    }
+
+    /// Отвечает на один удар. `id` — номер, под которым его помнит звук.
+    fn respond(&mut self, (id, strike): (u64, Time), strength: f32, hits: &TunedHits) {
+        // Своей высоты удара у инструмента может и не быть, а человек вправе назвать другую.
+        let pitch = hits.pitch();
+        let pitch = if self.node.hits().is_none() {
+            Some(pitch.unwrap_or(hits.tonic()))
+        } else {
+            pitch
+        };
+        let at = sound_time(strike);
+        let Some(pitch) = pitch else {
+            self.strikes.push(Strike { id, at, strength });
+            return;
+        };
+        // Удар приходится на один клип: второго звучания у него нет.
+        let id = sound::NoteId::once(id);
+        let let_go = sound_time(hits.let_go_after(strike));
+        let note = Note::new(id, at, let_go, sound::Pitch(pitch));
+        self.notes.push(note.with_strength(strength));
     }
 
     /// `None` — ни одной ноты и ни одного удара.
@@ -457,6 +546,24 @@ impl Played {
             score = score.with_strikes(key_at(0), strikes);
         }
         Some(score)
+    }
+}
+
+/// Сколько слышен ответ инструмента на удар.
+#[derive(Debug)]
+struct Answered {
+    /// Ноту держат столько, сколько велено. `None` — ноты нет.
+    held: Option<TunedHits>,
+    /// Хвост после неё.
+    tail: MediaTime,
+}
+
+impl Ringing for Answered {
+    fn earliest_heard_at(&self, at: MediaTime) -> MediaTime {
+        let let_go = at.saturating_sub(self.tail);
+        self.held.as_ref().map_or(let_go, |held| {
+            to_media_time(held.held_since(to_project_time(let_go)))
+        })
     }
 }
 

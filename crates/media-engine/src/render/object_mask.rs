@@ -142,6 +142,8 @@ fn is_same(a: &Arc<Cutout>, b: &Arc<Cutout>) -> bool {
 pub(super) struct ObjectCache {
     known: Vec<Known>,
     frame: u64,
+    /// Не хватило ли какой-то из последних масок готового кадра плёнки: показана форма без края, прежний вырез или ничего.
+    is_unfinished: bool,
 }
 
 impl ObjectCache {
@@ -154,6 +156,11 @@ impl ObjectCache {
 
     pub(super) fn clear(&mut self) {
         self.known.clear();
+    }
+
+    /// Были ли среди масок, которые попросили с прошлого вопроса, неготовые.
+    pub(super) fn take_unfinished(&mut self) -> bool {
+        std::mem::take(&mut self.is_unfinished)
     }
 
     /// Готовит маски предметов для картинки клипа. `sides` — её стороны в пикселях проекта, `size` — в точках.
@@ -244,10 +251,14 @@ impl ObjectCache {
         for (moment, share) in own_shares(moments) {
             for (cutout, part) in object.takes.at(moment) {
                 let Some(known) = self.known(cutout)? else {
+                    self.is_unfinished = true;
                     continue;
                 };
                 // Пока один из двух показов считается, виден другой.
-                let Some((next, size)) = known.picture(passes, graph, moment, object.quiet)? else {
+                let shown = known.picture(passes, graph, moment, object.quiet)?;
+                let is_final = known.is_final_at(moment);
+                self.is_unfinished |= !is_final;
+                let Some((next, size)) = shown else {
                     continue;
                 };
                 whole += share * part;

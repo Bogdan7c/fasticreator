@@ -13,7 +13,7 @@ use crate::{
         FrameRenderer, RenderPace,
         study::{StudyDirection, StudyFit},
     },
-    stacks::Printer,
+    stacks::{FramePrint, Printer},
     steady::{
         Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish, steady_now,
         video_tests::{NOBODY, film, filmed, moment},
@@ -119,6 +119,7 @@ fn renderer() -> FrameRenderer {
 fn shoot(renderer: &mut FrameRenderer, montage: &Timeline, at: MediaTime) -> Pixels {
     let frame = renderer.render(montage, at, CANVAS).unwrap();
     assert_eq!(frame.issues, vec![]);
+    assert_eq!(frame.lacking, FramePrint::of(montage, at).lacking);
     read_pixels(&frame)
 }
 

@@ -1,5 +1,6 @@
 //! Щелчки в очереди: что чувствуют настоящие области egui, когда всё пришло разом в медленном кадре.
 use super::*;
+use crate::widgets::clicks::Clicks as _;
 use egui::{
     Id, Modifiers, PointerButton, Pos2, Rect, Sense, TouchDeviceId, TouchId, TouchPhase, vec2,
 };
@@ -12,8 +13,8 @@ const RIGHT: Pos2 = Pos2::new(300.0, 30.0);
 #[derive(Default)]
 struct Felt {
     clicks: [u32; 2],
-    double: bool,
-    triple: bool,
+    double: [bool; 2],
+    triple: [bool; 2],
     dragged: [bool; 2],
     /// За сколько кадров разобрали всё пришедшее.
     frames: usize,
@@ -74,8 +75,8 @@ fn feel(events: Vec<Event>) -> Felt {
                     let area = Rect::from_center_size(middle, vec2(40.0, 40.0));
                     let area = ui.interact(area, Id::new(side), Sense::click_and_drag());
                     felt.clicks[side] += u32::from(area.clicked());
-                    felt.double |= area.double_clicked();
-                    felt.triple |= area.triple_clicked();
+                    felt.double[side] |= area.was_double_clicked();
+                    felt.triple[side] |= area.was_triple_clicked();
                     felt.dragged[side] |= area.dragged();
                 }
             })
@@ -99,10 +100,10 @@ fn clicks_in_different_places_each_reach_their_own() {
 #[test]
 fn double_and_triple_clicks_stay_whole() {
     let felt = feel([click(LEFT), click(LEFT)].concat());
-    assert!(felt.double);
+    assert_eq!(felt.double, [true, false]);
     assert_eq!(felt.frames, 1);
     let felt = feel([click(LEFT), click(LEFT), click(LEFT)].concat());
-    assert!(felt.triple);
+    assert_eq!(felt.triple, [true, false]);
     assert_eq!(felt.frames, 1);
 }
 
@@ -114,8 +115,46 @@ fn a_shaking_hand_still_double_clicks() {
     events.push(Event::PointerMoved(shaken));
     events.extend(click(shaken));
     let felt = feel(events);
-    assert!(felt.double);
+    assert!(felt.double[0]);
     assert_eq!(felt.frames, 1);
+}
+
+/// Дрожь между нажатием и отпусканием — всё ещё щелчок, и по кадрам его не разносят: долгий кадр между ними сделал бы из щелчка удержание.
+#[test]
+fn a_shaking_click_stays_in_one_frame() {
+    let shaken = LEFT + vec2(2.0, 1.0);
+    let mut events = vec![Event::PointerMoved(LEFT), button(LEFT, true)];
+    events.extend([Event::PointerMoved(shaken), button(shaken, false)]);
+    let felt = feel(events);
+    assert_eq!(felt.clicks, [1, 0]);
+    assert_eq!(felt.frames, 1);
+}
+
+/// Щелчок в одном месте в двойной по другому не входит: иначе egui считает тот двойной тройным, и двойного никто не видит.
+#[test]
+fn a_click_elsewhere_is_not_part_of_the_double_click_that_follows() {
+    let felt = feel([click(LEFT), click(RIGHT), click(RIGHT)].concat());
+    assert_eq!(felt.double, [false, true]);
+    assert_eq!(felt.triple, [false, false]);
+    let felt = feel([click(LEFT), click(LEFT), click(RIGHT), click(RIGHT)].concat());
+    assert_eq!(felt.double, [true, true]);
+    assert_eq!(felt.triple, [false, false]);
+}
+
+/// Двойной — два щелчка одной кнопкой: щелчок правой перед щелчком левой его не делает, и наоборот.
+#[test]
+fn clicks_of_different_buttons_do_not_add_up() {
+    let secondary = |pressed| Event::PointerButton {
+        pos: LEFT,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let other = [secondary(true), secondary(false)];
+    let felt = feel([&other[..], &click(LEFT)].concat());
+    assert_eq!(felt.double, [false, false]);
+    let felt = feel([&click(LEFT)[..], &other, &click(LEFT)].concat());
+    assert_eq!((felt.double, felt.triple), ([false, false], [false, false]));
 }
 
 #[test]
@@ -134,6 +173,6 @@ fn taps_keep_their_places_and_a_double_tap_stays_double() {
     let felt = feel([tap(LEFT), tap(RIGHT)].concat());
     assert_eq!(felt.clicks, [1, 1]);
     let felt = feel([tap(LEFT), tap(LEFT)].concat());
-    assert!(felt.double);
+    assert!(felt.double[0]);
     assert_eq!(felt.frames, 1);
 }

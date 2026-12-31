@@ -170,7 +170,8 @@ impl Question {
             // Кадр места нужен только счёту: в снимки просившему он попасть не должен.
             place: place
                 .map(|place| order(place, Asker::nobody()))
-                .transpose()?,
+                .transpose()
+                .map_err(in_own_words)?,
             picture: order(input.look, asker)?,
             levels: usize::from(input.levels.min(MOST_LEVELS).get()),
             columns: input.columns.min(MOST_COLUMNS).into(),
@@ -183,24 +184,29 @@ impl Question {
         kit: &Kit,
         stop: &AtomicBool,
     ) -> Result<Value, Refusal> {
-        let place = self.place.map(|order| {
-            let drawn = craft.draw(order, ColourNotes::Skip, kit, stop)?;
-            Ok::<_, Refusal>(drawn.frame.texture)
-        });
+        let place = self
+            .place
+            .map(|order| craft.draw(order, ColourNotes::Skip, kit, stop));
         let place = place.transpose()?;
         let drawn = craft.draw(self.picture, ColourNotes::Skip, kit, stop)?;
         go_on(stop)?;
         let subject = Subject {
-            within: place.as_ref(),
+            within: place.as_ref().map(|place| &place.frame.texture),
             ..Subject::from(&drawn.frame.texture)
         };
         let pending = craft.scopes(kit).measure(subject);
         let numbers = pending.and_then(|pending| pending.wait());
         let numbers = numbers.map_err(|error| input::engine_failed(&error))?;
+        let is_only_place = place.is_some();
+        // Место, которое нашли не до конца, портит числа так же, как и сама картинка.
+        let facts = match place {
+            Some(place) => drawn.facts.along_with(place.facts),
+            None => drawn.facts,
+        };
         told(&ScopesTold {
-            frame: FrameTold::of(&drawn.facts),
+            frame: FrameTold::of(&facts),
             color: shown_color(),
-            is_only_place: place.is_some(),
+            is_only_place,
             points: numbers.points,
             burnt: numbers.extremes.burnt,
             crushed: numbers.extremes.crushed,
@@ -210,6 +216,15 @@ impl Question {
             waveform: Planes::of(&numbers.wave, |plane| in_columns(plane, self.columns)),
             vectorscope: vectorscope(&numbers),
         })
+    }
+}
+
+/// Место — это кадр с особым видом, но просивший назвал его в `place`.
+fn in_own_words(refusal: Refusal) -> Refusal {
+    match refusal.field.as_deref() {
+        Some("look.clip") => refusal.in_field("place.clip"),
+        Some("look.effect") => refusal.in_field("place.effect"),
+        _ => refusal,
     }
 }
 

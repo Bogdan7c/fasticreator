@@ -145,6 +145,18 @@ impl ClipSights {
     pub const fn frame(&self) -> FrameSize {
         self.frame
     }
+
+    /// Клипы, по которым этот находит своё место.
+    pub(super) fn stages_around(&self) -> impl Iterator<Item = &Stage> {
+        let objects = self.masks.iter().chain(&self.carrier);
+        let objects = objects.chain(self.ends.iter().flatten());
+        let pieces = [&self.parent, &self.neighbour, &self.guide, &self.source];
+        let pieces = pieces.into_iter().flatten().chain(&self.wrapped);
+        let pieces = pieces.chain(self.grips.iter().flatten());
+        objects
+            .flat_map(|view| &view.stages)
+            .chain(pieces.flat_map(|view| &view.pieces))
+    }
 }
 
 impl Stage {

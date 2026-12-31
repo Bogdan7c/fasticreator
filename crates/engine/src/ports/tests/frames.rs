@@ -10,11 +10,10 @@ use crate::{
         knowledge::{Knowledge, Told},
         physics::Bodies,
         test_support_bodies::TellsRide,
-        time::Time,
     },
     music_tests::{falling, falling_named, opened},
     plan::{PlaybackPlan, World, WorldMaker},
-    ports::{awaited_by, frames::SharedFrame},
+    ports::frames::SharedFrame,
     shelves::{FootageLooks, Shelves},
     solids::on_purpose,
     timeline::build_timeline,
@@ -23,6 +22,7 @@ use crate::{
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::counter_gray,
+    time::MediaTime,
     timeline::PixelSize,
 };
 
@@ -339,10 +339,10 @@ fn a_frame_where_things_hang_in_the_air_is_a_draft() {
     assert!(!next.is_draft, "{next:?}");
 }
 
-/// Физика ещё считается, а программа спросила, чего ждут. Ответ приходит сразу и называет её: дождаться расчёта самому значило бы встать на
-/// том, о чём спросили.
+/// Физика ещё считается, а программа спросила, чего ждут. Монтаж отвечает сразу: дождаться расчёта самому значило бы встать на том, о чём
+/// спросили.
 #[test]
-fn asking_what_is_awaited_does_not_wait_for_the_physics() {
+fn a_montage_tells_that_its_physics_is_not_ready_without_waiting() {
     struct StillCounting;
     impl WorldMaker for StillCounting {
         fn bodies_of(&self, _: World) -> Arc<dyn Bodies> {
@@ -360,8 +360,7 @@ fn asking_what_is_awaited_does_not_wait_for_the_physics() {
             &Default::default(),
         )
     };
-    let at = Time::try_from_secs_f64(1.0).unwrap();
-    let counting = timeline(Some(Arc::new(StillCounting)));
-    assert_eq!(awaited_by(&counting, at), ["physics"]);
-    assert_eq!(awaited_by(&timeline(None), at), [] as [&str; 0]);
+    let at = MediaTime::from_secs_f64(1.0);
+    assert!(!timeline(Some(Arc::new(StillCounting))).is_known_until(at));
+    assert!(timeline(None).is_known_until(at));
 }
