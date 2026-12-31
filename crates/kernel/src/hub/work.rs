@@ -164,6 +164,13 @@ impl Hub {
 
     /// Следующая работа для исполнителя, который умеет `kinds`. `None` — готовых нет:
     /// [`ear_for_executors`](Self::ear_for_executors) разбудит, когда появятся.
+    /// Незаконченные работы этих видов, чьи бы они ни были. Спрашивает их исполнитель, и прав здесь не сверяют: что из этого показать клиенту,
+    /// решает он сам.
+    pub(crate) fn unfinished_jobs(&mut self, kinds: &[&str], now: Now) -> Vec<Job> {
+        let now = self.advance(now);
+        self.jobs.unfinished_of(kinds, now.running).collect()
+    }
+
     pub fn start_next_job(&mut self, kinds: &[&str], now: Now) -> Option<JobRun> {
         let now = self.advance(now);
         self.jobs.check_on_executors(now.running);
