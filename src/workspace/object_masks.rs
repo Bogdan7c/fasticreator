@@ -9,10 +9,10 @@ described! {
     #[serde(default, deny_unknown_fields)]
     pub struct ObjectMaskSettings {
         /// Считать маску на весь клип сразу после щелчка. Без этого ждёт кнопки «Cut out».
-        #[setting(choice().on(SettingsPage::ObjectMasks))]
+        #[setting(choice().on(SettingsPage::ObjectMasks).engineering())]
         pub start_at_once: bool,
         /// Что считать сначала.
-        #[setting(choice().on(SettingsPage::ObjectMasks))]
+        #[setting(choice().on(SettingsPage::ObjectMasks).engineering())]
         pub order: CutoutOrder,
         /// Короткая сторона кадра, в котором смотрят на край: 1080 — это 1080p. Крупнее исходника он не бывает.
         #[setting(choice().within(Self::EDGE_SIZES).on(SettingsPage::ObjectMasks))]

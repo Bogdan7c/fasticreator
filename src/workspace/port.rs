@@ -168,7 +168,7 @@ impl Readings for SettingsPort {
         vec![
             reading(
                 LIST,
-                "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть. О закрытых сказано, что они есть и почему закрыты.",
+                "Какие у программы настройки: имя, что она значит, каким бывает значение, пределы, исходное значение, на какой странице окна её ручка и что нужно, чтобы её видеть или менять. `engineering` — менять её нужно ещё и с инженерным правом. О закрытых сказано, что они есть и почему закрыты.",
                 json!({}),
                 json!({ "type": "array", "items": { "type": "object" } }),
                 &[],
@@ -235,7 +235,15 @@ impl Actions for SettingsPort {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         let mut needed = Vec::new();
-        for (setting, value) in wish(action, input)?.values {
+        let values = wish(action, input)?.values;
+        // Ход вычислений меняют с инженерным правом вдобавок к праву на настройки.
+        if values
+            .iter()
+            .any(|(setting, _)| setting.field.how.is_engineering)
+        {
+            needed.push(Right::Engineering.into());
+        }
+        for (setting, value) in values {
             let Some(right) = file_right(setting) else {
                 continue;
             };
@@ -450,6 +458,9 @@ fn described(setting: &Setting) -> Value {
     if let Some(right) = file_right(setting) {
         told["access"] = "place".into();
         told["also_needs"] = json!(right);
+    }
+    if setting.field.how.is_engineering {
+        told["engineering"] = true.into();
     }
     told
 }

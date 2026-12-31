@@ -93,7 +93,8 @@ pub(super) fn action() -> Capability {
             "properties": { "incident": { "type": "integer" } },
             "required": ["incident"],
         }),
-        rights: vec![Right::ReadDeep],
+        // Снимать — вмешиваться в ход вычислений, и снятое тут же читают; уже снятое читают с одним правом на чтение.
+        rights: vec![Right::ReadDeep, Right::Engineering],
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
