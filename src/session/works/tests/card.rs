@@ -99,7 +99,20 @@ fn what_is_waited_for_goes_before_work_ahead() {
 }
 
 /// Мастерская с видеокартой. Как улучшать кадры, она узнаёт сама и по-нынешнему.
-struct LiveShop(Kit);
+pub(super) struct LiveShop(pub(super) Kit);
+
+/// Программная карта и полки в своей папке.
+pub(super) fn live_kit(folder: &TempDir) -> Kit {
+    let (gpu, neural) = fake::card();
+    Kit {
+        gpu,
+        neural,
+        shelves: Shelves::within(folder.file("shelves")),
+        prepared: Default::default(),
+        trials: FormatTrials::within(folder.file("trials"), "test card"),
+        overheard: Default::default(),
+    }
+}
 
 impl Workshop for LiveShop {
     fn kit(&self) -> Result<Kit, Refusal> {
@@ -149,16 +162,8 @@ impl craft::Craft for Cleaning {
 /// Полки работа получает такими, какими их просили в миг заказа, а не такими, какие они у мастерской сейчас.
 #[test]
 fn the_kit_improves_frames_as_it_was_ordered() {
-    let (gpu, neural) = fake::card();
     let folder = TempDir::new("kit-looks");
-    let kit = Kit {
-        gpu,
-        neural,
-        shelves: Shelves::within(folder.file("shelves")),
-        prepared: Default::default(),
-        trials: FormatTrials::within(folder.file("trials"), "test card"),
-        overheard: Default::default(),
-    };
+    let kit = live_kit(&folder);
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
         tools.workshop = Arc::new(LiveShop(kit));
     });

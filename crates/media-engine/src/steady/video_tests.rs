@@ -301,7 +301,7 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
     std::fs::remove_dir_all(&folder).unwrap();
 
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
-    let mut frames = |steady: Option<Arc<Steadied>>| -> Vec<Vec<u8>> {
+    let mut frames = |steady: CameraPath| -> Vec<Vec<u8>> {
         let content = VisualContent::Media(segment(source.clone(), 0.0));
         let mut only = clip(1, content, VisualStyle::default());
         only.steady = steady;
@@ -313,8 +313,8 @@ fn the_picture_itself_stands_still_and_has_no_empty_edges() {
         });
         shown.into()
     };
-    let raw = frames(None);
-    let calm = frames(Some(steadied));
+    let raw = frames(CameraPath::AsFilmed);
+    let calm = frames(CameraPath::Ready(steadied));
     let shake = difference(&raw[0], &raw[1]).max(difference(&raw[1], &raw[2]));
     let rest = difference(&calm[0], &calm[1]).max(difference(&calm[1], &calm[2]));
     println!("кадры различаются на {shake:.1}, выправленные — на {rest:.1}");
@@ -373,10 +373,10 @@ fn an_object_can_be_held_instead_of_the_camera() {
 }
 
 /// Полка в своей папке: уходит вместе с проверкой.
-struct OwnShelf(SteadyShelf);
+pub(super) struct OwnShelf(pub(super) SteadyShelf);
 
 impl OwnShelf {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let name = format!("fasticreator-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         Self(SteadyShelf {
@@ -441,7 +441,8 @@ fn a_file_once_studied_is_not_looked_at_again() {
         &on_tripod(&source, 1.3, [0.0, 2.0]),
     );
     assert!(!is_looked && again == first, "замер лежит на диске");
-    assert_eq!(shelf.measured(), 1);
+    // Кусок лежит рядом с длинным: другому процессу взять его больше неоткуда.
+    assert_eq!(shelf.measured(), 2);
 }
 
 /// Файл подменили на том же месте: прежний замер к нему не относится, даже пока он в памяти.
@@ -451,8 +452,8 @@ fn another_file_at_the_same_place_is_studied_anew() {
     std::fs::create_dir_all(&shelf.0.folder).unwrap();
     let place = shelf.0.folder.with_extension("mkv");
     std::fs::copy(film("steady-shake.mkv", 0.0, NOBODY), &place).unwrap();
-    let mut records = Records::default();
-    let mut study = |span| {
+    let records = Records::default();
+    let study = |span| {
         let need = on_tripod(&place, 1.5, span);
         let studied = records.study(&gpu(), &shelf.0, &need, &mut |_| true);
         studied.unwrap().steadied
@@ -464,7 +465,33 @@ fn another_file_at_the_same_place_is_studied_anew() {
     std::fs::remove_file(&place).unwrap();
     assert_ne!(whole, first);
     assert!(part.hold_zoom().is_some() || part.zoom() != first.zoom());
-    assert_eq!(shelf.measured(), 2);
+    assert_eq!(shelf.measured(), 3, "два целых и кусок второго");
+}
+
+/// Замер идёт минуты, а на чужом диске и вовсе виснет. Готовое в это время берут и кладут без него: иначе зависший остановил бы и того, кто пришёл ему на смену.
+#[test]
+fn a_long_measurement_holds_nobody() {
+    let source = film("steady-shake.mkv", 0.0, NOBODY);
+    let shelf = OwnShelf::new("steady-aside");
+    let records = Records::default();
+    let mut has_asked = false;
+    let need = on_tripod(&source, 1.3, [0.0, 1.0]);
+    let studied = records.study(&gpu(), &shelf.0, &need, &mut |_| {
+        if !std::mem::replace(&mut has_asked, true) {
+            let (records, shelf, filmed) =
+                (records.clone(), shelf.0.clone(), filmed(source.clone()));
+            let (tells, heard) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let found = records.find(&shelf, &filmed);
+                // Проверка могла уже упасть: слушать тогда некому.
+                let _ = tells.send(found.map(|found| found.is_some()));
+            });
+            let answer = heard.recv_timeout(std::time::Duration::from_secs(20));
+            assert_eq!(answer, Ok(Ok(false)), "замок держат, пока смотрят ролик");
+        }
+        true
+    });
+    assert!(studied.is_ok() && has_asked);
 }
 
 /// Бросить можно и замер, и решение: ползунок двигают, клип убирают, программу закрывают.
@@ -472,7 +499,7 @@ fn another_file_at_the_same_place_is_studied_anew() {
 fn both_halves_of_the_work_can_be_dropped() {
     let source = film("steady-shake.mkv", 0.0, NOBODY);
     let shelf = OwnShelf::new("steady-dropped");
-    let mut records = Records::default();
+    let records = Records::default();
     // Плавный путь считают много кругов: за это время спросить успеют.
     let need = SteadyNeed {
         wish: SteadyWish {
@@ -488,7 +515,7 @@ fn both_halves_of_the_work_can_be_dropped() {
         unreachable!("просьба о камере");
     };
     let watch = &mut |_| true;
-    records.measure(&gpu(), &shelf.0, filmed, watch).unwrap();
+    records.measured(&gpu(), &shelf.0, filmed, watch).unwrap();
     let dropped = records.study(&gpu(), &shelf.0, &need, &mut |_| false);
     assert_eq!(dropped.err(), Some(EngineError::Cancelled));
 }

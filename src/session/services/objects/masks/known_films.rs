@@ -4,6 +4,7 @@
 //! каждом кадре, программа — чтением, и ни диска, ни замка ядра за этим нет.
 //!
 //! Одну и ту же маску показывают разные клипы и разные ветки, а считают её один раз. Поэтому ход помнят у плёнки, а маски на неё ссылаются.
+use super::super::card::{Card, CardVisit};
 use super::giving_way::Shelf;
 use crate::{
     engine::cache_gate::Writing,
@@ -66,7 +67,7 @@ pub(super) enum Cause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lack {
     Networks,
-    Card,
+    Card(CardVisit),
 }
 
 /// Маска или накидка открытой ветки.
@@ -113,8 +114,8 @@ struct Films {
     suspects: HashSet<Print>,
     /// Сколько раз такую сверку пришлось кончить счётом.
     mends: HashMap<Print, u32>,
-    /// Считать не на чем: сами не берутся, пока видеокарта не найдётся.
-    lacks_card: bool,
+    /// Есть ли на чём считать: нет — сами не берутся.
+    card: Card,
     #[cfg(test)]
     rounds: u64,
 }
@@ -241,16 +242,23 @@ impl KnownFilms {
     pub(super) fn lacks(&self, film: Print, lack: Lack) {
         let mut films = self.films();
         *films.turns.entry(film).or_default() += 1;
-        films.lacks_card |= lack == Lack::Card;
+        if let Lack::Card(visit) = lack {
+            films.card.refuses(visit);
+        }
+    }
+
+    /// За картой пошли. Откажут — вместе с этим ответом и запомнят: [`Lack::Card`].
+    pub(super) fn card_visit(&self) -> CardVisit {
+        self.films().card.visit()
     }
 
     pub(super) fn lacks_card(&self) -> bool {
-        self.films().lacks_card
+        self.films().card.is_lacking()
     }
 
     /// Появилась видеокарта, и за дело снова можно браться.
     pub(super) fn card_is_here(&self) {
-        self.films().lacks_card = false;
+        self.films().card.arrives();
     }
 
     pub(super) fn is_stopped(&self, of: FilmOf) -> bool {
@@ -352,7 +360,7 @@ impl KnownFilms {
         {
             let mut films = self.films();
             films.in_work.push(film);
-            films.lacks_card = false;
+            films.card.works();
             if cause == Cause::Asked {
                 *films.turns.entry(film).or_default() += 1;
                 films.mends.remove(&film);

@@ -75,7 +75,7 @@ pub(super) fn read(asked: &ReadingAsked<'_>, known: &KnownSteady) -> Result<Read
     // Считать нечего — и рассказать не о чем: отказ здесь ни к чему.
     let ask = ask_of(&asked.frozen, clip)?.ok();
     let progress = ask.map(|ask| {
-        let state = known.state_of(&ask, &asked.frozen.knowledge);
+        let state = known.state_of(&ask.into(), &asked.frozen.knowledge);
         let plain = |state, progress| SteadyProgress {
             state,
             progress,

@@ -4,7 +4,9 @@ use crate::model::{
     ids::ClipId,
     mask::MaskVector,
     media::{MediaKind, MediaSourceSpec, MediaStreams},
-    steadiness::{Steadiness, SteadyOrder, SteadyPath, SteadyPicture, SteadyQuestion},
+    steadiness::{
+        Steadiness, SteadyOrder, SteadyPath, SteadyPicture, SteadyPictures, SteadyQuestion,
+    },
     test_support_bodies::TellsRide,
     time::{Time, TimeSpan},
 };
@@ -123,6 +125,27 @@ fn a_rough_answer_is_only_for_looking() {
     assert_eq!(strict.unanswered(), []);
     assert_eq!(strict.admit(Told::<u8>::NotReady, question).take(), None);
     assert_eq!(strict.unanswered(), [question()]);
+}
+
+/// Ответу больше не верят: показывать его можно, а последним словом он уже не служит. Не вышло — и показывать нечего, пока не посчитают снова.
+#[test]
+fn a_doubted_answer_is_shown_but_is_not_the_last_word() {
+    let (_, question) = filmed();
+    let picture = SteadyPicture::new(Arc::new(Still));
+    let known = SteadyPictures::default();
+    let exact = known.with(question.clone(), Told::Exact(Some(picture.clone())));
+    assert_eq!(exact.settled(&question), Some(Some(&picture)));
+    let doubted = exact.with(question.clone(), Told::Rough(picture.clone()));
+    assert_eq!(doubted.settled(&question), None);
+    assert_eq!(doubted.told(&question), Told::Rough(picture));
+    let every = std::slice::from_ref(&question);
+    assert_eq!(doubted.only_for(every), doubted, "показывать ещё есть кому");
+
+    let failed = known.with(question.clone(), Told::Exact(None));
+    assert_eq!(failed.settled(&question), Some(None));
+    let doubted = failed.with(question.clone(), Told::NotReady);
+    assert_eq!(doubted.settled(&question), None);
+    assert_eq!(doubted.told(&question), Told::NotReady);
 }
 
 /// Две службы взяли один снимок и ответили по очереди. В наборе оба ответа, версия у него новая, а порядок ответов ничего не

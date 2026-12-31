@@ -82,9 +82,30 @@ fn written(
     written_with(project, seconds, waits_for_the_break, &foretold)
 }
 
+/// То же о монтаже, где никто не падает: пути камеры в нём известны такие.
+pub(super) fn written_along(
+    project: &Project,
+    paths: ReadyPaths,
+) -> (Result<(), Stop>, Vec<String>) {
+    let calm = |timeline: &Timeline, _: &ExportSettings| {
+        PhysicsWatch::of_sound(timeline, MediaRange::new(MediaTime::ZERO, MediaTime::ZERO))
+    };
+    written_of((project, paths), FIRST_SECOND, false, &calm)
+}
+
 /// То же, но за чем следить заранее, решает `foretell`.
 fn written_with(
     project: &Project,
+    seconds: Range<f64>,
+    waits_for_the_break: bool,
+    foretell: &dyn Fn(&Timeline, &ExportSettings) -> PhysicsWatch,
+) -> (Result<(), Stop>, Vec<String>) {
+    let paths = ReadyPaths::default();
+    written_of((project, paths), seconds, waits_for_the_break, foretell)
+}
+
+fn written_of(
+    (project, paths): (&Project, ReadyPaths),
     seconds: Range<f64>,
     waits_for_the_break: bool,
     foretell: &dyn Fn(&Timeline, &ExportSettings) -> PhysicsWatch,
@@ -106,7 +127,7 @@ fn written_with(
         &gpu(),
         &task,
         (project, &Knowledge::default()),
-        ReadyPaths::default(),
+        paths,
         &HashSet::new(),
         &SoundAutomation::default(),
         &AtomicBool::new(false),

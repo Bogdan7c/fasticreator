@@ -75,6 +75,12 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
                  finish, then try again."
             );
         }
+        EngineRefusal::NotSteadied { clip, .. } => {
+            return format!(
+                "“{clip}” is not stabilized yet, and in the file it would shake. Select this clip, let its stabilization finish, or turn it off, \
+                 then try again."
+            );
+        }
         EngineRefusal::Cancelled => "Cancelled.",
     };
     words.to_owned()
@@ -164,6 +170,11 @@ mod tests {
         assert!(
             covered.starts_with("What passes in front of “Dancer” is not ready"),
             "{covered}"
+        );
+        let shaky = words(EngineError::NotSteadied { clip });
+        assert!(
+            shaky.starts_with("“Dancer” is not stabilized yet"),
+            "{shaky}"
         );
     }
 

@@ -2,6 +2,7 @@
 //! переводом точек, по которому едут титры, маски и ручки.
 use super::timeline::to_media_time;
 use crate::model::{
+    ids::MediaId,
     knowledge::{Knowledge, Told},
     mask::MaskVector,
     project::Project,
@@ -13,8 +14,8 @@ use crate::model::{
 };
 use media_engine::{
     steady::{
-        Filmed, HeldFrame, Hold, Steadied, SteadyBy, SteadyNeed, SteadyShelf, SteadyWish,
-        steady_known,
+        CameraPath, EdgePart, Filmed, HeldFrame, Hold, KnownPath, Steadied, SteadyBy, SteadyNeed,
+        SteadyShelf, SteadyWish, steady_known,
     },
     time::MediaRange,
 };
@@ -136,6 +137,13 @@ impl SteadyAsk {
             .collect()
     }
 
+    /// Просьбы только об этом файле.
+    pub fn all_about(project: &Project, source: MediaId) -> impl Iterator<Item = Self> {
+        let orders = project.steady_orders().into_iter();
+        let orders = orders.filter(move |order| order.source == source);
+        orders.filter_map(|order| Self::of(project, &order))
+    }
+
     /// Отпечаток. Два одинаковых — один и тот же ответ: и просят о том же, и файл всё тот же.
     pub fn print(&self) -> u64 {
         self.with_file(self.need.print())
@@ -151,6 +159,50 @@ impl SteadyAsk {
         let mut whole = DefaultHasher::new();
         (print, self.question.file).hash(&mut whole);
         whole.finish()
+    }
+}
+
+/// Просьба вместе со своими отпечатками. Считают их один раз: у предмета, который держат, в просьбу входит весь его путь. Копия дешёвая.
+#[derive(Clone, Debug)]
+pub struct PrintedAsk {
+    ask: Arc<SteadyAsk>,
+    print: u64,
+    motion: Option<u64>,
+}
+
+impl From<SteadyAsk> for PrintedAsk {
+    fn from(ask: SteadyAsk) -> Self {
+        Self {
+            print: ask.print(),
+            motion: ask.motion(),
+            ask: Arc::new(ask),
+        }
+    }
+}
+
+impl PrintedAsk {
+    pub fn question(&self) -> &SteadyQuestion {
+        &self.ask.question
+    }
+
+    pub fn need(&self) -> &SteadyNeed {
+        &self.ask.need
+    }
+
+    /// См. [`SteadyAsk::print`].
+    pub const fn print(&self) -> u64 {
+        self.print
+    }
+
+    /// См. [`SteadyAsk::motion`].
+    pub const fn motion(&self) -> Option<u64> {
+        self.motion
+    }
+
+    /// Та же ли это просьба, а не такая же.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_the_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.ask, &other.ask)
     }
 }
 
@@ -179,20 +231,25 @@ impl ReadyPaths {
     pub fn known_to(project: &Project, knowledge: &Knowledge) -> Self {
         let known = knowledge.steady_pictures();
         let orders = project.steady_orders().into_iter();
-        let told = orders.filter_map(|order| {
-            let told = known.told(&project.steady_question(order)?);
-            Some((
-                order,
-                told.and_then(|picture| path_in(&picture).map(Arc::clone)),
-            ))
+        let told = orders.map(|order| {
+            let question = project.steady_question(order);
+            let question = question.filter(|_| can_be_answered(project, &order));
+            let told = question.map(|question| known.told(&question));
+            let told = told.map(|told| told.and_then(|own| path_in(&own).map(Arc::clone)));
+            (order, told.unwrap_or(settled(None)))
         });
         told.collect()
     }
 
-    pub(crate) fn get(&self, order: &SteadyOrder) -> Option<&Arc<Steadied>> {
+    /// Чем показать клип с такой просьбой. О просьбе здесь не слышали — значит, пути ещё нет: молча показать снятое и назвать его выправленным нельзя.
+    pub(crate) fn camera(&self, order: &SteadyOrder) -> CameraPath {
         let mut known = self.0.iter();
-        let (_, told) = known.find(|(known, _)| known == order)?;
-        told.peek()
+        let own = known.find(|(known, _)| known == order);
+        match own.map_or(&Told::NotReady, |(_, told)| told) {
+            Told::Exact(None) => CameraPath::AsFilmed,
+            Told::Exact(Some(path)) | Told::Rough(path) => CameraPath::Ready(Arc::clone(path)),
+            Told::NotReady => CameraPath::Awaited,
+        }
     }
 
     /// Чьи пути ещё не посчитаны: такие клипы показаны, как они сняты.
@@ -202,7 +259,8 @@ impl ReadyPaths {
     }
 
     /// Сколько путей есть чем показать.
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         let told = self.0.iter();
         told.filter(|(_, told)| told.peek().is_some()).count()
     }
@@ -227,27 +285,62 @@ impl FromIterator<(SteadyOrder, Told<Arc<Steadied>>)> for ReadyPaths {
     }
 }
 
+/// Есть ли на что отвечать: файл назван, и предмет, который держат, не пропал. Иначе клип показывают, как он снят, и ждать нечего.
+fn can_be_answered(project: &Project, order: &SteadyOrder) -> bool {
+    let source = project.media_source(order.source);
+    let has_file = source.is_some_and(|source| source.asset_path().is_some());
+    has_file
+        && match order.steadiness.mode() {
+            SteadyMode::Smooth | SteadyMode::Tripod => true,
+            SteadyMode::Object(object) => {
+                let has_size = source.is_some_and(|source| source.frame_size().is_some());
+                has_size && project.tracked_objects().get(object).is_some()
+            }
+        }
+}
+
 /// Пути монтажа, известные прямо сейчас: документу, а чего не знает он — полке замеров. Видео здесь не открывают. [`Told::NotReady`] — путь ещё не посчитан.
 pub(crate) fn known_paths(
     project: &Project,
     knowledge: &Knowledge,
     shelf: &SteadyShelf,
 ) -> ReadyPaths {
-    let asks = SteadyAsk::all_of(project).into_iter();
-    let told = asks.map(|SteadyAsk { question, need }| {
+    let orders = project.steady_orders().into_iter();
+    let told = orders.map(|order| {
+        let Some(SteadyAsk { question, need }) = SteadyAsk::of(project, &order) else {
+            return (order, settled(None));
+        };
         // Ответ уже есть, и он же стоит в окне: второй раз считать его незачем, даже если это отказ.
         let told = match knowledge.steady_pictures().settled(&question) {
-            Some(Told::Exact(answer)) => settled(answer.as_ref().and_then(path_in).map(Arc::clone)),
-            _ => found(steady_known(shelf, &[need]).0.remove(0)),
+            Some(answer) => settled(answer.and_then(path_in).map(Arc::clone)),
+            None => found(steady_known(shelf, &[need]).0.remove(0)),
         };
-        (question.order, told)
+        (order, told)
     });
     told.collect()
 }
 
-/// То, что нашлось готовым. Чего не нашлось, то ещё не посчитано.
-pub(crate) fn found(path: Option<Arc<Steadied>>) -> Told<Arc<Steadied>> {
-    path.map_or(Told::NotReady, |path| Told::Exact(Some(path)))
+/// То же по одной только полке: так пути ищут помощники, документа с ответами у них нет. Рядом — куски краёв, без которых картинку приближают сильнее.
+pub(crate) fn shelved_paths(project: &Project, shelf: &SteadyShelf) -> (ReadyPaths, Vec<EdgePart>) {
+    let orders = project.steady_orders();
+    let needs: Vec<_> = orders.iter().map(|order| need_of(project, order)).collect();
+    let (paths, lacking) =
+        steady_known(shelf, &needs.iter().flatten().cloned().collect::<Vec<_>>());
+    let mut paths = paths.into_iter();
+    let told = orders.into_iter().zip(&needs).map(|(order, need)| {
+        let path = need.as_ref().and_then(|_| paths.next());
+        (order, path.map_or(settled(None), found))
+    });
+    (told.collect(), lacking)
+}
+
+/// То, что нашлось на полке. Чего не нашлось, то ещё не посчитано; держаться не за что — это ответ, и другого не будет.
+fn found(path: KnownPath) -> Told<Arc<Steadied>> {
+    match path {
+        KnownPath::Ready(path) => settled(Some(path)),
+        KnownPath::Hopeless => settled(None),
+        KnownPath::Missing => Told::NotReady,
+    }
 }
 
 /// Окончательный ответ. `None` — не вышло: клип показывают, как он снят.
@@ -277,6 +370,8 @@ pub mod fake {
         pub measured: Vec<Filmed>,
         /// Сколько замера позади. `None` — мерят мгновенно.
         pub measuring: Option<f32>,
+        /// Сколько раз посреди замера рассказали о доле и спросили, нужен ли он ещё.
+        pub steps: usize,
         /// На что отвечали, по порядку. Последняя просьба стоит здесь, и пока на неё отвечают.
         pub asked: Vec<SteadyNeed>,
         /// Один ответ на все просьбы. `None` — работа только началась.

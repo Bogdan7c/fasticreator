@@ -21,7 +21,7 @@ use crate::{
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     sound_graphs::SoundGraphs,
-    steady_making::{ReadyPaths, found, needs_of},
+    steady_making::{ReadyPaths, shelved_paths},
     timeline::build_timeline,
     whole_montage::{Side, sources_within},
 };
@@ -36,7 +36,6 @@ use media_engine::{
     },
     reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
-    steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
 };
@@ -271,7 +270,9 @@ fn write_down(
     }
     written.map_err(|error| match error {
         // Номер клипа человеку ничего не говорит.
-        EngineError::NotCutOut { .. } | EngineError::NotCovered { .. } => {
+        EngineError::NotCutOut { .. }
+        | EngineError::NotCovered { .. }
+        | EngineError::NotSteadied { .. } => {
             eprintln!("export: {error}");
             Stop::Failed(refusal_in(project, &error).into())
         }
@@ -364,15 +365,9 @@ fn prepare(
     control: &Control,
     report: &mut dyn FnMut(f64),
 ) -> Result<(ReadyPaths, f64), Stop> {
-    let (orders, needs): (Vec<_>, Vec<_>) = needs_of(project).into_iter().unzip();
     // За пределом следит окно редактора: помощник про него не знает.
     let shelf = steady_shelf(u64::MAX);
-    let known = || {
-        let (paths, lacking) = steady_known(&shelf, &needs);
-        let ready = orders.iter().copied().zip(paths);
-        let ready = ready.map(|(order, path)| (order, found(path)));
-        (ready.collect::<ReadyPaths>(), lacking)
-    };
+    let known = || shelved_paths(project, &shelf);
     let mut spent = 0.0;
     let (ready, _) = known();
     let ExportSettings {
@@ -389,7 +384,8 @@ fn prepare(
         let lacks = lacks_masks(part, project, ready, &task.recipe, &is_wanted)?;
         lacks.ok_or(Stop::Cancelled)
     };
-    if ready.len() < needs.len() || lacks(ready)? {
+    let is_unsteady = ready.waiting().next().is_some();
+    if is_unsteady || lacks(ready)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -612,6 +608,9 @@ mod music_tests;
 #[cfg(test)]
 #[path = "physics_tests.rs"]
 mod physics_tests;
+#[cfg(test)]
+#[path = "unsteady_tests.rs"]
+mod unsteady_tests;
 
 #[cfg(test)]
 mod tests {

@@ -49,6 +49,12 @@ impl Bench {
         self.acts(self.owner, "variant.remove", input).unwrap();
     }
 
+    /// Дальше человек правит эту ветку.
+    pub(super) fn goes_to(&self, variant: VariantId) {
+        let input = json!({ "variant": variant.0 });
+        self.acts(self.owner, "variant.choose", input).unwrap();
+    }
+
     fn stock(&self) -> &Stock {
         &self.stock
     }
@@ -72,7 +78,12 @@ impl Bench {
     fn until(&self, what: &str, is_so: impl Fn(&Stock) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !is_so(&self.stock) {
-            assert!(Instant::now() < deadline, "не дождались: {what}");
+            assert!(
+                Instant::now() < deadline,
+                "не дождались: {what}; начато {:?}, брошено {:?}",
+                self.begun(),
+                self.stock.left.lock().unwrap()
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -333,9 +344,9 @@ fn another_project_begins_from_nothing() {
 fn a_branch_that_is_gone_does_not_take_its_work_along() {
     let bench = Bench::stocking(0);
     let stock = bench.stock();
-    let mut others: Vec<VariantId> = ["One", "Two", "Three"]
+    let mut others = ["One", "Two", "Three"]
         .map(|name| bench.branch(name))
-        .into();
+        .to_vec();
     stock.holds.store(true, Ordering::SeqCst);
     stock.is_for_newest.store(true, Ordering::SeqCst);
     bench.opens_stock();
@@ -347,15 +358,19 @@ fn a_branch_that_is_gone_does_not_take_its_work_along() {
             stock.left.lock().unwrap().len() == count - 1
         });
     };
+    // Для которой взялись, знает только сама служба: круг мог начаться раньше, чем завели последнюю.
+    let customer = || *stock.customers.lock().unwrap().last().unwrap();
     begun(1);
-    let last = others.remove(0);
-    for (gone, other) in others.into_iter().rev().enumerate() {
-        bench.removes(other);
-        begun(gone + 2);
+    for number in 2..4 {
+        let gone = customer();
+        bench.removes(gone);
+        others.retain(|own| *own != gone);
+        begun(number);
+        assert!(others.contains(&customer()), "взялись не для живой ветки");
     }
     // Последняя уходит, когда дело не нужно уже никому.
     stock.urgent.lock().unwrap().push("nothing");
-    bench.removes(last);
+    bench.removes(customer());
     bench.until("ухода", |stock| stock.left.lock().unwrap().len() == 3);
     for number in 1..5 {
         bench.edits_beside(number);
