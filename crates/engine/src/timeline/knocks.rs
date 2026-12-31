@@ -160,10 +160,22 @@ impl<'a> Sound<'a> {
     }
 }
 
+/// Отметка таких номеров и сколько бит в них отдано номеру удара.
+const OWN: u64 = 1 << 63;
+const NUMBERS: u32 = 20;
+
 /// Номер, которого нет ни у одного клипа документа: свои номера он раздаёт подряд от единицы.
 pub(super) const fn id_of(clip: u64, number: usize) -> u64 {
-    const OWN: u64 = 1 << 63;
-    OWN | clip << 20 | number as u64
+    OWN | clip << NUMBERS | number as u64
+}
+
+/// Чей это удар и какой по счёту. `None` — номер обычный.
+pub(crate) const fn origin_of(id: u64) -> Option<(ClipId, u64)> {
+    if id & OWN == 0 {
+        return None;
+    }
+    let clip = ClipId::from_value((id & !OWN) >> NUMBERS);
+    Some((clip, id & ((1 << NUMBERS) - 1)))
 }
 
 /// Одна и та же громкость от начала до конца.

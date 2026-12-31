@@ -9,7 +9,8 @@
 //! | `studio` | Поток, который держит тяжёлое между просьбами и отпускает, когда просить перестали |
 //! | `montages` | Монтаж одной версии, собранный так, как для файла, и чего ему не хватает |
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
-//! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes` |
+//! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes`, `sound.measure`, `sound.events`, `sound.route` |
+//! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //!
@@ -22,6 +23,7 @@ pub mod input;
 mod measures;
 mod montages;
 mod pictures;
+mod sound_works;
 mod sounds;
 mod studio;
 #[cfg(test)]
@@ -35,6 +37,7 @@ use frames::FrameCraft;
 use kernel::{Prepared, Resources, Wanted, reasons};
 use pictures::{PictureMade, PictureWork};
 use protocol::{Capability, Refusal, RefusalCode, Right};
+use sound_works::{SoundMade, SoundWork};
 use sounds::SoundCraft;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
@@ -124,7 +127,7 @@ impl Resources for MediaResources {
             frames::FRAME => {
                 let (bytes, order) = frames::order(wanted, &self.limits)?;
                 Ok(Prepared::new(bytes, move |stop| {
-                    let order = PictureWork::Frame(order);
+                    let order = PictureWork::Frame(Box::new(order));
                     match self.frames.make(order, self.workshop.kit()?, stop)? {
                         PictureMade::Lent(supply) => Ok(supply),
                         PictureMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
@@ -134,7 +137,11 @@ impl Resources for MediaResources {
             sounds::SOUND => {
                 let (bytes, order) = sounds::order(wanted, &self.limits)?;
                 Ok(Prepared::new(bytes, move |stop| {
-                    self.sounds.make(order, self.workshop.kit()?, stop)
+                    let order = SoundWork::Sound(order);
+                    match self.sounds.make(order, self.workshop.kit()?, stop)? {
+                        SoundMade::Lent(supply) => Ok(supply),
+                        SoundMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
+                    }
                 }))
             }
             other => Err(Refusal::new(RefusalCode::UnknownOperation)

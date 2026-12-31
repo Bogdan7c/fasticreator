@@ -3,6 +3,7 @@ mod branches;
 mod diagnostics;
 mod exports;
 mod frames;
+mod hearing;
 mod measures;
 mod prices;
 mod sounds;
@@ -71,20 +72,19 @@ impl Workshop for TestShop {
 }
 
 /// Чтения о программе и о картинке со звуком: порт у ядра один.
-struct BothReadings(Arc<Diagnostics>, Arc<MediaResources>);
+struct AllOwn(Vec<Arc<dyn Readings>>);
 
-impl BothReadings {
+impl AllOwn {
     fn owner_of(&self, query: &str) -> &dyn Readings {
-        let is_own = Readings::list(&*self.1).iter().any(|own| own.id == query);
-        if is_own { &*self.1 } else { &*self.0 }
+        let mut owners = self.0.iter();
+        let own = owners.find(|own| own.list().iter().any(|own| own.id == query));
+        &**own.unwrap_or(&self.0[0])
     }
 }
 
-impl Readings for BothReadings {
+impl Readings for AllOwn {
     fn list(&self) -> Vec<Capability> {
-        let mut all = self.0.list();
-        all.extend(Readings::list(&*self.1));
-        all
+        self.0.iter().flat_map(|own| own.list()).collect()
     }
 
     fn ready(&self, query: &str) -> Result<(), Refusal> {
@@ -189,7 +189,10 @@ impl Bench {
             identities: Arc::new(Counted::default()),
             actions: exports.clone(),
             resources: resources.clone(),
-            readings: Arc::new(BothReadings(diagnostics.clone(), resources.clone())),
+            readings: Arc::new(AllOwn(vec![
+                diagnostics.clone(),
+                resources.clone(),
+            ])),
         };
         let opened = Opened {
             document: project,

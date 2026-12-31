@@ -189,14 +189,16 @@ enum DevelopedBecause {
 
 /// Кому понадобился другой вид цвета.
 #[derive(Clone, Copy, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
 enum ConvertedBecause {
     /// Следующая стадия считает только в этом виде.
-    StepNeeds,
+    #[serde(rename = "step_needs")]
+    Step,
     /// Клип ложится на холст, а холст хранит сигнал экрана.
-    CanvasNeeds,
+    #[serde(rename = "canvas_needs")]
+    Canvas,
     /// Картинку складывают с другой или кладут под маску, и обе должны быть в одном виде.
-    MixNeeds,
+    #[serde(rename = "mix_needs")]
+    Mix,
 }
 
 /// Точки глубокого захвата, у которых есть своя стадия.
@@ -460,9 +462,9 @@ impl From<Development> for DevelopedBecause {
 impl From<Conversion> for ConvertedBecause {
     fn from(because: Conversion) -> Self {
         match because {
-            Conversion::StepNeeds => Self::StepNeeds,
-            Conversion::CanvasNeeds => Self::CanvasNeeds,
-            Conversion::MixNeeds => Self::MixNeeds,
+            Conversion::StepNeeds => Self::Step,
+            Conversion::CanvasNeeds => Self::Canvas,
+            Conversion::MixNeeds => Self::Mix,
         }
     }
 }
@@ -494,5 +496,6 @@ pub(super) fn described() -> Capability {
         "Путь цвета кадра или одного клипа: как прочитан файл, каждая правка и каждый перевод цвета по порядку, вид цвета и причина, \
          а в конце — экран и файл. Стадии записывает сам рисовальщик, пока рисует этот кадр.",
         Right::ReadFrames,
+        &super::ABOUT_FRAME,
     )
 }

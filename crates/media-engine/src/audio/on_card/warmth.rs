@@ -10,7 +10,8 @@ use super::{
     workshop::TrackGraph,
 };
 use crate::timeline::AudioFormat;
-use sound::{Lasting, Onset, PlayedScore, Timing, TimingRequest};
+use sound::{Event, Lasting, Onset, PlayedScore, Timing, TimingRequest};
+use std::ops::Range;
 
 /// Время графа для этой партитуры.
 pub(super) fn measure(
@@ -43,6 +44,11 @@ impl TrackGraph {
     /// решает, где кончается звук.
     pub fn timing(&self, format: AudioFormat) -> Result<Timing, GraphFailure> {
         measure(self, &played(self, format), format)
+    }
+
+    /// Удары и ноты, которые начинаются на отсчётах `within` проекта: та же партитура, по которой считают узлы.
+    pub fn events(&self, format: AudioFormat, within: Range<i64>) -> Vec<Event> {
+        played(self, format).events(within)
     }
 
     /// Какой проход какие места буферов читает и пишет, если играть граф в этом формате: фактический путь звука

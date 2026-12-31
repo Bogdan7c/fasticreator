@@ -2,7 +2,11 @@
 use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
-    model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
+    model::{
+        knowledge::KnowledgeRevision,
+        project::Place,
+        time::TimeRange,
+    },
     plan::Purpose,
     smooth_frames::SmoothRecipe,
     solids::SolidsWorks,
@@ -12,7 +16,11 @@ use crate::{
 };
 use kernel::{Frozen, ProjectTurn, reasons};
 use media_engine::{
-    denoise::NoiseLook, detail::DetailLook, error::EngineError, stacks::Lack, time::MediaRange,
+    denoise::NoiseLook,
+    detail::DetailLook,
+    error::EngineError,
+    stacks::Lack,
+    time::MediaRange,
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantId};
 use std::{
@@ -75,8 +83,11 @@ impl Looks {
 #[derive(Default)]
 pub(super) struct Montages {
     solids: Option<SolidsWorks>,
-    last: Option<(Key, Vec<(Show, Arc<WholeMontage>)>)>,
+    last: Option<(Key, Views)>,
 }
+
+/// Виды одной версии: картинка с каким-то взглядом или звук.
+type Views = Vec<(Show, Arc<WholeMontage>)>;
 
 impl Montages {
     pub fn ready(
@@ -177,6 +188,9 @@ impl Lacking {
     pub const STEADY_PATH: &str = "steady_path";
     /// Минута голоса ещё не вычищена: она звучит с шумом.
     pub const CLEAN_VOICE: &str = "clean_voice";
+
+    /// Физика не посчиталась: ударов, на которые отвечает звук, нет.
+    pub const STRIKES: &str = "strikes";
 
     /// Чего не хватает клипам этого отрезка.
     pub fn of(montage: &WholeMontage, within: MediaRange) -> Self {

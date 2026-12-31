@@ -63,12 +63,16 @@ struct PlaceInput {
 }
 
 /// Подробностей, которых хватает на вопрос «что с картинкой», а ответ остаётся коротким.
+const USUAL: NonZeroU16 = NonZeroU16::new(32).unwrap();
+/// Больше столбцов волны в ответе не бывает: он обязан остаться коротким.
+const MOST_COLUMNS: NonZeroU16 = NonZeroU16::new(512).unwrap();
+
 const fn usual_levels() -> NonZeroU16 {
-    NonZeroU16::new(32).unwrap()
+    USUAL
 }
 
 const fn usual_columns() -> NonZeroU16 {
-    NonZeroU16::new(32).unwrap()
+    USUAL
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -163,7 +167,7 @@ impl Question {
             place: place.map(order).transpose()?,
             picture: order(input.look)?,
             levels: usize::from(input.levels.get().min(256)),
-            columns: input.columns.min(NonZeroU16::new(512).unwrap()).into(),
+            columns: input.columns.min(MOST_COLUMNS).into(),
         })
     }
 
@@ -256,6 +260,7 @@ pub(super) fn described() -> Capability {
         "Цветовые приборы числами: гистограмма, волна, векторскоп и доля обрезанного. Стадию выбирает look, место — place. Считает \
          видеокарта, теми же счётчиками, по которым приборы рисует окно.",
         Right::ReadFrames,
+        &super::ABOUT_FRAME,
     )
 }
 

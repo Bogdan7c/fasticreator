@@ -8,11 +8,13 @@ const HD: PixelSize = PixelSize {
     height: 360,
 };
 
-/// Файл без сжатия с потерями: `tags` — пометки цвета.
+/// Файл без сжатия с потерями: `tags` — пометки цвета, как их зовёт фильтр `setparams`.
 fn film(name: &str, size: &str, tags: &str) -> PathBuf {
     media(
         name,
-        &format!("-f lavfi -i color=0x804020:s={size}:r=30:d=1,format=yuv420p -c:v ffv1 {tags} "),
+        &format!(
+            "-f lavfi -i color=0x804020:s={size}:r=30:d=1,format=yuv420p,setparams={tags} -c:v ffv1"
+        ),
     )
 }
 
@@ -99,9 +101,9 @@ fn every_property_of_a_file_says_where_it_came_from() {
     );
 
     let hdr = of(
-        "tagged-pq.mkv",
+        "set-pq.mkv",
         "640x360",
-        "-colorspace bt2020nc -color_primaries bt2020 -color_trc smpte2084 -color_range tv",
+        "range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084",
     );
     assert_eq!(read(hdr.matrix), ("bt2020", ColourGround::FileTag));
     assert_eq!(read(hdr.range), ("limited", ColourGround::FileTag));
@@ -110,9 +112,10 @@ fn every_property_of_a_file_says_where_it_came_from() {
     assert_eq!(hdr.tone, "hdr");
 
     let odd = of(
-        "tagged-gamma28.mkv",
+        "set-gamma28.mkv",
         "640x360",
-        "-colorspace bt709 -color_primaries bt470bg -color_trc gamma28 -color_range pc",
+        // Диапазон называют и кодеру: без этого ffmpeg сам переводит картинку в обычный.
+        "range=pc:colorspace=bt709:color_primaries=bt470bg:color_trc=bt470bg -color_range pc",
     );
     assert_eq!(read(odd.range), ("full", ColourGround::FileTag));
     assert_eq!(
@@ -138,11 +141,7 @@ fn every_property_of_a_file_says_where_it_came_from() {
 /// Профиль, назначенный материалу, важнее пометок файла, и это сказано.
 #[test]
 fn a_profile_of_the_shot_beats_the_tags() {
-    let file = film(
-        "tagged-709.mkv",
-        "640x360",
-        "-colorspace bt709 -color_trc bt709",
-    );
+    let file = film("set-709.mkv", "640x360", "colorspace=bt709:color_trc=bt709");
     let mut clip = shown(1, file, Vec::new());
     if let VisualContent::Media(segment) = &mut clip.content {
         segment.profile = Some(color::Profile::SLog3);
@@ -159,13 +158,7 @@ fn a_profile_of_the_shot_beats_the_tags() {
 /// Обычное видео один к одному идёт прямым путём, а уменьшенное — через свет.
 #[test]
 fn a_plain_film_goes_straight_until_it_is_resized() {
-    let tagged = || {
-        film(
-            "tagged-709.mkv",
-            "640x360",
-            "-colorspace bt709 -color_trc bt709",
-        )
-    };
+    let tagged = || film("set-709.mkv", "640x360", "colorspace=bt709:color_trc=bt709");
     let straight = path_at(vec![vec![shown(1, tagged(), Vec::new())]], HD);
     assert_eq!(source_of(&straight).1, Development::Straight);
     let steps: Vec<_> = straight.iter().map(|stage| &stage.step).collect();
@@ -200,11 +193,7 @@ fn effects_stand_in_order_with_the_conversions_they_ask_for() {
         own(12, effect("gaussian_blur", &[("radius", 12.0)])),
         own(13, effect("monochrome", &[])),
     ];
-    let file = film(
-        "tagged-709.mkv",
-        "640x360",
-        "-colorspace bt709 -color_trc bt709",
-    );
+    let file = film("set-709.mkv", "640x360", "colorspace=bt709:color_trc=bt709");
     let path = path_at(vec![vec![shown(7, file, effects)]], HD);
     assert!(path.iter().all(|stage| stage.clip == [7]));
     let mut order = Vec::new();

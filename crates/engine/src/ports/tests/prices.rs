@@ -7,7 +7,6 @@ use super::{
 use crate::ports::{
     frames::{self, FrameCraft},
     sounds::{self, SoundCraft},
-    studio::Craft,
 };
 use kernel::{Frozen, Wanted};
 use std::sync::atomic::AtomicBool;
@@ -138,7 +137,7 @@ fn a_sound_nobody_waits_for_is_dropped_halfway() {
     let mut craft = SoundCraft::new();
     let mut whole = || {
         let begun = Instant::now();
-        let whole = craft.make(order().unwrap().1, kit(), &AtomicBool::new(false));
+        let whole = craft.hand(order().unwrap().1, &kit(), &AtomicBool::new(false));
         assert!(whole.is_ok());
         begun.elapsed()
     };
@@ -151,7 +150,7 @@ fn a_sound_nobody_waits_for_is_dropped_halfway() {
             std::thread::sleep(soon);
             stop.store(true, Ordering::Release);
         });
-        craft.make(order().unwrap().1, kit(), &stop)
+        craft.hand(order().unwrap().1, &kit(), &stop)
     });
     assert!(closing(made));
 }

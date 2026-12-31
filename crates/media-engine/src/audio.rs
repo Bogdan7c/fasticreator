@@ -48,10 +48,11 @@ pub(crate) use master::lookahead;
 pub(crate) use on_card::Tidiness;
 pub use on_card::{
     FaultReason, FilePace, GraphFailure, GraphReport, GraphSettings, LatePolicy, LivePace,
-    NodeFault, NodeShelf, NodeTrial, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop, Store,
-    TrackGraph, Urgency,
+    NodeFault, NodeShelf, NodeTrial, PassRole, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop,
+    Store, TrackGraph, Urgency,
 };
 pub use soft_edge::SoftEdge;
+pub(crate) use true_peak::TruePeak;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;

@@ -51,8 +51,8 @@ enum Work {
     Looking(Shot),
     Counting {
         shot: Shot,
-        own: Pending<Tones>,
-        sample: Pending<Tones>,
+        own: Box<Pending<Tones>>,
+        sample: Box<Pending<Tones>>,
     },
 }
 
@@ -165,8 +165,8 @@ impl SampleDesk {
                 (Some((_, own)), Some(sample)) => {
                     self.work = Some(Work::Counting {
                         shot,
-                        own: worker.painter.tones(own)?,
-                        sample: worker.painter.tones(&sample.own)?,
+                        own: Box::new(worker.painter.tones(own)?),
+                        sample: Box::new(worker.painter.tones(&sample.own)?),
                     });
                 }
             },

@@ -10,9 +10,9 @@ use protocol::{Refusal, Value};
 use std::sync::atomic::AtomicBool;
 
 pub(super) enum PictureWork {
-    Frame(FrameOrder),
-    ColourPath(colour::Question),
-    Scopes(scopes::Question),
+    Frame(Box<FrameOrder>),
+    ColourPath(Box<colour::Question>),
+    Scopes(Box<scopes::Question>),
 }
 
 /// Что вышло. Просивший знает, чего ждал.
@@ -32,7 +32,7 @@ impl Craft for FrameCraft {
         stop: &AtomicBool,
     ) -> Result<PictureMade, Refusal> {
         match order {
-            PictureWork::Frame(order) => self.hand(order, &kit, stop).map(PictureMade::Lent),
+            PictureWork::Frame(order) => self.hand(*order, &kit, stop).map(PictureMade::Lent),
             PictureWork::ColourPath(question) => {
                 question.answer(self, &kit, stop).map(PictureMade::Told)
             }

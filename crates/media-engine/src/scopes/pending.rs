@@ -6,12 +6,15 @@ use std::time::Duration;
 /// Дольше видеокарта один кадр не считает: значит, она не отвечает вовсе. Не настройка: это не скорость, а признак беды.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// Как прочитать числа из байтов видеокарты.
+type Reading<T> = Box<dyn Fn(&[u8]) -> T + Send>;
+
 /// Ответ придёт через кадр-другой. Поток окна спрашивает и никогда не ждёт.
 pub struct Pending<T> {
     gpu: Gpu,
     numbers: Download,
     submission: Submission,
-    read: Box<dyn Fn(&[u8]) -> T + Send>,
+    read: Reading<T>,
 }
 
 impl<T> Pending<T> {

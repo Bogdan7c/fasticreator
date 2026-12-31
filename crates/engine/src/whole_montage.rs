@@ -148,6 +148,12 @@ impl WholeMontage {
         self.side != Side::Sound && self.uses(within, &self.unsteady)
     }
 
+    /// Не хватает ли звуку до момента `until` ударов: видеокарта отказала, и физику бросили на полдороге. Звук, который о предметах не
+    /// знает, об этом и не спрашивает.
+    pub fn lacks_strikes(&self, until: Time) -> bool {
+        lacks_strikes(&self.plan, until)
+    }
+
     fn uses(&self, within: TimeRange, sources: &HashSet<MediaId>) -> bool {
         let mut is_used = false;
         if !sources.is_empty() {
@@ -158,6 +164,20 @@ impl WholeMontage {
         }
         is_used
     }
+}
+
+fn lacks_strikes(plan: &PlaybackPlan, until: Time) -> bool {
+    let montage = plan.montage();
+    let tracks = montage.visual().tracks().iter();
+    let mut clips = tracks
+        .chain(montage.audio().tracks())
+        .flat_map(|track| track.clips());
+    let hears = clips.any(|clip| {
+        let knocks = clip.physics().is_some_and(|own| own.sound().is_some());
+        knocks || clip.performance().is_some_and(|own| own.hits().is_some())
+    });
+    let bodies = plan.bodies();
+    hears && bodies.is_some_and(|bodies| !bodies.is_ready_until(until))
 }
 
 /// Называет каждый материал отрезка, от которого зависит эта сторона монтажа, спускаясь и в составные клипы. Внутри
@@ -254,13 +274,46 @@ fn sources_of_hits(
 mod tests {
     use super::*;
     use crate::model::{
+        knowledge::Told,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        physics::Physics,
+        physics::{Bodies, Physics},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed},
+        test_support_bodies::TellsRide,
     };
     use crate::music_tests::{after, clip_named, falling, opened};
+    use crate::plan::{World, WorldMaker};
     use crate::test_support::DirectEdits;
     use serde_json::json;
+    use std::sync::Arc;
+
+    /// Физика, которую видеокарта так и не посчитала.
+    struct Stuck;
+
+    impl WorldMaker for Stuck {
+        fn bodies_of(&self, _: World) -> Arc<dyn Bodies> {
+            Arc::new(TellsRide(Told::NotReady))
+        }
+    }
+
+    /// Барабан ждёт ударов, а их не посчитали: о пропаже сказано. Без барабана и пропадать нечему.
+    #[test]
+    fn strikes_that_were_never_counted_are_missed_only_by_those_who_answer_them() {
+        let project = opened(falling());
+        let lacks = |project: &Project, worlds: Option<Arc<dyn WorldMaker>>| {
+            let knowledge = Knowledge::default();
+            let plan = PlaybackPlan::snapshot_with(project, &knowledge, worlds).unwrap();
+            lacks_strikes(&plan, plan.duration())
+        };
+        assert!(lacks(&project, Some(Arc::new(Stuck))));
+        assert!(!lacks(&project, None), "физики не просили");
+        let players =
+            ["Барабан", "Капель"].map(|name| crate::music_tests::wire(clip_named(&project, name)));
+        let quiet = after(
+            &project,
+            json!([{"op": "clip.delete", "input": {"clips": players}}]),
+        );
+        assert!(!lacks(&quiet, Some(Arc::new(Stuck))));
+    }
 
     /// Ящик падает, барабан отвечает на удар, а рядом лежат два потерянных ролика. Звуку важен только тот, с которым ящик
     /// может столкнуться.

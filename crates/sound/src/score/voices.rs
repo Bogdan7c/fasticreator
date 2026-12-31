@@ -4,7 +4,7 @@
 //! старый из звучащих, и тот стихает за `fade`. Кого вытеснили на его же первом отсчёте, того не было вовсе. Стихающих
 //! тоже не больше `most`: следующий обрывает самого старого из них. Считается это по всей партитуре сразу, поэтому от
 //! нарезки на блоки и от места старта не зависит.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, ops::Range};
 
 /// Плавный край: доля громкости меняется за `frames` отсчётов начиная с `from`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +82,15 @@ impl<T> Voices<T> {
 
     pub(super) fn all(&self) -> &[Voice<T>] {
         &self.list
+    }
+
+    /// Голоса, которые начинаются на этих отсчётах. Вытесненных в тот же миг в списке нет: их убрали при рассадке.
+    pub(super) fn began(&self, within: &Range<i64>) -> impl Iterator<Item = &Voice<T>> {
+        let from = self
+            .list
+            .partition_point(|voice| voice.frame < within.start);
+        let own = self.list[from..].iter();
+        own.take_while(move |voice| voice.frame < within.end)
     }
 
     /// Голоса, которые слышны на отсчётах `first..first + frames`.
