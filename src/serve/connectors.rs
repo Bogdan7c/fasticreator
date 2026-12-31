@@ -237,14 +237,19 @@ impl Desk {
     }
 }
 
-fn line_of(one: &ConnectorView) -> String {
+pub(super) fn line_of(one: &ConnectorView) -> String {
     let connector = &one.connector;
     let level = one.access.as_ref().map(|access| level_word(access.level));
+    // При роли ступени нет: свои выдачи — только то, что поверх неё.
+    let rights = match &one.role {
+        Some(role) => format!("role {role}"),
+        None => level.unwrap_or("custom rights").to_owned(),
+    };
     let mut words = vec![
         connector.id.to_string(),
         connector.name.clone(),
         profile_word(connector.profile).to_owned(),
-        level.unwrap_or("custom rights").to_owned(),
+        rights,
     ];
     if !connector.is_on {
         words.push("disconnected".to_owned());
