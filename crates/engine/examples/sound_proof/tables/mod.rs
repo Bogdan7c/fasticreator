@@ -1,47 +1,39 @@
-//! Сколько стоит граф звука и успевает ли он к сроку: процессор против видеокарты, один голос и много, видеокарта
-//! свободна и занята.
+//! Прежние таблицы: сколько стоит граф звука сам по себе и успевает ли он к сроку. Процессор против видеокарты, один голос и много,
+//! видеокарта свободна и занята.
 //!
-//! Мерит тот же путь, которым звук идёт в плеере: дорожка с графом, микшер, блоки по расписанию. Звуковая карта не
-//! нужна, в колонках тихо. Вторая таблица — то же для многих дорожек, у каждой свой граф. Третья — инструменты и
-//! обработки по одному, четвёртая — набросок ролика целиком, в самом густом его месте. Запуск:
-//! `cargo run --release -p media-engine --example sound_graph_cost [секунд на строку] [отсчётов в блоке] [таблица] [блоков вперёд]`.
-//! Таблица одна из `voices`, `tracks`, `nodes`, `song`, `route`; без неё или с `all` — все.
+//! Микшер здесь зовут по расписанию напрямую, без проигрывателя и запаса: видно цену одного графа, а не всего пути. Первая таблица — голоса,
+//! вторая — дорожки, у каждой свой граф, третья — инструменты и обработки по одному, четвёртая — набросок ролика целиком, в самом густом его
+//! месте.
 //!
 //! «Из них ждал карту» — среднее на кусок время, когда поток звука стоял и ждал ответа. Остальное он считал сам. Ожидание
 //! лечит больший запас блоков вперёд, а счёт — нет.
 //!
 //! «Звук через» — сколько прошло от нажатия на «играть» до первого слышного куска. «Точный через» — когда в звуке проступили и
-//! хвосты того, что играло раньше места пуска: до этого он верен, но без них. Если в какой-нибудь строке звука не было вовсе,
-//! пример заканчивается ошибкой.
+//! хвосты того, что играло раньше места пуска: до этого он верен, но без них. Строка, в которой звука не было вовсе, названа отдельно.
 //!
-//! «Кадр» и «нейросеть» здесь изображает счёт на соседних полосах. Настоящую нагрузку — 4K-видео, физику, экспорт —
-//! даёт сам редактор: его запускают рядом, а замер идёт в строках «ничем».
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::print_stdout,
-    clippy::print_stderr
-)]
+//! «Кадр» и «нейросеть» здесь изображает счёт на соседних полосах. Настоящую нагрузку дают сцены.
 mod instruments;
 mod measure;
-#[path = "../../../sound/samples/sketch/mod.rs"]
+#[path = "../../../../sound/samples/sketch/mod.rs"]
 mod sketch;
-mod toil;
 
+use crate::{
+    keys::{Keys, Table},
+    scenes::choices,
+    toil::{Load, Toiler},
+};
 use gpu::Lane;
 use measure::{Measured, Opening, Played, measure, milliseconds, montage, request_length};
 use media_engine::{
-    Gpu, Validation,
+    Gpu,
     audio::{AudioMixer, GraphSettings, SoundWorkshop, TrackGraph},
 };
 use sound::{Course, Graph, Id, Link, NodeKey, Origin, Passage, Point, ProjectTime, Score};
-use std::{cell::Cell, process::ExitCode, time::Duration};
-use toil::{Load, Toiler};
+use std::{cell::Cell, time::Duration};
 
 const RATE: u32 = 48_000;
 /// Столько отсчётов поток звука просит за раз.
 const REQUEST: u32 = 512;
-const USUAL_SECONDS: u32 = 3;
 const VOICES: [u32; 4] = [1, 32, 256, 1024];
 const TRACKS: [usize; 4] = [1, 8, 32, 64];
 const WAIT: Duration = Duration::from_secs(20);
@@ -95,20 +87,11 @@ fn show(workshop: &SoundWorkshop, voices: u32) -> TrackGraph {
     TrackGraph::new(workshop.prepare(&graph).unwrap(), score).unwrap()
 }
 
-fn number(position: usize, usual: u32) -> u32 {
-    std::env::args()
-        .nth(position)
-        .map_or(usual, |text| text.parse().expect("нужно число"))
-}
-
-fn main() -> ExitCode {
-    let mut settings = GraphSettings::default();
-    let requests = number(1, USUAL_SECONDS).max(1) * RATE / REQUEST;
-    settings.live.block_frames = number(2, settings.live.block_frames);
-    settings.live.blocks_ahead = number(4, settings.live.blocks_ahead);
-    let gpu = Gpu::headless(Validation::from_environment()).expect("нужен Vulkan 1.3");
-    let toiler = Toiler::new(&gpu);
-    println!("{}", gpu.card());
+/// Печатает названные таблицы. Отвечает, в скольких строках звука не было вовсе: человек нажал бы «играть» и ничего не услышал.
+pub fn print(gpu: &Gpu, keys: &Keys) -> u32 {
+    let settings = choices(keys).graph;
+    let requests = keys.length.as_secs_f64() * f64::from(RATE) / f64::from(REQUEST);
+    let toiler = Toiler::new(gpu);
     println!("Полоса звука: {:?}", gpu.lane_seat(Lane::Sound));
     println!(
         "Кусок {REQUEST} отсчётов, {:.2} мс; блок графа {}, вперёд {}, срок {:.0} мс\n",
@@ -118,42 +101,22 @@ fn main() -> ExitCode {
         milliseconds(settings.live.patience),
     );
     let bench = Bench {
-        gpu: &gpu,
+        gpu,
         toiler: &toiler,
         settings,
-        requests,
+        requests: requests as u32,
         silent_rows: Cell::new(0),
     };
-    let wanted = std::env::args().nth(3);
-    let is_wanted = |table: &str| {
-        wanted
-            .as_deref()
-            .is_none_or(|wanted| wanted == table || wanted == "all")
-    };
-    if is_wanted("voices") {
-        bench.print_voices();
+    for table in &keys.tables {
+        match table {
+            Table::Voices => bench.print_voices(),
+            Table::Tracks => bench.print_tracks(),
+            Table::Nodes => bench.print_nodes(),
+            Table::Song => bench.print_song(),
+            Table::Route => print_route(gpu, settings),
+        }
     }
-    if is_wanted("tracks") {
-        bench.print_tracks();
-    }
-    if is_wanted("nodes") {
-        bench.print_nodes();
-    }
-    if is_wanted("song") {
-        bench.print_song();
-    }
-    if is_wanted("route") {
-        print_route(&gpu, settings);
-    }
-    assert_eq!(gpu.complaints(), Vec::<String>::new());
-    let silent = bench.silent_rows.get();
-    if silent > 0 {
-        eprintln!(
-            "Строк, в которых звука не было вовсе: {silent}. Человек нажал бы «играть» и ничего не услышал."
-        );
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    bench.silent_rows.get()
 }
 
 struct Bench<'a> {

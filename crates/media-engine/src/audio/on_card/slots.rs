@@ -79,6 +79,16 @@ impl Slots {
         }
     }
 
+    /// Рейсы блоков, которые звучат после отсчёта `place` и ещё нужны.
+    pub(super) fn voyages_after(&self, place: i64) -> impl Iterator<Item = &Voyage> {
+        self.owners.iter().filter_map(move |owner| match owner {
+            Owner::Card(sent) if !sent.is_stale && sent.block.first_frame > place => {
+                Some(&*sent.voyage)
+            }
+            Owner::Card(_) | Owner::Nobody | Owner::Filler => None,
+        })
+    }
+
     pub(super) fn is_full(&self) -> bool {
         let is_free = |owner: &Owner| matches!(owner, Owner::Nobody);
         !self.owners.iter().any(is_free)

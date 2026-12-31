@@ -61,6 +61,8 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 document = { path = "../document", features = ["test-support"] }
 # Проверки с настоящей видеокартой и настоящими файлами.
 media-engine = { path = "../media-engine", features = ["test-support"] }
+# Примеру sound_proof нужна сборка монтажа целиком и подставной помощник.
+engine = { path = ".", features = ["test-support"] }
 
 [lints]
 workspace = true

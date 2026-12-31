@@ -1,6 +1,7 @@
 //! Звук без звуковой карты: её вызов зовут руками, а целый поток звука играет на подставной.
 use super::{
     callback::{Callback, CardControl},
+    intake::Intake,
     *,
 };
 use crate::test_support::{audio_clip, media, seconds, timeline};
@@ -9,6 +10,7 @@ use stand::{NO_CARD, RATE, StandCard, player_on, ramp_montage, wait_for};
 
 mod graph;
 mod guard;
+mod hauling;
 mod lock_free;
 mod restart;
 
@@ -19,7 +21,8 @@ fn callback(device_channels: usize) -> (Producer<f32>, Callback, Speakers) {
     speakers.set_soft_edge(SoftEdge::NONE);
     let control = Arc::new(CardControl::new());
     control.set_playing(true);
-    let callback = Callback::new(control, consumer, speakers.dial(), 48_000, device_channels);
+    let intake = Intake::new(consumer, speakers.dial());
+    let callback = Callback::new(control, intake, speakers.dial(), 48_000, device_channels);
     (producer, callback, speakers)
 }
 
@@ -381,7 +384,8 @@ fn sound_never_starts_or_breaks_off_with_a_click() {
         speakers.set_soft_edge(SoftEdge::new(length));
         let control = Arc::new(CardControl::new());
         control.set_playing(true);
-        let mut callback = Callback::new(control, consumer, speakers.dial(), RATE, 2);
+        let intake = Intake::new(consumer, speakers.dial());
+        let mut callback = Callback::new(control, intake, speakers.dial(), RATE, 2);
         let mut heard = Vec::new();
         let mut output = vec![0.0; period * 2];
         let mut fill = |callback: &mut Callback, times: usize| {
@@ -511,4 +515,55 @@ fn a_show_is_heard_only_while_it_sounds() {
     let silent = player_on(&card, crate::test_support::timeline(Vec::new()));
     silent.play(1.0);
     assert!(!silent.sounding()(), "звучать нечему");
+}
+
+/// Карта с другой частотой: место в монтаже то же, а отсчёты её собственные. И когда такая карта приходит на смену прежней посреди игры.
+#[test]
+fn a_card_of_another_rate_plays_the_very_same_place() {
+    const OTHER: u32 = 44_100;
+    let card = StandCard::default();
+    let player = player_on(&card, ramp_montage());
+    player.play(1.0);
+    let played = |hertz: u32| {
+        wait_for(|| {
+            let run = player.card_report().run?;
+            let is_long = u64::from(hertz) / 4 < run.frames;
+            (run.sample_rate == hertz && is_long).then_some(run)
+        })
+    };
+    played(RATE);
+    card.unplug();
+    wait_for(|| player.poll().device_error);
+    card.choose_rate(OTHER);
+    card.plug_back();
+    let run = played(OTHER);
+    // Громкость растёт на 0,1 в секунду: по последнему отсчёту видно, какое место монтажа играет карта.
+    let heard = f64::from(*card.played().last().unwrap()) * 10.0;
+    let told = player.card_report().run.unwrap().place() as f64 / f64::from(OTHER);
+    assert!(
+        (heard - told).abs() < 0.05,
+        "{heard} вместо {told}, {run:?}"
+    );
+    let position = player.position().as_secs_f64();
+    assert!((heard - position).abs() < 0.1, "{heard} против {position}");
+}
+
+/// Часы подставной карты можно пустить быстрее: звук тогда уходит вперёд системных часов на названную долю.
+#[test]
+fn a_hasty_card_takes_the_sound_faster_than_the_system_counts() {
+    /// Столько у настоящих карт не бывает, зато видно за секунду.
+    const HASTE: i64 = 100_000;
+    let card = StandCard::default();
+    card.run_fast_by(HASTE);
+    let player = player_on(&card, ramp_montage());
+    player.play(1.0);
+    let (began, first) = wait_for(|| {
+        let run = player.card_report().run?;
+        (run.frames > 4_800).then(|| (Instant::now(), run.frames))
+    });
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (now, last) = (Instant::now(), player.card_report().run.unwrap().frames);
+    let by_system = (now - began).as_secs_f64() * f64::from(RATE);
+    let haste = (last - first) as f64 / by_system - 1.0;
+    assert!((0.07..0.13).contains(&haste), "{haste}");
 }

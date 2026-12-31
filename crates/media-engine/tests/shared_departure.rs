@@ -52,6 +52,7 @@ fn a_shared_departure_belongs_to_the_piece_and_its_blocks_to_their_clips() {
     let mut settings = GraphSettings::default();
     settings.live.patience = Duration::from_secs(1);
     settings.live.start_patience = Duration::from_secs(10);
+    let ahead = i64::from(settings.live.blocks_ahead);
     let workshop = SoundWorkshop::on_card(gpu.clone(), settings);
     let tone = media(
         "story-tone.wav",
@@ -83,7 +84,14 @@ fn a_shared_departure_belongs_to_the_piece_and_its_blocks_to_their_clips() {
         clips.extend(jobs(clip.causes()).map(|inside| (inside, number)));
     }
     let mut riders: BTreeMap<Id, BTreeSet<i64>> = BTreeMap::new();
+    let mut most_ready = 0;
     for block in named(&story, "sound.graph.block") {
+        // Сколько следующих блоков к этому мигу уже досчитано: запас, по которому судят, успевает ли видеокарта.
+        let Some(Number::Whole(ready)) = block.value("ready").map(|value| value.number) else {
+            panic!("блок знает, сколько готово впереди: {block:?}");
+        };
+        assert!((0..=ahead).contains(&ready), "{ready} из {ahead}");
+        most_ready = most_ready.max(ready);
         let clip = jobs(block.subjects()).find_map(|job| clips.get(&job));
         let voyage = submission(block.causes()).expect("блок знает свою отправку");
         riders
@@ -91,6 +99,7 @@ fn a_shared_departure_belongs_to_the_piece_and_its_blocks_to_their_clips() {
             .or_default()
             .insert(*clip.expect("блок знает свой клип"));
     }
+    assert!(most_ready > 0, "свободная видеокарта держит блоки впереди");
     let mut shared = 0;
     for departure in named(&story, "sound.graph.departed") {
         let number = submission(departure.subjects()).expect("у отправки есть номер");

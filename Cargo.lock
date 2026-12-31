@@ -1218,6 +1218,7 @@ dependencies = [
  "color 0.1.0",
  "document",
  "effect-catalog",
+ "engine",
  "figures",
  "flate2",
  "gpu",
