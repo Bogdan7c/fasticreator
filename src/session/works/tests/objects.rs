@@ -11,6 +11,7 @@ use crate::{
         tracking::{MotionPath, Trust as SeenTrust},
     },
     session::services::objects::{repair::REPAIR, search::SEARCH},
+    test_support::TempDir,
 };
 use media_engine::{
     error::EngineError,
@@ -44,12 +45,23 @@ impl Street {
         Self::on(bench, tracker)
     }
 
+    /// Видео лежит вот здесь: на диске оно и правда есть.
+    fn over(file: &std::path::Path) -> Self {
+        let tracker = FakeObjectTracking::default();
+        let bench = Bench::with(|tools| tools.objects = fake::objects(&tracker));
+        Self::from_file(bench, tracker, file.to_str().unwrap())
+    }
+
     fn on(bench: Bench, tracker: FakeObjectTracking) -> Self {
+        Self::from_file(bench, tracker, "/media/street.mp4")
+    }
+
+    fn from_file(bench: Bench, tracker: FakeObjectTracking, file: &str) -> Self {
         let length = Time::from_ticks(TICKS_PER_SECOND * 8);
         let spec = MediaSourceSpec::new("street.mp4", MediaStreams::only(MediaKind::Video), length);
         let spec = spec.with_video_frame_size(FrameSize::new(1920, 1080).unwrap());
         bench.person(EditorCommand::AddMediaSource {
-            spec: spec.with_path("/media/street.mp4"),
+            spec: spec.with_path(file),
         });
         let video = bench.document().media_sources().last().unwrap().id();
         let whole = TimeRange::new(Time::ZERO, length).unwrap();
@@ -617,6 +629,58 @@ fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
     let after = street.bench.document();
     let after = after.tracked_objects().get(id).unwrap().path().clone();
     assert!((after.pose_at(at).place.y - 0.3).abs() < 1e-3);
+}
+
+/// Файл подменили на диске, пока его смотрели: половина пути была бы из одного видео, половина из другого. Проект при этом прежний, и сам он подмены не заметит.
+#[test]
+fn a_file_replaced_on_the_disk_meanwhile_gives_no_object() {
+    let folder = TempDir::new("street-replaced");
+    let file = folder.file("street.mp4");
+    std::fs::write(&file, b"one film").unwrap();
+    let street = Street::over(&file);
+    let job = street.searches(street.input());
+    street.finds(60, None);
+    std::fs::write(&file, b"quite another film").unwrap();
+    street.finds(240, Some(Ok(())));
+    assert_eq!(why(&street.bench.ended(job)), "media.file_changed");
+    assert!(street.objects().is_empty());
+    street.bench.quiet(SEARCH);
+
+    let job = street.searches(street.input());
+    street.finds(240, Some(Ok(())));
+    let object = told(street.bench.ended(job))["object"].clone();
+    street.bench.quiet(SEARCH);
+    let job = street.repairs(put_back(object.as_str().unwrap()));
+    std::fs::write(&file, b"the third").unwrap();
+    street.mends();
+    assert_eq!(why(&street.bench.ended(job)), "media.file_changed");
+    assert_eq!(street.seen_at(7.0), (SeenTrust::Hidden, 0.0));
+}
+
+/// Нашли, но рука ещё ведёт своё, и найденное ждёт. Подменили файл за это время — тоже отказ.
+#[test]
+fn a_file_replaced_while_the_result_waits_is_noticed_too() {
+    let folder = TempDir::new("street-waits");
+    let file = folder.file("street.mp4");
+    std::fs::write(&file, b"one film").unwrap();
+    let street = Street::over(&file);
+    let session = street.bench.host.session();
+    session
+        .begin_gesture(street.bench.owner, Place::MAIN)
+        .unwrap();
+    let job = street.searches(street.input());
+    street.finds(240, Some(Ok(())));
+    // Поиск кончился, а сдать его некуда: рука занята.
+    let deadline = Instant::now() + PATIENCE;
+    while street.bench.engine.works.is_making(SEARCH) {
+        assert!(Instant::now() < deadline, "поиск так и не кончился");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!street.bench.job(job).state.is_over());
+    std::fs::write(&file, b"quite another film").unwrap();
+    session.cancel_gesture(street.bench.owner).unwrap();
+    assert_eq!(why(&street.bench.ended(job)), "media.file_changed");
+    assert!(street.objects().is_empty());
 }
 
 /// Две починки одного предмета затёрли бы друг друга. Второй отказывают сразу, даже если первая ещё стоит в очереди, а кончилась первая — берутся снова.

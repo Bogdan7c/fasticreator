@@ -6,7 +6,7 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
-    footage::{Footage, Part, out_of_range, print_of},
+    footage::{Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::OwnPath,
     networks::{Called, NetworkInput},
     path,
@@ -235,6 +235,7 @@ impl Craft for Search {
                 VALUE_OUT_OF_RANGE,
                 FOLLOW_REJECTED,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
                 reasons::TRACKING_MODEL_ABSENT,
                 reasons::ENGINE_NOT_HERE,
@@ -324,6 +325,7 @@ impl Craft for Search {
             errand.profile,
             recognition.flatten(),
         );
+        let file = Witnessed::before(&errand.file, sought.source);
         let own_path = tools.objects.memory.paths.begin(underway.job());
         let seeking = Seeking {
             underway,
@@ -333,10 +335,11 @@ impl Craft for Search {
             share: Default::default(),
         };
         (tools.objects.seek)(&order, &seeking)?;
+        file.is_same()?;
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));
         }
-        Ok(Made::edit(errand.edit(own_path)))
+        Ok(Made::edit(errand.edit(own_path, file)))
     }
 
     fn readings(&self) -> Vec<Telling> {
@@ -355,7 +358,7 @@ impl Craft for Search {
 
 impl SearchErrand {
     /// Предмет и привязка — одна правка. Путь отпускают вместе с нею: пока человек ведёт рукой, итог ждёт, а найденное должно быть видно.
-    fn edit(&self, own_path: OwnPath) -> Edit {
+    fn edit(&self, own_path: OwnPath, file: Witnessed) -> Edit {
         let (sought, surface, followed) = (self.sought, self.surface, self.followed);
         let (subject, name) = (self.subject, self.name.clone());
         let laid = Arc::<Mutex<Option<FoundObject>>>::default();
@@ -373,8 +376,8 @@ impl SearchErrand {
                 let attached = attached.map(|is_so| (ATTACHED.to_owned(), json!(is_so)));
                 object.into_iter().chain(attached).collect()
             }),
-            // Файл только читали: в правке его нет.
-            last_look: Box::new(|| Ok(())),
+            // Найденное ждёт руки, а файл тем временем могли и подменить.
+            last_look: Box::new(move || file.is_same()),
             commands: Box::new(move |batch| {
                 let knowledge = batch.knowledge().clone();
                 let document = batch.document()?;

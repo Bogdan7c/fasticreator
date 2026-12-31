@@ -7,6 +7,7 @@ use crate::{
         time::{Time, TimeSpan},
     },
 };
+use document::file_stamp::FileStamp;
 use kernel::reasons;
 use operations::{
     reasons::{MEDIA_HAS_NO_PICTURE, VALUE_OUT_OF_RANGE},
@@ -17,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// Часть файла: начало входит, конец — нет.
@@ -91,6 +92,35 @@ impl Footage {
         let source = document.media_source(source)?;
         let print = print_of(&(source.color().profile(), source.is_still()));
         Some(("picture".to_owned(), print))
+    }
+}
+
+/// Файл, каким он был перед счётом. Проект подмены на диске не замечает: путь тот же, а видео уже другое, и половина найденного была бы не о нём.
+#[derive(Clone)]
+pub(super) struct Witnessed {
+    file: PathBuf,
+    media: MediaId,
+    /// `None` — файла нет или диск о нём не говорит. Почему он не открылся, скажет тот, кто его откроет.
+    stamp: Option<FileStamp>,
+}
+
+impl Witnessed {
+    pub fn before(file: &Path, media: MediaId) -> Self {
+        Self {
+            file: file.to_owned(),
+            media,
+            stamp: FileStamp::at(file),
+        }
+    }
+
+    /// Тот ли он и теперь. Ходит на диск.
+    pub fn is_same(&self) -> Result<(), Refusal> {
+        if FileStamp::at(&self.file) == self.stamp {
+            return Ok(());
+        }
+        let refusal = Refusal::new(RefusalCode::NotAllowedHere);
+        let refusal = refusal.because(reasons::MEDIA_FILE_CHANGED);
+        Err(refusal.with("media", self.media.name()))
     }
 }
 

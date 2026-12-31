@@ -7,7 +7,7 @@
 //! поставленное важнее найденного, и работа кончается `outdated`.
 use super::{
     claims::{Claim, Claims},
-    footage::{Footage, Part, out_of_range, print_of},
+    footage::{Footage, Part, Witnessed, out_of_range, print_of},
     known_paths::{OwnPath, Repaired},
     networks::{Called, NetworkInput},
     seeking::Seeking,
@@ -120,6 +120,7 @@ impl Craft for Repair {
                 MEDIA_HAS_NO_PICTURE,
                 VALUE_OUT_OF_RANGE,
                 reasons::MEDIA_FILE_MISSING,
+                reasons::MEDIA_FILE_CHANGED,
                 reasons::MODEL_UNKNOWN,
                 reasons::TRACKING_MODEL_ABSENT,
                 reasons::TRACKING_REPAIRING,
@@ -226,6 +227,7 @@ impl RepairErrand {
             self.profile,
             recognition.flatten(),
         );
+        let file = Witnessed::before(&self.file, sought.source);
         let paths = &tools.objects.memory.paths;
         let own_path = paths.begin_repair(underway.job(), Repaired(self.repair.start));
         let seeking = Seeking {
@@ -236,14 +238,15 @@ impl RepairErrand {
             share: Default::default(),
         };
         (tools.objects.seek)(&order, &seeking)?;
+        file.is_same()?;
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));
         }
-        Ok(Made::edit(self.edit(own_path)))
+        Ok(Made::edit(self.edit(own_path, file)))
     }
 
     /// Новый кусок входит в путь одной правкой. Найденное отпускают вместе с нею: пока человек ведёт рукой, итог ждёт, а починенное должно быть видно.
-    fn edit(&self, own_path: OwnPath) -> Edit {
+    fn edit(&self, own_path: OwnPath, file: Witnessed) -> Edit {
         let repair = self.repair;
         let claim = Arc::clone(&self.claim);
         let told = json!(repair.object.name());
@@ -253,8 +256,8 @@ impl RepairErrand {
             while_in_hand: WhileInHand::Waits,
             completes: None,
             told: Box::new(move |_| Map::from_iter([("object".to_owned(), told.clone())])),
-            // Файл только читали: в правке его нет.
-            last_look: Box::new(|| Ok(())),
+            // Найденное ждёт руки, а файл тем временем могли и подменить.
+            last_look: Box::new(move || file.is_same()),
             commands: Box::new(move |batch| {
                 let found = own_path.path().ok_or_else(left)?;
                 let path = batch.document()?.repaired_path(&repair, &found);
