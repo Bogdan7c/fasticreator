@@ -110,7 +110,11 @@ fn a_big_order_is_kept_once() {
     };
     let settings = fake::settings().now();
     let models = bench.engine.works.tools().models.known().clone();
-    let asking = Asking::new(&asked, models.catalogue(), &settings);
+    let asking = Asking::new(
+        (&asked, craft::RequestNumber::next()),
+        models.catalogue(),
+        &settings,
+    );
     let input = json!({ "words": vec!["word"; 100] });
     let composed = service::compose(&Spelling::default(), &input, &asking);
     let Ok(Acted::OrderedAll(series)) = composed else {
