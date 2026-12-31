@@ -29,7 +29,7 @@ fn an_edit_on_pause_leaves_no_trace_of_the_old_sound() {
         wait_for(|| card.played().ends_with(&[0.0; 512]).then_some(()));
         let first = player.card_report().run.unwrap();
         // Сведение ушло вперёд карты не дальше, чем на её запас и на взгляд лимитера.
-        let ahead = (BUFFER_SECONDS * f64::from(RATE)) as u64 + 2 * BLOCK_FRAMES as u64;
+        let ahead = (STOCK.as_secs_f64() * f64::from(RATE)) as u64 + 2 * BLOCK_FRAMES as u64;
         let heard_before = card.played().len();
 
         player.set_content(Arc::new(edited), CANVAS);

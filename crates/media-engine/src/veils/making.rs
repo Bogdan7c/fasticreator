@@ -4,7 +4,7 @@ use super::{
     cover::cover,
     flat::{FlatView, Gains, SAMPLES},
     optics::{Filming, FrameEdges, filming},
-    shelf::{OpenVeil, Weaver, path_of, tidy},
+    shelf::{Laid, Weaver, condemn, laid_on, path_of, tidy},
 };
 use crate::{
     error::{EngineError, Result},
@@ -40,40 +40,58 @@ pub fn cover_up(
     Ok(())
 }
 
-/// Готовит всё, чего не хватает, и только потом возвращается: в готовом файле рука должна пройти
-/// перед наклейкой. Накидка, которая не вышла, экспорт не останавливает: в окне клип выглядит так
-/// же.
+/// Накидка, которую не досчитали.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotMade {
+    /// Которая из тех, о ком просили.
+    pub need: usize,
+    pub error: EngineError,
+}
+
+/// Готовит всё, чего не хватает, и только потом возвращается: в готовом файле рука должна пройти перед наклейкой. Поверхность, на которой закрытое узнать не по чему, экспорт не
+/// останавливает: в окне клип выглядит так же. А накидка, которая просто не вышла, — ошибка: в файле не оказалось бы того, что человек видел.
 pub fn make_now(
     gpu: &Gpu,
     needs: &[VeilNeed],
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
-) -> Result<()> {
+) -> std::result::Result<(), NotMade> {
     let count = needs.len() as f32;
     for (done, need) in needs.iter().enumerate() {
         let mut watch = |share: f32| {
             progress((done as f32 + share) / count);
             !cancel.load(Ordering::Relaxed)
         };
-        match make(gpu, &need.veil, &mut watch) {
-            Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
-            Err(error) => eprintln!(
-                "Накидка для {} не вышла: {error}",
-                need.veil.source.display()
-            ),
-            Ok(()) => {}
+        let made = make(gpu, &need.veil, &mut watch);
+        if matches!(laid_on(&need.veil), Ok(Some(_))) {
+            continue;
         }
+        made.map_err(|error| NotMade { need: done, error })?;
     }
     Ok(())
 }
 
 /// Считает одну накидку, если её ещё нет. `watch` получает готовую долю и отвечает, продолжать ли.
 fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
-    let path: PathBuf = path_of(veil)?;
     // Испорченную считают заново: одного имени на полке мало.
-    if matches!(OpenVeil::open(veil), Ok(Some(_))) {
-        return Ok(());
+    match laid_on(veil) {
+        Ok(Some(Laid::Ready(_))) => return Ok(()),
+        Ok(Some(Laid::Hopeless(why))) => return Err(why),
+        Ok(None) | Err(_) => {}
     }
+    let made = weave(gpu, veil, watch);
+    if let Err(why) = &made
+        && let Err(error) = condemn(veil, why)
+    {
+        // Ответ от этого не меняется: ролик просто посмотрят ещё раз.
+        eprintln!("Приговор накидке не записан: {error}");
+    }
+    made
+}
+
+/// Смотрит весь ролик и кладёт накидку на полку.
+fn weave(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
+    let path: PathBuf = path_of(veil)?;
     let sure: Vec<VeilFrame> = veil
         .frames
         .iter()

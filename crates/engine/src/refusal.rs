@@ -57,6 +57,11 @@ pub enum EngineRefusal {
         clip: String,
         number: Option<u64>,
     },
+    /// Клип в готовом файле лёг бы поверх того, что проходит перед ним. `clip` и `number` — те же.
+    NotCovered {
+        clip: String,
+        number: Option<u64>,
+    },
     Cancelled,
 }
 
@@ -89,6 +94,7 @@ impl EngineRefusal {
             Self::FilmBusy => "film_busy",
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
+            Self::NotCovered { .. } => "not_covered",
             Self::Cancelled => "cancelled",
         }
     }
@@ -122,6 +128,7 @@ impl EngineRefusal {
             "film_busy" => Self::FilmBusy,
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
+            "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -166,6 +173,10 @@ impl From<&EngineError> for EngineRefusal {
                 clip: format!("clip {clip}"),
                 number: Some(*clip),
             },
+            EngineError::NotCovered { clip } => Self::NotCovered {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -201,6 +212,10 @@ mod tests {
             EngineRefusal::FilmBusy,
             EngineRefusal::FilmDamaged,
             EngineRefusal::NotCutOut {
+                clip: file(),
+                number: None,
+            },
+            EngineRefusal::NotCovered {
                 clip: file(),
                 number: None,
             },

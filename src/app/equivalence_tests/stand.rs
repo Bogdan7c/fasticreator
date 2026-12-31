@@ -22,7 +22,8 @@ use crate::{
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions, window::NoWindow,
+        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions,
+        services::objects::Objects, window::NoWindow,
     },
     shelves::{ShelvesHome, ShelvesPort},
     test_support::TempDir,
@@ -494,7 +495,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let usual = fake::tools(workshop, &desk);
     let tools = Tools {
         drafts: DraftBook::at(drafts.file("drafts")),
-        objects: fake::prompt_objects(usual.media.cache.gates()),
+        objects: Objects::new(fake::prompt_objects(), usual.media.cache.gates()),
         models: fake::models_for_masks(),
         ..usual
     };

@@ -237,15 +237,15 @@ pub(super) struct PlaybackBridge {
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
-    /// На показанном кадре не прочлась готовая маска или накидка.
-    saw_damaged_film: bool,
+    /// На этих клипах не прочлась готовая маска или накидка.
+    damaged: HashSet<ClipId>,
 }
 
-/// Забирает из бед кадра испорченные плёнки и отвечает, были ли они.
-fn take_damaged(issues: &mut Vec<LayerIssue>) -> bool {
-    let before = issues.len();
-    issues.retain(|issue| !matches!(issue.error, EngineError::FilmDamaged(_)));
-    issues.len() < before
+/// Забирает из бед кадра испорченные плёнки и отвечает, на каких они клипах.
+fn take_damaged(issues: &mut Vec<LayerIssue>) -> impl Iterator<Item = ClipId> {
+    let is_damaged = |issue: &mut LayerIssue| matches!(issue.error, EngineError::FilmDamaged(_));
+    let damaged: Vec<_> = issues.extract_if(.., is_damaged).collect();
+    damaged.into_iter().map(|own| ClipId::from_value(own.clip))
 }
 
 impl PlaybackBridge {
@@ -291,7 +291,7 @@ impl PlaybackBridge {
             to_capture: None,
             reported: Vec::new(),
             unreported: Vec::new(),
-            saw_damaged_film: false,
+            damaged: HashSet::new(),
         }
     }
 
@@ -714,7 +714,7 @@ impl PlaybackBridge {
         }
         if let Some(mut frame) = frame {
             // Кадр при этом показан как мог, а чинят плёнку службы: человеку скажет строка у маски.
-            self.saw_damaged_film |= take_damaged(&mut frame.issues);
+            self.damaged.extend(take_damaged(&mut frame.issues));
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
             self.is_rough = frame.is_rough;
@@ -1043,9 +1043,9 @@ impl PlaybackBridge {
         }
     }
 
-    /// Встретился ли с прошлого вопроса кадр маски или накидки, который не прочесть с диска.
-    pub(super) fn take_damaged_film(&mut self) -> bool {
-        std::mem::take(&mut self.saw_damaged_film)
+    /// На каких клипах с прошлого вопроса встретился кадр маски или накидки, который не прочесть с диска.
+    pub(super) fn take_damaged_clips(&mut self) -> HashSet<ClipId> {
+        std::mem::take(&mut self.damaged)
     }
 
     fn collect_issues(&mut self, issues: &[LayerIssue]) {

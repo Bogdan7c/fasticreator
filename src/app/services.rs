@@ -42,7 +42,7 @@ use crate::{
         services::{
             ahead::Makers,
             media::{Ear, clean_voices::Cleaner, voice::by_network},
-            objects::Objects,
+            objects::ObjectMeans,
         },
         works::{DraftBook, Examine, examine_files},
     },
@@ -75,7 +75,7 @@ pub(super) struct EngineServices {
     /// Каким файлам нужны лёгкие копии: это помнят и окно, и службы.
     pub(super) proxies: KnownProxies,
     /// Чем предметы ищут службы.
-    pub(super) object_tools: Objects,
+    pub(super) object_means: ObjectMeans,
     /// Готовые кадры масок.
     pub(super) mask_frames: CutoutFrames,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
@@ -173,7 +173,6 @@ impl EngineServices {
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
         let cache_care = CacheCare::of(cache_home().clone());
-        let object_tools = Objects::beside(cache_care.gates());
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let detail_pace = DetailPace::of_card(&gpu.gpu.card());
         let card = gpu.gpu.card();
@@ -212,7 +211,7 @@ impl EngineServices {
             detail_pace,
             frames,
             proxies,
-            object_tools,
+            object_means: ObjectMeans::default(),
             mask_frames: CutoutFrames::default(),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
@@ -315,7 +314,7 @@ impl EngineServices {
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),
             frames: KnownFrames::absent(),
             proxies,
-            object_tools: crate::session::works::fake::objects_beside(cache_care.gates(), &tracker)
+            object_means: crate::session::works::fake::object_means(&tracker)
                 .masked_by(crate::session::works::fake::masks(&masks)),
             mask_frames: masks.frames(),
             cache_care,

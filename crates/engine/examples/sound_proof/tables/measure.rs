@@ -1,8 +1,6 @@
 //! Играет монтаж по расписанию проигрывателя и меряет, сколько поток звука ждал каждый кусок.
-use super::{
-    RATE, REQUEST, WAIT,
-    toil::{Load, Toiler},
-};
+use super::{RATE, REQUEST, WAIT};
+use crate::toil::{Load, Toiler};
 use gpu::{Gpu, Lane, TimingFeed};
 use media_engine::{
     audio::{AudioMixer, GraphReport, TrackGraph, Urgency},
@@ -211,9 +209,9 @@ pub fn measure(
 ) -> Measured {
     let enough = AtomicBool::new(false);
     thread::scope(|scope| {
-        for (lane, work, every) in load.toils() {
+        for toil in load.toils() {
             let enough = &enough;
-            scope.spawn(move || toiler.keep_busy(lane, work, every, enough));
+            scope.spawn(move || toiler.keep_busy(toil, enough));
         }
         // Нагрузка успевает встать в очередь раньше первого блока.
         thread::sleep(Duration::from_millis(100));

@@ -10,7 +10,7 @@ use std::{
 use trace::{FrameTrace, Label, Level, SubmissionId, Subsystem, Value};
 
 static BLOCK: Label = Label::new(Subsystem::Sound, Level::Telemetry, "sound.graph.block")
-    .with_values(&["first_frame", "waited"]);
+    .with_values(&["first_frame", "waited", "ready"]);
 static DEPARTED: Label =
     Label::new(Subsystem::Sound, Level::Telemetry, "sound.graph.departed").with_values(&["blocks"]);
 static LATE: Label = Label::new(Subsystem::Sound, Level::Events, "sound.graph.late")
@@ -171,14 +171,29 @@ impl GraphMeter {
         add_time(&self.reference_nanoseconds, time);
     }
 
-    pub(super) fn card_answered(&self, block: &Block, trace: FrameTrace, waited: Duration) {
+    /// `ready` — сколько следующих блоков графа видеокарта к этому мигу уже досчитала. Спрашивают, только если это кому-то нужно.
+    pub(super) fn card_answered(
+        &self,
+        block: &Block,
+        trace: FrameTrace,
+        waited: Duration,
+        ready: impl FnOnce() -> Option<usize>,
+    ) {
         add(&self.card_blocks, 1);
-        trace::event(&BLOCK)
+        if !trace::is_recorded(&BLOCK) {
+            return;
+        }
+        let mut told = trace::event(&BLOCK);
+        let told = told
             .about(trace.work)
             .caused_by(trace.submission)
             .value(Value::audio_frames(block.first_frame))
-            .value(Value::duration(waited))
-            .send();
+            .value(Value::duration(waited));
+        let told = match ready() {
+            Some(blocks) => told.value(Value::count(blocks as u64)),
+            None => told,
+        };
+        told.send();
     }
 
     pub(super) fn card_was_late(&self, block: &Block, trace: FrameTrace) {

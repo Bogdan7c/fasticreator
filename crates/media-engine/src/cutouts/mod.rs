@@ -52,8 +52,9 @@ pub use tidy::tidied;
 use crate::{error::Result, fingerprint::Fingerprint, timeline::Cutout};
 use std::path::PathBuf;
 
-/// Растёт, когда та же подсказка должна дать другую форму.
-const SHAPE_VERSION: u32 = 3;
+/// Растёт, когда та же подсказка должна дать другую форму или плёнка пишется иначе. Прежние плёнки тогда просто не находятся: их считают заново, а место они со временем
+/// освобождают.
+const SHAPE_VERSION: u32 = 4;
 /// Растёт, когда та же форма должна дать другой край.
 const EDGE_VERSION: u32 = 1;
 

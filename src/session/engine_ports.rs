@@ -8,7 +8,7 @@ use super::{
             Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
             speech::Speech, voice::by_network,
         },
-        objects::ObjectMemory,
+        objects::{ObjectMeans, ObjectMemory, Objects},
     },
     works::{
         Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
@@ -82,6 +82,7 @@ impl EnginePorts {
                 cache.gates(),
                 &attention,
             ),
+            objects: Objects::new(ObjectMeans::default(), cache.gates()),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
@@ -99,7 +100,6 @@ impl EnginePorts {
                 &afresh,
             ),
             afresh,
-            objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
     }

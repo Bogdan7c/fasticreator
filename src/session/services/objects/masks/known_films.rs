@@ -309,15 +309,21 @@ impl KnownFilms {
         }
     }
 
-    /// На показе встретился кадр, который есть на плёнке, но не читается. Чья это плёнка, рисовальщик не знает, поэтому сверяют все готовые плёнки ветки: целую — быстро, а у
-    /// испорченной считают заново только эти кадры. Ответ — есть ли что сверять: пока чинят, на тот же кадр натыкаются снова и снова.
-    pub fn suspect(&self, project: ProjectTurn, variant: VariantId) -> bool {
+    /// На показе встретился кадр, который есть на плёнке, но не читается. `clips` — на каких клипах. Которая из их плёнок испорчена, рисовальщик не говорит, поэтому готовыми
+    /// их больше не называют, а сверяют все: у целой считать будет нечего, у испорченной заново считают только эти кадры. Не возьмётся за них никто — человек увидит, что маску
+    /// снова надо вырезать. Ответ — есть ли что сверять: пока чинят, на тот же кадр натыкаются снова и снова.
+    pub fn suspect(
+        &self,
+        project: ProjectTurn,
+        variant: VariantId,
+        clips: &HashSet<ClipId>,
+    ) -> bool {
         let is_new = {
             let mut films = self.films();
             if films.project != Some(project) {
                 return false;
             }
-            films.suspect(variant)
+            films.suspect(variant, clips)
         };
         if is_new {
             self.wake();
@@ -406,11 +412,19 @@ impl Films {
         }
     }
 
-    fn suspect(&mut self, variant: VariantId) -> bool {
+    fn suspect(&mut self, variant: VariantId, clips: &HashSet<ClipId>) -> bool {
         let named = self.named.iter().filter(|own| own.of.variant == variant);
-        let films: HashSet<Print> = named.filter_map(|own| own.film).collect();
+        let (seen, others): (Vec<_>, Vec<_>) = named.partition(|own| clips.contains(&own.of.clip));
+        let films = |named: Vec<&Named>| -> HashSet<Print> {
+            named.into_iter().filter_map(|own| own.film).collect()
+        };
+        let mut suspects = films(seen);
+        if suspects.is_empty() {
+            // Рисовальщик зовёт клип иначе: тогда виновата может быть любая.
+            suspects = films(others);
+        }
         let mut is_new = false;
-        for film in films {
+        for film in suspects {
             let is_ready =
                 matches!(self.states.get(&film), Some(own) if own.state == FilmState::Ready);
             if !is_ready || self.suspects.contains(&film) {
@@ -419,6 +433,7 @@ impl Films {
             is_new = true;
             if self.mends.get(&film).copied().unwrap_or(0) < MENDS_AT_MOST {
                 self.suspects.insert(film);
+                self.states.remove(&film);
                 *self.turns.entry(film).or_default() += 1;
             } else {
                 let failure = FilmState::Failed(EngineError::FilmDamaged(PathBuf::new()));

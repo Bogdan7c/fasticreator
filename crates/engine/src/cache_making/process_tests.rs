@@ -1,11 +1,20 @@
 //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
 use super::*;
 use crate::journal::{HELPER, HELPER_FAILED, Helper, heard};
+use crate::mask_making::FilmPart;
+use media_engine::time::{FrameRate, MediaRange, MediaTime};
 use std::sync::Arc;
 
 fn task() -> CacheTask {
     CacheTask::Montage {
         project: "монтаж в две\nстроки".to_owned(),
+        part: FilmPart::new(
+            MediaRange::new(MediaTime::ZERO, MediaTime::from_ticks(1)),
+            FrameRate {
+                numerator: 30,
+                denominator: 1,
+            },
+        ),
         recipe: Default::default(),
     }
 }

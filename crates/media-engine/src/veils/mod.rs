@@ -16,6 +16,8 @@
 //! | `making` | Вся накидка от начала до конца: по просьбе службы и сразу все, для экспорта |
 mod cover;
 #[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
 mod filming_tests;
 mod flat;
 mod making;
@@ -24,14 +26,16 @@ mod shelf;
 #[cfg(test)]
 mod tests;
 
-pub use making::{cover_up, make_now};
-pub(crate) use shelf::{OpenVeil, tidy};
+pub use making::{NotMade, cover_up, make_now};
+#[cfg(test)]
+pub(crate) use shelf::OpenVeil;
+pub(crate) use shelf::{Laid, laid_on, tidy};
 
 use projection::{Projection, Quad};
 
-/// Файл готовой накидки. `None` — её ещё нет.
-pub(crate) fn ready_file(veil: &crate::timeline::Veil) -> Option<std::path::PathBuf> {
-    shelf::path_of(veil).ok().filter(|file| file.is_file())
+/// Файл, который решает, как выглядит клип над поверхностью. `None` — её ещё не смотрели.
+pub(crate) fn settled_file(veil: &crate::timeline::Veil) -> Option<std::path::PathBuf> {
+    shelf::settled_file(veil)
 }
 
 /// Точек по стороне распрямлённого вида.

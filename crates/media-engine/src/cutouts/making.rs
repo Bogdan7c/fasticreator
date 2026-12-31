@@ -202,7 +202,9 @@ impl<'a> Pass<'a> {
             Check::EveryFrame => {
                 // Предмет ведут от показанного кадра, поэтому нужны и кадры между ним и отрезком.
                 let from = self.span.start.min(self.cutout.at);
-                let to = self.span.end.max(self.cutout.at);
+                // И сам показанный: с него начинают обе стороны.
+                let shown = self.cutout.at.saturating_add(MediaTime::from_ticks(1));
+                let to = self.span.end.max(shown);
                 known.check(MediaRange::new(from, to), self.watch.is_wanted)?
             }
         };

@@ -2,6 +2,7 @@
 use crate::{
     ahead::frames::FramesShelf,
     cutouts::CutoutRecipe,
+    mask_making::FilmPart,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
     sound_graphs::{SoundChoices, SoundGraphs},
@@ -38,9 +39,10 @@ pub enum CacheTask {
     Detail { part: DetailPart, style: FilmStyle },
     /// Плавные кадры одного файла.
     Smooth { part: SmoothPart, style: FilmStyle },
-    /// Замеры и накидки для всего монтажа. `project` — он сам в формате файла проекта.
+    /// Замеры, накидки и вырезанные предметы для файла. `project` — монтаж в формате файла проекта.
     Montage {
         project: String,
+        part: FilmPart,
         /// Чем вырезать предметы.
         recipe: CutoutRecipe,
     },

@@ -1,17 +1,17 @@
 //! Звуковая карта: как её открыть, какие её ошибки означают конец и как передать ей звук.
 use super::{
-    BUFFER_SECONDS, CHANNELS, FLUSH_TIMEOUT, Loss,
+    CHANNELS, FLUSH_TIMEOUT, Loss, STOCK,
     callback::{Callback, CardControl},
     dial::Dial,
     pulse::Pulse,
     speakers::Speakers,
+    stock::{Stock, stock},
 };
 use crate::{
     error::{EngineError, Result},
     timeline::AudioFormat,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rtrb::{Producer, RingBuffer};
 use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -120,12 +120,12 @@ impl ErrorDesk {
     }
 }
 
-/// Открытая карта вместе с буфером, из которого она берёт звук.
+/// Открытая карта вместе с запасом, из которого она берёт звук.
 pub(super) struct Device<S> {
     /// Звук идёт, пока поток жив.
     _stream: S,
     pub(super) control: Arc<CardControl>,
-    pub(super) producer: Producer<f32>,
+    pub(super) stock: Stock,
     pub(super) format: AudioFormat,
     failure: Arc<OnceLock<String>>,
     pulse: Pulse,
@@ -141,13 +141,13 @@ impl<S> Device<S> {
         let failure = Arc::new(OnceLock::new());
         let mut wired = None;
         let stream = host.open(preferred_rate, |shape| {
-            let capacity = (f64::from(shape.sample_rate) * BUFFER_SECONDS) as usize * CHANNELS;
-            let (producer, consumer) = RingBuffer::new(capacity);
-            wired = Some((producer, shape.sample_rate));
+            let frames = STOCK.as_secs_f64() * f64::from(shape.sample_rate);
+            let (stock, intake) = stock(frames as usize, &speakers.dial());
+            wired = Some((stock, shape.sample_rate));
             CardCalls {
                 sound: Callback::new(
                     control.clone(),
-                    consumer,
+                    intake,
                     speakers.dial(),
                     shape.sample_rate,
                     shape.channels,
@@ -158,12 +158,12 @@ impl<S> Device<S> {
                 },
             }
         })?;
-        let (producer, sample_rate) =
+        let (stock, sample_rate) =
             wired.ok_or_else(|| EngineError::AudioDevice("карта не взяла звук".into()))?;
         Ok(Self {
             _stream: stream,
             control,
-            producer,
+            stock,
             format: AudioFormat {
                 sample_rate,
                 channels: CHANNELS as u16,

@@ -36,7 +36,7 @@ use crate::{
         services::{
             ahead::{Ahead, Makers},
             media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
-            objects::Objects,
+            objects::{ObjectMeans, Objects},
         },
         window::NoWindow,
         works::{
@@ -116,7 +116,7 @@ pub(super) struct Hands {
     /// Кеш, на полки которого службы кладут готовое.
     pub cache: CacheCare,
     /// Чем службы ищут предметы.
-    pub objects: Objects,
+    pub objects: ObjectMeans,
 }
 
 impl Service {
@@ -134,7 +134,7 @@ impl Service {
             makers: Makers::of_helpers(),
             cleaner: by_network(),
             ear: Arc::new(Hearing::default()),
-            objects: Objects::beside(cache.gates()),
+            objects: ObjectMeans::default(),
             cache,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
@@ -205,6 +205,7 @@ impl Service {
         let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
             ahead,
+            objects: Objects::new(objects, cache.gates()),
             workshop: card,
             models,
             examine,
@@ -221,7 +222,6 @@ impl Service {
                 &afresh,
             ),
             afresh,
-            objects,
         };
         let chosen = chosen_in(&settings_home);
         let mut engine = EnginePorts::new(tools, chosen, desk, &settings.clients);
