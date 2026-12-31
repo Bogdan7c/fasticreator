@@ -106,6 +106,7 @@ fn a_big_order_is_kept_once() {
         frozen: open.documents,
         remembered: None,
         files: Vec::new(),
+        rights: Vec::new(),
         jobs_at_most: 100,
     };
     let settings = fake::settings().now();

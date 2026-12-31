@@ -6,7 +6,7 @@ use crate::{
     limits::ClientLimits,
     operations::Operations,
     reasons,
-    rights::{Effective, Permit, Personal, Questions},
+    rights::{Effective, Permit, Personal, Questions, Warrant},
     time::Now,
 };
 use protocol::{
@@ -85,6 +85,8 @@ pub(crate) struct Client {
     pub mailbox: Option<Mailbox>,
     pub operations: Operations,
     pub gestures: BTreeMap<GestureId, Permit>,
+    /// Дела, которые служба продолжает по прежней просьбе этого клиента.
+    pub warrants: Vec<Warrant>,
     pub refusals: Refusals,
     pub bell: Bell,
 }

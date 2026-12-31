@@ -239,13 +239,16 @@ impl Hub {
     fn advance(&mut self, now: Now) -> Now {
         self.now = now.not_before(self.now);
         self.return_abandoned();
+        // Вышедший срок отнимает своё раньше, чем что-нибудь отдадут по нынешней просьбе: тика для этого не ждут.
+        self.close_changed_rights();
+        self.close_overdue_questions();
         self.now
     }
 
     /// Действует ли ещё разрешение, выданное этому клиенту.
     fn honours(&self, client: &Client, permit: &Permit) -> Result<(), Refusal> {
         let rights = self.accounts.effective(client);
-        rights.honours(permit, self.now.unix_seconds)
+        rights.holds(permit, &client.questions, self.now)
     }
 
     /// Рассказывает о переменах в работах и арендах. Зовётся последним в каждом методе, который их трогал.

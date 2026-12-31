@@ -175,8 +175,8 @@ impl Eyes<'_> {
         if job.owner != Some(self.client) {
             return self.project(variant_of_job(job), false);
         }
-        let still_permitted =
-            permit.is_none_or(|permit| self.rights.honours(permit, self.now.unix_seconds).is_ok());
+        let holds = |permit| self.rights.holds(permit, self.questions, self.now).is_ok();
+        let still_permitted = permit.is_none_or(holds);
         if still_permitted {
             Sight::Full
         } else {
@@ -242,7 +242,7 @@ impl Eyes<'_> {
             // Поток событий владельца не спрашивает: разрешение «один раз» его не открывает.
             Decision::Ask => matches!(
                 self.questions.look(need, self.now.running),
-                Found::AllowedForNow
+                Found::AllowedForNow(_)
             ),
         }
     }

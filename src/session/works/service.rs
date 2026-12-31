@@ -17,7 +17,7 @@ use crate::{
 };
 use kernel::{
     Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, Learned,
-    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
+    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, Warrant, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
@@ -57,6 +57,7 @@ pub(super) trait Service: Send + Sync {
 pub(super) struct WantedOrder<'a> {
     pub key: String,
     pub overtakes: bool,
+    pub on_behalf: Option<Warrant>,
     pub order: Box<dyn FnOnce() -> JobOrder + 'a>,
 }
 
@@ -350,6 +351,7 @@ impl<Own: Craft> Service for Of<Own> {
             WantedOrder {
                 key: own.key,
                 overtakes: own.overtakes,
+                on_behalf: own.on_behalf,
                 order: Box::new(move || job_of(&self.0, (own.order)(), origin, settings)),
             }
         });

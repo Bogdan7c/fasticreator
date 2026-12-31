@@ -18,11 +18,13 @@ mod questions;
 mod spending;
 #[cfg(test)]
 mod tests;
+mod warrant;
 
 pub use decide::Ruling;
 pub use entry::Origin;
-pub use need::{Because, Need, Permit, Verdict, names_a_place};
+pub use need::{Because, Deed, Need, Permit, Verdict, names_a_place};
 pub use path::{DiskFiles, Files, PathProblem, RealPath};
+pub use warrant::Warrant;
 
 pub(crate) use decide::Effective;
 pub(crate) use names::Names;

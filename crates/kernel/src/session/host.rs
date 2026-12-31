@@ -556,7 +556,8 @@ impl Host {
 
     /// Файлов несколько, и один уже на месте: можно ли ставить следующий. Спрашивают перед каждым: терпение смотрителя на каждый своё.
     pub fn begin_next_file(&self, run: &JobRun) -> Result<(), NotPublished> {
-        self.0.within(|inside, _| inside.hub.begin_next_file(run))
+        self.0
+            .within(|inside, now| inside.hub.begin_next_file(run, now))
     }
 
     /// Эта часть готового на месте. Работа продолжается, а если тем временем велели остановиться — останавливается.

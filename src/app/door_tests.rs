@@ -3,6 +3,7 @@
 mod meanwhile;
 mod never_stops;
 mod rights_matrix;
+mod rights_table;
 mod rights_window;
 mod settings;
 mod shelves;

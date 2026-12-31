@@ -510,10 +510,13 @@ fn one_consent_is_one_acceptance() {
         mode: EditMode::DryRun,
         ..nothing
     };
-    assert_eq!(
-        code(helper.accept("trial", &trial)).1,
-        reasons::VARIANT_PICK_NOT_CHANGED
-    );
+    // Другой отбор — другое дело: согласие ему не достаётся, и само оно от этого не тратится.
+    assert_eq!(code(helper.accept("trial", &trial)).1, reasons::OWNER_ASKED);
+    let tried = AcceptWork {
+        mode: EditMode::DryRun,
+        ..everything_of(own)
+    };
+    helper.accept("tried", &tried).unwrap();
     helper.accept("accept", &work).unwrap();
     assert_eq!(helper.opacity(&clips[0]), 40.0);
     helper

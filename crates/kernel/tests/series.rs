@@ -339,7 +339,7 @@ fn the_name_of_the_project_is_not_for_an_input() {
     let refused = (RefusalCode::Malformed, reasons::JOB_INPUT_RESERVED.into());
     assert_eq!(code(host.order_job(named("project"))), refused);
     let turn = host.project_turn();
-    let ahead = host.order_job_about(turn, named("project"));
+    let ahead = host.order_job_about(turn, named("project"), None);
     assert_eq!(code(ahead.map(|_| ())), refused);
     let job = host.order_job(named("film")).unwrap();
     let job = bench.desk.session.job(bench.desk.window, job).unwrap();

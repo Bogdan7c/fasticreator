@@ -6,7 +6,7 @@ use crate::{
     clients::Link,
     detail::Detail,
     reasons,
-    rights::Need,
+    rights::{Deed, Need},
     session::{
         lock::shielded,
         paging::{Paging, moved_if_forgotten},
@@ -48,7 +48,11 @@ impl Inside {
         (with, with_at): (Option<VariantId>, Option<Revision>),
         now: Now,
     ) -> Result<Compared, Refusal> {
-        let read = |variant| Need::new(Right::ReadProject).in_variant(variant);
+        let deed = Deed::new("variant.compare", &(theirs.0, at.map(|own| own.0)));
+        let read = |variant| {
+            let need = Need::new(Right::ReadProject).in_variant(variant);
+            need.for_deed(&deed)
+        };
         self.hub.foresee_all(link, &[read(theirs)], now)?;
         self.branch(theirs)?;
         let parent = self.branches.grown(theirs).map(|grown| grown.parent);

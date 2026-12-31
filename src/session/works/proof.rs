@@ -372,6 +372,7 @@ impl<'a> Lab<'a> {
             }],
             remembered: None,
             files: Vec::new(),
+            rights: Vec::new(),
             jobs_at_most: usize::MAX,
         };
         let models = self.stage.tools.models.known().catalogue();

@@ -98,24 +98,27 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("drawing.refresh", &[Right::EditDirectly, Right::ReadFiles]),
     ("table.import", &[Right::EditDirectly, Right::ReadFiles]),
     ("table.refresh", &[Right::EditDirectly, Right::ReadFiles]),
-    ("voice.clean", &[Right::ReadContent]),
-    ("speech.transcribe", &[Right::ReadContent]),
-    ("speech.stop", &[Right::ReadContent]),
+    ("voice.clean", &[Right::EditDirectly]),
+    (
+        "speech.transcribe",
+        &[Right::EditDirectly, Right::ReadContent],
+    ),
+    ("speech.stop", &[]),
     ("tracking.object.search", &[Right::EditDirectly]),
     ("tracking.object.repair", &[Right::EditDirectly]),
     ("masks.cut_out", &[Right::EditDirectly]),
     ("tracking.surface.cover", &[Right::EditDirectly]),
-    ("stabilize.study", &[Right::ReadProject]),
+    ("stabilize.study", &[Right::EditDirectly]),
     ("export.list", &[Right::ReadProject]),
     ("effect.trials", &[Right::ReadContent]),
     ("cache.formats", &[Right::ReadTelemetry]),
-    ("cache.progress", &[Right::ReadTelemetry]),
+    ("cache.progress", &[Right::ReadProject]),
     ("cache.clips", &[Right::ReadProject]),
     ("cache.frames", &[Right::ReadProject]),
     ("media.imports", &[Right::ReadContent]),
     ("drawing.problems", &[Right::ReadContent]),
     ("table.problems", &[Right::ReadContent]),
-    ("voice.status", &[Right::ReadContent]),
+    ("voice.status", &[Right::ReadProject]),
     ("speech.words", &[Right::ReadContent]),
     ("speech.gaps", &[Right::ReadContent]),
     ("speech.status", &[Right::ReadProject]),
@@ -127,6 +130,7 @@ const DECLARED: &[(&str, &[Right])] = &[
 
 /// Права сверх объявленных, которых требует названное во входе. Команды называют их пометками своих схем, остальные — здесь.
 const BY_INPUT: &[(&str, &[Right])] = &[
+    ("export.retry", &[Right::ReadContent]),
     (
         "settings.set",
         &[Right::ReadFiles, Right::WriteFiles, Right::Engineering],
@@ -214,7 +218,7 @@ fn declared_by_input() -> BTreeMap<String, BTreeSet<Right>> {
     rows.chain(marked).chain(group).collect()
 }
 
-fn host(bench: &mut Bench) -> Host {
+pub(super) fn host(bench: &mut Bench) -> Host {
     bench.window.app().controller.host().clone()
 }
 
@@ -475,6 +479,10 @@ fn without_a_right_named_by_the_input_nothing_starts() {
     let mut asked_times = 0;
     for capability in all.iter() {
         for right in capability.rights_by_input.iter().copied() {
+            // Это право называет не вход, а то, чьё видео повторяют: пробу с чужим видео держит `ports::tests::orders` движка.
+            if (capability.id.as_str(), right) == ("export.retry", Right::ReadContent) {
+                continue;
+            }
             let is_command = capability.kind == CapabilityKind::Command;
             let probed = of_commands.entry(right).or_insert(false);
             let Some(input) = probe_input(&capability.id, right, &folder) else {

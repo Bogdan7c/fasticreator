@@ -7,7 +7,7 @@ use crate::{
     jobs::WhenClientLeaves,
     operations::Operations,
     reasons, record,
-    rights::Questions,
+    rights::{Questions, Warrant},
     time::Now,
 };
 use protocol::{ClientId, Delivery, EventBody, JobState, Refusal, RefusalCode, VERSION, Version};
@@ -125,6 +125,7 @@ impl Hub {
             mailbox: None,
             operations: Operations::default(),
             gestures: BTreeMap::new(),
+            warrants: Vec::new(),
             refusals: Refusals::default(),
             bell: Bell::default(),
         });
@@ -211,6 +212,15 @@ impl Hub {
     }
 
     fn forget(&mut self, id: ClientId) {
+        // Забытому продолжать некому, и начатое от его имени тоже кончается.
+        if let Some(client) = self.clients.get(id) {
+            client.warrants.iter().for_each(Warrant::void);
+        }
+        self.jobs.stop_where(self.now.running, |job| {
+            let is_his_alone =
+                job.owner.is_none() && job.permit.is_some_and(|permit| permit.client == id);
+            is_his_alone.then_some(JobState::Cancelled)
+        });
         self.spent.leave(self.clients.remove(id));
         self.jobs.forget_client(id);
         record::forgotten(id);

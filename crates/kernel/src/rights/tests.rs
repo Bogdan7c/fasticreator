@@ -375,6 +375,73 @@ fn several_lines_about_folders_agree_with_the_requests_they_answer() {
     }
 }
 
+/// Несколько запретов сверху вместе закрывают всё, что открывает строка ниже: права «хоть где-то» тогда нет — ни по веткам, ни по
+/// папкам. Открыт остался хоть один кусок — право есть.
+#[test]
+fn lines_above_hide_a_line_below_only_together() {
+    let (first, second) = (VariantId(1), VariantId(2));
+    let branches = |decision, variants: &[VariantId]| Grant {
+        right: Right::WriteFiles,
+        decision,
+        scope: Scope {
+            variants: variants.to_vec(),
+            folders: vec!["/a".to_owned()],
+            ..Scope::default()
+        },
+    };
+    let folders = |decision, folders: &[&str]| Grant {
+        right: Right::WriteFiles,
+        decision,
+        scope: Scope {
+            folders: folders.iter().map(|own| (*own).to_owned()).collect(),
+            ..Scope::default()
+        },
+    };
+    use Decision::{Allow, Deny};
+    let cases = [
+        (
+            vec![
+                branches(Deny, &[first]),
+                branches(Deny, &[second]),
+                branches(Allow, &[first, second]),
+            ],
+            Deny,
+        ),
+        (
+            vec![branches(Deny, &[first]), branches(Allow, &[first, second])],
+            Allow,
+        ),
+        (
+            vec![
+                folders(Deny, &["/a"]),
+                folders(Deny, &["/b"]),
+                folders(Allow, &["/a", "/b"]),
+            ],
+            Deny,
+        ),
+        (
+            vec![folders(Deny, &["/a"]), folders(Allow, &["/a", "/b"])],
+            Allow,
+        ),
+    ];
+    for (grants, wanted) in cases {
+        let told = format!("{grants:?}");
+        let rights = Rights::read(&LockedFiles, grants);
+        let personal = Personal::default();
+        let effective = Effective {
+            rights: &rights,
+            personal: &personal,
+        };
+        let ruling = effective.ruling(Right::WriteFiles, NOW, &Spending::default());
+        assert_eq!(ruling.decision, wanted, "{told}");
+        assert_eq!(
+            effective.allows_somewhere(Right::WriteFiles, NOW),
+            wanted == Allow,
+            "{told}"
+        );
+    }
+}
+
 /// Право на ветку чужого проекта сейчас не открывает ничего, и список его не показывает.
 #[test]
 fn a_variant_of_another_project_is_not_listed() {

@@ -575,7 +575,8 @@ fn a_result_made_under_an_expired_right_is_not_accepted() {
     let run = next(&mut hub, at(0));
     assert!(!run.should_stop());
     let settled = hub.finish_job(run, Outcome::Done(None), &InputVersions::new(), at(5));
-    assert_eq!(settled, Settled::Failed);
+    // Той же дорогой, что и отобранное право: работу остановили, а готовое не взяли.
+    assert_eq!(settled, Settled::Stopped);
     let owner = join_owner(&mut hub, at(5));
     let reason = reason_of(state(&mut hub, owner, job));
     assert_eq!(reason, reasons::EXPIRED);

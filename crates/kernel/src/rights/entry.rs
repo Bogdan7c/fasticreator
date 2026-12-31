@@ -152,14 +152,6 @@ impl Folders {
     }
 }
 
-impl Places {
-    /// Лежит ли всё прочитанное из `inner` внутри этих папок.
-    pub fn holds(&self, inner: &Self) -> bool {
-        let mut inner = inner.known.iter();
-        inner.all(|own| self.known.iter().any(|above| own.0.is_inside(&above.0)))
-    }
-}
-
 impl Entry {
     pub fn is_expired(&self, unix_seconds: u64) -> bool {
         self.grant

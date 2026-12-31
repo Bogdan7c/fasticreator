@@ -79,10 +79,15 @@ fn a_role_on_two_programs_is_changed_in_one_place() {
         (Decision::Allow, Some(Origin::Own))
     );
 
-    // Убрали роль — всё, что шло из неё, кончается; своё остаётся.
+    // Убрали роль — всё, что шло из неё, кончается; своё остаётся. Читать проект после этого нечем, и версию снимок состояния
+    // больше не называет: правят по той, что программа знала.
+    let known = clients[1].situation().unwrap().revision;
     program.owner_does(DoorAction::RemoveRole(role));
     assert!(program.desk.view().roles.is_empty());
-    mark(&clients[1], "6s").unwrap();
+    let edit = clients[1].edit(Place::root(VariantId(1)), known);
+    edit.command("marker.add", json!({ "at": "6s" }))
+        .send()
+        .unwrap();
     assert_eq!(program.rights_in_the_core(&first.0), []);
     let own: Vec<Grant> = program.rights_in_the_core(&second.0);
     assert_eq!(own.len(), 1, "{own:?}");

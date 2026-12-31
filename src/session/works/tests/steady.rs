@@ -170,7 +170,9 @@ fn a_hopeless_clip_is_left_alone_until_asked() {
     assert_eq!(studio.asked(), asked);
 
     studio.answers(path_of(1.2));
-    let guest = studio.bench.guest("helper", &[Right::ReadProject]);
+    let guest = studio
+        .bench
+        .guest("helper", &[Right::ReadProject, Right::EditDirectly]);
     let ended = studio.bench.ended(studio.orders(guest));
     let JobState::Done { result } = ended else {
         panic!("просьба не исполнена: {ended:?}");

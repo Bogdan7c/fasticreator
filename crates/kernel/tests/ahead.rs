@@ -47,7 +47,7 @@ fn followers_hear_only_what_could_change_the_plan() {
         assert!(desk.host.learn(&view.learned(known)));
     });
     let project = desk.host.project_turn();
-    let job = desk.host.order_job_about(project, order()).unwrap();
+    let job = desk.host.order_job_about(project, order(), None).unwrap();
     let run = desk.host.start_job(job.id()).unwrap();
     heard("доля", false, &mut || {
         let progress = Some(0.5);
@@ -92,12 +92,15 @@ fn a_program_orders_only_about_what_is_open() {
         (VariantId::MAIN, desk.host.project_turn())
     );
     assert!(open.awaited.is_empty());
-    let job = desk.host.order_job_about(open.project, order()).unwrap();
+    let job = desk
+        .host
+        .order_job_about(open.project, order(), None)
+        .unwrap();
     desk.host.open(opened(film())).unwrap();
     assert_eq!(job.ending(), Some(&Ending::Outdated));
     let refusal = desk
         .host
-        .order_job_about(open.project, order())
+        .order_job_about(open.project, order(), None)
         .unwrap_err();
     assert_eq!(refusal.reason.as_deref(), Some(reasons::PROJECT_REPLACED));
 }
@@ -116,12 +119,16 @@ fn nothing_is_ordered_about_a_removed_branch() {
         }),
         ..order()
     };
-    assert!(desk.host.order_job_about(project, about(branch)).is_ok());
+    assert!(
+        desk.host
+            .order_job_about(project, about(branch), None)
+            .is_ok()
+    );
     ann.drop_branch("gone", branch).unwrap();
-    let refused = desk.host.order_job_about(project, about(branch));
+    let refused = desk.host.order_job_about(project, about(branch), None);
     assert_eq!(refused.unwrap_err().code, RefusalCode::NotFound);
     assert!(desk.host.start_next_job(&[STUDY]).is_none());
-    let main = desk.host.order_job_about(project, about(MAIN));
+    let main = desk.host.order_job_about(project, about(MAIN), None);
     assert!(main.is_ok(), "главная на месте");
 }
 
@@ -133,7 +140,7 @@ fn an_ending_outlives_the_list_of_the_finished() {
     let desk = Desk::with(film(), few, std::sync::Arc::new(NothingHere));
     let project = desk.host.project_turn();
     let ends = |outcome: Outcome| {
-        let own = desk.host.order_job_about(project, order()).unwrap();
+        let own = desk.host.order_job_about(project, order(), None).unwrap();
         let run = desk.host.start_job(own.id()).unwrap();
         let current = run.versions().clone();
         let _ = desk.host.finish_job(run, outcome, &current);
@@ -154,7 +161,7 @@ fn an_ending_outlives_the_list_of_the_finished() {
 fn a_free_place_in_the_queue_is_told() {
     let desk = Desk::new();
     let project = desk.host.project_turn();
-    let order_one = || desk.host.order_job_about(project, order());
+    let order_one = || desk.host.order_job_about(project, order(), None);
     let mut waiting = 0;
     let refusal = loop {
         match order_one() {
@@ -180,11 +187,11 @@ fn a_free_place_in_the_queue_is_told() {
 fn a_program_recalls_only_its_own() {
     let desk = Desk::acting(std::sync::Arc::new(common::program::Orders));
     let project = desk.host.project_turn();
-    let waiting = desk.host.order_job_about(project, order()).unwrap();
+    let waiting = desk.host.order_job_about(project, order(), None).unwrap();
     assert_eq!(waiting.ending(), None);
     desk.host.recall_job(waiting.id());
     assert_eq!(waiting.ending(), Some(&Ending::Cancelled));
-    let going = desk.host.order_job_about(project, order()).unwrap();
+    let going = desk.host.order_job_about(project, order(), None).unwrap();
     let run = desk.host.start_job(going.id()).unwrap();
     desk.host.recall_job(going.id());
     assert!(run.should_stop());

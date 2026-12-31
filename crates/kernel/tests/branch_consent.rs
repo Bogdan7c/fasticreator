@@ -5,7 +5,7 @@ mod common;
 
 use common::{
     allow,
-    branch::{everything_of, only},
+    branch::everything_of,
     desk::{Client, Desk, MAIN, command, film, mark, opened, settings, title},
     grant,
 };
@@ -122,10 +122,10 @@ fn one_consent_carries_closed_work_once() {
     let closed = Closed::new();
     let work = everything_of(closed.secret);
     closed.answer(closed.guest.accept("take", &work), Answer::Once);
-    // Примерка согласия не тратит.
+    // Примерка того же дела согласия не тратит.
     let trial = AcceptWork {
         mode: EditMode::DryRun,
-        ..only(closed.secret, vec![common::branch::object(&closed.title)])
+        ..everything_of(closed.secret)
     };
     closed.guest.accept("trial", &trial).unwrap();
     closed.guest.accept("take", &work).unwrap();

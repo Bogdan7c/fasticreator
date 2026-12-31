@@ -97,7 +97,9 @@ fn an_expired_right_is_gone_even_before_anyone_cleans_up() {
     assert_eq!(hub.next_deadline(), Some(Duration::from_secs(10)));
     assert!(hub.lease(link, lease.id, at(9)).is_ok());
     let expired = (RefusalCode::Forbidden, reasons::EXPIRED.to_owned());
-    assert_eq!(code(hub.lease(link, lease.id, at(10))), expired);
+    // Вышедший срок отнимает аренду так же, как отобранное право: её больше нет.
+    let over = (RefusalCode::NotFound, reasons::LEASE_OVER.to_owned());
+    assert_eq!(code(hub.lease(link, lease.id, at(10))), over);
     assert_eq!(code(hub.authorize(link, &frames, at(10))), expired);
     // Соседний поток спросил часы раньше, а пришёл позже: право от этого не оживает.
     assert_eq!(code(hub.authorize(link, &frames, at(3))), expired);

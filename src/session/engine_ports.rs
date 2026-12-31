@@ -35,7 +35,7 @@ use crate::{
 };
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remembered, reasons};
 use operations::Access;
-use protocol::{Capability, JobId, Refusal, RefusalCode, Value, VariantId};
+use protocol::{Capability, ClientId, JobId, Refusal, RefusalCode, Value, VariantId};
 use std::{sync::Arc, time::Duration};
 
 /// Порты движка и то, что держит их работающими.
@@ -307,6 +307,15 @@ impl Actions for AllActions {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         self.owner_of(action)?.access(action, input)
+    }
+
+    fn access_for(
+        &self,
+        client: ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<Access>, Refusal> {
+        self.owner_of(action)?.access_for(client, action, input)
     }
 
     fn names_files_later(&self, action: &str) -> bool {

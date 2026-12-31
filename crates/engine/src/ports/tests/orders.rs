@@ -278,6 +278,50 @@ fn a_program_learns_little_about_the_exports_of_others() {
     wait_for_start(&bench, 2);
 }
 
+/// Повтор чужого видео держится и на праве читать его содержимое: отобрали это одно право — кончилась и работа.
+#[test]
+fn a_retry_of_anothers_export_needs_the_content_right_all_along() {
+    let bench = Bench::new(drawn_film());
+    let window = bench.owner();
+    let input = json!({ "path": target(&bench, "secret.mp4") });
+    let job = job_of(&window.act("own", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    bench
+        .runner
+        .send(RunEvent::Failed("no memory".to_owned().into()));
+    window.wait_for_job(job, JobState::is_over);
+    let reads = [&TO_EXPORT[..], &[Right::ReadContent]].concat();
+    let program = bench.program("maker", &reads);
+    let export = listed(&program)[0]["export"].clone();
+    let again = program.act("again", "export.retry", json!({ "export": export }));
+    let again = job_of(&again.unwrap());
+    wait_for_start(&bench, 2);
+
+    let folder = bench.folder.path().to_str().unwrap().to_owned();
+    let grants = TO_EXPORT.iter().map(|right| Grant {
+        right: *right,
+        decision: Decision::Allow,
+        scope: Scope {
+            folders: (*right == Right::WriteFiles)
+                .then(|| folder.clone())
+                .into_iter()
+                .collect(),
+            ..Scope::default()
+        },
+    });
+    let rights = Rights::read(&DiskFiles, bench.host.signed(grants.collect()));
+    let connector = ConnectorId::new("maker").unwrap();
+    bench.host.set_rights(&connector, rights);
+    // Помощник слышит, что пора бросать, и подтверждает это.
+    window.wait_for_job(again, |state| *state == JobState::Stopping);
+    bench.runner.send(RunEvent::Cancelled);
+    let over = window.wait_for_job(again, JobState::is_over);
+    let JobState::Failed { refusal } = over.state else {
+        panic!("работа пережила отобранное право: {:?}", over.state);
+    };
+    assert_eq!(refusal.missing_right, Some(Right::ReadContent));
+}
+
 /// Список листают от новых к старым.
 #[test]
 fn a_list_can_be_read_in_pages_from_the_newest() {

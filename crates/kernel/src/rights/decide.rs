@@ -2,12 +2,15 @@
 //! состояния, список выдач, карточка окна и командная строка. Порядок сложения — таблица в `docs/core/contracts.md`, §8; она же
 //! проверяется перебором всех сочетаний (`rights/tests.rs`).
 use super::{
-    Basis, Because, Need, Origin, Permit, Personal, Rights, Spending, Verdict,
+    Basis, Because, Need, Origin, Permit, Personal, Questions, Rights, Spending, Verdict,
     entry::{Entry, Fit, Folders},
+    forbidden,
     names::Names,
     need::names_a_place,
+    path::RealPath,
 };
-use protocol::{ClientRule, Decision, Grant, Refusal, Right, Scope};
+use crate::{reasons, time::Now};
+use protocol::{ClientRule, Decision, Grant, Refusal, Right, Scope, VariantId};
 use std::collections::BTreeSet;
 
 /// Права коннектора вместе с решениями об одном его клиенте: всё, что о клиенте решают, решают по этой паре.
@@ -127,12 +130,20 @@ impl<'a> Effective<'a> {
         self.personal.rule(right) == ClientRule::AllowWhileHere && !names_a_place(right)
     }
 
-    /// Действует ли ещё выданное разрешение. Байты посчитаны при выдаче и второй раз не считаются.
+    /// Держится ли ещё разрешение дела: права коннектора и те ответы владельца на срок, на которых оно стоит. Это одна проверка
+    /// на все дороги, и время в ней нынешнее.
+    pub fn holds(&self, permit: &Permit, answers: &Questions, now: Now) -> Result<(), Refusal> {
+        self.honours(permit, now.unix_seconds)?;
+        let lapsed = permit.lapsed(answers, now.running);
+        lapsed.map_or(Ok(()), |need| Err(forbidden(need, reasons::EXPIRED)))
+    }
+
+    /// Действует ли ещё выданное разрешение по правам коннектора. Байты посчитаны при выдаче и второй раз не считаются.
     pub fn honours(&self, permit: &Permit, unix_seconds: u64) -> Result<(), Refusal> {
         let need = permit.need.already_sent();
         let verdict = self.judge_in(&permit.given_in, &need, unix_seconds, &Spending::default());
         match (verdict.decision, permit.basis) {
-            (Decision::Allow, _) | (Decision::Ask, Basis::Answer) => {}
+            (Decision::Allow, _) | (Decision::Ask, Basis::Answer | Basis::Lasting(_)) => {}
             _ => return Err(verdict.refusal(&need)),
         }
         let mut also = permit.also.iter();
@@ -154,7 +165,7 @@ impl<'a> Effective<'a> {
         {
             is_spoken_of = true;
             if let Some(row) = self.row(entry, unix_seconds)
-                && !rows.iter().any(|above| covers(above, &row))
+                && !is_hidden(&rows, &row)
             {
                 rows.push(row);
             }
@@ -314,29 +325,65 @@ impl<'a> Effective<'a> {
     }
 }
 
-/// Заслоняет ли строка выше строку ниже целиком: тогда до нижней очередь не дойдёт ни при какой просьбе.
-fn covers(above: &Row<'_>, below: &Row<'_>) -> bool {
-    let (outer, inner) = (&above.grant.scope, &below.grant.scope);
+/// Заслонена ли строка теми, что выше: тогда до неё очередь не дойдёт ни при какой просьбе. Заслонять её могут и несколько строк
+/// вместе — каждая свою ветку или свою папку.
+fn is_hidden(above: &[Row<'_>], row: &Row<'_>) -> bool {
+    let variants = &row.grant.scope.variants;
+    // Строка о всех ветках или о всяком месте делится на один кусок «всё».
+    let variants: Vec<Option<VariantId>> = match variants.as_slice() {
+        [] => vec![None],
+        named => named.iter().copied().map(Some).collect(),
+    };
+    let folders: Vec<Option<&RealPath>> = match row.entry.map(|own| &own.folders) {
+        Some(Folders::Inside(places)) if !places.known.is_empty() => {
+            places.known.iter().map(|own| Some(&own.0)).collect()
+        }
+        _ => vec![None],
+    };
+    variants.iter().all(|variant| {
+        folders.iter().all(|folder| {
+            let piece = Piece {
+                variant: *variant,
+                folder: *folder,
+            };
+            above.iter().any(|own| covers(own, row, &piece))
+        })
+    })
+}
+
+/// Часть того, о чём говорит строка: одна ветка и одна папка. `None` — все.
+struct Piece<'a> {
+    variant: Option<VariantId>,
+    folder: Option<&'a RealPath>,
+}
+
+/// Заслоняет ли строка выше этот кусок строки ниже.
+fn covers(above: &Row<'_>, below: &Row<'_>, piece: &Piece<'_>) -> bool {
+    let outer = &above.grant.scope;
     // Кончившиеся байты снимают строку, и тогда решают те, что ниже.
     if outer.most_bytes.is_some() && above.grant.decision != Decision::Deny {
         return false;
     }
-    let is_every_variant = outer.variants.is_empty()
-        || !inner.variants.is_empty()
-            && inner
-                .variants
-                .iter()
-                .all(|own| outer.variants.contains(own));
+    let is_of_variant = outer.variants.is_empty()
+        || piece
+            .variant
+            .is_some_and(|variant| outer.variants.contains(&variant));
     // Без папок строка говорит обо всех местах.
     let is_everywhere = outer.folders.is_empty() || above.entry.is_some_and(Entry::closes_the_rest);
-    let holds = || match (above.entry, below.entry) {
-        (Some(above), Some(below)) => match (&above.folders, &below.folders) {
-            (Folders::Inside(above), Folders::Inside(below)) => above.holds(below),
-            _ => false,
-        },
-        _ => false,
+    let holds = || {
+        let Some(Folders::Inside(places)) = above.entry.map(|own| &own.folders) else {
+            return false;
+        };
+        match piece.folder {
+            Some(folder) => places.known.iter().any(|own| folder.is_inside(&own.0)),
+            // У строки ниже прочитанных папок нет вовсе: открыть ей нечего.
+            None => matches!(
+                below.entry.map(|own| &own.folders),
+                Some(Folders::Inside(places)) if places.known.is_empty()
+            ),
+        }
     };
-    is_every_variant && (is_everywhere || holds())
+    is_of_variant && (is_everywhere || holds())
 }
 
 const fn because_of(decision: Decision) -> Because {

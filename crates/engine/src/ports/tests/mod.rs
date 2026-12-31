@@ -135,6 +135,15 @@ impl Actions for Both {
         self.owner(action).access(action, input)
     }
 
+    fn access_for(
+        &self,
+        client: protocol::ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<operations::Access>, Refusal> {
+        self.owner(action).access_for(client, action, input)
+    }
+
     fn perform(
         &self,
         asked: &kernel::Asked,

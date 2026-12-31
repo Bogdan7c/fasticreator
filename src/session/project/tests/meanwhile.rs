@@ -233,6 +233,7 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
         project: parting.project,
         variant: protocol::VariantId::MAIN,
         files: Vec::new(),
+        rights: Vec::new(),
         jobs_at_most: 1,
     };
     desk.person_starts_anew();

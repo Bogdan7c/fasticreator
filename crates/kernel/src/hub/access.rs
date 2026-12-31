@@ -7,7 +7,7 @@ use crate::{
     reasons, record,
     rights::{
         Basis, Because, Closed, Effective, Found, Need, Permit, Personal, Rights, Ruling, Spending,
-        Verdict, forbidden,
+        Verdict, Warrant, forbidden,
     },
     time::Now,
 };
@@ -15,7 +15,7 @@ use protocol::{
     ClientId, ClientRule, ConnectorId, Decision, EventBody, GestureId, Grant, JobState, Question,
     QuestionId, Refusal, RefusalCode, Right, RuledRight,
 };
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 impl Hub {
     /// Пробует действие на право. Если владелец просил спрашивать, задаёт ему вопрос и отвечает
@@ -33,7 +33,8 @@ impl Hub {
             Decision::Allow => Ok(Basis::Grant),
             Decision::Deny => Err(verdict.refusal(need)),
             Decision::Ask => match client.questions.take(need, now.running) {
-                Found::AllowedOnce | Found::AllowedForNow => Ok(Basis::Answer),
+                Found::AllowedOnce => Ok(Basis::Answer),
+                Found::AllowedForNow(id) => Ok(Basis::Lasting(id)),
                 Found::Refused => Err(forbidden(need, reasons::OWNER_SAID_NO)),
                 Found::Waiting { id, until } => {
                     return Err(needs_confirmation(need, id, until, now.running));
@@ -78,7 +79,7 @@ impl Hub {
         }
         let client = self.clients.here(link)?;
         let found = client.questions.look(need, self.now.running);
-        Ok(matches!(found, Found::AllowedForNow))
+        Ok(matches!(found, Found::AllowedForNow(_)))
     }
 
     /// Что ядро ответило бы и почему. Прав не тратит и владельца не спрашивает: «можно» здесь — это и согласие «один раз»,
@@ -93,7 +94,9 @@ impl Hub {
             return Ok(verdict);
         }
         let (decision, because) = match client.questions.look(need, self.now.running) {
-            Found::AllowedOnce | Found::AllowedForNow => (Decision::Allow, Because::OwnerAnswered),
+            Found::AllowedOnce | Found::AllowedForNow(_) => {
+                (Decision::Allow, Because::OwnerAnswered)
+            }
             Found::Refused => (Decision::Deny, Because::OwnerAnswered),
             Found::Waiting { .. } | Found::Nothing => (Decision::Ask, Because::MustAsk),
         };
@@ -104,12 +107,11 @@ impl Hub {
         })
     }
 
-    /// Можно ли это клиенту прямо сейчас. Как и [`explain`](Self::explain), прав не тратит и владельца не спрашивает; ушедшему
-    /// нельзя ничего.
+    /// Открыто ли это клиенту прямо сейчас, без вопросов: [`is_open`](Self::is_open). Согласие «один раз» сюда не входит, а
+    /// ушедшему нельзя ничего.
     pub fn lets(&mut self, client: ClientId, need: &Need, now: Now) -> bool {
         let link = self.clients.get(client).map(Client::link);
-        let verdict = link.map(|link| self.explain(link, need, now));
-        verdict.is_some_and(|told| told.is_ok_and(|told| told.decision == Decision::Allow))
+        link.is_some_and(|link| self.is_open(link, need, now).unwrap_or(false))
     }
 
     /// Владелец меняет права коннектора: всех, кто через него подключён, и тех, кто ещё придёт. Отдельного
@@ -434,8 +436,17 @@ impl Hub {
             closed.into_iter().map(move |closed| (closed, id))
         });
         let overdue: Vec<(Closed, ClientId)> = overdue.collect();
+        let mut ended = BTreeSet::new();
         for (closed, client) in overdue {
+            if matches!(closed, Closed::Ended(_)) {
+                ended.insert(client);
+            }
             self.announce_closed(closed, client, Cause::kernel());
+        }
+        // Вышел срок ответа — это отзыв: то, что на нём держалось, обрывается той же дорогой. Выдачи не менялись, поэтому о них
+        // не рассказывают: весть о конце ответа уже ушла.
+        for client in ended {
+            self.cut_unpermitted(client);
         }
     }
 
@@ -455,7 +466,8 @@ impl Hub {
             rights: &account.rights,
             personal: &client.personal,
         };
-        let honours = |permit: &Permit| rights.honours(permit, now.unix_seconds);
+        let questions = &client.questions;
+        let honours = |permit: &Permit| rights.holds(permit, questions, now);
         let dropped = client
             .gestures
             .extract_if(.., |_, permit| honours(permit).is_err());
@@ -463,8 +475,15 @@ impl Hub {
             .extend(dropped.map(|(gesture, _)| (id, gesture)));
         self.leases
             .end_without_right(id, |permit| honours(permit).is_ok());
+        for warrant in &client.warrants {
+            if honours(warrant.permit()).is_err() {
+                warrant.void();
+            }
+        }
+        client.warrants.retain(Warrant::is_held);
+        // Работа держится на праве того, кто о ней просил, заказывал ли он её сам или служба продолжает за него.
         self.jobs.stop_where(now.running, |job| {
-            let permit = job.permit.filter(|_| job.owner == Some(id))?;
+            let permit = job.permit.filter(|permit| permit.client == id)?;
             let refusal = honours(permit).err()?;
             Some(JobState::Failed { refusal })
         });
@@ -488,6 +507,7 @@ fn describe(
         id,
         client,
         right: need.right,
+        action: need.deed.as_ref().map(|deed| deed.name().to_owned()),
         variant: need.variant,
         path: path.map(|path| path.as_path().display().to_string()),
         bytes: need.bytes,

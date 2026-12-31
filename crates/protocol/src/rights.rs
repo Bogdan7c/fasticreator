@@ -142,6 +142,9 @@ pub struct Question {
     pub id: QuestionId,
     pub client: ClientId,
     pub right: Right,
+    /// Ради чего спрашивают: действие или чтение по имени. Согласие «один раз» достаётся только ему и тому же входу.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<VariantId>,
     /// Файл или папка после раскрытия ссылок.

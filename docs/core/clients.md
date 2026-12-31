@@ -310,9 +310,9 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
 | `table.import` | `paths`, `variant` | `edit_directly`, `read_files` |
 | `table.refresh` | `table`, `path`, `variant` | `edit_directly`, `read_files` |
-| `speech.transcribe` | — | `read_content` |
-| `speech.stop` | — | `read_content` |
-| `voice.clean` | `clip`, `variant` | `read_content` |
+| `speech.transcribe` | — | `edit_directly`, `read_content` |
+| `speech.stop` | — | — |
+| `voice.clean` | `clip`, `variant` | `edit_directly` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -321,7 +321,7 @@ macOS отвечает «connection refused» и живому редактору
 | `export.video` | `path`, `if_exists`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
 | `export.retry` | `export` | `export`, `write_files` |
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
-| `stabilize.study` | `clip`, `variant` | `read_project` |
+| `stabilize.study` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -436,7 +436,8 @@ macOS отвечает «connection refused» и живому редактору
   чтобы звук был готов раньше правки. Итог — `heard`: файла не прочитать, и движения под него стоят — тоже ответ, `false`, а не отказ. У файла без звука отказ
   `media.has_no_sound`, у клипа, в котором нечему играть, — `sound.silent`.
 - **`speech.transcribe`** переводит речь монтажа в текст, от плейхеда к краям и во всех ветках. Кончается, когда расслышано всё, что есть сейчас, а дальше текст догоняет правки сам: до
-  **`speech.stop`**, до другого проекта или до другой модели в настройках. Отменили саму работу — это тоже «хватит». Моделей нет — `speech.model_missing`: пришлите `fetch` в `models.fetch`
+  **`speech.stop`**, до другого проекта или до другой модели в настройках. Программе текст догоняют, пока у неё действуют права, на которых она просила: забрали
+  или вышел срок — слушать для неё перестают, и вернувшееся право этого не возвращает. `speech.stop` программы прекращает только её просьбу, хозяина окна — все. Отменили саму работу — это тоже «хватит». Моделей нет — `speech.model_missing`: пришлите `fetch` в `models.fetch`
   как есть, а потом повторите просьбу. Видеокарта не справилась — `speech.not_run`, и сама служба за дело больше не берётся, пока не попросят снова. Музыку она не слушает: «одна
   музыка» и «слов нет» — ответы, а не отказы. Текст лежит в кеше, и в другой раз его берут оттуда.
 - Слова отдаёт чтение **`speech.words`** (право `read_content`): фразы на своих местах, слова и «эээ» внутри, вырезанное помечено `is_cut`, поправки человека учтены. `range` — только
@@ -445,7 +446,7 @@ macOS отвечает «connection refused» и живому редактору
   слушать и почему не вышло. Слов в нём нет.
 - **`voice.clean`** чистит от шума голос клипа, у которого включена очистка (`clip.set_voice_care`). Редактор делает это сам, во всех ветках и минуту за минутой от плейхеда, поэтому
   просить нужно, только чтобы дождаться одного клипа или попробовать снова после неудачи. Монтажа готовое не меняет: до него звучит исходный звук, а экспорт дочистит недостающее сам.
-  Очистка не включена — `voice.not_cleaned`. Как она идёт, говорит чтение **`voice.status`** (право `read_content`): клип, `working`, `ready` или `failed`, доля и причина.
+  Очистка не включена — `voice.not_cleaned`. Как она идёт, говорит чтение **`voice.status`** (право `read_project`): клип, `working`, `ready` или `failed`, доля и причина.
 
 #### Предметы и сети
 
@@ -505,7 +506,7 @@ macOS отвечает «connection refused» и живому редактору
 - **`cache.prepare`** готовит заранее то, без чего монтаж играет с заминками. Сперва файлы, о которых просили клипы: без шума, с прибавленными деталями, с плавными кадрами — каждый шаг из готового
   прошлого. Потом мерит, с каким трудом разбираются остальные файлы, и пишет лёгкие копии тяжёлых: каким и какими — решают настройки. Открытое окно делает это само, когда рука спокойна, а
   просят ради конца или там, где окна нет. В итоге `prepared`, по строке на вид (`what`): `ready` — уже в кеше, `missing` — не сделано (кеш полон), `failed_clips` — у скольких клипов не
-  вышло, `unmeasured` — скольких файлов не измерили ради копий. То, что не вышло, работы не срывает. То же в любую минуту говорит чтение `cache.progress`, право `read_telemetry`, а у
+  вышло, `unmeasured` — скольких файлов не измерили ради копий. То, что не вышло, работы не срывает. То же в любую минуту говорит чтение `cache.progress`, право `read_project`, а у
   каждого клипа отдельно — `cache.clips`, право `read_project`: `state` там `ready`, `working`, `waiting` или `failed`.
 - **`cache.prepare` с полем `frames`** рисует заранее кадры отрезка: `range` и, если надо, `sequence`, `look`, `format`. Рисуют кусками по три секунды, все, которых отрезок коснулся, а сперва
   готовят файлы, из которых эти кадры берут, — тоже только этого отрезка. `purpose: "playback"` — чтобы место игралось без заминок, в размере и качестве из настроек; `"originals"` — каким его

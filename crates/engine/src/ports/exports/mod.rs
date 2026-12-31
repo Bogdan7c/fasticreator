@@ -233,7 +233,9 @@ impl ExportActions {
     fn order_again(&self, asked: &Asked, input: &RetryInput) -> Result<JobOrder, Refusal> {
         let export = input.export();
         let gone = || Refusal::new(RefusalCode::NotFound).in_field("export");
-        let origin = self.seen_by(asked.client, export).ok_or_else(gone)?;
+        // Чужое берут, только когда ядро выдало на это дело право читать содержимое: на нём работа и держится.
+        let may_take = |own: &Origin| own.client == asked.client || asked.holds(Right::ReadContent);
+        let origin = self.origins.of(export).filter(may_take).ok_or_else(gone)?;
         let not_over = || not_here(reasons::EXPORT_NOT_REPEATED).in_field("export");
         let former = self.desk.queue().repeatable(export).ok_or_else(not_over)?;
         let sent = former.request().output.to_string_lossy();
@@ -262,20 +264,6 @@ impl ExportActions {
         };
         self.origins.add(&self.desk, [(export, origin)]);
         Ok(self.job(enlisted, origin.input))
-    }
-
-    /// Строка списка, если этот клиент вправе ею распорядиться: своя или та, чьё содержимое ему открыто целиком. В снимке мог остаться и проект,
-    /// которого он не видел.
-    fn seen_by(&self, client: ClientId, export: ExportJobId) -> Option<Origin> {
-        let origin = self.origins.of(export)?;
-        let is_open = || {
-            let content = Access {
-                right: Right::ReadContent,
-                path: None,
-            };
-            self.host().is_ok_and(|host| host.lets(client, content))
-        };
-        (origin.client == client || is_open()).then_some(origin)
     }
 }
 
@@ -324,6 +312,24 @@ impl Actions for ExportActions {
             can_cancel: true,
             refusals: refusals.iter().map(|own| (*own).to_owned()).collect(),
         };
+        let mut retry = job(
+            RETRY,
+            "Повторяет видео, которое не записалось или было отменено, из того же снимка монтажа: правки, вышедшие с тех пор, в файл не \
+             попадут. Номер называет export.list.",
+            inputs::schema_of::<RetryInput>(),
+            ActsOn::Whole,
+            &[
+                reasons::EXPORT_NOT_REPEATED,
+                reasons::FILE_EXISTS,
+                reasons::EXPORT_NO_FOLDER,
+                reasons::EXPORT_FOLDER_CHANGED,
+                reasons::EXPORT_OVER_SOURCE,
+                reasons::EXPORT_SAME_FILE,
+                reasons::EXPORT_FAILED,
+            ],
+        );
+        // Чужое повторяет тот, кому открыто содержимое проекта: это право называет вход.
+        retry.rights_by_input = vec![Right::ReadContent];
         vec![
             job(
                 EXPORT,
@@ -348,22 +354,7 @@ impl Actions for ExportActions {
                     reasons::EXPORT_FAILED,
                 ],
             ),
-            job(
-                RETRY,
-                "Повторяет видео, которое не записалось или было отменено, из того же снимка монтажа: правки, вышедшие с тех пор, в файл не \
-                 попадут. Номер называет export.list.",
-                inputs::schema_of::<RetryInput>(),
-                ActsOn::Whole,
-                &[
-                    reasons::EXPORT_NOT_REPEATED,
-                    reasons::FILE_EXISTS,
-                    reasons::EXPORT_NO_FOLDER,
-                    reasons::EXPORT_FOLDER_CHANGED,
-                    reasons::EXPORT_OVER_SOURCE,
-                    reasons::EXPORT_SAME_FILE,
-                    reasons::EXPORT_FAILED,
-                ],
-            ),
+            retry,
         ]
     }
 
@@ -383,6 +374,37 @@ impl Actions for ExportActions {
     /// Повторяют и видео проекта, который уже закрыли.
     fn is_about_project(&self, action: &str, _: &Value) -> bool {
         action != RETRY
+    }
+
+    /// Повтор чужого видео требует ещё и читать содержимое проекта, всё время, пока пишется. Того, кому оно и так закрыто, не
+    /// спрашивают о нём вовсе: о чужом видео он не узнаёт ничего.
+    fn access_for(
+        &self,
+        client: ClientId,
+        action: &str,
+        input: &Value,
+    ) -> Result<Vec<Access>, Refusal> {
+        let mut access = self.access(action, input)?;
+        if action != RETRY {
+            return Ok(access);
+        }
+        let export = inputs::read::<RetryInput>(input)?.export();
+        let is_other = self
+            .origins
+            .of(export)
+            .is_some_and(|own| own.client != client);
+        let content = Access {
+            right: Right::ReadContent,
+            path: None,
+        };
+        let is_open = || {
+            let content = content.clone();
+            self.host().is_ok_and(|host| host.lets(client, content))
+        };
+        if is_other && is_open() {
+            access.push(content);
+        }
+        Ok(access)
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

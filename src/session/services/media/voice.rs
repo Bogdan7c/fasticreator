@@ -160,7 +160,7 @@ impl Craft for CleanVoice {
             occupation: Occupation::Ahead("voices"),
             signs: SignsOfLife::Given,
             about: About::Project,
-            rights: &[Right::ReadContent],
+            rights: &[Right::EditDirectly],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             answer: Map::new(),
@@ -327,7 +327,7 @@ impl Craft for CleanVoice {
                     },
                 },
             }),
-            rights: &[Right::ReadContent],
+            rights: &[Right::ReadProject],
             acts_on: ActsOn::OneVariant,
             refusals: &[],
         }]
