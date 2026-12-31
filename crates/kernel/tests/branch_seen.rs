@@ -1,5 +1,5 @@
-//! Убрать ветку и принять из неё решают о виденном: просьба называет версию ветки. Номера веток в каждом проекте начинаются
-//! заново, и без версии решённое об одной легло бы на другую.
+//! Убрать ветку, переименовать и принять из неё решают о виденном: просьба называет версию ветки. Номера веток в каждом
+//! проекте начинаются заново, и без версии решённое об одной легло бы на другую.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
@@ -35,6 +35,15 @@ fn remove(client: &Client, key: &str, input: Value) -> Result<Value, protocol::R
     client.act(key, "variant.remove", input)
 }
 
+fn rename(client: &Client, key: &str, input: Value) -> Result<Value, protocol::Refusal> {
+    client.act(key, "variant.rename", input)
+}
+
+fn name_of(client: &Client, variant: VariantId) -> Option<String> {
+    let found = client.list().into_iter().find(|own| own.id == variant);
+    found.expect("ветка на месте").name
+}
+
 fn accept(client: &Client, key: &str, input: Value) -> Result<Value, protocol::Refusal> {
     client.act(key, "variant.accept", input)
 }
@@ -53,6 +62,22 @@ fn a_branch_that_moved_on_is_not_removed_unseen() {
     assert_eq!(window.list().len(), 1);
 }
 
+/// Ветку поправили после того, как на неё смотрели: называть по-новому то, чего не видели, тоже не стоит.
+#[test]
+fn a_branch_that_moved_on_is_not_renamed_unseen() {
+    let (_desk, window, made) = trial();
+    let seen = seen_of(&window, made);
+    window.send_in(made, "later", vec![mark(2.0)]).unwrap();
+    let late = json!({ "variant": made, "name": "Late", "at": seen });
+    let (code, reason) = refused(rename(&window, "late", late));
+    assert_eq!((code, reason.as_str()), GONE);
+    assert_eq!(name_of(&window, made).as_deref(), Some("Trial"));
+    let at = seen_of(&window, made);
+    let now = json!({ "variant": made, "name": "Seen", "at": at });
+    rename(&window, "again", now).unwrap();
+    assert_eq!(name_of(&window, made).as_deref(), Some("Seen"));
+}
+
 #[test]
 fn without_the_version_seen_nothing_is_removed_or_accepted() {
     let (_desk, window, made) = trial();
@@ -64,7 +89,11 @@ fn without_the_version_seen_nothing_is_removed_or_accepted() {
             gone["at"] = at.clone();
             taken["at"] = at;
         }
+        let mut named = gone.clone();
+        named["name"] = json!("Another");
         assert_eq!(refused(remove(&window, key, gone)), unseen);
+        let renaming = format!("{key} rename");
+        assert_eq!(refused(rename(&window, &renaming, named)), unseen);
         let key = format!("{key} accept");
         assert_eq!(refused(accept(&window, &key, taken)), unseen);
     }
@@ -96,6 +125,10 @@ fn a_version_seen_in_the_former_project_decides_nothing_about_the_next() {
     let taken = json!({ "from": made, "at": seen });
     let taken = window.act_seeing(fresh, "take", "variant.accept", taken);
     assert_eq!(refused(taken), replaced);
+    let named = json!({ "variant": made, "name": "Mine", "at": seen });
+    let named = window.act_seeing(fresh, "rename", "variant.rename", named);
+    assert_eq!(refused(named), replaced);
+    assert_eq!(name_of(&window, next).as_deref(), Some("Another"));
     assert_eq!(window.list().len(), 2);
     assert_eq!(window.past(VariantId::MAIN).len(), 0);
 }

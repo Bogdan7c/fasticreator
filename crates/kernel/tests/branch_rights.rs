@@ -104,7 +104,8 @@ fn a_helper_is_at_home_only_in_its_own_branch() {
         });
         assert_eq!(missing(begin), Some(Right::EditDirectly));
     }
-    let input = json!({ "variant": foreign, "name": "Mine now" });
+    let at = helper.revision_of(foreign);
+    let input = json!({ "variant": foreign, "name": "Mine now", "at": at });
     let rename = helper.act("rename", "variant.rename", input);
     assert_eq!(missing(rename), Some(Right::EditDirectly));
     let accept = helper.accept("accept", &everything_of(own));

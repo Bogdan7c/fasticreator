@@ -126,7 +126,12 @@ fn names_are_checked_and_changed() {
     let made = ann.make("make", "  Bright  ").unwrap();
     assert_eq!(made.name.as_deref(), Some("Bright"));
     let rename = |key, variant: VariantId| {
-        let input = json!({ "variant": variant, "name": "Dark" });
+        // Ветки, которой нет, и читать нечего: версию называют любую.
+        let at = match ann.list().iter().find(|own| own.id == variant) {
+            Some(own) => own.revision,
+            None => Revision(0),
+        };
+        let input = json!({ "variant": variant, "name": "Dark", "at": at });
         ann.act(key, "variant.rename", input)
     };
     bob.listen(&[Topic::Document]);

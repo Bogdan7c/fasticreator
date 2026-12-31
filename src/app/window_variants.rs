@@ -86,17 +86,23 @@ impl WindowController {
         let wanted = RenameVariant {
             variant,
             name: name.to_owned(),
+            at: self.seen_revision(variant),
         };
         let done = self.session.rename_variant(self.link, &wanted);
         self.look_at_variants();
         done
     }
 
+    /// Версия, в которой окно сейчас знает ветку. Незнакомой ветки нет ни в какой версии, и ядро откажет.
+    fn seen_revision(&self, variant: VariantId) -> protocol::Revision {
+        let found = self.variants.iter().find(|own| own.id == variant);
+        found.map_or(protocol::Revision(0), |own| own.revision)
+    }
+
     /// Просьба убрать ветку такой, какой её сейчас знает окно.
     #[cfg(test)]
     pub fn removal_of(&self, variant: VariantId) -> RemoveVariant {
-        let found = self.variants.iter().find(|own| own.id == variant);
-        let at = found.map_or(protocol::Revision(0), |own| own.revision);
+        let at = self.seen_revision(variant);
         RemoveVariant { variant, at }
     }
 

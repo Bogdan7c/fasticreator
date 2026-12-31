@@ -99,21 +99,40 @@
       "history": "none",
       "id": "variant.rename",
       "input": {
+        "$defs": {
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "at": {
+            "$ref": "#/$defs/Revision",
+            "description": "Версия, в которой ветку видели: номера веток в каждом проекте начинаются заново. Появилось в ней с тех пор новое —\nимя остаётся прежним, `variant.changed_since`."
+          },
           "name": {"description":"От одного до 128 знаков.","type":"string"},
           "variant": {"format":"uint64","minimum":0,"type":"integer"}
         },
-        "required": ["variant","name"],
+        "required": ["variant","name","at"],
         "title": "RenameVariant",
         "type": "object"
       },
       "kind": "action",
       "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
-      "refusals": ["variant.not_found","variant.bad_name","variant.is_main"],
+      "refusals": [
+        "variant.not_found",
+        "variant.bad_name",
+        "variant.is_main",
+        "variant.unseen",
+        "variant.changed_since",
+        "revision.unknown"
+      ],
       "rights": ["edit_own_variant"],
-      "summary": "Называет ветку иначе."
+      "summary": "Называет ветку иначе. Называют версию ветки, которую видели: at."
     },
     {
       "acts_on": "one_variant",

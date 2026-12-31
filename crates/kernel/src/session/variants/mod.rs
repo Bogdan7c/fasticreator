@@ -106,13 +106,16 @@ pub(super) fn capabilities() -> Vec<Capability> {
         ),
         action(
             RENAME,
-            "Называет ветку иначе.",
+            "Называет ветку иначе. Называют версию ветки, которую видели: at.",
             [input_schema::<RenameVariant>(), nothing()],
             &[Right::EditOwnVariant],
             &[
                 reasons::VARIANT_NOT_FOUND,
                 reasons::VARIANT_NAME,
                 reasons::VARIANT_IS_MAIN,
+                reasons::VARIANT_UNSEEN,
+                reasons::VARIANT_CHANGED_SINCE,
+                reasons::REVISION_UNKNOWN,
             ],
         ),
         action(
@@ -294,7 +297,10 @@ impl Session {
         let input = &action.input;
         let answer = match action.action.as_str() {
             MAKE => printed(&self.make(case, &parsed(input)?)?),
-            RENAME => printed(&self.rename(case, &parsed(input)?)?),
+            RENAME => {
+                seen_is_named(input)?;
+                printed(&self.rename(case, &parsed(input)?)?)
+            }
             REMOVE => {
                 seen_is_named(input)?;
                 printed(&self.remove(case, &parsed(input)?)?)

@@ -21,9 +21,16 @@ impl Client {
         self.act_on("variant.make", wanted)
     }
 
-    pub fn rename_variant(&self, variant: VariantId, name: &str) -> Result<(), Error> {
+    /// Называет ветку иначе. `at` — версия, в которой ветку видели ([`Variant::revision`]): номера веток в каждом проекте
+    /// начинаются заново. Появилось в ней с тех пор новое — имя остаётся прежним.
+    pub fn rename_variant(
+        &self,
+        variant: VariantId,
+        name: &str,
+        at: Revision,
+    ) -> Result<(), Error> {
         let name = name.to_owned();
-        self.act_on("variant.rename", &RenameVariant { variant, name })
+        self.act_on("variant.rename", &RenameVariant { variant, name, at })
     }
 
     /// Убирает ветку вместе со всем, чего из неё не приняли. Вернуть её нельзя. `at` — версия, в которой ветку видели

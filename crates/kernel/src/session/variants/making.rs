@@ -184,12 +184,13 @@ impl Inside {
     fn rename(
         &mut self,
         case: &Case,
-        variant: VariantId,
+        wanted: &RenameVariant,
         name: String,
         now: Now,
     ) -> Result<(), Halted> {
         self.begin_deed(case, now)?;
-        let permits = self.permit_on(case, variant, /* seen */ None, now)?;
+        let variant = wanted.variant;
+        let permits = self.permit_on(case, variant, wanted.at, now)?;
         let grown = self.branches.grown_mut(variant);
         let grown = grown.ok_or_else(|| no_such(variant))?;
         let former = std::mem::replace(&mut grown.name, name);
@@ -208,8 +209,8 @@ impl Inside {
         &mut self,
         case: &Case,
         variant: VariantId,
-        // Версия, в которой ветку видели. `None` — делу это не важно.
-        seen: Option<Revision>,
+        // Версия, в которой ветку видели.
+        seen: Revision,
         now: Now,
     ) -> Result<Vec<Permit>, Halted> {
         let site = self.site(case.link, variant, now)?;
@@ -220,9 +221,7 @@ impl Inside {
         not_main(variant)?;
         self.branch(variant)?;
         // Версию сверяют раньше, чем тратят согласие «один раз».
-        if let Some(seen) = seen {
-            self.check_unchanged(variant, seen)?;
-        }
+        self.check_unchanged(variant, seen)?;
         let permits = self.hub.authorize_all(case.link, needs, now);
         permits.map_err(Halted::Told)
     }
@@ -259,7 +258,7 @@ impl Inside {
                 .into());
         }
         let children: Vec<_> = self.branches.children_of(variant).collect();
-        let permits = self.permit_on(case, variant, Some(wanted.at), now)?;
+        let permits = self.permit_on(case, variant, wanted.at, now)?;
         if !children.is_empty() {
             let refusal = Refusal::new(RefusalCode::NotAllowedHere)
                 .because(reasons::VARIANT_HAS_CHILDREN)
@@ -364,7 +363,7 @@ impl Session {
 
     pub(super) fn rename(&self, case: &Case, wanted: &RenameVariant) -> Result<(), Halted> {
         let name = checked_name(&wanted.name)?;
-        self.within(|inside, now| inside.rename(case, wanted.variant, name, now))
+        self.within(|inside, now| inside.rename(case, wanted, name, now))
     }
 
     pub(super) fn remove(&self, case: &Case, wanted: &RemoveVariant) -> Result<(), Halted> {

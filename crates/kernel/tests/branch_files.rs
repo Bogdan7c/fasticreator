@@ -115,7 +115,7 @@ fn what_is_unsaved_is_known_of_every_branch() {
     ann.undo_in(made, "undo").unwrap();
     assert_eq!(table.file(), FileState::Saved);
     // Имя ветки лежит в файле тоже.
-    let name = json!({ "variant": made, "name": "Dark" });
+    let name = json!({ "variant": made, "name": "Dark", "at": ann.revision_of(made) });
     ann.act("rename", "variant.rename", name).unwrap();
     assert_eq!(table.unsaved(), [(1, Some(false)), (2, Some(false))]);
     assert_eq!(table.file(), FileState::Unsaved);

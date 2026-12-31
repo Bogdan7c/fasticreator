@@ -757,7 +757,7 @@ fn an_ending_program_takes_no_more_work_with_branches_from_clients() {
         desk.host.accept_edits(NoEdits::Ending);
     }
     desk.host.refuse_edits(NoEdits::Ending);
-    let rename = json!({ "variant": made, "name": "dark" });
+    let rename = json!({ "variant": made, "name": "dark", "at": window.revision_of(made) });
     let refused = [
         code(ann.accept("accept", &everything_of(made))),
         code(ann.revert("revert", edit, Reach::ThisEdit)),

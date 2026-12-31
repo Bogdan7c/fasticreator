@@ -116,7 +116,10 @@ fn a_helper_suggests_and_another_accepts() {
     chief.accept_work(&everything_of(&chief, made.id)).unwrap();
     assert_eq!(bench.markers(), before + 2);
 
-    helper.rename_variant(made.id, "Old beat").unwrap();
+    let renamed_at = seen(&helper, made.id);
+    helper
+        .rename_variant(made.id, "Old beat", renamed_at)
+        .unwrap();
     let names = |client: &Client| -> Vec<_> {
         let known = client.variants().unwrap().into_iter();
         known.filter_map(|own| own.name).collect()
