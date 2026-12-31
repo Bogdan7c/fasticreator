@@ -11,9 +11,8 @@ use super::{
     craft::About,
     row::{Silence, Staff},
     service::{Service, limited},
-    tools::Tools,
+    tools::{Chosen, Tools},
 };
-use crate::workspace::WorkspaceSettings;
 use kernel::{Ear, Everywhere, Host, ProjectTurn, Waker, WeakHost};
 use protocol::{JobId, JobState, RefusalCode};
 use std::{
@@ -43,7 +42,7 @@ const LOOKS_EVERY: Duration = Duration::from_millis(2);
 pub struct Situation<'a> {
     pub open: &'a Everywhere,
     #[expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")]
-    pub settings: &'a WorkspaceSettings,
+    pub settings: &'a Chosen,
     /// Всё, что служба помнит и так: услышанное, скачанное, куда смотрит человек. Полки и видеокарта — дело самой работы.
     pub tools: &'a Tools,
 }

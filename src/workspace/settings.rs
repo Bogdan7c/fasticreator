@@ -24,7 +24,7 @@ use crate::{
         described::{Limits, described},
     },
     saving::Autosaving,
-    session::{ClientSettings, door::DoorSettings},
+    session::{ClientSettings, door::DoorSettings, works::Chosen},
     spoken::gaps::GapRules,
     theme::ThemeChoice,
 };
@@ -401,6 +401,13 @@ impl WorkspaceSettings {
         Autosaving {
             is_on: self.autosave,
             every: Duration::from_secs(seconds.into()),
+        }
+    }
+
+    /// То, по чему работают службы.
+    pub(super) fn of_works(&self) -> Chosen {
+        Chosen {
+            calm: self.render_cache.start_after(),
         }
     }
 

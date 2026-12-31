@@ -6,7 +6,6 @@ use crate::{
     engine::{automation::Hearing, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},
     model::time::Time,
-    workspace::{SettingsHome, WorkspaceSettings},
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -15,6 +14,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске. Шаги спрашивают на каждом куске: так чтение и
@@ -94,23 +94,31 @@ pub struct Tools {
     pub afresh: Afresh,
 }
 
-/// Настройки программы, какими они стали к этому мигу. У окна и у службы без окна они одни и те же.
+/// Настройки, по которым службы работают. Файл настроек стоит выше служб: он о них знает, а они о нём нет. Поэтому набор здесь свой, а заполняет его хозяин
+/// настроек, `WorkspaceSettings::of_works`. Понадобилось службе новое — новое поле здесь и строка там.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// Сколько рука должна быть спокойна, прежде чем готовить впрок.
+    pub calm: Duration,
+}
+
+/// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же.
 #[derive(Clone)]
-pub struct Choices(Arc<dyn Fn() -> Arc<WorkspaceSettings> + Send + Sync>);
+pub struct Choices(Arc<dyn Fn() -> Chosen + Send + Sync>);
 
 impl Choices {
-    pub fn of(home: &SettingsHome) -> Self {
-        let home = home.clone();
-        Self(Arc::new(move || home.now()))
+    pub fn of(read: impl Fn() -> Chosen + Send + Sync + 'static) -> Self {
+        Self(Arc::new(read))
     }
 
-    /// Те, с которых программа начинает.
-    pub fn usual() -> Self {
-        let usual = Arc::<WorkspaceSettings>::default();
-        Self(Arc::new(move || Arc::clone(&usual)))
+    /// Там, где ни одна служба не работает.
+    pub fn idle() -> Self {
+        Self::of(|| Chosen {
+            calm: Duration::ZERO,
+        })
     }
 
-    pub fn now(&self) -> Arc<WorkspaceSettings> {
+    pub fn now(&self) -> Chosen {
         (self.0)()
     }
 }

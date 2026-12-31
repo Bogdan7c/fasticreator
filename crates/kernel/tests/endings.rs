@@ -536,7 +536,7 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "stuck on the way");
     let run = start(&desk);
     desk.host.begin_publishing(&run, &inputs).unwrap();
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
     assert_eq!(
         refusal_of(state(&ann, job)).code,
         RefusalCode::OutcomeUnknown
@@ -548,7 +548,7 @@ fn nobody_publishes_for_a_work_that_is_not_waited_for() {
     let job = order(&ann, "left");
     let run = start(&desk);
     desk.session.cancel_job(desk.window, job).unwrap();
-    desk.host.stop_waiting_for_job(job);
+    assert_eq!(desk.host.stop_waiting_for_job(job), Unawaited::Over);
     assert_eq!(state(&ann, job), JobState::Cancelled);
     let refused = desk.host.begin_publishing(&run, &inputs);
     assert_eq!(refused, Err(NotPublished::Stopped));

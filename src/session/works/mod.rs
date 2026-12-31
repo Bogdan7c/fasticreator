@@ -64,7 +64,7 @@ pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Choices, Examine, Heard, Tools, examine_files};
+pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
 
 use craft::About;
 use craft::Asking;

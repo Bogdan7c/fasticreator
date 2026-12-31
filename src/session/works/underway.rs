@@ -25,6 +25,10 @@ use std::{
 /// `[clients]`, а здесь лишь не толкутся у замка ядра.
 const LOOP_TELLS_EVERY: Duration = Duration::from_millis(50);
 /// Сон конечен, хотя разбудят раньше: новостью или просьбой остановиться.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "первой понадобится службе с чужим потоком")
+)]
 const ASLEEP: Duration = Duration::from_secs(3_600);
 
 /// Считает нынешние версии входов.
@@ -243,6 +247,10 @@ impl<'a> Underway<'a> {
 
     /// Спит, пока не разбудит [`waker`](Self::waker) или не велят остановиться. Проснуться может и зря. Сон — это молчание: тот, кого ждут, обязан хоть
     /// изредка рассказывать о себе, иначе работу сочтут зависшей.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе с чужим потоком")
+    )]
     pub fn wait_for_news(&self) {
         self.wait_for_news_within(ASLEEP);
     }

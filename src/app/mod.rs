@@ -66,7 +66,7 @@ use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
 use crate::shelves::{ShelfPlaces, ShelvesHome, ShelvesPort};
 use crate::workspace::{
-    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked,
+    SettingsHome, SettingsKeeper, SettingsPort, Workspace, WorkspaceStore, as_asked, chosen_in,
     complaint_detail, complaint_text,
 };
 
@@ -218,7 +218,7 @@ use crate::session::{
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     window::WindowPort,
-    works::{Choices, ModelShelf, Tools, attention::Attention},
+    works::{ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
@@ -581,7 +581,7 @@ impl EditorApp {
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
-            settings: Choices::of(workspace.home()),
+            settings: chosen_in(workspace.home()),
             afresh: Default::default(),
             heard: Default::default(),
             attention: {

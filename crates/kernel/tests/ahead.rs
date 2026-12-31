@@ -1,4 +1,5 @@
 //! Работы, которые программа заводит сама: готовят впрок, и после каждой перемены решают заново, чего не хватает.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
 use common::desk::{Client, Desk, clips, fade, film, mark, opened};

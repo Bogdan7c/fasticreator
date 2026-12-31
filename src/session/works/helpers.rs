@@ -138,7 +138,7 @@ impl Helpers {
         let known: Vec<_> = {
             let mut known = self.known();
             known.is_over = true;
-            known.groups.drain(..).collect()
+            std::mem::take(&mut known.groups)
         };
         let alive = known.iter().filter_map(Weak::upgrade);
         alive.map(|group| group.kill()).count() > 0

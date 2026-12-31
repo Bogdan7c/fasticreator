@@ -24,13 +24,11 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         window::NoWindow,
-        works::{
-            Choices, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
-        },
+        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
-    workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked},
+    workspace::{SettingsHome, SettingsKeeper, SettingsPort, as_asked, chosen_in},
 };
 use anyhow::Context as _;
 use kernel::{Host, NoEdits, Opened};
@@ -149,7 +147,7 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            settings: Choices::of(&settings_home),
+            settings: chosen_in(&settings_home),
             afresh: Default::default(),
         };
         let mut engine = EnginePorts::new(tools, desk, &settings.clients);

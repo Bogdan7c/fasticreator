@@ -66,7 +66,7 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
-            settings: Choices::usual(),
+            settings: Choices::idle(),
             afresh: Default::default(),
         };
         Ok(Self::new(tools, desk, &limits))
