@@ -1,6 +1,6 @@
 //! Заказ из нескольких видео, список заказанного и повтор из того же снимка.
 use super::{
-    exports::{TO_EXPORT, job_of, refusal_of, target, wait_for_start},
+    exports::{TO_EXPORT, asked_to_write, job_of, refusal_of, target, wait_for_start},
     *,
 };
 use crate::{
@@ -149,7 +149,10 @@ fn a_consent_belongs_to_the_names_it_was_given_for() {
     let refused = window
         .act("two", "export.video", input.clone())
         .unwrap_err();
-    assert_eq!(refused.details["files"], json!([target(&bench, "a.mp4")]));
+    // Подтверждают весь нынешний список, а не то, чего в нём не хватало.
+    let taken = ["a.mp4", "b.mp4", "c.mp4"].map(|name| target(&bench, name));
+    assert_eq!(refused.details["files"], json!(taken));
+    assert_eq!(&*refused.field.unwrap(), "path");
     std::fs::remove_file(target(&bench, "a.mp4")).unwrap();
     window.act("three", "export.video", input).unwrap();
     wait_for_start(&bench, 1);
@@ -160,7 +163,8 @@ fn a_consent_belongs_to_the_names_it_was_given_for() {
     let consents: Vec<_> = consents
         .map(|own| own.request().publishing.if_taken)
         .collect();
-    assert_eq!(consents, [IfTaken::Refuse, IfTaken::Replace]);
+    assert_eq!(consents[0], IfTaken::Refuse);
+    assert!(matches!(consents[1], IfTaken::ReplaceThis(_)));
 }
 
 /// Ядро заказа не приняло: очередь полна. В списке от него ничего не остаётся.
@@ -367,4 +371,91 @@ fn a_silent_helper_does_not_hold_the_others() {
     assert!(matches!(line(0), ExportPhase::Failed(_)));
     assert_eq!(line(1), ExportPhase::Succeeded);
     assert_eq!(bench.exports.job_of(ExportJobId::numbered(77)), None);
+}
+
+/// Заказывает замену лежащего файла и останавливает её на полпути. Ответ — строка списка.
+fn stopped_over(bench: &Bench, program: &Program, path: &str) -> Value {
+    std::fs::write(path, "прежнее").unwrap();
+    let input = json!({ "path": path, "if_exists": "replace" });
+    let job = job_of(&program.act("over", "export.video", input).unwrap());
+    wait_for_start(bench, 1);
+    program
+        .act("stop", "job.cancel", json!({ "job": job }))
+        .unwrap();
+    program.wait_for_job(job, |state| matches!(state, JobState::Stopping));
+    bench.runner.send(RunEvent::Cancelled);
+    program.wait_for_job(job, JobState::is_over);
+    listed(program)[0]["export"].clone()
+}
+
+/// Согласились заменить один файл, а к повтору на его месте лежит другой. Соглашались не на него, и повтор спрашивает заново.
+#[test]
+fn a_retry_never_replaces_a_file_nobody_agreed_to() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let path = target(&bench, "film.mp4");
+    let export = stopped_over(&bench, &program, &path);
+    std::fs::write(&path, "совсем другое видео").unwrap();
+    let input = json!({ "export": export });
+    let refused = program.act("again", "export.retry", input);
+    let refused = refused.expect_err("чужой файл заменили бы без спроса");
+    assert_eq!(reason(&refused), reasons::FILE_EXISTS);
+    // Отказ говорит, что там лежит, и согласие на это самое принимают.
+    let seen = refused.details["lies"][0].clone();
+    let input = json!({ "export": export, "agreed": seen });
+    program.act("agreed", "export.retry", input).unwrap();
+    wait_for_start(&bench, 2);
+}
+
+/// Файл на месте тот же, что и при просьбе: согласие ещё в силе, и второй раз не спрашивают.
+#[test]
+fn a_retry_keeps_the_consent_while_the_file_is_the_same() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let export = stopped_over(&bench, &program, &target(&bench, "film.mp4"));
+    let input = json!({ "export": export });
+    program.act("again", "export.retry", input).unwrap();
+    wait_for_start(&bench, 2);
+}
+
+/// В файл идёт монтаж, каким его видели, когда нажали, а не каким он стал, пока заказ составляли.
+#[test]
+fn a_video_shows_the_montage_of_the_moment_it_was_asked_for() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let path = target(&bench, "film.mp4");
+    let asked = asked_to_write(&bench, &program, &path);
+    let montage = bench.document();
+    program.edit("mark", "marker.add", json!({ "at": "2s" }));
+    assert_ne!(bench.document(), montage);
+    let input = json!({ "path": path });
+    let ordered = bench.exports.perform(&asked, "export.video", &input);
+    let Ok(Acted::Ordered(order)) = ordered else {
+        panic!("ждали заказа");
+    };
+    assert_eq!(*bench.desk.queue().jobs()[0].snapshot().project(), montage);
+    let revision = asked.frozen[0].revision;
+    assert_eq!(order.input.map(|own| own.revision), Some(revision));
+}
+
+/// Ждущее видео отменила программа, работой, а не строкой. Строка остаётся, и повторить его можно.
+#[test]
+fn a_waiting_video_cancelled_as_a_job_can_be_repeated() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let input = films(&bench, &["a.mp4", "b.mp4"]);
+    let jobs = jobs_of(&program.act("all", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    program
+        .act("stop", "job.cancel", json!({ "job": jobs[1] }))
+        .unwrap();
+    program.wait_for_job(jobs[1], JobState::is_over);
+    let lines = listed(&program);
+    assert_eq!(lines.len(), 2, "строка пропала вместе со снимком");
+    assert_eq!(lines[0]["state"], "cancelled");
+    let again = json!({ "export": lines[0]["export"] });
+    program.act("again", "export.retry", again).unwrap();
+    bench.runner.send(RunEvent::Finished);
+    wait_for_start(&bench, 2);
+    assert_eq!(started(&bench), ["a.mp4", "b.mp4"]);
 }

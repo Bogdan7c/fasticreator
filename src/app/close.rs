@@ -26,7 +26,7 @@ impl EditorApp {
     pub(super) fn request_close(&mut self) {
         self.keep_voice_take_now();
         // Вопрос о правках уже на экране: второй поверх него только запутал бы.
-        if self.exports.queue().has_work() && self.save.question().is_none() {
+        if self.has_exports() && self.save.question().is_none() {
             self.close = CloseState::AsksAboutExport;
             return;
         }
@@ -44,7 +44,7 @@ impl EditorApp {
             return;
         }
         // Экспорт успел закончиться сам. Окно остаётся: итог ещё не прочитан.
-        if !self.exports.queue().has_work() {
+        if !self.has_exports() {
             self.close = CloseState::Open;
             return;
         }
@@ -94,6 +94,7 @@ impl EditorApp {
         self.cancel_every_export();
         // Кадр для чужой программы рисуют на видеокарте окна: дождаться его надо раньше, чем её закроют.
         self.engine_ports.close();
+        self.last_work.stop_exports();
         self.lent_card.take_back();
         self.frames.clear();
         // Дожидается потоков проигрывателя: дорисовать остаётся не больше одного кадра.

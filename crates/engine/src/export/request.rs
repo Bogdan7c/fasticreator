@@ -4,7 +4,7 @@ use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
 use media_engine::{
-    export::{FolderMark, IfTaken, Publishing},
+    export::{FolderMark, Publishing},
     reshape::SpareSpace,
 };
 use property::Id;
@@ -237,7 +237,7 @@ impl ExportRequest {
             return Err(ExportValidationError::FolderChanged);
         }
         // Ссылка в никуда тоже занимает имя.
-        if self.publishing.if_taken == IfTaken::Refuse && self.output.symlink_metadata().is_ok() {
+        if !self.publishing.is_free(&self.output) {
             return Err(ExportValidationError::PlaceTaken);
         }
         // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.

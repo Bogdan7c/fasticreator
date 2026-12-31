@@ -4,9 +4,11 @@
 //! и ход задач принадлежат [`ExportQueue`], а содержимое полей — [`draft`].
 mod draft;
 pub(super) mod form;
+mod outcome;
 mod unimproved;
 
 use crate::config::AppConfig;
+use crate::engine::ports::exports::FileView;
 use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
 use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
@@ -20,8 +22,9 @@ use crate::widgets::dialog::dialog;
 pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
+pub(crate) use outcome::ExportsReport;
 use std::path::{Path, PathBuf};
-pub(crate) use unimproved::unimproved_text;
+use unimproved::unimproved_text;
 
 const DIALOG_WIDTH: f32 = 530.0;
 /// Список задач не должен вытолкнуть кнопки окна за край экрана.
@@ -35,9 +38,14 @@ pub struct ExportUiState {
     draft: ExportDraft,
     /// Почему экспорт не начат.
     refusal: Option<String>,
-    /// Файлы, которые уже есть на диске. Второе нажатие разрешает их заменить.
-    replaces: Vec<PathBuf>,
+    /// Файлы, которые уже есть на диске, и какими их видели. Второе нажатие разрешает заменить их самих, а не то, что окажется под этими именами позже.
+    replaces: Vec<Taken>,
+    /// То же о повторе прежнего видео.
+    again: Option<(ExportJobId, FileView)>,
 }
+
+/// Занятое имя и файл под ним.
+pub type Taken = (PathBuf, FileView);
 
 impl ExportUiState {
     /// Открывает окно; `target` — предложенный файл, расширение подставит формат.
@@ -45,6 +53,7 @@ impl ExportUiState {
         self.open = true;
         self.refusal = None;
         self.replaces.clear();
+        self.again = None;
         self.draft.fill(project, target, range);
     }
 
@@ -76,31 +85,44 @@ impl ExportUiState {
         self.refusal = None;
     }
 
-    /// Файл уже был, когда его выбрали в системном окне, и о замене оно спросило само.
-    pub fn agree_to_replace(&mut self, file: &Path) {
+    /// Файл уже был, когда его выбрали в системном окне, и о замене оно спросило само. `lies` — каким он был в миг ответа.
+    pub fn agree_to_replace(&mut self, file: &Path, lies: FileView) {
         // Дописанное расширение даёт другой файл, и про него ещё никто не спрашивал.
         if Path::new(&self.draft.output) == file {
-            self.replaces = vec![file.to_owned()];
+            self.replaces = vec![(file.to_owned(), lies)];
         }
     }
 
-    pub fn may_replace(&self, file: &Path) -> bool {
-        self.replaces.iter().any(|known| known == file)
+    /// Какой файл под этим именем согласились заменить.
+    pub fn agreed(&self, file: &Path) -> Option<FileView> {
+        let own = self.replaces.iter().find(|(known, _)| known == file);
+        own.map(|(_, lies)| lies.clone())
     }
 
-    /// Файл уже есть: просит подтвердить замену вторым нажатием. На прежние имена человек уже согласился, и второй раз о них не спрашивают.
-    pub fn ask_to_replace(&mut self, files: Vec<PathBuf>) {
-        let text = match files.as_slice() {
-            [_] => "This file already exists. Export again to replace it.".to_owned(),
+    /// Имена заняты: просит подтвердить замену вторым нажатием. Называют все, какие заняты сейчас, и согласятся тоже на все: прежнее согласие было о прежнем списке.
+    pub fn ask_to_replace(&mut self, files: Vec<Taken>) {
+        self.refusal = Some(match files.as_slice() {
+            [(file, _)] => already_exists(file, "Export"),
             several => {
-                let names = several.iter().filter_map(|file| file.file_name());
+                let names = several.iter().filter_map(|(file, _)| file.file_name());
                 let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
                 let names = names.join(", ");
                 format!("These files already exist: {names}. Export again to replace them.")
             }
-        };
-        self.refusal = Some(text);
-        self.replaces.extend(files);
+        });
+        self.replaces = files;
+    }
+
+    /// На месте прежнего видео лежит файл, заменять который не разрешали: второе нажатие Retry разрешит.
+    pub fn ask_to_retry_over(&mut self, export: ExportJobId, (file, lies): Taken) {
+        self.refusal = Some(already_exists(&file, "Retry"));
+        self.again = Some((export, lies));
+    }
+
+    /// Какой файл согласились заменить этим повтором.
+    pub fn agreed_again(&self, export: ExportJobId) -> Option<FileView> {
+        let own = self.again.as_ref().filter(|(known, _)| *known == export);
+        own.map(|(_, lies)| lies.clone())
     }
 
     /// Эти файлы уже пишет другое видео. Называют все, а у набора — и строки таблицы: иначе искать пришлось бы самому.
@@ -136,7 +158,14 @@ impl ExportUiState {
     pub fn accept(&mut self) {
         self.refusal = None;
         self.replaces.clear();
+        self.again = None;
     }
+}
+
+/// `button` — на что нажать второй раз.
+fn already_exists(file: &Path, button: &str) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} already exists. {button} again to replace it.")
 }
 
 /// Намерения окна экспорта и его списка задач.

@@ -4,12 +4,12 @@
 //! ([`crate::engine::ports::exports`]). Кадр окна здесь только смотрит: свёрнутое видео не держит.
 use super::{EditorApp, file_dialogs::FilePurpose};
 use crate::{
-    engine::ports::exports::{EXPORT, ExportInput, RETRY, RetryInput, why_not_started},
-    export::{ExportJobId, ExportNews, ExportRequest, ExportValidationError},
+    engine::ports::exports::{EXPORT, ExportInput, FileView, RETRY, RetryInput, why_not_started},
+    export::{ExportJobId, ExportRequest, ExportValidationError},
     model::project::SequenceId,
     session::works::Ticket,
     ui::{
-        export::{self as export_ui, ExportUiAction},
+        export::{self as export_ui, ExportUiAction, ExportsReport, Taken},
         left_library::LibraryAction,
         notices,
     },
@@ -25,11 +25,22 @@ pub(super) struct AskedExport {
     what: What,
 }
 
+#[cfg(test)]
+impl AskedExport {
+    /// Просьба, которую ядро ещё проверяет.
+    pub(super) fn still_checked() -> Self {
+        Self {
+            ticket: Ticket::of_tests(None),
+            what: What::New,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum What {
     New,
     /// Прежнее видео из списка.
-    Again,
+    Again(ExportJobId),
 }
 
 impl EditorApp {
@@ -69,16 +80,18 @@ impl EditorApp {
         }
         // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
         let form = &self.export_ui;
-        let may_replace = |file: &std::path::Path| form.may_replace(file);
-        let input = ExportInput::of(&requests, self.controller.variant(), may_replace);
+        let agreed = |file: &std::path::Path| form.agreed(file);
+        let input = ExportInput::of(&requests, self.controller.variant(), agreed);
         if let Some(input) = input {
             self.ask_for_export(What::New, |app| app.controller.order(EXPORT, &input));
         }
     }
 
     fn retry_export(&mut self, export: ExportJobId) {
-        let input = RetryInput::of(export);
-        self.ask_for_export(What::Again, |app| app.controller.order(RETRY, &input));
+        let input = RetryInput::of(export, self.export_ui.agreed_again(export));
+        self.ask_for_export(What::Again(export), |app| {
+            app.controller.order(RETRY, &input)
+        });
     }
 
     /// Второе нажатие, пока первую просьбу ещё составляют, ничего не меняет: иначе тот же ролик заказали бы дважды.
@@ -98,8 +111,16 @@ impl EditorApp {
         }
     }
 
-    /// Человек решил закрыть окно, не дожидаясь: ни одно видео его не переживёт.
-    pub(super) fn cancel_every_export(&self) {
+    /// Есть ли видео, которые ещё ждут, пишутся или только заказаны: серию проверяют на диске, и в списке её ещё нет.
+    pub(super) fn has_exports(&self) -> bool {
+        self.asked_export.is_some() || self.exports.queue().has_work()
+    }
+
+    /// Человек решил закрыть окно, не дожидаясь: ни одно видео его не переживёт. Заказ, который ещё проверяют, в список уже не ляжет.
+    pub(super) fn cancel_every_export(&mut self) {
+        if let Some(asked) = self.asked_export.take() {
+            self.controller.stop_work(&asked.ticket);
+        }
         let unfinished: Vec<ExportJobId> = {
             let queue = self.exports.queue();
             let jobs = queue
@@ -117,20 +138,39 @@ impl EditorApp {
     pub(super) fn follow_exports(&mut self) {
         self.follow_asked_export();
         let news = self.exports.queue().take_news();
-        for news in news {
-            self.state.notify(match news {
-                ExportNews::Finished { file, unimproved } => {
-                    match export_ui::unimproved_text(&unimproved) {
-                        Some(left) => format!("Exported {file}. {left}"),
-                        None => format!("Exported {file}"),
-                    }
-                }
-                ExportNews::Failed { file, reason } => {
-                    let reason = notices::helper_failure_text(&reason);
-                    format!("Export of {file} failed. {reason}")
-                }
-            });
+        let has_news = !news.is_empty();
+        news.into_iter()
+            .for_each(|own| self.exports_report.add(own));
+        if has_news {
+            self.tell_exports();
         }
+        if self.export_ui.is_open() {
+            // Список перед глазами: в нём видно каждое.
+            self.exports_report = ExportsReport::default();
+            if let Some(told) = self.state.exports_told.take().filter(|_| !has_news) {
+                self.state.withdraw_notice(&told);
+            }
+        } else if self.state.last_notice.is_none() {
+            // Строку закрыло другое сообщение, и оно погасло. Одно готовое видео второй раз не вспоминают.
+            if self.exports_report.waits_for_person() {
+                self.tell_exports();
+            } else {
+                self.exports_report = ExportsReport::default();
+            }
+        }
+    }
+
+    /// Рассказывает обо всём, чего человек ещё не видел. Ждать его или погаснуть, решает сам итог.
+    fn tell_exports(&mut self) {
+        let Some(told) = self.exports_report.told() else {
+            return;
+        };
+        match told.detail {
+            Some(detail) => self.state.notify_with(told.line.clone(), detail),
+            None => self.state.notify(told.line.clone()),
+        }
+        let waits = self.exports_report.waits_for_person();
+        self.state.exports_told = waits.then_some(told.line);
     }
 
     fn follow_asked_export(&mut self) {
@@ -158,16 +198,22 @@ impl EditorApp {
         {
             self.last_refusal = refusal.reason.as_deref().map(str::to_owned);
         }
-        match why_not_started(refusal) {
-            // Повтор согласием не становится: прежнее задание меняют только через форму.
-            Some(ExportValidationError::PlaceTaken) if what == What::New => {
-                self.export_ui.ask_to_replace(named_files(refusal));
+        match (why_not_started(refusal), what) {
+            (Some(ExportValidationError::PlaceTaken), What::New) => {
+                self.export_ui.ask_to_replace(taken_files(refusal));
             }
-            Some(ExportValidationError::AlreadyExporting) if what == What::New => {
+            // Разрешали заменить другой файл, или его там и не было.
+            (Some(error @ ExportValidationError::PlaceTaken), What::Again(export)) => {
+                match taken_files(refusal).pop() {
+                    Some(taken) => self.export_ui.ask_to_retry_over(export, taken),
+                    None => self.export_ui.refuse(error),
+                }
+            }
+            (Some(ExportValidationError::AlreadyExporting), What::New) => {
                 self.export_ui.refuse_same_files(&named_files(refusal));
             }
-            Some(error) => self.export_ui.refuse(error),
-            None => {
+            (Some(error), _) => self.export_ui.refuse(error),
+            (None, _) => {
                 let lost = match refusal.reason.as_deref() {
                     Some(reasons::EXPORT_LOST_FILES) => self.lost_names(refusal),
                     _ => Vec::new(),
@@ -243,6 +289,15 @@ impl EditorApp {
             }
         }
     }
+}
+
+/// Занятые имена и то, что под ними лежит.
+fn taken_files(refusal: &Refusal) -> Vec<Taken> {
+    let lies = refusal.details.get("lies").cloned();
+    let lies: Vec<FileView> = lies
+        .and_then(|own| serde_json::from_value(own).ok())
+        .unwrap_or_default();
+    named_files(refusal).into_iter().zip(lies).collect()
 }
 
 /// Файлы, из-за которых отказали: так, как их назвало само окно.

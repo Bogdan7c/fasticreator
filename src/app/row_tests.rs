@@ -180,7 +180,7 @@ fn videos_go_through_the_export_window_with_their_names() {
         studio.window.settle();
     };
     press(&mut studio);
-    let asks = "This file already exists. Export again to replace it.";
+    let asks = "Odesa.mp4 already exists. Export again to replace it.";
     assert!(studio.window.harness.query_by_label(asks).is_some());
     assert!(studio.window.app().exports.queue().jobs().is_empty());
     press(&mut studio);

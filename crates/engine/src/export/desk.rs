@@ -140,7 +140,7 @@ impl ExportDesk {
     }
 }
 
-/// Заказанное видео в общем списке. Живёт вместе с заказом: не приняло его ядро или отозвало раньше, чем начали, — уходит и строка.
+/// Заказанное видео в общем списке. Живёт вместе с заказом: не приняли его — уходит и строка. А принятый и отменённый раньше, чем начали, остаётся в списке отменённым: [`Self::stays_cancelled`].
 pub(crate) struct Enlisted {
     id: ExportJobId,
     attempt: Attempt,
@@ -159,6 +159,11 @@ impl Enlisted {
 
     pub fn snapshot(&self) -> &ExportSnapshot {
         &self.snapshot
+    }
+
+    /// Заказ приняли, а потом отменили, пока он ждал. Строку человек видел и вправе повторить. Начатого это не касается.
+    pub fn stays_cancelled(&self) {
+        self.desk.queue().cancel_waiting(&self.attempt);
     }
 }
 

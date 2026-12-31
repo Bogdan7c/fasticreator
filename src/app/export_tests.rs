@@ -69,6 +69,18 @@ impl Stage {
         script.started.last().unwrap().request().publishing.if_taken
     }
 
+    /// Помощник уберёт за собой и уйдёт, как только его попросят.
+    fn helper_leaves_when_told(&self) -> std::thread::JoinHandle<()> {
+        let runner = self.app.fake_exports.clone();
+        std::thread::spawn(move || {
+            while runner.script().cancelled == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            runner.send(RunEvent::Cancelled);
+        })
+    }
+
     fn phase(&self) -> ExportPhase {
         self.app.exports.queue().jobs()[0].phase().clone()
     }
@@ -133,7 +145,106 @@ fn existing_file_is_replaced_only_after_the_second_press() {
     assert_eq!(stage.started(), 0);
     stage.press("Export video");
     assert_eq!(stage.started(), 1);
-    assert_eq!(stage.if_taken(), IfTaken::Replace, "человек согласился");
+    assert!(
+        matches!(stage.if_taken(), IfTaken::ReplaceThis(_)),
+        "человек согласился"
+    );
+}
+
+/// Пока человек решал о первом имени, занялось и второе. Окно называет все имена, какие заняты сейчас, и заменяет только после ответа на этот самый список.
+#[test]
+fn every_taken_name_is_named_before_it_is_replaced() {
+    let mut stage = Stage::new();
+    let films = |stage: &Stage| {
+        let montage = stage.app.document().clone();
+        let films = ["one.mp4", "two.mp4"].map(|name| {
+            let output = stage.folder.path().join(name);
+            request_of(&montage, output)
+        });
+        films.to_vec()
+    };
+    let ask = |stage: &mut Stage| {
+        let films = films(stage);
+        stage.app.start_export(films);
+        stage.app.waits_for_exports();
+        stage.input.settle(&mut stage.app);
+    };
+    std::fs::write(stage.folder.path().join("one.mp4"), "первый").unwrap();
+    ask(&mut stage);
+    assert!(stage.sees("one.mp4 already exists"));
+    std::fs::write(stage.folder.path().join("two.mp4"), "второй").unwrap();
+    ask(&mut stage);
+    assert_eq!(stage.started(), 0);
+    assert!(stage.sees("one.mp4, two.mp4"), "названы все");
+    ask(&mut stage);
+    assert_eq!(stage.started(), 1);
+}
+
+/// На месте согласованного файла оказался другой: повтор спрашивает о нём и только потом заменяет.
+#[test]
+fn a_retry_asks_about_another_file_in_the_same_place() {
+    let mut stage = Stage::new();
+    std::fs::write(stage.file(), "прежний ролик").unwrap();
+    stage.press("Export video");
+    stage.press("Export video");
+    stage.send(RunEvent::Failed("The disk is full.".to_owned().into()));
+    std::fs::write(stage.file(), "чужой ролик, и он длиннее").unwrap();
+    stage.press("Retry");
+    assert_eq!(stage.started(), 1);
+    assert!(stage.sees("film.mp4 already exists"));
+    stage.press("Retry");
+    assert_eq!(stage.started(), 2);
+}
+
+/// Серию заказали, а проверить её ещё не успели: в списке пусто, но это уже работа. О ней спрашивают, и останавливают её вместе с остальными.
+#[test]
+fn closing_asks_about_an_order_that_is_still_checked() {
+    let mut stage = Stage::new();
+    stage.app.asked_export = Some(export_desk::AskedExport::still_checked());
+    stage.app.request_close();
+    assert!(stage.sees("Export is still running"));
+    stage.press("Stop and Close");
+    assert!(closes(&mut stage));
+    assert!(stage.app.asked_export.is_none());
+}
+
+/// Окно было свёрнуто, пока серия шла. Последнее видео удалось, но о том, что не вышло первое, человек узнаёт всё равно: итог ждёт, пока он откроет список.
+#[test]
+fn a_failure_in_a_series_waits_for_the_person() {
+    let mut stage = Stage::new();
+    stage.press("Close");
+    let montage = stage.app.document().clone();
+    let films = ["one.mp4", "two.mp4", "three.mp4"].map(|name| {
+        let output = stage.folder.path().join(name);
+        request_of(&montage, output)
+    });
+    stage.app.start_export(films.into());
+    let why = "The disk is full.".to_owned();
+    for event in [
+        RunEvent::Failed(why.into()),
+        RunEvent::Finished,
+        RunEvent::Finished,
+    ] {
+        stage.app.waits_for_exports();
+        stage.app.fake_exports.send(event);
+    }
+    stage.app.waits_for_exports();
+    let told = |stage: &Stage| stage.app.state.last_notice.clone().unwrap_or_default();
+    stage.input.settle(&mut stage.app);
+    assert!(told(&stage).contains("2 of 3"), "{}", told(&stage));
+    assert!(told(&stage).contains("one.mp4: The disk is full."));
+    // Другое сообщение его закрывает, но не вытесняет, и само оно не гаснет.
+    stage.app.state.notify("Copied");
+    for _ in 0..600 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    assert!(told(&stage).contains("one.mp4: The disk is full."));
+    stage.input.label(&mut stage.app, "Export");
+    stage.press("Close");
+    for _ in 0..600 {
+        stage.input.frame(&mut stage.app, Vec::new());
+    }
+    assert_eq!(told(&stage), "");
 }
 
 /// Окно закрывает система: ни экспорта, ни его помощника после окна не остаётся. Помощника дожидаются — он убирает недописанное.
@@ -142,14 +253,7 @@ fn an_ending_window_leaves_no_export_behind() {
     let mut stage = Stage::new();
     stage.press("Export video");
     assert_eq!(stage.started(), 1);
-    let runner = stage.app.fake_exports.clone();
-    let leaving = std::thread::spawn(move || {
-        while runner.script().cancelled == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        runner.send(RunEvent::Cancelled);
-    });
+    let leaving = stage.helper_leaves_when_told();
     assert_eq!(stage.app.end_by_system(), Farewell::Done);
     assert_eq!(stage.phase(), ExportPhase::Cancelled, "помощник уже ушёл");
     leaving.join().unwrap();
@@ -199,11 +303,11 @@ impl FilePicker for VideoPicker {
     }
 }
 
-/// В системном окне выбрали свободное имя, а к нажатию Export там появился чужой файл. Соглашались не на него: сначала спросят.
-/// Был файл уже тогда — системное окно спросило само, и второй раз спрашивать незачем.
+/// В системном окне выбрали имя, и к нажатию Export под ним лежит не то, на что соглашались: сначала спросят. А тот самый файл, о котором системное окно спросило само, заменяют
+/// без второго вопроса.
 #[test]
-fn a_name_that_was_free_in_the_dialog_is_no_consent() {
-    for was_there in [false, true] {
+fn a_consent_of_the_dialog_is_about_what_lay_there() {
+    for (was_there, is_changed) in [(true, false), (true, true), (false, true)] {
         let mut stage = Stage::new();
         let picker = Box::new(VideoPicker(stage.file()));
         stage
@@ -216,16 +320,18 @@ fn a_name_that_was_free_in_the_dialog_is_no_consent() {
         stage
             .app
             .ask_for_file(FilePurpose::ExportVideo { suggested });
-        std::fs::write(stage.file(), "чужой ролик").unwrap();
+        if is_changed {
+            std::fs::write(stage.file(), "чужой ролик, и он длиннее").unwrap();
+        }
         stage.press("Export video");
-        assert_eq!(stage.started(), usize::from(was_there));
-        if !was_there {
+        assert_eq!(stage.started(), usize::from(!is_changed));
+        if is_changed {
             assert!(stage.sees("already exists"));
             // Теперь человек о нём знает и соглашается явно.
             stage.press("Export video");
         }
         assert_eq!(stage.started(), 1);
-        assert_eq!(stage.if_taken(), IfTaken::Replace);
+        assert!(matches!(stage.if_taken(), IfTaken::ReplaceThis(_)));
     }
 }
 
@@ -427,8 +533,11 @@ fn closing_during_export_asks_first_and_stops_only_when_told() {
     assert_eq!(stage.phase(), ExportPhase::Running { progress: 0.0 });
 
     stage.app.request_close();
+    let leaving = stage.helper_leaves_when_told();
     stage.press("Stop and Close");
     assert!(closes(&mut stage));
+    assert_eq!(stage.phase(), ExportPhase::Cancelled, "помощник уже ушёл");
+    leaving.join().unwrap();
 }
 
 #[test]

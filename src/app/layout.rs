@@ -111,6 +111,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
                 Some(StatusWish::Diagnostics) => app.open_diagnostics(),
                 Some(StatusWish::Note(wish)) => app.follow_note_wish(wish),
                 Some(StatusWish::StopWork(number)) => app.stop_awaited(number),
+                Some(StatusWish::Exports) => app.open_export(),
                 None => {}
             }
         });

@@ -96,26 +96,32 @@ fn a_program_exports_one_revision_and_follows_it_to_the_end() {
     assert_eq!(result.unwrap()["revision"], revision.0);
 }
 
+/// Просьба этой программы, какой её отдаёт порту ядро: документ в ней снят в миг просьбы.
+pub(super) fn asked_to_write(bench: &Bench, program: &Program, path: &str) -> kernel::Asked {
+    let project = bench.host.project_turn();
+    let sent = AllowedFile {
+        right: Right::WriteFiles,
+        sent: path.to_owned(),
+        real: RealPath::find(&DiskFiles, Path::new(path)).unwrap(),
+    };
+    kernel::Asked {
+        frozen: vec![bench.host.frozen(project, VariantId::MAIN).unwrap()],
+        remembered: None,
+        client: program.link.client(),
+        operation: OperationId::new("one").unwrap(),
+        project,
+        variant: VariantId::MAIN,
+        files: vec![sent],
+        jobs_at_most: 1,
+    }
+}
+
 /// Заменить видео разрешили прежнему проекту, а пока до него дошла очередь, открыли другой. Его в этот файл не выводят.
 #[test]
 fn a_video_of_another_project_is_not_ordered_instead() {
     let bench = Bench::new(counting_film());
     let path = target(&bench, "film.mp4");
-    let sent = AllowedFile {
-        right: Right::WriteFiles,
-        sent: path.clone(),
-        real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
-    };
-    let asked = kernel::Asked {
-        frozen: Vec::new(),
-        remembered: None,
-        client: bench.program("maker", &TO_EXPORT).link.client(),
-        operation: OperationId::new("one").unwrap(),
-        project: bench.host.project_turn(),
-        variant: VariantId::MAIN,
-        files: vec![sent],
-        jobs_at_most: 1,
-    };
+    let asked = asked_to_write(&bench, &bench.program("maker", &TO_EXPORT), &path);
     let input = json!({ "path": path, "if_exists": "replace" });
     let export = || bench.exports.perform(&asked, "export.video", &input);
     assert!(matches!(export(), Ok(Acted::Ordered(_))));

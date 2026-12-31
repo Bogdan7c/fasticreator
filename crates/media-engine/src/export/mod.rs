@@ -38,7 +38,7 @@ use crate::{
 };
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
-pub use place::{DraftFile, DraftOfAnother, FolderMark, IfTaken, Publishing};
+pub use place::{DraftFile, DraftOfAnother, FileMark, FolderMark, IfTaken, Publishing};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},

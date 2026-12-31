@@ -5,7 +5,7 @@ use crate::{engine::cache_kind::CacheKind, export::Unimproved};
 const NAMED_AT_MOST: usize = 3;
 
 /// `None` — улучшено всё, о чём просили.
-pub(crate) fn unimproved_text(clips: &[Unimproved]) -> Option<String> {
+pub(super) fn unimproved_text(clips: &[Unimproved]) -> Option<String> {
     let kinds = [
         (CacheKind::CleanFootage, "Noise was left in"),
         (CacheKind::DetailedFootage, "Detail was not restored in"),

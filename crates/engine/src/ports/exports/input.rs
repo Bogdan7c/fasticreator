@@ -1,6 +1,7 @@
 //! Чего просят у `export.video` и `export.retry`: одно видео или сразу несколько, и как из просьбы выходит задание помощнику.
 use super::{
     super::input,
+    consent::FileView,
     refusals::{not_here, not_startable},
 };
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
 };
 use kernel::reasons;
 use media_engine::{
-    export::{FolderMark, IfTaken, Publishing},
+    export::{FolderMark, Publishing},
     reshape::SpareSpace,
 };
 use operations::wire::{
@@ -29,6 +30,7 @@ use property::Id;
 use protocol::{FormatId, Refusal, RefusalCode, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::Path;
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -38,6 +40,9 @@ pub struct ExportInput {
     path: String,
     #[serde(default)]
     if_exists: IfExists,
+    /// Заменить этот самый файл: `lies` из отказа `file.exists`. Лежит там уже другой — отказ придёт снова.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agreed: Option<FileView>,
     /// Строка таблицы, которую показывает это видео. Не названа — монтаж как есть.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     row: Option<Row>,
@@ -80,6 +85,9 @@ pub(super) struct OneVideo {
     pub path: String,
     #[serde(default)]
     if_exists: IfExists,
+    /// Заменить этот самый файл: `lies` из отказа `file.exists`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agreed: Option<FileView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     row: Option<Row>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +112,7 @@ struct Row {
 enum IfExists {
     #[default]
     Refuse,
+    /// Заменить тот, что лежит там в миг просьбы. Появится на его месте другой — его не тронут.
     Replace,
 }
 
@@ -138,12 +147,16 @@ const fn main_variant() -> VariantId {
 pub struct RetryInput {
     /// Номер из `export.list`.
     export: u64,
+    /// Заменить этот самый файл: `lies` из отказа `file.exists`. Прежнее согласие живо, пока на месте лежит тот же файл.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) agreed: Option<FileView>,
 }
 
 impl RetryInput {
-    pub fn of(export: ExportJobId) -> Self {
+    pub fn of(export: ExportJobId, agreed: Option<FileView>) -> Self {
         Self {
             export: export.number(),
+            agreed,
         }
     }
 
@@ -179,6 +192,12 @@ pub(super) fn same_file(sharing: &[usize], paths: &[String]) -> Refusal {
     refusal.with("files", files).with("fields", fields)
 }
 
+/// Лежащие под этими именами файлы: заменят их, только если согласятся на каждый. Называют все занятые, и те, на которые согласие уже есть: подтверждают нынешний список целиком.
+pub(super) fn with_taken(refusal: Refusal, taken: Vec<(String, FileView)>) -> Refusal {
+    let (files, lies): (Vec<_>, Vec<_>) = taken.into_iter().unzip();
+    refusal.with("files", files).with("lies", json!(lies))
+}
+
 /// Тот же отказ, но поле названо от начала входа.
 pub(super) fn in_video(place: usize, mut refusal: Refusal) -> Refusal {
     if let Some(field) = refusal.field.take() {
@@ -188,19 +207,16 @@ pub(super) fn in_video(place: usize, mut refusal: Refusal) -> Refusal {
 }
 
 impl ExportInput {
-    /// Просьба окна: видео, собранные его формой. `may_replace` — согласился ли человек заменить именно этот файл. `None` — выводить нечего.
+    /// Просьба окна: видео, собранные его формой. `agreed` — какой файл под этим именем человек согласился заменить. `None` в ответе — выводить нечего.
     pub fn of(
         requests: &[ExportRequest],
         variant: VariantId,
-        may_replace: impl Fn(&Path) -> bool,
+        agreed: impl Fn(&Path) -> Option<FileView>,
     ) -> Option<Self> {
         let mut videos = requests.iter().map(|request| OneVideo {
             path: request.output.to_string_lossy().into_owned(),
-            if_exists: if may_replace(&request.output) {
-                IfExists::Replace
-            } else {
-                IfExists::Refuse
-            },
+            if_exists: IfExists::Refuse,
+            agreed: agreed(&request.output),
             row: request.row.as_ref().map(Row::of),
             // Имя формата короче предела, который ядро ставит именам.
             frame: request
@@ -214,6 +230,7 @@ impl ExportInput {
         Some(Self {
             path: first.path,
             if_exists: first.if_exists,
+            agreed: first.agreed,
             row: first.row,
             frame: first.frame,
             size: first.size,
@@ -237,6 +254,7 @@ impl ExportInput {
         let first = OneVideo {
             path: self.path.clone(),
             if_exists: self.if_exists,
+            agreed: self.agreed.clone(),
             row: self.row.clone(),
             frame: self.frame.clone(),
             size: self.size,
@@ -255,8 +273,8 @@ impl ExportInput {
         let project = around.project;
         let publishing = Publishing {
             if_taken: match video.if_exists {
-                IfExists::Refuse => IfTaken::Refuse,
-                IfExists::Replace => IfTaken::Replace,
+                IfExists::Refuse => FileView::consent(video.agreed.as_ref(), output),
+                IfExists::Replace => FileView::consent(FileView::at(output).as_ref(), output),
             },
             folder: Some(folder_of(output)?),
         };

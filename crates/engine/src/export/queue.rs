@@ -13,8 +13,13 @@ use crate::{
     refusal::EngineRefusal,
 };
 #[cfg(any(test, feature = "test-support"))]
-use media_engine::export::{IfTaken, Publishing};
-use media_engine::{denoise::NoiseLook, detail::DetailLook, export::FolderMark, films::FilmStyle};
+use media_engine::export::Publishing;
+use media_engine::{
+    denoise::NoiseLook,
+    detail::DetailLook,
+    export::{FolderMark, IfTaken},
+    films::FilmStyle,
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -110,10 +115,12 @@ impl ExportSnapshot {
         self.request.check_destination(&self.project)
     }
 
-    /// Тот же заказ ещё раз: меняется только папка, в которую теперь разрешили писать.
-    pub(crate) fn again_in(&self, folder: FolderMark) -> Self {
+    /// Тот же заказ ещё раз: меняется только папка, в которую теперь разрешили писать, и файл, который согласились заменить. `None` — нового согласия нет, а прежнее осталось о прежнем файле.
+    pub(crate) fn again_in(&self, folder: FolderMark, consent: Option<IfTaken>) -> Self {
         let mut again = self.clone();
-        again.request.publishing.folder = Some(folder);
+        let publishing = &mut again.request.publishing;
+        publishing.folder = Some(folder);
+        publishing.if_taken = consent.unwrap_or(publishing.if_taken);
         again
     }
 
@@ -321,6 +328,10 @@ pub(crate) enum NotEnlisted {
     Gone,
 }
 
+/// Столько итогов ждут, пока о них расскажут. Рассказывать некому, пока окно свёрнуто, а у службы без окна — никогда, и без конца их не копят. Не настройка: серию такой длины человек не
+/// заказывает, а место это занимает один раз, около мегабайта.
+const NEWS_AT_MOST: usize = 10_000;
+
 pub struct ExportQueue {
     runner: Box<dyn ExportRunner>,
     jobs: Vec<ExportJob>,
@@ -430,7 +441,17 @@ impl ExportQueue {
         job.phase == ExportPhase::Queued
     }
 
-    /// Заказа больше нет: ядро его не приняло или отозвало. Начатого и того, что отменил человек, это не касается.
+    /// Принятый заказ отменили раньше, чем до него дошла очередь. Начатого это не касается.
+    pub(crate) fn cancel_waiting(&mut self, attempt: &Attempt) {
+        let job = self.job_of(attempt);
+        let job = job.filter(|job| matches!(job.turn, Turn::Awaited(_)));
+        if let Some(job) = job.filter(|job| job.phase == ExportPhase::Queued) {
+            job.enter(ExportPhase::Cancelled);
+            self.forget_the_oldest();
+        }
+    }
+
+    /// Заказа больше нет: ядро его не приняло. Начатого и отменённого это не касается.
     pub(crate) fn withdraw(&mut self, attempt: &Attempt) {
         let Some(place) = self.jobs.iter().position(|job| job.attempt.is(attempt)) else {
             return;
@@ -533,8 +554,7 @@ impl ExportQueue {
             extra -= usize::from(goes);
             !goes
         });
-        // Рассказать об итогах некому, пока окно свёрнуто: копить их без конца тоже незачем.
-        let old = self.news.len().saturating_sub(self.kept);
+        let old = self.news.len().saturating_sub(NEWS_AT_MOST);
         self.news.drain(..old);
     }
 

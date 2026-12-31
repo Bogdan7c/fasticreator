@@ -387,6 +387,8 @@ pub struct EditorApp {
     export_ui: ExportUiState,
     /// Просьба об экспорте, на которую ядро ещё не ответило.
     asked_export: Option<export_desk::AskedExport>,
+    /// Чем кончились видео, о которых человек ещё не узнал.
+    exports_report: crate::ui::export::ExportsReport,
     project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
@@ -819,6 +821,7 @@ impl EditorApp {
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
             asked_export: None,
+            exports_report: Default::default(),
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
