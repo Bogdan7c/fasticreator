@@ -7,7 +7,7 @@ use common::{
     FAILED, FOLDER, FakeStorages, PATIENCE, Stand, on_disk, read_session, stand, stand_on, steps,
     wait_until, write_steps,
 };
-use recorder::{FragmentId, KeptBefore, Settings, TriggerKind, WhenFull};
+use recorder::{DiskState, FragmentId, KeptBefore, Settings, TriggerKind, WhenFull};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trace::Window;
 
@@ -290,4 +290,70 @@ fn what_cannot_be_read_now_is_left_for_later() {
     let seeing = stand_on(small(), storages.clone());
     pour(&seeing, 0, 60);
     assert_eq!(left_of(&storages, &session, marked), marked);
+}
+
+/// Квота занята до последнего байта, и всё в ней держит человек. Отметкам место находится и тогда: в квоту они не входят, и после
+/// перезапуска сбережённое цело.
+#[test]
+fn a_mark_finds_its_place_when_the_quota_is_full() {
+    const MOMENTS: usize = 40;
+    let storages = FakeStorages::default();
+    let mut settings = small();
+    settings.triggers.most_fragments = MOMENTS as u32;
+    settings.memory.enabled = false;
+    let first = stand_on(settings, storages.clone());
+    let lasting = Window {
+        before: Duration::from_secs(60),
+        after: Duration::from_secs(60),
+    };
+    first.flight.pin(lasting).unwrap();
+    pour(&first, 0, 60);
+    let status = first.flight.status().disk;
+    assert_eq!(status.state, DiskState::QuotaHeld);
+    let session = first.flight.session().to_owned();
+    let marked = left_of(&storages, &session, u64::MAX);
+    for _ in 1..MOMENTS {
+        first.flight.pin(AROUND).unwrap();
+    }
+    first.flight.flush(PATIENCE);
+    assert_eq!(pins(&storages), MOMENTS);
+    let status = first.flight.status().disk;
+    assert_eq!(status.unmarked, []);
+    let journal = common::files_of(&storages, FOLDER).into_iter();
+    let journal = journal.filter(|(name, _)| name.ends_with(".fcjournal"));
+    let journal: usize = journal.map(|(_, bytes)| bytes.len()).sum();
+    assert_eq!(status.used_bytes, journal as u64, "отметки не в счёт");
+    first.flight.stop();
+
+    let second = stand_on(small(), storages.clone());
+    pour(&second, 0, 60);
+    assert!(second.flight.clear_disk());
+    pour(&second, 60_000, 1);
+    assert_eq!(second.flight.status().disk.kept_before.len(), MOMENTS);
+    assert_eq!(left_of(&storages, &session, u64::MAX), marked);
+}
+
+/// Отметку записать не дали. Журнал от этого не встаёт, а о сбережённом честно сказано, что перезапуска оно не переживёт. Дали — отметка
+/// ложится сама; забыли раньше — и говорить не о чем.
+#[test]
+fn a_mark_that_was_not_written_is_told_about() {
+    let stand = stand(small());
+    let written = pour(&stand, 0, 1);
+    stand.storages.forbid_creating(Some(".fckept"));
+    let ids = [0, 1].map(|_| stand.flight.pin(AROUND).unwrap());
+    let written = pour(&stand, written, 3);
+    let status = stand.flight.status().disk;
+    assert_eq!(status.unmarked, ids);
+    assert_eq!(status.last_failure.as_deref(), Some("permission denied"));
+    assert_eq!(
+        (status.state, status.skipped_records),
+        (DiskState::Writing, 0)
+    );
+    assert!(stand.flight.release(ids[0]));
+    stand.flight.flush(PATIENCE);
+    assert_eq!(stand.flight.status().disk.unmarked, [ids[1]]);
+    stand.storages.forbid_creating(None);
+    pour(&stand, written, 1);
+    assert_eq!(stand.flight.status().disk.unmarked, []);
+    assert_eq!(pins(&stand.storages), 1);
 }

@@ -4,7 +4,7 @@ use crate::{
     chapter::Opening,
     collector::{Collector, Left, Rest},
     coverage::FileNumber,
-    disk::{DiskSink, Run, Watching},
+    disk::{DiskSink, Run, Watching, run_name},
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
     history::LevelHistory,
     package::{Draft, Evidence, unix_milliseconds},
@@ -406,13 +406,11 @@ fn collect(shared: &Shared) {
     }
 }
 
-/// Имя запуска: время впереди, поэтому по алфавиту запуски идут по порядку. Номер процесса и счётчик
-/// разводят тех, кто начал в одну миллисекунду.
+/// Имя этого запуска: одно на программу, даже если рекордеров в ней несколько.
 fn session_name(opening: Opening) -> Arc<str> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let started = opening.unix_milliseconds;
-    format!("{started:014}-{}-{number}", std::process::id()).into()
+    run_name(opening.unix_milliseconds, std::process::id(), number).into()
 }
 
 /// Почему черновика не вышло.

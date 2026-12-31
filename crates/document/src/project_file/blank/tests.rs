@@ -111,6 +111,10 @@ const LEFT_OUT: &[(&str, &[&str])] = &[
     ("MaskObjectFile", &["fixes"]),
     ("ObjectFixFile", &["at", "side", "shape", "strokes"]),
     ("FixStrokeFile", &["action", "reach", "snap", "points"]),
+    // Рисунок из файла: и контуры, и какой деталь прочитали.
+    ("PieceFile", &["even_odd", "tracks"]),
+    ("TrackFile", &["closed", "knots"]),
+    ("OriginFile", &["name", "values", "place"]),
 ];
 /// Записи, которые в файл проекта сами не ложатся: шапка — отдельно от него, прочие — в кусок для буфера обмена и в перемены веток.
 const ELSEWHERE: &[&str] = &["FileHeader", "ChangeFile"];

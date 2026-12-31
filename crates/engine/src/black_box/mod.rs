@@ -264,6 +264,7 @@ impl BlackBox {
                     happening: told.happening,
                     cause: told.cause,
                     has_gaps: told.has_gaps,
+                    is_unmarked: status.disk.unmarked.contains(&fragment.id),
                 }
             })
             .collect()

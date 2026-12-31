@@ -73,7 +73,7 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
         "SpeechFixFile",
         &["source", "start_ticks", "end_ticks", "text"],
     ),
-    // Дорожки и клипы. Под именем `TrackFile` лежит и контур рисунка: у него `closed` и `knots`.
+    // Дорожки и клипы. Под именем `TrackFile` лежит и контур рисунка (`closed` и `knots`): его здесь нет.
     (
         "TrackFile",
         &[
@@ -90,8 +90,6 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
             "ducking_db",
             "effects",
             "clips",
-            "closed",
-            "knots",
         ],
     ),
     (
@@ -150,6 +148,7 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
             "shape",
             "values",
             "animation",
+            // Что это деталь рисунка, видно, а какая она — нет: из самих записей не проходит ничего ([`OF_A_DRAWN_DETAIL`]).
             "drawing",
             "origin",
             "start_follow",
@@ -503,8 +502,6 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
         "OutsideChoicesFile",
         &["words", "pictures", "values", "animation"],
     ),
-    ("PieceFile", &["even_odd", "tracks"]),
-    ("OriginFile", &["name", "values", "place"]),
     (
         "DrawingFileFile",
         &["path", "print", "follows", "scale_millionths", "names"],
@@ -585,6 +582,11 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
     ("PlaysFile", &["of", "pitch", "length"]),
     ("PlayedPatternFile", &["pattern", "round"]),
 ];
+
+/// Что остаётся от клипа, который пришёл деталью рисунка из файла: что она есть и когда видна. Места, размеры, цвета и правки не проходят даже
+/// те, что у других клипов в белом списке: по ним рисунок собрали бы заново.
+pub(super) const OF_A_DRAWN_DETAIL: &[&str] =
+    &["id", "timeline", "source_start_ticks", "speed", "disabled"];
 
 /// Записи, вложенные прямо в другую (`flatten`): имени у них serde не называет, и узнают их по месту, где они стоят. Встретится новая —
 /// из неё не пройдёт ничего.

@@ -3,9 +3,9 @@
 //! скажет забыть.
 //!
 //! Закреплённое самим рекордером так не хранят: своё он уступает новому, и следующему запуску обещать тут нечего.
-use super::files::is_ours;
+use super::files::{beginning_of, is_run_name};
 use crate::{
-    block::{BlockKind, Part, SIGNATURE, parts, sealed},
+    block::{Beginning, BlockKind, Part, SIGNATURE, parts, sealed},
     chapter::Opening,
     entry::Period,
     fragments::{FragmentId, Hold},
@@ -31,7 +31,6 @@ struct Note {
 pub(super) struct DiskPin {
     /// Имя файла.
     pub name: String,
-    pub bytes: u64,
     /// `None` — файл наш, а что в нём, уже не прочесть: тогда держится весь его запуск.
     note: Option<Note>,
 }
@@ -64,18 +63,17 @@ pub(super) fn written(run: &str, opening: Opening, hold: &Hold) -> io::Result<(S
 }
 
 impl DiskPin {
-    fn read(storage: &mut dyn Storage, name: String, bytes: u64) -> Self {
+    fn read(storage: &mut dyn Storage, name: String) -> Self {
         let mut content = Vec::new();
         let read = storage.open(&name);
         let read = read.and_then(|file| file.take(MOST_BYTES).read_to_end(&mut content));
         let note = read.ok().and_then(|_| note_in(&content));
-        Self { name, bytes, note }
+        Self { name, note }
     }
 
     pub fn just_written(name: String, content: &[u8]) -> Self {
         Self {
             name,
-            bytes: content.len() as u64,
             note: note_in(content),
         }
     }
@@ -113,6 +111,22 @@ fn note_in(content: &[u8]) -> Option<Note> {
     })
 }
 
+/// Поставил ли эту отметку рекордер. Испорченная или написанная другой версией — тоже его: она держит, пока человек не разрешит забыть.
+pub(super) fn is_ours(storage: &mut dyn Storage, name: &str) -> io::Result<bool> {
+    let run = name.strip_suffix(EXTENSION).and_then(|own| {
+        let (run, fragment) = own.rsplit_once('-')?;
+        let fragment = FragmentId(fragment.parse().ok()?);
+        (name_of(run, fragment) == name).then_some(run)
+    });
+    let is_named_here = run.is_some_and(is_run_name);
+    Ok(is_named_here
+        && match beginning_of(storage, name)? {
+            Beginning::Known(kind) => kind == BlockKind::Pin,
+            Beginning::Unclear => true,
+            Beginning::Strangers => false,
+        })
+}
+
 /// Закрепления папки. Чужое под похожим именем закреплением не считается.
 pub(super) fn all(storage: &mut dyn Storage) -> io::Result<Vec<DiskPin>> {
     let mut pins = Vec::new();
@@ -120,7 +134,7 @@ pub(super) fn all(storage: &mut dyn Storage) -> io::Result<Vec<DiskPin>> {
         let is_named = is_flat(&file.name) && file.name.ends_with(EXTENSION);
         // Не прочлось — считается закреплением: лучше удержать лишнее, чем стереть сбережённое.
         if is_named && is_ours(storage, &file.name).unwrap_or(true) {
-            pins.push(DiskPin::read(storage, file.name, file.bytes));
+            pins.push(DiskPin::read(storage, file.name));
         }
     }
     pins.sort_by(|one, other| one.name.cmp(&other.name));

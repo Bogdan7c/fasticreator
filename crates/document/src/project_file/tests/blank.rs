@@ -4,13 +4,16 @@ use crate::{
     model::{
         creative::EffectKind,
         drawing::{Drawing, DrawingFile, DrawnPart},
+        effects::BuiltInEffect,
         fixtures::FixtureId,
+        keyframe::{KeyframeParameter, StyleParameter},
         knowledge::Knowledge,
         lut::LutSettings,
         mask::{Contour, ContourPoint, MaskOwner, MaskShape, MaskTemplate, MaskVector},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, MaskEdit, Project, TableEdit, TrackKind, TrackingEdit},
-        shape::Shape,
+        project::{ClipSpec, MaskEdit, Project, SequenceId, TableEdit, TrackKind, TrackingEdit},
+        repaint::Shade,
+        shape::{Shape, ShapeEdit, ShapeKnob},
         simulation::ParticlePreset,
         table::{TableFile, TableSpec},
         time::{Time, TimeRange},
@@ -25,6 +28,7 @@ use crate::{
 use color::LutInput;
 use effect_catalog::KnobValues;
 use figures::{Knot, Outlines, Piece, Rule, Track};
+use property::KnobValue;
 use serde_json::Value;
 use sheets::read_cells;
 use std::collections::BTreeSet;
@@ -152,7 +156,7 @@ fn assert_replaced(name: &str, (whole, blanked): &(Value, Value)) {
     }
 }
 
-/// Рисунок из SVG: точек столько же, а где они стояли и какой это был файл — не узнать. То же с контуром маски.
+/// Рисунок из SVG: ни его точек, ни того, какой это был файл, не узнать. У контура маски точек столько же, но стоят они иначе.
 #[test]
 fn a_drawing_cannot_be_restored_from_the_outline() {
     let knot = |x: f64, y: f64, bend: f64| Knot {
@@ -213,15 +217,130 @@ fn a_drawing_cannot_be_restored_from_the_outline() {
         .edit_clip_mask(clip, add, &Knowledge::default())
         .unwrap();
     let files = both(&project);
-    for name in ["knots", "print", "contour", "names"] {
+    for name in ["print", "contour", "names"] {
         assert_replaced(name, &files);
     }
     let text = files.1.to_string();
     for trace in ["1234567890123", "ebra", "13.5", "7.25", "3.37", "1.19"] {
         assert!(!text.contains(trace), "{trace}");
     }
-    // Который из контуров замкнут и чем закрашен, видно по-прежнему.
-    assert_eq!(every("closed", &files.1), every("closed", &files.0));
+}
+
+/// Деталь рисунка: имя, место середины, стороны и цвет. Все детали здесь — отдельные прямоугольники, как в простом SVG.
+type Part = (&'static str, [f64; 2], [f64; 2], [f32; 3]);
+
+/// Проект с таким рисунком. Детали в нём ещё и правила рука: одну сдвинули, размыли и раскрасили по ключам, другую к ней привязали, а копию
+/// графики перекрасили.
+fn poster(parts: [Part; 3]) -> Project {
+    let drawn = parts.map(|(name, at, [width, height], [red, green, blue])| {
+        let corner = |x: f64, y: f64| Knot {
+            at: [width * x, height * y],
+            ..Knot::default()
+        };
+        let corners = vec![
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, 1.0),
+            corner(0.0, 1.0),
+        ];
+        let piece = Piece {
+            tracks: vec![Track {
+                knots: corners.into(),
+                is_closed: true,
+            }],
+            rule: Rule::Winding,
+        };
+        let (outlines, _) = Outlines::centered(vec![piece]).unwrap();
+        let mut shape = Shape::traced(outlines);
+        let color = KnobValue::Color([red, green, blue, 1.0]);
+        let fill = ShapeKnob::FillColor.id();
+        shape.edit(ShapeEdit::Values([(fill, color)].into()));
+        DrawnPart {
+            name: name.to_owned(),
+            shape,
+            place: MaskVector::new(at[0] as f32, at[1] as f32),
+        }
+    });
+    let length = Time::try_from_secs_f64(3.0).unwrap();
+    let mut project = Project::new(Default::default());
+    let drawing = Drawing {
+        name: "Poster".to_owned(),
+        file: DrawingFile {
+            path: "/art/poster.svg".to_owned(),
+            print: 1,
+            is_followed: true,
+            // Лист вписали в кадр: по масштабу узнают его размер.
+            scale_millionths: (parts[0].2[0] * 1e6) as u64,
+            names: parts.map(|part| part.0.to_owned()).into(),
+        },
+        parts: drawn.into(),
+    };
+    let compound = project.add_drawing(drawing, length).unwrap();
+    project
+        .enter_sequence(SequenceId::Compound(compound))
+        .unwrap();
+    let tracks = project.tracks().iter();
+    let details: Vec<_> = tracks.map(|track| track.clips()[0].id()).collect();
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    project.add_clip_effect(details[0], blur).unwrap();
+    let across = KeyframeParameter::Style(StyleParameter::PositionX);
+    let place = parts[1].1[0] as f32;
+    project
+        .set_clip_keyframe(details[0], across, Time::ZERO, place)
+        .unwrap();
+    project
+        .set_clip_parent(
+            details[1],
+            Some(details[0]),
+            Time::ZERO,
+            &Knowledge::default(),
+        )
+        .unwrap();
+    project.enter_sequence(SequenceId::Root).unwrap();
+    let known = project.compound(compound).unwrap();
+    let copy = ClipSpec::compound(known, Time::ZERO).unwrap();
+    let track = project.add_track(TrackKind::Text, "");
+    let copy = project.add_clip(track, copy).unwrap();
+    let [red, green, blue] = parts[0].3;
+    let own = Shade::of([red, green, blue, 1.0]).id().unwrap();
+    let green = KnobValue::Color([0.0, 1.0, 0.0, 1.0]);
+    project.repaint_clip(copy, &[(own, green)].into()).unwrap();
+    project
+}
+
+/// От рисунка остаётся только то, что он есть, сколько в нём деталей и какого они рода. По местам, размерам и цветам деталей его собрали бы
+/// заново, поэтому строения двух совсем разных рисунков неотличимы.
+#[test]
+fn a_drawing_leaves_only_the_count_and_the_kind_of_its_parts() {
+    let one = poster([
+        ("Roof", [-31.5, 14.25], [120.5, 33.25], [0.9, 0.2, 0.1]),
+        ("Wall", [71.75, -9.5], [44.5, 61.75], [0.3, 0.7, 0.2]),
+        ("Door", [5.25, 81.5], [17.5, 23.25], [0.1, 0.4, 0.8]),
+    ]);
+    let other = poster([
+        (
+            "A long name",
+            [211.5, -87.25],
+            [9.5, 310.75],
+            [0.2, 0.5, 0.6],
+        ),
+        ("B", [-63.5, 19.75], [205.25, 12.5], [0.8, 0.8, 0.1]),
+        ("Third", [47.25, 3.5], [71.5, 90.25], [0.4, 0.1, 0.5]),
+    ]);
+    let texts = [&one, &other].map(|project| {
+        let text = blank(project).unwrap().text;
+        String::from_utf8(text).unwrap()
+    });
+    assert_eq!(texts[0], texts[1]);
+    let (_, shown) = both(&one);
+    let inside = &shown["project"]["compounds"][0];
+    let details = inside["tracks"].as_array().unwrap().iter();
+    let kinds = details.map(|track| track["clips"][0]["content"]["shape"].clone());
+    assert_eq!(kinds.collect::<Vec<_>>(), ["drawing", "drawing", "drawing"]);
+    // Копию графики перекрасили: это видно, а какой цвет был внутри — нет.
+    let copy = &shown["project"]["tracks"][0]["clips"][0];
+    let painted = copy["repaint"]["values"].as_object().unwrap();
+    assert_eq!(painted.keys().collect::<Vec<_>>(), ["paint-000001"]);
 }
 
 /// Предмет, за которым следили: кадры и доверие к ним остались, а как он двигался — нет.

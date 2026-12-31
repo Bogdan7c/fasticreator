@@ -64,7 +64,8 @@ pub struct Disk {
     /// Папка журнала. Не задана — диск не пишется, и состояние об этом говорит.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
-    /// Сколько места занимает журнал самое большее, вместе с прошлыми запусками.
+    /// Сколько места занимает журнал самое большее, вместе с прошлыми запусками. Отметки о сбережённом сюда не входят: каждая меньше
+    /// килобайта.
     pub quota_bytes: u64,
     /// Файл такого размера заканчивают и начинают следующий.
     pub segment_bytes: u64,
@@ -205,6 +206,10 @@ pub struct Package {
     pub limit_bytes: u64,
     /// Сжатие журнала внутри пакета.
     pub compression: u32,
+    /// Сколько самое большее программа ждёт один исходный файл ради пакета. Диск не ответил — пакет выходит без остальных и говорит об
+    /// этом.
+    #[serde(rename = "wait_for_files_ms", with = "milliseconds")]
+    pub wait_for_files: Duration,
 }
 
 /// Редкие ручки: как часто крейт работает сам и сколько ждёт.
@@ -319,6 +324,7 @@ impl Default for Package {
             ]),
             limit_bytes: 2048 * MIB,
             compression: 6,
+            wait_for_files: Duration::from_secs(10),
         }
     }
 }

@@ -2,7 +2,12 @@
 //! и рассказ словами. Всё это — из бумаг мига беды ([`Case`]), поэтому относится к одному мгновению.
 //!
 //! Слова человека, пути и сам проект лежат отдельными кусками: в отчёт они не войдут, пока человек не поставит галочку.
-use super::{inputs, inputs::Lies, papers::Case, words};
+use super::{
+    inputs,
+    inputs::{Lies, Patience},
+    papers::Case,
+    words,
+};
 use document::{
     model::project::Project,
     project_file::{ProjectRecord, Seed, blank, encode},
@@ -41,7 +46,7 @@ pub(super) struct Report {
 
 impl Report {
     /// Готовит всё заранее: размер каждого куска человек видит до записи. Читает входные файлы, поэтому зовут её в фоне.
-    pub fn of(case: &Case, story: String, cancel: &Cancel) -> Self {
+    pub fn of(case: &Case, story: String, patience: &Patience) -> Self {
         let mut report = Self {
             facts: program_facts(case),
             pieces: Vec::new(),
@@ -53,7 +58,7 @@ impl Report {
         match &case.past {
             Some(past) => {
                 report.add_project(past);
-                report.add_inputs(past, case, cancel);
+                report.add_inputs(past, case, patience);
             }
             None => {
                 let absent = [
@@ -173,13 +178,13 @@ impl Report {
         }
     }
 
-    fn add_inputs(&mut self, past: &kernel::Past, case: &Case, cancel: &Cancel) {
+    fn add_inputs(&mut self, past: &kernel::Past, case: &Case, patience: &Patience) {
         let document = &past.whole.document;
-        let links = inputs::links(document, case.at, cancel);
+        let links = inputs::links(document, case.at, patience);
         let unread = |link: &inputs::InputLink| {
             matches!(
                 link.state,
-                Lies::Missing | Lies::NoAccess | Lies::NeverLinked
+                Lies::Missing | Lies::NoAccess | Lies::NeverLinked | Lies::NotInTime
             )
         };
         if links.iter().any(unread) {

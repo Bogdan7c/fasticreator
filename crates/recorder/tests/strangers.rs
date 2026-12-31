@@ -3,22 +3,21 @@
 mod common;
 
 use common::{
-    FAILED, FOLDER, FakeStorages, PATIENCE, Stand, WORKER, files_of, on_disk, quiet, signals,
-    stand, stand_on, wait_until, write_steps,
+    FAILED, FOLDER, FakeStorages, PATIENCE, Stand, files_of, on_disk, quiet, stand, stand_on,
+    wait_until, write_steps,
 };
 use recorder::{
-    Cancel, Choice, Draft, Evidence, ExportError, Fact, FlightRecorder, Folders, Missing, Offer,
-    OpenError, Package, Period, PieceKind, Ports, Settings, Size,
+    Cancel, Choice, Draft, Evidence, ExportError, Fact, Folders, Missing, Offer, Period, PieceKind,
+    Settings, Size,
 };
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, SystemTime},
 };
-use trace::Recorder;
 
 const QUOTA: u64 = 256 << 10;
 const YEAR: Duration = Duration::from_secs(365 * 24 * 3600);
@@ -87,6 +86,45 @@ fn a_file_that_only_looks_like_a_journal_is_never_removed() {
     }
 }
 
+/// Копия журнала из отчёта подписана так же, как сам журнал, и рассказывает то же. Человек положил её в папку записи: хоть под своим
+/// именем, хоть под именем файла запуска. Это его файл, а не наш. Свой файл, который он назвал по-своему, — тоже его.
+#[test]
+fn a_copy_of_the_journal_from_a_report_is_never_removed() {
+    let reports = FakeStorages::default();
+    let draft = draft_with(Arc::new(Quiet));
+    let target = Path::new("incident");
+    draft.export(target, &reports, &Cancel::new()).unwrap();
+    let packed = files_of(&reports, "incident").into_iter();
+    let mut packed = packed.filter(|(name, _)| name.ends_with(".fcjournal"));
+    let (own_name, copy) = packed.next().expect("журнал в отчёте");
+    assert!(copy.starts_with(b"FCREC\r\n\x1a"), "подпись та же");
+    let recorded = stand(small());
+    pour(&recorded, 1);
+    let recorded = files_of(&recorded.storages, FOLDER).into_values();
+    let recorded = recorded.max_by_key(Vec::len).unwrap();
+
+    let storages = FakeStorages::default();
+    let long_ago = SystemTime::now() - YEAR;
+    let kept = [
+        (&*own_name, copy.clone()),
+        ("00000000000001-1-1-000001.fcjournal", copy),
+        ("holiday-000001.fcjournal", recorded.clone()),
+        ("2025-06-01-000001.fcjournal", recorded),
+    ];
+    for (name, content) in &kept {
+        storages.put(FOLDER, name, content.clone(), long_ago);
+    }
+    let stand = stand_on(small(), storages);
+    pour(&stand, 40);
+    let status = stand.flight.status().disk;
+    assert!(status.removed_files > 0, "квота своё удаляла");
+    clear(&stand, kept.len());
+    let left = files_of(&stand.storages, FOLDER);
+    for (name, content) in &kept {
+        assert_eq!(left.get(*name), Some(content), "{name}");
+    }
+}
+
 /// Файл журнала давно учтён, а под его именем уже лежит чужое: на вере в прежний список его не стирают.
 #[test]
 fn a_file_that_became_a_strangers_one_is_left_alone() {
@@ -119,115 +157,6 @@ impl Drop for Place {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn on_real_disk(settings: Settings) -> (Recorder, FlightRecorder) {
-    let journal = Recorder::new(settings.rings()).unwrap();
-    let ports = Ports {
-        storages: Arc::new(Folders),
-        signals: signals(),
-    };
-    let (flight, _) = FlightRecorder::start(journal.clone(), settings, ports).unwrap();
-    (journal, flight)
-}
-
-/// Делает дело не дольше срока: зависшая проверка должна упасть, а не висеть.
-#[cfg(unix)]
-fn in_time<Done: Send + 'static>(work: impl FnOnce() -> Done + Send + 'static) -> Done {
-    let (done, waited) = mpsc::channel();
-    thread::spawn(move || done.send(work()));
-    waited.recv_timeout(PATIENCE).expect("встало навсегда")
-}
-
-#[cfg(unix)]
-fn pipe_at(path: &Path) {
-    use rustix::fs::{CWD, FileType, Mode, mknodat};
-    let mode = Mode::RUSR | Mode::WUSR;
-    mknodat(CWD, path, FileType::Fifo, mode, 0).unwrap();
-}
-
-/// Ссылка ведёт к настоящему журналу в чужой папке: подпись у него верная, но это не наш файл. Канал под именем журнала не держит.
-#[cfg(unix)]
-#[test]
-fn links_and_pipes_in_a_real_folder_are_not_touched() {
-    use std::os::unix::fs::symlink;
-    let place = Place::new("strangers");
-    let (elsewhere, folder) = (place.0.join("elsewhere"), place.0.join("journal"));
-    fs::create_dir_all(&folder).unwrap();
-    let mut settings = small();
-    settings.disk.folder = Some(elsewhere.clone());
-    let (journal, flight) = on_real_disk(settings.clone());
-    write_steps(&journal.writer(&WORKER).unwrap(), 0..10);
-    flight.stop();
-    let files = fs::read_dir(&elsewhere).unwrap();
-    let mut files = files.map(|file| file.unwrap().path());
-    let treasure = files
-        .find(|file| file.extension().is_some_and(|own| own == "fcjournal"))
-        .unwrap();
-    let before = fs::read(&treasure).unwrap();
-    let link = folder.join("00000000000001-1-1-000001.fcjournal");
-    symlink(&treasure, &link).unwrap();
-    pipe_at(&folder.join("00000000000002-1-1-000001.fcjournal"));
-    pipe_at(&folder.join("00000000000002-1-1-000001.fckept"));
-    fs::create_dir(folder.join("00000000000003-1-1-000001.fcjournal")).unwrap();
-
-    settings.disk.folder = Some(folder.clone());
-    let state = in_time(move || {
-        let (journal, flight) = on_real_disk(settings);
-        let writer = journal.writer(&WORKER).unwrap();
-        for portion in 0..40 {
-            write_steps(&writer, portion * 1000..(portion + 1) * 1000);
-            flight.flush(PATIENCE);
-        }
-        flight.clear_disk();
-        write_steps(&writer, 0..1);
-        flight.flush(PATIENCE);
-        let status = flight.status().disk;
-        flight.stop();
-        status
-    });
-    assert!(state.removed_files > 0, "{state:?}");
-    assert_eq!(state.last_failure, None);
-    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-    assert_eq!(fs::read(&treasure).unwrap(), before);
-    for name in [
-        "00000000000002-1-1-000001.fcjournal",
-        "00000000000002-1-1-000001.fckept",
-        "00000000000003-1-1-000001.fcjournal",
-    ] {
-        assert!(fs::symlink_metadata(folder.join(name)).is_ok(), "{name}");
-    }
-}
-
-/// Замок папки подменили ссылкой на личный файл или каналом: по ссылке его не открывают, на канале не стоят, а говорят об отказе.
-#[cfg(unix)]
-#[test]
-fn a_replaced_lock_is_refused_and_not_followed() {
-    use std::os::unix::fs::symlink;
-    let place = Place::new("lock");
-    let diary = place.0.join("diary.txt");
-    fs::write(&diary, DIARY).unwrap();
-    for name in ["link", "pipe"] {
-        let folder = place.0.join(name);
-        fs::create_dir(&folder).unwrap();
-        let lock = folder.join("recorder.lock");
-        if name == "link" {
-            symlink(&diary, lock).unwrap();
-        } else {
-            pipe_at(&lock);
-        }
-        let mut settings = small();
-        settings.disk.folder = Some(folder);
-        let status = in_time(move || {
-            let (journal, flight) = on_real_disk(settings);
-            write_steps(&journal.writer(&WORKER).unwrap(), 0..10);
-            flight.flush(PATIENCE);
-            flight.status().disk
-        });
-        assert_eq!(status.state, recorder::DiskState::Failed, "{name}");
-        assert_eq!(status.written_records, 0);
-    }
-    assert_eq!(fs::read(&diary).unwrap(), DIARY);
 }
 
 /// Свидетельства, посреди записи которых в недописанный пакет кладут чужое, а потом запись срывается.
@@ -371,37 +300,9 @@ fn a_place_taken_midway_stays_with_whoever_took_it() {
     assert_eq!(fs::read_dir(&place.0).unwrap().count(), 1, "начатое убрано");
 }
 
-/// Вместо файлов чужого пакета — каналы без писателя: проверка отвечает, а не встаёт.
-#[cfg(unix)]
-#[test]
-fn a_package_made_of_pipes_and_links_does_not_hold_the_reader() {
-    use std::os::unix::fs::symlink;
-    let place = Place::new("package-pipes");
-    let folder = place.0.clone();
-    pipe_at(&folder.join("seal.json"));
-    let opened = in_time(move || Package::open(&Folders, &folder).map(drop));
-    assert!(matches!(opened, Err(OpenError::Storage(_))), "{opened:?}");
-
-    // Настоящий пакет, в котором один файл подменили ссылкой на такой же рядом, а другой — каналом.
-    let draft = draft_with(Arc::new(Quiet));
-    let target = place.0.join("incident");
-    let exported = draft.export(&target, &Folders, &Cancel::new()).unwrap();
-    let outside = place.0.join("outside");
-    let [first, second] = [&exported.files[0].name, &exported.files[1].name];
-    fs::rename(target.join(first), &outside).unwrap();
-    symlink(&outside, target.join(first)).unwrap();
-    fs::remove_file(target.join(second)).unwrap();
-    pipe_at(&target.join(second));
-    let check = in_time(move || Package::open(&Folders, &target).unwrap().check().unwrap());
-    let damaged: Vec<&String> = check.damaged.iter().map(|own| &own.name).collect();
-    assert_eq!(damaged, [first, second]);
-}
-
 /// Свидетельств нет.
-#[cfg(unix)]
 struct Quiet;
 
-#[cfg(unix)]
 impl Evidence for Quiet {
     fn facts(&self) -> Vec<Fact> {
         Vec::new()
@@ -414,5 +315,141 @@ impl Evidence for Quiet {
     }
     fn write(&self, _: &str, _: &mut dyn Write, _: &Cancel) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// Ссылки и каналы: завести их проверка умеет только здесь.
+#[cfg(unix)]
+mod links_and_pipes {
+    use super::*;
+    use common::{WORKER, signals};
+    use recorder::{FlightRecorder, OpenError, Package, Ports};
+    use std::{os::unix::fs::symlink, process::Command, sync::mpsc};
+    use trace::Recorder;
+
+    fn on_real_disk(settings: Settings) -> (Recorder, FlightRecorder) {
+        let journal = Recorder::new(settings.rings()).unwrap();
+        let ports = Ports {
+            storages: Arc::new(Folders),
+            signals: signals(),
+        };
+        let (flight, _) = FlightRecorder::start(journal.clone(), settings, ports).unwrap();
+        (journal, flight)
+    }
+
+    /// Делает дело не дольше срока: зависшая проверка должна упасть, а не висеть.
+    fn in_time<Done: Send + 'static>(work: impl FnOnce() -> Done + Send + 'static) -> Done {
+        let (done, waited) = mpsc::channel();
+        thread::spawn(move || done.send(work()));
+        waited.recv_timeout(PATIENCE).expect("встало навсегда")
+    }
+
+    fn pipe_at(path: &Path) {
+        let made = Command::new("mkfifo").arg(path).status().unwrap();
+        assert!(made.success(), "канал не завёлся");
+    }
+
+    /// Ссылка ведёт к настоящему журналу в чужой папке: подпись у него верная, но это не наш файл. Канал под именем журнала не держит.
+    #[test]
+    fn links_and_pipes_in_a_real_folder_are_not_touched() {
+        let place = Place::new("strangers");
+        let (elsewhere, folder) = (place.0.join("elsewhere"), place.0.join("journal"));
+        fs::create_dir_all(&folder).unwrap();
+        let mut settings = small();
+        settings.disk.folder = Some(elsewhere.clone());
+        let (journal, flight) = on_real_disk(settings.clone());
+        write_steps(&journal.writer(&WORKER).unwrap(), 0..10);
+        flight.stop();
+        let files = fs::read_dir(&elsewhere).unwrap();
+        let mut files = files.map(|file| file.unwrap().path());
+        let treasure = files
+            .find(|file| file.extension().is_some_and(|own| own == "fcjournal"))
+            .unwrap();
+        let before = fs::read(&treasure).unwrap();
+        let link = folder.join("00000000000001-1-1-000001.fcjournal");
+        symlink(&treasure, &link).unwrap();
+        pipe_at(&folder.join("00000000000002-1-1-000001.fcjournal"));
+        pipe_at(&folder.join("00000000000002-1-1-000001.fckept"));
+        fs::create_dir(folder.join("00000000000003-1-1-000001.fcjournal")).unwrap();
+
+        settings.disk.folder = Some(folder.clone());
+        let state = in_time(move || {
+            let (journal, flight) = on_real_disk(settings);
+            let writer = journal.writer(&WORKER).unwrap();
+            for portion in 0..40 {
+                write_steps(&writer, portion * 1000..(portion + 1) * 1000);
+                flight.flush(PATIENCE);
+            }
+            flight.clear_disk();
+            write_steps(&writer, 0..1);
+            flight.flush(PATIENCE);
+            let status = flight.status().disk;
+            flight.stop();
+            status
+        });
+        assert!(state.removed_files > 0, "{state:?}");
+        assert_eq!(state.last_failure, None);
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&treasure).unwrap(), before);
+        for name in [
+            "00000000000002-1-1-000001.fcjournal",
+            "00000000000002-1-1-000001.fckept",
+            "00000000000003-1-1-000001.fcjournal",
+        ] {
+            assert!(fs::symlink_metadata(folder.join(name)).is_ok(), "{name}");
+        }
+    }
+
+    /// Замок папки подменили ссылкой на личный файл или каналом: по ссылке его не открывают, на канале не стоят, а говорят об отказе.
+    #[test]
+    fn a_replaced_lock_is_refused_and_not_followed() {
+        let place = Place::new("lock");
+        let diary = place.0.join("diary.txt");
+        fs::write(&diary, DIARY).unwrap();
+        for name in ["link", "pipe"] {
+            let folder = place.0.join(name);
+            fs::create_dir(&folder).unwrap();
+            let lock = folder.join("recorder.lock");
+            if name == "link" {
+                symlink(&diary, lock).unwrap();
+            } else {
+                pipe_at(&lock);
+            }
+            let mut settings = small();
+            settings.disk.folder = Some(folder);
+            let status = in_time(move || {
+                let (journal, flight) = on_real_disk(settings);
+                write_steps(&journal.writer(&WORKER).unwrap(), 0..10);
+                flight.flush(PATIENCE);
+                flight.status().disk
+            });
+            assert_eq!(status.state, recorder::DiskState::Failed, "{name}");
+            assert_eq!(status.written_records, 0);
+        }
+        assert_eq!(fs::read(&diary).unwrap(), DIARY);
+    }
+
+    /// Вместо файлов чужого пакета — каналы без писателя: проверка отвечает, а не встаёт.
+    #[test]
+    fn a_package_made_of_pipes_and_links_does_not_hold_the_reader() {
+        let place = Place::new("package-pipes");
+        let folder = place.0.clone();
+        pipe_at(&folder.join("seal.json"));
+        let opened = in_time(move || Package::open(&Folders, &folder).map(drop));
+        assert!(matches!(opened, Err(OpenError::Storage(_))), "{opened:?}");
+
+        // Настоящий пакет, в котором один файл подменили ссылкой на такой же рядом, а другой — каналом.
+        let draft = draft_with(Arc::new(Quiet));
+        let target = place.0.join("incident");
+        let exported = draft.export(&target, &Folders, &Cancel::new()).unwrap();
+        let outside = place.0.join("outside");
+        let [first, second] = [&exported.files[0].name, &exported.files[1].name];
+        fs::rename(target.join(first), &outside).unwrap();
+        symlink(&outside, target.join(first)).unwrap();
+        fs::remove_file(target.join(second)).unwrap();
+        pipe_at(&target.join(second));
+        let check = in_time(move || Package::open(&Folders, &target).unwrap().check().unwrap());
+        let damaged: Vec<&String> = check.damaged.iter().map(|own| &own.name).collect();
+        assert_eq!(damaged, [first, second]);
     }
 }

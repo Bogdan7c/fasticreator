@@ -1,9 +1,10 @@
 //! Файлы журнала в папке: чьи они и о каком времени.
 //!
-//! Своим файл делает подпись внутри, а не имя: `backup.fcjournal` мог положить сюда и человек. Стирают только подписанное, а то, что не
-//! прочлось, не трогают.
+//! Свой файл — только тот, который завёл пишущий: и имя у него по правилу, и начинается он как запись. Одного мало: `backup.fcjournal` мог
+//! положить сюда и человек, а копия журнала из отчёта подписана так же и рассказывает то же. Стирают только своё, а то, что не прочлось, не
+//! трогают.
 use crate::{
-    block::{BlockKind, Part, SIGNATURE, parts},
+    block::{BEGINNING_BYTES, Beginning, BlockKind, Part, parts},
     chapter::period_of,
     coverage::FileNumber,
     entry::Period,
@@ -15,6 +16,24 @@ use std::{
 };
 
 const EXTENSION: &str = ".fcjournal";
+/// Столько цифр у времени запуска в его имени, если время не из далёкого будущего: тогда их больше.
+const DIGITS_OF_START: usize = 14;
+
+/// Имя запуска: время впереди, поэтому по алфавиту запуски идут по порядку. Номер процесса и счётчик разводят тех, кто начал в одну
+/// миллисекунду. По этому же правилу имя узнаёт [`is_run_name`].
+pub(crate) fn run_name(started_unix_ms: i64, process: u32, launch: u64) -> String {
+    // Часы, переведённые за 1970 год, дали бы минус.
+    let started = started_unix_ms.max(0);
+    format!("{started:0DIGITS_OF_START$}-{process}-{launch}")
+}
+
+/// Так ли назвал бы запуск сам рекордер.
+pub(super) fn is_run_name(name: &str) -> bool {
+    let parts: Vec<&str> = name.split('-').collect();
+    let is_number = |part: &&str| !part.is_empty() && part.bytes().all(|one| one.is_ascii_digit());
+    matches!(&parts[..], [started, _, _] if started.len() >= DIGITS_OF_START)
+        && parts.iter().all(is_number)
+}
 
 /// Похож ли файл по имени на файл журнала. Читать его можно, а стирать — нет: чей он, говорит [`is_ours`].
 pub(crate) fn is_journal_file(name: &str) -> bool {
@@ -36,14 +55,21 @@ pub(crate) fn run_and_number(name: &str) -> Option<(&str, FileNumber)> {
     Some((run, FileNumber(number.parse().ok()?)))
 }
 
-/// Записан ли файл рекордером: этого или прошлого запуска, этой версии или другой.
+/// Завёл ли этот файл журнала пишущий поток: этого или прошлого запуска, этой версии или другой.
 pub(super) fn is_ours(storage: &mut dyn Storage, name: &str) -> io::Result<bool> {
-    let mut beginning = [0; SIGNATURE.len()];
-    match storage.open(name)?.read_exact(&mut beginning) {
-        Ok(()) => Ok(beginning == *SIGNATURE),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(error) => Err(error),
-    }
+    let is_named_here = run_and_number(name)
+        .is_some_and(|(run, number)| is_run_name(run) && file_name(run, number) == name);
+    let recording = Beginning::Known(BlockKind::Opening);
+    Ok(is_named_here && beginning_of(storage, name)? == recording)
+}
+
+/// Что за файл лежит под этим именем.
+pub(super) fn beginning_of(storage: &mut dyn Storage, name: &str) -> io::Result<Beginning> {
+    let mut beginning = Vec::with_capacity(BEGINNING_BYTES);
+    let file = storage.open(name)?;
+    file.take(BEGINNING_BYTES as u64)
+        .read_to_end(&mut beginning)?;
+    Ok(Beginning::of(&beginning))
 }
 
 /// О каком времени файл рассказывает.

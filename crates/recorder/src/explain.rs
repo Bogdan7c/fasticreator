@@ -32,6 +32,20 @@ pub struct Delay<'a> {
     own: Vec<Period>,
 }
 
+/// Отрыв меньше такой доли — это «почти поровну»: 80 мс против 75 никого одного не обвиняют. Не настройка: слова «точно» и «скорее всего» обязаны
+/// значить одно и то же у всех.
+const CLEAR_LEAD: u64 = 10;
+
+/// Причина, на которую ушло больше всего времени.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leading<Kind> {
+    pub kind: Kind,
+    /// Всё её время: отрезки, наложенные друг на друга.
+    pub length_ns: u64,
+    /// `false` — записей не хватает или другая причина заняла столько же, почти столько же или на столько, на сколько могли соврать часы.
+    pub is_certain: bool,
+}
+
 /// Подсистема именем.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -62,24 +76,64 @@ pub struct Explanation<'a> {
     pub blind: Vec<SubsystemName>,
 }
 
-impl Explanation<'_> {
-    /// Можно ли утверждать, что виноват первый из [`delays`](Self::delays). Нет — среди потерь, слепых
-    /// подсистем и неизвестного могла остаться причина важнее, или его отрыв меньше ошибки часов.
+impl<'a> Explanation<'a> {
+    /// Можно ли утверждать, что виноват первый из [`delays`](Self::delays). Нет — среди потерь, слепых подсистем и неизвестного могла
+    /// остаться причина важнее, или дело, занявшее больше всего времени, — не его, или другое заняло почти столько же.
     pub fn is_certain(&self) -> bool {
-        !self.delays.is_empty()
-            && self.unfinished.is_empty()
+        let first = self.delays.first().map(|delay| delay.entry.name());
+        self.leading(Entry::name)
+            .is_some_and(|leading| leading.is_certain && first == Some(leading.kind))
+    }
+
+    /// На что ушло больше всего времени; какое дело за записью, говорит `kind_of`. Сравнивают всё время каждого дела, а не отдельные
+    /// отрезки: два чтения по 40 мс подряд держали столько же, сколько одна работа в 80. `None` — отрезков среди причин нет.
+    pub fn leading<Kind: PartialEq>(
+        &self,
+        kind_of: impl Fn(&'a Entry) -> Kind,
+    ) -> Option<Leading<Kind>> {
+        let mut times = self.time_by(&kind_of).into_iter();
+        let (kind, length_ns) = times.next()?;
+        let second = times.next();
+        // Неверным может быть каждый край каждого отрезка.
+        let error_of = |kind: &Kind| {
+            let own = self
+                .delays
+                .iter()
+                .filter(|delay| kind_of(delay.entry) == *kind);
+            let errors = own.map(|delay| delay.error_ns.saturating_mul(2));
+            errors.fold(0, u64::saturating_add)
+        };
+        // Нет второй причины — отрываться первой не от чего, но свою ошибку часов она обязана превышать.
+        let (its_length, its_error) = second.map_or((0, 0), |(second, its_length)| {
+            (its_length, error_of(&second))
+        });
+        let lead = length_ns.saturating_sub(its_length);
+        let is_ahead =
+            lead > error_of(&kind).saturating_add(its_error) && lead >= length_ns / CLEAR_LEAD;
+        Some(Leading {
+            is_certain: is_ahead && self.is_complete(),
+            kind,
+            length_ns,
+        })
+    }
+
+    /// Ничего ли не осталось такого, где могла бы прятаться другая причина.
+    fn is_complete(&self) -> bool {
+        self.unfinished.is_empty()
             && self.untimed.is_empty()
             && self.unknown.is_empty()
             && self.cut.is_empty()
             && self.unclear.is_empty()
             && self.losses.is_empty()
             && self.blind.is_empty()
-            && self.is_lead_beyond_errors()
     }
 
     /// Сколько времени заняло каждое дело, самое долгое первым; какое дело за записью, говорит `kind_of`. Отрезки одного дела идут и
     /// одновременно, поэтому их время не складывается, а накладывается: два чтения рядом по 40 мс — это 40 мс, а не 80.
-    pub fn time_by<Kind: PartialEq>(&self, kind_of: impl Fn(&Entry) -> Kind) -> Vec<(Kind, u64)> {
+    pub fn time_by<Kind: PartialEq>(
+        &self,
+        kind_of: impl Fn(&'a Entry) -> Kind,
+    ) -> Vec<(Kind, u64)> {
         let mut spans: Vec<(Kind, Vec<Period>)> = Vec::new();
         for delay in &self.delays {
             let kind = kind_of(delay.entry);
@@ -92,17 +146,6 @@ impl Explanation<'_> {
         let mut lengths: Vec<_> = lengths.collect();
         lengths.sort_by_key(|(_, length)| Reverse(*length));
         lengths
-    }
-
-    /// Больше ли отрыв первого, чем могли соврать часы. Неверным может быть каждый край отрезка.
-    fn is_lead_beyond_errors(&self) -> bool {
-        let of = |place: usize| {
-            let delay = self.delays.get(place);
-            delay.map_or((0, 0), |delay| (delay.own_ns, delay.error_ns))
-        };
-        let ((first, first_error), (second, second_error)) = (of(0), of(1));
-        let error = first_error.saturating_add(second_error).saturating_mul(2);
-        first > second.saturating_add(error)
     }
 }
 

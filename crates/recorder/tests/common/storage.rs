@@ -22,13 +22,15 @@ struct Inner {
     undeletable: Vec<String>,
     /// Эти файлы не открываются.
     unreadable: Vec<String>,
+    /// Файлы с таким концом имени не заводятся.
+    uncreatable: Option<&'static str>,
     /// Обращения любого рода.
     calls: usize,
     /// Папки, в которые сейчас пишут.
     claimed: BTreeSet<PathBuf>,
     /// Сколько раз дожидались носителя.
     settles: usize,
-    /// Наибольший размер папки за всё время.
+    /// Наибольший размер журнала в папке за всё время. Отметки о сбережённом не в счёт: в квоту они не входят.
     peak: BTreeMap<PathBuf, usize>,
 }
 
@@ -80,6 +82,11 @@ impl FakeStorages {
     /// С этого мига не открываются только названные файлы.
     pub fn forbid_opening(&self, names: Vec<String>) {
         self.change(|inner| inner.unreadable = names.clone());
+    }
+
+    /// С этого мига не заводятся файлы с таким концом имени.
+    pub fn forbid_creating(&self, ending: Option<&'static str>) {
+        self.change(|inner| inner.uncreatable = ending);
     }
 
     pub fn calls(&self) -> usize {
@@ -202,7 +209,8 @@ impl Write for OpenFile {
             let file = folder.get_mut(&self.name).ok_or_else(not_found)?;
             file.bytes.extend_from_slice(&bytes[..fits]);
             file.modified = SystemTime::now();
-            let size: usize = folder.values().map(|file| file.bytes.len()).sum();
+            let journal = folder.iter().filter(|(name, _)| !name.ends_with(".fckept"));
+            let size: usize = journal.map(|(_, file)| file.bytes.len()).sum();
             let peak = inner.peak.entry(self.folder.clone()).or_default();
             *peak = size.max(*peak);
             Ok(fits)
@@ -268,6 +276,12 @@ impl Storage for Folder {
 
     fn create(&mut self, name: &str) -> io::Result<Box<dyn Sink>> {
         self.storages.call(&mut |inner| {
+            if inner
+                .uncreatable
+                .is_some_and(|ending| name.ends_with(ending))
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let folder = inner.folders.entry(self.path.clone()).or_default();
             if folder.contains_key(name) {
                 return Err(io::ErrorKind::AlreadyExists.into());

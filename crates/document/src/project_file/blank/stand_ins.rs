@@ -1,8 +1,11 @@
 //! Что стоит в строении на месте работы человека. Строение обязано открываться, поэтому нарисованное, снятое и сыгранное не пропадает, а
 //! заменяется условным: точек, нот и строк столько же, а какими они были, не узнать.
-use serde_json::{Value, json};
+use super::super::write::style_file;
+use super::fields::OF_A_DRAWN_DETAIL;
+use crate::model::clip_style::ClipStyle;
+use serde_json::{Map, Value, json};
 
-/// Радиус круга, по которому расходятся точки. Рисунку и маске подходит любой: важно лишь, что он не ноль.
+/// Радиус круга, по которому расходятся точки. Подходит любой: важно лишь, что он не ноль.
 const RADIUS: f64 = 0.25;
 /// Углы ровной поверхности: по часовой стрелке от левого верхнего.
 const SQUARE: [f64; 8] = [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5];
@@ -14,7 +17,6 @@ type StandIn = fn(Value) -> Value;
 
 /// Поля, у которых в строении не прежнее значение, а условное: запись, поле и чем его заменяют.
 const REPLACED: &[(&str, &str, StandIn)] = &[
-    ("TrackFile", "knots", in_a_circle),
     ("MaskFile", "contour", in_a_circle),
     ("MaskFile", "poses", each_in_a_circle),
     ("MaskObjectFile", "points", in_a_circle),
@@ -24,8 +26,14 @@ const REPLACED: &[(&str, &str, StandIn)] = &[
     ("KnobValueFile", "form", in_a_circle),
     ("FormFile", "from", in_a_circle),
     ("FormFile", "to", in_a_circle),
-    // Отпечаток файла узнаёт рисунок не хуже имени.
+    // Отпечаток файла узнаёт рисунок не хуже имени. По масштабу узнают размер листа, а имена деталей и сами по себе бывают рассказом.
     ("DrawingFileFile", "print", |_| json!(0)),
+    ("DrawingFileFile", "scale_millionths", |_| json!(1_000_000)),
+    ("DrawingFileFile", "names", each_unnamed),
+    // Как стоял тот, к кому привязали: им бывает и деталь рисунка.
+    ("BelongingFile", "home", |_| {
+        json!([0.0, 0.0, 1.0, 1.0, 0.0])
+    }),
     // Снятое с материала: как ехал в кадре предмет.
     ("TrackedObjectFile", "outline", |_| {
         json!([0.5, 0.5, 0.25, 0.25, 0.0])
@@ -54,6 +62,38 @@ pub(super) fn replaced(record: &str, field: &str, value: Value) -> Value {
     match own {
         Some((_, _, replace)) if !value.is_null() => replace(value),
         _ => value,
+    }
+}
+
+/// Деталь рисунка из файла: условный треугольник обычного вида. `None` — клип не деталь.
+pub(super) fn drawn_detail(
+    clip: &Map<String, Value>,
+) -> Option<Result<Map<String, Value>, serde_json::Error>> {
+    let content = clip.get("content")?;
+    let is_detail = content.get("origin").is_some() || content.get("drawing").is_some();
+    is_detail.then(|| stand_in_for(clip))
+}
+
+fn stand_in_for(clip: &Map<String, Value>) -> Result<Map<String, Value>, serde_json::Error> {
+    let kept = OF_A_DRAWN_DETAIL.iter().filter_map(|field| {
+        let value = clip.get(*field)?.clone();
+        Some(((*field).to_owned(), value))
+    });
+    let mut detail: Map<_, _> = kept.collect();
+    let corners = json!([[-0.5, -0.5], [0.5, -0.5], [0.0, 0.5]]);
+    let outline = json!([{ "tracks": [{ "closed": true, "knots": corners }] }]);
+    let content = json!({ "kind": "shape", "shape": "drawing", "drawing": outline });
+    detail.insert("name".to_owned(), json!(""));
+    detail.insert("content".to_owned(), content);
+    let style = style_file(&ClipStyle::default());
+    detail.insert("style".to_owned(), serde_json::to_value(style)?);
+    Ok(detail)
+}
+
+fn each_unnamed(value: Value) -> Value {
+    match value {
+        Value::Array(names) => names.iter().map(|_| json!("x")).collect(),
+        other => other,
     }
 }
 

@@ -8,12 +8,12 @@ use crate::{
     chapter::Opening,
     entry::Period,
     forms::named_kinds,
-    fragments::Holds,
+    fragments::{FragmentId, Holds},
     settings::{Disk, Settings},
     storage::Storages,
     trigger::DISK_WRITER,
 };
-pub(crate) use files::{is_journal_file, run_and_number};
+pub(crate) use files::{is_journal_file, run_and_number, run_name};
 pub use pins::KeptBefore;
 use serde::Serialize;
 use std::{
@@ -66,7 +66,7 @@ named_kinds! {
 pub struct DiskStatus {
     pub state: DiskState,
     pub folder: Option<PathBuf>,
-    /// Весь журнал в папке, вместе с прошлыми запусками.
+    /// Весь журнал в папке, вместе с прошлыми запусками. Отметки о сбережённом не в счёт.
     pub used_bytes: u64,
     pub quota_bytes: u64,
     pub free_bytes: Option<u64>,
@@ -88,6 +88,9 @@ pub struct DiskStatus {
     /// Моменты, сбережённые в прошлые запуски: их файлы в папке не стирают, пока не разрешат забыть. Пусто и до первой записи: папку
     /// ради одного этого не открывают.
     pub kept_before: Vec<KeptBefore>,
+    /// Моменты, которые человек сберёг, а отметить их рядом с записью не вышло: перезапуска они не переживут. Отметку пробуют поставить
+    /// снова со следующей главой.
+    pub unmarked: Vec<FragmentId>,
 }
 
 impl DiskStatus {
@@ -108,6 +111,7 @@ impl DiskStatus {
             last_failure: None,
             busy_permille: 0,
             kept_before: Vec::new(),
+            unmarked: Vec::new(),
         }
     }
 }

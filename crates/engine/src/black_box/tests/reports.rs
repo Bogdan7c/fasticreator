@@ -156,6 +156,44 @@ fn a_report_holds_the_project_of_that_moment_and_not_a_later_one() {
     assert!(file["changed_since"].is_null(), "файл записали до беды");
 }
 
+/// Исходник подменили каналом, в который никто не пишет: отчёт готов и без него и говорит, что прочесть файл нельзя. По ссылке же отчёт
+/// ходит: так материал хранят многие.
+#[cfg(unix)]
+#[test]
+fn a_source_replaced_by_a_pipe_does_not_hold_the_report() {
+    let as_a_pipe = |place: &Path, _: &Path| {
+        let made = std::process::Command::new("mkfifo").arg(place).status();
+        assert!(made.unwrap().success(), "канал не завёлся");
+    };
+    let as_a_link = |place: &Path, moved: &Path| std::os::unix::fs::symlink(moved, place).unwrap();
+    /// Кладёт на место исходника другое; второй путь — куда его убрали.
+    type Replace = fn(&Path, &Path);
+    let cases = [
+        (as_a_pipe as Replace, "no_access", serde_json::Value::Null),
+        (as_a_link, "here", 700_000.into()),
+    ];
+    for (replace, state, bytes) in cases {
+        let desk = desk();
+        let source = desk.folder.path().join("zebra wedding.mov");
+        let moved = desk.folder.path().join("moved.mov");
+        fs::rename(&source, &moved).unwrap();
+        replace(&source, &moved);
+        let incident = desk.trouble();
+        let witness = desk.black_box.witness();
+        let (ready, waited) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            // Проверка могла уже и не ждать.
+            let _ = ready.send(witness.prepare_report(incident));
+        });
+        let draft = waited.recv_timeout(PATIENCE).expect("отчёт встал навсегда");
+        let package = desk.save(&draft.unwrap(), "pipe");
+        let inputs = file_of(&package, PieceKind::Inputs, "");
+        let inputs: serde_json::Value = serde_json::from_slice(&inputs).unwrap();
+        let file = &inputs["files"][0];
+        assert_eq!((&file["state"], &file["bytes"]), (&state.into(), &bytes));
+    }
+}
+
 /// Ни имени, ни пути, ни текста, пока человек не поставил галочку сам.
 #[test]
 fn nothing_personal_goes_out_by_itself() {

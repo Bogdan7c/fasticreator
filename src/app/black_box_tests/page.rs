@@ -289,6 +289,36 @@ fn a_moment_kept_before_a_restart_is_listed_and_can_be_forgotten() {
     assert_eq!(files_with(&folder, "fckept"), Vec::<PathBuf>::new());
 }
 
+/// Отметку рядом с записью поставить не вышло: её место занято папкой. На карточке момента об этом сказано, а когда отметка встала, слова
+/// уходят.
+#[test]
+fn a_moment_that_cannot_be_protected_says_so() {
+    const UNMARKED: &str = "could not be protected on the disk";
+    let home = TempDir::new("black-box-unmarked");
+    let folder = home.path().join("journal");
+    let mut bench = Bench::new(quick(|own| {
+        own.disk.enabled = true;
+        own.disk.folder = Some(folder.clone());
+        own.disk.flush_every = Duration::from_millis(20);
+    }));
+    write_to_disk(&mut bench);
+    let journal = files_with(&folder, "fcjournal").remove(0);
+    let name = journal.file_stem().unwrap().to_str().unwrap();
+    let (launch, _) = name.rsplit_once('-').unwrap();
+    let occupied = folder.join(format!("{launch}-000001.fckept"));
+    std::fs::create_dir(&occupied).unwrap();
+    bench.open_page();
+    bench.window.click("Keep the last minute");
+    bench.wait_for_words("You kept this moment");
+    bench.wait_for_words(UNMARKED);
+    std::fs::remove_dir(&occupied).unwrap();
+    write_to_disk(&mut bench);
+    bench.wait("отметка встала", |window| {
+        !shows(window, UNMARKED)
+    });
+    assert!(occupied.is_file());
+}
+
 /// Замок папки — не запись: он остаётся за тем, кто пишет.
 fn is_lock(file: &Path) -> bool {
     file.metadata().is_ok_and(|metadata| metadata.len() == 0)

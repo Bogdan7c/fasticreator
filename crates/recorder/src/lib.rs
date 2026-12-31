@@ -97,7 +97,7 @@ pub use disk::{DiskState, DiskStatus, KeptBefore};
 pub use entry::{
     Clock, Entry, IdText, Kind, Link, Loss, LossReason, LostBy, LostRecords, Period, ProcessorTime,
 };
-pub use explain::{Delay, Explanation, SubsystemName};
+pub use explain::{Delay, Explanation, Leading, SubsystemName};
 pub use flight::{Applied, DraftError, FlightRecorder, MemoryIsOff, Ports, Settled};
 pub use fragments::{
     FragmentId, FragmentInfo, FragmentMemory, FragmentNotReady, FragmentState, PinRefused,
@@ -114,6 +114,6 @@ pub use settings::{
     Package as PackageSettings, Settings, ShareTrigger, Survival, Triggers, WhenFull, bounds,
 };
 pub use status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable};
-pub use storage::{Claim, Folders, Sink, Storage, Storages, StoredFile};
+pub use storage::{Claim, Folders, Links, Sink, Storage, Storages, StoredFile, open_regular};
 pub use story::Story;
 pub use trigger::{Fired, Pinned, Reading, Signal, TriggerKind, WhoCaptures};

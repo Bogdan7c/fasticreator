@@ -1,17 +1,21 @@
 //! Входные файлы проекта в отчёте: вместо содержимого — ссылки и, отдельно от них, отпечатки.
 use document::{model::project::Project, project_file::FilePrint};
-use recorder::Cancel;
+use recorder::{Cancel, Links, open_regular};
 use serde::Serialize;
 use std::{
-    fs::{File, Metadata},
+    fs::Metadata,
     io::{self, Read as _, Seek as _, SeekFrom},
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Столько читают в начале, в середине и в конце файла. Не настройка: по отпечатку файлы сравнивают между собой, и считать его
 /// все обязаны одинаково. Целиком большой файл читался бы минутами.
 const PIECE: u64 = 256 << 10;
+/// Как часто, дожидаясь диска, смотрят, не передумал ли человек. Не настройка: на глаз это «сразу».
+const GLANCE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +27,8 @@ pub(super) enum Lies {
     NoAccess,
     /// У источника нет пути.
     NeverLinked,
+    /// Диск не ответил в срок: есть ли там файл, неизвестно.
+    NotInTime,
 }
 
 /// Одна ссылка. Имени и пути здесь нет.
@@ -71,20 +77,48 @@ pub(super) struct InputName {
     pub path: Option<String>,
 }
 
-/// Смотрит на файлы проекта. `happened` — миг беды.
-pub(super) fn links(project: &Project, happened: SystemTime, cancel: &Cancel) -> Vec<InputLink> {
+/// Сколько ждать диск и когда бросить.
+#[derive(Clone)]
+pub(super) struct Patience {
+    /// На один файл: читают его начало, середину и конец.
+    pub within: Duration,
+    pub cancel: Cancel,
+}
+
+type Seen = io::Result<(Metadata, String)>;
+
+/// Смотрит на файлы проекта. `happened` — миг беды. Передумали — отдаёт то, что успел.
+pub(super) fn links(
+    project: &Project,
+    happened: SystemTime,
+    patience: &Patience,
+) -> Vec<InputLink> {
+    links_by(look, project, happened, patience)
+}
+
+fn links_by(
+    look: impl Fn(&Path) -> Seen + Send + 'static,
+    project: &Project,
+    happened: SystemTime,
+    patience: &Patience,
+) -> Vec<InputLink> {
     let sources = project.media_sources();
-    let each = sources.iter().take_while(|_| !cancel.is_cancelled());
-    each.map(|source| {
+    let paths = sources.iter().filter_map(|source| source.asset_path());
+    let mut looking = Looking::at(paths.map(PathBuf::from).collect(), look, patience);
+    let each = sources.iter().map_while(|source| {
         let path = source.asset_path().map(Path::new);
-        let looked = path.map(look);
-        let (state, seen) = match looked {
+        let (state, seen) = match path.map(|_| looking.next()) {
+            None if patience.cancel.is_cancelled() => return None,
             None => (Lies::NeverLinked, None),
-            Some(Ok(seen)) => (Lies::Here, Some(seen)),
-            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => (Lies::Missing, None),
-            Some(Err(_)) => (Lies::NoAccess, None),
+            Some(Answer::Cancelled) => return None,
+            Some(Answer::NotInTime) => (Lies::NotInTime, None),
+            Some(Answer::Seen(Ok(seen))) => (Lies::Here, Some(seen)),
+            Some(Answer::Seen(Err(error))) if error.kind() == io::ErrorKind::NotFound => {
+                (Lies::Missing, None)
+            }
+            Some(Answer::Seen(Err(_))) => (Lies::NoAccess, None),
         };
-        InputLink {
+        Some(InputLink {
             id: source.id().value(),
             kind: format!("{:?}", source.kind()).to_lowercase(),
             duration_ticks: source.duration().ticks(),
@@ -96,9 +130,75 @@ pub(super) fn links(project: &Project, happened: SystemTime, cancel: &Cancel) ->
                 written > happened
             }),
             print: seen.map(|(_, print)| print),
+        })
+    });
+    each.collect()
+}
+
+enum Answer {
+    Seen(Seen),
+    NotInTime,
+    Cancelled,
+}
+
+/// Чтение в своём потоке. Застрявшее на диске не прервать, а ответить можно и без него: брошенный поток кончится, как только диск
+/// ответит.
+struct Looking {
+    /// `None` — один раз не дождались. Дальше не спрашивают: опоздавший ответ достался бы другому файлу.
+    answers: Option<Receiver<Seen>>,
+    /// Когда пришёл прошлый ответ. Срок считают от него: много файлов читают долго, но не молча.
+    heard: Instant,
+    patience: Patience,
+}
+
+impl Looking {
+    fn at(
+        paths: Vec<PathBuf>,
+        look: impl Fn(&Path) -> Seen + Send + 'static,
+        patience: &Patience,
+    ) -> Self {
+        let (tell, answers) = mpsc::channel();
+        let started = thread::Builder::new()
+            .name("report-inputs".to_owned())
+            .spawn(move || {
+                for path in paths {
+                    // Ответа уже не ждут — читать дальше незачем.
+                    if tell.send(look(&path)).is_err() {
+                        return;
+                    }
+                }
+            });
+        if let Err(error) = started {
+            // Ответов не будет, и каждый файл выйдет нечитаемым.
+            eprintln!("black box: исходные файлы не прочитать: {error}");
         }
-    })
-    .collect()
+        Self {
+            answers: Some(answers),
+            heard: Instant::now(),
+            patience: patience.clone(),
+        }
+    }
+
+    fn next(&mut self) -> Answer {
+        while !self.patience.cancel.is_cancelled() {
+            let Some(answers) = &self.answers else {
+                return Answer::NotInTime;
+            };
+            let left = self.patience.within.saturating_sub(self.heard.elapsed());
+            match answers.recv_timeout(left.min(GLANCE)) {
+                Ok(seen) => {
+                    self.heard = Instant::now();
+                    return Answer::Seen(seen);
+                }
+                Err(RecvTimeoutError::Timeout) if left.is_zero() => self.answers = None,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Answer::Seen(Err(io::Error::other("читавший поток упал")));
+                }
+            }
+        }
+        Answer::Cancelled
+    }
 }
 
 pub(super) fn names(project: &Project) -> Vec<InputName> {
@@ -118,8 +218,9 @@ fn extension_of(path: &Path) -> Option<String> {
     is_usual.then(|| extension.to_lowercase())
 }
 
-fn look(path: &Path) -> io::Result<(Metadata, String)> {
-    let mut file = File::open(path)?;
+fn look(path: &Path) -> Seen {
+    // Под именем исходника могли оставить канал или устройство: читать из них нечего, а ждать пришлось бы вечно.
+    let mut file = open_regular(path, Links::Follow)?;
     let about = file.metadata()?;
     let length = about.len();
     let mut read = length.to_le_bytes().to_vec();
@@ -139,7 +240,13 @@ fn look(path: &Path) -> io::Result<(Metadata, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::{
+        model::{
+            media::{MediaKind, MediaSourceSpec, MediaStreams},
+            time::Time,
+        },
+        test_support::{DirectEdits as _, TempDir},
+    };
     use std::fs;
 
     #[test]
@@ -161,6 +268,58 @@ mod tests {
         long[0] = 1;
         assert_ne!(longer, print(&long));
         assert_ne!(print(b""), print(b"1"));
+    }
+
+    fn film(names: &[&str]) -> Project {
+        let mut project = Project::new(Default::default());
+        for name in names {
+            let length = Time::try_from_secs_f64(9.0).unwrap();
+            let streams = MediaStreams::only(MediaKind::Video);
+            let spec = MediaSourceSpec::new(name, streams, length);
+            project.add_source(spec.with_path(name)).unwrap();
+        }
+        project
+    }
+
+    fn states(links: &[InputLink]) -> Vec<Lies> {
+        links.iter().map(|link| link.state).collect()
+    }
+
+    /// Диск замолчал на втором файле. Прочитанное до него в отчёте есть, об остальном честно сказано, что ответа не дождались. Передумали —
+    /// не ждут и срока.
+    #[test]
+    fn a_silent_disk_is_not_waited_for_longer_than_allowed() {
+        let project = film(&["/quick", "/silent", "/later"]);
+        let looked = |within, is_cancelled_after: Option<Duration>| {
+            let (release, silence) = mpsc::channel::<()>();
+            let look = move |path: &Path| {
+                if path == Path::new("/silent") {
+                    // Ответ придёт, когда проверка кончится.
+                    let _ = silence.recv();
+                }
+                Err(io::ErrorKind::NotFound.into())
+            };
+            let cancel = Cancel::new();
+            if let Some(after) = is_cancelled_after {
+                let cancel = cancel.clone();
+                thread::spawn(move || {
+                    thread::sleep(after);
+                    cancel.cancel();
+                });
+            }
+            let began = Instant::now();
+            let patience = Patience { within, cancel };
+            let links = links_by(look, &project, UNIX_EPOCH, &patience);
+            drop(release);
+            (states(&links), began.elapsed())
+        };
+        let (states, took) = looked(Duration::from_millis(200), None);
+        assert_eq!(states, [Lies::Missing, Lies::NotInTime, Lies::NotInTime]);
+        assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5));
+        let hour = Duration::from_secs(3600);
+        let (states, took) = looked(hour, Some(Duration::from_millis(100)));
+        assert_eq!(states, [Lies::Missing]);
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

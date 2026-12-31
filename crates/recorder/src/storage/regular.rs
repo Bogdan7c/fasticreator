@@ -7,25 +7,48 @@ use std::{
     path::Path,
 };
 
+/// Идти ли по ссылке, если под именем лежит она.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Links {
+    /// Для своих файлов: ссылку сюда мог положить только чужой.
+    Refuse,
+    /// Для файлов человека: он вправе хранить их где угодно. Обычным обязан быть файл, на который ссылка ведёт.
+    Follow,
+}
+
+impl Links {
+    fn about(self, path: &Path) -> io::Result<fs::Metadata> {
+        match self {
+            Self::Refuse => fs::symlink_metadata(path),
+            Self::Follow => fs::metadata(path),
+        }
+    }
+}
+
 /// Для чтения.
-pub(super) fn open(path: &Path) -> io::Result<File> {
-    of_a_regular_file(&fs::symlink_metadata(path)?)?;
-    opened(path, OpenOptions::new().read(true))
+pub fn open(path: &Path, links: Links) -> io::Result<File> {
+    of_a_regular_file(&links.about(path)?)?;
+    opened(path, OpenOptions::new().read(true), links)
 }
 
 /// Для замка: файла может ещё не быть.
 pub(super) fn open_or_create(path: &Path) -> io::Result<File> {
-    match fs::symlink_metadata(path) {
+    let links = Links::Refuse;
+    match links.about(path) {
         Ok(known) => of_a_regular_file(&known)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
     let mut options = OpenOptions::new();
-    opened(path, options.write(true).create(true).truncate(false))
+    opened(
+        path,
+        options.write(true).create(true).truncate(false),
+        links,
+    )
 }
 
-fn opened(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
-    let file = without_following(options).open(path)?;
+fn opened(path: &Path, options: &mut OpenOptions, links: Links) -> io::Result<File> {
+    let file = without_waiting(options, links).open(path)?;
     of_a_regular_file(&file.metadata()?)?;
     Ok(file)
 }
@@ -40,24 +63,30 @@ fn of_a_regular_file(about: &fs::Metadata) -> io::Result<()> {
     ))
 }
 
-/// Ссылка не ведёт никуда, а подставленный канал не держит: без `NONBLOCK` открытие ждало бы, пока в него начнут писать.
+/// Подставленный канал не держит: без `NONBLOCK` открытие ждало бы, пока в него начнут писать. А по ссылке идут, только если разрешили.
 #[cfg(unix)]
-fn without_following(options: &mut OpenOptions) -> &mut OpenOptions {
+fn without_waiting(options: &mut OpenOptions, links: Links) -> &mut OpenOptions {
     use rustix::fs::OFlags;
     use std::os::unix::fs::OpenOptionsExt as _;
-    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let flags = match links {
+        Links::Refuse => OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Links::Follow => OFlags::NONBLOCK,
+    };
     options.custom_flags(flags.bits().cast_signed())
 }
 
 #[cfg(windows)]
-fn without_following(options: &mut OpenOptions) -> &mut OpenOptions {
+fn without_waiting(options: &mut OpenOptions, links: Links) -> &mut OpenOptions {
     use std::os::windows::fs::OpenOptionsExt as _;
     /// `FILE_FLAG_OPEN_REPARSE_POINT` из `winbase.h`: открыть саму ссылку, а не то, на что она указывает.
     const THE_LINK_ITSELF: u32 = 0x0020_0000;
-    options.custom_flags(THE_LINK_ITSELF)
+    match links {
+        Links::Refuse => options.custom_flags(THE_LINK_ITSELF),
+        Links::Follow => options,
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn without_following(options: &mut OpenOptions) -> &mut OpenOptions {
+fn without_waiting(options: &mut OpenOptions, _: Links) -> &mut OpenOptions {
     options
 }

@@ -2,6 +2,8 @@
 //! платформа со своим хранилищем приносила своё.
 mod regular;
 
+pub use regular::{Links, open as open_regular};
+
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Read, Write},
@@ -153,7 +155,7 @@ impl Storage for Folder {
     }
 
     fn open(&mut self, name: &str) -> io::Result<Box<dyn Read>> {
-        Ok(Box::new(regular::open(&self.path(name)?)?))
+        Ok(Box::new(regular::open(&self.path(name)?, Links::Refuse)?))
     }
 
     fn remove(&mut self, name: &str) -> io::Result<()> {

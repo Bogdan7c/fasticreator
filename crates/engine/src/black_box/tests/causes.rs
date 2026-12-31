@@ -192,7 +192,7 @@ fn what_went_at_once_is_not_added_up() {
         [(Step::Processor, ms(80)), (Step::ReadingFile, ms(60))]
     );
 
-    // Четыре чтения по 25 мс подряд держали кадр дольше, чем одна работа в 40, хотя каждое короче неё. Наверняка так не скажешь.
+    // Четыре чтения по 25 мс подряд держали кадр дольше, чем одна работа в 40, хотя каждое короче неё.
     let mut scene = Scene::at(Level::Telemetry);
     let began = scene.past();
     for turn in 0..4 {
@@ -202,14 +202,30 @@ fn what_went_at_once_is_not_added_up() {
     scene.span(&engine::PREPARE, frame, (120, 160), began);
     scene.late(frame);
     let told = scene.told();
-    let guess = Cause::Step {
-        step: Step::ReadingFile,
-        is_certain: false,
-    };
-    assert_eq!(told.cause, guess);
+    assert_eq!(told.cause, surely(Step::ReadingFile));
     let delays = scene.delays(told.id);
     assert_eq!(
         delays,
         [(Step::ReadingFile, ms(100)), (Step::Processor, ms(40))]
     );
+}
+
+/// Подготовка кадра шла 80 мс, и чтение двумя кусками — столько же или почти столько. Виноват кто-то из двоих, и наверняка не скажешь.
+#[test]
+fn an_equal_share_of_two_steps_is_only_a_guess() {
+    let frame = FrameId::new(7);
+    for piece in [40, 37, 43] {
+        let mut scene = Scene::at(Level::Telemetry);
+        let began = scene.past();
+        scene.span(&engine::PREPARE, frame, (0, 80), began);
+        scene.span(&engine::READ, frame, (80, 80 + piece), began);
+        let second = (80 + piece, 80 + 2 * piece);
+        scene.span(&engine::READ, frame, second, began);
+        scene.late(frame);
+        let told = scene.told();
+        let Cause::Step { is_certain, .. } = told.cause else {
+            panic!("{told:?}");
+        };
+        assert!(!is_certain, "чтение по {piece} мс: {told:?}");
+    }
 }

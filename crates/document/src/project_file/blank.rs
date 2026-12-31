@@ -14,7 +14,8 @@ use super::{
     schema::{FORMAT_NAME, FORMAT_VERSION, FileEnvelope},
     write::project_file,
 };
-use crate::model::project::Project;
+use crate::model::{project::Project, repaint::Shade};
+use property::Id;
 use serde::ser::{self, Error as _, Serialize};
 use serde_json::{Map, Value};
 use std::{cell::RefCell, fmt};
@@ -131,7 +132,10 @@ impl<'a> Blanking<'a> {
     fn told(self, text: &str) -> String {
         let (record, field) = (self.record, self.field);
         let is_ours = self.is_among_knobs || fields::is_own_word(record, field);
-        if (is_ours && is_a_key(text)) || stand_ins::reads_the_text(record, field) {
+        if is_ours && is_a_key(text) {
+            return self.own_word(text);
+        }
+        if stand_ins::reads_the_text(record, field) {
             return text.to_owned();
         }
         let mut anew = NAMED_ANEW.iter();
@@ -145,14 +149,30 @@ impl<'a> Blanking<'a> {
         text.chars().map(hidden).collect()
     }
 
+    /// Слово программы, каким оно встанет в строение. Ручка перекраски названа самим цветом рисунка, поэтому получает цвет-номер.
+    fn own_word(self, word: &str) -> String {
+        if Id::new(word).and_then(Shade::from_id).is_none() {
+            return word.to_owned();
+        }
+        let number = self.number_of("paint", word) as u32;
+        let [_, parts @ ..] = number.to_be_bytes();
+        Shade(parts)
+            .id()
+            .map_or_else(String::new, |id| id.to_string())
+    }
+
     fn renamed(self, word: &'static str, text: &str) -> String {
+        format!("{word} {}", self.number_of(word, text))
+    }
+
+    /// Который это по счёту среди имён того же рода. Одинаковые имена — один номер.
+    fn number_of(self, word: &'static str, text: &str) -> usize {
         let mut renamed = self.renamed.borrow_mut();
         if !renamed.iter().any(|own| own.0 == word && own.1 == text) {
             renamed.push((word, text.to_owned()));
         }
         let mut alike = renamed.iter().filter(|own| own.0 == word);
-        let place = alike.position(|own| own.1 == text).unwrap_or_default();
-        format!("{word} {}", place + 1)
+        alike.position(|own| own.1 == text).unwrap_or_default() + 1
     }
 
     fn of(renamed: &'a Renamed, record: &'static str) -> Self {
@@ -282,14 +302,19 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    fn done(mut self) -> Value {
+    fn done(mut self) -> Result<Value, Unwritable> {
+        if self.inside.record == "ClipFile"
+            && let Some(detail) = stand_ins::drawn_detail(&self.items)
+        {
+            self.items = detail.map_err(ser::Error::custom)?;
+        }
         // Копия есть у эффекта, который лежал папкой: имя такому мог дать человек. Который это, видно и по копии.
         if self.items.get("copy").is_some_and(Value::is_string)
             && let Some(Value::String(name)) = self.items.get_mut("effect")
         {
             *name = name.chars().map(hidden).collect();
         }
-        under(self.named, Value::Object(self.items))
+        Ok(under(self.named, Value::Object(self.items)))
     }
 }
 
@@ -465,7 +490,7 @@ macro_rules! tables {
             }
 
             fn end(self) -> Result<Value, Unwritable> {
-                Ok(self.done())
+                self.done()
             }
         }
     )*};
@@ -491,7 +516,7 @@ impl ser::SerializeMap for Table<'_> {
             Keys::Given => self.are_keys_ours && is_a_key(&key),
         };
         self.key = if is_kept {
-            key
+            self.inside.own_word(&key)
         } else {
             (self.items.len() + 1).to_string()
         };
@@ -515,6 +540,6 @@ impl ser::SerializeMap for Table<'_> {
     }
 
     fn end(self) -> Result<Value, Unwritable> {
-        Ok(self.done())
+        self.done()
     }
 }

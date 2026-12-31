@@ -39,5 +39,6 @@ pub const NUMBERS_BYTES: RangeInclusive<u64> = KIB..=GIB;
 pub const CAPTURED_SOUND: RangeInclusive<u64> = 0..=60 * SECOND;
 pub(super) const CAPTURE_WAIT: RangeInclusive<u64> = 100..=HOUR;
 pub const PACKAGE_BYTES: RangeInclusive<u64> = MIB..=1024 * GIB;
+pub(super) const WAIT_FOR_FILES: RangeInclusive<u64> = 100..=HOUR;
 pub(super) const COLLECT_EVERY: RangeInclusive<u64> = 5..=5 * SECOND;
 pub(super) const PATIENCE: RangeInclusive<u64> = 0..=60 * SECOND;

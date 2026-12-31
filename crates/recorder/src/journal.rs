@@ -180,7 +180,7 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
                 bytes,
             } => {
                 let understood = match kind {
-                    BlockKind::Opening => {
+                    BlockKind::Opening | BlockKind::Copied => {
                         Opening::decoded(&content).map(|opening| story.set_opening(opening))
                     }
                     BlockKind::Closing => {

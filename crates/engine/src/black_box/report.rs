@@ -3,6 +3,7 @@ use super::{
     desk::ReportRefusal,
     evidence,
     evidence::Report,
+    inputs::Patience,
     papers::Papers,
     taken_from::{TakenFrom, taken_from},
     words,
@@ -33,7 +34,11 @@ impl ReportDraft {
     ) -> Result<Self, ReportRefusal> {
         let case = papers.of(incident);
         let case = case.unwrap_or_else(evidence::without_papers);
-        let report = Arc::new(Report::of(&case, story, cancel));
+        let patience = Patience {
+            within: flight.settings().package.wait_for_files,
+            cancel: cancel.clone(),
+        };
+        let report = Arc::new(Report::of(&case, story, &patience));
         let draft = flight.draft(incident, report.clone());
         let draft = draft.map_err(|error| match error {
             DraftError::Fragment(why) => ReportRefusal::Unavailable(why),

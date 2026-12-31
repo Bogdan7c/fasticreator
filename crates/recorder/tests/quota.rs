@@ -119,8 +119,12 @@ fn old_runs_count_and_leave_first_but_other_files_are_not_touched() {
     let storages = FakeStorages::default();
     let now = SystemTime::now();
     let name = |run: u32| format!("{run:014}-1-1-000001.fcjournal");
-    // Своим файл делает подпись, а не имя.
-    let signed = |length: usize| [&b"FCREC\r\n\x1a"[..], &vec![0; length]].concat();
+    // Своим файл делает не только имя: начинается он как настоящая запись.
+    let recorded = stand(small());
+    pour(&recorded, 0, 1);
+    let recorded = files_of(&recorded.storages, FOLDER).into_values().next();
+    let recorded = recorded.unwrap();
+    let signed = |length: usize| [&recorded[..40], &vec![0; length]].concat();
     for run in 1..=3 {
         storages.put(FOLDER, &name(run), signed(60 << 10), now);
     }

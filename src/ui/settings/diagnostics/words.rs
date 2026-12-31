@@ -28,6 +28,7 @@ pub(super) const ABOUT: &str = "The editor remembers its last minutes: which fra
 const SMALLEST_SHOWN: u64 = 100_000;
 
 pub(super) const NOTHING_WRONG: &str = "Nothing has gone wrong since the editor started.";
+const UNMARKED: &str = "It could not be protected on the disk and will be gone after a restart";
 pub(super) const EARLIER: &str = "Kept before the editor was restarted";
 
 /// Что известно о моменте, сбережённом в прошлый запуск.
@@ -173,6 +174,9 @@ pub(super) fn details(incident: &Incident) -> String {
     }
     if incident.has_gaps {
         parts.push("Part of the time around it was not kept".to_owned());
+    }
+    if incident.is_unmarked {
+        parts.push(UNMARKED.to_owned());
     }
     parts.join(" \u{b7} ")
 }

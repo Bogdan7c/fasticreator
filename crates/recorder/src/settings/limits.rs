@@ -199,6 +199,11 @@ impl Settings {
             PACKAGE_BYTES,
         );
         judge.clamp("package.compression", &mut package.compression, COMPRESSION);
+        judge.clamp(
+            "package.wait_for_files_ms",
+            &mut package.wait_for_files,
+            WAIT_FOR_FILES,
+        );
 
         let pace = &mut self.pace;
         judge.clamp("pace.collect_ms", &mut pace.collect_every, COLLECT_EVERY);

@@ -373,11 +373,12 @@ struct CauseLink {
 /// Глава пакета такого размера: испорченная не утащит за собой остальные. На содержание не влияет.
 const CHAPTER_BYTES: usize = 256 << 10;
 
-/// Рассказ в том же виде, в каком журнал лежит на диске: читает их один и тот же код.
+/// Рассказ в том же виде, в каком журнал лежит на диске: читает их один и тот же код. Начинается он иначе, чтобы рекордер не принял копию за
+/// свой файл.
 fn journal_file(story: &Story, compression: u32) -> io::Result<Vec<u8>> {
     let mut file = SIGNATURE.to_vec();
     if let Some(opening) = story.opening() {
-        file.extend(sealed(BlockKind::Opening, &opening.encoded(), 0)?);
+        file.extend(sealed(BlockKind::Copied, &opening.encoded(), 0)?);
     }
     let whole = story.period().unwrap_or(Period::ALWAYS);
     let clocks: Vec<_> = story.clocks().cloned().collect();

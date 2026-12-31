@@ -1,5 +1,5 @@
 //! Пишущий поток: файлы, их смена, квота и срок хранения. Место освобождается до записи блока, поэтому
-//! журнал не перерастает квоту ни на миг.
+//! журнал не перерастает квоту ни на миг. Отметки о сбережённом ([`pins`]) в квоту не входят.
 mod holding;
 
 use super::{
@@ -12,6 +12,7 @@ use crate::{
     chapter::ChapterWriter,
     coverage::FileNumber,
     entry::{Loss, LossReason, LostRecords, Period},
+    fragments::FragmentId,
     settings::{Disk, Levels, Survival},
     storage::{Claim, Sink, Storage},
 };
@@ -65,6 +66,9 @@ pub(super) struct Writer {
     kept: Vec<Kept>,
     /// Закрепления, которые лежат в папке: и свои, и прошлых запусков.
     pins: Vec<DiskPin>,
+    /// Что человек сберёг, а отметить не вышло, и вид отказа, о котором ещё не сказано.
+    unmarked: Vec<FragmentId>,
+    mark_failure: Option<String>,
     current: Option<Current>,
     /// После отказа хранилища новых попыток до этого мига нет.
     rests_until: Option<Instant>,
@@ -107,6 +111,8 @@ impl Writer {
             storage: None,
             kept: Vec::new(),
             pins: Vec::new(),
+            unmarked: Vec::new(),
+            mark_failure: None,
             current: None,
             rests_until: None,
             rests_because: LossReason::StorageFailed,
@@ -132,9 +138,9 @@ impl Writer {
                 Errand::Pins(changes) => {
                     let forgotten = std::mem::take(&mut desk.line().forgotten);
                     self.forget(&forgotten);
-                    let settled = self.settle_pins();
-                    self.report(desk, settled.err());
-                    // Не вышло — попробует следующая глава: до неё закреплённое держит память.
+                    self.settle_pins();
+                    self.report(desk, None);
+                    // Не вышло — попробует следующая глава, а до неё об этом сказано в состоянии.
                     desk.line().pins_settled = changes;
                     desk.changed.notify_all();
                 }
@@ -222,7 +228,10 @@ impl Writer {
         } else {
             match self.write(Some(&parcel)) {
                 // Закрепить можно и то, чего ещё не записали: файл о нём появился только что.
-                Ok(written) => (Ok(written), self.settle_pins().err()),
+                Ok(written) => {
+                    self.settle_pins();
+                    (Ok(written), None)
+                }
                 Err(trouble) => {
                     let reason = match &trouble {
                         Trouble::QuotaHeld => LossReason::QuotaReached,
@@ -459,8 +468,7 @@ impl Writer {
     }
 
     fn used(&self) -> u64 {
-        let files = self.kept.iter().map(|file| file.bytes);
-        files.chain(self.pins.iter().map(|pin| pin.bytes)).sum()
+        self.kept.iter().map(|file| file.bytes).sum()
     }
 
     /// Освобождает место под столько байт: удаляет самые старые файлы, кроме закреплённых. Если иначе не
@@ -593,6 +601,10 @@ impl Writer {
         status.removed_files = self.removed_files;
         status.stuck_files = self.stuck.len() as u64;
         status.kept_before = kept_before;
+        status.unmarked.clone_from(&self.unmarked);
+        if let Some(failure) = self.mark_failure.take() {
+            status.last_failure = Some(failure);
+        }
         let lived = self.started.elapsed().as_micros().max(1);
         let permille = self.busy.as_micros() * 1000 / lived;
         status.busy_permille = u32::try_from(permille).unwrap_or(u32::MAX);

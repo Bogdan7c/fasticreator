@@ -1,13 +1,14 @@
 //! Что в папке держит человек. Закрепления лежат рядом с журналом ([`pins`]), и перед удалением файла смотрят, не о закреплённом ли он.
-use super::{Trouble, Writer, not_opened};
+use super::{Writer, not_opened};
 use crate::{
     disk::{
-        files::{Span, is_ours, run_and_number, span_of},
+        files::{Span, run_and_number, span_of},
         pins::{self, DiskPin},
     },
     entry::Period,
+    fragments::Hold,
 };
-use std::io::{ErrorKind, Write as _};
+use std::io::{self, ErrorKind, Write as _};
 
 /// Насколько крепко держат файл.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,7 +46,7 @@ impl Writer {
             let (Some(place), Some(claimed)) = (place, &mut self.storage) else {
                 continue;
             };
-            let removed = match is_ours(&mut *claimed.storage, name) {
+            let removed = match pins::is_ours(&mut *claimed.storage, name) {
                 Ok(true) => claimed.storage.remove(name),
                 Ok(false) => Ok(()),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -61,9 +62,13 @@ impl Writer {
     }
 
     /// Приводит свои закрепления на диске к тем, что держит человек. Пока в папке нет ничего нашего, записывать нечего.
-    pub(super) fn settle_pins(&mut self) -> Result<(), Trouble> {
+    ///
+    /// Место под отметку не ищут и в квоту её не считают: она в сотню раз меньше одной главы, а при полной квоте, где всё держит человек,
+    /// места и не нашлось бы. Не записалась — запись идёт дальше, а момент назван в [`unmarked`](super::super::DiskStatus::unmarked).
+    pub(super) fn settle_pins(&mut self) {
+        self.unmarked.clear();
         if self.storage.is_none() {
-            return Ok(());
+            return;
         }
         let run = self.run.name.clone();
         let kept = self.run.holds.kept();
@@ -71,24 +76,38 @@ impl Writer {
         let released = own.filter(|pin| !kept.iter().any(|hold| pin.is_of(&run, hold.id)));
         let released: Vec<String> = released.map(|pin| pin.name.clone()).collect();
         self.forget(&released);
+        let mut has_failed = false;
         for hold in kept {
             let is_written = self.pins.iter().any(|pin| pin.is_of(&run, hold.id));
             if is_written || !self.may_tell_of(hold.period) {
                 continue;
             }
-            let (name, content) = pins::written(&run, self.run.opening, &hold)?;
-            self.free_room(content.len() as u64)?;
-            let claimed = self.storage.as_mut().ok_or_else(not_opened)?;
-            let mut sink = claimed.storage.create(&name)?;
-            let written = sink.write_all(&content).and_then(|()| sink.settle());
-            if let Err(error) = written {
-                drop(sink);
-                // Оборванное закрепление держало бы весь запуск. Не убралось — так и будет: это лучше потери.
-                let _ = claimed.storage.remove(&name);
-                return Err(error.into());
+            // Носитель, отказавший одной отметке, откажет и следующей: попробуют в другой раз.
+            if !has_failed {
+                match self.mark(&hold) {
+                    Ok(()) => continue,
+                    // Только вид: текст ошибки называет полный путь.
+                    Err(error) => self.mark_failure = Some(error.kind().to_string()),
+                }
+                has_failed = true;
             }
-            self.pins.push(DiskPin::just_written(name, &content));
+            self.unmarked.push(hold.id);
         }
+    }
+
+    /// Кладёт рядом с журналом отметку об этом моменте.
+    fn mark(&mut self, hold: &Hold) -> io::Result<()> {
+        let (name, content) = pins::written(&self.run.name, self.run.opening, hold)?;
+        let claimed = self.storage.as_mut().ok_or_else(not_opened)?;
+        let mut sink = claimed.storage.create(&name)?;
+        let written = sink.write_all(&content).and_then(|()| sink.settle());
+        if let Err(error) = written {
+            drop(sink);
+            // Оборванное закрепление держало бы весь запуск. Не убралось — так и будет: это лучше потери.
+            let _ = claimed.storage.remove(&name);
+            return Err(error);
+        }
+        self.pins.push(DiskPin::just_written(name, &content));
         Ok(())
     }
 

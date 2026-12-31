@@ -28,6 +28,8 @@ pub struct Incident {
     pub cause: Cause,
     /// Часть времени вокруг беды не сохранилась.
     pub has_gaps: bool,
+    /// Момент сберегли, а отметить это рядом с записью на диске не вышло: перезапуска он не переживёт.
+    pub is_unmarked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -356,14 +358,10 @@ fn cause_of(story: &Story, entry: &Entry, late: Option<Duration>) -> Cause {
     let explanation: Explanation = story.explain(about);
     let needed = late.unwrap_or_default() / LEADING_SHARE;
     // Шаг бывает и из многих отрезков: десять проходов по 3 мс держали кадр дольше, чем одно чтение в 5.
-    let steps = explanation.time_by(|entry| Step::of(entry.name()));
-    let longest = explanation.delays.first();
-    let longest = longest.map(|delay| Step::of(delay.entry.name()));
-    match steps.first() {
-        Some((step, length)) if Duration::from_nanos(*length) >= needed => Cause::Step {
-            step: *step,
-            // Уверенность рекордера — о самом долгом отрезке: за другой шаг он не ручался.
-            is_certain: explanation.is_certain() && longest == Some(*step),
+    match explanation.leading(|entry| Step::of(entry.name())) {
+        Some(leading) if Duration::from_nanos(leading.length_ns) >= needed => Cause::Step {
+            step: leading.kind,
+            is_certain: leading.is_certain,
         },
         None if !explanation.blind.is_empty() => Cause::NeedsTimings,
         _ => Cause::NoSingleStep,

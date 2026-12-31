@@ -61,6 +61,10 @@ impl Bench {
         }
     }
 
+    fn run_out_of_memory(&self) {
+        self.writer.event(&gpu::journal::EXHAUSTED).send();
+    }
+
     /// Крутит колесо над курсором: вниз — больше нуля.
     fn turn_wheel(&mut self, points: f32) {
         self.window.harness.event(Event::MouseWheel {
@@ -239,6 +243,44 @@ fn a_press_is_not_lost_to_a_trouble() {
     let own = &bench.window.app().workspace().settings().black_box;
     assert!(!own.triggers.long_frame.enabled);
     assert_eq!(bench.cards(), 1);
+}
+
+/// Кнопку нажали, а отпускания страница не дождалась: касание отменили или курсор ушёл из окна, окно потеряло внимание. Держать страницу больше
+/// некому, и беда на неё приходит. Курсор вернулся, а egui всё ещё считает кнопку нажатой — страница всё равно живёт, и новое нажатие держит
+/// её снова.
+#[test]
+fn a_press_whose_release_was_lost_does_not_hold_the_page() {
+    for lost in [Event::PointerGone, Event::WindowFocused(false)] {
+        let mut bench = Bench::new(quick(|_| {}));
+        open_problems(&mut bench);
+        let place = bench.point_at(Role::CheckBox, "A late frame");
+        bench.window.harness.drag_at(place);
+        bench.window.harness.step();
+        bench.window.harness.event(lost.clone());
+        bench.window.harness.step();
+        bench.fail_a_frame();
+        bench.wait("карточка беды", |window| cards(window) == 1);
+        bench.window.harness.hover_at(place);
+        bench.window.settle();
+        let is_down = |bench: &Bench| {
+            let context = &bench.window.harness.ctx;
+            context.input(|input| input.pointer.any_down())
+        };
+        assert!(is_down(&bench), "отпускания egui не видел: {lost:?}");
+        bench.lose_the_card();
+        bench.wait("вторая карточка", |window| cards(window) == 2);
+
+        bench.window.harness.drop_at(place);
+        bench.window.settle();
+        let place = bench.point_at(Role::CheckBox, "A late frame");
+        bench.window.harness.drag_at(place);
+        bench.window.harness.step();
+        bench.run_out_of_memory();
+        bench.wait_for_troubles(3);
+        assert_eq!(bench.cards(), 2, "новое нажатие держит страницу");
+        bench.window.harness.drop_at(place);
+        bench.wait("третья карточка", |window| cards(window) == 3);
+    }
 }
 
 /// До ручки дошли клавишами: сколько бы карточек ни прибавилось выше, пробел переключает её же.

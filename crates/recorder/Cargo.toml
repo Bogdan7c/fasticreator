@@ -28,9 +28,5 @@ rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 # Тем же форматом программа хранит настройки: проверяется, что они переживают запись и чтение.
 toml = "0.9"
 
-# Именованный канал под именем журнала: рекордер не должен на нём встать.
-[target.'cfg(unix)'.dev-dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
-
 [lints]
 workspace = true
