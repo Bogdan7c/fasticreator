@@ -350,9 +350,6 @@ pub struct EditorApp {
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
-    /// Картинка с диска, которую ждут частицы.
-    /// Файлы, которые служба знает под другим именем: человек назвал их через ссылку.
-    real_paths: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     // Медиасервисы: очередь запросов, их актуальность и ограничение очереди.
     media: MediaService,
     // Экспорт: снимки монтажа, ход задач и порядок запуска.
@@ -773,7 +770,6 @@ impl EditorApp {
             controller,
             // Незавершённых импортов нет: очередь наполнится, когда пользователь выберет файлы.
             imports: ImportQueue::default(),
-            real_paths: Default::default(),
             // Файлы разбирает и рисует медиадвижок.
             media: MediaService::new(services.media),
             exports,

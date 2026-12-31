@@ -9,7 +9,7 @@ use super::{
 use crate::{
     library::{CardKey, ImportId, ImportJob},
     media::{MediaFailure, MediaPath},
-    model::ids::{ClipId, MediaId},
+    model::ids::ClipId,
     session::services::media::{
         import::{IMPORT, MediaImportInput, media_in},
         pages::{CHANGED, drawings::GRAPHIC},
@@ -261,7 +261,6 @@ impl EditorApp {
         };
         self.imports.remove(card);
         if let Some(media) = media_in(&told) {
-            self.remember_real_path(file, media, variant);
             if variant == self.controller.variant() {
                 // Выбрана была карточка файла — теперь выбран её материал: удалить или перетащить его можно без лишнего клика.
                 let source = CardKey::Source(media);
@@ -327,17 +326,5 @@ impl EditorApp {
         self.state
             .notify(notices::not_imported_text(file, &refusal));
         None
-    }
-
-    /// Служба кладёт файл под настоящим путём, а человек мог назвать его через ссылку: строки таблицы узнают картинку по обоим.
-    fn remember_real_path(&mut self, file: &Path, media: MediaId, variant: VariantId) {
-        if variant != self.controller.variant() {
-            return;
-        }
-        let source = self.controller.document().media_source(media);
-        let real = source.and_then(|own| own.asset_path());
-        if let Some(real) = real.filter(|real| Path::new(real) != file) {
-            self.real_paths.insert(file.to_owned(), PathBuf::from(real));
-        }
     }
 }

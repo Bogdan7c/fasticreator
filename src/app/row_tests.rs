@@ -204,6 +204,33 @@ fn a_narrow_window_shows_the_halves_in_turn() {
     assert_eq!(studio.words().len(), 3);
 }
 
+/// Что не так с картинкой каждой строки. `None` — строка готова.
+fn troubles(studio: &mut Studio) -> Vec<Option<String>> {
+    let plan = studio.window.app().rows.plan().unwrap();
+    let rows = plan.rows.iter().map(|row| match row.troubles.first() {
+        Some(Trouble::PictureOutside { file }) => {
+            let name = file.file_name().unwrap().to_string_lossy();
+            Some(format!("outside {name}"))
+        }
+        Some(Trouble::PictureMissing { file }) => Some(format!("missing {file}")),
+        Some(other) => panic!("{other:?}"),
+        None => None,
+    });
+    rows.collect()
+}
+
+/// Ждёт, пока о картинке этой строки не скажут так.
+fn waits_for(studio: &mut Studio, row: usize, expected: Option<&str>) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let expected = expected.map(str::to_owned);
+    while troubles(studio).get(row) != Some(&expected) {
+        let now = troubles(studio);
+        assert!(Instant::now() < deadline, "ждали {expected:?}, а {now:?}");
+        std::thread::sleep(Duration::from_millis(5));
+        studio.settle();
+    }
+}
+
 /// Картинки строк ищут рядом с таблицей. На диск ходит служба, а не кадр: пока она не ответила, строки не зовут ни готовыми, ни плохими. Файл положили позже —
 /// строка замечает его сама, а ввезли — готова.
 #[test]
@@ -214,19 +241,6 @@ fn pictures_of_rows_are_found_beside_the_table() {
     std::fs::create_dir(folder.file("lviv.png")).unwrap();
     let mut studio = Studio::with_pictures("Photo\nkyiv.png\nodesa.png\nlviv.png", &folder);
     studio.settle();
-    let troubles = |studio: &mut Studio| -> Vec<Option<String>> {
-        let plan = studio.window.app().rows.plan().unwrap();
-        let rows = plan.rows.iter().map(|row| match row.troubles.first() {
-            Some(Trouble::PictureOutside { file }) => {
-                let name = file.file_name().unwrap().to_string_lossy();
-                Some(format!("outside {name}"))
-            }
-            Some(Trouble::PictureMissing { file }) => Some(format!("missing {file}")),
-            Some(other) => panic!("{other:?}"),
-            None => None,
-        });
-        rows.collect()
-    };
     let told = |words: &str| Some(words.to_owned());
     assert_eq!(
         troubles(&mut studio),
@@ -238,12 +252,7 @@ fn pictures_of_rows_are_found_beside_the_table() {
         ]
     );
     picture("odesa.png");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while troubles(&mut studio).get(1) != Some(&told("outside odesa.png")) {
-        assert!(Instant::now() < deadline, "новый файл не замечен");
-        std::thread::sleep(Duration::from_millis(5));
-        studio.settle();
-    }
+    waits_for(&mut studio, 1, Some("outside odesa.png"));
     let file = folder.file("kyiv.png");
     let app = studio.window.app();
     app.fake_files.answer(FileAnswer::Named);
@@ -251,4 +260,39 @@ fn pictures_of_rows_are_found_beside_the_table() {
     studio.window.wait_for_files();
     studio.settle();
     assert_eq!(troubles(&mut studio)[0], None);
+}
+
+/// Картинку нашли, предложили ввезти, а она исчезла. Предлагать больше нечего.
+#[test]
+fn a_found_picture_that_disappears_is_missing_again() {
+    let folder = TempDir::new("row-lost");
+    let file = folder.file("kyiv.png");
+    std::fs::write(&file, "picture").unwrap();
+    let mut studio = Studio::with_pictures("Photo\nkyiv.png", &folder);
+    waits_for(&mut studio, 0, Some("outside kyiv.png"));
+    std::fs::remove_file(file).unwrap();
+    waits_for(&mut studio, 0, Some("missing kyiv.png"));
+}
+
+/// Картинку ввезли через ссылку, а ссылку потом перевели на другой файл. Строка говорит о том, что там лежит сейчас, а не о прежней картинке: ни в этом проекте, ни в следующем.
+#[cfg(unix)]
+#[test]
+fn a_redirected_link_is_another_picture() {
+    let folder = TempDir::new("row-link");
+    for name in ["old.png", "new.png"] {
+        std::fs::write(folder.file(name), name).unwrap();
+    }
+    let link = folder.file("photo.png");
+    std::os::unix::fs::symlink(folder.file("old.png"), &link).unwrap();
+    let mut studio = Studio::with_pictures("Photo\nphoto.png", &folder);
+    waits_for(&mut studio, 0, Some("outside photo.png"));
+    let app = studio.window.app();
+    app.fake_files.answer(FileAnswer::Named);
+    app.apply_row_actions(vec![RowAction::Import(vec![link.clone()])]);
+    studio.window.wait_for_files();
+    waits_for(&mut studio, 0, None);
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(folder.file("new.png"), &link).unwrap();
+    waits_for(&mut studio, 0, Some("outside photo.png"));
 }
