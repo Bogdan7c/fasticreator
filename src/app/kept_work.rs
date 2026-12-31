@@ -1,38 +1,27 @@
 //! Вопросы о работе, которой не место в своём файле: его изменила другая программа, он открыт ещё где-то, или после прошлого
 //! запуска осталась копия.
-use super::{EditorApp, save_flow::Urgency};
+use super::EditorApp;
 use crate::{
     project_file::FileTrouble,
-    saving::FileChoice,
-    session::project::{KeptCopy, Lost, SafePlaces, in_time},
+    session::project::{FileChoice, KeptCopy, LeftOver, SafePlaces, Urgency},
     ui::{
         confirm::{self, CopyAnswer, HomelessAnswer},
         notices,
     },
 };
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
-/// Сколько запуску ждать ответа о копиях. Не настройка: исправный диск отвечает за миллисекунды, а с мёртвым окно не должно не открыться.
-/// Не дождались — спросят в следующий раз.
-const COPIES_ARE_SOUGHT_WITHIN: Duration = Duration::from_millis(500);
-
-/// Что осталось от прошлых запусков и о чём человеку ещё не сказали.
+/// Вопрос о том, что осталось от прошлых запусков.
 #[derive(Debug, Default)]
-pub(super) struct LeftOver {
-    /// Копии несохранённой работы, самая свежая первая.
-    copies: Vec<PathBuf>,
-    /// Записки о работе, которую не удалось записать нигде.
-    lost: Vec<(PathBuf, Lost)>,
+pub(super) struct AskedAboutLeftOver {
+    found: LeftOver,
     /// Вопрос уже на экране.
     is_shown: bool,
 }
 
-impl LeftOver {
+impl AskedAboutLeftOver {
     const fn is_empty(&self) -> bool {
-        self.copies.is_empty() && self.lost.is_empty()
+        self.found.copies.is_empty() && self.found.lost.is_empty()
     }
 
     /// Занят ли человек этим вопросом.
@@ -49,7 +38,9 @@ impl EditorApp {
             || self.controller.gesture_active() || context.egui_wants_keyboard_input();
         let waits = urgency == Urgency::WhenHandsAreFree && hands_are_busy();
         // Одного вопроса зараз хватает.
-        let is_covered = self.save.question().is_some() || self.save.dialog_open();
+        let save = &self.save;
+        let is_covered =
+            save.question().is_some() || save.dialog_open() || save.opening().is_some();
         (!waits && !is_covered).then_some(trouble)
     }
 
@@ -79,18 +70,12 @@ impl EditorApp {
     /// Где держать копии работы. Заодно смотрят, что осталось от прошлых запусков: один раз, при запуске, потому что сбережённое
     /// соседним окном ещё не наше.
     pub(super) fn keep_copies_in(&mut self, places: SafePlaces) {
-        self.controller.home().keep_copies_in(places.clone());
-        let projects = self.workspace.recent_projects().to_vec();
-        let began = Instant::now();
-        // Недавний проект мог лежать на сетевом диске, которого больше нет.
-        let found = in_time(&|| began.elapsed() >= COPIES_ARE_SOUGHT_WITHIN, move || {
-            LeftOver {
-                copies: places.untold(&projects),
-                lost: places.lost(),
-                is_shown: false,
-            }
-        });
-        self.left_over = found.unwrap_or_default();
+        let home = self.controller.home();
+        home.keep_copies_in(places.near(self.workspace.recent_projects()));
+        self.left_over = AskedAboutLeftOver {
+            found: home.left_over(),
+            is_shown: false,
+        };
     }
 
     pub(super) fn show_left_over(&mut self, ui: &mut egui::Ui) {
@@ -99,20 +84,26 @@ impl EditorApp {
             return;
         }
         self.left_over.is_shown = true;
-        if !self.left_over.lost.is_empty() {
-            let lost: Vec<_> = self.left_over.lost.iter().map(|(_, lost)| lost).collect();
+        if !self.left_over.found.lost.is_empty() {
+            let lost: Vec<_> = self
+                .left_over
+                .found
+                .lost
+                .iter()
+                .map(|(_, lost)| lost)
+                .collect();
             if confirm::show_lost_work(ui, &self.config, &notices::lost_work_text(&lost)) {
                 self.lost_work_is_told();
             }
         } else if let Some(answer) =
-            confirm::show_kept_copy(ui, &self.config, &self.left_over.copies)
+            confirm::show_kept_copy(ui, &self.config, &self.left_over.found.copies)
         {
             self.answer_copy_question(answer);
         }
     }
 
     pub(super) fn lost_work_is_told(&mut self) {
-        for (note, lost) in std::mem::take(&mut self.left_over.lost) {
+        for (note, lost) in std::mem::take(&mut self.left_over.found.lost) {
             if let Err(error) = SafePlaces::forget_lost(&note, &lost) {
                 eprintln!("О пропавшей работе скажут ещё раз: {error}");
             }
@@ -120,7 +111,7 @@ impl EditorApp {
     }
 
     pub(super) fn answer_copy_question(&mut self, answer: CopyAnswer) {
-        let copies = std::mem::take(&mut self.left_over.copies);
+        let copies = std::mem::take(&mut self.left_over.found.copies);
         let Some(newest) = copies.first() else {
             return;
         };

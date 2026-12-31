@@ -64,7 +64,7 @@ impl Client {
             // Ответ называет событие самой смены: о ней программа теперь знает, о поздней чужой — ещё нет.
             let opened: ProjectOpened =
                 serde_json::from_value(output.clone()).map_err(|_| Error::Unexpected)?;
-            let ProjectOpened { event, project } = opened;
+            let ProjectOpened { event, project, .. } = opened;
             self.link.program_knows(&kernel, event, project);
         }
         if saves {

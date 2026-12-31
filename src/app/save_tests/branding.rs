@@ -53,6 +53,7 @@ fn old_project_opens_renders_and_saves_as_fasticreator_through_the_file_menu() {
     let context = Context::default();
     let mut seconds = 0.0;
     click_file_menu(&context, &mut app, &mut seconds, "Open Project…");
+    app.wait_for_opening();
     assert_eq!(app.document(), &document);
     let output = frame(&context, &mut app, &mut seconds, Vec::new());
     assert!(text_center(&output.shapes, "Fasticreator 0.1").is_some());

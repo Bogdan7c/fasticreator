@@ -1,6 +1,8 @@
 //! Описание действий с файлом проекта: их имена, входы и права.
+use super::{NotKept, Unsaved};
 use crate::project_file::{LoadError, WriteError};
 use kernel::{WorkVersion, reasons};
+use operations::Access;
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, ProjectOpened, ProjectSaved, Refusal,
     RefusalCode, Right, Value, output_schema,
@@ -13,13 +15,35 @@ pub(super) const SAVE_AS: &str = "project.save_as";
 pub(super) const OPEN: &str = "project.open";
 pub(super) const NEW: &str = "project.new";
 
-/// Что делать с работой, которой нет в файле.
+/// Что делать с работой, которой нет в файле, — словом из просьбы.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Unsaved {
+pub(super) enum UnsavedInput {
     #[default]
     Refuse,
     Discard,
+    Save,
+    KeepCopy,
+}
+
+impl UnsavedInput {
+    /// То же вместе с версией работы, которую видели, когда соглашались.
+    pub const fn with(self, work: Option<WorkVersion>) -> Unsaved {
+        match self {
+            Self::Refuse => Unsaved::Refuse,
+            Self::Discard => Unsaved::Discard(work),
+            Self::Save => Unsaved::Save,
+            Self::KeepCopy => Unsaved::KeepCopy,
+        }
+    }
+
+    /// Какое право нужно сверх обычных: сберечь работу — значит записать её на диск.
+    pub fn needs(self) -> Option<Access> {
+        match self {
+            Self::Refuse | Self::Discard => None,
+            Self::Save | Self::KeepCopy => Some(Access::from(Right::SaveProject)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -38,21 +62,52 @@ pub(super) struct SaveAsInput {
     pub if_exists: IfExists,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(super) struct OpenInput {
-    pub path: String,
-    #[serde(default)]
-    pub unsaved: Unsaved,
+    path: Option<String>,
+    copy: Option<WhichCopy>,
+    pub unsaved: UnsavedInput,
     /// Версия работы, которую видели, соглашаясь её потерять.
-    #[serde(default)]
     pub work: Option<WorkVersion>,
+}
+
+/// Которую из оставшихся копий.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WhichCopy {
+    Newest,
+}
+
+/// Что открыть.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Source<'a> {
+    File(&'a str),
+    /// Самую свежую копию работы, которую в прошлый раз не успели записать в свой файл.
+    NewestCopy,
+}
+
+impl OpenInput {
+    /// Файл или копия: одно из двух.
+    pub fn source(&self) -> Result<Source<'_>, Refusal> {
+        match (&self.path, self.copy) {
+            (Some(path), None) => Ok(Source::File(path)),
+            (None, Some(WhichCopy::Newest)) => Ok(Source::NewestCopy),
+            (None, None) | (Some(_), Some(_)) => {
+                let refusal =
+                    Refusal::new(RefusalCode::Malformed).because(reasons::MESSAGE_MALFORMED);
+                Err(refusal
+                    .in_field("path")
+                    .with("why", "name either path or copy"))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct NewInput {
-    pub unsaved: Unsaved,
+    pub unsaved: UnsavedInput,
     pub work: Option<WorkVersion>,
 }
 
@@ -66,11 +121,25 @@ pub(super) fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
     })
 }
 
+/// Почему с открытым проектом не расстались: его не вышло ни сберечь, ни сменить.
+const WHEN_PARTING: &[&str] = &[
+    reasons::PROJECT_UNSAVED,
+    reasons::PROJECT_REPLACED,
+    reasons::PROJECT_NOT_NAMED,
+    reasons::FILE_BUSY,
+    reasons::FILE_CHANGED_OUTSIDE,
+    reasons::FILE_OPEN_ELSEWHERE,
+    reasons::FILE_LOCK_UNREADABLE,
+    reasons::FILE_NOT_WRITTEN,
+    reasons::WINDOW_BUSY,
+];
+
 pub(super) fn all() -> Vec<Capability> {
     let unsaved = json!({
-        "enum": ["refuse", "discard"],
+        "enum": ["refuse", "discard", "save", "keep_copy"],
         "default": "refuse",
-        "description": "Что делать с работой, которой нет в файле.",
+        "description": "Что делать с работой, которой нет в файле: отказать; потерять (вместе с work); сперва записать в свой файл; \
+                        отложить копией — где она лежит, скажет kept_copy в ответе. Для двух последних нужно право save_project.",
     });
     let work = json!({
         "type": "integer",
@@ -118,15 +187,23 @@ pub(super) fn all() -> Vec<Capability> {
         replacing(action(
             OPEN,
             "Открывает другой проект вместо нынешнего.",
-            json!({ "path": path, "unsaved": unsaved.clone(), "work": work.clone() }),
-            &["path"],
+            json!({
+                "path": path,
+                "copy": {
+                    "enum": ["newest"],
+                    "description": "Вместо path: самая свежая копия работы, которую в прошлый раз не успели записать в свой файл.",
+                },
+                "unsaved": unsaved.clone(),
+                "work": work.clone(),
+            }),
+            // Нужно одно из двух, path или copy: словарь входов такого не выражает, и недостающее называет отказ.
+            &[],
             &[Right::EditDirectly, Right::ReadFiles],
             &[
-                reasons::PROJECT_UNSAVED,
-                reasons::PROJECT_REPLACED,
-                reasons::FILE_NOT_READ,
-                reasons::WINDOW_BUSY,
-            ],
+                &[reasons::FILE_NOT_READ, reasons::PROJECT_NO_KEPT_COPY],
+                WHEN_PARTING,
+            ]
+            .concat(),
         )),
         replacing(action(
             NEW,
@@ -134,11 +211,7 @@ pub(super) fn all() -> Vec<Capability> {
             json!({ "unsaved": unsaved, "work": work }),
             &[],
             &[Right::EditDirectly],
-            &[
-                reasons::PROJECT_UNSAVED,
-                reasons::PROJECT_REPLACED,
-                reasons::WINDOW_BUSY,
-            ],
+            WHEN_PARTING,
         )),
     ]
 }
@@ -198,6 +271,16 @@ pub(super) fn why_not_written(error: &WriteError) -> String {
         // У этих двух причины свои, и сюда они не доходят.
         WriteError::Changed { .. } => "changed by another program".to_owned(),
         WriteError::PlaceTaken { .. } => "the place is taken".to_owned(),
+    }
+}
+
+pub(super) fn why_not_kept(why: &NotKept) -> String {
+    match why {
+        NotKept::Disk(kind) => kind.to_string(),
+        NotKept::File(error) => why_not_written(error),
+        NotKept::TooSlow => "the disk does not answer".to_owned(),
+        NotKept::NoPlace => "there is no folder to keep it in".to_owned(),
+        NotKept::Outdated => "newer work is already kept".to_owned(),
     }
 }
 

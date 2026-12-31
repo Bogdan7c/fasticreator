@@ -70,7 +70,7 @@
 - The project file holds document content only. New fields are added with `#[serde(default)]`.
 - Whole documents enter the model only through `Project::restore`. Restore does **not** enforce main-track overlap: that is a rule of user edits, not a document invariant.
 - Bytes reach the disk only through `ProjectWriter` (atomic temp file + rename).
-- The project path is owned by `app::save_flow::SaveFlow` (`location`, `pick_media_files`); layout state lives in `workspace::WindowMemory`, owned by `workspace::Workspace`.
+- The project path is owned by `session::project::ProjectHome`; `ProjectDesk::location` is what the window saw last; layout state lives in `workspace::WindowMemory`, owned by `workspace::Workspace`.
 - egui `Area`-based UI (popups, modals, the marker name field) paints nothing on its first frame: headless tests must draw two frames before searching for texts.
 
 ## Rendering and tests

@@ -182,8 +182,8 @@ fn the_window_itself() {
     let film = folder.join("film.fcreator");
     if film.exists() {
         app.save
-            .open_file(film, &app.controller, &mut app.save_events);
-        app.flush_save_events();
+            .open_at_start(film, &mut app.controller, &mut app.save_events);
+        app.wait_for_opening();
     }
     if mood == IN_BRANCH {
         let made = app.controller.make_variant("Bright").unwrap();
@@ -417,6 +417,7 @@ fn work_without_a_file_is_offered_at_the_next_start() {
     assert!(shown(notices::KEPT_COPY_TITLE), "{texts:?}");
     assert!(shown("Open") && shown("Show in folder"));
     next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
     assert_eq!(next.document().markers().len(), 3);
     assert_eq!(next.save.location(), None, "копия проекту не дом");
     assert_eq!(next.controller.save_state(), SaveState::Dirty);
@@ -465,6 +466,7 @@ fn a_signal_does_not_take_the_work_of_a_branch() {
     assert_eq!(markers_beside(&copies_in(&folder)[0]), (0, 3));
     let mut next = app_in(folder.path());
     next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
     assert_eq!(next.controller.variants().len(), 2);
     assert_ne!(next.controller.variant(), protocol::VariantId::MAIN);
     assert_eq!(next.document().markers().len(), 3);
@@ -579,8 +581,8 @@ fn a_killed_window_holds_nobody() {
     assert_eq!(trouble(&home), None);
     let mut next = app_in(folder.path());
     next.save
-        .open_file(film.clone(), &next.controller, &mut next.save_events);
-    next.flush_save_events();
+        .open_at_start(film.clone(), &mut next.controller, &mut next.save_events);
+    next.wait_for_opening();
     mark(&mut next, 1.0);
     assert_eq!(next.end_by_system(), Farewell::Done);
     assert_eq!(markers_in(&film), 1);
@@ -595,10 +597,12 @@ fn an_ending_window_does_not_write_into_a_file_of_another_process() {
     let editor = Editor::start(&folder, "");
     let other = TempDir::new("window-two-other");
     let mut second = app_in(other.path());
-    second
-        .save
-        .open_file(film.clone(), &second.controller, &mut second.save_events);
-    second.flush_save_events();
+    second.save.open_at_start(
+        film.clone(),
+        &mut second.controller,
+        &mut second.save_events,
+    );
+    second.wait_for_opening();
     mark(&mut second, 1.0);
     assert_eq!(second.end_by_system(), Farewell::Done);
     assert_eq!(markers_in(&film), 0);

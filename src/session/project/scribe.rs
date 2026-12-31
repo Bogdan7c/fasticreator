@@ -5,7 +5,6 @@
 use super::{
     copies::{KeptCopy, NotKept, Work},
     home::ProjectHome,
-    places::{Lifetime, PLACE_ANSWERS_WITHIN},
     saving::{Saving, StoreError},
 };
 use crate::{
@@ -200,15 +199,8 @@ impl Desk {
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 Ok(Job::PutAside) => {
-                    let work = Arc::new(Work::of(&self.host, &self.home));
-                    let parting = Parting::losing(work.turn, work.at.work);
-                    // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
-                    // человека, который ждёт чужую версию, ни окно, которое закрывают.
-                    let places = self.home.safe_places();
-                    let copy = places.keep(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN);
-                    if copy.is_ok() {
-                        work.is_safe();
-                    }
+                    let work = Work::of(&self.host, &self.home);
+                    let (parting, copy) = self.home.put_aside(work);
                     (self.tell)(Told::PutAside { parting, copy });
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }

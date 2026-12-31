@@ -306,6 +306,11 @@ impl ProjectHome {
         self.forget_copies(done.filter(|copy| self.clean_away(copy, turn, saved)), turn);
     }
 
+    /// Эта копия больше не проекта, а человека: вместе с проектом её не приберут и известной ему не сочтут.
+    pub(super) fn forgets(&self, copy: &KeptCopy) {
+        whole(&self.0.place).copies.retain(|own| !own.is_same(copy));
+    }
+
     /// Копии своё отслужили. Диска к этому мигу уже не касаются.
     fn forget_copies(&self, done: impl Iterator<Item = KeptCopy>, turn: ProjectTurn) {
         let done: Vec<_> = done.collect();

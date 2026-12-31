@@ -425,3 +425,59 @@ fn a_project_saved_as_a_copy_is_not_taken_for_its_original() {
     drop(staying);
     assert!(service.stop().status.success());
 }
+
+/// Программа расстаётся с проектом, не теряя его: записывает сама или откладывает копией. Служба — настоящий процесс, файлы тоже.
+#[test]
+fn a_program_parts_with_the_work_without_losing_it() {
+    let table = Table::new("serve-opening-parting");
+    let service = table.machine.serve(None);
+    let client = service.connect(&table.helper).unwrap();
+    open(&client, &table.mine);
+    mark(&client, "1s").unwrap();
+    let to_theirs = |unsaved: &str| json!({ "path": table.theirs, "unsaved": unsaved });
+    client.act("project.open", to_theirs("save")).unwrap();
+    assert_eq!(markers_in(&table.mine), 1, "записано перед сменой");
+    assert_eq!(copies_of(&table.machine), [] as [PathBuf; 0]);
+
+    mark(&client, "2s").unwrap();
+    let back = json!({ "path": table.mine, "unsaved": "keep_copy" });
+    let opened = client.act("project.open", back).unwrap();
+    assert_eq!(markers_in(&table.theirs), 0, "своего файла не трогали");
+    let copies = copies_of(&table.machine);
+    assert_eq!(json!(copies), json!([opened["kept_copy"]]));
+    assert_eq!(markers_in(&copies[0]), 1);
+    // И дальше проектом пользуются как обычно.
+    client.act("project.save", json!({})).unwrap();
+    drop(client);
+    assert!(service.stop().status.success());
+}
+
+/// Служба ушла, не зная, куда записать работу. Следующая открывает её по просьбе программы, а получив место, копию за собой убирает.
+#[test]
+fn work_left_by_one_service_is_opened_in_the_next() {
+    let table = Table::new("serve-opening-left-over");
+    let service = table.machine.serve(None);
+    let client = service.connect(&table.helper).unwrap();
+    mark(&client, "1s").unwrap();
+    drop(client);
+    service.stop();
+    assert_eq!(copies_of(&table.machine).len(), 1);
+
+    let service = table.machine.serve(Some(&table.mine));
+    let client = service.connect(&table.helper).unwrap();
+    let newest = json!({ "copy": "newest" });
+    client.act("project.open", newest.clone()).unwrap();
+    let nameless = client.act("project.save", json!({}));
+    assert_eq!(reason(nameless), "project.not_named");
+    let saved = table.machine.0.file("saved.fcreator");
+    let input = json!({ "path": saved });
+    client.act("project.save_as", input).unwrap();
+    assert_eq!(markers_in(&saved), 1);
+    assert_eq!(copies_of(&table.machine), [] as [PathBuf; 0]);
+    assert_eq!(
+        reason(client.act("project.open", newest)),
+        "project.no_kept_copy"
+    );
+    drop(client);
+    assert!(service.stop().status.success());
+}

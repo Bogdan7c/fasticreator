@@ -1,49 +1,12 @@
 //! Просьба говорит о проекте, который был открыт, когда её дали. Пока её исполняют, человек успевает поправить его или открыть другой.
 use super::*;
-use std::{fs, io::Write as _, os::unix::fs::OpenOptionsExt as _, time::Instant};
-
-/// Файл, который не дочитать, пока не разрешат: на его месте именованный канал.
-struct SlowFile {
-    path: PathBuf,
-    inside: Vec<u8>,
-}
-
-impl SlowFile {
-    fn at(path: PathBuf, inside: Vec<u8>) -> Self {
-        let made = std::process::Command::new("mkfifo").arg(&path).status();
-        assert!(made.unwrap().success());
-        Self { path, inside }
-    }
-
-    /// Ждёт, пока файл начнут читать, и делает `meanwhile`. Потом даёт его дочитать. Дальше на этом месте обычный файл.
-    fn while_it_is_read(&self, meanwhile: impl FnOnce()) {
-        let until = Instant::now() + PATIENCE;
-        let mut pipe = loop {
-            // Читателя нет — не ждать, а сказать об этом.
-            let no_wait = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
-            let opened = fs::File::options()
-                .write(true)
-                .custom_flags(no_wait)
-                .open(&self.path);
-            match opened {
-                Ok(pipe) => break pipe,
-                Err(_) => assert!(Instant::now() < until, "читать так и не начали"),
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        rustix::fs::fcntl_setfl(&pipe, rustix::fs::OFlags::empty()).unwrap();
-        meanwhile();
-        let usual = self.path.with_extension("usual");
-        fs::write(&usual, &self.inside).unwrap();
-        fs::rename(&usual, &self.path).unwrap();
-        pipe.write_all(&self.inside).unwrap();
-    }
-}
+use crate::session::project::{desk::blank, slow_file::SlowFile};
+use std::{fs, time::Instant};
 
 impl Desk {
     /// Человек расстаётся с нынешним проектом и начинает новый.
     pub(super) fn person_starts_anew(&self) {
-        let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
+        let next = Next::New(Box::new(blank()));
         self.home
             .replace(&self.host, next, self.host.parting_with_all())
             .unwrap();
@@ -148,9 +111,18 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
 }
 
 /// Служба, которая в первый раз отвечает «занято», а пока клиент повторяет, человек успевает поправить проект.
-struct BusyOnce {
+pub(super) struct BusyOnce {
     next: Arc<ReplacesItself>,
     asked: AtomicBool,
+}
+
+impl BusyOnce {
+    pub(super) fn before(next: Arc<ReplacesItself>) -> Self {
+        Self {
+            next,
+            asked: AtomicBool::new(false),
+        }
+    }
 }
 
 impl ReplacesProject for BusyOnce {
@@ -195,11 +167,7 @@ fn consent_to_discard_is_about_the_work_the_program_saw() {
 fn a_retry_after_busy_carries_the_same_consent() {
     let home = ProjectHome::default();
     let itself = Arc::new(ReplacesItself::new(home.clone()));
-    let busy = BusyOnce {
-        next: Arc::clone(&itself),
-        asked: AtomicBool::new(false),
-    };
-    let desk = Desk::with(home, Arc::new(busy));
+    let desk = Desk::with(home, Arc::new(BusyOnce::before(itself.clone())));
     itself.serve(&desk.host);
     desk.mark(1.0);
     let discard = json!({ "unsaved": "discard", "work": desk.work() });

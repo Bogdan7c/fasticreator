@@ -123,7 +123,7 @@ pub(super) struct Stage {
 fn open_in(window: &mut Window, file: &Path, expected: &Project) {
     let app = window.app();
     app.save
-        .open_file(file.to_owned(), &app.controller, &mut app.save_events);
+        .open_at_start(file.to_owned(), &mut app.controller, &mut app.save_events);
     let until = Instant::now() + PATIENCE;
     while window.app().document() != expected {
         assert!(Instant::now() < until, "проект так и не открылся");
