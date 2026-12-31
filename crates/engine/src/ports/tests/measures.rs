@@ -19,7 +19,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 const EYES: [Right; 2] = [Right::ReadFrames, Right::ReadProject];
 
 /// Кадр один к одному с файлом: масштаб чисел не меняет.
-fn within() -> Value {
+pub(super) fn within() -> Value {
     json!({ "width": 320, "height": 180 })
 }
 
@@ -36,7 +36,7 @@ scale=out_range=tv,format=yuv420p,setparams=range=unknown -c:v rawvideo",
 }
 
 /// Полосы с этими правками, первая — первой.
-fn striped_film(effects: Vec<EffectKind>) -> (Project, ClipId, Vec<EffectId>) {
+pub(super) fn striped_film(effects: Vec<EffectKind>) -> (Project, ClipId, Vec<EffectId>) {
     let video = MediaStreams::only(MediaKind::Video);
     let mut project = film_of(&stripes(), video, 2.0);
     let clip = project.tracks()[0].clips()[0].id();
@@ -48,7 +48,7 @@ fn striped_film(effects: Vec<EffectKind>) -> (Project, ClipId, Vec<EffectId>) {
     (project, clip, effects)
 }
 
-fn brighter() -> EffectKind {
+pub(super) fn brighter() -> EffectKind {
     let correction = EffectKind::from(BuiltInEffect::Correction);
     correction
         .with_value(knob("exposure"), &1.0.into())
@@ -60,7 +60,7 @@ fn gray() -> EffectKind {
 }
 
 /// Точки кадра, который отдаёт сам `project.frame`.
-fn pixels(program: &Program, look: &Value) -> Vec<[u8; 3]> {
+pub(super) fn pixels(program: &Program, look: &Value) -> Vec<[u8; 3]> {
     let input = json!({ "at": "1s", "within": within(), "look": look });
     let lease = program.lease("project.frame", input).unwrap();
     let bytes = program.bytes(&lease);
@@ -172,7 +172,7 @@ fn the_path_of_colour_names_every_stage_and_its_reason() {
     );
     assert_eq!(source["range"]["because"], "no_tag_taken_as_limited");
     assert_eq!(stages[0]["because"], "straight");
-    assert_eq!(stages[0]["capture"], "source");
+    assert_eq!(stages[0]["capture"]["points"], json!(["source"]));
     assert_eq!(stages[1]["because"], "step_needs");
     // Коррекция считает в свете, чёрно-белое — в шкале глаза: между ними цвет переводят.
     let own = [(&stages[2], "light"), (&stages[4], "grade")];

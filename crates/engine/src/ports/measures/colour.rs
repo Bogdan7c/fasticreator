@@ -12,6 +12,7 @@ use crate::{
     },
     ports::{
         asker::Asker,
+        captures::CaptureInput,
         frames::{FrameCraft, FrameInput, FrameOrder, Handing, IfLacking, Look},
         frames::{Quality, Room, frame_of, shown_color},
         input,
@@ -29,6 +30,7 @@ use operations::wire::{
     time::Moment,
 };
 use protocol::{Capability, Refusal, Right, Value};
+use recorder::CapturePoint;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::atomic::AtomicBool};
@@ -70,8 +72,10 @@ struct StageTold {
     /// Какой `look` назвать, чтобы получить кадр на этой стадии: ресурсом `project.frame` или числами `color.scopes`. Нет — такой картинки
     /// отдельно не рисуют.
     look: Option<Value>,
-    /// Имя точки глубокого захвата, где эту картинку снимают без перевода в сигнал экрана.
-    capture: Option<Capture>,
+    /// Что послать действию `diagnostics.capture`, чтобы снять эту картинку прямо из рисования. Следующий кадр, который нарисуют этой же
+    /// программе, — хоть тем же `color.path` — отдаст её такой, какой её видел рисовальщик: кадр файла — светом, без границы сверху.
+    /// Нет — точки захвата здесь нет.
+    capture: Option<CaptureInput>,
 }
 
 /// Что сделали.
@@ -202,18 +206,6 @@ enum ConvertedBecause {
     Mix,
 }
 
-/// Точки глубокого захвата, у которых есть своя стадия.
-#[derive(Clone, Copy, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum Capture {
-    /// Клип сразу после декодера.
-    Source,
-    /// Клип после всех правок, до холста.
-    Clip,
-    /// Готовый кадр.
-    Frame,
-}
-
 /// Разобранная просьба.
 pub(in crate::ports) struct Question {
     order: FrameOrder,
@@ -272,7 +264,7 @@ impl Question {
                 StageTold {
                     clips: stage.clip.iter().map(|id| clip_name(*id)).collect(),
                     look: look_after(stage, &self.owners),
-                    capture: capture_of(&stage.step),
+                    capture: capture_at(stage),
                     gives: now,
                     step: step_of(&stage.step),
                 }
@@ -305,7 +297,7 @@ fn endings() -> [StageTold; 2] {
                     primaries: color.primaries.clone(),
                     transfer: color.transfer.clone(),
                 },
-                Some(Capture::Frame),
+                Some(CaptureInput::of_own_frame(CapturePoint::Frame, None)),
             )
         },
         own(
@@ -358,12 +350,16 @@ fn look_after(stage: &ColourStage, owners: &HashSet<(ClipId, EffectId)>) -> Opti
     })
 }
 
-const fn capture_of(step: &ColourStep) -> Option<Capture> {
-    match step {
-        ColourStep::Developed { .. } => Some(Capture::Source),
-        ColourStep::Laid { .. } => Some(Capture::Clip),
-        _ => None,
-    }
+/// Просьба, которая снимет картинку этой стадии. Место в рисовании у записи и у снимка одно: проявка — кадр файла, а перед тем как лечь на
+/// холст, клип готов.
+fn capture_at(stage: &ColourStage) -> Option<CaptureInput> {
+    let point = match stage.step {
+        ColourStep::Developed { .. } => CapturePoint::Source,
+        ColourStep::Laid { .. } => CapturePoint::Clip,
+        _ => return None,
+    };
+    let clip = stage.clip.last().copied()?;
+    Some(CaptureInput::of_own_frame(point, Some(clip)))
 }
 
 /// Вид цвета после стадии. `before` — каким он был.
