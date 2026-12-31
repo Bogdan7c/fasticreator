@@ -1,5 +1,7 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
-use super::{attention::Attention, drafts::DraftBook, known_models::ModelShelf, underway::Steps};
+use super::{
+    attention::Attention, draft_book::DraftBook, known_models::ModelShelf, underway::Steps,
+};
 use crate::{
     engine::{automation::Hearing, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},

@@ -11,7 +11,8 @@
 //! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
-//! | [`drafts`] | Готовые файлы, которые ждут своего места, и уборка черновиков после падения |
+//! | [`drafts`] | Готовые файлы, которые ждут своего места |
+//! | [`draft_book`] | Чьё из написанного ещё не принято и уборка черновиков после падения |
 //! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
 //! | [`turns`] | Очередь к тому, что двоим делать незачем |
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
@@ -24,6 +25,11 @@ pub mod balance;
 mod clerk;
 mod craft;
 mod crew;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
+)]
+mod draft_book;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "файлы пока не пишет ни одна служба")
@@ -51,7 +57,7 @@ mod underway;
 
 pub use clerk::{Clerk, Ticket};
 pub use crew::Patience;
-pub use drafts::DraftBook;
+pub use draft_book::DraftBook;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]

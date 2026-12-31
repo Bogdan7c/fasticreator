@@ -46,7 +46,11 @@ const DISK_TYPES: &[&str] = &["ModelLibrary", "ModelShelf", "StoredModels", "Fil
 /// Где окну собирают его исполнителей и отдают их службам.
 const ASSEMBLY: &[&str] = &["src/app/services.rs", "src/app/mod.rs"];
 /// Инструменты служб: здесь диску и место.
-const TOOLS: &[&str] = &["src/session/works/tools.rs", "src/session/works/drafts.rs"];
+const TOOLS: &[&str] = &[
+    "src/session/works/tools.rs",
+    "src/session/works/drafts.rs",
+    "src/session/works/draft_book.rs",
+];
 /// Где службам заводят процессы.
 const HELPERS: &str = "src/session/works/helpers.rs";
 /// Чем запускают команду. У потока `spawn` всегда с телом, а у команды скобки пусты.

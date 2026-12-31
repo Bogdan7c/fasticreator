@@ -3,25 +3,30 @@ use super::*;
 use std::path::PathBuf;
 
 /// Папка, куда пишет [`Filing`], и книга черновиков рядом с ней.
-struct Place(TempDir);
+pub(super) struct Place(TempDir);
 
 impl Place {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let own = Self(TempDir::new(name));
         std::fs::create_dir_all(own.folder()).unwrap();
         own
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(super) fn folder(&self) -> PathBuf {
         self.0.file("out")
     }
 
-    /// Книга, какой её откроет новый запуск.
-    fn book(&self) -> DraftBook {
-        DraftBook::at(self.0.file("book"))
+    /// Папка книги.
+    pub(super) fn book_folder(&self) -> PathBuf {
+        self.0.file("book")
     }
 
-    fn bench(&self) -> Bench {
+    /// Книга, какой её откроет новый запуск.
+    pub(super) fn book(&self) -> DraftBook {
+        DraftBook::at(self.book_folder())
+    }
+
+    pub(super) fn bench(&self) -> Bench {
         self.bench_of(|_| ())
     }
 
@@ -32,7 +37,7 @@ impl Place {
     }
 
     /// Просьба написать файл. `more` — что ещё в ней сказано.
-    fn input(&self, more: &[&str]) -> Value {
+    pub(super) fn input(&self, more: &[&str]) -> Value {
         let mut input = json!({ "place": self.folder().join("film") });
         for name in more {
             input[*name] = json!(true);
@@ -40,12 +45,12 @@ impl Place {
         input
     }
 
-    fn piece(&self, number: u64) -> PathBuf {
+    pub(super) fn piece(&self, number: u64) -> PathBuf {
         self.folder().join(format!("film.{number}.dat"))
     }
 
     /// Всё, что лежит в папке: и готовое, и забытые черновики.
-    fn files(&self) -> Vec<String> {
+    pub(super) fn files(&self) -> Vec<String> {
         let files = std::fs::read_dir(self.folder()).unwrap();
         let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
         let mut names: Vec<String> = names.collect();
@@ -229,97 +234,6 @@ fn what_lies_there_already_is_never_replaced() {
         std::fs::read(place.folder().join(&files[0])).unwrap(),
         b"piece 1"
     );
-}
-
-/// Программа упала, когда файл уже стоял на месте, а правку ещё не приняли. Уборка его не трогает, а повтор того же заказа берёт готовым. Файл с тех пор
-/// изменили — это уже не он.
-#[test]
-fn a_file_of_a_crashed_run_is_taken_ready() {
-    for is_changed in [false, true] {
-        let place = Place::new(&format!("crashed-{is_changed}"));
-        let made_for = format!("{} 1", place.folder().join("film").display());
-        let draft = place
-            .book()
-            .draft(drafts::Place::Exactly(place.piece(1)), &made_for);
-        let draft = draft.unwrap();
-        std::fs::write(draft.path(), b"piece 1").unwrap();
-        let placed = drafts::Draft::publish(Box::new(draft.seal().unwrap())).unwrap();
-        // Так падает программа: ничего за собой не убрав.
-        std::mem::forget(placed);
-        if is_changed {
-            std::fs::write(place.piece(1), b"changed by hand").unwrap();
-        }
-        let bench = place.bench();
-        bench.ready.open();
-        let job = bench.orders(bench.owner, "file.write", place.input(&["relinks"]));
-        let state = bench.ended(job);
-        let written = bench.written.load(Ordering::SeqCst);
-        if is_changed {
-            assert_eq!(why(&state), reasons::PLACE_TAKEN);
-            assert_eq!(std::fs::read(place.piece(1)).unwrap(), b"changed by hand");
-            continue;
-        }
-        assert!(matches!(state, JobState::Done { .. }), "{state:?}");
-        assert_eq!(written, 0, "сделанное делали второй раз");
-        assert!(
-            place.book().made_before(&made_for).is_none(),
-            "его уже приняли"
-        );
-        assert_eq!(place.files(), ["film.1.dat"]);
-    }
-}
-
-/// Черновики упавшего запуска убирают при следующем. Живого запуска не трогают, и чужого файла тоже, что бы ни говорила пометка.
-#[test]
-fn drafts_of_a_crashed_run_are_swept() {
-    let place = Place::new("swept");
-    let book = place.0.file("book");
-    let crashed = book.join("1-1-0");
-    std::fs::create_dir_all(&crashed).unwrap();
-    std::fs::write(crashed.join("lock"), b"").unwrap();
-    let left = place.folder().join(".fasticreator-draft-1-0.dat");
-    std::fs::write(&left, b"half").unwrap();
-    std::fs::write(crashed.join("0"), left.to_str().unwrap()).unwrap();
-    let film = place.folder().join("film.mp4");
-    std::fs::write(&film, b"mine").unwrap();
-    std::fs::write(crashed.join("1"), film.to_str().unwrap()).unwrap();
-    let alive = place.book();
-    let held = alive.draft(drafts::Place::Exactly(place.piece(7)), "alive");
-    let held = held.unwrap();
-
-    let _bench = place.bench();
-    let deadline = Instant::now() + PATIENCE;
-    while crashed.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "страница упавшего запуска осталась"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(!left.exists());
-    assert!(film.exists(), "чужое стёрли по испорченной пометке");
-    assert!(held.path().exists(), "живому запуску помешали");
-    drop((held, alive));
-    assert_eq!(place.files(), ["film.mp4"]);
-}
-
-/// Из двух файлов встал один. Половины не бывает: убирают и его.
-#[test]
-fn half_of_the_files_is_not_left() {
-    let place = Place::new("half");
-    let book = place.book();
-    let ready = |number: u64| -> Box<dyn drafts::Draft> {
-        let draft = book.draft(drafts::Place::Exactly(place.piece(number)), "half");
-        Box::new(draft.unwrap().seal().unwrap())
-    };
-    let both = vec![ready(1), ready(2)];
-    std::fs::write(place.piece(2), b"mine").unwrap();
-    let placed = drafts::publish(both, || Ok(()));
-    let Err(kernel::NotPublished::Refused(refusal)) = placed else {
-        panic!("место было занято");
-    };
-    assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
-    assert_eq!(place.files(), ["film.2.dat"]);
 }
 
 /// Работу перестали ждать, а поток очнулся с готовым файлом. Ставить его на место он уже не вправе.
