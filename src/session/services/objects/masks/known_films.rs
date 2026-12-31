@@ -6,7 +6,7 @@
 //! Одну и ту же маску показывают разные клипы и разные ветки, а считают её один раз. Поэтому ход помнят у плёнки, а маски на неё ссылаются.
 use crate::model::ids::{ClipId, MaskId};
 use kernel::{ProjectTurn, Waker};
-use media_engine::error::EngineError;
+use media_engine::error::{EngineError, NeuralFailure};
 use protocol::VariantId;
 use std::{
     collections::{HashMap, HashSet},
@@ -19,6 +19,9 @@ use std::{
 
 /// Чаще этого о ходе не рассказывают. Не настройка: глаз и так видит, что маска растёт, а каждый рассказ — это заново собранный монтаж.
 const TELLS_EVERY: Duration = Duration::from_millis(400);
+
+/// Сколько неудач помнить. Не настройка: это предел памяти, и до него не доходят и на огромном монтаже. Столько же помнит и тот, кто службу спрашивает.
+const FAILURES_KEPT: usize = 65_536;
 
 /// Отпечаток плёнки: из чего, чем и на каком отрезке её делают. Два одинаковых — одна и та же работа.
 pub(in crate::session) type Print = u64;
@@ -49,6 +52,13 @@ pub struct FilmOf {
 pub(super) enum Cause {
     Asked,
     Ahead,
+}
+
+/// Чего не хватило, чтобы взяться. Сама маска тут ни при чём.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lack {
+    Networks,
+    Card,
 }
 
 /// Маска или накидка открытой ветки.
@@ -86,6 +96,10 @@ struct Films {
     asked: HashSet<FilmOf>,
     /// И те, которые он остановил, хотя сами за них взялись бы.
     stopped: HashSet<FilmOf>,
+    /// Которая по счёту попытка у плёнки. Прежний отказ к новой не относится: попросили заново или нашлось то, чего не хватало.
+    turns: HashMap<Print, u64>,
+    /// Считать не на чем: сами не берутся, пока видеокарта не найдётся.
+    lacks_card: bool,
     #[cfg(test)]
     rounds: u64,
 }
@@ -160,15 +174,35 @@ impl KnownFilms {
     /// Человек велел: за эту берутся, даже если сразу после щелчка считать не просили, и раньше остальных. Держится это, пока он не остановит её сам: поправил маску — считают и правку.
     pub fn ask_for(&self, of: FilmOf) {
         let mut films = self.films();
-        films.stopped.remove(&of);
+        for own in films.of_one_film_with(of) {
+            films.stopped.remove(&own);
+        }
         films.asked.insert(of);
     }
 
-    /// Человек остановил: сами за неё больше не берутся, пока не попросит снова.
+    /// Человек остановил: сами за неё больше не берутся, пока не попросит снова. У половинок клипа плёнка одна, и останавливают её всем.
     pub fn take_back(&self, of: FilmOf) {
         let mut films = self.films();
-        films.asked.remove(&of);
-        films.stopped.insert(of);
+        for own in films.of_one_film_with(of) {
+            films.asked.remove(&own);
+            films.stopped.insert(own);
+        }
+    }
+
+    /// Которая это попытка. Другое число — другое дело, и прежний отказ к нему не относится.
+    pub(super) fn turn_of(&self, film: Print) -> u64 {
+        self.films().turns.get(&film).copied().unwrap_or(0)
+    }
+
+    /// Взяться не вышло, и маска в этом не виновата: появится недостающее — попробуют снова.
+    pub(super) fn lacks(&self, film: Print, lack: Lack) {
+        let mut films = self.films();
+        *films.turns.entry(film).or_default() += 1;
+        films.lacks_card |= lack == Lack::Card;
+    }
+
+    pub(super) fn lacks_card(&self) -> bool {
+        self.films().lacks_card
     }
 
     pub(super) fn is_stopped(&self, of: FilmOf) -> bool {
@@ -179,7 +213,8 @@ impl KnownFilms {
         self.films().asked.contains(&of)
     }
 
-    /// Что есть в открытых ветках теперь. Чего здесь нет, о том больше не помнят.
+    /// Что есть в открытых ветках теперь. Чего здесь нет, о том больше не помнят, кроме неудач: клип могли выключить на минуту или отменить правку, а запрет повторять, который держит
+    /// служба, остался бы без причины.
     pub(super) fn names(&self, project: ProjectTurn, named: Vec<Named>) {
         let is_told = {
             let mut films = self.films();
@@ -187,6 +222,11 @@ impl KnownFilms {
             if films.project != Some(project) {
                 films.asked.clear();
                 films.stopped.clear();
+                films.turns.clear();
+                let Films {
+                    states, in_work, ..
+                } = &mut *films;
+                states.retain(|film, _| in_work.contains(film));
             }
             films.project = Some(project);
             #[cfg(test)]
@@ -196,9 +236,11 @@ impl KnownFilms {
             let films = &mut *films;
             let known: HashSet<Print> = named.iter().filter_map(|own| own.film).collect();
             let in_work = &films.in_work;
-            films
-                .states
-                .retain(|film, _| known.contains(film) || in_work.contains(film));
+            films.states.retain(|film, own| {
+                let has_failed = matches!(own.state, FilmState::Failed(_));
+                has_failed || known.contains(film) || in_work.contains(film)
+            });
+            films.forget_oldest_failures(&known);
             let has = |of: &FilmOf| named.iter().any(|own| own.of == *of);
             films.asked.retain(has);
             films.stopped.retain(has);
@@ -233,9 +275,16 @@ impl KnownFilms {
         {
             let mut films = self.films();
             films.in_work.push(film);
-            films
-                .states
-                .insert(film, Known::now(FilmState::Working(0.0)));
+            films.lacks_card = false;
+            if cause == Cause::Asked {
+                *films.turns.entry(film).or_default() += 1;
+            }
+            let known = films.states.get(&film).map(|known| &known.state);
+            // Готовую чаще всего только проверяют: пока считать не начали, она готова.
+            if known != Some(&FilmState::Ready) {
+                let begun = Known::now(FilmState::Working(0.0));
+                films.states.insert(film, begun);
+            }
         }
         self.wake();
         OwnFilm {
@@ -271,6 +320,32 @@ impl KnownFilms {
 }
 
 impl Films {
+    /// Эта маска и все, у кого с нею одна плёнка.
+    fn of_one_film_with(&self, of: FilmOf) -> Vec<FilmOf> {
+        let own = self.named.iter().find(|own| own.of == of);
+        let film = own.and_then(|own| own.film);
+        let others = self.named.iter();
+        let others = others.filter(|other| other.of != of && film.is_some() && other.film == film);
+        std::iter::once(of)
+            .chain(others.map(|own| own.of))
+            .collect()
+    }
+
+    fn forget_oldest_failures(&mut self, named: &HashSet<Print>) {
+        let extra = self.states.len().saturating_sub(FAILURES_KEPT);
+        if extra == 0 {
+            return;
+        }
+        let gone = self.states.iter().filter(|(film, own)| {
+            matches!(own.state, FilmState::Failed(_)) && !named.contains(film)
+        });
+        let mut gone: Vec<_> = gone.map(|(film, own)| (own.since, *film)).collect();
+        gone.sort_unstable();
+        for (_, film) in gone.into_iter().take(extra) {
+            self.states.remove(&film);
+        }
+    }
+
     fn state(&self, named: &Named) -> FilmState {
         let state = named.film.and_then(|film| self.states.get(&film));
         match state {
@@ -341,6 +416,16 @@ impl Drop for OwnFilm {
             let state = films.states.get(&self.film).map(|known| &known.state);
             if matches!(state, Some(FilmState::Working(_))) {
                 films.states.remove(&self.film);
+                if std::thread::panicking() {
+                    // Службе это неудача, и второй раз она не возьмётся: без причины маска считалась бы вечно.
+                    let failure = EngineError::Neural(NeuralFailure {
+                        fault: None,
+                        reason: "счёт упал".to_owned(),
+                    });
+                    films
+                        .states
+                        .insert(self.film, Known::now(FilmState::Failed(failure)));
+                }
             }
         }
         self.known.wake();

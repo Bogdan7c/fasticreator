@@ -16,9 +16,14 @@ use crate::{
         time::{TICKS_PER_SECOND, TimeRange},
     },
     session::services::objects::{
-        masks::{FilmOf, FilmState, cover::COVER, cut_out::CUT_OUT},
+        masks::{
+            FilmOf, FilmState,
+            cover::COVER,
+            cut_out::{CUT_OUT, CutOut},
+        },
         trials::cut_film,
     },
+    session::works::{craft::Craft as _, standing::Situation},
     test_support::TempDir,
 };
 use media_engine::{error::EngineError, timeline::CutoutNeed};
@@ -80,6 +85,13 @@ impl Studio {
 
     fn begun(&self) -> usize {
         self.making.state().begun.len()
+    }
+
+    /// Просьба о маске: так просит и кнопка, и чужая программа.
+    fn asks(&self) -> JobId {
+        let mask = format!("mask:{}", self.mask.value());
+        let input = json!({ "clip": named(self.clip), "mask": mask });
+        self.bench.orders(self.bench.owner, CUT_OUT, input)
     }
 
     fn is_cutting(&self) -> bool {
@@ -409,6 +421,176 @@ fn a_failure_is_told_and_not_repeated_by_itself() {
     studio.makes(MakingProgress::Ready);
     studio.bench.engine.afresh().service(CUT_OUT);
     studio.is("ready");
+}
+
+/// Просьба и собственный почин службы — одно дело: пока о плёнке просят, сама служба за неё не берётся, а начатое своё бросает. Просьбу сняли — берётся снова, и ждать
+/// новой перемены для этого не нужно.
+#[test]
+fn an_ask_takes_the_place_of_the_own_deed() {
+    let studio = Studio::new();
+    studio.is("working");
+    let owner = studio.bench.owner;
+    let job = studio.asks();
+    studio.until("одной работы", || {
+        let state = studio.bench.job(job).state;
+        matches!(state, JobState::Running { .. }) && studio.begun() == 2
+    });
+    assert_eq!(studio.making.state().cutting.len(), 1);
+    studio.is_asked_again();
+    assert_eq!(studio.begun(), 2, "вторая работа о том же");
+    let session = studio.bench.host.session();
+    session.cancel_job(owner, job).unwrap();
+    studio.bench.ended(job);
+    studio.until("своего почина", || studio.begun() == 3);
+}
+
+/// Человек остановил одну из половинок клипа. Плёнка у них общая, и считать её продолжать незачем.
+#[test]
+fn a_stop_is_about_the_film_and_not_one_of_its_masks() {
+    let studio = Studio::new();
+    studio.is("working");
+    let before = studio.clips();
+    studio.bench.person(EditorCommand::SplitClips {
+        clips: vec![studio.clip],
+        at: Time::from_ticks(TICKS_PER_SECOND * 4),
+        links: LinkPolicy::IgnoreLinks,
+    });
+    studio.is_heard();
+    let mut now = studio.clips().into_iter();
+    let other = now.find(|clip| !before.contains(clip)).unwrap();
+    let films = &studio.bench.engine.objects().masks().cutouts;
+    let of = |clip| FilmOf {
+        variant: VariantId::MAIN,
+        clip,
+        mask: Some(studio.mask_of(clip)),
+    };
+    let job = studio.asks();
+    films.take_back(of(studio.clip));
+    let session = studio.bench.host.session();
+    session.cancel_job(studio.bench.owner, job).unwrap();
+    studio.bench.ended(job);
+    studio.until("тишины", || !studio.is_cutting());
+    let begun = studio.begun();
+    studio.is_heard();
+    assert_eq!(studio.begun(), begun);
+    assert_eq!(studio.state(), "waiting");
+    let of_other = studio.progress("masks.progress", other);
+    assert_eq!(of_other[0]["state"], "waiting");
+    films.ask_for(of(other));
+    studio.is_heard();
+    assert!(studio.is_cutting(), "попросили о любой из них");
+}
+
+/// Не вышло, и клип выключили, а потом включили обратно. Причина за это время не забылась: «0 %» навсегда хуже отказа, с которым можно попробовать снова.
+#[test]
+fn a_failure_is_remembered_while_the_clip_is_off() {
+    let studio = Studio::new();
+    studio.makes(MakingProgress::Failed(EngineError::NothingToTrack));
+    studio.is("failed");
+    let begun = studio.begun();
+    let turn = |enabled| {
+        studio.bench.person(EditorCommand::SetClipsEnabled {
+            clips: vec![studio.clip],
+            enabled,
+            links: LinkPolicy::IgnoreLinks,
+        });
+        studio.is_heard();
+    };
+    turn(false);
+    assert_eq!(studio.state(), "waiting");
+    turn(true);
+    let told = studio.progress("masks.progress", studio.clip);
+    assert_eq!(told[0]["state"], "failed", "{told}");
+    assert_eq!(told[0]["refusal"]["details"]["why"], "nothing_to_track");
+    assert_eq!(studio.begun(), begun, "сама не повторяет");
+    studio.makes(MakingProgress::Ready);
+    let job = studio.asks();
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    studio.is("ready");
+    // Прежняя неудача кончилась вместе с новой попыткой, и о готовой маске по ней не судят.
+    turn(false);
+    turn(true);
+    studio.is("ready");
+}
+
+/// Сети пропали с диска, и маска ждёт. Скачали снова — берутся сами: прежний отказ был не о маске.
+#[test]
+fn networks_that_came_back_are_used_at_once() {
+    let making = FakeMaskMaking::default();
+    let library = fake::library_for_masks();
+    let shelf = ModelShelf::new(Arc::new(library.clone()));
+    shelf.look_at_all();
+    let networks = ["edgetam", "vitmatte-small-composition-1k"];
+    // Память ещё верит, что сети на месте.
+    let put = |now| networks.iter().for_each(|model| library.put(model, now));
+    put(Presence::Absent);
+    let own = shelf.clone();
+    let bench = Bench::with(|tools| {
+        tools.objects = tools.objects.clone().masked_by(fake::masks(&making));
+        tools.models = own;
+    });
+    let (scene, film, _) = cut_film();
+    bench.host.open(Opened::new(film)).unwrap();
+    let is = |wanted: &str| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let input = json!({ "clip": named(scene.clip) });
+            let told = bench.reads(bench.owner, "masks.progress", input).unwrap();
+            if told[0]["state"] == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{told} вместо {wanted}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    is("waiting");
+    put(Presence::Ready);
+    shelf.look_at_all();
+    bench.person(EditorCommand::AddMarker { at: Time::ZERO });
+    is("working");
+}
+
+/// Видеокарты нет: сама служба не обещает взяться вот-вот, а просьба говорит почему.
+#[test]
+fn without_a_card_nothing_is_promised() {
+    let bench = Bench::with(|tools| tools.models = fake::models_for_masks());
+    let (scene, film, mask) = cut_film();
+    bench.host.open(Opened::new(film)).unwrap();
+    let state = || {
+        let input = json!({ "clip": named(scene.clip) });
+        let told = bench.reads(bench.owner, "masks.progress", input).unwrap();
+        told[0]["state"].as_str().unwrap_or_default().to_owned()
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while state() != "waiting" {
+        assert!(Instant::now() < deadline, "{} навсегда", state());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let input = json!({ "clip": named(scene.clip), "mask": format!("mask:{}", mask.value()) });
+    let job = bench.orders(bench.owner, CUT_OUT, input);
+    let JobState::Failed { refusal } = bench.ended(job) else {
+        panic!("{:?}", bench.job(job).state);
+    };
+    assert_eq!(reason(&refusal), "engine.not_available_here");
+}
+
+/// Дел впрок может быть много, а берутся за одно. Составляют поручение только ему: на большом монтаже искать клип для каждой маски после каждой правки было бы заметно.
+#[test]
+fn an_errand_is_made_only_for_the_mask_to_cut() {
+    let studio = Studio::new();
+    studio.cuts_another();
+    let craft = CutOut::alone();
+    let open = studio.bench.host.everywhere();
+    let settings = studio.bench.chosen.lock().unwrap().clone();
+    let memory = studio.bench.engine.works.tools().memory();
+    let mut wanted = craft.wanted(&Situation {
+        open: &open,
+        settings: &settings,
+        memory: &memory,
+    });
+    assert_eq!((wanted.len(), craft.composed()), (2, 0));
+    (wanted.remove(0).order)();
+    assert_eq!(craft.composed(), 1);
 }
 
 /// Велели вырезать и остановили: сама служба за эту маску больше не берётся, пока не попросят снова.

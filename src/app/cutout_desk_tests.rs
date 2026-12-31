@@ -9,6 +9,7 @@ use crate::{
     session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
 };
 use egui::Modifiers;
+use egui_kittest::kittest::Queryable as _;
 use media_engine::{cutouts::Manner, timeline::CutoutNeed};
 
 /// Службы узнали обо всём, что уже случилось, и взялись за то, за что берутся. Спрашивают их кругами: круг, начатый после просьбы, видит всё, что было до неё.
@@ -100,8 +101,13 @@ fn a_stopped_mask_is_left_until_asked_again() {
     window.wait_until("новой попытки", |window| {
         is_shown(window, "Cutting out… 15%") || is_shown(window, "Cutting out… 30%")
     });
-    let asked = window.app().cutouts.awaited[0].work.clone();
-    window.app().controller.stop_work(&asked);
+    // Велённое и собственный почин службы — одна работа, и останавливать нужно одну.
+    assert_eq!(window.app().fake_masks.state().cutting.len(), 1);
+    let stop = "Stop: Cutting out an object";
+    window.wait_until("кнопки в общей полосе", |window| {
+        window.harness.query_by_label(stop).is_some()
+    });
+    window.click(stop);
     window.wait_until("остановки", |window| {
         window.app().cutouts.awaited.is_empty()
     });

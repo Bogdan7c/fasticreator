@@ -109,7 +109,7 @@ pub fn show_panels(app: &mut EditorApp, ui: &mut Ui) {
             match status_bar::show(ui, &app.state, &app.config, document, waits_for) {
                 Some(StatusWish::ProjectSettings) => app.open_project_settings(),
                 Some(StatusWish::Note(wish)) => app.follow_note_wish(wish),
-                Some(StatusWish::StopWork(number)) => app.controller.stop_wanted(number),
+                Some(StatusWish::StopWork(number)) => app.stop_awaited(number),
                 None => {}
             }
         });

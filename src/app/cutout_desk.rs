@@ -73,6 +73,25 @@ impl EditorApp {
         self.show_cover();
     }
 
+    /// Stop в общей полосе. О велённой маске служба узнаёт сразу: иначе, отпустив её, она тут же взялась бы за ту же плёнку сама.
+    pub(super) fn stop_awaited(&mut self, number: u64) {
+        self.controller.stop_wanted(number);
+        let own = self.cutouts.awaited.iter();
+        let stopped = own.filter(|own| {
+            let state = self.controller.work_state(&own.work);
+            matches!(state, JobState::Stopping | JobState::Cancelled)
+        });
+        let stopped: Vec<FilmOf> = stopped.map(|own| own.of).collect();
+        stopped.into_iter().for_each(|of| self.take_back_cutout(of));
+    }
+
+    /// Дальше за неё сами не берутся, пока не попросят снова.
+    fn take_back_cutout(&self, of: FilmOf) {
+        let engine = &self.engine_ports;
+        engine.objects().masks().cutouts.take_back(of);
+        engine.afresh().look();
+    }
+
     fn follow_awaited_cutouts(&mut self, recipe: &CutoutRecipe) {
         for own in std::mem::take(&mut self.cutouts.awaited) {
             if own.project != self.controller.project_turn() {
@@ -85,8 +104,7 @@ impl EditorApp {
             }
             let films = &self.engine_ports.objects().masks().cutouts;
             match self.controller.work_state(&own.work) {
-                // Остановили: дальше сами за неё не берутся, пока не попросят снова.
-                JobState::Cancelled => films.take_back(own.of),
+                JobState::Cancelled => self.take_back_cutout(own.of),
                 JobState::Failed { refusal } => {
                     let state = films.state_of(own.project, own.of);
                     // О том, что не вышло посчитать, сказано прямо у маски.
@@ -192,6 +210,7 @@ impl EditorApp {
         let input = CutOutInput::of(of.variant, of.clip, mask);
         let work = self.controller.order(CUT_OUT, &input);
         self.engine_ports.objects().masks().cutouts.ask_for(of);
+        self.engine_ports.afresh().look();
         self.cutouts.awaited.push(Awaited {
             of,
             work,
