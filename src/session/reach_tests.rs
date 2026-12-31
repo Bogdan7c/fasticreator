@@ -17,11 +17,19 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 23] = [
+const WHOLE: [&str; 31] = [
+    "diagnostics.capture",
+    "diagnostics.captured_numbers",
+    "diagnostics.captured_picture",
+    "diagnostics.captured_sound",
+    "diagnostics.captures",
+    "diagnostics.chain",
+    "diagnostics.contents",
     "diagnostics.explain",
     "diagnostics.incidents",
     "diagnostics.journal",
     "diagnostics.report",
+    "diagnostics.save_report",
     "diagnostics.status",
     "engine.cache",
     "engine.memory",

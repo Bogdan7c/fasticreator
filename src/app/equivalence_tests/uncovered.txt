@@ -36,6 +36,8 @@ copies.remove	ещё не сделано
 copies.remove_zone	ещё не сделано
 copies.set	ещё не сделано
 copies.set_guide	ещё не сделано
+diagnostics.capture	ещё не сделано
+diagnostics.save_report	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано

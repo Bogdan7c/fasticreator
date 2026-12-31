@@ -117,6 +117,7 @@ impl EnginePorts {
     /// О каком чёрном ящике рассказывать.
     pub fn follow(&self, black_box: &BlackBox) {
         self.diagnostics.follow(black_box);
+        self.resources.follow(black_box);
     }
 
     /// Есть ли видео, которые заказали клиенты и которые ещё не кончились.

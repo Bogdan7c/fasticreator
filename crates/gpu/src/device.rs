@@ -4,7 +4,7 @@ use crate::{
     error::{GpuError, GpuFault, Result, Stage},
     journal,
     lane::{Lane, QueuePlaces},
-    memory::{BUDGET_EXTENSION, Evictors, Ledger, Purpose},
+    memory::{BUDGET_EXTENSION, Evictors, Fullness, Ledger, Purpose},
     seat::{Ranking, Ranks},
     transfers::TransferLedger,
     validation::{Complaints, LAYER, Validation},
@@ -115,12 +115,17 @@ pub(crate) struct Device {
     pub(crate) name: String,
     /// Версия драйвера, как её кодирует производитель.
     pub(crate) driver_version: u32,
+    /// Он же словами: «radv, Mesa 26.0.1».
+    pub(crate) driver: String,
+    /// Какой Vulkan он умеет.
+    pub(crate) vulkan: String,
     /// Vulkan считает процессор, настоящей видеокарты за ним нет.
     pub(crate) is_software: bool,
     /// Занятая память по назначению.
     pub(crate) ledger: Ledger,
     /// Кого просить освободить память, когда её не хватает.
     pub(crate) evictors: Evictors,
+    pub(crate) fullness: Fullness,
     pub(crate) reports_budget: bool,
     pub(crate) transfers: TransferLedger,
     pub(crate) instance: ash::Instance,
@@ -217,8 +222,11 @@ impl Device {
             is_software: candidate.properties.device_type == vk::PhysicalDeviceType::CPU,
             name,
             driver_version: candidate.properties.driver_version,
+            driver: driver_words(&instance, candidate.physical),
+            vulkan: version_words(candidate.properties.api_version),
             ledger: Ledger::default(),
             evictors: Evictors::default(),
+            fullness: Fullness::default(),
             reports_budget: candidate.reports_budget,
             transfers: TransferLedger::default(),
             instance,
@@ -264,6 +272,7 @@ impl Device {
                 GpuError::OutOfMemory(format!("{}: {error}", purpose.label()))
             })?;
         self.ledger.add(purpose, allocation.size());
+        self.note_fullness();
         Ok(allocation)
     }
 
@@ -440,6 +449,28 @@ fn choose(
                 refusals.join("; ")
             })
         })
+}
+
+/// Название драйвера и его версия, как их пишет он сам.
+fn driver_words(instance: &ash::Instance, physical: vk::PhysicalDevice) -> String {
+    let mut driver = vk::PhysicalDeviceDriverProperties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+    // SAFETY: видеокарта получена от этого же экземпляра, а Vulkan 1.3 знает обе записи.
+    unsafe { instance.get_physical_device_properties2(physical, &mut properties) };
+    let name = driver.driver_name_as_c_str().unwrap_or(c"?");
+    let version = driver.driver_info_as_c_str().unwrap_or(c"");
+    let words = [name, version].map(|part| part.to_string_lossy().into_owned());
+    let words = words.into_iter().filter(|part| !part.is_empty());
+    words.collect::<Vec<_>>().join(", ")
+}
+
+fn version_words(version: u32) -> String {
+    let parts = [
+        vk::api_version_major(version),
+        vk::api_version_minor(version),
+        vk::api_version_patch(version),
+    ];
+    parts.map(|part| part.to_string()).join(".")
 }
 
 /// Подходит ли видеокарта; в ошибке — чего не хватает.

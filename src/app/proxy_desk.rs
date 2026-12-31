@@ -390,6 +390,7 @@ impl EditorApp {
             frames: self.ready_frames(),
             proxies: uses_proxies.then(|| self.proxies.shelf().without(&settings.never)),
             stills: settings.stills(),
+            snaps: self.black_box.captures().order(),
         }
     }
 

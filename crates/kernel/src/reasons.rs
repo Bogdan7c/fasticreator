@@ -159,6 +159,9 @@ operations::reasons! {
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
     INCIDENT_GONE = "incident.gone", "Такого происшествия нет: не было или его уже вытеснили новые.";
     INCIDENT_STILL_RECORDING = "incident.still_recording", "Время после беды ещё идёт: рассказ будет через несколько секунд.";
+    INCIDENT_NO_ROOM = "incident.no_room", "Закрепить происшествие негде: место занято прежними. Освободить их может владелец.";
+    CAPTURE_GONE = "capture.gone", "Такого снимка у происшествия нет или попросили его не тем именем. Имена и номера — в diagnostics.captures.";
+    REPORT_FAILED = "report.failed", "Отчёт не записался. Подробности видит владелец.";
     INCIDENT_ON_DISK = "incident.on_disk_only", "Память выключена, и записи о том времени лежат только в файлах.";
 
     // Настройки программы.

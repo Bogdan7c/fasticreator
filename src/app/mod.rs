@@ -428,6 +428,8 @@ pub struct EditorApp {
     black_box: BlackBox,
     /// Выбранная в диалоге папка журнала, пока настройка её не приняла.
     picked_diagnostics_folder: Option<std::path::PathBuf>,
+    /// Отчёт о происшествии, который собирают, выбирают или пишут.
+    report: black_box_desk::ReportDesk,
     cache_care: CacheCare,
     /// Когда в последний раз смотрели, умещается ли кеш в предел.
     cache_checked_at: Option<f64>,
@@ -443,9 +445,9 @@ impl EditorApp {
         request: StartRequest,
         gpu: GpuSession,
         // Заведён раньше всех: всё, что случилось при запуске видеокарты, уже в нём.
-        mut black_box: BlackBox,
+        black_box: BlackBox,
     ) -> anyhow::Result<Self> {
-        black_box.describe_card(gpu.gpu.card());
+        black_box.describe_card(&gpu.gpu);
         // Без ключей открывается пустой проект; наборы данных нужны только разработке.
         let fixture = Fixture::load(request.fixture.unwrap_or(FixtureId::EmptyProject));
         // Место настроек компоновки: заданный файл или системный каталог настроек.
@@ -503,6 +505,13 @@ impl EditorApp {
         app.keep_settings()?;
         app.keep_shelves()?;
         app.engine_ports.follow(&app.black_box);
+        app.black_box.watch_project(&host);
+        let facts = crate::workspace::facts_for_report(app.workspace.settings());
+        app.black_box.describe_settings(facts);
+        app.black_box.captures().attach_window({
+            let wake = wake.clone();
+            move || wake()
+        });
         app.engine_ports
             .carry_exports(&host, Finished::StaysListed)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
@@ -805,6 +814,7 @@ impl EditorApp {
             rows: row_desk::RowDesk::default(),
             black_box,
             picked_diagnostics_folder: None,
+            report: black_box_desk::ReportDesk::default(),
             cache_care: services.cache_care,
             cache_checked_at: None,
             is_clearing_cache: false,
@@ -917,6 +927,13 @@ impl EditorApp {
         self.playback.take_frame_to_carry()
     }
 
+    /// Вывод принял кадр окна. Только теперь показанное можно засчитать съёмке: от кадра, от которого вывод отказался, на экране ничего не
+    /// осталось, и его место займёт следующий.
+    pub(crate) fn frame_is_queued(&mut self) {
+        let (shows, screen) = self.playback.take_picture_to_capture();
+        self.black_box.captures().window_shows(shows, screen);
+    }
+
     // Подставляем свой поток работы с файлом: тесты не открывают системных диалогов.
     #[cfg(test)]
     pub fn attach_save_flow(
@@ -994,6 +1011,7 @@ impl EditorApp {
     /// Host исполняет весь `FullOutput`: platform/viewport effects, repaint,
     /// textures и shapes. Headless caller явно обрабатывает или очищает deltas.
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
+        let _composing = crate::state::journal::composing();
         root::show(ui.ctx(), |root| self.compose_content(root));
     }
 

@@ -1,6 +1,8 @@
 //! Опись пакета.
 use super::{PieceKind, Sensitivity};
-use crate::{entry::Period, forms::named_kinds, settings::Levels, trigger::Fired};
+use crate::{
+    captures::CaptureNote, entry::Period, forms::named_kinds, settings::Levels, trigger::Fired,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -47,7 +49,7 @@ pub struct Hidden {
     pub sensitivity: BTreeSet<Sensitivity>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PackedFile {
     pub name: String,
     pub kind: PieceKind,
@@ -56,6 +58,9 @@ pub struct PackedFile {
     pub sensitivity: BTreeSet<Sensitivity>,
     pub bytes: u64,
     pub crc32: u32,
+    /// Как читать захваченное: размеры, вид точек, цвет и что ужато.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureNote>,
 }
 
 /// О чём пакет.
@@ -69,7 +74,7 @@ pub(super) struct Incident {
     pub levels: Option<Levels>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Manifest {
     pub format: u32,
     pub created_unix_ms: i64,

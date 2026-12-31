@@ -3,6 +3,7 @@ use super::{HELPER_FLAG, task::CacheTask};
 use crate::{
     cache_folder::share_cache_home,
     helper_channel::{HelperFailure, HelperMessage, to_line},
+    journal::{self, HelperIs},
 };
 use std::{
     ffi::OsString,
@@ -78,6 +79,23 @@ pub fn make(
 }
 
 fn make_with(
+    program: OsString,
+    arguments: &[OsString],
+    task: &CacheTask,
+    control: &Control,
+    progress: &mut dyn FnMut(f32),
+) -> Result<(), Stop> {
+    let story = journal::helper(journal::Helper::CacheMaking);
+    let made = run(program, arguments, task, control, progress);
+    story.is_over(match &made {
+        Ok(()) => HelperIs::Done,
+        Err(Stop::Cancelled) => HelperIs::Cancelled,
+        Err(Stop::Failed(_)) => HelperIs::Failed,
+    });
+    made
+}
+
+fn run(
     program: OsString,
     arguments: &[OsString],
     task: &CacheTask,

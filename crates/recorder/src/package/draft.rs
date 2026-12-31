@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     block::{BlockKind, SIGNATURE, sealed},
-    captures::Captured,
+    captures::{CaptureNote, Captured},
     chapter::ChapterWriter,
     entry::{IdText, Period},
     history,
@@ -53,6 +53,8 @@ pub struct Total {
 /// Откуда взять содержимое.
 pub(super) enum Content {
     Ready(Arc<[u8]>),
+    /// Захваченный кусок вместе с описанием: без него байты не прочесть.
+    Captured(Arc<[u8]>, Box<CaptureNote>),
     /// Сведения едут в самой описи.
     Facts(Vec<Fact>),
     /// Попросить у порта свидетельств по ключу.
@@ -125,14 +127,14 @@ impl Draft {
             draft.add(
                 Item {
                     id: ItemId(0),
-                    kind: piece.kind,
+                    kind: piece.note.point.piece(),
                     title: piece.title,
-                    format: piece.format,
-                    sensitivity: piece.sensitivity,
+                    format: piece.note.to_string(),
+                    sensitivity: piece.note.point.sensitivity(),
                     size,
                     is_included: false,
                 },
-                Content::Ready(piece.content),
+                Content::Captured(piece.content, Box::new(piece.note)),
                 "bin",
             );
         }
@@ -162,6 +164,14 @@ impl Draft {
     /// Состав: и то, что войдёт, и то, что выключено.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.pieces.iter().map(|piece| &piece.item)
+    }
+
+    /// Описание захваченного куска: по нему окно назовёт его человеку подробнее, чем в описи. `None` — кусок не захвачен.
+    pub fn captured(&self, id: ItemId) -> Option<&CaptureNote> {
+        match &self.pieces.get(id.0)?.content {
+            Content::Captured(_, note) => Some(note),
+            _ => None,
+        }
     }
 
     /// Решает судьбу одного куска. `false` — такого нет.
@@ -196,6 +206,11 @@ impl Draft {
                 ..total
             },
         })
+    }
+
+    /// Больше пакет не бывает: такого и писать не начнут.
+    pub fn limit_bytes(&self) -> u64 {
+        self.limit_bytes
     }
 
     /// Чего в пакете не будет и почему. Скрытое по выбору человека сюда не входит.
@@ -358,11 +373,12 @@ struct CauseLink {
 /// Глава пакета такого размера: испорченная не утащит за собой остальные. На содержание не влияет.
 const CHAPTER_BYTES: usize = 256 << 10;
 
-/// Рассказ в том же виде, в каком журнал лежит на диске: читает их один и тот же код.
+/// Рассказ в том же виде, в каком журнал лежит на диске: читает их один и тот же код. Начинается он иначе, чтобы рекордер не принял копию за
+/// свой файл.
 fn journal_file(story: &Story, compression: u32) -> io::Result<Vec<u8>> {
     let mut file = SIGNATURE.to_vec();
     if let Some(opening) = story.opening() {
-        file.extend(sealed(BlockKind::Opening, &opening.encoded(), 0)?);
+        file.extend(sealed(BlockKind::Copied, &opening.encoded(), 0)?);
     }
     let whole = story.period().unwrap_or(Period::ALWAYS);
     let clocks: Vec<_> = story.clocks().cloned().collect();

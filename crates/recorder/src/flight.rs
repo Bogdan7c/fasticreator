@@ -2,10 +2,9 @@
 use crate::{
     captures::{CaptureRefused, CaptureStore, Captured},
     chapter::Opening,
-    collector::{Collector, Rest},
+    collector::{Collector, Left, Rest},
     coverage::FileNumber,
-    disk::{DiskSink, Run, Watching},
-    entry::Period,
+    disk::{DiskSink, Run, Watching, run_name},
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
     history::LevelHistory,
     package::{Draft, Evidence, unix_milliseconds},
@@ -13,9 +12,10 @@ use crate::{
     status::Status,
     storage::Storages,
     story::Story,
-    trigger::{COLLECTOR, Fired, Requests, Signal, TriggerKind},
+    trigger::{COLLECTOR, Fired, Pinned, Requests, Signal, TriggerKind, WhoCaptures},
 };
 use std::{
+    collections::BTreeSet,
     fmt, io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
@@ -24,7 +24,7 @@ use std::{
     thread::{self, JoinHandle, Thread},
     time::{Duration, Instant, SystemTime},
 };
-use trace::{FrameId, Recorder, Window};
+use trace::{Recorder, Window};
 
 /// Что рекордеру приносит владелец программы.
 pub struct Ports {
@@ -67,7 +67,7 @@ struct Shared {
     recorder: Recorder,
     requests: Requests,
     captures: CaptureStore,
-    /// Держит его один проход или одна просьба; диска под ним никто не ждёт.
+    /// Держит его один проход или одна просьба; диска под ним никто не ждёт и чужого не отпускает.
     collector: Mutex<Collector>,
     /// Состояние после последнего прохода: его отдают, пока идёт следующий.
     published: Mutex<Status>,
@@ -83,11 +83,17 @@ pub(crate) fn locked<Guarded>(guarded: &Mutex<Guarded>) -> MutexGuard<'_, Guarde
 }
 
 impl Shared {
-    /// Делает что-нибудь с рекордером и сразу обновляет состояние: спросивший после этого увидит новое.
+    /// Делает что-нибудь с рекордером и сразу обновляет состояние: спросивший после этого увидит новое. Всё, посреди чего могут
+    /// закрепить фрагмент, идёт только сюда: здесь отпускают то, что отдал слушатель.
     fn act<Answer>(&self, act: impl FnOnce(&mut Collector) -> Answer) -> Answer {
         let mut collector = locked(&self.collector);
         let answer = act(&mut collector);
+        self.captures.forget_released();
         *locked(&self.published) = collector.status(&self.requests, &self.captures);
+        let left = collector.take_left();
+        drop(collector);
+        // Последняя ссылка на сессию могла остаться здесь, а сессия, закрываясь, вправе спросить и рекордер.
+        drop(left);
         answer
     }
 }
@@ -124,6 +130,7 @@ impl FlightRecorder {
             next_file: Arc::new(AtomicU64::new(FileNumber::FIRST.0)),
             opening,
             holds: holds.clone(),
+            missed: Default::default(),
         };
         let requests = Requests::new();
         let captures = CaptureStore::new(&settings.captures, holds);
@@ -204,7 +211,20 @@ impl FlightRecorder {
     /// Закрепляет фрагмент сразу: к возврату прошлое уже забрано и не вытеснится. Для кнопки, а не для
     /// потока картинки: подождать может один проход рекордера.
     pub fn pin(&self, window: Window) -> Result<FragmentId, PinRefused> {
-        let pinned = self.shared.act(|collector| collector.pin(window));
+        self.pin_and_tell(window, WhoCaptures::TheListener)
+    }
+
+    /// То же, но снимать этот миг будет сам вызвавший: слушатель закреплений съёмки не начнёт.
+    pub fn pin_to_capture(&self, window: Window) -> Result<FragmentId, PinRefused> {
+        self.pin_and_tell(window, WhoCaptures::WhoeverPinned)
+    }
+
+    fn pin_and_tell(
+        &self,
+        window: Window,
+        captures: WhoCaptures,
+    ) -> Result<FragmentId, PinRefused> {
+        let pinned = self.shared.act(|collector| collector.pin(window, captures));
         self.collector.unpark();
         pinned
     }
@@ -212,22 +232,37 @@ impl FlightRecorder {
     /// Оставляет фрагмент до освобождения, даже если его завёл сам рекордер: место другому он больше не
     /// уступит. `false` — такого уже нет.
     pub fn keep(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.shelf.keep(id))
+        self.shared.act(|collector| collector.keep(id))
     }
 
     /// Освобождает фрагмент. `false` — такого уже нет.
     pub fn release(&self, id: FragmentId) -> bool {
-        self.shared.act(|collector| collector.shelf.release(id))
+        self.shared.act(|collector| collector.release(id))
     }
 
-    /// Берут ли сейчас этот кадр в захват. Спрашивают до того, как что-то для него готовить.
-    pub fn wants_capture(&self, frame: FrameId) -> bool {
-        self.shared.captures.wants(frame)
+    /// Отдаёт захваченный кусок на хранение в памяти. Он живёт, пока жив хоть один из `fragments`.
+    pub fn keep_captured(
+        &self,
+        piece: Captured,
+        fragments: &BTreeSet<FragmentId>,
+    ) -> Result<(), CaptureRefused> {
+        self.shared.captures.keep(piece, fragments)
     }
 
-    /// Отдаёт захваченный кусок на хранение в памяти.
-    pub fn keep_captured(&self, piece: Captured) -> Result<(), CaptureRefused> {
-        self.shared.captures.keep(piece)
+    /// Кому сказать о каждом закреплённом фрагменте. Зовут его посреди прохода рекордера: спрашивать рекордер и ждать там
+    /// нельзя, только передать записку своему потоку. Второе слово отвечает, жив ли ещё фрагмент с таким номером.
+    ///
+    /// Взятое на время — ссылку, которая может оказаться последней, большие данные — слушатель не отпускает сам, а возвращает:
+    /// рекордер отпустит это после прохода, когда его уже можно спрашивать.
+    pub fn tell_pinned<Taken: Send + 'static>(
+        &self,
+        listener: impl Fn(Pinned, &dyn Fn(FragmentId) -> bool) -> Taken + Send + 'static,
+    ) {
+        let listener = move |pinned: Pinned, is_alive: &dyn Fn(FragmentId) -> bool| -> Left {
+            Box::new(listener(pinned, is_alive))
+        };
+        let former = locked(&self.shared.collector).tell_pinned(Box::new(listener));
+        drop(former);
     }
 
     /// Последние `length` времени из памяти.
@@ -254,18 +289,17 @@ impl FlightRecorder {
         Ok(story)
     }
 
-    /// Захваченное за это время.
-    pub fn captured(&self, period: Period) -> Vec<Captured> {
-        self.shared.captures.during(period)
+    /// Захваченное ради этого фрагмента, в порядке съёмки.
+    pub fn captured(&self, id: FragmentId) -> Vec<Captured> {
+        self.shared.captures.of(id)
     }
 
-    /// Черновик пакета о закреплённом фрагменте вместе с захваченным за его время.
+    /// Черновик пакета о закреплённом фрагменте вместе со всем, что ради него захватили.
     pub fn draft(&self, id: FragmentId, evidence: Arc<dyn Evidence>) -> Result<Draft, DraftError> {
         let story = self.fragment(id).map_err(DraftError::Fragment)?;
-        let captured = story.period().map(|period| self.captured(period));
         let settings = self.settings();
-        let captured = captured.unwrap_or_default();
-        Draft::new(story, captured, evidence, &settings.package).map_err(DraftError::Encoding)
+        Draft::new(story, self.captured(id), evidence, &settings.package)
+            .map_err(DraftError::Encoding)
     }
 
     /// Имя этого запуска в журнале на диске: [`Session::name`](crate::Session).
@@ -293,6 +327,14 @@ impl FlightRecorder {
         collector.disk().map(DiskSink::clear).is_some()
     }
 
+    /// Разрешает стереть момент, сбережённый в прошлый запуск: имя — из [`DiskStatus::kept_before`](crate::DiskStatus::kept_before).
+    /// Сами файлы уходят потом, как и прочие: по квоте, сроку или уборке. `false` — такого не держат.
+    pub fn forget_kept_before(&self, name: &str) -> bool {
+        let collector = locked(&self.shared.collector);
+        let disk = collector.disk();
+        disk.is_some_and(|disk| disk.forget_kept_before(name))
+    }
+
     /// Состояние сейчас, а посреди прохода — на конец прошлого: индикатор прохода не ждёт.
     pub fn status(&self) -> Status {
         let shared = &*self.shared;
@@ -301,7 +343,12 @@ impl FlightRecorder {
             Err(TryLockError::Poisoned(collector)) => collector
                 .into_inner()
                 .status(&shared.requests, &shared.captures),
-            Err(TryLockError::WouldBlock) => locked(&shared.published).clone(),
+            Err(TryLockError::WouldBlock) => {
+                let mut status = locked(&shared.published).clone();
+                // Захваченное кладут и посреди прохода, а замок у него свой: занятое им место известно точно всегда.
+                status.memory.captured_bytes = shared.captures.bytes();
+                status
+            }
         }
     }
 
@@ -324,7 +371,8 @@ impl FlightRecorder {
         self.collector.unpark();
         // Упавший поток уже закончил, а собранное до того всё равно отдаётся диску ниже.
         let _panicked = thread.join();
-        let writing = locked(&self.shared.collector).close(&self.shared.requests);
+        let shared = &*self.shared;
+        let writing = shared.act(|collector| collector.close(&shared.requests));
         settled(&writing, self.settings().pace.close_within)
     }
 }
@@ -359,13 +407,11 @@ fn collect(shared: &Shared) {
     }
 }
 
-/// Имя запуска: время впереди, поэтому по алфавиту запуски идут по порядку. Номер процесса и счётчик
-/// разводят тех, кто начал в одну миллисекунду.
+/// Имя этого запуска: одно на программу, даже если рекордеров в ней несколько.
 fn session_name(opening: Opening) -> Arc<str> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let started = opening.unix_milliseconds;
-    format!("{started:014}-{}-{number}", std::process::id()).into()
+    run_name(opening.unix_milliseconds, std::process::id(), number).into()
 }
 
 /// Почему черновика не вышло.

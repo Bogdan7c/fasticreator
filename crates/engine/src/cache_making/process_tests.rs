@@ -1,5 +1,6 @@
 //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
 use super::*;
+use crate::journal::{HELPER, HELPER_FAILED, Helper, heard};
 use std::sync::Arc;
 
 fn task() -> CacheTask {
@@ -74,4 +75,24 @@ fn a_cancelled_helper_sees_a_closed_channel() {
         heard.cancel.store(true, Ordering::Relaxed);
     });
     assert_eq!(outcome, Err(Stop::Cancelled));
+}
+
+/// Помощник — отдельный процесс, и сам в общий журнал не пишет: о его деле рассказывает тот, кто его ждал.
+#[test]
+fn whoever_waits_for_the_helper_tells_how_it_ended() {
+    let told = |script: &str| {
+        let work = || run(script, &Control::default(), &mut |_| {});
+        let (_, records) = heard::while_doing(work);
+        let named = |label| records.iter().filter(move |record| record.is(label));
+        let begun: Vec<_> = named(&HELPER).collect();
+        let [begun, ended] = begun[..] else {
+            panic!("у помощника одно начало и один конец: {begun:?}");
+        };
+        assert_eq!(heard::whole(begun, "kind"), Helper::CacheMaking as i64);
+        let troubles = named(&HELPER_FAILED).count();
+        (heard::whole(ended, "result"), troubles)
+    };
+    let done = told(r#"echo '"finished"'"#);
+    assert_eq!(done, (HelperIs::Done as i64, 0));
+    assert_eq!(told("exit 3"), (HelperIs::Failed as i64, 1));
 }

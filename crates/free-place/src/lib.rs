@@ -5,6 +5,9 @@
 //! [`AlreadyExists`](io::ErrorKind::AlreadyExists): чужое цело, а готовый черновик лежит под прежним именем.
 use std::{io, path::Path};
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 /// Готовое на своём месте.
 #[derive(Debug, Default)]
 #[must_use = "черновик мог остаться рядом с готовым"]
@@ -16,6 +19,8 @@ pub struct Settled {
 
 /// Даёт черновику `draft` имя `place`. Лежать они обязаны на одной файловой системе, лучше всего — рядом.
 pub fn settle(draft: &Path, place: &Path) -> io::Result<Settled> {
+    #[cfg(any(test, feature = "test-support"))]
+    test_support::meet_the_gap(place);
     #[cfg(unix)]
     return unix::settle(rustix::fs::CWD, draft, place);
     #[cfg(not(unix))]
@@ -202,6 +207,22 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(folder.at("film")).unwrap(), "новое");
         assert_eq!(drafts.join("draft").exists(), is_locked);
+    }
+
+    /// Место было свободно до последнего мига, а заняли его прямо перед переездом. Соседних мест это не касается.
+    #[test]
+    fn what_came_at_the_last_moment_stays() {
+        let folder = Folder::new();
+        fs::write(folder.at("draft"), "новое").unwrap();
+        let place = folder.at("film");
+        let squatted = place.clone();
+        test_support::just_before_settling(&place, move || fs::write(squatted, "чужое").unwrap());
+        let _ = settle(&folder.at("draft"), &folder.at("neighbour")).unwrap();
+        assert!(!place.exists(), "ждали другого места");
+        fs::rename(folder.at("neighbour"), folder.at("draft")).unwrap();
+        let refused = settle(&folder.at("draft"), &place).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&place).unwrap(), "чужое");
     }
 
     /// Чужое цело, чем бы оно ни было, и черновик тоже: его ещё можно положить под другим именем.

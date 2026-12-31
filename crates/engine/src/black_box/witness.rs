@@ -3,13 +3,15 @@
 //! Свидетель рекордера не держит: программа закрывается, не дожидаясь чужих вопросов. Своей копии журнала у него тоже нет —
 //! каждый ответ собирают из колец памяти тогда, когда его просят.
 use super::{
-    BlackBox, IncidentState,
+    BlackBox, CaptureStatus, CaptureWish, Captures, IncidentState, ReportDraft,
+    desk::ReportRefusal,
     incident::{Cause, Happening, Told},
+    papers::Papers,
     signals, state_of,
 };
 use recorder::{
-    Fired, FlightRecorder, FragmentId, FragmentInfo, FragmentNotReady, Page, Period, Place, Query,
-    Scope, Status, Story,
+    Cancel, Captured, Fired, FlightRecorder, FragmentId, FragmentInfo, FragmentNotReady, Page,
+    Period, PinRefused, Place, Query, Scope, Status, Story,
 };
 use serde::{Serialize, Serializer};
 use std::{
@@ -18,7 +20,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
-use trace::{Id, Level, Recorder, Subsystem};
+use trace::{Id, Level, Recorder, Subsystem, VariantId};
 
 /// Почему ответа нет.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,10 @@ pub enum When {
 pub struct JournalQuestion {
     pub when: When,
     pub scope: Scope,
+    /// Только записи этой ветки проекта.
+    pub branch: Option<u64>,
+    /// Только этот промежуток на часах журнала.
+    pub during: Period,
     pub subsystems: Vec<Subsystem>,
     pub names: Vec<String>,
     pub depth: Level,
@@ -76,7 +82,7 @@ pub struct ToldIncident {
     pub has_gaps: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Witness {
     live: Option<Live>,
 }
@@ -87,7 +93,12 @@ struct Live {
     journal: Recorder,
     /// Разобранные происшествия: рассказ о законченном не меняется, и читать его второй раз незачем.
     told: Arc<Mutex<HashMap<FragmentId, Told>>>,
+    captures: Captures,
+    papers: Papers,
 }
+
+/// С чего начинается текст отчёта, который попросила программа.
+const REPORT_TITLE: &str = "A report asked for by a program";
 
 impl BlackBox {
     /// Тот, кто отвечает клиентам ядра. У чёрного ящика, который не завёлся, он на всё отвечает [`NoAnswer::IsOff`].
@@ -96,6 +107,8 @@ impl BlackBox {
             flight: Arc::downgrade(&live.flight),
             journal: live.journal.clone(),
             told: Arc::default(),
+            captures: live.captures.clone(),
+            papers: self.papers.clone(),
         });
         Witness { live }
     }
@@ -154,6 +167,50 @@ impl Witness {
         }
     }
 
+    /// Видеокарта, на которой рисуют для клиентов: окна, которое назвало бы её раньше, у службы нет.
+    pub fn describe_card(&self, card: &gpu::Gpu) {
+        if let Some(live) = &self.live {
+            live.papers.know_card(card.into());
+        }
+    }
+
+    /// Состав отчёта о происшествии. Читает входные файлы проекта, поэтому зовут её из своего потока.
+    pub fn prepare_report(&self, incident: FragmentId) -> Result<ReportDraft, NoAnswer> {
+        self.fired(incident)?;
+        let (live, flight) = self.open()?;
+        let whole = (&*flight, &live.papers);
+        // Рассказ теми же словами, что на странице, пишет окно: здесь его заменяют записи и сведения.
+        let draft = ReportDraft::prepare(whole, incident, REPORT_TITLE.to_owned(), &Cancel::new());
+        draft.map_err(|refusal| match refusal {
+            ReportRefusal::Unavailable(why) => why.into(),
+            why => {
+                eprintln!("black box: черновик отчёта не собрался: {why:?}");
+                NoAnswer::NoSuchIncident
+            }
+        })
+    }
+
+    /// Глубокий захват: что снимать в кадрах, которые здесь рисуют. Не ведёт записей — ничего.
+    pub fn captures(&self) -> Captures {
+        let live = self.live.as_ref();
+        live.map(|live| live.captures.clone()).unwrap_or_default()
+    }
+
+    /// Снимает ближайшие кадры и отвечает номером происшествия.
+    pub fn capture(&self, wish: &CaptureWish) -> Result<FragmentId, PinRefused> {
+        self.captures().ask(wish)
+    }
+
+    pub fn capture_status(&self) -> Result<CaptureStatus, NoAnswer> {
+        Ok(self.open()?.0.captures.status())
+    }
+
+    /// Что снято ради этого происшествия, в порядке съёмки.
+    pub fn captured(&self, incident: FragmentId) -> Result<Vec<Captured>, NoAnswer> {
+        self.fired(incident)?;
+        Ok(self.open()?.1.captured(incident))
+    }
+
     /// Что закрепило это происшествие.
     pub fn fired(&self, incident: FragmentId) -> Result<Fired, NoAnswer> {
         let fragments = self.status()?.fragments;
@@ -167,9 +224,10 @@ impl JournalQuestion {
     pub fn query(&self) -> Query {
         Query {
             scope: self.scope,
+            branch: self.branch.map(VariantId::new),
             subsystems: self.subsystems.clone(),
             names: self.names.clone(),
-            during: Period::ALWAYS,
+            during: self.during,
             depth: self.depth,
             page: Page {
                 after: self.after,

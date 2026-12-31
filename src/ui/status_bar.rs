@@ -17,6 +17,8 @@ const GROUP_GAP: f32 = 16.0;
 pub enum StatusWish {
     /// Щёлкнули по размеру кадра: его хотят сменить.
     ProjectSettings,
+    /// Щёлкнули по знаку глубокой записи: где её убавить.
+    Diagnostics,
     /// Ответ на подпись чужой программы.
     Note(NoteWish),
     /// Работа больше не нужна.
@@ -62,6 +64,16 @@ pub fn show(
             let ProxyProgress { ready, whole } = progress;
             row.label(quiet(format!("Proxies: {ready} of {whole}")))
                 .on_hover_text("Light copies of heavy files are made while you are not editing");
+        }
+        if state.is_recording_deeply {
+            let sign = RichText::new("Deep recording").size(TEXT_SIZE);
+            let sign = Label::new(sign.color(config.theme.accent)).sense(Sense::click());
+            let sign = row.add(sign).on_hover_cursor(CursorIcon::PointingHand);
+            let about =
+                "The editor records every frame in detail. This makes it slower. Click to change";
+            if sign.on_hover_text(about).clicked() {
+                wish = Some(StatusWish::Diagnostics);
+            }
         }
         let stopped = works_strip::show(row, &state.works, config);
         wish = stopped.map(StatusWish::StopWork).or(wish);

@@ -13,6 +13,7 @@ mod view;
 mod storage;
 mod titles;
 // Совместимость документов после переименования приложения.
+mod blank;
 mod branding;
 mod compounds;
 mod formats;

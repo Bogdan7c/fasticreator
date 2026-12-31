@@ -11,30 +11,38 @@
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
+//! | `chains` | Путь от просьбы до показа |
+//! | `reports` | Отчёт о происшествии: состав и запись |
+//! | `captures` | Глубокий захват: снять кадры изнутри и отдать снятое |
 //!
 //! **Путь просмотра сюда не заходит.** Окно рисует своим проигрывателем и своим рисовальщиком, без просьб и очередей. Порт
 //! заводит второго, и делят они только видеокарту.
+mod captures;
+mod chains;
 pub mod diagnostics;
 pub mod exports;
 mod frames;
 pub mod input;
+mod journal;
 mod montages;
+mod reports;
 mod sounds;
 mod studio;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
 pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
 
+use crate::black_box::{BlackBox, NoAnswer, Witness};
 use frames::FrameCraft;
 use kernel::{Prepared, Resources, Wanted, reasons};
 use protocol::{Capability, Refusal, RefusalCode, Right};
 use sounds::SoundCraft;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use studio::{Studio, Terms};
@@ -58,6 +66,8 @@ pub struct MediaResources {
     limits: ServingLimits,
     frames: Studio<FrameCraft>,
     sounds: Studio<SoundCraft>,
+    /// Свидетель чёрного ящика: снимки берут у него, а кадры клиентов снимают для него. Появляется он позже порта.
+    witness: Mutex<Option<Witness>>,
 }
 
 impl MediaResources {
@@ -72,7 +82,22 @@ impl MediaResources {
             limits,
             frames: Studio::new("client-frames", terms, FrameCraft::new),
             sounds: Studio::new("client-sound", terms, SoundCraft::new),
+            witness: Mutex::default(),
         }
+    }
+
+    /// Чей чёрный ящик снимает кадры, которые здесь рисуют. Держать его порт не станет.
+    pub fn follow(&self, black_box: &BlackBox) {
+        *self.known() = Some(black_box.witness());
+    }
+
+    fn known(&self) -> MutexGuard<'_, Option<Witness>> {
+        self.witness.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn witness(&self) -> Result<Witness, Refusal> {
+        let known = self.known().clone();
+        known.ok_or_else(|| diagnostics::told(NoAnswer::IsOff))
     }
 
     /// Программа, может быть, закрывается. Ждущим и новым отказ сразу, начатое бросают; никого при этом не ждут.
@@ -97,17 +122,26 @@ impl MediaResources {
 
 impl Resources for MediaResources {
     fn list(&self) -> Vec<Capability> {
-        vec![
+        let mut own = vec![
             frames::described(&self.limits),
             sounds::described(&self.limits),
-        ]
+        ];
+        own.extend(captures::resources());
+        own
     }
 
-    fn ready(&self, _: &str) -> Result<(), Refusal> {
+    fn ready(&self, resource: &str) -> Result<(), Refusal> {
+        // Снятое уже лежит в памяти: видеокарта для него не нужна.
+        if captures::right_of(resource).is_some() {
+            return self.witness().map(drop);
+        }
         self.workshop.ready()
     }
 
     fn right(&self, resource: &str) -> Right {
+        if let Some(right) = captures::right_of(resource) {
+            return right;
+        }
         match resource {
             sounds::SOUND => Right::ReadSound,
             _ => Right::ReadFrames,
@@ -117,8 +151,10 @@ impl Resources for MediaResources {
     fn prepare<'a>(&'a self, wanted: &Wanted<'_>) -> Result<Prepared<'a>, Refusal> {
         // Видеокарту открывает уже само дело: просьбе, которой нет места, она не нужна.
         match wanted.resource {
+            own if captures::right_of(own).is_some() => captures::prepare(&self.witness()?, wanted),
             frames::FRAME => {
-                let (bytes, order) = frames::order(wanted, &self.limits)?;
+                let witness = self.known().clone().unwrap_or_default();
+                let (bytes, order) = frames::order(wanted, &self.limits, witness)?;
                 Ok(Prepared::new(bytes, move |stop| {
                     self.frames.make(order, self.workshop.kit()?, stop)
                 }))

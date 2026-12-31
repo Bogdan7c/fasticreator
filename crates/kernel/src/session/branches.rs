@@ -6,6 +6,7 @@
 //! Главная ветка есть всегда и потому лежит отдельно: искать её и не найти нельзя.
 use super::{
     bases::Base,
+    past::{FormerBranches, GoneBranch, Recent},
     saving::{Moment, WorkVersion},
     state::{Released, named, told},
 };
@@ -15,7 +16,7 @@ use document::{
     project_file::{LAST_VARIANT, Variants},
 };
 use protocol::{ConnectorId, EventNumber, Refusal, RefusalCode, Revision, VariantId};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// Документ одной ветки и всё, что о нём рассказывают.
 pub(super) struct Branch {
@@ -30,6 +31,8 @@ pub(super) struct Branch {
     accepted: BTreeMap<Revision, VariantId>,
     /// Что клиентам сказано о файле. `None` — ещё ничего.
     pub told_unsaved: Option<bool>,
+    /// Документы последних секунд.
+    pub recent: Recent,
 }
 
 impl Branch {
@@ -40,6 +43,7 @@ impl Branch {
         };
         Self {
             in_file: editor.document_in_file().map(|_| first),
+            recent: Recent::new(first.revision, editor.confirmed_document()),
             editor,
             first,
             released: BTreeMap::new(),
@@ -101,8 +105,10 @@ impl Branch {
         self.accepted.get(&revision).copied()
     }
 
-    /// Другой документ в той же ветке: так на место прежнего проекта встаёт новый.
-    pub fn starts_again(&mut self, event: EventNumber) {
+    /// Другой документ в той же ветке: так на место прежнего проекта встаёт новый. Прежние документы отдаёт: под замком их не
+    /// освобождают.
+    #[must_use]
+    pub fn starts_again(&mut self, event: EventNumber) -> Recent {
         self.first = Released {
             revision: self.revision(),
             event,
@@ -111,6 +117,8 @@ impl Branch {
         self.released.clear();
         self.accepted.clear();
         self.told_unsaved = None;
+        let recent = Recent::new(self.first.revision, self.editor.confirmed_document());
+        std::mem::replace(&mut self.recent, recent)
     }
 }
 
@@ -122,6 +130,8 @@ pub(super) struct Grown {
     /// Коннектор, который её завёл. `None` — человек.
     pub made_by: Option<ConnectorId>,
     pub base: Base,
+    /// Когда она здесь появилась. Ноль — пришла вместе с проектом.
+    pub grown_at: Duration,
 }
 
 /// Все ветки проекта.
@@ -144,6 +154,8 @@ pub(super) struct Branches {
     pub has_failed: bool,
     /// Сколько прошлого держать на весь проект.
     past: HistoryLimits,
+    /// Каким состав веток был последние секунды.
+    former: FormerBranches,
 }
 
 pub(super) fn no_such(variant: VariantId) -> Refusal {
@@ -166,7 +178,18 @@ impl Branches {
             closed_at: Revision(0),
             changes_in_file: 0,
             has_failed: false,
+            former: FormerBranches::new(VariantId::MAIN),
         }
+    }
+
+    pub const fn former(&self) -> &FormerBranches {
+        &self.former
+    }
+
+    /// Забывает ветки, убранные давно, и отдаёт их: под замком документы не освобождают.
+    #[must_use]
+    pub fn forget_gone(&mut self, now: Duration) -> Vec<GoneBranch> {
+        self.former.forget_old(now)
     }
 
     pub const fn main(&self) -> &Branch {
@@ -230,8 +253,11 @@ impl Branches {
         variants: Variants,
         origin: DocumentOrigin,
         event: EventNumber,
-    ) -> Vec<Grown> {
+    ) -> (Vec<Grown>, FormerBranches) {
         let former = std::mem::take(&mut self.grown).into_values().collect();
+        // Прежние ветки были у прежнего проекта: в прошлом этого их нет.
+        let recent = FormerBranches::new(VariantId(variants.shown));
+        let recent = std::mem::replace(&mut self.former, recent);
         self.next = variants.next;
         self.shown = VariantId(variants.shown);
         self.choices = 0;
@@ -256,6 +282,7 @@ impl Branches {
                 name: saved.name,
                 parent,
                 made_by: saved.made_by.and_then(|name| ConnectorId::new(name).ok()),
+                grown_at: Duration::ZERO,
             };
             self.grown.insert(variant, grown);
         }
@@ -269,7 +296,7 @@ impl Branches {
         self.share_the_past();
         self.changes_in_file = self.changes;
         self.has_failed = false;
-        former
+        (former, recent)
     }
 
     pub const fn next(&self) -> u64 {
@@ -298,11 +325,12 @@ impl Branches {
         self.touch();
     }
 
-    pub fn remove(&mut self, variant: VariantId) -> Option<Grown> {
-        let gone = self.grown.remove(&variant)?;
+    pub fn remove(&mut self, variant: VariantId, at: Duration) -> Option<Grown> {
+        let mut gone = self.grown.remove(&variant)?;
         self.closed_at = self.closed_at.max(gone.branch.revision());
+        self.former.note_gone(variant, &mut gone, at);
         if self.shown == variant {
-            self.show(gone.parent);
+            self.show(gone.parent, at);
         }
         self.share_the_past();
         self.touch();
@@ -320,8 +348,9 @@ impl Branches {
         self.shown
     }
 
-    pub fn show(&mut self, variant: VariantId) {
+    pub fn show(&mut self, variant: VariantId, at: Duration) {
         if self.shown != variant {
+            self.former.note_shown(variant, at);
             self.shown = variant;
             self.choices += 1;
         }

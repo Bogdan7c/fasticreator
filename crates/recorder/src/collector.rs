@@ -2,21 +2,23 @@
 //!
 //! Проход никогда не ждёт диска и ничего не пишет в журнал сам: о своём состоянии рекордер рассказывает
 //! только через [`Status`].
+mod sinks;
+
 use crate::{
     captures::CaptureStore,
     chapter::ChapterWriter,
-    disk::{DiskSink, DiskState, DiskStatus, Parcel, Run, Sent, Watching},
+    disk::{DiskSink, DiskState, DiskStatus, FormerFolder, Parcel, Run, Sent, Watching},
     entry::{Clock, Kinds, Loss, LostRecords, Period, is_wanted},
     flight::locked,
     fragments::{FragmentId, Outcome, PinRefused, Shelf},
     history::LevelHistory,
     settings::{Levels, Settings, milliseconds_of},
     status::{Cost, MemoryStatus, Metric, Status, Unavailable, WhyUnavailable},
-    trigger::{Fired, Requests, Signal, TriggerKind, Watch, is_own},
+    trigger::{Fired, Pinned, Requests, Signal, TriggerKind, Watch, WhoCaptures, is_own},
 };
 use std::{
+    any::Any,
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -42,8 +44,8 @@ pub(crate) struct Collector {
     pub shelf: Shelf,
     outbox: Outbox,
     disk: Option<DiskSink>,
-    /// Прежний приёмник и его папка: он может ещё дописывать.
-    previous_disk: Option<(PathBuf, Watching)>,
+    /// Папка прежнего приёмника: он может ещё дописывать, а сберегать могут и лежащее там.
+    former: Option<FormerFolder>,
     /// Почему диска нет, если его нет.
     without_disk: DiskStatus,
     disk_since: Moment,
@@ -53,7 +55,17 @@ pub(crate) struct Collector {
     /// Общая с теми, кто строит рассказы: им она нужна уже без замка на рекордере.
     history: Arc<Mutex<LevelHistory>>,
     meter: Meter,
+    /// Кому сказать о закреплённом фрагменте.
+    listener: Option<PinListener>,
+    /// Что слушатель отдал отпустить: заберут отсюда и отпустят уже без замка.
+    left: Vec<Left>,
 }
+
+/// Чужое, которое осталось отпустить. Что с ним случится при этом, рекордер не знает: могут и позвать его самого.
+pub(crate) type Left = Box<dyn Any + Send>;
+
+/// Закреплённый фрагмент и вопрос «жив ли ещё такой»: по нему слушатель забывает своё о прежних. Взятое по дороге он отдаёт.
+pub(crate) type PinListener = Box<dyn Fn(Pinned, &dyn Fn(FragmentId) -> bool) -> Left + Send>;
 
 /// Глава, которую ещё собирают для диска.
 struct Outbox {
@@ -87,7 +99,7 @@ impl Collector {
             shelf: Shelf::new(run.holds.clone()),
             outbox: Outbox::starting_at(now),
             disk: None,
-            previous_disk: None,
+            former: None,
             without_disk: DiskStatus::resting(DiskState::Off, &settings.disk),
             disk_since: now,
             displaced_from_disk: 0,
@@ -97,6 +109,33 @@ impl Collector {
             settings,
             run,
             recorder,
+            listener: None,
+            left: Vec::new(),
+        }
+    }
+
+    /// Прежнего слушателя отдаёт: у него тоже своё, и отпускают его без замка.
+    #[must_use = "отпустить прежнего надо уже без замка"]
+    pub fn tell_pinned(&mut self, listener: PinListener) -> Option<PinListener> {
+        self.listener.replace(listener)
+    }
+
+    /// Всё, что пора отпустить, — тому, кто сделает это без замка.
+    #[must_use = "отпустить надо уже без замка"]
+    pub fn take_left(&mut self) -> Vec<Left> {
+        std::mem::take(&mut self.left)
+    }
+
+    fn tell(&mut self, fragment: FragmentId, fired: Fired, captures: WhoCaptures) {
+        if let Some(listener) = &self.listener {
+            let holds = &self.shelf.holds;
+            let pinned = Pinned {
+                fragment,
+                fired,
+                captures,
+            };
+            let left = listener(pinned, &|id| holds.has(id));
+            self.left.push(left);
         }
     }
 
@@ -150,50 +189,6 @@ impl Collector {
         is_watching
     }
 
-    fn open_disk(&mut self) {
-        let Some(folder) = self.settings.disk.folder.clone() else {
-            self.without_disk = DiskStatus::resting(DiskState::NoFolder, &self.settings.disk);
-            return;
-        };
-        let previous = self.previous_disk.as_ref();
-        let predecessor = previous
-            .filter(|(place, _)| *place == folder)
-            .map(|(_, watching)| watching.clone());
-        match DiskSink::start(folder, &self.settings, self.run.clone(), predecessor) {
-            Ok(sink) => {
-                self.disk_since = self.recorder.now();
-                self.displaced_from_disk = 0;
-                self.disk = Some(sink);
-            }
-            Err(error) => {
-                self.without_disk = DiskStatus {
-                    last_failure: Some(error.kind().to_string()),
-                    ..DiskStatus::resting(DiskState::Failed, &self.settings.disk)
-                };
-            }
-        }
-    }
-
-    fn close_disk(&mut self, state: DiskState) {
-        if let Some(disk) = self.disk.take() {
-            // Последняя глава нужна и пустая: без неё тишина перед выключением сошла бы за пропуск.
-            if self.outbox.has_sent || !self.outbox.chapter.is_empty() {
-                self.outbox
-                    .send(&disk, &self.settings, &self.recorder, self.read_until);
-            }
-            disk.ask_to_close();
-            let folder = self.settings.disk.folder.clone();
-            self.previous_disk = folder.map(|folder| (folder, disk.watching()));
-            self.without_disk = DiskStatus {
-                state,
-                queued_bytes: 0,
-                ..disk.status()
-            };
-        } else {
-            self.without_disk = DiskStatus::resting(state, &self.settings.disk);
-        }
-    }
-
     fn set_ring_levels(&mut self) {
         let levels = match self.disk {
             Some(_) => self.settings.ring_levels(),
@@ -222,8 +217,9 @@ impl Collector {
         self.read();
         self.flush_if_due();
         self.stop_disk_if_due();
+        self.retry_marks_if_due();
         self.meter.add(began.elapsed(), &self.recorder);
-        if self.reader.is_some() || self.shelf.is_collecting() {
+        if self.reader.is_some() || self.shelf.is_collecting() || self.awaits_former_marks() {
             Rest::For(self.rest)
         } else {
             Rest::UntilWoken
@@ -313,13 +309,17 @@ impl Collector {
         let outcome = self
             .shelf
             .fire(fired, repeats, &self.recorder, &self.settings);
+        if let Outcome::Pinned(fragment) = outcome {
+            self.tell(fragment, fired, WhoCaptures::TheListener);
+            self.pins_changed();
+        }
         if outcome != Outcome::Refused(PinRefused::RecordingIsOff) && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
             self.outbox.waiting_since.get_or_insert(fired.at);
         }
     }
 
-    pub fn pin(&mut self, window: Window) -> Result<FragmentId, PinRefused> {
+    pub fn pin(&mut self, window: Window, captures: WhoCaptures) -> Result<FragmentId, PinRefused> {
         let fired = Fired {
             kind: TriggerKind::Manual,
             at: self.recorder.now(),
@@ -327,11 +327,27 @@ impl Collector {
         let pinned = self
             .shelf
             .pin(fired, window, &self.recorder, &self.settings);
+        if let Ok(fragment) = pinned {
+            self.tell(fragment, fired, captures);
+            self.pins_changed();
+        }
         if pinned.is_ok() && self.disk.is_some() {
             self.outbox.chapter.fire(fired);
             self.outbox.waiting_since.get_or_insert(fired.at);
         }
         pinned
+    }
+
+    pub fn keep(&mut self, id: FragmentId) -> bool {
+        let is_kept = self.shelf.keep(id);
+        self.pins_changed();
+        is_kept
+    }
+
+    pub fn release(&mut self, id: FragmentId) -> bool {
+        let is_released = self.shelf.release(id);
+        self.pins_changed();
+        is_released
     }
 
     fn flush_if_due(&mut self) {
@@ -352,18 +368,6 @@ impl Collector {
         }
     }
 
-    fn stop_disk_if_due(&mut self) {
-        let is_over = self
-            .settings
-            .disk
-            .stop_after
-            .is_some_and(|length| self.recorder.now() >= self.disk_since + length);
-        if is_over && self.disk.is_some() {
-            self.close_disk(DiskState::Finished);
-            self.set_ring_levels();
-        }
-    }
-
     /// Отдаёт диску всё собранное, не дожидаясь срока.
     pub fn flush(&mut self, requests: &Requests) {
         self.turn(requests);
@@ -373,16 +377,6 @@ impl Collector {
     pub fn disk(&self) -> Option<&DiskSink> {
         self.disk.as_ref()
     }
-
-    /// Все, кто ещё может писать: прежний приёмник и нынешний.
-    pub fn writing(&self) -> Vec<Watching> {
-        let previous = self.previous_disk.iter();
-        let previous = previous.map(|(_, watching)| watching.clone());
-        previous
-            .chain(self.disk.iter().map(DiskSink::watching))
-            .collect()
-    }
-
     /// Последний проход: диск просят дописать и закрыться.
     pub fn close(&mut self, requests: &Requests) -> Vec<Watching> {
         self.flush(requests);
@@ -402,6 +396,7 @@ impl Collector {
             .map_or_else(|| self.without_disk.clone(), DiskSink::status);
         let disk = DiskStatus {
             displaced_records: self.displaced_from_disk,
+            unmarked: self.unmarked(),
             ..disk
         };
         let remembers = self.recorder.whole_since();
@@ -444,11 +439,6 @@ impl Collector {
             Metric::Rates,
             WhyUnavailable::NotMeasuredYet,
         );
-        let deepest = Subsystem::ALL
-            .iter()
-            .map(|subsystem| self.recorder.level(*subsystem))
-            .max()
-            .unwrap_or(Level::Off);
         Status {
             memory: MemoryStatus {
                 is_on: settings.memory.enabled,
@@ -475,7 +465,7 @@ impl Collector {
                 disk_permille: disk.busy_permille,
                 ..self.meter.last.unwrap_or_default()
             },
-            is_deep: deepest > Level::Telemetry || captures.is_on(),
+            is_deep: settings.is_deep(),
             unavailable,
             disk,
         }

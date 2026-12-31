@@ -7,6 +7,7 @@ use crate::{
     entry::{Loss, LossReason, LostRecords, Period},
     storage::{Storage, Storages, StoredFile},
     story::Story,
+    wire::Malformed,
 };
 use serde::Serialize;
 use std::{
@@ -179,7 +180,7 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
                 bytes,
             } => {
                 let understood = match kind {
-                    BlockKind::Opening => {
+                    BlockKind::Opening | BlockKind::Copied => {
                         Opening::decoded(&content).map(|opening| story.set_opening(opening))
                     }
                     BlockKind::Closing => {
@@ -194,6 +195,8 @@ pub(crate) fn read_file(file: &[u8], name: &str, during: Period, story: &mut Sto
                             story.add(chapter);
                         }
                     }),
+                    // Закрепления лежат в своих файлах, а не посреди записей.
+                    BlockKind::Pin => Err(Malformed("закрепление посреди записей")),
                 };
                 let is_understood = understood.is_ok();
                 (!is_understood).then_some((Fault::NotUnderstood, bytes))

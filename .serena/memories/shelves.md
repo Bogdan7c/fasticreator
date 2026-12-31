@@ -19,6 +19,7 @@ Presets, curves, title styles, own effects, LUTs, templates, fonts. Binding cont
 - Only the exactly named template is replaced (`change_templates`: first name = asked for, last = where a new one lands). Drafts come from `atomic_file::new_draft`: never write into a file that is already there, it may be a second name of a finished one.
 - A sent template is read once into `store::Draft` next to the shelf, checked there and settled from there. `replace` on import takes only `landing_name(stem)`, never a look-alike; a former-extension neighbour is named in `Taken`.
 - `personal_file::rewrite` never writes more than `LARGEST_FILE`: what it could not read back is refused.
+- A test that needs the gap between "the place was chosen" and "the place is taken" uses `document::atomic_file::test_support::just_before_settling(place, deed)` (feature `test-support`), never a race of threads.
 - `free_place::settle` returns `Settled { draft_stays }`: the thing is in place, only the old name could not be removed. A template move undoes itself then.
 - No personal folder = `NotDone::Nowhere` for everyone. A font whose copy was not kept is `NotWritten` for a client; the window keeps it until it closes and says so.
 - A panic in one order gives `NotDone::Broken` to the asker, the thread lives on (`survived`). A look that panics is repeated ever more rarely.

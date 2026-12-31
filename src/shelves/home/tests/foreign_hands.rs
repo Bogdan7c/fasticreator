@@ -7,6 +7,7 @@ use crate::{
     },
     test_support::DirectEdits as _,
 };
+use document::atomic_file::test_support::just_before_settling;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Графика с одним титром.
@@ -34,26 +35,18 @@ fn templates(home: &ShelvesHome) -> Vec<String> {
     seen.templates.all.iter().map(|own| own.place()).collect()
 }
 
-/// Кладёт `foreign` на место `place`, как только рядом с ним появился черновик, — в самый неудачный миг: место уже выбрали, а готового
-/// файла на нём ещё нет. `false` — не успел.
-fn squat_when_a_draft_appears(place: &Path, foreign: &[u8], is_over: &AtomicBool) -> bool {
-    let folder = place.parent().unwrap();
-    let is_draft = |entry: std::io::Result<fs::DirEntry>| {
-        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        // Замок папки — тоже скрытый файл.
-        name.ends_with(".part") || name.ends_with(".tmp") || name.starts_with(".flare")
-    };
-    while !is_over.load(Ordering::Acquire) {
-        if fs::read_dir(folder).is_ok_and(|mut all| all.any(is_draft)) {
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(place);
-            let put = file.and_then(|mut file| std::io::Write::write_all(&mut file, foreign));
-            return put.is_ok();
-        }
-    }
-    false
+/// Кладёт на `place` чужое в самый неудачный миг: место уже выбрали, а готового на нём ещё нет. Отвечает, случился ли этот миг.
+fn squat_at_the_last_moment(
+    place: &Path,
+    put: impl FnOnce(&Path) + Send + 'static,
+) -> Arc<AtomicBool> {
+    let was_put = Arc::new(AtomicBool::new(false));
+    let (own, told) = (place.to_owned(), was_put.clone());
+    just_before_settling(place, move || {
+        put(&own);
+        told.store(true, Ordering::Release);
+    });
+    was_put
 }
 
 /// Место было свободно, когда его выбирали, а в миг переезда уже занято: чужой файл цел, что бы полка туда ни клала.
@@ -61,128 +54,74 @@ fn squat_when_a_draft_appears(place: &Path, foreign: &[u8], is_over: &AtomicBool
 fn a_file_that_appeared_meanwhile_is_never_replaced() {
     const FOREIGN: &[u8] = b"from the cloud";
     let source = TempDir::new("shelves-squat-source");
-    // Файл побольше: пока его пишут, облако успевает.
-    let mut font = lettering::DEFAULT_FONT.to_vec();
-    font.resize(24 << 20, 0);
-    let table = format!("{CUBE}{}", "# слова автора\n".repeat(400_000));
-    fs::write(source.file("mono.ttf"), &font).unwrap();
-    fs::write(source.file("Warm.cube"), &table).unwrap();
-    // Облаку нужно успеть к каждой из трёх полок, и не раз.
-    let mut squatted = [0; 3];
-    let until = std::time::Instant::now() + Duration::from_secs(20);
-    let mut round = 0;
-    while squatted.iter().any(|times| *times < 3) && std::time::Instant::now() < until {
-        round += 1;
-        let folder = TempDir::new("shelves-squat");
-        let home = ShelvesHome::in_folder(folder.path());
-        let own = folder.file("data");
-        let out = folder.file("out");
-        fs::create_dir(&out).unwrap();
-        let export = Deed::Export {
-            what: Exported::Item {
-                shelf: ShelfName::Luts,
-                item: named("Warm.cube"),
-            },
-            into: out.clone(),
-        };
-        let deeds = [
-            (
-                own.join("effects/Warm.cube"),
-                import(ShelfName::Luts, source.file("Warm.cube"), IfTaken::Refuse),
-            ),
-            (
-                own.join("fonts/mono.ttf"),
-                import(ShelfName::Fonts, source.file("mono.ttf"), IfTaken::Refuse),
-            ),
-            (out.join("Warm.cube"), export),
-        ];
-        for ((place, deed), squatted) in deeds.into_iter().zip(&mut squatted) {
-            fs::create_dir_all(place.parent().unwrap()).unwrap();
-            if !own.join("effects/Warm.cube").exists() && place.starts_with(&out) {
-                fs::write(own.join("effects/Warm.cube"), &table).unwrap();
-            }
-            home.look_now();
-            let is_over = AtomicBool::new(false);
-            let (done, was_put) = std::thread::scope(|scope| {
-                let cloud = scope.spawn(|| squat_when_a_draft_appears(&place, FOREIGN, &is_over));
-                let done = act(&home, deed);
-                is_over.store(true, Ordering::Release);
-                (done, cloud.join().unwrap())
-            });
-            if was_put {
-                *squatted += 1;
-                let left = fs::read(&place).unwrap();
-                assert!(left == FOREIGN, "{round}: затёрт {}", place.display());
-                // Отказ или соседнее имя — но не успех на чужом месте.
-                let is_honest = match &done {
-                    Err(NotDone::Taken(_)) => true,
-                    Ok(done) => match &done.also {
-                        Also::Place(own) => *own != place,
-                        _ => done
-                            .item
-                            .as_ref()
-                            .is_some_and(|item| item.name != "mono.ttf"),
-                    },
-                    Err(_) => false,
-                };
-                assert!(is_honest, "{round}: {done:?}");
-            }
-        }
+    fs::write(source.file("mono.ttf"), lettering::DEFAULT_FONT).unwrap();
+    fs::write(source.file("Warm.cube"), CUBE).unwrap();
+    let folder = TempDir::new("shelves-squat");
+    let home = ShelvesHome::in_folder(folder.path());
+    let own = folder.file("data");
+    let out = folder.file("out");
+    for folder in [own.join("effects"), own.join("fonts"), out.clone()] {
+        fs::create_dir_all(folder).unwrap();
     }
-    assert!(
-        squatted.iter().all(|times| *times > 0),
-        "облако не успело, и проверять было нечего: {squatted:?}"
-    );
+    let table = own.join("effects/Warm.cube");
+    let export = Deed::Export {
+        what: Exported::Item {
+            shelf: ShelfName::Luts,
+            item: named("Warm.cube"),
+        },
+        into: out.clone(),
+    };
+    let import = |shelf, file| import(shelf, source.file(file), IfTaken::Refuse);
+    let deeds = [
+        (table.clone(), import(ShelfName::Luts, "Warm.cube")),
+        (
+            own.join("fonts/mono.ttf"),
+            import(ShelfName::Fonts, "mono.ttf"),
+        ),
+        (out.join("Warm.cube"), export),
+    ];
+    for (place, deed) in deeds {
+        let is_export = place.starts_with(&out);
+        if is_export {
+            // Наружу уходит своя таблица, а не то, что положило облако.
+            fs::write(&table, CUBE).unwrap();
+        }
+        home.look_now();
+        let was_put = squat_at_the_last_moment(&place, |place| {
+            fs::write(place, FOREIGN).unwrap();
+        });
+        let done = act(&home, deed);
+        let place = place.display();
+        assert!(was_put.load(Ordering::Acquire), "{place}: миг не случился");
+        let left = fs::read(place.to_string()).unwrap();
+        assert!(left == FOREIGN, "затёрт {place}");
+        // Отказ или соседнее имя — но не успех на чужом месте.
+        let is_honest = match &done {
+            Err(NotDone::Taken(_)) => true,
+            Ok(done) => match &done.also {
+                Also::Place(own) => own.display().to_string() != place.to_string(),
+                _ => done
+                    .item
+                    .as_ref()
+                    .is_some_and(|item| item.name != "mono.ttf"),
+            },
+            Err(_) => false,
+        };
+        assert!(is_honest, "{place}: {done:?}");
+    }
 }
 
-/// То же с папкой: переименование молча заменило бы чужую пустую папку. Щель здесь между двумя соседними вызовами, поэтому попадают в неё
-/// числом: облако каждый раз опаздывает по-разному.
+/// То же с папкой: переименование молча заменило бы чужую пустую папку.
 #[test]
 fn a_folder_that_appeared_meanwhile_is_never_replaced() {
-    let files = sample_files();
-    let folder = TempDir::new("shelves-squat-folder");
-    let mut squatted = 0;
-    let until = std::time::Instant::now() + Duration::from_secs(4);
-    for round in (0..).take_while(|_| std::time::Instant::now() < until) {
-        let shelf = folder.file(&round.to_string());
-        fs::create_dir(&shelf).unwrap();
-        let place = shelf.join("flare");
-        let is_over = AtomicBool::new(false);
-        let (put, was_put) = std::thread::scope(|scope| {
-            let cloud = scope.spawn(|| {
-                while !is_over.load(Ordering::Acquire) {
-                    // Черновик дописан: сейчас ему выберут место.
-                    let mut all = fs::read_dir(&shelf).unwrap().flatten();
-                    let is_ready = all.any(|draft| {
-                        let files = fs::read_dir(draft.path());
-                        files.is_ok_and(|files| files.count() > sample_files().shaders.len())
-                    });
-                    if is_ready {
-                        (0..round % 400).for_each(|_| std::hint::spin_loop());
-                        return fs::create_dir(&place).is_ok();
-                    }
-                }
-                false
-            });
-            let put = crate::effect_library::put_effect_folder(&shelf, "flare", &files);
-            is_over.store(true, Ordering::Release);
-            (put, cloud.join().unwrap())
-        });
-        if was_put {
-            squatted += 1;
-            assert_eq!(put.unwrap(), shelf.join("flare-2"), "{round}");
-            assert_eq!(
-                fs::read_dir(&place).unwrap().count(),
-                0,
-                "чужая папка пуста"
-            );
-        }
-        fs::remove_dir_all(&shelf).unwrap();
-    }
-    assert!(
-        squatted > 0,
-        "облако ни разу не успело, и проверять было нечего"
-    );
+    let shelf = TempDir::new("shelves-squat-folder");
+    let place = shelf.file("flare");
+    let was_put = squat_at_the_last_moment(&place, |place| fs::create_dir(place).unwrap());
+    let put = crate::effect_library::put_effect_folder(shelf.path(), "flare", &sample_files());
+    assert!(was_put.load(Ordering::Acquire), "миг не случился");
+    assert_eq!(put.unwrap(), shelf.file("flare-2"));
+    let foreign = fs::read_dir(&place).unwrap();
+    assert_eq!(foreign.count(), 0, "чужая папка пуста");
 }
 
 /// Шаблон прежнего имени программы и шаблон, который назвали его полным именем: на полке это двое, и правят того, кого назвали.
