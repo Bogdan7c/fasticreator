@@ -306,7 +306,7 @@ fn place(
     }
     own_files(host, &run, &files);
     let begin = || host.begin_publishing(&run, inputs);
-    match drafts::publish(files, begin, || run.placed_one(), || run.should_stop()) {
+    match drafts::publish(files, begin, || host.begin_next_file(&run)) {
         Ok(placed) => return Some((run, placed)),
         Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
         Err(NotPublished::Outdated) => finish_outdated(host, run),

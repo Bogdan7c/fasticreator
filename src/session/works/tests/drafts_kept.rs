@@ -639,7 +639,7 @@ fn half_of_the_files_is_not_left() {
     };
     let both = vec![ready(1), ready(2)];
     std::fs::write(place.piece(2), b"mine").unwrap();
-    let placed = drafts::publish(both, || Ok(()), || (), || false);
+    let placed = drafts::publish(both, || Ok(()), || Ok(()));
     let Err(kernel::NotPublished::Refused(refusal)) = placed else {
         panic!("место было занято");
     };
@@ -658,13 +658,14 @@ fn the_rest_of_the_files_hears_the_stop() {
         Box::new(draft.unwrap().seal().unwrap())
     };
     let all = (1..=3).map(ready).collect();
-    let moved = AtomicUsize::new(0);
-    let placed_one = || {
-        moved.fetch_add(1, Ordering::SeqCst);
+    let asked = AtomicUsize::new(0);
+    let next = || {
+        asked.fetch_add(1, Ordering::SeqCst);
+        Err(kernel::NotPublished::Stopped)
     };
-    let placed = drafts::publish(all, || Ok(()), placed_one, || true);
+    let placed = drafts::publish(all, || Ok(()), next);
     assert!(matches!(placed, Err(kernel::NotPublished::Stopped)));
-    assert_eq!(moved.into_inner(), 1);
+    assert_eq!(asked.into_inner(), 1);
     tidied(&book);
     assert_eq!(place.files(), Vec::<String>::new());
 }

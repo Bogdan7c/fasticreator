@@ -142,30 +142,24 @@ impl Drop for Placed {
 }
 
 /// Ставит готовое на место, когда разрешит `begin`. Не разрешили — черновики исчезают вместе с `drafts`. Не встал один или велели остановиться — убирают и те, что
-/// встали раньше: половины не бывает. О каждом вставшем говорят `placed_one`: зависшим переезд считают по одному файлу, а не по всем вместе.
+/// встали раньше: половины не бывает. На каждый следующий спрашивают разрешения у `next`: и «Стоп» между ними слышат, и зависшим считают один файл, а не все вместе.
 pub(super) fn publish(
     drafts: Vec<Box<dyn Draft>>,
     begin: impl FnOnce() -> Result<(), NotPublished>,
-    placed_one: impl Fn(),
-    should_stop: impl Fn() -> bool,
+    next: impl Fn() -> Result<(), NotPublished>,
 ) -> Result<Vec<Placed>, NotPublished> {
     begin()?;
     let mut placed = Vec::new();
     for draft in drafts {
         // Первый встаёт всегда: разрешили именно это, и «Стоп» после разрешения его уже не касается.
-        let next = if !placed.is_empty() && should_stop() {
-            Err(NotPublished::Stopped)
-        } else {
-            draft.publish().map_err(NotPublished::Refused)
-        };
-        match next {
+        let may_go = if placed.is_empty() { Ok(()) } else { next() };
+        match may_go.and_then(|()| draft.publish().map_err(NotPublished::Refused)) {
             Ok(next) => placed.push(next),
             Err(why) => {
                 Placed::take_back_all(placed);
                 return Err(why);
             }
         }
-        placed_one();
     }
     Ok(placed)
 }

@@ -249,21 +249,21 @@ impl Shared {
             if self.is_over() {
                 return;
             }
-            let looked = self.crew.look(Instant::now());
+            let now = Instant::now();
+            let looked = self.crew.look(now);
             let Some(host) = self.host.upgrade() else {
                 return;
             };
-            for stuck in looked.stuck {
-                if self.crew.give_up_on(&host, stuck) {
-                    let job = stuck.job.0;
-                    eprintln!("Работа {job} не останавливается, и её больше не ждут");
-                }
+            let (abandoned, again_in) = self.crew.give_up_on_all(&host, looked, now);
+            for job in abandoned {
+                let job = job.0;
+                eprintln!("Работа {job} не останавливается, и её больше не ждут");
             }
             if let Err(error) = self.fill_places() {
                 eprintln!("Новый поток на место зависшего не встал: {error}");
             }
             self.tell_who_serves(&host, &mut stuck);
-            asleep = looked.again_in.unwrap_or(ASLEEP);
+            asleep = again_in.unwrap_or(ASLEEP);
         }
     }
 

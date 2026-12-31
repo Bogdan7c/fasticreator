@@ -231,8 +231,7 @@ impl<'a> Underway<'a> {
     pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
         let begin = || self.host.begin_publishing(self.run, self.inputs);
-        let should_stop = || self.should_stop();
-        let done = drafts::publish(drafts, begin, || self.run.placed_one(), should_stop);
+        let done = drafts::publish(drafts, begin, || self.host.begin_next_file(self.run));
         match done {
             Err(NotPublished::Outdated) => {
                 self.leave_outdated();

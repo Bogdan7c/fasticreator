@@ -542,7 +542,7 @@ fn a_verdict_on_one_move_does_not_touch_the_next() {
         assert_eq!(answer, Unawaited::GoesOn, "{why}");
         assert!(!run.should_stop(), "{why}");
     };
-    run.placed_one();
+    desk.host.begin_next_file(&run).unwrap();
     goes_on("встал один файл, едет другой");
     desk.host.end_publishing(&run);
     goes_on("переезд кончился");
@@ -553,6 +553,28 @@ fn a_verdict_on_one_move_does_not_touch_the_next() {
     let second = Overdue::Move(run.stop_flag().moving().unwrap());
     let answer = desk.host.stop_waiting_for_job(job, second);
     assert_eq!(answer, Unawaited::Over);
+    // Решено: очнувшийся следующего файла уже не поставит.
+    let next = desk.host.begin_next_file(&run);
+    assert_eq!(next, Err(NotPublished::Stopped));
+}
+
+/// Следующий файл ставят, только пока ставят: не начали, кончили или велели остановиться — нельзя.
+#[test]
+fn the_next_file_needs_a_permission_too() {
+    let (desk, _, _) = desk();
+    let ann = desk.editor("ann");
+    let job = order(&ann, "many files");
+    let run = start(&desk);
+    let next = || desk.host.begin_next_file(&run);
+    assert_eq!(next(), Err(NotPublished::Stopped), "ещё не начали");
+    desk.host.begin_publishing(&run, &inputs).unwrap();
+    assert_eq!(next(), Ok(()));
+    desk.session.cancel_job(desk.window, job).unwrap();
+    let before = run.stop_flag().moving();
+    assert_eq!(next(), Err(NotPublished::Stopped), "велели остановиться");
+    assert_eq!(run.stop_flag().moving(), before, "следующий не начался");
+    desk.host.end_publishing(&run);
+    assert_eq!(next(), Err(NotPublished::Stopped), "кончили");
 }
 
 /// Диск завис прямо на переезде: работу кончают без исполнителя и честно говорят, что чем кончилось, не знает никто. А тот, кого перестали ждать раньше,
