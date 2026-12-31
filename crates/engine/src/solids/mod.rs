@@ -48,7 +48,6 @@ mod waves;
 mod weather;
 mod works;
 
-pub(crate) use failure::FAILED;
 #[cfg(any(test, feature = "test-support"))]
 pub use failure::on_purpose;
 pub(super) use films::Look;

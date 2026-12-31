@@ -6,14 +6,11 @@ use super::{
     actor::moment_of,
     track::{Course, REEL_STEPS},
 };
-use crate::model::time::Time;
+use crate::{black_box::PHYSICS_FAILED, model::time::Time};
 use media_engine::error::EngineError;
 use physics::PhysicsError;
 use std::ops::Range;
-use trace::{Causes, Label, Level, Subsystem, Value};
-
-pub(crate) static FAILED: Label = Label::new(Subsystem::Physics, Level::Events, "physics.failed")
-    .with_values(&["because", "done_steps", "steps"]);
+use trace::{Causes, Value};
 
 /// Почему расчёт не вышел.
 #[derive(Debug, thiserror::Error)]
@@ -101,7 +98,7 @@ pub(super) fn settle(course: &Course, error: &WorkError, causes: &Causes) {
     let all = progress.layout().map_or(0, |layout| layout.steps());
     drop(progress);
     course.give_up();
-    trace::event(&FAILED)
+    trace::event(&PHYSICS_FAILED)
         .caused_by_all(causes)
         .value(Value::code(error.code()))
         .value(Value::count(done as u64))

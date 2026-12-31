@@ -17,6 +17,7 @@ pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
 pub use recorder::{DiskState, FragmentId, Settings, Status};
+pub(crate) use signals::PHYSICS_FAILED;
 pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subject_of};
 
 use desk::{Answer, Desk, Job};
