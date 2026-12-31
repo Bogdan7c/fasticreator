@@ -12,6 +12,7 @@ use crate::{
         ids::ClipId,
         media::{MediaSourceSpec, MediaStreams},
     },
+    state::last_choice::LastChoice,
 };
 use egui::{Event, Key, Modifiers, Pos2};
 use egui_kittest::kittest::Queryable as _;
@@ -228,4 +229,43 @@ fn escape_after_delete_in_one_frame_does_not_move_delete_to_the_clip() {
     let document = window.app().document();
     assert!(document.clip(clip).is_some(), "стёрт клип вместо булавки");
     assert!(places(&window, clip).is_empty(), "булавка цела");
+}
+
+/// Кнопка «Delete» на полке таймлайна. Подсказка кнопки называет и клавиши.
+fn delete_button(window: &Window) -> Pos2 {
+    let button = window.harness.get_by_label_contains("Delete (");
+    button.rect().center()
+}
+
+/// Два щелчка в разных местах, пришедшие разом: оба остаются там, где сделаны, и кнопка стирает выбранное первым.
+#[test]
+fn a_marker_clicked_before_the_delete_button_in_one_frame_is_what_goes() {
+    let mut desk = Desk::new();
+    let marker = click(desk.on_marker);
+    let button = click(delete_button(&desk.window));
+    at_once(&mut desk.window, &[marker, button]);
+    assert_eq!(desk.standing(), [true, true], "стёрт клип");
+    assert_eq!(desk.markers(), 0, "маркер цел");
+}
+
+#[test]
+fn a_clip_clicked_before_the_delete_button_in_one_frame_is_what_goes() {
+    let mut desk = Desk::new();
+    let second = click(desk.on_half[1]);
+    let button = click(delete_button(&desk.window));
+    at_once(&mut desk.window, &[second, button]);
+    assert_eq!(desk.standing(), [true, false]);
+}
+
+/// Щёлкнули и только повели мышь к кнопке: щелчок не переезжает на неё вслед за указателем.
+#[test]
+fn a_click_stays_where_it_was_made_when_the_pointer_moves_on() {
+    let mut desk = Desk::new();
+    let marker = click(desk.on_marker);
+    let moved = vec![Event::PointerMoved(delete_button(&desk.window))];
+    at_once(&mut desk.window, &[marker, moved]);
+    assert_eq!(desk.standing(), [true, true], "стёрт клип");
+    assert_eq!(desk.markers(), 1, "стёрт маркер");
+    let last = desk.app().state.last_choice();
+    assert!(matches!(last, LastChoice::Marker(_)), "{last:?}");
 }

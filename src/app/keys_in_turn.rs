@@ -1,13 +1,17 @@
-//! Стирающая клавиша читается в свой черёд.
+//! Стирающая клавиша и щелчок в новом месте читаются в свой черёд.
 //!
 //! Медленный кадр приносит несколько нажатий разом, а окно разбирает их не в порядке прихода: Escape раньше сочетаний, сочетания раньше
 //! щелчков по панелям, а сами сочетания в порядке своей таблицы. Щёлкнули по метке и нажали Delete — стирался клип, выбранный до метки.
 //! Поэтому Delete и Cut получают кадр, в котором кроме них никто ничего не выбирает, и приходят после кадра, в котором выбранное к ним
 //! успели нарисовать. Нажатое позже ждёт вместе с ними, и порядок нажатий не меняется.
 //!
+//! Со щелчками то же: egui за кадр смотрит на одно место указателя, последнее, и щелчок по метке с щелчком по кнопке «Delete» разом
+//! оба достались бы кнопке. Поэтому всё, что уводит указатель от отпущенной кнопки, ждёт следующего кадра. Щелчки в одном месте идут
+//! вместе: из них складываются двойной и тройной, egui считает их по времени кадра, а цель у них одна.
+//!
 //! Крючок ввода egui — единственное место, где это можно сделать: щелчки egui разбирает до того, как окно получает слово.
 use crate::ui::editor_request::erases_chosen;
-use egui::{Context, Event, Key, RawInput};
+use egui::{Context, Event, Key, Pos2, RawInput};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -38,9 +42,20 @@ struct Turn {
 
 impl Turn {
     /// `held` — клавиши, которые уже держат: повтор удерживаемой egui отмечает позже нас, а он ничего не выбирает и не стирает.
-    fn of(events: &[Event], mut held: HashSet<Key>, has_just_chosen: bool) -> Self {
+    /// `click_reach` — насколько указатель может отойти от щелчка и остаться в том же месте; это мера самого egui.
+    fn of(
+        events: &[Event],
+        mut held: HashSet<Key>,
+        has_just_chosen: bool,
+        click_reach: f32,
+    ) -> Self {
         let (mut chooses, mut erases) = (false, false);
+        // Место, где в этом кадре отпустили кнопку мыши.
+        let mut released_at = None;
         for (length, event) in events.iter().enumerate() {
+            if leaves_the_click(event, released_at, click_reach) {
+                return Self { length, chooses };
+            }
             match weight(event, &mut held) {
                 Weight::Erases if has_just_chosen || chooses || erases => {
                     return Self { length, chooses };
@@ -50,10 +65,28 @@ impl Turn {
                 Weight::Chooses => chooses = true,
                 Weight::Passes => {}
             }
+            if let Event::PointerButton {
+                pos,
+                pressed: false,
+                ..
+            } = event
+            {
+                released_at = Some(*pos);
+            }
         }
         let length = events.len();
         Self { length, chooses }
     }
+}
+
+/// Уводит ли событие указатель от щелчка этого кадра: тогда щелчок разбирают без него.
+fn leaves_the_click(event: &Event, released_at: Option<Pos2>, click_reach: f32) -> bool {
+    let (Event::PointerMoved(pos) | Event::PointerButton { pos, .. } | Event::Touch { pos, .. }) =
+        event
+    else {
+        return false;
+    };
+    released_at.is_some_and(|click| click.distance(*pos) > click_reach)
 }
 
 fn weight(event: &Event, held: &mut HashSet<Key>) -> Weight {
@@ -89,7 +122,8 @@ impl egui::Plugin for KeysInTurn {
         let mut events = std::mem::take(&mut self.waiting);
         events.append(&mut input.events);
         let held = context.input(|input| input.keys_down.iter().copied().collect());
-        let turn = Turn::of(&events, held, self.has_just_chosen);
+        let click_reach = context.options(|options| options.input_options.max_click_dist);
+        let turn = Turn::of(&events, held, self.has_just_chosen, click_reach);
         self.waiting = events.split_off(turn.length);
         self.has_just_chosen = turn.chooses;
         if !self.waiting.is_empty() {
@@ -113,6 +147,9 @@ pub(super) fn is_waiting(context: &Context) -> bool {
     waiting.unwrap_or(false)
 }
 
+#[cfg(test)]
+#[path = "keys_in_turn_clicks_tests.rs"]
+mod clicks_tests;
 #[cfg(test)]
 #[path = "keys_in_turn_tests.rs"]
 mod tests;
