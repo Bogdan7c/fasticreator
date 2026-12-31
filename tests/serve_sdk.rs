@@ -122,7 +122,8 @@ fn an_action_right_after_opening_is_not_refused() {
     let client = service.connect(&helper).unwrap();
     for turn in 0..40 {
         let next = if turn % 2 == 0 { &film } else { &other };
-        let input = json!({ "path": next, "unsaved": "discard" });
+        let work = client.situation().unwrap().work;
+        let input = json!({ "path": next, "unsaved": "discard", "work": work });
         client.act("project.open", input).unwrap();
         let saved = client.act("project.save", json!({}));
         saved.unwrap_or_else(|error| panic!("после открытия номер {turn}: {error}"));

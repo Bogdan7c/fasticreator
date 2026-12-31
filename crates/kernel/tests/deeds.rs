@@ -25,8 +25,8 @@ use std::{
 struct Busy {
     is_busy: AtomicBool,
     done: AtomicU32,
-    /// О каком проекте и о какой его работе просили в последний раз.
-    about: Mutex<Option<Parting>>,
+    /// О каком проекте просили в последний раз.
+    about: Mutex<Option<ProjectTurn>>,
 }
 
 const EXPORT: &str = "export.start";
@@ -46,7 +46,7 @@ impl Actions for Busy {
     }
 
     fn perform(&self, asked: &Asked, _: &str, _: &Value) -> Result<Acted, Refusal> {
-        *self.about.lock().unwrap() = Some(Parting::losing(asked.project, asked.work));
+        *self.about.lock().unwrap() = Some(asked.project);
         let done = self.done.fetch_add(1, Ordering::SeqCst) + 1;
         Ok(Acted::Done(json!(done)))
     }
@@ -98,8 +98,8 @@ fn an_action_decided_in_the_former_project_is_not_done_in_the_next() {
     ann.act_seeing(seen, "now", EXPORT, json!({})).unwrap();
 }
 
-/// Просьба пришла, а проект сменили или поправили, пока её рассматривали. Программа либо вовсе не берётся за неё, либо знает, о каком проекте и о
-/// какой его работе просили: сама она спросить об этом уже опоздала.
+/// Просьба пришла, а проект сменили или поправили, пока её рассматривали. Программа либо вовсе не берётся за неё, либо знает,
+/// о каком проекте просили: сама она спросить об этом уже опоздала.
 #[test]
 fn a_deed_knows_what_it_was_asked_about_whatever_happens_meanwhile() {
     type Meanwhile = fn(&Host, &Client);
@@ -112,7 +112,7 @@ fn a_deed_knows_what_it_was_asked_about_whatever_happens_meanwhile() {
             let actions = program.clone();
             let (desk, cut) = desk_with_cuts(film(), settings(), |own| Ports { actions, ..own });
             let ann = desk.editor("ann");
-            let (seen, was) = (ann.situation().event, desk.host.parting_with_all());
+            let (seen, was) = (ann.situation().event, desk.host.project_turn());
             let (host, bob) = (desk.host.clone(), desk.editor("bob"));
             cut.before_entry(entry, move || meanwhile(&host, &bob));
             let answer = ann.act_seeing(seen, "night", EXPORT, json!({}));

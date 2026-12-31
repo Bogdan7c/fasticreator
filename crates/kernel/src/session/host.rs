@@ -277,7 +277,9 @@ impl Host {
             if is_kept || is_agreed {
                 return Ok(());
             }
-            Err(Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED))
+            let refusal =
+                Refusal::new(RefusalCode::NotAllowedHere).because(reasons::PROJECT_UNSAVED);
+            Err(refusal.with("work", inside.branches.work_version().0))
         })
     }
 

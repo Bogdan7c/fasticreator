@@ -2343,13 +2343,18 @@
               "type": "array"
             },
             "revision": {"$ref":"#/$defs/Revision"},
-            "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            "variant": {"format":"uint64","minimum":0,"type":"integer"},
+            "work": {
+              "$ref": "#/$defs/WorkVersion",
+              "description": "Версия всей работы. Её называют, соглашаясь потерять несохранённое (`project.open`, `project.new`)."
+            }
           },
           "required": [
             "project",
             "variant",
             "revision",
             "event",
+            "work",
             "file",
             "can_undo",
             "can_redo",
@@ -2484,6 +2489,12 @@
           "description": "Часть снимка: по ней решают, перечитывать ли его.",
           "enum": ["place","player","range","chosen","open","tools","export","busy"],
           "type": "string"
+        },
+        "WorkVersion": {
+          "description": "До какого места дошла работа над проектом во всех ветках: растёт с каждой правкой и переменой самих веток. Согласие\nпотерять то, чего нет в файле, называет это число из обстановки.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "Written": {
           "description": "Чья запись мешает.",
@@ -3322,7 +3333,7 @@
     "player.nothing_to_play": "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.",
     "project.not_named": "Проект ещё не записывали. Имя файла даёт project.save_as.",
     "project.replaced": "Открыт другой проект. Номера объектов и версий прежнего к нему не относятся.",
-    "project.unsaved": "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard. Согласие — о той работе, что была, когда просьба пришла: сделали за это время ещё что-то — нужно новое.",
+    "project.unsaved": "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard и work — версия работы из situation, которую вы видели (в отказе она тоже названа). Сделали после неё ещё что-то — нужно новое согласие.",
     "range.empty": "Конец отрезка не позже начала.",
     "range.nothing_to_cut": "В выделенном времени нечего вырезать.",
     "range.out_of_order": "Отрезки идут не по порядку или заходят друг на друга.",

@@ -31,7 +31,7 @@ pub use event::{Event, EventBody, Topic};
 pub use ids::{
     BadObjectId, ClientId, ClientName, ConnectorId, EventNumber, FormatId, GestureId, JobId,
     LookId, ObjectId, ObjectKind, OperationId, OutOfRange, Place, ProjectId, QuestionId, RequestId,
-    ResourceId, Revision, Sequence, SessionId, VariantId,
+    ResourceId, Revision, Sequence, SessionId, VariantId, WorkVersion,
 };
 pub use job::{InputVersions, Job, JobCost, JobInput, JobLimits, JobState, Priority};
 pub use knock::{BadSecret, Knock, Secret};

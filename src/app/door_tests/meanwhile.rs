@@ -4,6 +4,7 @@ use crate::{
     model::{project::Project, settings::ProjectSettings},
     session::project::Next,
 };
+use client::Client;
 use std::sync::mpsc::{Receiver, channel};
 
 /// Диалог, в котором место для проекта выберут, когда скажут.
@@ -54,9 +55,11 @@ fn what_a_person_did_since_a_program_asked_is_not_thrown_away() {
     mark(&helper, "1s").unwrap();
     bench.window.settle();
     let marks = bench.markers();
-    let discard = json!({ "unsaved": "discard" });
+    let discard =
+        |helper: &Client| json!({ "unsaved": "discard", "work": helper.situation().unwrap().work });
+    let decided = discard(&helper);
     let refused = std::thread::scope(|scope| {
-        let asking = scope.spawn(|| helper.act("project.new", discard.clone()));
+        let asking = scope.spawn(|| helper.act("project.new", decided));
         let until = Instant::now() + PATIENCE;
         let app = bench.window.app();
         while app.errands.waiting() == 0 {
@@ -75,8 +78,9 @@ fn what_a_person_did_since_a_program_asked_is_not_thrown_away() {
         Some(reasons::PROJECT_UNSAVED)
     );
     assert_eq!(bench.markers(), marks + 1);
-    // Теперь программа знает и о ней.
-    bench.act(&helper, "project.new", discard).unwrap();
+    // Посмотрев заново, программа знает и о ней.
+    let decided = discard(&helper);
+    bench.act(&helper, "project.new", decided).unwrap();
     assert_eq!(bench.markers(), 0);
 }
 

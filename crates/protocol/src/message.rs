@@ -3,7 +3,7 @@ use crate::{
     Availability, Bytes, Capability, ClientId, ClientName, Delivery, Edit, Event, EventNumber,
     GestureId, Grant, Job, Knock, Lease, ObjectId, OperationId, Participant, Place, Preview,
     ProjectId, Question, Receipt, Refusal, RefusalNote, RequestId, ResourceId, Revision, SessionId,
-    Topic, VariantId, VariantVersion,
+    Topic, VariantId, VariantVersion, WorkVersion,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -177,6 +177,8 @@ pub struct Situation {
     pub revision: Revision,
     /// Событие, после которого подписка ничего не упустит.
     pub event: EventNumber,
+    /// Версия всей работы. Её называют, соглашаясь потерять несохранённое (`project.open`, `project.new`).
+    pub work: WorkVersion,
     pub file: FileState,
     /// Почему в файл сейчас не записать: имя из общего словаря, как в событии `file_trouble`. `None` — ничто не мешает.
     #[serde(default, skip_serializing_if = "Option::is_none")]

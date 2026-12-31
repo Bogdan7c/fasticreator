@@ -60,8 +60,14 @@ impl Table {
     }
 }
 
+/// Открывает, соглашаясь потерять то, что в проекте есть сейчас.
+fn discarding(client: &Client, path: &Path) -> Value {
+    let work = client.situation().unwrap().work;
+    json!({ "path": path, "unsaved": "discard", "work": work })
+}
+
 fn open(client: &Client, path: &Path) {
-    let input = json!({ "path": path, "unsaved": "discard" });
+    let input = discarding(client, path);
     client.act("project.open", input).unwrap();
 }
 
@@ -122,13 +128,13 @@ fn a_decision_to_discard_belongs_to_the_project_it_was_made_about() {
     open(&client, &table.mine);
     mark(&client, "3s").unwrap();
     let decided_at = client.situation().unwrap().event;
+    let input = discarding(&client, &table.mine);
     person_takes_over(&person, &table.theirs);
     let theirs = person.situation().unwrap();
     // Соседний поток той же программы читает положение: библиотека считает новый проект увиденным.
     client.situation().unwrap();
 
-    let input = json!({ "path": table.mine, "unsaved": "discard" });
-    let late = client.act_seeing(decided_at, "project.open", input.clone());
+    let late = client.act_seeing(decided_at, "project.open", input);
     assert_eq!(reason(late), "project.replaced");
     let now = person.situation().unwrap();
     assert_eq!(
@@ -138,6 +144,7 @@ fn a_decision_to_discard_belongs_to_the_project_it_was_made_about() {
     );
     // Решив заново, по увиденному теперь, программа открывает своё.
     let seen = client.situation().unwrap().event;
+    let input = discarding(&client, &table.mine);
     client.act_seeing(seen, "project.open", input).unwrap();
     drop((client, person));
     assert!(service.stop().status.success());
@@ -203,9 +210,11 @@ fn the_answer_to_open_names_its_own_event() {
     let service = table.machine.serve(None);
     let person = service.connect(&table.person).unwrap();
     let mut raw = Raw::come(&service.address, &table.helper);
-    let seen = raw.ask(json!({ "do": "situation" }))["situation"]["event"].clone();
+    let situation = raw.ask(json!({ "do": "situation" }))["situation"].clone();
+    let seen = situation["event"].clone();
 
-    let input = json!({ "path": table.mine, "unsaved": "discard" });
+    let work = situation["work"].clone();
+    let input = json!({ "path": table.mine, "unsaved": "discard", "work": work });
     let opened = raw.act("project.open", &seen, input);
     let event = opened["output"]["event"].clone();
     assert!(event.is_u64(), "{opened}");

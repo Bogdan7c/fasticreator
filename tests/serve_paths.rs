@@ -35,9 +35,10 @@ fn save_as(client: &Client, path: &Path) -> Result<Value, Error> {
 }
 
 fn open(client: &Client, path: &Path) -> Result<Value, Error> {
+    let work = client.situation().unwrap().work;
     client.act(
         "project.open",
-        json!({ "path": path, "unsaved": "discard" }),
+        json!({ "path": path, "unsaved": "discard", "work": work }),
     )
 }
 

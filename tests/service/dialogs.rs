@@ -22,18 +22,20 @@ const SECRET: &str = "fcreator_this-one-is-only-an-example";
 /// «Здесь будет ваше».
 const ANYTHING: &str = "…";
 
-/// Что считают с начала: номера событий и версии документа. Каждый запуск службы начинает оба счёта со своих случайных чисел,
+/// Что считают с начала: номера событий, версии документа и версии всей работы. Каждый запуск службы начинает счёты со своих случайных чисел,
 /// поэтому в разговорах они написаны так, будто начаты с нуля.
 #[derive(Clone, Copy)]
 enum Count {
     Events,
     Revisions,
+    Work,
 }
 
 /// Под каким именем ответа лежит номер какого счёта.
 fn counted_by(name: &str) -> Option<Count> {
     match name {
         "revision" => Some(Count::Revisions),
+        "work" => Some(Count::Work),
         name if EVENT_NUMBERS.contains(&name) => Some(Count::Events),
         _ => None,
     }
@@ -104,7 +106,7 @@ struct Learned {
     /// Номер взятой аренды: в разговоре на его месте стоит «…».
     lease: Value,
     /// С каких чисел служба начала счёты: узнают по первым номерам, названным в описании. По порядку [`Count`].
-    counted_from: [Option<u64>; 2],
+    counted_from: [Option<u64>; 3],
 }
 
 impl Learned {
@@ -152,6 +154,7 @@ impl Learned {
             self.shift(number, count);
         }
         self.shift(message.pointer_mut("/input/at"), Count::Revisions);
+        self.shift(message.pointer_mut("/input/work"), Count::Work);
         let named = [
             ("/resume/session", &self.session),
             ("/seen", &self.event),

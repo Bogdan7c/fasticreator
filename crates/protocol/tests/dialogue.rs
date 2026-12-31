@@ -279,6 +279,7 @@ fn every_answer_survives_the_wire() {
                 variant: VariantId(1),
                 revision: Revision(14),
                 event: EventNumber(40),
+                work: WorkVersion(17),
                 file: FileState::Unsaved,
                 file_trouble: Some("file.changed_outside".to_owned()),
                 can_undo: true,
