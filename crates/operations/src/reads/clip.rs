@@ -29,13 +29,12 @@ use document::model::{
     clip_style::StyleEdit,
     difference::DocumentObject,
     frame_place::OwnPlace,
-    ids::TrackId,
+    ids::{ClipId, TrackId},
     keyframe::{ClipKeyframes, StyleParameter},
     pins::Pins as ModelPins,
-    project::{Clip, ClipContent, ClipMotion},
+    project::{Clip, ClipContent, ClipMotion, Project},
     text::TextRoom,
 };
-use property::Id;
 use protocol::ObjectId;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -309,10 +308,16 @@ pub struct ClipView {
     /// Кому клип принадлежит.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub belonging: Option<BelongingView>,
+    /// Кто лежит внутри этого клипа, прямо или через других: состав группы, титр при плашке.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<ObjectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beside: Option<Beside>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matte: Option<Matte>,
+    /// Для каких клипов этот — маска. Виден ли он сам, говорит `matte.shows_source` у них.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<ObjectId>,
     /// За каким предметом клип едет.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<Follow>,
@@ -367,8 +372,10 @@ fn whole_look(clip: &Clip) -> Look {
 }
 
 impl ClipView {
-    /// `format` — формат кадра, из которого клип читают.
-    pub(crate) fn of(clip: &Clip, track: TrackId, format: Option<Id>) -> Self {
+    pub(crate) fn of(project: &Project, clip: &Clip, track: TrackId) -> Self {
+        let format = project.place().format;
+        let name = |clip: ClipId| object_name(DocumentObject::Clip(clip));
+        let cut = project.cut_by(clip.id());
         let own = format.and_then(|format| clip.frames().own(format));
         Self {
             clip: object_name(DocumentObject::Clip(clip.id())),
@@ -406,8 +413,14 @@ impl ClipView {
             steadiness: clip.steadiness().map(Steadiness::write),
             link: link_of(clip),
             belonging: clip.belonging().map(BelongingView::of),
+            members: project
+                .members_of(clip.id())
+                .into_iter()
+                .map(name)
+                .collect(),
             beside: clip.beside().map(Beside::write),
             matte: clip.matte().map(Matte::write),
+            cuts: cut.into_iter().map(|cut| name(cut.id())).collect(),
             follow: clip.follow().map(Follow::write),
             effects: StackView::of(clip.effects()),
             masks: mask_names(clip.masks().masks()),

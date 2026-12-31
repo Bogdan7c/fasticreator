@@ -10,6 +10,7 @@
 //! | `montages` | Монтаж одной версии, собранный так, как для файла, и чего ему не хватает |
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
 //! | `measures` | Чтения о картинке и звуке числами: `color.path`, `color.scopes`, `sound.measure`, `sound.events`, `sound.route` |
+//! | `findings` | Что в проекте не в порядке (`project.problems`) и что слышат движения (`motion.heard`) |
 //! | `pictures`, `sound_works` | Чего просят у мастера кадров и у мастера звука: ресурс или числа |
 //! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
@@ -18,6 +19,7 @@
 //! заводит второго, и делят они только видеокарту.
 pub mod diagnostics;
 pub mod exports;
+mod findings;
 mod frames;
 pub mod input;
 mod measures;
@@ -30,6 +32,7 @@ mod studio;
 mod tests;
 mod workshop;
 
+pub use findings::Findings;
 pub use frames::SharedFrame;
 pub use montages::awaited_by;
 pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};

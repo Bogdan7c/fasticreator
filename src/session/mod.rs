@@ -30,6 +30,7 @@ pub use settings::ClientSettings;
 use crate::model::project::Project;
 use crate::{
     editor::HistoryLimits,
+    engine::ports::Findings,
     identity::{SystemIdentities, random_count_start},
     model::identity::IdentitySource,
 };
@@ -127,6 +128,7 @@ pub fn start(
     let mut all_readings: Vec<Arc<dyn Readings>> = vec![
         engine.diagnostics.clone(),
         engine.resources.clone(),
+        Arc::new(Findings),
     ];
     all_readings.extend(program.readings);
     let ports = Ports {

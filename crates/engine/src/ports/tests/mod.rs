@@ -2,6 +2,7 @@
 mod branches;
 mod diagnostics;
 mod exports;
+mod findings;
 mod frames;
 mod hearing;
 mod measures;
@@ -192,6 +193,7 @@ impl Bench {
             readings: Arc::new(AllOwn(vec![
                 diagnostics.clone(),
                 resources.clone(),
+                Arc::new(Findings),
             ])),
         };
         let opened = Opened {

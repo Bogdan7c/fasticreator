@@ -11,7 +11,7 @@ use operations::{
     Answer, Query, Shelf, answer, hide_content,
     language::{COMMON_READING_REFUSALS, fits_output},
 };
-use protocol::{ObjectId, Page, Refusal};
+use protocol::{Command, ObjectId, Page, Refusal};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -294,6 +294,65 @@ fn a_clip_is_read_as_its_place_shows_it() {
     assert_eq!(other["look"]["position_x"], 40.0);
     assert!(main.get("format").is_none());
     assert_eq!(other["format"]["parts"], json!(["position"]));
+}
+
+/// Состав группы и то, кого вырезает маска, записаны у других клипов. Читают их у самой группы и у самой маски.
+#[test]
+fn a_group_names_its_members_and_a_mask_the_clips_it_cuts() {
+    let demo = Demo::new();
+    let [one, another] = ["clip:5", "clip:6"].map(|clip| demo.name(clip));
+    let gathered = json!({
+        "clips": [one, another],
+        "at": "1s",
+        "middle": { "x": 0.0, "y": 0.0 },
+    });
+    let edited = |edit: Command| run(&demo.project, &[edit]).unwrap().document;
+    let grouped = edited(command("group.make", gathered));
+    let whole =
+        |project: &Project, clip: &str| read(project, "object.get", &json!({ "object": clip }));
+    let group = whole(&grouped, one)["belonging"]["pieces"][0].clone();
+    let group = group.as_str().unwrap();
+    let mut members = whole(&grouped, group)["members"]
+        .as_array()
+        .unwrap()
+        .clone();
+    members.sort_by_key(Value::to_string);
+    assert_eq!(members, [json!(one), json!(another)]);
+
+    let cut = demo.name("clip:1");
+    let masked = json!({ "clip": cut, "matte": { "pieces": [another], "reading": "shape" } });
+    let masked = edited(command("clip.set_matte", masked));
+    assert_eq!(whole(&masked, another)["cuts"], json!([cut]));
+    assert!(whole(&masked, one).get("cuts").is_none());
+}
+
+/// Общее ли у клипов содержимое, говорит сама графика: она называет всех, кто её показывает.
+#[test]
+fn a_graphic_names_every_clip_that_shows_it() {
+    let demo = Demo::new();
+    let graphics = read(&demo.project, "graphic.list", &json!({}));
+    let mut shared = 0;
+    for graphic in graphics.as_array().unwrap() {
+        let named: Vec<&str> = graphic["clips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        shared += named.len();
+        for clip in named {
+            let own = demo.project.clips_everywhere().find(|own| {
+                let id = own.id().value();
+                clip == format!("clip:{id}")
+            });
+            let compound = own.unwrap().compound().unwrap().value();
+            assert_eq!(graphic["graphic"], format!("compound:{compound}"));
+        }
+    }
+    let shown = demo.project.clips_everywhere();
+    let shown = shown.filter(|clip| clip.compound().is_some()).count();
+    assert!(shown > 1, "демо должно показывать графику");
+    assert_eq!(shared, shown);
 }
 
 /// Без права на содержимое в ответах не остаётся ни одного слова, названия или пути человека.
