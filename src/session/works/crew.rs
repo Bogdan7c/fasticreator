@@ -10,7 +10,7 @@ use super::{
     helpers::Helpers,
     row::{AtOnce, Staff},
 };
-use kernel::{Host, JobRun, StopFlag, Unawaited};
+use kernel::{Host, JobRun, Overdue, StopFlag, Unawaited};
 use protocol::JobId;
 use std::{
     sync::{
@@ -64,32 +64,26 @@ struct Busy {
     job: JobId,
     stop: StopFlag,
     helpers: Arc<Helpers>,
-    /// Чего от него ждут и с какого мига.
-    awaited: Option<(Awaited, Instant)>,
-}
-
-/// Чего ждут от потока. Чтение или расчёт длятся сколько угодно, пока не велели остановиться, а это — мгновения.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Awaited {
-    ToStop,
-    /// Поставит на место готовое, вот это по счёту: зависнуть диск может и на переезде.
-    ToPublish(u64),
+    /// Чего от него ждут и с какого мига. Чтение или расчёт длятся сколько угодно, пока не велели остановиться, а это — мгновения.
+    awaited: Option<(Overdue, Instant)>,
 }
 
 impl Busy {
-    fn awaited(&self) -> Option<Awaited> {
+    fn awaited(&self) -> Option<Overdue> {
         if self.stop.is_raised() {
-            return Some(Awaited::ToStop);
+            return Some(Overdue::Stop);
         }
-        self.stop.publishing().map(Awaited::ToPublish)
+        // Зависнуть диск может и на переезде.
+        self.stop.moving().map(Overdue::Move)
     }
 }
 
-/// Тот, на кого вышло всё терпение, и работа, на которой он стоит.
+/// Тот, на кого вышло всё терпение, работа, на которой он стоит, и чего от него не дождались.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stuck {
     hand: Hand,
     pub job: JobId,
+    overdue: Overdue,
 }
 
 /// Что заметил смотритель.
@@ -105,7 +99,7 @@ struct Hands {
     /// Последний выданный номер.
     last: u64,
     places: Vec<Place>,
-    /// Программа заканчивает: помощников больше не заводят.
+    /// Программа заканчивает: ни потоков, ни помощников больше не заводят.
     is_closing: bool,
 }
 
@@ -148,11 +142,12 @@ impl Crew {
 
     /// Где не хватает рук. `None` — везде хватает, или больше потоков заводить нельзя.
     pub fn short_of(&self) -> Option<Post> {
-        let places = &self.hands().places;
+        let hands = self.hands();
+        let places = &hands.places;
         let mut posts = self.posts.iter().copied();
         posts
             .find(|own| serving(places, *own) < hands_at(self.at_once, *own))
-            .filter(|_| places.len() < self.most)
+            .filter(|_| places.len() < self.most && !hands.is_closing)
     }
 
     fn hands(&self) -> MutexGuard<'_, Hands> {
@@ -181,7 +176,7 @@ impl Crew {
         let helpers = Arc::<Helpers>::default();
         let mut hands = self.hands();
         if hands.is_closing {
-            helpers.kill_all();
+            helpers.close();
         }
         if let Some(place) = find(&mut hands.places, hand) {
             place.busy = Some(Busy {
@@ -204,20 +199,35 @@ impl Crew {
         !place.is_left
     }
 
-    /// Программа заканчивает. Просить помощников по-хорошему поздно: переживи они её, видеокарту и файлы держал бы процесс, которого никто не знает.
+    /// Программа заканчивает: остановиться всем уже велено, и новых ни потоков, ни помощников больше не будет.
     pub fn close(&self) {
-        let mut hands = self.hands();
-        hands.is_closing = true;
+        self.hands().is_closing = true;
+        self.helpers().iter().for_each(|own| own.close());
+    }
+
+    /// Убивает помощников, которые так и не ушли. Переживи они программу, видеокарту и файлы держал бы процесс, которого никто не знает.
+    pub fn kill_helpers(&self) {
+        for own in self.helpers() {
+            own.kill_all();
+        }
+    }
+
+    /// Помощники всех, кто сейчас работает, и брошенных тоже. Убивают их без замка ряда.
+    fn helpers(&self) -> Vec<Arc<Helpers>> {
+        let hands = self.hands();
         let busy = hands.places.iter().filter_map(|place| place.busy.as_ref());
-        busy.for_each(|busy| {
-            busy.helpers.kill_all();
-        });
+        busy.map(|busy| Arc::clone(&busy.helpers)).collect()
+    }
+
+    /// Ждут ли здесь ещё кого-нибудь.
+    pub fn awaits_anyone(&self) -> bool {
+        self.hands().places.iter().any(|place| !place.is_left)
     }
 
     /// Кончает работу без того, кто на ней стоит, и место его отдаёт другому. `false` — он успел сдвинуться: готовое встало на место, и работа идёт дальше, а он при
     /// ней и под присмотром.
     pub fn give_up_on(&self, host: &Host, stuck: Stuck) -> bool {
-        if host.stop_waiting_for_job(stuck.job) == Unawaited::GoesOn {
+        if host.stop_waiting_for_job(stuck.job, stuck.overdue) == Unawaited::GoesOn {
             return false;
         }
         let mut hands = self.hands();
@@ -235,11 +245,9 @@ impl Crew {
         }
     }
 
-    pub fn is_left(&self, hand: Hand) -> bool {
-        self.hands()
-            .places
-            .iter()
-            .any(|place| place.hand == hand && place.is_left)
+    /// Есть ли у этого потока место. Уходя, он его отдаёт.
+    pub fn has(&self, hand: Hand) -> bool {
+        self.hands().places.iter().any(|place| place.hand == hand)
     }
 
     #[cfg(test)]
@@ -298,7 +306,7 @@ impl Crew {
             let known = busy.awaited.filter(|(known, _)| *known == awaited);
             let (_, since) = *busy.awaited.insert(known.unwrap_or((awaited, now)));
             let mut left = self.wait.saturating_sub(now.duration_since(since));
-            if left.is_zero() && awaited == Awaited::ToStop && busy.helpers.kill_all() {
+            if left.is_zero() && awaited == Overdue::Stop && busy.helpers.kill_all() {
                 // Ждал он, скорее всего, помощника, а того больше нет: времени на то, чтобы опомниться, — столько же.
                 busy.awaited = Some((awaited, now));
                 left = self.wait;
@@ -307,6 +315,7 @@ impl Crew {
                 looked.stuck.push(Stuck {
                     hand: place.hand,
                     job: busy.job,
+                    overdue: awaited,
                 });
             } else {
                 let sooner = looked

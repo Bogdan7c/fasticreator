@@ -29,6 +29,8 @@ const ASLEEP: Duration = Duration::from_secs(3_600);
 /// Сколько ждать потоков в конце. Не настройка: остановиться им уже велено, и обычно это мгновения, а зависший диск не должен держать
 /// программу, работа которой записана.
 const LEAVE_WITHIN: Duration = Duration::from_secs(2);
+/// Сколько из этого времени помощникам дают уйти самим. Остальное — потокам, которые ждали убитых.
+const ASKED_WITHIN: Duration = Duration::from_secs(1);
 /// Сколько после этого ждать, пока уберут готовое, которое не приняли. Своё время, а не остаток того: зависший поток съел бы его целиком, и файлы остались бы
 /// лежать у человека.
 const CLEAN_WITHIN: Duration = Duration::from_secs(1);
@@ -371,24 +373,32 @@ impl Drop for Row {
             let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
             host.close_jobs(&kinds);
         }
-        self.shared.crew.close();
-        self.shared.for_overseers.wake();
-        // Смотритель сам ничего не ждёт. После него новых потоков не прибавится.
-        if self.watch.take().is_some_and(|watch| watch.join().is_err()) {
-            eprintln!("Смотритель ряда упал");
-        }
+        let crew = &self.shared.crew;
+        crew.close();
         let wakers = lock(&self.shared.wakers);
         wakers.iter().for_each(|(_, waker)| waker.wake());
         drop(wakers);
-        let threads = std::mem::take(&mut *lock(&self.shared.threads));
-        let until = Instant::now() + LEAVE_WITHIN;
-        let is_awaited = |(hand, thread): &(Hand, JoinHandle<()>)| {
-            !thread.is_finished() && !self.shared.crew.is_left(*hand)
+        let began = Instant::now();
+        let wait_for_all = |most: Duration| {
+            while crew.awaits_anyone() && began.elapsed() < most {
+                std::thread::sleep(LOOKS_EVERY);
+            }
         };
-        while threads.iter().any(is_awaited) && Instant::now() < until {
-            std::thread::sleep(LOOKS_EVERY);
+        // Сначала по-хорошему: помощник уберёт за собой сам. Кто не послушался, того убивают, и поток, который его ждал, уходит следом.
+        wait_for_all(ASKED_WITHIN);
+        crew.kill_helpers();
+        wait_for_all(LEAVE_WITHIN);
+        // Смотритель сам ничего не ждёт. После него новых потоков уже точно не прибавится.
+        self.shared.for_overseers.wake();
+        if self.watch.take().is_some_and(|watch| watch.join().is_err()) {
+            eprintln!("Смотритель ряда упал");
         }
-        for (_, thread) in threads {
+        // Место поток отдаёт последним делом, и ждать его конца — мгновение.
+        let threads = std::mem::take(&mut *lock(&self.shared.threads));
+        for (hand, thread) in threads {
+            while !thread.is_finished() && !crew.has(hand) {
+                std::thread::yield_now();
+            }
             if !thread.is_finished() {
                 eprintln!("Работа не остановилась вовремя, и программа её не ждёт");
             } else if thread.join().is_err() {

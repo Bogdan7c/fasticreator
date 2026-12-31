@@ -52,6 +52,10 @@ operations = { path = "../operations" }
 protocol = { path = "../protocol" }
 schemars = "1"
 
+[target.'cfg(unix)'.dependencies]
+# Помощник, оставшийся без редактора, кончает себя сам, даже когда стоит в драйвере.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+
 [dev-dependencies]
 # Временные папки, готовые документы и правки мимо команд.
 document = { path = "../document", features = ["test-support"] }

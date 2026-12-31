@@ -190,7 +190,7 @@ fn a_move_that_ended_just_in_time_is_not_abandoned() {
     let (stuck, late) = stuck_after(Instant::now());
     bench.host.end_publishing(&run);
     assert!(!crew.give_up_on(&bench.host, stuck));
-    assert!(!crew.is_left(hand), "поток бросили, а работа идёт");
+    assert_eq!(crew.awaited(), [hand], "поток бросили, а работа идёт");
     let state = bench.job(job).state;
     assert!(is_running(&state), "{state:?}");
     // Посреди переезда встал один файл: на следующий терпение своё.
@@ -198,6 +198,14 @@ fn a_move_that_ended_just_in_time_is_not_abandoned() {
     assert!(crew.look(late).stuck.is_empty());
     run.placed_one();
     assert!(crew.look(late + staff.patience.wait).stuck.is_empty());
+    bench.host.end_publishing(&run);
+
+    // Встал один файл из многих, пока решение смотрителя шло к ядру: едет уже другой, и прежнее решение не о нём.
+    let (stuck, late) = stuck_after(late + staff.patience.wait * 2);
+    run.placed_one();
+    assert!(!crew.give_up_on(&bench.host, stuck));
+    assert_eq!(crew.awaited(), [hand]);
+    assert!(!run.should_stop(), "работу остановили за чужой переезд");
     bench.host.end_publishing(&run);
 
     let (stuck, _) = stuck_after(late + staff.patience.wait * 2);

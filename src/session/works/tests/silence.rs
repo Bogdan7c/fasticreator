@@ -98,18 +98,91 @@ fn wait_until_dead(processes: &[u32]) {
 }
 
 /// Программа заканчивает, а помощник просьбы остановиться не слышит. Пережить её он не должен: видеокарту и файлы держал бы процесс, о котором никто не
-/// знает. Поток, который его ждал, уходит вместе с ним, и выход не ждёт своих двух секунд.
+/// знает. Уходит и тот, кого завёл он сам.
 #[cfg(unix)]
 #[test]
 fn no_helper_outlives_the_program() {
     let mut bench = Bench::new();
     bench.orders(bench.owner, "helper.ask", json!({}));
     let processes = helpers_of(&bench);
-    let began = Instant::now();
     bench.engine.close();
-    assert!(began.elapsed() < Duration::from_millis(1_500));
     assert!(!is_alive(&processes[0]), "помощник пережил программу");
     wait_until_dead(&processes);
+}
+
+/// Служба, помощник которой слышит просьбу остановиться, но не сразу: сперва он убирает за собой.
+#[cfg(unix)]
+struct Tidying {
+    is_ready: Arc<AtomicBool>,
+    /// Что он пишет, когда всё убрал.
+    word: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl craft::Craft for Tidying {
+    type Input = serde_json::Map<String, Value>;
+    type Errand = ();
+
+    fn described(&self) -> craft::Described {
+        craft::Described {
+            id: "helper.tidy",
+            summary: "Помощник, который за собой убирает.",
+            ..Listening.described()
+        }
+    }
+
+    fn order(&self, _: Self::Input, asking: &Asking<'_>) -> Result<craft::Ordered<()>, Refusal> {
+        Ok(craft::Ordered::about(asking.frozen()?, ()))
+    }
+
+    fn inputs(&self, (): &(), _: &Project, _: &Knowledge) -> craft::Inputs {
+        craft::Inputs::none("ей нечего читать")
+    }
+
+    fn make(&self, (): &(), underway: &underway::Underway<'_>) -> Result<craft::Made, Refusal> {
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", r#"cat > /dev/null; sleep 0.2; echo tidy > "$0""#])
+            .arg(&self.word)
+            .stdin(std::process::Stdio::piped());
+        let mut helper = underway.help(&mut command)?;
+        self.is_ready.store(true, Ordering::SeqCst);
+        while !underway.should_stop() {
+            underway.wait_for_news();
+        }
+        drop(helper.input.take());
+        while helper.is_over().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(underway::left())
+    }
+
+    fn trial(&self) -> proof::Trial {
+        // Подстава: её саму не проверяют.
+        proof::Trial::Beside
+    }
+}
+
+/// Программа заканчивает, а помощник слышит и убирает за собой. Время на это у него есть: убивают только того, кто не послушался.
+#[cfg(unix)]
+#[test]
+fn a_helper_has_time_to_tidy_up_at_the_end() {
+    let folder = TempDir::new("tidy-helper");
+    let word = folder.file("word");
+    let is_ready = Arc::<AtomicBool>::default();
+    let service = Tidying {
+        is_ready: Arc::clone(&is_ready),
+        word: word.clone(),
+    };
+    let mut bench = Bench::serving(Arc::new(Of(service)), |_| ());
+    bench.orders(bench.owner, "helper.tidy", json!({}));
+    let deadline = Instant::now() + PATIENCE;
+    while !is_ready.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "помощник не родился");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    bench.engine.close();
+    assert_eq!(std::fs::read_to_string(&word).unwrap(), "tidy\n");
 }
 
 /// Помощник молчит и просьбы остановиться не слышит. Его убивают вместе с тем, кого завёл он сам, а поток, который его ждал, цел и берётся за следующую

@@ -149,6 +149,23 @@ fn a_stop_on_the_way_spares_only_what_is_already_placed() {
     }
 }
 
+/// Файлов у работы три, и встают они разом, в конце. Остановиться велели, пока вставал первый: остальных не ставят, и первого не оставляют. Половины не бывает.
+#[test]
+fn a_stop_between_the_files_leaves_none_of_them() {
+    let place = Place::new("between");
+    let bench = place.bench();
+    let mut input = place.input(&["is_slow", "together"]);
+    input["pieces"] = json!(3);
+    let job = bench.orders(bench.owner, "file.write", input);
+    bench.ready.open();
+    bench.moves.wait_for_work();
+    let session = bench.host.session();
+    session.cancel_job(bench.owner, job).unwrap();
+    bench.moves.open();
+    assert_eq!(bench.ended(job), JobState::Cancelled);
+    place.wait_until_empty();
+}
+
 /// Куски, которые встали на место раньше, остаются, когда отменили остальное.
 #[test]
 fn pieces_already_placed_stay() {
