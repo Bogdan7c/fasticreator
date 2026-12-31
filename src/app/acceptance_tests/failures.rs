@@ -19,6 +19,7 @@ fn corrupt_open_and_real_save_failure_keep_document_and_draw_errors() {
     let before = app.document().clone();
     let mut input = Interaction::new();
     input.menu(&mut app, "Open Project…");
+    app.wait_for_opening();
     assert_eq!(app.document(), &before);
     assert!(
         labels(&input.settle(&mut app))
@@ -68,6 +69,7 @@ fn offline_source_open_draws_offline_preview_without_dropping_clips() {
     );
     let mut input = Interaction::new();
     input.menu(&mut app, "Open Project…");
+    app.wait_for_opening();
     for _ in 0..8 {
         input.frame(&mut app, Vec::new());
     }

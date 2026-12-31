@@ -255,6 +255,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     assert_eq!(&load_document(&project_path).unwrap().document, &saved);
     input.menu(&mut app, "New Project");
     input.menu(&mut app, "Open Project…");
+    app.wait_for_opening();
     assert_eq!(app.document(), &saved);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
     let chip = input.chip(&mut app);
