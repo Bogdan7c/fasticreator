@@ -31,7 +31,16 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
     window.app().puts_model(WORDS, presence);
     window.app().state.library.select_tab(LibraryTab::Subtitles);
     window.settle();
+    if presence == Presence::Ready {
+        waits_to_transcribe(&mut window);
+    }
     (window, speech, models)
+}
+
+/// О моделях на диске окно узнаёт от своей службы. Пока не узнало, кнопки нет, и щёлкать не по чему.
+pub(super) fn waits_to_transcribe(window: &mut Window) {
+    let is_offered = |window: &mut Window| window.harness.query_by_label("Transcribe").is_some();
+    window.wait_until("окно знает о моделях", is_offered);
 }
 
 fn is_shown(window: &Window, text: &str) -> bool {
