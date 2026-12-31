@@ -4,6 +4,7 @@ mod front;
 mod memory;
 mod screen;
 mod sound;
+mod tape;
 
 use super::*;
 use crate::black_box::BlackBox;

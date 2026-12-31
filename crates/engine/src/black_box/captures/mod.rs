@@ -116,7 +116,7 @@ struct Shared {
     state: Guarded<State>,
     flight: Weak<FlightRecorder>,
     journal: Recorder,
-    /// Что случится, пока заводят ленту звука: здесь проверка показывает кадры.
+    /// Что случится, пока заводят или удлиняют ленту звука: здесь проверка показывает кадры.
     #[cfg(test)]
     while_making: Guarded<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -323,13 +323,16 @@ impl Shared {
             desk.tape_to_make()
         });
         let mut is_order_new = decided.is_order_new;
-        if let Some(wanted) = decided.answer.take() {
+        // Пока ходили за одной лентой, её могли попросить ещё длиннее.
+        while let Some(wanted) = decided.answer.take() {
             #[cfg(test)]
             self.act_while_making();
             let made = wanted.make();
-            let given = self.decide(|desk| desk.give_tape(made));
-            is_order_new |= given.is_order_new;
-            decided.has_work = given.has_work;
+            decided = self.decide(|desk| {
+                desk.give_tape(made);
+                desk.tape_to_make()
+            });
+            is_order_new |= decided.is_order_new;
         }
         if decided.has_work {
             self.work();

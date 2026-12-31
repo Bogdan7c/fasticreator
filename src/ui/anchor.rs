@@ -4,6 +4,8 @@
 //! съезжало бы на её высоту, и вместо ромбика под курсором оказывалась бы корзина. Держится там только раздел, в котором человек нажал
 //! сам: выбрав движение в меню поверх панели, он ждёт увидеть новую карточку, а не прежнее место.
 //!
+//! Человек в это время может и прокручивать: его движение и сдвиг содержимого считают порознь и складывают.
+//!
 //! А есть страницы, где строки приходят сами ([`hold_watched`]): человек целится в ручку, а под рукой уже другая. Там держится то, на
 //! что он смотрит, нажимал он или ещё нет.
 use egui::{Context, Id, Rect, Ui, containers::scroll_area::State};
@@ -42,6 +44,23 @@ pub(in crate::ui) fn begin(context: &Context) {
     context.data_mut(|memory| memory.insert_temp::<Drawn>(drawn_id(), Some(Vec::new())));
 }
 
+fn wheel_id() -> Id {
+    Id::new("anchor_wheel")
+}
+
+/// Содержимое кончилось: всё, что осталось от поворота колеса, достанется самой прокрутке.
+pub(in crate::ui) fn end(context: &Context) {
+    let wheel = context.input(|input| input.smooth_scroll_delta().y);
+    context.data_mut(|memory| memory.insert_temp(wheel_id(), wheel));
+}
+
+/// На сколько прокрутка сдвинулась от колеса в этом кадре: назад, к началу, — больше нуля. Поворот, который она взяла, egui стирает.
+fn wheel_taken(context: &Context) -> f32 {
+    let offered = context.data_mut(|memory| memory.remove_temp::<f32>(wheel_id()));
+    let left = context.input(|input| input.smooth_scroll_delta().y);
+    offered.unwrap_or_default() - left
+}
+
 /// Нажимали ли в последний раз в самой панели, а не в меню поверх неё и не в другом месте окна.
 fn is_pressed_here(ui: &Ui, scroll: Id, shown: Rect) -> bool {
     let context = ui.ctx();
@@ -56,15 +75,16 @@ fn is_pressed_here(ui: &Ui, scroll: Id, shown: Rect) -> bool {
     context.data(|memory| memory.get_temp(id)).unwrap_or(false)
 }
 
-/// Прокручивает содержимое вслед за разделом, на который смотрит курсор, если последним нажимали в нём. `content_top` — где на экране
-/// начинается содержимое, `shown` — видимая часть панели.
-pub(in crate::ui) fn hold_pressed(ui: &Ui, scroll: Id, content_top: f32, shown: Rect) {
+/// Прокручивает содержимое вслед за разделом, на который смотрит курсор, если последним нажимали в нём. `content` — всё содержимое на экране,
+/// вместе с прокрученным за край, `shown` — видимая часть панели.
+pub(in crate::ui) fn hold_pressed(ui: &Ui, scroll: Id, content: Rect, shown: Rect) {
     let context = ui.ctx();
     let is_pressed_here = is_pressed_here(ui, scroll, shown);
     let pointer = context.pointer_latest_pos();
     let pointer = pointer.filter(|place| is_pressed_here && shown.contains(*place));
-    let moved = shift_since_last(context, scroll, content_top, pointer.map(|place| place.y));
-    follow(context, scroll, shown.top() - content_top, moved);
+    let pointer = pointer.map(|place| place.y);
+    let moved = shift_since_last(context, scroll, content.top(), pointer);
+    follow(context, scroll, Drawing { content, shown }, moved);
 }
 
 /// Прокручиваемое содержимое, строки в которое приходят сами.
@@ -91,8 +111,8 @@ pub(in crate::ui) fn hold_watched(ui: &Ui, watched: &Watched) {
     let pointer = pointer.filter(|place| shown.contains(*place));
     let watched = pointer.map_or(shown.top(), |place| place.y);
     let moved = shift_since_last(context, scroll, content.top(), Some(watched));
-    let drawn = shown.top() - content.top();
-    let offset = follow(context, scroll, drawn, moved);
+    let drawing = Drawing { content, shown };
+    let offset = follow(context, scroll, drawing, moved);
     // Короткой странице прокручиваться некуда: место под последней строкой оставляют ровно на столько, сколько не хватило.
     let room = room(context, room_id);
     let lacking = offset + shown.height() - (content.height() - room);
@@ -105,8 +125,7 @@ pub(in crate::ui) fn hold_watched(ui: &Ui, watched: &Watched) {
     };
     context.data_mut(|memory| memory.insert_temp(room_id, room.max(0.0)));
     // Страница сама стала короче, и её нарисовали дальше конца: egui вернёт её только в следующем кадре, и всё прыгнет ещё раз.
-    let end = (content.height() - shown.height()).max(0.0);
-    if drawn > end + NOTICEABLE {
+    if drawing.is_past_the_end() {
         context.request_discard("страница стала короче прокрутки");
         context.request_repaint();
     }
@@ -117,10 +136,42 @@ fn room(context: &Context, id: Id) -> f32 {
     known.unwrap_or_default()
 }
 
-/// Запас под содержимым, которое держит [`hold_watched`]. Зовут последним внутри самого содержимого.
+/// Запас под содержимым, которое держит [`hold_watched`]. Зовут последним внутри самого содержимого, вместо [`end`].
 pub(in crate::ui) fn leave_room(ui: &mut Ui, id: Id) {
     let bottom = ui.min_rect().bottom();
     ui.expand_to_include_y(bottom + room(ui.ctx(), id));
+    end(ui.ctx());
+}
+
+/// Как содержимое нарисовали в этом кадре.
+#[derive(Clone, Copy)]
+struct Drawing {
+    content: Rect,
+    shown: Rect,
+}
+
+impl Drawing {
+    /// С какой прокруткой.
+    fn offset(self) -> f32 {
+        self.shown.top() - self.content.top()
+    }
+
+    /// Дальше прокручивать некуда.
+    fn end(self) -> f32 {
+        (self.content.height() - self.shown.height()).max(0.0)
+    }
+
+    /// Содержимое стало короче, чем его прокрутили.
+    fn is_past_the_end(self) -> bool {
+        self.offset() > self.end() + NOTICEABLE
+    }
+
+    /// Какой хотел бы прокрутку человек, если egui оставил `kept`, а колесо сдвинуло её на `wheel`. У ставшего короче содержимого egui её ещё и
+    /// подрезал, а это уже не человек.
+    fn wanted_by_person(self, kept: f32, wheel: f32) -> f32 {
+        let is_cut = self.is_past_the_end() && kept >= self.end();
+        if is_cut { self.offset() - wheel } else { kept }
+    }
 }
 
 /// На сколько с прошлого кадра сместилось то, что было на высоте `watched`. Нарисованное сейчас запоминает для следующего.
@@ -141,15 +192,17 @@ fn shift_since_last(context: &Context, scroll: Id, content_top: f32, watched: Op
     })
 }
 
-/// Двигает прокрутку вместе с содержимым и отвечает, какой она стала. `drawn` — прокрутка, с которой содержимое нарисовано в этом кадре.
-fn follow(context: &Context, scroll: Id, drawn: f32, moved: f32) -> f32 {
+/// Двигает прокрутку вместе с содержимым и отвечает, какой она стала.
+fn follow(context: &Context, scroll: Id, drawing: Drawing, moved: f32) -> f32 {
+    let wheel = wheel_taken(context);
     let Some(mut state) = State::load(context, scroll) else {
         return 0.0;
     };
     if moved.abs() >= NOTICEABLE {
-        // Считают от нарисованного, а не от того, что помнит egui: содержимое стало короче — и прокрутку он уже подрезал сам. Прибавить к
-        // подрезанной значило бы сдвинуть всё дважды.
-        state.offset.y = (drawn + moved).max(0.0);
+        // К тому, куда прокрутил человек, а не к тому, что помнит egui: подрезав прокрутку короткого содержимого, он уже учёл пропавшую строку, и
+        // её вычли бы дважды.
+        let wanted = drawing.wanted_by_person(state.offset.y, wheel);
+        state.offset.y = (wanted + moved).max(0.0);
         state.store(context, scroll);
         // Кадр, где всё съехало, человек не видит: он рисуется заново с новой прокруткой. Если egui уже
         // перерисовывал его по другой причине, новая прокрутка видна со следующего кадра.
@@ -183,7 +236,7 @@ fn shift_under(before: &[Heading], now: &[Heading], pointer: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Event, MouseWheelUnit, ScrollArea, TouchPhase, Vec2};
+    use egui::{Event, MouseWheelUnit, Pos2, ScrollArea, TouchPhase, Vec2};
     use egui_kittest::{Harness, kittest::Queryable as _};
 
     fn headings(places: &[(&str, f32)]) -> Vec<Heading> {
@@ -215,11 +268,40 @@ mod tests {
         );
     }
 
-    /// Панель, прокрученная до конца. Строка выше курсора пропала, содержимое стало короче, и egui подрезал прокрутку сам: строка под
-    /// курсором от этого никуда не делась, хотя место под неё считают двое.
-    #[test]
-    fn a_row_gone_at_the_very_end_is_not_counted_twice() {
-        let draw = |ui: &mut Ui, rows: &mut Vec<String>| {
+    /// Панель из строк, прокрученная так, что под курсором — `held`, и в последний раз нажали на ней же.
+    struct Panel {
+        harness: Harness<'static, Vec<String>>,
+        held: &'static str,
+        stood: Rect,
+    }
+
+    impl Panel {
+        fn scrolled(points: f32, held: &'static str) -> Self {
+            let rows = (0..40).map(|number| format!("row {number}")).collect();
+            let harness = Harness::builder()
+                .with_size(Vec2::new(200.0, 200.0))
+                .build_ui_state(Self::draw, rows);
+            let stood = Rect::NOTHING;
+            let mut panel = Self {
+                harness,
+                held,
+                stood,
+            };
+            let center = panel.harness.ctx.content_rect().center();
+            panel.harness.hover_at(center);
+            panel.turn_wheel(points);
+            panel.harness.run_steps(30);
+            let place = panel.place().center();
+            panel.harness.drag_at(place);
+            panel.harness.drop_at(place);
+            // Отпустив, проверка убирает и курсор.
+            panel.harness.hover_at(place);
+            panel.harness.run_steps(30);
+            panel.stood = panel.place();
+            panel
+        }
+
+        fn draw(ui: &mut Ui, rows: &mut Vec<String>) {
             begin(ui.ctx());
             let area = ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -229,32 +311,77 @@ mod tests {
                         note_heading(list.ctx(), row, list.cursor().top());
                         list.label(&*row);
                     }
-                    top
+                    end(list.ctx());
+                    Pos2::new(list.min_rect().left(), top)
                 });
-            hold_pressed(ui, area.id, area.inner, area.inner_rect);
-        };
-        let rows = (0..40).map(|number| format!("row {number}")).collect();
-        let mut harness = Harness::builder()
-            .with_size(Vec2::new(200.0, 200.0))
-            .build_ui_state(draw, rows);
-        let held = |harness: &Harness<'_, Vec<String>>| harness.get_by_label("row 38").rect();
-        harness.hover_at(harness.ctx.content_rect().center());
-        harness.event(Event::MouseWheel {
-            unit: MouseWheelUnit::Page,
-            delta: Vec2::new(0.0, -100.0),
-            phase: TouchPhase::Move,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.run_steps(30);
-        let place = held(&harness).center();
-        harness.drag_at(place);
-        harness.drop_at(place);
-        // Отпустив, проверка убирает и курсор.
-        harness.hover_at(place);
-        harness.run_steps(30);
-        let stood = held(&harness);
-        harness.state_mut().remove(2);
-        harness.step();
-        assert_eq!(held(&harness), stood);
+            let content = Rect::from_min_size(area.inner, area.content_size);
+            hold_pressed(ui, area.id, content, area.inner_rect);
+        }
+
+        fn place(&self) -> Rect {
+            self.harness.get_by_label(self.held).rect()
+        }
+
+        /// Крутит колесо: вниз — больше нуля. Меньше восьми точек egui отдаёт сразу, в одном кадре.
+        fn turn_wheel(&mut self, points: f32) {
+            self.harness.event(Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -points),
+                phase: TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+
+        /// На сколько строка под курсором сместилась на экране: вниз — больше нуля.
+        #[track_caller]
+        fn assert_moved_by(&self, points: f32) {
+            let expected = self.stood.translate(Vec2::new(0.0, points));
+            let place = self.place();
+            assert!(
+                (place.top() - expected.top()).abs() < 0.1,
+                "{place:?} вместо {expected:?}"
+            );
+        }
+    }
+
+    const TO_THE_END: f32 = 5000.0;
+
+    /// Панель, прокрученная до конца. Строка выше курсора пропала, содержимое стало короче, и egui подрезал прокрутку сам: строка под
+    /// курсором от этого никуда не делась, хотя место под неё считают двое.
+    #[test]
+    fn a_row_gone_at_the_very_end_is_not_counted_twice() {
+        let mut panel = Panel::scrolled(TO_THE_END, "row 38");
+        panel.harness.state_mut().remove(2);
+        panel.harness.step();
+        panel.assert_moved_by(0.0);
+    }
+
+    /// Колесо крутят в тот самый кадр, когда выше курсора появилась или пропала строка. Строка под курсором едет ровно на столько, на сколько
+    /// прокрутили: ни чужой строки в этом сдвиге нет, ни колесо не пропало.
+    #[test]
+    fn the_wheel_and_a_row_that_came_are_counted_apart() {
+        for points in [5.0, -5.0] {
+            let mut panel = Panel::scrolled(300.0, "row 20");
+            panel.harness.state_mut().insert(2, "came".to_owned());
+            panel.turn_wheel(points);
+            panel.harness.step();
+            panel.assert_moved_by(-points);
+
+            let mut panel = Panel::scrolled(300.0, "row 20");
+            panel.harness.state_mut().remove(2);
+            panel.turn_wheel(points);
+            panel.harness.step();
+            panel.assert_moved_by(-points);
+        }
+    }
+
+    /// То же в самом конце: прокрутку egui подрезал, и сколько в ней от человека, по ней одной не узнать.
+    #[test]
+    fn the_wheel_is_heard_even_where_the_page_ended() {
+        let mut panel = Panel::scrolled(TO_THE_END, "row 38");
+        panel.harness.state_mut().remove(2);
+        panel.turn_wheel(-5.0);
+        panel.harness.step();
+        panel.assert_moved_by(5.0);
     }
 }

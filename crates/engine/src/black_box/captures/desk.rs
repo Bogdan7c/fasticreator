@@ -10,7 +10,7 @@ use super::{
     describe::{point_of, snap_of},
     front::Seen,
     journal,
-    tape::{Tape, TapeOrder},
+    tape::{Hearing, Made, Tape, TapeOrder},
 };
 use media_engine::snaps::{FrameSnaps, SnapOrder, SnapRefusal, SnapRoom, SoundTape};
 use protocol::{ClientId, VariantId};
@@ -145,8 +145,7 @@ struct Shot {
     fired: Moment,
     frames_left: u32,
     longest_side: u32,
-    /// Раньше звук ещё не кончился. `None` — звук не нужен.
-    sound_until: Option<Moment>,
+    sound: Hearing,
     /// Дольше кадров не ждут.
     until: Moment,
     /// Снят ли кадр, который сейчас на экране.
@@ -168,7 +167,7 @@ impl Shot {
     /// Новых кадров и звука не будет: хватит того, что есть.
     fn finish(&mut self, now: Moment) {
         self.frames_left = 0;
-        self.sound_until = self.sound_until.map(|until| until.min(now));
+        self.sound.finish(now);
     }
 }
 
@@ -377,7 +376,11 @@ impl Desk {
                 0
             },
             longest_side: no_more(wish.longest_side, settings.longest_side),
-            sound_until: has_sound.then(|| fired + settings.sound_after),
+            sound: if has_sound {
+                Hearing::Until(fired + settings.sound_after)
+            } else {
+                Hearing::Unwanted
+            },
             until: now + settings.wait.max(settings.sound_after),
             has_the_screen: false,
             is_screen_asked: false,
@@ -505,28 +508,27 @@ impl Desk {
         }
     }
 
-    /// Заканчивает съёмки, которым больше нечего ждать.
+    /// Забирает звук, срок которого настал, и заканчивает съёмки, которым больше нечего ждать.
     pub fn settle(&mut self, now: Moment) {
-        let is_over = |shot: &Shot| {
-            let is_heard = shot.sound_until.is_none_or(|until| now >= until);
-            now >= shot.until || (shot.frames_left == 0 && is_heard)
-        };
-        let over: Vec<Shot> = self.shots.extract_if(.., |shot| is_over(shot)).collect();
-        if over.is_empty() {
-            return;
-        }
-        for shot in over {
-            if shot.sound_until.is_some()
+        for shot in &mut self.shots {
+            if now >= shot.until {
+                shot.finish(now);
+            }
+            if shot.sound.is_due(now)
                 && let Some(tape) = self.tape.here()
             {
-                self.errands.push_back(Errand::Sound {
+                // Вперёд снимков: они на видеокарте подождут, а лента пишется дальше.
+                self.errands.push_front(Errand::Sound {
                     tape: Arc::clone(tape),
                     of: shot.wanted.fragment,
                     fired: shot.fired,
                 });
             }
         }
-        self.renew();
+        let is_over = |shot: &mut Shot| shot.frames_left == 0 && shot.sound.deadline().is_none();
+        if self.shots.extract_if(.., is_over).count() > 0 {
+            self.renew();
+        }
     }
 
     /// Поток съёмки упал: начатое бросают. Продолжать с того же места нельзя, он упал бы снова.
@@ -545,9 +547,9 @@ impl Desk {
 
     /// Когда заглянуть снова, даже если кадров больше не будет.
     pub fn next_deadline(&self) -> Option<Moment> {
-        let ends = self.shots.iter().map(|shot| match shot.sound_until {
-            Some(until) if shot.frames_left == 0 => until.min(shot.until),
-            _ => shot.until,
+        let ends = self.shots.iter().map(|shot| {
+            let sound = shot.sound.deadline();
+            sound.map_or(shot.until, |until| until.min(shot.until))
         });
         ends.min()
     }
@@ -574,20 +576,38 @@ impl Desk {
         }
     }
 
-    /// Ленты не хватает: какую завести. Отвечает один раз, потому что заведёт её тот, кто спросил. Это мегабайты, и под замком стола их не
-    /// выделяют.
+    /// Ленты не хватает или она коротка: что с этим сделать. Отвечает один раз, потому что сделает это тот, кто спросил. Это мегабайты, и под
+    /// замком стола их не выделяют.
     pub fn tape_to_make(&mut self) -> Option<TapeOrder> {
         let settings = &self.settings;
         let length = settings.sound_before + settings.sound_after + NOTICE_DELAY;
-        self.tape.order(length, &self.room)
+        let wanted = self.tape.order(length, &self.room)?;
+        self.make_room(wanted.bytes());
+        Some(wanted)
     }
 
-    /// Ленту завели. `None` — места ей не нашлось: об этом говорят один раз, а кадры снимают и без звука.
-    pub fn give_tape(&mut self, made: Option<SoundTape>) {
-        let is_refused = made.is_none() && self.tape.is_coming();
-        let left = self.tape.arrive(made);
-        self.spent.tapes.extend(left);
-        if is_refused {
+    /// Отпускает кадры, которые держат наготове, если без них столько поместится: они наберутся снова, а ленту второй раз не попросят.
+    fn make_room(&mut self, needed: u64) {
+        let bytes = |shown: &Shown| shown.snaps.bytes();
+        let mut left = self.room.left() + self.spent.frame_bytes();
+        // Кадр, который только что показали, держат всегда.
+        let spare: u64 = self.ready.iter().rev().skip(1).map(bytes).sum();
+        if left + spare < needed {
+            return;
+        }
+        while left < needed
+            && let Some(shown) = self.ready.pop_front()
+        {
+            left += bytes(&shown);
+            self.spent.frames.push(shown);
+        }
+    }
+
+    /// За лентой сходили. Места не нашлось — об этом говорят один раз, а снимают дальше без звука или на прежнюю.
+    pub fn give_tape(&mut self, made: Made) {
+        let arrived = self.tape.arrive(made);
+        self.spent.tapes.extend(arrived.left);
+        if arrived.is_refused {
             self.refuse(CapturePoint::Sound, Refusal::NoRoom, FrameTrace::UNKNOWN);
         }
         self.renew();
@@ -607,9 +627,10 @@ impl Desk {
         let has_window = self.has_window();
         let own = |shot: &&Shot| shot.takes_from(viewer, has_window);
         for shot in self.shots.iter().filter(own) {
-            // Съёмка, которой кадров хватило, ждёт одного звука.
+            // Съёмка, которой кадров хватило, ждёт одного звука. А лента остаётся в заказе, пока съёмка идёт: заказ без неё был бы уже
+            // другим, и на паузе ради него перерисовали бы кадр.
             let is_waiting = |point: &&CapturePoint| match point {
-                CapturePoint::Sound => shot.sound_until.is_some(),
+                CapturePoint::Sound => !matches!(shot.sound, Hearing::Unwanted),
                 _ => shot.frames_left > 0,
             };
             points.extend(shot.wanted.points.iter().filter(is_waiting).copied());
