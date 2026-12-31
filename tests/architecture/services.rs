@@ -14,6 +14,9 @@
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
 //! поток работ. Поэтому `fs`, `File` и `canonicalize` не пишут ни в службах, ни в образце. Файлы, где живут сами инструменты, названы здесь.
 //!
+//! Взгляд на диск (`exists`, `metadata`, `is_file`) выглядит безобидно, а зависает так же. Просьбу и то, чего службе не хватает, решают в общем потоке, и встал бы он у
+//! всех. Поэтому смотреть на диск можно только внутри `fn make` ([`GLANCES`]).
+//!
 //! Согласие заменить чужой файл даёт человек в системном окне. Поэтому вид файла для согласия снимают в `src/app`, и больше нигде ([`CONSENT`]): служба иначе выдала бы
 //! его себе сама.
 //!
@@ -36,6 +39,18 @@ const EXECUTORS: &str = "src/app/services.rs";
 
 /// Чем ходят на диск мимо [`Tools`].
 const DISK: &[&str] = &["fs", "File", "OpenOptions", "canonicalize", "read_dir"];
+/// Взгляды на диск: службе они разрешены только там, где она уже делает работу.
+const GLANCES: &[&str] = &[
+    "exists",
+    "try_exists",
+    "metadata",
+    "symlink_metadata",
+    "is_file",
+    "is_dir",
+    "is_symlink",
+];
+/// Где служба делает работу.
+const MAKING: &str = "make";
 /// То же для окна. Слово `File` здесь ещё и имя вариантов, а настоящий `File` без `fs` не назвать.
 const LOOKS: &[&str] = &[
     "fs",
@@ -106,6 +121,7 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
         } else if WORKS.iter().any(|own| file.path.starts_with(own)) {
             if !TOOLS.contains(&file.path.as_str()) {
                 scan_for_names(&file.trees, &[DISK], &mut found);
+                scan_for_glances(&file.trees, &mut found);
             }
             if file.path != HELPERS {
                 scan_for_processes(&file.trees, &mut found);
@@ -176,6 +192,24 @@ fn scan_for_processes(trees: &[Tree], found: &mut Vec<(String, u32)>) {
                 if is_method && is_bare {
                     found.push((format!("process.{name}"), *line));
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Взгляды на диск везде, кроме тела `fn make`.
+fn scan_for_glances(trees: &[Tree], found: &mut Vec<(String, u32)>) {
+    let mut is_making = false;
+    for (at, tree) in trees.iter().enumerate() {
+        match tree {
+            Tree::Group { open: '{', .. } if is_making => is_making = false,
+            Tree::Group { trees, .. } => scan_for_glances(trees, found),
+            Tree::Ident { name, .. } if name == "fn" => {
+                is_making = trees.get(at + 1).is_some_and(|name| name.is_ident(MAKING));
+            }
+            Tree::Ident { name, line } if GLANCES.contains(&name.as_str()) => {
+                found.push((name.clone(), *line));
             }
             _ => {}
         }

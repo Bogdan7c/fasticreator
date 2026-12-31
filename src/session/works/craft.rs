@@ -377,6 +377,10 @@ pub struct Inputs {
     /// Среди них — файлы библиотеки.
     files: SourceFiles,
     /// Что их нет, сказано вслух.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "спрашивает об этом только проверка входов")
+    )]
     are_none: bool,
 }
 
