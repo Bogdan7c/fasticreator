@@ -1,5 +1,5 @@
 //! Работа в руках исполнителя.
-use super::{Errand, are_same_inputs};
+use super::{Errand, order::are_same_inputs};
 use crate::bell::{Bell, Ear, Waker};
 use protocol::{InputVersions, JobId, JobInput, JobLimits};
 use std::sync::{
