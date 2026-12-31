@@ -157,6 +157,13 @@ pub fn media(name: &str, arguments: &str) -> PathBuf {
     path
 }
 
+/// Кладёт на место файла другой, как это делает сохранение: имя прежнее, содержимое новое.
+pub fn replace_file(target: &Path, with: &Path) {
+    let draft = target.with_extension("draft");
+    std::fs::copy(with, &draft).unwrap();
+    std::fs::rename(draft, target).unwrap();
+}
+
 /// Одноцветная картинка размером с кадр теста.
 pub fn solid(color: &str) -> PathBuf {
     let name = format!("solid-{color}.png");

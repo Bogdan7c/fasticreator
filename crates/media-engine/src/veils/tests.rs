@@ -219,3 +219,23 @@ fn a_surface_that_changes_itself_is_refused_and_work_can_be_stopped() {
     let again = cover_up(&gpu(), &hand, u64::MAX, &mut |_| panic!("считают заново"));
     assert_eq!(again, Ok(()));
 }
+
+/// Ролик заменили, пока по нему считали накидку. Она о прежнем, и на полку не ложится.
+#[test]
+fn a_veil_is_not_kept_for_a_file_replaced_meanwhile() {
+    let folder = Folder::new("replaced");
+    let source = folder.0.join("hand.mkv");
+    std::fs::copy(behind_a_hand(), &source).unwrap();
+    let hand = veil(source.clone(), folder.shelf(), known);
+    let former = path_of(&hand).unwrap();
+    let mut is_replaced = false;
+    let told = cover_up(&gpu(), &hand, u64::MAX, &mut |share| {
+        if share > 0.9 && !std::mem::replace(&mut is_replaced, true) {
+            replace_file(&source, &quadrants());
+        }
+        true
+    });
+    assert!(is_replaced);
+    assert_eq!(told, Err(EngineError::SourceChanged(source)));
+    assert!(!former.exists() && !path_of(&hand).unwrap().exists());
+}

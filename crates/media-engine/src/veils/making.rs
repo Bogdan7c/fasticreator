@@ -4,18 +4,16 @@ use super::{
     cover::cover,
     flat::{FlatView, Gains, SAMPLES},
     optics::{Filming, FrameEdges, filming},
-    shelf::{OpenVeil, Weaver, path_of, tidy},
+    shelf::{OpenVeil, Weaver, path_by, tidy},
 };
 use crate::{
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     render::study::{StudyDirection, StudyFit, StudyReader},
     timeline::{Veil, VeilFrame, VeilNeed},
 };
 use gpu::Gpu;
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Крупнее кадр не нужен: распрямлённый вид всё равно меньше.
 const LONGEST_SIDE: u32 = 1920;
@@ -69,7 +67,8 @@ pub fn make_now(
 
 /// Считает одну накидку, если её ещё нет. `watch` получает готовую долю и отвечает, продолжать ли.
 fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()> {
-    let path: PathBuf = path_of(veil)?;
+    let file = SeenFile::of(&veil.source)?;
+    let path = path_by(&file, veil);
     // Испорченную считают заново: одного имени на полке мало.
     if matches!(OpenVeil::open(veil), Ok(Some(_))) {
         return Ok(());
@@ -143,6 +142,7 @@ fn make(gpu: &Gpu, veil: &Veil, watch: &mut dyn FnMut(f32) -> bool) -> Result<()
         softness,
         ..filming
     };
+    file.check()?;
     weaver.write(&path, &filming, &without_blinks(&gains))
 }
 

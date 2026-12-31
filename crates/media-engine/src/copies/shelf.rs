@@ -4,7 +4,7 @@ use super::{CopyLook, CopyPart, file_mark};
 use crate::{
     error::{EngineError, Result},
     films::film_moment,
-    fingerprint::Fingerprint,
+    fingerprint::{Fingerprint, SeenFile},
     render::OriginalFrame,
     time::MediaTime,
     used_mark::mark_as_used,
@@ -52,7 +52,7 @@ pub(crate) struct CopyFrame {
 
 struct Known<L> {
     /// Отпечатки файлов: узнавать их на каждом кадре дорого.
-    files: HashMap<PathBuf, Option<u64>>,
+    files: HashMap<PathBuf, Option<SeenFile>>,
     /// Прочитанные куски. `None` — такого на диске нет.
     films: HashMap<CopyPart<L>, Option<Arc<Film>>>,
     edition: u64,
@@ -213,20 +213,28 @@ impl<L: CopyLook> CopyShelf<L> {
 
     /// `None` — исходника нет на месте.
     pub(crate) fn folder_of(&self, part: &CopyPart<L>) -> Option<PathBuf> {
-        let known = self.known().files.get(&part.source).copied();
-        let file = known.unwrap_or_else(|| {
-            let print = file_mark(&part.source);
-            self.known().files.insert(part.source.clone(), print);
-            print
-        })?;
+        Some(self.folder_by(&self.seen(&part.source)?, part))
+    }
+
+    /// Файл, каким его увидели впервые. `None` — его нет на месте.
+    fn seen(&self, source: &Path) -> Option<SeenFile> {
+        let known = self.known().files.get(source).cloned();
+        known.unwrap_or_else(|| {
+            let file = SeenFile::of(source).ok();
+            self.known().files.insert(source.to_owned(), file.clone());
+            file
+        })
+    }
+
+    fn folder_by(&self, file: &SeenFile, part: &CopyPart<L>) -> PathBuf {
         let mut name = Fingerprint::default();
-        name.add(&file.to_le_bytes());
+        name.add(&file.number().to_le_bytes());
         name.add(&L::VERSION.to_le_bytes());
         for number in part.look.numbers() {
             name.add(&number.to_le_bytes());
         }
         name.add(&part.number.to_le_bytes());
-        Some(self.folder.join(name.name()))
+        self.folder.join(name.name())
     }
 
     /// Кладёт кусок без ролика: для проверок окна, где видеокарта не работает.
@@ -249,11 +257,13 @@ impl<L: CopyLook> CopyShelf<L> {
         self.put(part, &about, &unfinished)
     }
 
-    /// Кладёт дописанный кусок на место.
+    /// Кладёт дописанный кусок на место. Куда ему лечь, узнавали до чтения: заменили файл с тех пор — отказ.
     pub(crate) fn put(&self, part: &CopyPart<L>, about: &About, unfinished: &Path) -> Result<()> {
-        let Some(target) = self.folder_of(part) else {
+        let Some(file) = self.seen(&part.source) else {
             return Err(EngineError::SourceMissing(part.source.clone()));
         };
+        file.check()?;
+        let target = self.folder_by(&file, part);
         let failure = |error: std::io::Error| EngineError::Output {
             path: target.clone(),
             reason: error.to_string(),

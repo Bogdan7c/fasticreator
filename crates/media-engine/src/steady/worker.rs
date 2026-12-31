@@ -4,11 +4,12 @@ use super::{
     edges::{EdgePart, edges_of},
     grid::{COLUMNS, ROWS},
     path::{solve, solve_with_edges},
-    record::{Record, path_of},
+    record::{Record, path_by, path_of},
     watch::{Pose, Watcher},
 };
 use crate::{
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     render::study::{StudyDirection, StudyFit, StudyReader},
     tracking::motion::Motion,
     veils::tidy,
@@ -261,7 +262,12 @@ fn fulfil(shared: &Shared, records: &mut Records, need: &SteadyNeed) {
     let outcome = records.steady(need, &mut watch);
     let mut state = shared.lock();
     state.current = None;
-    if matches!(outcome, Err(EngineError::Cancelled)) {
+    // Файл заменили посреди замера: ответа о нём ещё нет, и за дело возьмутся снова.
+    let has_no_answer = matches!(
+        outcome,
+        Err(EngineError::Cancelled | EngineError::SourceChanged(_))
+    );
+    if has_no_answer {
         return;
     }
     if let Err(error) = &outcome {
@@ -358,8 +364,8 @@ fn answer(shelf: &SteadyShelf, need: &SteadyNeed, poses: &[Pose], aspect: f64) -
 struct Records {
     gpu: Gpu,
     shelf: SteadyShelf,
-    /// Недавние стоят в конце.
-    known: Vec<(Filmed, Arc<Record>)>,
+    /// Недавние стоят в конце. Файл здесь — каким его мерили.
+    known: Vec<(SeenFile, Filmed, Arc<Record>)>,
 }
 
 impl Records {
@@ -387,14 +393,18 @@ impl Records {
         filmed: &Filmed,
         watch: &mut dyn FnMut(f32) -> bool,
     ) -> Result<Arc<Record>> {
-        let known = self.known.iter().position(|(known, _)| known == filmed);
+        let file = SeenFile::of(&filmed.source)?;
+        // Файл под прежним именем заменили: всё, что о нём помнили, — не о нём.
+        self.known
+            .retain(|(known, ..)| known.path() != file.path() || *known == file);
+        let known = self.known.iter().position(|(_, known, _)| known == filmed);
         if let Some(place) = known {
             let known = self.known.remove(place);
-            let record = known.1.clone();
+            let record = known.2.clone();
             self.known.push(known);
             return Ok(record);
         }
-        let path = path_of(&self.shelf.folder, filmed)?;
+        let path = path_by(&file, &self.shelf.folder, filmed);
         // Клип укоротили: замер длинного отрезка уже знает о нём всё, смотреть файл снова незачем.
         let part = || {
             self.known
@@ -404,23 +414,24 @@ impl Records {
         };
         let record = match Record::read(&path).or_else(part) {
             Some(record) => record,
-            None => self.measure(filmed, &path, watch)?,
+            None => self.measure(filmed, (&file, &path), watch)?,
         };
         let record = Arc::new(record);
         if self.known.len() >= REMEMBERED {
             self.known.remove(0);
         }
-        self.known.push((filmed.clone(), record.clone()));
+        self.known.push((file, filmed.clone(), record.clone()));
         Ok(record)
     }
 
     fn measure(
         &self,
         filmed: &Filmed,
-        path: &Path,
+        (file, path): (&SeenFile, &Path),
         watch: &mut dyn FnMut(f32) -> bool,
     ) -> Result<Record> {
         let record = measure(&self.gpu, filmed, watch)?;
+        file.check()?;
         // Замер, который не лёг на диск, всё равно годится: его повторят в следующий раз.
         let kept = record.write(path).and_then(|()| {
             tidy(&self.shelf.folder, self.shelf.limit).map_err(|error| EngineError::Output {
@@ -436,7 +447,10 @@ impl Records {
 }
 
 /// Замер отрезка `wanted`, если он лежит внутри известного.
-fn part_of((known, record): &(Filmed, Arc<Record>), wanted: &Filmed) -> Option<Record> {
+fn part_of(
+    (_, known, record): &(SeenFile, Filmed, Arc<Record>),
+    wanted: &Filmed,
+) -> Option<Record> {
     let is_inside = known.source == wanted.source
         && known.profile == wanted.profile
         && known.span.start <= wanted.span.start

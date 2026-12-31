@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     time::{MediaRange, MediaTime},
     tracking::motion::Motion,
 };
@@ -32,14 +32,20 @@ pub(super) struct Record {
     pub(super) poses: Vec<Pose>,
 }
 
+/// Где лежит замер того файла, что на месте сейчас. Ходит на диск.
 pub(super) fn path_of(folder: &Path, filmed: &Filmed) -> Result<PathBuf> {
-    let mut name = Fingerprint::of_file(&filmed.source)?;
+    Ok(path_by(&SeenFile::of(&filmed.source)?, folder, filmed))
+}
+
+/// Где лежит замер файла, каким его видели раньше.
+pub(super) fn path_by(file: &SeenFile, folder: &Path, filmed: &Filmed) -> PathBuf {
+    let mut name = file.print();
     name.add(&VERSION.to_le_bytes());
     name.add(format!("{:?}", filmed.profile).as_bytes());
     for edge in [filmed.span.start, filmed.span.end] {
         name.add(&edge.ticks().to_le_bytes());
     }
-    Ok(folder.join(name.name()))
+    folder.join(name.name())
 }
 
 impl Record {

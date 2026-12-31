@@ -121,6 +121,12 @@ impl Transcripts {
         sections.flatten().all(|spoken| spoken.hums.is_some())
     }
 
+    fn forget(&mut self, source: &Path) {
+        if self.0.contains_key(source) {
+            Arc::make_mut(&mut self.0).remove(source);
+        }
+    }
+
     fn put(&mut self, source: &Path, section: Section, spoken: Vec<Spoken>) {
         let files = Arc::make_mut(&mut self.0);
         let sections = files.entry(source.to_owned()).or_default();

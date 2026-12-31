@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     error::EngineError,
+    fingerprint::SeenFile,
     time::{MediaRange, MediaTime},
 };
 use neural::{
@@ -81,6 +82,8 @@ struct Open {
 #[derive(Default)]
 struct State {
     order: Option<Order>,
+    /// Каким увидели каждый файл заказа. Всё, что о файле известно, известно об этом.
+    files: HashMap<PathBuf, SeenFile>,
     /// Меняется вместе с моделью: по ней задание узнаёт, что его ответов больше не ждут.
     epoch: u64,
     transcripts: Transcripts,
@@ -113,6 +116,22 @@ impl State {
         self.epoch += 1;
         self.open.clear();
         self.queue.clear();
+    }
+
+    /// Запоминает, какими файлы увидели сейчас. Под прежним именем лежит другой — всё, что о нём знали, было не о нём.
+    fn see(&mut self, files: Vec<SeenFile>) {
+        for file in files {
+            let known = self.files.get(file.path());
+            if known.is_some_and(|known| *known != file) {
+                let source = file.path();
+                self.transcripts.forget(source);
+                self.ready.retain(|(own, _)| own != source);
+                self.finished.retain(|(own, _)| own != source);
+                // Куски прежней записи уже могут быть у сети, и ответ о них приняли бы за ответ о новой.
+                self.abandon();
+            }
+            self.files.insert(file.path().to_owned(), file);
+        }
     }
 
     /// Участки, где можно узнать ещё и места слов, готовыми больше не считаются. Их текст
@@ -211,13 +230,24 @@ impl Hearing {
     }
 
     /// Говорит, что нужно теперь; прежние просьбы забываются. Уже услышанное остаётся, пока не
-    /// сменится модель. После неудачи заказ, даже прежний, пробует снова.
-    pub fn want(&self, listener: Listener, needs: Vec<SpeechNeed>, reach: Reach) {
+    /// сменится модель или сам файл. После неудачи заказ, даже прежний, пробует снова.
+    ///
+    /// `files` — какими файлы заказа увидели перед этим: на диск здесь не ходят, под замком он держал бы и тех, кто только читает.
+    pub fn want(
+        &self,
+        listener: Listener,
+        (needs, files): (Vec<SpeechNeed>, Vec<SeenFile>),
+        reach: Reach,
+    ) {
         let mut state = self.0.lock();
+        let is_new = |file: &SeenFile| state.files.get(file.path()) != Some(file);
+        let has_new_files = files.iter().any(is_new);
+        state.see(files);
         let previous = state.order.as_ref();
-        let is_known = previous.is_some_and(|order| {
-            order.listener == listener && order.needs == needs && order.reach == reach
-        });
+        let is_known = !has_new_files
+            && previous.is_some_and(|order| {
+                order.listener == listener && order.needs == needs && order.reach == reach
+            });
         if is_known && state.failed.is_empty() && state.broken.is_none() {
             return;
         }
@@ -392,13 +422,20 @@ impl<'a> Worker<'a> {
 
     /// Достаёт участок с диска, а если его там нет — читает звук и ставит куски в очередь.
     fn prepare(&self, place: Place, watch: &mut dyn FnMut(Sign) -> bool) {
-        let (listener, focus, reach, epoch) = {
+        let (listener, focus, reach, epoch, seen) = {
             let state = self.shared.lock();
             let Some(order) = &state.order else { return };
             let mut needs = order.needs.iter();
             let focus = needs.find(|need| need.source == place.0);
             let focus = focus.map_or(MediaTime::ZERO, |need| need.focus);
-            (order.listener.clone(), focus, order.reach, state.epoch)
+            let seen = state.files.get(&place.0).cloned();
+            (
+                order.listener.clone(),
+                focus,
+                order.reach,
+                state.epoch,
+                seen,
+            )
         };
         // Звук читают порциями, и каждая — весть: участок с медленного диска идёт не одну секунду.
         let mut go_on = || {
@@ -412,7 +449,11 @@ impl<'a> Worker<'a> {
                 is_alive: true,
             })
         };
-        let found = TextFolder::of(&place.0, &listener).and_then(|folder| {
+        // Когда заказывали, файла могло и не быть на месте.
+        let seen = seen.map_or_else(|| SeenFile::of(&place.0), Ok);
+        let found = seen.and_then(|file| {
+            self.shared.lock().see(vec![file.clone()]);
+            let folder = TextFolder::seen(&file, &listener);
             let known = folder.read(place.1);
             if reach == Reach::Stored {
                 return Ok(known.map_or(Prepared::Missing, Prepared::Known));
@@ -424,6 +465,7 @@ impl<'a> Worker<'a> {
                 known => known,
             };
             let mut pieces = place.1.read(&place.0, &mut go_on)?;
+            file.check()?;
             if let Some(spoken) = &known {
                 pieces = with_phrases(pieces, spoken);
             }
@@ -527,16 +569,19 @@ impl<'a> Worker<'a> {
     }
 
     fn save(&self, place: &Place) {
-        let (listener, spoken) = {
+        let (folder, spoken) = {
             let state = self.shared.lock();
-            let Some(order) = &state.order else { return };
             let sections = state.transcripts.0.get(&place.0);
             let spoken = sections.and_then(|sections| sections.get(&place.1));
-            (order.listener.clone(), spoken.cloned().unwrap_or_default())
+            // Имя дают по файлу, в котором это услышали, а не по тому, что лежит на его месте сейчас.
+            let known = (&state.order, state.files.get(&place.0), spoken);
+            let (Some(order), Some(file), Some(spoken)) = known else {
+                // Забыли и сам текст: беречь нечего.
+                return;
+            };
+            (TextFolder::seen(file, &order.listener), spoken.clone())
         };
-        let saved = TextFolder::of(&place.0, &listener)
-            .and_then(|folder| self.write(&folder, place.1, &spoken));
-        if let Err(error) = saved {
+        if let Err(error) = self.write(&folder, place.1, &spoken) {
             // Текст виден и без этого, просто в следующий раз его придётся услышать снова.
             eprintln!("Текст {} не сохранён: {error}", place.0.display());
         }
@@ -793,5 +838,72 @@ mod tests {
         };
         ear.heard((place, range), heard);
         assert!(worker.sign().is_alive);
+    }
+
+    /// Участок дослушали, а файл тем временем заменили. Текст ложится под именем той записи, в которой его услышали, а о новой не говорит ничего.
+    #[test]
+    fn a_heard_section_is_kept_for_the_file_it_was_heard_in() {
+        let folder = std::env::temp_dir().join(format!("transcript-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("talk.wav");
+        std::fs::write(&source, "one").unwrap();
+        let listener = Listener {
+            model: "tiny".into(),
+            files: folder.join("model"),
+            words: None,
+            shelf: folder.join("texts"),
+        };
+        let hearing = Hearing::default();
+        let need = SpeechNeed {
+            source: source.clone(),
+            start: MediaTime::ZERO,
+            end: MediaTime::from_secs_f64(5.0),
+            focus: MediaTime::ZERO,
+        };
+        let files = vec![SeenFile::of(&source).unwrap()];
+        hearing.want(listener.clone(), (vec![need], files), Reach::Everything);
+        let former = TextFolder::of(&source, &listener).unwrap();
+        let place = (source.clone(), Section(0));
+        let open = Open {
+            pieces: 1,
+            taken: 1,
+            heard: 0,
+            spoken: Vec::new(),
+        };
+        let epoch = {
+            let mut state = hearing.0.lock();
+            state.open.insert(place.clone(), open);
+            state.epoch
+        };
+        let mut ear = Ear {
+            shared: Arc::clone(&hearing.0),
+            epoch,
+        };
+        let range = MediaRange::new(MediaTime::ZERO, MediaTime::from_secs_f64(5.0));
+        let phrase = Phrase {
+            seconds: 1.0..2.0,
+            words: Vec::new(),
+            text: "раз".into(),
+        };
+        let heard = Heard {
+            language: "ru".into(),
+            is_doubtful: false,
+            hums: Vec::new(),
+            phrases: vec![phrase],
+        };
+        ear.heard((place, range), heard);
+        std::fs::write(&source, "another").unwrap();
+
+        let network = || Err(EngineError::Cancelled);
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &|write| write(),
+        };
+        hearing.listen(&means, &mut |_| false);
+        let now = TextFolder::of(&source, &listener).unwrap();
+        assert_eq!(now.read(Section(0)), None, "чужой текст у новой записи");
+        let kept = former.read(Section(0)).unwrap();
+        assert_eq!(kept.len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

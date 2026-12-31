@@ -12,7 +12,7 @@ use super::{
 use crate::{
     error::{EngineError, Result},
     films::{FilmStyle, FilmWriter, film_moment},
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     render::{
         rim::Ladder,
         study::{StudyDirection, StudyFit, StudyReader},
@@ -88,12 +88,18 @@ impl EdgePart {
         MediaRange::new(edge(self.number), edge(self.number + 1))
     }
 
+    /// Папка куска по тому файлу, что на месте сейчас. Ходит на диск.
     fn folder(&self, shelf: &Path) -> Result<PathBuf> {
-        let mut name = Fingerprint::of_file(&self.source)?;
+        Ok(self.folder_by(&SeenFile::of(&self.source)?, shelf))
+    }
+
+    /// Папка куска по файлу, каким его видели раньше.
+    fn folder_by(&self, file: &SeenFile, shelf: &Path) -> PathBuf {
+        let mut name = file.print();
         name.add(&VERSION.to_le_bytes());
         name.add(format!("{:?}", self.profile).as_bytes());
         name.add(&self.number.to_le_bytes());
-        Ok(shelf.join(name.name()))
+        shelf.join(name.name())
     }
 }
 
@@ -268,7 +274,8 @@ pub fn make_edges(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
-    let target = part.folder(shelf)?;
+    let file = SeenFile::of(&part.source)?;
+    let target = part.folder_by(&file, shelf);
     if target.is_dir() {
         return Ok(());
     }
@@ -289,6 +296,7 @@ pub fn make_edges(
     let film = unfinished.0.join(FILM);
     let (ladder, frames) = film_edges(gpu, part, &film, style, &mut watch)?;
     fs::write(unfinished.0.join(TRUST), Edges::bytes(ladder, &frames)).map_err(failure)?;
+    file.check()?;
     fs::rename(&unfinished.0, &target).map_err(failure)
 }
 

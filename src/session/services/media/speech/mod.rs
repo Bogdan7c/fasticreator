@@ -20,7 +20,6 @@ use crate::{
     model::{
         ids::MediaId,
         knowledge::Knowledge,
-        media::MediaSource,
         project::{Project, SequenceId},
         time::Time,
     },
@@ -41,7 +40,7 @@ use crate::{
 use kernel::{Frozen, ProjectTurn, Reading, ReadingAsked, reasons};
 use known::{Asked, InHands, Settled, View};
 use media_engine::{
-    Neural,
+    Neural, SeenFile,
     error::EngineError,
     transcript::{Listener, Sign, SpeechProgress},
 };
@@ -132,10 +131,11 @@ impl Transcribe {
         let tools = underway.tools();
         let speech = &tools.media.memory.speech;
         let near = tools.attention.looked_at().moment;
-        let mut needs = Vec::new();
+        let (mut needs, mut files) = (Vec::new(), Vec::new());
         for (at, frozen) in asked.view.documents.iter().enumerate() {
             let is_shown = at == 0;
-            let lost = lost_in(&frozen.document, speech.ear());
+            let (here, lost) = look_at_files(&frozen.document, speech.ear());
+            files.extend(here);
             let document = frozen.knowledge.hear(&frozen.document);
             let hearing = tools.heard.in_project(frozen.project);
             // Открытая графика может и не стоять в главном монтаже, а читают сейчас её.
@@ -159,7 +159,7 @@ impl Transcribe {
             }
         }
         let listener = asked.view.listener.clone();
-        speech.ear().want(listener, needs, asked.reach);
+        speech.ear().want(listener, (needs, files), asked.reach);
         Ok(())
     }
 
@@ -357,14 +357,22 @@ impl Craft for Transcribe {
     }
 }
 
-/// Источники, файлов которых нет на месте.
-fn lost_in(document: &Project, ear: &dyn SpeechListening) -> HashSet<MediaId> {
-    let sources = document.media_sources().iter();
-    let lost = sources.filter(|source| {
+/// Смотрит на файлы источников: какими они лежат на месте сейчас и каких там нет.
+fn look_at_files(
+    document: &Project,
+    ear: &dyn SpeechListening,
+) -> (Vec<SeenFile>, HashSet<MediaId>) {
+    let (mut here, mut lost) = (Vec::new(), HashSet::new());
+    for source in document.media_sources() {
         let path = source.asset_path().map(Path::new);
-        path.is_none_or(|path| !ear.is_here(path))
-    });
-    lost.map(MediaSource::id).collect()
+        match path.and_then(|path| ear.look_at(path)) {
+            Some(file) => here.push(file),
+            None => {
+                lost.insert(source.id());
+            }
+        }
+    }
+    (here, lost)
 }
 
 /// План монтажа. Не собрался — сказать о речи в нём нечего.

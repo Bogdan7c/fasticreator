@@ -2,7 +2,7 @@
 use super::{Listener, Section, Spoken, SpokenWord, VERSION};
 use crate::{
     error::{EngineError, Result},
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     time::{MediaRange, MediaTime},
 };
 use serde::{Deserialize, Serialize};
@@ -31,11 +31,18 @@ struct SpokenFile {
 pub(super) struct TextFolder(PathBuf);
 
 impl TextFolder {
-    pub(super) fn of(source: &Path, listener: &Listener) -> Result<Self> {
-        let mut name = Fingerprint::of_file(source)?;
+    /// Тексты файла, каким его видели.
+    pub(super) fn seen(file: &SeenFile, listener: &Listener) -> Self {
+        let mut name = file.print();
         name.add(listener.model.as_bytes());
         name.add(&VERSION.to_le_bytes());
-        Ok(Self(listener.shelf.join(name.name())))
+        Self(listener.shelf.join(name.name()))
+    }
+
+    /// Тексты того файла, что лежит на месте сейчас.
+    #[cfg(test)]
+    pub(super) fn of(source: &Path, listener: &Listener) -> Result<Self> {
+        Ok(Self::seen(&SeenFile::of(source)?, listener))
     }
 
     pub(super) fn path(&self, section: Section) -> PathBuf {

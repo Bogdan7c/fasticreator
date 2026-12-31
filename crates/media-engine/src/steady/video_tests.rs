@@ -3,7 +3,9 @@
 use super::{worker::measure, *};
 use crate::{
     render::{FrameRenderer, RenderPace},
-    test_support::{CANVAS, clip, gpu, media, range, read_pixels, seconds, segment, timeline},
+    test_support::{
+        CANVAS, clip, gpu, media, range, read_pixels, replace_file, seconds, segment, timeline,
+    },
     timeline::{VisualContent, VisualStyle},
 };
 use projection::{Projection, Quad};
@@ -438,5 +440,53 @@ fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
     ));
     assert_eq!(measured(), before);
     drop(maker);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Ролик заменили, пока мерили тряску. Замер прежнего не достаётся новому: ни с диска, ни из памяти. Окно меряет заново само.
+#[test]
+fn a_replaced_file_is_measured_again() {
+    let folder =
+        std::env::temp_dir().join(format!("fasticreator-steady-new-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("shot.mkv");
+    std::fs::copy(film("steady-shake.mkv", 0.0, NOBODY), &source).unwrap();
+    let shelf = SteadyShelf {
+        folder: folder.join("records"),
+        edges: folder.join("edges"),
+        limit: 1 << 30,
+    };
+    let need = SteadyNeed {
+        by: SteadyBy::Camera(Filmed {
+            span: range(0.0, 1.0),
+            ..filmed(source.clone())
+        }),
+        wish: SteadyWish {
+            hold: Hold::Tripod,
+            most_zoom: 1.3,
+        },
+        fill: None,
+    };
+    let still = media(
+        "steady-still.mkv",
+        "-f lavfi -i testsrc=s=1280x720:r=30:d=3 -c:v ffv1 -pix_fmt yuv420p",
+    );
+    let never = AtomicBool::new(false);
+    let mut is_replaced = false;
+    let answers = steady_now(
+        &gpu(),
+        &shelf,
+        std::slice::from_ref(&need),
+        &never,
+        &mut |share| {
+            if share > 0.5 && !std::mem::replace(&mut is_replaced, true) {
+                replace_file(&source, &still);
+            }
+        },
+    );
+    assert!(is_replaced);
+    assert!(answers.unwrap()[0].is_none(), "полупрежний замер показали");
+    let kept = std::fs::read_dir(&shelf.folder).map_or(0, |files| files.count());
+    assert_eq!(kept, 0, "и положили на диск");
     std::fs::remove_dir_all(folder).unwrap();
 }

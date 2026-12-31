@@ -25,6 +25,10 @@ pub enum EngineRefusal {
     CannotDecode {
         file: String,
     },
+    /// Файл заменили, пока по нему считали.
+    FileChanged {
+        file: String,
+    },
     NoSoundOutput,
     NoMicrophone,
     /// Ошибка в коде эффекта. `effect` — эффект и его файл.
@@ -70,6 +74,7 @@ impl EngineRefusal {
             Self::NoPicture { .. } => "no_picture",
             Self::NoSound { .. } => "no_sound",
             Self::CannotDecode { .. } => "cannot_decode",
+            Self::FileChanged { .. } => "file_changed",
             Self::NoSoundOutput => "no_sound_output",
             Self::NoMicrophone => "no_microphone",
             Self::BrokenEffect { .. } => "broken_effect",
@@ -102,6 +107,7 @@ impl EngineRefusal {
             "no_picture" => about_file(|file| Self::NoPicture { file })?,
             "no_sound" => about_file(|file| Self::NoSound { file })?,
             "cannot_decode" => about_file(|file| Self::CannotDecode { file })?,
+            "file_changed" => about_file(|file| Self::FileChanged { file })?,
             "place_taken" => about_file(|file| Self::PlaceTaken { file })?,
             "broken_effect" => about_file(|effect| Self::BrokenEffect { effect })?,
             "no_sound_output" => Self::NoSoundOutput,
@@ -141,6 +147,7 @@ impl From<&EngineError> for EngineRefusal {
                 }
             }
             EngineError::Decode { path, .. } => Self::CannotDecode { file: name(path) },
+            EngineError::SourceChanged(path) => Self::FileChanged { file: name(path) },
             EngineError::AudioDevice(_) => Self::NoSoundOutput,
             EngineError::Microphone(_) => Self::NoMicrophone,
             EngineError::Shader { file, .. } => Self::BrokenEffect {
@@ -180,6 +187,7 @@ mod tests {
             EngineRefusal::NoPicture { file: file() },
             EngineRefusal::NoSound { file: file() },
             EngineRefusal::CannotDecode { file: file() },
+            EngineRefusal::FileChanged { file: file() },
             EngineRefusal::NoSoundOutput,
             EngineRefusal::NoMicrophone,
             EngineRefusal::BrokenEffect { effect: file() },

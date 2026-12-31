@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     render::study::{StudyDirection, StudyFit},
     time::{MediaRange, MediaTime},
     timeline::{Cutout, CutoutNeed, EdgeCare, FixedShape, PixelSize, Start},
@@ -57,7 +58,8 @@ pub(super) fn make(
     watch: &Watch<'_>,
 ) -> Result<()> {
     let CutoutNeed { cutout, span } = need;
-    let films = Films::of(cutout)?;
+    let file = SeenFile::of(&cutout.source)?;
+    let films = Films::seen(&file, cutout);
     let care = cutout.edge.as_ref().zip(films.fine.as_deref());
     if order == MakingOrder::RoughFirst && care.is_some() {
         let report = |share: f32| (watch.report)(share * ROUGH_SHARE);
@@ -66,7 +68,8 @@ pub(super) fn make(
             report: &report,
         };
         // Сдвиги нужны плёнке, которую покажут последней, а это не она.
-        Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, None, Moves::Needless)?;
+        let pass = Pass::new(gpu, crew, (cutout, *span), check, &watch);
+        pass.run((&file, &films), None, Moves::Needless)?;
     }
     let passed = match order {
         MakingOrder::RoughFirst if care.is_some() => ROUGH_SHARE,
@@ -77,7 +80,8 @@ pub(super) fn make(
         is_wanted: watch.is_wanted,
         report: &report,
     };
-    Pass::new(gpu, crew, (cutout, *span), check, &watch).run(&films, care, Moves::Wanted)
+    let pass = Pass::new(gpu, crew, (cutout, *span), check, &watch);
+    pass.run((&file, &films), care, Moves::Wanted)
 }
 
 /// Записывать ли сдвиги между соседними кадрами.
@@ -192,7 +196,14 @@ impl<'a> Pass<'a> {
     ///
     /// Сети и файл открывают раньше плёнок: модель с диска загружается и две минуты, а плёнку всё это время ждал бы экспорт. По дороге её мог дописать кто-то другой, и
     /// готовые кадры просто пропустят.
-    fn run(&self, films: &Films, care: Option<(&EdgeCare, &Path)>, moves: Moves) -> Result<()> {
+    ///
+    /// `file` — файл, каким он был до этого: заменили его — дальше на плёнку не ложится ничего.
+    fn run(
+        &self,
+        (file, films): (&SeenFile, &Films),
+        care: Option<(&EdgeCare, &Path)>,
+        moves: Moves,
+    ) -> Result<()> {
         let mut known = Known {
             rough: OpenFilm::open(&films.rough),
             fine: care.map(|(_, path)| OpenFilm::open(path)),
@@ -236,7 +247,8 @@ impl<'a> Pass<'a> {
                 if !is_wanted() {
                     return Err(EngineError::Cancelled);
                 }
-                self.step(side, &mut rough, edges.as_mut(), moves.as_mut())?;
+                let films = (&mut rough, edges.as_mut(), moves.as_mut());
+                self.step(side, file, films)?;
             }
             (self.watch.report)(progress(&sides));
         }
@@ -314,11 +326,13 @@ impl<'a> Pass<'a> {
     fn step(
         &self,
         side: &mut Side,
-        rough: &mut FilmWriter,
-        mut edges: Option<&mut Edges>,
-        moves: Option<&mut FilmWriter>,
+        file: &SeenFile,
+        (rough, mut edges, moves): (&mut FilmWriter, Option<&mut Edges>, Option<&mut FilmWriter>),
     ) -> Result<()> {
-        let Some(shown) = side.walk.next()? else {
+        let shown = side.walk.next()?;
+        // Кадр прочитан, и файл всё ещё прежний — значит, кадр из него.
+        file.check()?;
+        let Some(shown) = shown else {
             // Дальше кадров нет: крайний стоит на экране и там.
             let edge = match side.direction {
                 StudyDirection::Later => AFTER_ALL,

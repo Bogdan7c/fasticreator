@@ -5,7 +5,7 @@
 use super::{CELLS, POINTS, SIDE, flat::Gains, optics::Filming};
 use crate::{
     error::{EngineError, Result},
-    fingerprint::Fingerprint,
+    fingerprint::SeenFile,
     time::MediaTime,
     timeline::Veil,
     used_mark::mark_as_used,
@@ -29,12 +29,17 @@ const SAME_LIGHT: u8 = 128;
 /// Столько ступеней плотности хватает краю.
 const STEPS: u8 = 17;
 
-/// Где лежит накидка.
+/// Где лежит накидка по тому файлу, что на месте сейчас. Ходит на диск.
 pub(super) fn path_of(veil: &Veil) -> Result<PathBuf> {
-    let mut name = Fingerprint::of_file(&veil.source)?;
+    Ok(path_by(&SeenFile::of(&veil.source)?, veil))
+}
+
+/// Где лежит накидка по файлу, каким его видели раньше.
+pub(super) fn path_by(file: &SeenFile, veil: &Veil) -> PathBuf {
+    let mut name = file.print();
     name.add(&VERSION.to_le_bytes());
     veil.add_shape(&mut name);
-    Ok(veil.shelf.folder().join(name.name()))
+    veil.shelf.folder().join(name.name())
 }
 
 /// Складывает кадры по порядку и пишет файл целиком или никак.

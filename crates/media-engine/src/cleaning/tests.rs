@@ -273,3 +273,31 @@ fn cancelled_cleaning_leaves_nothing_behind() {
     assert_eq!(outcome, Err(EngineError::Cancelled));
     assert!(!folder.has(Piece(0)));
 }
+
+/// Запись заменили, пока сеть чистила прежнюю. Чужого голоса у новой нет: ни для окна, ни в готовом файле.
+#[test]
+fn a_file_replaced_while_it_is_cleaned_gets_no_strange_voice() {
+    let shelf = shelf("cleaning-replaced");
+    let source = shelf.folder().with_extension("wav");
+    std::fs::copy(hiss(), &source).unwrap();
+    let mut clip = cleaned(source.clone(), &shelf, 1.0);
+    clip.range = range(0.0, 5.0);
+    let needs = montage(clip).voices_to_clean(crate::time::MediaTime::ZERO);
+    let voice = &needs[0].voice;
+    let changed = || Err(EngineError::SourceChanged(source.clone()));
+
+    let minute = clean_minute(&neural(), voice, 0, &mut |_| {
+        replace_file(&source, &level());
+        true
+    });
+    assert_eq!(minute.and_then(|minute| minute.keep(u64::MAX)), changed());
+    assert!(!is_clean(voice, 0));
+
+    let never = AtomicBool::new(false);
+    let now = clean_now(&neural(), &needs, &never, &mut |_| {
+        replace_file(&source, &hiss());
+    });
+    assert_eq!(now, changed());
+    assert!(!is_clean(voice, 0));
+    std::fs::remove_file(source).unwrap();
+}
