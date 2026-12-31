@@ -272,7 +272,7 @@ fn consent_belongs_to_the_file_that_was_seen() {
 }
 
 /// Согласие даёт заказчик, а не служба. Не просили заменять — вид лежащего, который она узнала из отказа, ничего не решает; согласились на другой файл — тоже, хотя бы внутри лежало то
-/// же самое. Чужое цело.
+/// же самое. Тот же вид, попавший в любое другое поле просьбы, — не согласие: его там могли переписать из отказа. Чужое цело.
 #[test]
 fn a_service_never_agrees_for_the_customer() {
     let place = Place::new("sly");
@@ -285,6 +285,9 @@ fn a_service_never_agrees_for_the_customer() {
         json!({ "place": target, "sly": true }),
         json!({ "place": target, "agreed": FileSeen::at(&other) }),
         json!({ "place": target, "agreed": "former" }),
+        json!({ "place": target, "sly": true, "note": FileSeen::at(&target) }),
+        json!({ "place": target, "sly": true, "options": { "agreed": FileSeen::at(&target) } }),
+        json!({ "place": target, "sly": true, "notes": [FileSeen::at(&target)] }),
     ];
     for input in asks {
         let job = bench.orders(bench.owner, "file.replace", input);
