@@ -137,14 +137,14 @@ fn a_switch_between_the_greeting_and_the_subscription_is_not_counted_as_seen() {
 /// Связь, которая замечает разрыв о смене проекта.
 struct NoticesAGap {
     incoming: Box<dyn Incoming>,
-    has_passed: Arc<AtomicBool>,
+    passed: Arc<AtomicUsize>,
 }
 
 impl Incoming for NoticesAGap {
     fn receive(&mut self) -> io::Result<Option<ServerMessage>> {
         let message = self.incoming.receive()?;
         if matches!(message, Some(ServerMessage::Gap(_))) {
-            self.has_passed.store(true, Ordering::SeqCst);
+            self.passed.fetch_add(1, Ordering::SeqCst);
         }
         Ok(message)
     }
@@ -157,14 +157,14 @@ fn unread_news_of_a_former_kernel_never_reach_the_new_one() {
     let ((former, _), (next, saved)) = (table(), table());
     let (former_web, next_web) = (former.open_web(), next.open_web());
     let address: Arc<Mutex<SocketAddr>> = Arc::new(Mutex::new(former_web.address()));
-    let has_passed = Arc::new(AtomicBool::new(false));
-    let (dialled, passed) = (Arc::clone(&address), Arc::clone(&has_passed));
+    let gaps = Arc::new(AtomicUsize::new(0));
+    let (dialled, passed) = (Arc::clone(&address), Arc::clone(&gaps));
     let dial = move || {
         let line = Web::at(*dialled.lock().unwrap()).dial()?;
         Ok(Line {
             incoming: Box::new(NoticesAGap {
                 incoming: line.incoming,
-                has_passed: Arc::clone(&passed),
+                passed: Arc::clone(&passed),
             }),
             ..line
         })
@@ -175,7 +175,7 @@ fn unread_news_of_a_former_kernel_never_reach_the_new_one() {
     }
     open_another(&former.host);
     wait("разрыв дошёл", || {
-        has_passed.load(Ordering::SeqCst)
+        gaps.load(Ordering::SeqCst) > 0
     });
     // Ответ идёт позже разрыва, поэтому к нему тот уже лежит в очереди. Проекту этот ответ никого не учит.
     helper.capabilities().unwrap();
@@ -211,12 +211,12 @@ fn a_copy_saved_just_before_a_switch_is_the_project_the_program_knows() {
     let next = editing_table(Arc::new(Saves(Arc::clone(&saved))));
     let (former_web, next_web) = (former.open_web(), next.open_web());
     let address = Arc::new(Mutex::new(former_web.address()));
-    let (is_cut, has_passed) = (
+    let (is_cut, gaps) = (
         Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
     );
     let (dialled, cut) = (Arc::clone(&address), Arc::clone(&is_cut));
-    let passed = Arc::clone(&has_passed);
+    let passed = Arc::clone(&gaps);
     let dial = move || {
         if cut.load(Ordering::SeqCst) {
             return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
@@ -225,7 +225,7 @@ fn a_copy_saved_just_before_a_switch_is_the_project_the_program_knows() {
         Ok(Line {
             incoming: Box::new(NoticesAGap {
                 incoming: line.incoming,
-                has_passed: Arc::clone(&passed),
+                passed: Arc::clone(&passed),
             }),
             ..line
         })
@@ -240,7 +240,7 @@ fn a_copy_saved_just_before_a_switch_is_the_project_the_program_knows() {
     open_another(&former.host);
     is_cut.store(false, Ordering::SeqCst);
     wait("разрыв дошёл", || {
-        has_passed.load(Ordering::SeqCst)
+        gaps.load(Ordering::SeqCst) > 0
     });
     // Ответ идёт позже разрыва: к нему библиотека уже знает о смене, а программа разрыва не читала.
     helper.capabilities().unwrap();
@@ -251,6 +251,63 @@ fn a_copy_saved_just_before_a_switch_is_the_project_the_program_knows() {
         helper.welcome().session != greeted.session
     });
     assert_eq!(helper.welcome().project, greeted.project, "исходный файл");
+
+    let refused = helper.act(SAVE, json!({})).unwrap_err();
+    assert_eq!(refused.reason(), Some("project.replaced"));
+    assert_eq!(saved.load(Ordering::SeqCst), 0);
+}
+
+/// Весть о прежней смене программа читает позже: после неё проект записали копией и открыли ещё один. Старое имя из этой вести
+/// копию не заменяет: последней программа знала копию, и проект под прежним именем ей чужой.
+#[test]
+fn a_late_notice_does_not_rename_the_project_the_program_knows() {
+    let former = editing_table(Arc::new(Saves(Arc::default())));
+    let saved = Arc::new(AtomicUsize::new(0));
+    let next = editing_table(Arc::new(Saves(Arc::clone(&saved))));
+    // У нового ядра открыт тот проект, что у прежнего стоял до записи копией.
+    open_another(&next.host);
+    let (former_web, next_web) = (former.open_web(), next.open_web());
+    let address = Arc::new(Mutex::new(former_web.address()));
+    let gaps = Arc::new(AtomicUsize::new(0));
+    let (dialled, passed) = (Arc::clone(&address), Arc::clone(&gaps));
+    let dial = move || {
+        let line = Web::at(*dialled.lock().unwrap()).dial()?;
+        Ok(Line {
+            incoming: Box::new(NoticesAGap {
+                incoming: line.incoming,
+                passed: Arc::clone(&passed),
+            }),
+            ..line
+        })
+    };
+    let helper = Client::connect(dial, entrance("helper"), settings("helper")).unwrap();
+    helper.subscribe(&[Topic::Document]).unwrap();
+
+    open_another(&former.host);
+    wait("разрыв дошёл", || {
+        gaps.load(Ordering::SeqCst) == 1
+    });
+    let before_the_copy = helper.situation().unwrap().project;
+    save_as_a_copy(&former.host);
+    // Ответ идёт позже вестей о записи: библиотека уже знает копию.
+    helper.capabilities().unwrap();
+    open_another(&former.host);
+    wait("второй разрыв дошёл", || {
+        gaps.load(Ordering::SeqCst) == 2
+    });
+    let late = helper.next_news(PATIENCE).unwrap();
+    let Some(News::Gap(late)) = late else {
+        panic!("ждали разрыв о первой смене: {late:?}");
+    };
+    assert_eq!(late.project.as_ref(), Some(&before_the_copy));
+
+    let former_run = helper.welcome().session;
+    *address.lock().unwrap() = next_web.address();
+    former.door.end_all();
+    wait("связь с новым ядром", || {
+        helper.welcome().session != former_run
+    });
+    assert_eq!(helper.welcome().project, before_the_copy);
 
     let refused = helper.act(SAVE, json!({})).unwrap_err();
     assert_eq!(refused.reason(), Some("project.replaced"));

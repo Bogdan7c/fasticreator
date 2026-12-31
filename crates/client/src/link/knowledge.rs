@@ -15,8 +15,9 @@ pub(super) struct Knowledge {
     switched: Option<EventNumber>,
     /// Как называется открытый проект и к какому событию это так. Меняют его и смена проекта, и запись отдельной копией.
     open: Option<(EventNumber, ProjectId)>,
-    /// О каком проекте программа знала последним, пока открытый ей неизвестен.
-    former: Option<ProjectId>,
+    /// О каком проекте программа знала последним, пока открытый ей неизвестен, и с какого события он так называется. Вести
+    /// приходят не по порядку: прочитанная позже может быть старее уже известной.
+    former: Option<(EventNumber, ProjectId)>,
 }
 
 impl Knowledge {
@@ -37,7 +38,10 @@ impl Knowledge {
             known: is_familiar.then_some(event),
             switched: None,
             open: Some((event, project)),
-            former: former.filter(|_| !is_familiar),
+            // Номера прежнего ядра здесь ничего не значат: любая весть нового новее.
+            former: former
+                .filter(|_| !is_familiar)
+                .map(|former| (EventNumber(0), former)),
         };
     }
 
@@ -51,7 +55,7 @@ impl Knowledge {
     fn project_of_the_program(&self) -> Option<&ProjectId> {
         match &self.open {
             Some((_, open)) if self.is_current() => Some(open),
-            _ => self.former.as_ref(),
+            _ => self.former.as_ref().map(|(_, former)| former),
         }
     }
 
@@ -100,8 +104,8 @@ impl Knowledge {
         self.known = Some(up_to);
         if self.is_current() {
             self.named(up_to, project);
-        } else {
-            self.former = Some(project);
+        } else if self.former.as_ref().is_none_or(|(at, _)| up_to >= *at) {
+            self.former = Some((up_to, project));
         }
     }
 
@@ -114,7 +118,7 @@ impl Knowledge {
         renamings: &[Renaming],
     ) {
         if self.is_current() {
-            self.former = self.project_of_the_program().cloned();
+            self.former.clone_from(&self.open);
         }
         self.follow(renamings);
         self.switched = self.switched.max(Some(not_later_than));
@@ -128,8 +132,8 @@ impl Knowledge {
             return;
         };
         for renaming in renamings {
-            if Some(renaming.at) > self.known && renaming.from == *former {
-                former.clone_from(&renaming.to);
+            if Some(renaming.at) > self.known && renaming.from == former.1 {
+                *former = (renaming.at, renaming.to.clone());
             }
         }
     }
@@ -260,6 +264,22 @@ mod tests {
         assert!(restarted_with("film", 5).is_stranger());
         // Событие 1 программа видела: исходный под своим именем она знает уже после этой записи.
         assert!(!restarted_with("film", 1).is_stranger());
+    }
+
+    /// Разрыв о прежней смене читают, когда программа уже знает копию: старое имя из него новое не заменяет.
+    #[test]
+    fn a_late_notice_does_not_rename_what_the_program_knows() {
+        let restarted_with = |name: &str| {
+            let mut knowledge = greeted();
+            knowledge.program_knows(&kernel("first"), EventNumber(2), project("before"));
+            knowledge.named_by_reply(&kernel("first"), EventNumber(3), project("copy"));
+            knowledge.switched(EventNumber(4), project("other"), &[]);
+            knowledge.program_read(EventNumber(2), project("before"));
+            knowledge.meet(kernel("second"), project(name), EventNumber(0));
+            knowledge
+        };
+        assert!(!restarted_with("copy").is_stranger());
+        assert!(restarted_with("before").is_stranger());
     }
 
     #[test]
