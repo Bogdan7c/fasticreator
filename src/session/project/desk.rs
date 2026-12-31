@@ -9,6 +9,7 @@
 //! - проект меняется целиком: файл прочитан и проверен раньше, чем закрыт прежний;
 //! - расстаются ровно с той работой, с которой человек согласился: вышла ещё одна правка — о ней спросят снова.
 mod judge;
+mod opening;
 mod parting;
 mod person;
 mod told;
@@ -17,6 +18,7 @@ mod writing;
 
 pub use judge::Unsaved;
 pub(super) use judge::{InFile, Verdict, judge};
+pub use opening::Opening;
 pub use person::{Choice, Person};
 pub use told::{FileChoice, PendingIntent, SaveEvent, UnsavedChoice};
 pub use trouble::Urgency;
@@ -28,6 +30,7 @@ use crate::{
     saving::Autosaving,
 };
 use kernel::{Host, NoEdits, Parting, reasons};
+use opening::Reader;
 pub use parting::Replacement;
 use parting::{Question, Waiting};
 use protocol::Refusal;
@@ -60,6 +63,8 @@ pub struct ProjectDesk {
     after_write: Option<Waiting>,
     /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
     to_open: Option<PathBuf>,
+    /// Читает проект, который открывают.
+    reader: Reader,
     /// Разрешение закрыть окно: его забирает приложение.
     close_approved: bool,
     /// До какого места дошла работа, с которой человек согласился расстаться.
@@ -91,6 +96,7 @@ impl ProjectDesk {
             to_take: None,
             after_write: None,
             to_open: None,
+            reader: Reader::default(),
             close_approved: false,
             parted_at: None,
             has_refused_to_save: false,
@@ -139,7 +145,10 @@ impl ProjectDesk {
 
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
-        self.after_write.is_some() || self.late.is_some() || self.is_writing()
+        self.after_write.is_some()
+            || self.late.is_some()
+            || self.is_writing()
+            || self.reader.is_reading()
     }
 
     /// Открывает проект, который человек выберет в диалоге.
@@ -200,6 +209,7 @@ impl ProjectDesk {
         self.drop_settled_question(person, events);
         self.follow_stuck(person, events);
         self.follow_choice(person, events);
+        self.follow_reading(events);
     }
 
     /// Чужая программа записала проект в другой файл: дальше он живёт там, и человеку об этом говорят.
@@ -242,20 +252,6 @@ impl ProjectDesk {
         self.follow_choice(person, events);
     }
 
-    /// Читает проект. Не прочитался — открыт по-прежнему нынешний.
-    pub fn read(&mut self, path: PathBuf, person: &dyn Person, events: &mut Vec<SaveEvent>) {
-        match self.home.read(path.clone()) {
-            Ok(file) => events.push(SaveEvent::ProjectOpened {
-                file: Box::new(file),
-                parting: self.agreed(person),
-            }),
-            Err(error) => {
-                self.has_refused_to_save = false;
-                events.push(SaveEvent::OpenFailed { path, error });
-            }
-        }
-    }
-
     fn create_new(&self, person: &dyn Person, events: &mut Vec<SaveEvent>) {
         events.push(SaveEvent::ProjectCreated {
             document: Box::new(blank()),
@@ -266,6 +262,7 @@ impl ProjectDesk {
     /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто.
     pub fn is_settled(&mut self) {
         self.location = self.home.path();
+        self.reader.is_not_needed();
         self.chosen = None;
         self.late = None;
         self.stuck = None;

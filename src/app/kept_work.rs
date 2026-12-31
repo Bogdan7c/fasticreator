@@ -48,7 +48,9 @@ impl EditorApp {
             || self.controller.gesture_active() || context.egui_wants_keyboard_input();
         let waits = urgency == Urgency::WhenHandsAreFree && hands_are_busy();
         // Одного вопроса зараз хватает.
-        let is_covered = self.save.question().is_some() || self.save.dialog_open();
+        let save = &self.save;
+        let is_covered =
+            save.question().is_some() || save.dialog_open() || save.opening().is_some();
         (!waits && !is_covered).then_some(trouble)
     }
 

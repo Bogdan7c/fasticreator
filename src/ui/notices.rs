@@ -591,6 +591,13 @@ pub const DROP_HINT: &str = "Drop files to import them";
 pub const FILE_DIALOG_TITLE: &str = "Choose a file";
 pub const FILE_DIALOG_HINT: &str = "The file dialog is open in its own window.";
 pub const FILE_DIALOG_CANCEL: &str = "Cancel";
+pub const OPENING_HINT: &str = "Reading the file. The project you have open stays as it is.";
+pub const OPENING_CANCEL: &str = "Cancel";
+
+/// Заголовок окна, пока читают открываемый проект.
+pub fn opening_title(name: &str) -> String {
+    format!("Opening {name}")
+}
 
 // Причина недоступности кнопки отмены: отменять нечего.
 pub const UNDO_EMPTY_REASON: &str = "Nothing to undo.";

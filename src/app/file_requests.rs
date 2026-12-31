@@ -191,4 +191,21 @@ impl EditorApp {
         ui.ctx()
             .request_repaint_after(self.config.background.poll_interval);
     }
+
+    /// Пока читают открываемый проект, править нечего. Обычно это мгновение, и говорят о нём, только когда оно затянулось: иначе окно
+    /// мигало бы вопросом при каждом открытии.
+    pub(super) fn show_opening(&mut self, ui: &mut egui::Ui) {
+        let Some(opening) = self.save.opening() else {
+            return;
+        };
+        if opening.since.elapsed() < self.config.background.opening_shown_after {
+            confirm::hold_input(ui);
+            return;
+        }
+        let name = opening.path.file_name().unwrap_or(opening.path.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        if confirm::show_opening(ui, &self.config, &name) {
+            self.save.stop_opening();
+        }
+    }
 }

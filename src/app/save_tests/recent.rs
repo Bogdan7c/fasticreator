@@ -75,6 +75,7 @@ fn a_recent_project_is_opened_from_the_menu_with_the_unsaved_question() {
 
     assert_eq!(app.save_flow().question(), Some(PendingIntent::OpenProject));
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    app.wait_for_opening();
     window.frame(&mut app, Vec::new());
     assert_eq!(app.save_flow().location(), Some(first.as_path()));
     assert_eq!(
@@ -126,9 +127,11 @@ fn a_cancelled_recent_choice_does_not_leak_into_open() {
     let mut app = app_with_two_projects(&first, &second);
     edit_document(&mut app, 3.0);
     app.apply_file_choice(FileMenuChoice::OpenRecent(first));
+    app.wait_for_opening();
     app.apply_unsaved_answer(UnsavedAnswer::Cancel);
     app.apply_file_choice(FileMenuChoice::Open);
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    app.wait_for_opening();
     // Подставной диалог Open отказывается выбирать: проект остаётся прежним.
     assert_eq!(app.save_flow().location(), Some(second.as_path()));
 }

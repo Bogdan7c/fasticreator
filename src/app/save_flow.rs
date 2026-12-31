@@ -17,8 +17,8 @@ use crate::{
     project_file::{FileTrouble, LostFile, ProjectWriter},
     saving::Autosaving,
     session::project::{
-        Choice, Destination, FileChoice, NotBegun, PendingIntent, Person, ProjectDesk, ProjectHome,
-        Replacement, SaveEvent, Saving, UnsavedChoice, Urgency,
+        Choice, Destination, FileChoice, NotBegun, Opening, PendingIntent, Person, ProjectDesk,
+        ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency,
     },
 };
 use kernel::{Host, View};
@@ -307,6 +307,24 @@ impl SaveFlow {
     ) {
         let (desk, person) = self.at_desk(NAMELESS, controller);
         desk.read(path, &person, events);
+    }
+
+    /// Какой проект сейчас открывают. `None` — никакой.
+    pub fn opening(&self) -> Option<Opening<'_>> {
+        self.desk.opening()
+    }
+
+    /// Человек передумал открывать.
+    pub fn stop_opening(&mut self) {
+        self.desk.stop_opening();
+    }
+
+    /// Занято ли окно файлом: вопросом о нём, диалогом или открываемым проектом. Править в это время нечего.
+    pub fn holds_the_window(&self) -> bool {
+        self.question().is_some()
+            || self.asks_now()
+            || self.dialog_open()
+            || self.opening().is_some()
     }
 
     /// Пока человек расстаётся с проектом, чужие программы его не правят. Зовут, когда события файла применены.

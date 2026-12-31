@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::{project::Project, settings::ProjectSettings},
-    session::project::Next,
+    session::project::{Next, slow_file::SlowFile},
 };
 use client::Client;
 use std::sync::mpsc::{Receiver, channel};
@@ -130,4 +130,29 @@ fn a_person_is_asked_again_about_a_project_that_came_since() {
     app.apply_save_events(&mut vec![late]);
     assert_eq!(app.document().markers().len(), 1);
     assert_eq!(app.save.question(), Some(PendingIntent::NewProject));
+}
+
+/// Человек открывает проект с медленного диска. Правка чужой программы за это время пропала бы вместе с прежним проектом, поэтому её просят
+/// подождать, а сменить проект самой ей не дают. Человек передумал — и всё идёт как шло.
+#[test]
+fn a_program_waits_while_the_person_opens_a_project() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = SlowFile::at(bench.folder.file("Slow.fcreator"), Vec::new());
+    let app = bench.window.app();
+    let (controller, events) = (&mut app.controller, &mut app.save_events);
+    app.save
+        .request_open_file(film.path.clone(), controller, events);
+    film.while_it_is_read(|| {
+        bench.window.harness.step();
+        let busy = Some(reasons::WINDOW_BUSY);
+        assert_eq!(mark(&helper, "1s").unwrap_err().reason(), busy);
+        let anew = bench.act(&helper, "project.new", json!({}));
+        assert_eq!(anew.unwrap_err().reason(), busy);
+        bench.window.app().save.stop_opening();
+        bench.window.harness.step();
+        mark(&helper, "1s").unwrap();
+    });
+    bench.window.settle();
+    assert_eq!(bench.markers(), 1);
 }

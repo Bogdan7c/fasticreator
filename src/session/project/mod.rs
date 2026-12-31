@@ -31,12 +31,14 @@ mod queue;
 mod saving;
 mod scribe;
 #[cfg(test)]
+pub mod slow_file;
+#[cfg(test)]
 mod tests;
 
 pub use copies::{KeptCopy, NotKept, Work};
 pub use desk::{
-    Choice, FileChoice, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent, Unsaved,
-    UnsavedChoice, Urgency, coming,
+    Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,
+    Unsaved, UnsavedChoice, Urgency, coming,
 };
 pub use errands::{Asker, Errand, Errands, Wish};
 pub use file::ProjectFile;

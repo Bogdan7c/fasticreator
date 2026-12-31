@@ -146,10 +146,7 @@ impl ProjectDesk {
             Ok(copy) => {
                 // Расстаются ровно с тем, что лежит в копии. Вышла за это время ещё одна правка — спросят о ней.
                 self.parted_at = Some(parting);
-                self.read(path, person, events);
-                events.push(SaveEvent::VersionKept {
-                    copy: copy.path().to_owned(),
-                });
+                self.read_having_kept(Some(copy), path, person, events);
             }
             Err(why) => events.push(SaveEvent::VersionNotKept { why }),
         }

@@ -325,6 +325,35 @@ pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
     .is_some()
 }
 
+/// Ждём, пока прочитают открываемый проект. `true` — человек передумал его открывать.
+pub fn show_opening(ui: &mut Ui, config: &AppConfig, name: &str) -> bool {
+    ask(
+        ui,
+        config,
+        opening_id(),
+        (
+            &notices::opening_title(name),
+            notices::OPENING_HINT,
+            AskedAbout::FIXED,
+        ),
+        &[(notices::OPENING_CANCEL, ButtonRole::Secondary, ())],
+        (),
+    )
+    .is_some()
+}
+
+/// Забирает ввод у панелей и ничего при этом не показывает: дело кончится раньше, чем о нём прочли бы.
+pub fn hold_input(ui: &Ui) {
+    egui::Modal::new(opening_id())
+        .backdrop_color(egui::Color32::TRANSPARENT)
+        .frame(egui::Frame::NONE)
+        .show(ui.ctx(), |_| {});
+}
+
+fn opening_id() -> Id {
+    Id::new("project_opening")
+}
+
 /// Ответ на вопрос о том, чего не вернуть.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovalAnswer {

@@ -92,6 +92,7 @@ fn new_and_older_projects_get_an_identity() {
     assert_eq!(load_document(&path).unwrap().identity, None);
     let first = app.controller.identity().unwrap();
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     let opened = app.controller.identity().unwrap();
     assert_ne!(opened, first);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
