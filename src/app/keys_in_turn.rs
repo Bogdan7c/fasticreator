@@ -169,6 +169,8 @@ impl egui::Plugin for KeysInTurn {
 
 /// Встаёт на ввод окна. Второй раз на том же окне ничего не делает.
 pub(super) fn install(context: &Context) {
+    // Щелчки считают там же, где делят по кадрам: счёт опирается на то, что в одном кадре щёлкают по одному месту.
+    crate::widgets::clicks::install(context);
     if context.with_plugin(|_: &mut KeysInTurn| ()).is_none() {
         context.add_plugin(KeysInTurn::default());
     }

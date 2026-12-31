@@ -10,7 +10,7 @@ use super::{
     table_tests::Studio,
     tests::ruler_band,
 };
-use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
+use egui::{Event, ImeEvent, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
@@ -230,4 +230,44 @@ fn a_number_takes_what_is_typed_right_after_the_click_instead_of_the_old_one() {
         let beats = window.app().document().music().meter().beats();
         assert_eq!(beats, 3, "{pace:?}");
     }
+}
+
+/// Набрали в поле и тем же медленным кадром щёлкнули другое: набранное остаётся за тем полем, где его набирали. Другое поле нарисовано раньше и забрало бы фокус до
+/// того, как первое набранное увидит. Набирают и клавишами, и через метод ввода.
+#[test]
+fn a_number_keeps_what_was_typed_just_before_a_click_on_another_field() {
+    let composed = vec![Event::Ime(ImeEvent::Commit("3".to_owned()))];
+    for typed in [letter(Key::Num3, "3"), composed] {
+        let mut window = window_with("Bell");
+        let tempo = number_place(&window, "Tempo");
+        let beats = click(number_place(&window, "Beats in a bar"));
+        at_once(&mut window.harness, beats);
+        window.settle();
+        let mut events = typed.clone();
+        events.extend(click(tempo));
+        at_once(&mut window.harness, events);
+        window.settle();
+        let beats = window.app().document().music().meter().beats();
+        assert_eq!(beats, 3, "{typed:?}");
+    }
+}
+
+/// Щёлкнули по числу, набрали своё и тут же дважды щёлкнули по имени узора. Щелчок в другом месте в двойной не входит, и поле имени открывается.
+#[test]
+fn a_double_click_opens_the_name_right_after_a_click_elsewhere() {
+    let mut window = window_with("Bell");
+    let name = window
+        .harness
+        .get_by_role_and_label(Role::Button, "Pattern name");
+    let name = name.rect().center();
+    let beats = number_place(&window, "Beats in a bar");
+    pause(&mut window.harness);
+    at_once(&mut window.harness, click(beats));
+    let mut typed = letter(Key::Num3, "3");
+    typed.extend(letter(Key::Enter, ""));
+    at_once(&mut window.harness, typed);
+    at_once(&mut window.harness, [click(name), click(name)].concat());
+    window.settle();
+    assert!(typed_into(&window, "Pattern name").is_some());
+    assert_eq!(window.app().document().music().meter().beats(), 3);
 }

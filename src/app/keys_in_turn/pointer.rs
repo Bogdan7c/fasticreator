@@ -24,6 +24,8 @@ pub(super) struct Pass {
     is_pulled: bool,
     /// Где в этом кадре отпустили кнопку.
     released_at: Option<Pos2>,
+    /// В этом кадре уже набирали.
+    has_typed: bool,
 }
 
 impl Pass {
@@ -34,6 +36,7 @@ impl Pass {
             is_fresh_press: false,
             is_pulled: false,
             released_at: None,
+            has_typed: false,
         }
     }
 
@@ -44,12 +47,14 @@ impl Pass {
         };
         self.would_move_the_click(rest)
             || self.would_type_before_the_click(event)
-            || self.would_move_the_drag(event)
+            || self.would_click_after_typing(event)
+            || self.would_move_the_drag(rest)
             || self.would_hide_the_drag(event)
     }
 
     /// Событие досталось этому кадру.
     pub(super) fn take(&mut self, event: &Event) {
+        self.has_typed |= is_typing(event);
         match event {
             Event::PointerButton {
                 pos, pressed: true, ..
@@ -110,21 +115,43 @@ impl Pass {
 
     /// Набранное после щелчка: щелчок мог открыть поле, и буквы должны достаться ему, а не сочетаниям окна.
     fn would_type_before_the_click(&self, event: &Event) -> bool {
-        let is_typing = matches!(
-            event,
-            Event::Key { pressed: true, .. }
-                | Event::Text(_)
-                | Event::Paste(_)
-                | Event::Copy
-                | Event::Cut
-                | Event::Ime(_)
-        );
-        self.released_at.is_some() && is_typing
+        self.released_at.is_some() && is_typing(event)
     }
 
-    /// Нажали и сразу повели: тащить должны то, на чём нажали, а не то, куда уже увели.
-    fn would_move_the_drag(&self, event: &Event) -> bool {
-        self.is_fresh_press && self.pulls(event)
+    /// Щелчок после набранного: поле под ним забрало бы клавиатуру раньше, чем то, где набирали, увидит набранное, — нарисованное выше берёт фокус первым.
+    fn would_click_after_typing(&self, event: &Event) -> bool {
+        self.has_typed && matches!(event, Event::PointerButton { .. })
+    }
+
+    /// Нажали и сразу повели: тащить должны то, на чём нажали. Ждёт уже первый шаг, хоть он и в пределах щелчка: egui выбирает цель по последнему месту указателя, а у
+    /// границы соседних целей трёх точек довольно.
+    fn would_move_the_drag(&self, rest: &[Event]) -> bool {
+        let (true, Some(pressed_at)) = (self.is_fresh_press, self.hand.pressed_at) else {
+            return false;
+        };
+        let moved = rest.first().and_then(moved_to);
+        moved.is_some_and(|pos| pos != pressed_at) && !self.is_only_a_click(rest, pressed_at)
+    }
+
+    /// Дрожь щелчка: кнопку отпускают тут же, и дальше щелчка указатель до того не уходил. Такое не рвут: долгий кадр посередине сделал бы из щелчка удержание.
+    fn is_only_a_click(&self, rest: &[Event], pressed_at: Pos2) -> bool {
+        let is_near = |pos: Pos2| pressed_at.distance(pos) <= self.reach;
+        for event in rest {
+            match event {
+                Event::PointerButton {
+                    pos,
+                    pressed: false,
+                    ..
+                } => return is_near(*pos),
+                pointing if is_only_pointing(pointing) => {
+                    if moved_to(pointing).is_some_and(|pos| !is_near(pos)) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Повели и тут же отпустили, а окно протяжки ещё не видело.
@@ -135,19 +162,37 @@ impl Pass {
 
     /// Движение с нажатой кнопкой дальше щелчка.
     fn pulls(&self, event: &Event) -> bool {
-        let (Event::PointerMoved(pos)
+        let pressed_at = self.hand.pressed_at;
+        moved_to(event)
+            .zip(pressed_at)
+            .is_some_and(|(pos, pressed)| pressed.distance(pos) > self.reach)
+    }
+}
+
+/// Куда событие увело указатель или палец.
+fn moved_to(event: &Event) -> Option<Pos2> {
+    match event {
+        Event::PointerMoved(pos)
         | Event::Touch {
             pos,
             phase: TouchPhase::Move,
             ..
-        }) = event
-        else {
-            return false;
-        };
-        self.hand
-            .pressed_at
-            .is_some_and(|pressed| pressed.distance(*pos) > self.reach)
+        } => Some(*pos),
+        _ => None,
     }
+}
+
+/// Набирает: клавишей, буквами, из буфера или методом ввода.
+fn is_typing(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key { pressed: true, .. }
+            | Event::Text(_)
+            | Event::Paste(_)
+            | Event::Copy
+            | Event::Cut
+            | Event::Ime(_)
+    )
 }
 
 /// Только показывает, где указатель: ничего не нажимает и не набирает.

@@ -39,7 +39,9 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
 
 /// О моделях на диске окно узнаёт от своей службы. Пока не узнало, кнопки нет, и щёлкать не по чему.
 pub(super) fn waits_to_transcribe(window: &mut Window) {
-    let is_offered = |window: &mut Window| window.harness.query_by_label("Transcribe").is_some();
+    // Ждут кнопку под нынешней подписью: в проверке другого вида слова на кнопках подменены, а окно о моделях всё равно узнаёт.
+    let caption = crate::widgets::words::said("Transcribe");
+    let is_offered = |window: &mut Window| window.harness.query_by_label(&caption).is_some();
     window.wait_until("окно знает о моделях", is_offered);
 }
 

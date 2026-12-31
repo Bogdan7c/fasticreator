@@ -14,6 +14,7 @@ use crate::model::project::{NewRow, NewTrackPlace};
 use crate::model::time::Time;
 use crate::state::drag::TimelineDrag;
 use crate::ui::timeline::ClipChoice;
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::hand::hand_modifiers;
 // Импортируем прямоугольник, границы, живописец и отклик: плашка рисуется по готовому месту.
 use egui::{Color32, Painter, PointerButton, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui};
@@ -374,7 +375,7 @@ fn select_and_open_menu(
     actions: &mut Vec<TimelineAction>,
 ) {
     // Двойной щелчок уже поставил на линии точку, второй раз выделять клип незачем.
-    if line.clicked() && !line.double_clicked() {
+    if line.clicked() && !line.was_double_clicked() {
         choose(ctx, state, clip, line);
     }
     open_menu(ctx, state, clip, line, actions);
@@ -554,7 +555,7 @@ fn handle_clip_click(
         }
         return;
     }
-    if response.double_clicked() && clip.compound().is_some() {
+    if response.was_double_clicked() && clip.compound().is_some() {
         actions.push(TimelineAction::OpenCompoundClip(clip.id()));
         return;
     }

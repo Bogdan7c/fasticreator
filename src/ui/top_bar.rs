@@ -14,6 +14,7 @@
 //! на кнопку с небольшим сдвигом мыши уезжало бы вместе с окном.
 
 // Импортируем путь файла проекта: подсказка показывает, где лежит проект.
+use crate::widgets::clicks::Clicks as _;
 use std::path::Path;
 // Импортируем системное время: подсказка показывает, когда проект был записан.
 use std::time::SystemTime;
@@ -280,7 +281,7 @@ pub fn show(
         actions.push(TopBarAction::MoveWindow);
     }
     // Двойной щелчок по свободному месту шапки разворачивает окно, как в системной рамке.
-    if !pointer_on_control && titlebar_response.double_clicked() {
+    if !pointer_on_control && titlebar_response.was_double_clicked() {
         // Просьба развернуть или вернуть окно.
         actions.push(TopBarAction::ToggleMaximize);
     }
