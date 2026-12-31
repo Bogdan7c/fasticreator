@@ -44,22 +44,22 @@ mod workshop;
 
 pub use findings::Findings;
 pub use frames::SharedFrame;
-pub use montages::awaited_by;
-pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
+pub use montages::names_of_lacks;
+pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, Overheard, OwnCard, Workshop};
 
 use crate::black_box::{BlackBox, NoAnswer, Witness};
 use frames::FrameCraft;
-use kernel::{Prepared, Resources, Wanted, reasons};
+use kernel::{Host, Prepared, Resources, Wanted, WeakHost, reasons};
 use pictures::{PictureMade, PictureWork};
 use protocol::{Capability, Refusal, RefusalCode, Right};
 use sound_works::{SoundMade, SoundWork};
 use sounds::SoundCraft;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
-use studio::{Studio, Terms};
+use studio::{Craft, Studio, Terms};
 
 /// Сколько порт отдаёт за одну просьбу и сколько держит тяжёлое без дела.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +80,8 @@ pub struct MediaResources {
     limits: ServingLimits,
     frames: Studio<FrameCraft>,
     sounds: Studio<SoundCraft>,
+    /// Чьей сессии отдавать услышанное. Появляется она позже порта.
+    host: OnceLock<WeakHost>,
     /// Свидетель чёрного ящика: снимки берут у него, а кадры клиентов снимают для него. Появляется он позже порта.
     witness: Mutex<Option<Witness>>,
 }
@@ -96,8 +98,37 @@ impl MediaResources {
             limits,
             frames: Studio::new("client-frames", terms, FrameCraft::new),
             sounds: Studio::new("client-sound", terms, SoundCraft::new),
+            host: OnceLock::new(),
             witness: Mutex::default(),
         }
+    }
+
+    /// Сессия родилась: что порт услышит, пока рисует и сводит, узнает её документ.
+    pub fn serve(&self, host: &Host) {
+        // Второй сессии у порта не бывает.
+        let _ = self.host.set(host.weak());
+    }
+
+    /// Отдаёт дело мастеру и ждёт его. Слушают звук ради кадра один раз: услышанное тут же становится общим знанием о проекте, и другие
+    /// чтения той же версии его видят. Отдают его отсюда, из потока просившего: ядро в это время живо.
+    fn make<C: Craft>(
+        &self,
+        studio: &Studio<C>,
+        order: C::Order,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<C::Made, Refusal> {
+        let overheard = Overheard::default();
+        let kit = Kit {
+            overheard: overheard.clone(),
+            ..self.workshop.kit()?
+        };
+        let made = studio.make(order, kit, stop);
+        let host = self.host.get().and_then(WeakHost::upgrade);
+        if let (Some(learned), Some(host)) = (overheard.take(), host) {
+            // Проект успели сменить — ответ ему не нужен, и ядро его не возьмёт.
+            host.learn(&learned);
+        }
+        made
     }
 
     /// Чей чёрный ящик снимает кадры, которые здесь рисуют. Держать его порт не станет.
@@ -171,7 +202,7 @@ impl Resources for MediaResources {
                 let (bytes, order) = frames::order(wanted, &self.limits, witness)?;
                 Ok(Prepared::new(bytes, move |stop| {
                     let order = PictureWork::Frame(Box::new(order));
-                    match self.frames.make(order, self.workshop.kit()?, stop)? {
+                    match self.make(&self.frames, order, stop)? {
                         PictureMade::Lent(supply) => Ok(supply),
                         PictureMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
                     }
@@ -181,7 +212,7 @@ impl Resources for MediaResources {
                 let (bytes, order) = sounds::order(wanted, &self.limits)?;
                 Ok(Prepared::new(bytes, move |stop| {
                     let order = SoundWork::Sound(order);
-                    match self.sounds.make(order, self.workshop.kit()?, stop)? {
+                    match self.make(&self.sounds, order, stop)? {
                         SoundMade::Lent(supply) => Ok(supply),
                         SoundMade::Told(_) => Err(Refusal::new(RefusalCode::Failed)),
                     }

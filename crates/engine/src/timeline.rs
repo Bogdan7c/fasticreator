@@ -4,6 +4,8 @@ mod dust_air;
 mod dust_neighbours;
 pub(super) mod fall;
 mod falls;
+#[cfg(test)]
+pub(crate) use falls::Falls;
 pub(crate) mod knocks;
 mod matter;
 pub(crate) mod music;
@@ -126,7 +128,7 @@ pub(super) fn instrument_alone(clip: &PlaybackClip, graphs: &SoundGraphs) -> Opt
         master: MasterOutput::default(),
         audio_clips: vec![sound],
         audio_layers: Vec::new(),
-        reckoning: falls::reckoning_of(&empty),
+        echoes: Vec::new(),
     })
 }
 
@@ -312,7 +314,14 @@ fn montage_timeline(
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip, materials))
             .collect(),
-        reckoning: falls::reckoning_of(montage),
+        echoes: knocks::echoes(montage, materials, &picture.world)
+            .chain(music::echoes(
+                montage,
+                materials,
+                &transitions,
+                &picture.world,
+            ))
+            .collect(),
     }
 }
 

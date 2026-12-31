@@ -64,6 +64,23 @@ impl Timeline {
         needs
     }
 
+    /// Клипы с очисткой голоса, которые звучат в момент `at`, вместе с теми, что внутри составных.
+    pub fn voices_at(&self, at: MediaTime) -> Vec<u64> {
+        let mut voices = Vec::new();
+        let sounding = |clip: &&AudioClip| clip.range.contains(at);
+        for clip in self.audio_clips.iter().filter(sounding) {
+            let passed = at.saturating_sub(clip.range.start);
+            match (&clip.segment.material, &clip.cleaning) {
+                (Material::Montage(inner), _) => {
+                    voices.extend(inner.voices_at(clip.segment.source_time(passed)));
+                }
+                (Material::File(_), Some(_)) => voices.push(clip.id),
+                (Material::File(_), None) | (Material::Silence, _) => {}
+            }
+        }
+        voices
+    }
+
     fn collect_voices(&self, near: MediaTime, seen: &mut HashSet<u64>, needs: &mut Vec<VoiceNeed>) {
         let mut clips: Vec<_> = self.audio_clips.iter().collect();
         clips.sort_by_key(|clip| distance(clip, near));

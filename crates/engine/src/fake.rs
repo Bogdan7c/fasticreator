@@ -7,9 +7,11 @@ use media_engine::{
         Motion, PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, SideView, SourcesChange,
     },
     render::LayerIssue,
+    stacks::Lack,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use trace::{FrameTrace, PlanId};
@@ -33,6 +35,8 @@ pub struct FakeState {
     pub delivers_frames: bool,
     /// Приходят ли кадры облегчёнными.
     pub is_rough: bool,
+    /// Чего не хватает кадрам, которые он отдаёт.
+    pub lacking: BTreeSet<Lack>,
     /// План, по которому рисуют: номер едет с кадром, как у настоящего.
     plan: Option<PlanId>,
     pub(crate) issues: Vec<LayerIssue>,
@@ -68,6 +72,7 @@ impl Default for FakePlayback {
             plays: 0,
             delivers_frames: true,
             is_rough: false,
+            lacking: BTreeSet::new(),
             plan: None,
             issues: Vec::new(),
             device_error: None,
@@ -214,6 +219,7 @@ impl PlaybackDevice for FakePlayback {
                 ),
                 at: state.position,
                 is_rough: state.is_rough,
+                lacking: state.lacking.clone(),
                 issues: state.issues.clone(),
                 views: Vec::new(),
                 trace: FrameTrace::ordered(state.plan),

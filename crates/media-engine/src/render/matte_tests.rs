@@ -43,7 +43,7 @@ fn cut_by(mut clip: VisualClip, source: VisualClip, reading: MatteReading) -> Vi
     clip.matte = Some(Arc::new(LayerMatte {
         tracks: vec![VisualTrack {
             clips: vec![source],
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         }],
         reading,
         is_inverted: false,

@@ -37,6 +37,16 @@ impl ClipSights {
         self.bodies.as_ref()?.stage().cloned()
     }
 
+    /// Расчёт, без которого клип не поставить на место: падает он сам, предмет, за который он держится, или тот, за кем он едет. У клипов
+    /// одного монтажа расчёт один, и которым путём до него дошли, неважно. `None` — физика этому клипу не нужна.
+    pub fn leans_on(&self) -> Option<Arc<dyn Bodies>> {
+        let around = || {
+            self.stages_around()
+                .find_map(|stage| stage.sights.leans_on())
+        };
+        self.bodies().or_else(around)
+    }
+
     /// Что расчёт говорит о клипе `clip` в момент `at`. `None` — клип не падает или ответа ещё нет.
     pub(in crate::model) fn ask_bodies<T>(
         &self,

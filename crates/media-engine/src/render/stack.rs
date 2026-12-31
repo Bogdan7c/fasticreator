@@ -270,6 +270,7 @@ impl FrameRenderer {
             views: Vec::new(),
             stacked: 0,
             is_rough: self.is_rough,
+            lacking: std::mem::take(&mut self.lacking),
             submission: Some(report.submission),
             trace,
             snaps: self

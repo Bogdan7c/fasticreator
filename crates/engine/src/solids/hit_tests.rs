@@ -25,7 +25,7 @@ use property::Id;
 use std::{
     any::Any,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -185,8 +185,17 @@ impl Gate {
     }
 
     fn open(&self) {
-        *self.is_open.lock().unwrap() = true;
+        *self.is_open.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.opened.notify_all();
+    }
+}
+
+/// Открывает задвижку, даже если проверка упала раньше: иначе потока расчёта ждали бы вечно.
+struct Opener(Arc<Gate>);
+
+impl Drop for Opener {
+    fn drop(&mut self) {
+        self.0.open();
     }
 }
 
@@ -196,6 +205,7 @@ fn hits_come_when_they_are_ready(mut stage: Stage, clip: ClipId) {
     let waits = gate.clone();
     stage.works = SolidsWorks::new(gpu(), Arc::new(move || waits.pass())).unwrap();
     let plan = Arc::new(stage.plan());
+    let opener = Opener(gate);
     let mut builder = TimelineBuilder::default();
     let Stock {
         offline,
@@ -209,7 +219,7 @@ fn hits_come_when_they_are_ready(mut stage: Stage, clip: ClipId) {
         timeline.audio_clips.len()
     };
     assert_eq!(build(&mut builder), 0, "расчёт стоит у задвижки");
-    gate.open();
+    drop(opener);
     let bodies = plan.bodies().unwrap();
     super::tests::look_in(&plan, clip, 5.99);
     while bodies.unhurried().readiness().unwrap().ready < seconds(6.0) {

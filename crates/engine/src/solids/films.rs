@@ -3,6 +3,7 @@
 //! Клип один рисуется крошечным кадром, и по нему обводят контур. Сам кадр процессору не нужен: видеокарта отдаёт ему
 //! по байту на точку — какая её доля занята. Размер этого ответа всегда один, каким бы большим ни был материал, а нужен
 //! он один на неподвижный предмет и тридцать в секунду — на тот, чья форма меняется.
+use super::failure::WorkError;
 use crate::{
     effect_permits::EffectPermits,
     model::{ids::MediaId, mask::MaskVector, time::Time},
@@ -151,20 +152,21 @@ impl Studio {
         Some(film)
     }
 
-    /// Снимает ещё один кадр. Плёнка — когда снят последний.
-    pub(super) fn shoot(&mut self, gpu: &Gpu, work: &mut Shooting) -> Option<Arc<Film>> {
+    /// Снимает ещё один кадр. Плёнка — когда снят последний. Не снялся — расчёта не будет: без этого предмета все упали бы иначе, а
+    /// молчать об этом нельзя. Предмет, которого на кадре не видно, — не сбой: он просто никого не задевает.
+    pub(super) fn shoot(
+        &mut self,
+        gpu: &Gpu,
+        work: &mut Shooting,
+    ) -> Result<Option<Arc<Film>>, WorkError> {
         if let Some(at) = work.moments.get(work.frames.len()) {
             let rings = self
                 .tools(gpu)
                 .and_then(|tools| rings_at(tools, &work.look, *at));
-            work.frames.push(rings.unwrap_or_else(|error| {
-                // Предмет, которого не разглядеть, просто никого не задевает.
-                eprintln!("Силуэт не снялся: {error}");
-                None
-            }));
+            work.frames.push(rings.map_err(WorkError::Silhouette)?);
         }
         if work.frames.len() < work.moments.len() {
-            return None;
+            return Ok(None);
         }
         let film = Arc::new(Film {
             shots: work.shots,
@@ -176,7 +178,7 @@ impl Studio {
         let moments = std::mem::take(&mut work.moments);
         self.known
             .push_back((work.look.clone(), moments, work.shots, film.clone()));
-        Some(film)
+        Ok(Some(film))
     }
 
     fn tools(&mut self, gpu: &Gpu) -> Result<&mut (FrameRenderer, CoverageReader), String> {

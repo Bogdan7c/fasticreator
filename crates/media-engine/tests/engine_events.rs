@@ -87,7 +87,7 @@ fn a_cache_that_answered_is_not_called_empty(flight: &FlightRecorder, gpu: &Gpu)
     let mut scene = montage(vec![masked(footage(1, raw_pictures(), 0.0, 2.0))]);
     scene.visual_tracks.push(VisualTrack {
         clips: vec![title(2)],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     });
     let scene = Arc::new(scene);
     let folder =

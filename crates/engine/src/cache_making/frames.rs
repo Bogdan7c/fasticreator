@@ -14,7 +14,6 @@ use crate::{
     refusal::EngineRefusal,
     shelves::proxy_shelf,
     solids::SolidsWorks,
-    timeline::to_project_time,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
@@ -49,7 +48,7 @@ pub fn make(
     shelf.accept_from_width(task.order().size.width);
     let order = task.order();
     let part = StackGrid::of(timeline).range(order.part, timeline.duration);
-    let physics = montage.physics_over(to_project_time(part.start)..to_project_time(part.end));
+    let physics = montage.physics_over(part);
     let cancel = &orders.is_cancelled;
     // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
     let mut guard = PhysicsGuard::new(&physics, cancel);

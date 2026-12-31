@@ -6,7 +6,7 @@ use super::{described as measured, empty_range, told};
 use crate::{
     model::{
         ids::{ClipId, NoteId},
-        project::{Clip, Place, Project},
+        project::Place,
     },
     ports::{
         input,
@@ -14,12 +14,12 @@ use crate::{
         sounds::{SoundCraft, need_of},
         workshop::Kit,
     },
-    timeline::{knocks, music, to_media_time, to_project_time},
+    timeline::{knocks, music, to_media_time},
 };
 use kernel::{Frozen, ReadingAsked, reasons};
 use media_engine::{
     audio::{GraphFailure, PassRole, PassRoute, SoundPlace, Store, TrackGraph},
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     timeline::{AudioClip, AudioEffect, AudioFormat, Material, Moment as Instant, Timeline},
 };
 use operations::wire::{
@@ -169,6 +169,7 @@ impl EventsQuestion {
         let mut events: Vec<EventTold> = timeline
             .audio_clips
             .iter()
+            .filter(|clip| timeline.is_heard_at(clip.height))
             .flat_map(|clip| events_of(clip, format, &within))
             .filter(|event| self.clip.is_none_or(|own| event.is_about(own)))
             .collect();
@@ -186,11 +187,10 @@ impl EventsQuestion {
             events.truncate(whole);
         }
         let mut lacking = Lacking::default();
-        let until = MediaTime::from_samples(within.end, format.sample_rate);
-        lacking.note(
-            montage.lacks_strikes(to_project_time(until)),
-            Lacking::STRIKES,
-        );
+        let [start, end] = [within.start, within.end]
+            .map(|frame| MediaTime::from_samples(frame, format.sample_rate));
+        let physics = montage.physics_over(MediaRange::new(start, end));
+        lacking.note(physics.has_broken(), Lacking::STRIKES);
         if !lacking.is_empty() {
             craft.look_again(kit);
         }
@@ -227,6 +227,7 @@ impl EventTold {
 fn nested(timeline: &Timeline) -> Vec<String> {
     let clips = timeline.audio_clips.iter();
     clips
+        .filter(|clip| timeline.is_heard_at(clip.height))
         .filter(|clip| matches!(clip.segment.material, Material::Montage(_)))
         .map(|clip| ClipId::from_value(clip.id).name())
         .collect()
@@ -439,15 +440,21 @@ impl RouteQuestion {
         kit: &Kit,
         stop: &AtomicBool,
     ) -> Result<Value, Refusal> {
-        let together = up_to(&self.need.frozen.document, self.clip);
         let montage = craft.montage(self.need, kit, stop)?;
         let timeline = &montage.timeline;
         let format = timeline.audio;
-        let own = player_of(timeline, &together).ok_or_else(|| {
+        let choices = kit.shelves.sounds.choices();
+        let player = music::player_of(montage.plan.montage(), self.clip, choices);
+        // Не инструмент звучит сам. Чей граф ещё звенит над его местом, неважно.
+        let player = player.unwrap_or(self.clip);
+        let mut sounding = timeline.audio_clips.iter();
+        let own = sounding.find(|own| own.id == player.value() && timeline.is_heard_at(own.height));
+        let own = own.ok_or_else(|| {
             // Инструмент мог ждать ударов, которых не посчитали: тогда он не молчит, а не дождался.
             let mut lacking = Lacking::default();
-            let until = to_project_time(timeline.duration);
-            lacking.note(montage.lacks_strikes(until), Lacking::STRIKES);
+            let whole = MediaRange::new(MediaTime::ZERO, timeline.duration);
+            let physics = montage.physics_over(whole);
+            lacking.note(physics.has_broken(), Lacking::STRIKES);
             if !lacking.is_empty() {
                 craft.look_again(kit);
                 return lacking.refusal();
@@ -473,35 +480,6 @@ impl RouteQuestion {
                 })?,
         })
     }
-}
-
-/// Клип и те, что стоят на его дорожке до него: ближайшие первыми.
-fn up_to(document: &Project, clip: ClipId) -> Vec<(ClipId, MediaTime)> {
-    let tracks = document.tracks().iter();
-    let Some(track) = tracks.into_iter().find(|track| track.clip(clip).is_some()) else {
-        return Vec::new();
-    };
-    let start = |clip: &Clip| to_media_time(clip.timeline().start());
-    let own = track.clip(clip).map(start).unwrap_or_default();
-    let mut clips: Vec<_> = track
-        .clips()
-        .iter()
-        .map(|clip| (clip.id(), start(clip)))
-        .collect();
-    clips.retain(|(_, start)| *start <= own);
-    clips.sort_by_key(|(_, start)| std::cmp::Reverse(*start));
-    clips
-}
-
-/// Звук, который играет первый из этих клипов. `None` — сам он не звучит.
-fn player_of<'a>(
-    timeline: &'a Timeline,
-    together: &[(ClipId, MediaTime)],
-) -> Option<&'a AudioClip> {
-    let (_, start) = together.first()?;
-    let sounding = |id: ClipId| timeline.audio_clips.iter().find(|own| own.id == id.value());
-    let own = together.iter().find_map(|(id, _)| sounding(*id))?;
-    own.range.contains(*start).then_some(own)
 }
 
 fn graph_told(graph: &TrackGraph, format: AudioFormat) -> Result<GraphTold, GraphFailure> {
@@ -545,7 +523,7 @@ pub(super) fn described() -> [Capability; 2] {
         measured::<EventsInput, EventsTold>(
             EVENTS,
             "События звука в отсчётах: каждая нота, каждый удар, на который отвечает инструмент, и каждый стук предмета. Берут их из \
-             партитуры, по которой считает граф, поэтому номера отсчётов те же, что в файле.",
+             партитуры, по которой считает граф, поэтому номера отсчётов те же, что в файле. Заглушённые дорожки молчат и здесь.",
             Right::ReadSound,
             &[
                 reasons::CARD_NOT_OPENED,

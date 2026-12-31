@@ -662,6 +662,11 @@ impl PlaybackClip {
         self.sights.bodies()
     }
 
+    /// То же, если без него клип не поставить на место: падает он сам или то, за чем он едет.
+    pub(crate) fn leans_on(&self) -> Option<Arc<dyn Bodies>> {
+        self.sights.leans_on()
+    }
+
     /// Край фигуры вместе с обводкой, от середины клипа. `None` — он показывает не фигуру.
     pub(crate) fn silhouette_at(&self, project_time: Time) -> Option<Vec<Vec<[f32; 2]>>> {
         ruler::silhouette_of(&self.clip, project_time, &self.sights)

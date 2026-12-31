@@ -1,28 +1,19 @@
 //! Монтаж одной версии для кадров и звука: собран как для файла и помнится до следующей.
-use super::{input, sounds::lacks_voices, studio::go_on, workshop::Kit};
+use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
     journal::{self, Sought, Store, WhyRebuilt},
-    model::{
-        knowledge::KnowledgeRevision,
-        project::Place,
-        time::{Time, TimeRange},
-    },
+    model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
     plan::Purpose,
     smooth_frames::SmoothRecipe,
     solids::SolidsWorks,
     sound_graphs::SoundChoices,
-    timeline::{to_media_time, to_project_time},
+    timeline::to_project_time,
     whole_montage::{Assembly, AssemblyError, Show, WholeMontage},
 };
-use kernel::{Frozen, ProjectTurn, reasons};
+use kernel::{Frozen, Learned, ProjectTurn, reasons};
 use media_engine::{
-    denoise::NoiseLook,
-    detail::DetailLook,
-    error::EngineError,
-    stacks::{FramePrint, Lack},
-    time::MediaRange,
-    timeline::Timeline,
+    denoise::NoiseLook, detail::DetailLook, error::EngineError, stacks::Lack, time::MediaRange,
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantId};
 use std::{
@@ -166,7 +157,15 @@ impl Montages {
             cancel: stop,
             because: Causes::UNKNOWN.with(RevisionId::new(need.frozen.revision.0)),
         });
-        let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
+        let mut montage = montage.map_err(|error| not_assembled(&error))?;
+        if let Some(heard) = montage.heard.take() {
+            kit.overheard.note(Learned {
+                about: need.frozen.project,
+                told: knowledge.with_heard(heard),
+                seen: knowledge,
+            });
+        }
+        let montage = Arc::new(montage);
         rebuilding.is_handed_over();
         if views.len() == VIEWS {
             views.remove(0);
@@ -212,24 +211,10 @@ fn not_assembled(error: &AssemblyError) -> Refusal {
     }
 }
 
-/// Чего ещё нет кадру этого монтажа, именами из `lacking` ресурсов. Файлов и пути камеры здесь нет: их видно по документу, а не по
-/// готовому монтажу.
-///
-/// Самого недостающего здесь не ждут: спрашивают как раз о том, чего ждать. Пока идёт физика, слои кадра не обойти, не дождавшись её,
-/// поэтому названа она одна. На диск ответ заглядывает: кто спрашивает часто, пусть его помнит.
-pub fn awaited_by(montage: &Timeline, at: Time) -> Vec<String> {
-    let start = montage.frame_rate.frame_index(to_media_time(at));
-    let [start, end] = [start, start + 1].map(|frame| montage.frame_rate.frame_start(frame));
+/// Чего не хватило нарисованному кадру: те же имена, что в `lacking` ресурсов.
+pub fn names_of_lacks(lacks: &BTreeSet<Lack>) -> Vec<String> {
     let mut lacking = Lacking::default();
-    if montage.is_known_until(end) {
-        lacking.note_prepared(&FramePrint::of(montage, start).lacking);
-    } else {
-        lacking.note(true, Lacking::PHYSICS);
-    }
-    lacking.note(
-        lacks_voices(montage, MediaRange::new(start, end)),
-        Lacking::CLEAN_VOICE,
-    );
+    lacking.note_lacks(lacks);
     lacking.names()
 }
 
@@ -244,7 +229,7 @@ impl Lacking {
     pub const STEADY_PATH: &str = "steady_path";
     /// Минута голоса ещё не вычищена: она звучит с шумом.
     pub const CLEAN_VOICE: &str = "clean_voice";
-    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ. О кадре, который ещё ждут, — она ещё считается.
+    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ.
     pub const PHYSICS: &str = "physics";
     /// По той же причине нет ударов, на которые отвечает звук.
     pub const STRIKES: &str = "strikes";
@@ -268,13 +253,18 @@ impl Lacking {
         }
     }
 
-    pub fn note_prepared(&mut self, lacks: &BTreeSet<Lack>) {
+    pub fn note_lacks(&mut self, lacks: &BTreeSet<Lack>) {
         self.0.extend(lacks.iter().map(|lack| match lack {
             Lack::ImprovedCopy => "improved_copy",
             Lack::SmoothFrame => "smooth_frame",
             Lack::ObjectMask => "object_mask",
             Lack::Cover => "cover",
+            Lack::Physics => Self::PHYSICS,
         }));
+    }
+
+    pub fn join(&mut self, other: Self) {
+        self.0.extend(other.0);
     }
 
     pub fn is_empty(&self) -> bool {

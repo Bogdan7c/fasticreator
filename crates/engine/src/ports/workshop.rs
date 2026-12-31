@@ -5,7 +5,7 @@ use crate::{
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use gpu::{GpuError, GpuFault};
-use kernel::reasons;
+use kernel::{Learned, reasons};
 use media_engine::{Gpu, Neural, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,6 +19,22 @@ pub struct Kit {
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+    /// Куда записать то, что пришлось прослушать по дороге.
+    pub overheard: Overheard,
+}
+
+/// Услышанное за одну просьбу. Мастер работает в своём потоке и сессии не знает: отдаёт её документу тот, кто просил.
+#[derive(Clone, Default)]
+pub struct Overheard(Arc<Mutex<Option<Learned>>>);
+
+impl Overheard {
+    pub(super) fn note(&self, learned: Learned) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(learned);
+    }
+
+    pub(super) fn take(&self) -> Option<Learned> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
 }
 
 #[cfg(test)]
@@ -32,6 +48,7 @@ impl Kit {
             gpu,
             shelves: Shelves::within(folder),
             prepared: FilmStyle::default(),
+            overheard: Overheard::default(),
         }
     }
 }
@@ -186,6 +203,7 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             neural,
             shelves: shelves.improving(looks),
             prepared,
+            overheard: Overheard::default(),
         })
     }
 

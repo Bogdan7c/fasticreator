@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::{
-    music_tests::{clip_named, falling, falling_named, opened, wire},
+    music_tests::{after, clip_named, falling, falling_named, opened, wire},
     shelves::Shelves,
     solids::on_purpose,
     sound_graphs::{SoundChoices, SoundGraphs},
@@ -344,4 +344,68 @@ fn strikes_lost_with_the_physics_are_named_and_may_come_next_time() {
         (&draft["is_draft"], &draft["lacking"]),
         (&json!(true), &json!(["strikes"]))
     );
+}
+
+/// Дорожку заглушили: её не слышно, поэтому нет ни событий, ни пути. Граф при этом в монтаже остаётся: выключают его плавно.
+#[test]
+fn a_muted_track_tells_neither_events_nor_a_route() {
+    let project = melody();
+    let bell = clip_named(&project, "Колокол");
+    let mut tracks = project.tracks().iter();
+    let track = tracks.find(|track| track.clip(bell).is_some()).unwrap();
+    let mute = json!([{"op": "track.set_muted",
+        "input": {"track": format!("track:{}", track.id().value()), "muted": true}}]);
+    let bench = Bench::new(after(&project, mute));
+    let program = bench.program("listener", &TO_HEAR);
+    let told = read(&program, "sound.events", json!({})).unwrap();
+    assert_eq!(told["events"], json!([]));
+    let refused = read(&program, "sound.route", json!({ "clip": wire(bell) }));
+    assert_eq!(reason(&refused.unwrap_err()), reasons::SOUND_NOT_PLAYED);
+}
+
+/// Колокол разрезали: вторую половину играет граф первой. А если вторая выключена, над её местом ещё звенит первая, но это не путь второй.
+#[test]
+fn a_route_belongs_to_the_clip_that_was_asked_about() {
+    let whole = melody();
+    let first = clip_named(&whole, "Колокол");
+    let cut = json!([{"op": "clip.split", "input": {"clips": [wire(first)], "at": "3s"}}]);
+    let cut = after(&whole, cut);
+    let mut halves = cut.track_of_clip(first).unwrap().clips().iter();
+    let second = halves.find(|clip| clip.id() != first).unwrap().id();
+    let route = |project: Project| {
+        let bench = Bench::new(project);
+        let program = bench.program("listener", &TO_HEAR);
+        read(&program, "sound.route", json!({ "clip": wire(second) }))
+    };
+    let turned_off = json!([{"op": "clip.set_enabled",
+        "input": {"clips": [wire(second)], "enabled": false}}]);
+    let turned_off = after(&cut, turned_off);
+    assert_eq!(route(cut).unwrap()["played_by"], json!(wire(first)));
+    let alone = route(turned_off).unwrap_err();
+    assert_eq!(reason(&alone), reasons::SOUND_NOT_PLAYED);
+}
+
+/// Тон начинается ровно там, где отрезок кончился. Лимитер его уже прочитал, но просили не о нём: в отрезке тишина.
+#[test]
+fn a_peak_after_the_piece_is_not_counted() {
+    let tone = tone_of(2);
+    let track = &tone.tracks()[0];
+    let later = json!([{"op": "clip.move", "input": {"clip": wire(track.clips()[0].id()),
+        "start": "1s", "to": format!("track:{}", track.id().value())}}]);
+    let bench = Bench::new(after(&tone, later));
+    let program = bench.program("listener", &TO_HEAR);
+    let peaks = |from: &str, to: &str| {
+        let told = read(&program, "sound.measure", json!({ "from": from, "to": to })).unwrap();
+        let of_track = told["tracks"][0]["peaks"].clone();
+        (told["peaks"].clone(), of_track)
+    };
+    let (whole, of_track) = peaks("0.5s", "1s");
+    assert_eq!(whole, json!([0.0, 0.0]));
+    assert!(
+        of_track.is_null() || of_track == json!([0.0, 0.0]),
+        "{of_track}"
+    );
+    let (whole, of_track) = peaks("1s", "1.5s");
+    assert_eq!(whole, of_track);
+    assert!(whole[0].as_f64() > Some(0.05), "{whole}");
 }

@@ -1,7 +1,7 @@
 //! Видимая часть одного монтажа: дорожки снизу вверх и картинки, которыми вырезаны их клипы.
 use super::{
-    Air, ClipLook, Materials, TrailLook, Transitions, copies, fall, matter, pins, to_media_range,
-    to_media_time,
+    Air, ClipLook, Materials, TrailLook, Transitions, copies, fall, falls::OneWorld, matter, pins,
+    to_media_range, to_media_time,
 };
 use crate::model::{
     creative::{self, EffectInstance},
@@ -22,8 +22,8 @@ use crate::{
 use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{
-        LayerMatte, LayerShutter, MatteReading, Sides, Transition, Veil, VeilFrame, VisualClip,
-        VisualContent, VisualTrack,
+        LayerMatte, LayerShutter, MatteReading, Sides, TrackSights, Transition, Veil, VeilFrame,
+        VisualClip, VisualContent, VisualTrack,
     },
 };
 use std::{collections::HashSet, sync::Arc};
@@ -34,6 +34,7 @@ pub(super) struct MontagePicture<'plan> {
     transitions: &'plan Transitions<'plan>,
     /// Клипы, которые нужны только своей формой: сами они не видны.
     hidden: HashSet<ClipId>,
+    pub(super) world: OneWorld,
 }
 
 impl<'plan> MontagePicture<'plan> {
@@ -49,6 +50,7 @@ impl<'plan> MontagePicture<'plan> {
             materials,
             transitions,
             hidden: hidden_sources(clips),
+            world: OneWorld::default(),
         }
     }
 
@@ -105,7 +107,7 @@ impl<'plan> MontagePicture<'plan> {
             let clips = track.clips().iter().filter(is_piece);
             VisualTrack {
                 clips: clips.filter_map(|clip| self.uncut_clip(clip)).collect(),
-                transitions: Vec::new(),
+                ..VisualTrack::default()
             }
         });
         let tracks: Vec<_> = tracks.filter(|track| !track.clips.is_empty()).collect();
@@ -126,6 +128,7 @@ impl<'plan> MontagePicture<'plan> {
     ) -> VisualTrack {
         let is_shown = |clip: &&PlaybackClip| clip.enabled() && is_shown(clip);
         VisualTrack {
+            sights: TrackSights::default(),
             clips: track
                 .clips()
                 .iter()
@@ -248,6 +251,7 @@ impl<'plan> MontagePicture<'plan> {
                 share: shutter.angle.share(),
                 most_samples: u32::from(shutter.samples.count()),
             }),
+            reckoning: self.world.of(clip.leans_on()),
         })
     }
 }

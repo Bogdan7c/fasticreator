@@ -5,12 +5,14 @@ use super::{shelf::path_of, *};
 use crate::{
     error::EngineError,
     render::{FrameRenderer, RenderPace},
+    stacks::Lack,
     test_support::*,
     time::MediaTime,
     timeline::*,
     tracking::steady_tests::{behind_a_hand, is_under_the_hand, known},
 };
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -148,8 +150,9 @@ fn what_lies_on_the_surface_goes_behind_the_hand() {
         let timeline = sticker(veil.cloned(), frame);
         let frame = renderer.render(&timeline, MediaTime::ZERO, CANVAS).unwrap();
         assert!(frame.issues.is_empty(), "{:?}", frame.issues);
-        read_pixels(&frame)
+        (read_pixels(&frame), frame.lacking)
     };
+    let nothing = BTreeSet::new();
     // Рука сейчас слева, правее неё поверхность открыта.
     let (hidden, open) = ([290.0, 180.0], [360.0, 180.0]);
     assert!(is_under_the_hand(frame, hidden));
@@ -158,7 +161,8 @@ fn what_lies_on_the_surface_goes_behind_the_hand() {
         let color = picture.at(x / WIDTH, y / HEIGHT);
         color.iter().all(|it| *it > 245)
     };
-    let plain = shown(None);
+    let (plain, lacking) = shown(None);
+    assert_eq!(lacking, nothing);
     assert!(
         white(&plain, hidden) && white(&plain, open),
         "{:?} {:?}",
@@ -166,10 +170,12 @@ fn what_lies_on_the_surface_goes_behind_the_hand() {
         plain.at(open[0] / WIDTH, 0.5)
     );
     // Накидки ещё нет: наклейка видна целиком, а кадр не ждёт.
-    let waiting = shown(Some(&veil));
+    let (waiting, lacking) = shown(Some(&veil));
     assert!(white(&waiting, hidden));
+    assert_eq!(lacking, BTreeSet::from([Lack::Cover]));
     make(&veil).unwrap();
-    let covered = (0..20).map(|_| shown(Some(&veil))).last().unwrap();
+    let (covered, lacking) = (0..20).map(|_| shown(Some(&veil))).last().unwrap();
+    assert_eq!(lacking, nothing);
     assert!(white(&covered, open));
     let grey = |picture: &Pixels| {
         (230..300)

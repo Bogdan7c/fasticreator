@@ -13,9 +13,15 @@ use crate::{
 };
 use egui_kittest::kittest::Queryable as _;
 use property::KnobValue;
+use std::sync::Mutex;
 
 /// Окно, где буква падает со второй до шестой секунды и своим именем срывает расчёт.
 fn window_with(name: &str) -> Window {
+    let solids = SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap();
+    window_counted_by(solids, name)
+}
+
+fn window_counted_by(solids: SolidsWorks, name: &str) -> Window {
     let mut project = Project::new(Default::default());
     let track = project.add_track(TrackKind::Text, "T1");
     let range = TimeRange::new(seconds(2.0), seconds(6.0)).unwrap();
@@ -24,7 +30,7 @@ fn window_with(name: &str) -> Window {
     project.add_clip(track, letter).unwrap();
     let mut window = Window::new();
     let app = window.app();
-    app.playback.solids = Some(SolidsWorks::new(gpu(), Arc::new(|| {})).unwrap());
+    app.playback.solids = Some(solids);
     app.replace_document(project, DocumentOrigin::New);
     window
 }
@@ -148,4 +154,53 @@ fn a_fall_that_was_counted_says_nothing() {
         readiness.is_some_and(|own| own.ready >= own.end)
     });
     assert_eq!(notice(&mut window), None);
+}
+
+/// Беду убрали правкой, и строка о ней уходит вместе с ней. Чужих слов она с собой не уносит.
+#[test]
+fn the_line_leaves_with_the_trouble() {
+    for has_other_news in [false, true] {
+        let mut window = window_with(&on_purpose::named(20));
+        window.wait_until("сбой", |window| notice(window).is_some());
+        let letter = window.clips(TrackKind::Text)[0].id();
+        if has_other_news {
+            window.app().state.notify("Exported Отпуск.mp4");
+        }
+        let calm = EditorCommand::EditPhysics {
+            clip: letter,
+            edit: PhysicsEdit::Remove,
+        };
+        window.app().controller.apply(calm).unwrap();
+        for _ in 0..3 {
+            window.settle();
+        }
+        let left = notice(&mut window);
+        assert_eq!(
+            left.as_deref(),
+            has_other_news.then_some("Exported Отпуск.mp4")
+        );
+    }
+}
+
+/// Расчёт ещё идёт: окно называет его среди того, чего ждут. Досчитали — не называет. Поток расчёта стоит у замка, пока его держит проверка.
+#[test]
+fn a_fall_that_is_still_counted_is_awaited() {
+    let gate = Arc::new(Mutex::new(()));
+    let locked = gate.lock().unwrap();
+    let passes = gate.clone();
+    let wake = Arc::new(move || drop(passes.lock()));
+    let solids = SolidsWorks::new(gpu(), wake).unwrap();
+    let mut window = window_counted_by(solids, "Гость");
+    // Освобождают в обратном порядке: упади проверка, замок откроется раньше, чем окно станет ждать свой поток.
+    let closed = locked;
+    // Монтаж собран, а за расчётом окно не стоит.
+    window.settle();
+    window.app().playback.position = MediaTime::from_secs_f64(5.0);
+    let awaits = |window: &mut Window| {
+        let awaits = window.app().playback.awaits();
+        awaits.contains(&WindowAwaits::Physics)
+    };
+    assert!(awaits(&mut window));
+    drop(closed);
+    window.wait_until("расчёт", |window| !awaits(window));
 }

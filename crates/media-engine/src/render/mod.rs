@@ -106,6 +106,7 @@ use crate::{
     journal::{self, Lookups},
     playback::ViewTag,
     snaps::{FrameSnaps, SnapPoint},
+    stacks::Lack,
     surface::SharedSurface,
     time::{MediaRange, MediaTime},
     timeline::{
@@ -135,7 +136,7 @@ pub(crate) use smooth::wanted_by;
 use source::SourcePicture;
 pub(crate) use source::{OriginalFrame, PACKING, is_jpeg_format};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -172,6 +173,8 @@ pub struct RenderedFrame {
     pub stacked: usize,
     /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
     pub is_rough: bool,
+    /// Чего не хватило этому самому кадру. Что готово теперь, здесь не спрашивают: на картинке его всё равно нет.
+    pub lacking: BTreeSet<Lack>,
     /// Работа видеокарты, после которой кадр дорисован. `None` — кадр не рисовали.
     pub submission: Option<Submission>,
     /// Номера кадра в журнале. Кто показывает кадр, отдаёт их окну: [`gpu::WindowFrame::carry`].
@@ -294,6 +297,8 @@ pub struct FrameRenderer {
     detail: Detail,
     /// Облегчён ли кадр, который сейчас собирают.
     is_rough: bool,
+    /// Чего не хватило кадру, который сейчас собирают. Называет это тот, кто не нашёл и нарисовал по-другому.
+    lacking: BTreeSet<Lack>,
     /// Ради чего сейчас рисуют.
     trace: FrameTrace,
     /// Сколько раз кадр файла уже лежал в видеопамяти.
@@ -408,6 +413,7 @@ impl FrameRenderer {
             opener: opener::Opener::default(),
             detail: Detail::Exact,
             is_rough: false,
+            lacking: BTreeSet::new(),
             trace: FrameTrace::UNKNOWN,
             pictures_seen: Lookups::default(),
             snaps: snaps::Snapper::default(),
@@ -611,6 +617,7 @@ impl FrameRenderer {
         self.frame_number += 1;
         self.adopt_opened();
         self.is_rough = false;
+        self.lacking.clear();
         self.snaps.begin();
         self.masks.begin_frame();
         self.objects.begin_frame();
@@ -655,7 +662,22 @@ impl FrameRenderer {
         for track in timeline.visual_tracks.iter().skip(lowest) {
             canvas = self.draw_track(assembly, canvas, track)?;
         }
+        if assembly.scene.inside.is_empty() {
+            self.look_for_broken_physics(timeline, assembly.scene.at, lowest);
+        }
         Ok(canvas)
+    }
+
+    /// Сорвался ли расчёт, по которому стоят предметы этого кадра. О вложенных монтажах отвечает внешний. Спрашивают после дорожек: рисуя,
+    /// кадр ждал своих поз, и сорваться расчёт мог как раз тогда.
+    fn look_for_broken_physics(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
+        let rate = timeline.frame_rate;
+        let shown = rate.frame_index(at);
+        let shown = MediaRange::new(rate.frame_start(shown), rate.frame_start(shown + 1));
+        let needed = timeline.picture_from(lowest, shown);
+        if needed.iter().any(|own| own.broken().is_some()) {
+            self.lacking.insert(Lack::Physics);
+        }
     }
 
     /// Кладёт на `canvas` то, что дорожка показывает сейчас.
@@ -747,6 +769,9 @@ impl FrameRenderer {
         if let Some((span, _)) = laying {
             span.end();
             self.work_for(outer);
+        }
+        if clip.veil.is_some() && self.veils.awaits(clip.id) {
+            self.lacking.insert(Lack::Cover);
         }
         match drawn {
             Ok(drawn) => drawn,
@@ -917,6 +942,9 @@ impl FrameRenderer {
             clip.steady.as_deref(),
             (extent.laid(), placement.picture_size),
         )?;
+        if self.objects.take_unfinished() {
+            self.lacking.insert(Lack::ObjectMask);
+        }
         let is_plate = matches!(clip.content, VisualContent::Plate(_));
         if is_plate && objects.awaits(&clip.masks.at(assembly.scene.now())) {
             // Снятый клип без готовой маски виден целиком, а силуэтом весь кадр быть не может.

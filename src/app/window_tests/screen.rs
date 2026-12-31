@@ -3,13 +3,17 @@ use super::*;
 use crate::{
     app::scope_desk::tests::{show_pictures, wait, window as window_on_gpu},
     engine::to_media_time,
+    model::sound_care::VoiceCare,
 };
 use egui::{Event, Modifiers, PointerButton};
 use media_engine::{
     audio::{Loudness, SoundLevels, TrackLevel},
+    cleaning::CleaningProgress,
     render::{FrameRenderer, RenderPace},
+    stacks::Lack,
 };
 use protocol::{DocumentState, Place, Read, Revision, VariantId};
+use std::collections::BTreeSet;
 
 impl Desk {
     fn read(&self, query: &str) -> Value {
@@ -280,4 +284,63 @@ fn nobody_is_told_behind_a_closed_door() {
     window.settle();
     window.app().window_reached_screen();
     assert!(window.app().screen_teller.desk().is_empty());
+}
+
+/// Кадру не хватило маски, а физика в нём сорвалась. Маску уже сделали и монтаж сменили, но на экране та же картинка, и причины у неё те
+/// же. Уходят они вместе с ней.
+#[test]
+fn a_frame_remembers_what_it_lacked() {
+    let mut desk = Desk::new();
+    desk.app().fake_playback().state().lacking = BTreeSet::from([Lack::ObjectMask, Lack::Physics]);
+    desk.window().seek(1.0);
+    desk.app().window_reached_screen();
+    let shown = desk.shown();
+    let reasons = json!(["object_mask", "physics"]);
+    assert_eq!(shown["on_screen"]["lacking"], reasons);
+    // Маска ещё придёт, а сорвавшийся расчёт сам не вернётся.
+    assert_eq!(shown["awaits"], json!(["object_mask"]));
+    assert_eq!(
+        shown["draft_because"],
+        json!(["smaller", "waits", "physics_failed"])
+    );
+
+    desk.app().fake_playback().state().lacking.clear();
+    desk.app().fake_playback().state().delivers_frames = false;
+    desk.fade(50.0);
+    desk.window().settle();
+    desk.app().window_reached_screen();
+    let old = desk.shown();
+    assert_eq!(old["is_current"], false);
+    assert_eq!(old["on_screen"]["lacking"], reasons, "картинка прежняя");
+
+    desk.app().fake_playback().state().delivers_frames = true;
+    desk.window().settle();
+    assert_eq!(desk.shown()["drawn"]["lacking"], json!([]));
+    assert_eq!(desk.shown()["on_screen"]["lacking"], reasons);
+    desk.app().window_reached_screen();
+    let new = desk.shown();
+    assert_eq!(new["on_screen"]["lacking"], json!([]));
+    assert_eq!(new["awaits"], json!([]));
+    assert_eq!(new["draft_because"], json!(["smaller"]));
+}
+
+/// Голос под плейхедом ещё чистят, и программа слышит об этом то же, что человек видит в инспекторе. Вычистили — ждать нечего.
+#[test]
+fn a_voice_that_is_not_clean_yet_is_awaited() {
+    let mut desk = Desk::new();
+    let voice = desk.bench.window.clips(TrackKind::Audio)[0].id();
+    let care = VoiceCare::default().with_cleaning(100.0);
+    desk.run(EditorCommand::SetClipVoiceCare { clip: voice, care });
+    let voices = desk.app().fake_voices.clone();
+    let mut awaited = |progress| {
+        voices.state().progress.insert(voice, progress);
+        desk.window().seek(1.0);
+        desk.app().window_reached_screen();
+        desk.shown()["awaits"].clone()
+    };
+    assert_eq!(
+        awaited(CleaningProgress::Working(0.5)),
+        json!(["clean_voice"])
+    );
+    assert_eq!(awaited(CleaningProgress::Ready), json!([]));
 }

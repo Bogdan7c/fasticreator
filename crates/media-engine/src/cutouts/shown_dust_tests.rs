@@ -13,7 +13,7 @@ fn plate(cutout: &Arc<Cutout>) -> Vec<VisualTrack> {
     clip.masks = vec![object(cutout)].into();
     vec![VisualTrack {
         clips: vec![clip],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     }]
 }
 
@@ -62,7 +62,7 @@ fn the_mask_of_a_neighbour_is_ordered_too() {
     let content = VisualContent::Media(segment(cutout.source.clone(), 0.0));
     let track = VisualTrack {
         clips: vec![clip(9, content, VisualStyle::default())],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     };
     montage.visual_tracks.insert(0, track);
     let needs = montage.cutouts_to_make();

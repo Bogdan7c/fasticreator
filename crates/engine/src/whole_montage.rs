@@ -10,6 +10,7 @@ use crate::{
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
     model::{
+        ear::HeardSounds,
         ids::{ClipId, MediaId},
         knowledge::Knowledge,
         project::{ClipContent, Project},
@@ -22,8 +23,10 @@ use crate::{
     steady_making::{ReadyPaths, found, needs_of},
     timeline::{build_timeline, build_timeline_in},
 };
-use media_engine::{Gpu, error::EngineError, steady::steady_known, timeline::Timeline};
-use std::{collections::HashSet, ops::Range, sync::atomic::AtomicBool};
+use media_engine::{
+    Gpu, error::EngineError, steady::steady_known, time::MediaRange, timeline::Timeline,
+};
+use std::{collections::HashSet, sync::atomic::AtomicBool};
 use trace::Causes;
 
 /// Что собрать.
@@ -79,6 +82,8 @@ pub(crate) struct WholeMontage {
     offline: HashSet<MediaId>,
     /// Чей путь камеры ещё не посчитан: такой клип показан, как он снят.
     unsteady: HashSet<MediaId>,
+    /// Всё, что слышно движениям, если что-то из этого пришлось прослушать самим.
+    pub heard: Option<HeardSounds>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -111,7 +116,9 @@ impl WholeMontage {
         let ready = wanted.into_iter().zip(paths);
         let steadied: ReadyPaths = ready.map(|(order, path)| (order, found(path))).collect();
         let knowledge = knowledge.with_steady_pictures(steadied.pictures(&project));
+        let known = knowledge.heard().clone();
         let (project, knowledge) = hear_for_motions(project, &knowledge, cancel)?;
+        let heard = Some(knowledge.heard().clone()).filter(|heard| *heard != known);
         let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
         let shelves = Shelves {
             steadied,
@@ -140,6 +147,7 @@ impl WholeMontage {
             side,
             offline,
             unsteady,
+            heard,
         })
     }
 
@@ -153,21 +161,22 @@ impl WholeMontage {
         self.side != Side::Sound && self.uses(within, &self.unsteady)
     }
 
-    /// На чью физику опирается отрезок.
-    pub fn physics_over(&self, within: Range<Time>) -> PhysicsWatch {
-        PhysicsWatch::over(&self.plan, within)
+    /// На чью физику опирается отрезок: картинке нужны места предметов, а звуку — их удары, в том числе прежние, чей звон ещё слышен.
+    pub fn physics_over(&self, within: MediaRange) -> PhysicsWatch {
+        match self.side {
+            Side::Picture => PhysicsWatch::of_picture(&self.timeline, within),
+            Side::Sound => PhysicsWatch::of_sound(&self.timeline, within),
+            Side::Both => PhysicsWatch::of_film(&self.timeline, within),
+        }
     }
 
-    /// Сорвалась ли физика хоть где-нибудь в монтаже.
+    /// Сорвалась ли физика хоть где-нибудь в монтаже, пусть её и не видно: с тем же расчётом следующая просьба вышла бы не лучше.
     pub fn has_broken_physics(&self) -> bool {
-        self.physics_over(Time::ZERO..self.plan.duration())
-            .has_broken()
-    }
-
-    /// Не хватает ли звуку до момента `until` ударов: видеокарта отказала, и физику бросили на полдороге. Звук, который о предметах не
-    /// знает, об этом и не спрашивает.
-    pub fn lacks_strikes(&self, until: Time) -> bool {
-        lacks_strikes(&self.plan, until)
+        let mut worlds = self.plan.every_montage().filter_map(|montage| {
+            let mut clips = montage.clips();
+            clips.find_map(PlaybackClip::bodies)
+        });
+        worlds.any(|bodies| bodies.broken().is_some())
     }
 
     fn uses(&self, within: TimeRange, sources: &HashSet<MediaId>) -> bool {
@@ -180,16 +189,6 @@ impl WholeMontage {
         }
         is_used
     }
-}
-
-/// Падать начинают раньше любого отрезка, и удар в нём зависит от всего, что было прежде.
-fn lacks_strikes(plan: &PlaybackPlan, until: Time) -> bool {
-    let mut clips = plan.every_montage().flat_map(MontagePlan::clips);
-    let hears = clips.any(|clip| {
-        let knocks = clip.physics().is_some_and(|own| own.sound().is_some());
-        knocks || clip.performance().is_some_and(|own| own.hits().is_some())
-    });
-    hears && PhysicsWatch::over(plan, Time::ZERO..until).has_broken()
 }
 
 /// Называет каждый материал отрезка, от которого зависит эта сторона монтажа, спускаясь и в составные клипы. Внутри
@@ -293,6 +292,7 @@ mod tests {
     use crate::music_tests::{after, clip_named, falling, falling_named, opened};
     use crate::solids::on_purpose;
     use crate::test_support::DirectEdits;
+    use media_engine::time::MediaTime;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -303,21 +303,25 @@ mod tests {
         let lacks = |project: &Project, until: f64| {
             // Физика у каждого своя: досчитанное у соседа подошло бы и этому, и срываться было бы нечему.
             let gpu = media_engine::test_support::gpu();
-            let works = SolidsWorks::new(gpu, Arc::new(|| {})).unwrap();
-            let stock = Stock {
-                offline: HashSet::new(),
+            let works = SolidsWorks::new(gpu.clone(), Arc::new(|| {})).unwrap();
+            let montage = WholeMontage::assemble(Assembly {
+                gpu: &gpu,
+                project: project.clone(),
+                knowledge: &Knowledge::default(),
                 shelves: Shelves::of_system(crate::shelves::FootageLooks::usual()),
-                permits: Default::default(),
+                solids: &works,
                 purpose: Purpose::Final,
-            };
-            let knowledge = Knowledge::default();
-            let worlds = Some(works.maker(stock));
-            let plan = PlaybackPlan::snapshot_with(project, &knowledge, worlds).unwrap();
-            let whole = TimeRange::new(Time::ZERO, plan.duration()).unwrap();
-            let bodies = plan.bodies().unwrap();
+                show: Show::Sound,
+                cancel: &AtomicBool::new(false),
+                because: Causes::UNKNOWN,
+            });
+            let montage = montage.unwrap();
+            let whole = TimeRange::new(Time::ZERO, montage.plan.duration()).unwrap();
+            let bodies = montage.plan.bodies().unwrap();
             // Удары ждут весь расчёт, чем бы он ни кончился.
             bodies.strikes_of(project.clips_everywhere().next().unwrap().id(), whole);
-            lacks_strikes(&plan, Time::try_from_secs_f64(until).unwrap())
+            let heard = MediaRange::new(MediaTime::ZERO, MediaTime::from_secs_f64(until));
+            montage.physics_over(heard).has_broken()
         };
         assert!(!lacks(&opened(falling()), 6.0), "расчёт удался");
         // Шестьдесят шагов — одна секунда.

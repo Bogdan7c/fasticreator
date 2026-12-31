@@ -41,7 +41,7 @@ impl EditorApp {
             on_screen: trail.on_screen(),
             is_current: self.playback.is_screen_current(),
             awaits: self.playback.awaits(),
-            montage: self.playback.montage_on_screen(),
+            canvas: self.playback.canvas(),
             is_playing: player.is_playing(),
             levels: levels_of(player.levels()),
             notice: self.state.last_notice.as_ref().map(|text| Notice {

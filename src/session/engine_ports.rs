@@ -101,6 +101,7 @@ impl EnginePorts {
     /// Сессия появляется позже своих портов.
     pub(super) fn serve(&self, host: &Host) {
         self.exports.serve(host);
+        self.resources.serve(host);
     }
 
     /// Начинает делать то, что просят у служб.

@@ -7,6 +7,7 @@ use crate::{
         ids::{ClipId, EffectId},
         project::Place as DocumentPlace,
     },
+    music_tests::{after, clip_named, wire},
     ports::{
         asker::Asker,
         frames::{FrameCraft, FrameInput, Handing, frame_of},
@@ -357,4 +358,63 @@ fn the_reasons_are_described_in_the_answer_itself() {
     ] {
         assert!(schema.contains(word), "{word}");
     }
+}
+
+/// Клип с правкой и чужая звезда рядом. Правки у звезды нет, и место по ней не посчитать: раньше молча считали весь клип.
+#[test]
+fn an_effect_of_another_clip_is_refused() {
+    let (project, clip, effects) = striped_film(vec![brighter()]);
+    let project = after(
+        &project,
+        json!([{"op": "clip.connect", "input": {"new": {
+            "name": "Звезда", "content": {"shape": {"kind": "star"}},
+            "timeline": {"start": "0s", "end": "2s"}}}}]),
+    );
+    let star = wire(clip_named(&project, "Звезда"));
+    let effect = format!("effect:{}", effects[0].value());
+    let bench = Bench::new(project);
+    let program = bench.program("colourist", &EYES);
+    let why = |query: &str, field: &str, value: Value| {
+        let mut input = json!({ "at": "1s", "within": within() });
+        input[field] = value;
+        let refused = match query {
+            "project.frame" => program.lease(query, input).map(drop),
+            _ => program.read(query, input, None).map(drop),
+        };
+        let refused = refused.expect_err("чужая правка сошла за свою");
+        assert_eq!(refused.code, RefusalCode::NotFound);
+        refused.field.unwrap_or_default()
+    };
+    let foreign = json!({ "clip": star, "effect": effect });
+    assert_eq!(
+        &*why("color.scopes", "place", foreign.clone()),
+        "place.effect"
+    );
+    let look = json!({ "show": "reach", "clip": star, "effect": effect });
+    assert_eq!(&*why("project.frame", "look", look), "look.effect");
+    let look = json!({ "show": "without_effects", "effects": [foreign] });
+    assert_eq!(&*why("project.frame", "look", look), "look.effects.effect");
+    let own = json!({ "clip": wire(clip), "effect": effect });
+    let told = scopes(&program, json!({ "place": own }));
+    assert_eq!(told["is_only_place"], true);
+}
+
+/// Правка действует на вырезанный предмет, а его ещё не вырезали. Сама картинка без правок готова, но место посчитано не то, и это сказано.
+#[test]
+fn a_place_that_is_not_cut_out_yet_makes_the_numbers_a_draft() {
+    let (project, clip, effects) = striped_film(vec![brighter()]);
+    let effect = format!("effect:{}", effects[0].value());
+    let mask = json!([{"op": "mask.add", "input": {
+        "clip": wire(clip), "owner": {"effect": effect},
+        "mask": {"shape": "object", "object": {"shown_at": "1s",
+            "clues": [{"at": [0.4, 0.5], "side": "object"}]}}}}]);
+    let bench = Bench::new(after(&project, mask));
+    let program = bench.program("colourist", &EYES);
+    let bare = json!({ "show": "bare", "clips": [wire(clip)] });
+    let whole = scopes(&program, json!({ "look": bare }));
+    assert_eq!(whole["frame"]["is_draft"], false, "{whole:#}");
+    let place = json!({ "clip": wire(clip), "effect": effect });
+    let told = scopes(&program, json!({ "look": bare, "place": place }));
+    assert_eq!(told["frame"]["is_draft"], true);
+    assert_eq!(told["frame"]["lacking"], json!(["object_mask"]));
 }

@@ -181,7 +181,6 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let Assembled {
         mut timeline,
         shelves,
-        plan,
     } = assemble(
         &gpu,
         task,
@@ -190,10 +189,13 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
         &offline,
         &automation,
     )?;
-    let physics = PhysicsWatch::over(&plan, range.start()..range.end());
     let settings = settings(task);
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
+    let physics = match settings.sound {
+        SoundTrack::None => PhysicsWatch::of_picture(&timeline, settings.range),
+        SoundTrack::Aac { .. } => PhysicsWatch::of_film(&timeline, settings.range),
+    };
     // Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры.
     let before = prepared;
     let needs = timeline.footage_to_clean(settings.range);
@@ -291,7 +293,6 @@ impl ExportWatch for Telling<'_> {
 struct Assembled {
     timeline: Timeline,
     shelves: Shelves,
-    plan: PlaybackPlan,
 }
 
 /// Собирает его. Титры и маски едут за выправленным кадром, поэтому снимок проекта берётся заново: пути камеры `steadied` в нём уже
@@ -324,11 +325,7 @@ fn assemble(
     let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)))
         .map_err(|error| format!("The project cannot be read: {error:?}"))?;
     let timeline = build_timeline(&plan, offline, automation, &shelves, &permits);
-    Ok(Assembled {
-        timeline,
-        shelves,
-        plan,
-    })
+    Ok(Assembled { timeline, shelves })
 }
 
 /// Доля полосы, которая достаётся очистке голоса, если её ещё не сделал редактор.
@@ -607,9 +604,8 @@ mod tests {
             let (steadied, offline) = (ReadyPaths::default(), HashSet::new());
             let automation = SoundAutomation::default();
             let known = (&project, &Knowledge::default());
-            let Assembled {
-                timeline, shelves, ..
-            } = assemble(&gpu, &heard, known, steadied, &offline, &automation).unwrap();
+            let Assembled { timeline, shelves } =
+                assemble(&gpu, &heard, known, steadied, &offline, &automation).unwrap();
             (timeline, shelves)
         });
     }
