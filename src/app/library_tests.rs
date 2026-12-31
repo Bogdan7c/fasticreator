@@ -817,6 +817,7 @@ fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
     // Вырезанный клип уходит с дорожки и возвращается вставкой.
     app.state.select_clip(clip);
     let clips = app.document().clip_count();
+    run_frame(&context, &mut app, Vec::new(), 0.1);
     app.invoke_editor_action(Do::CutSelection, &context);
     assert!(app.document().clip(clip).is_none());
     assert!(app.document().clip_count() < clips);

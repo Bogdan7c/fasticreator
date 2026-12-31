@@ -74,3 +74,24 @@ fn delete_leaves_alone_what_was_chosen_but_not_shown() {
     window.press_at_once(Key::Delete);
     assert!(*window.app().document() == before);
 }
+
+/// То же при видимом таймлайне: нарисованы выбранными другие клипы, а нового выбора на экране ещё не было.
+#[test]
+fn delete_leaves_alone_a_choice_the_screen_has_not_shown_yet() {
+    let mut window = Window::new();
+    let first = window.video(0);
+    window.app().state.select_clip(first);
+    window.settle();
+    let before = window.app().document().clone();
+    let tracks = before.tracks().iter();
+    let mut clips = tracks.flat_map(|track| track.clips().iter().map(|clip| clip.id()));
+    let other = clips
+        .find(|clip| *clip != first)
+        .expect("второго клипа нет");
+    window.app().state.select_clip(other);
+    window.press_at_once(Key::Delete);
+    assert!(*window.app().document() == before, "стёрт невиданный выбор");
+    window.press(Modifiers::NONE, Key::Delete);
+    let document = window.app().document();
+    assert!(document.clip(other).is_none(), "показанный выбор не стёрт");
+}

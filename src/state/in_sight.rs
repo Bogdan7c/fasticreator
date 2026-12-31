@@ -10,8 +10,9 @@ use super::{
 /// Что нарисовано выбранным: в этом кадре и в прошлом. Клавиши читают раньше, чем рисуют, и судят они по прошлому.
 #[derive(Debug, Clone, Default)]
 pub struct InSight {
-    now: Vec<LastChoice>,
-    before: Vec<LastChoice>,
+    /// Что показано и на каком ходу выбора: нарисованное до нового выбора его не показывает.
+    now: Vec<(LastChoice, ChoiceTurn)>,
+    before: Vec<(LastChoice, ChoiceTurn)>,
     /// Ход выбора к началу этого кадра и прошлого. Выбранное позже показать ещё не успели.
     turn_now: ChoiceTurn,
     turn_before: ChoiceTurn,
@@ -28,7 +29,8 @@ impl UiState {
 
     /// Вещь нарисована, и видно, что выбрана она.
     pub fn see(&mut self, chosen: LastChoice) {
-        self.in_sight.now.push(chosen);
+        let turn = self.choice_turn();
+        self.in_sight.now.push((chosen, turn));
     }
 
     /// Нарисованы дорожки и линейка со всем, что на них выделено.
@@ -41,15 +43,18 @@ impl UiState {
             transition,
             marker,
         ];
-        self.in_sight.now.extend(seen.into_iter().flatten());
+        let turn = self.choice_turn();
+        let seen = seen.into_iter().flatten().map(|chosen| (chosen, turn));
+        self.in_sight.now.extend(seen);
     }
 
-    /// Нарисовано ли выбранным то, что выбрали последним: в этом кадре или в прошлом. Только так Delete и Cut узнают, что стирают
-    /// видимое. Свежесть выбора этого не доказывает: выбрать всё можно и при спрятанном таймлайне. Ждать, пока нарисуют, им не
+    /// Нарисовано ли выбранным именно то, что выбрали последним: в этом кадре или в прошлом. Только так Delete и Cut узнают, что стирают
+    /// видимое. Тот же вид выбранного с прошлого хода не в счёт: таймлайн стоял на экране и до того, как выбрали другие клипы. Свежесть выбора этого не доказывает: выбрать всё можно и при спрятанном таймлайне. Ждать, пока нарисуют, им не
     /// приходится: кадр между выбором и стирающей клавишей даёт очередь нажатий (`app::keys_in_turn`).
     pub fn is_choice_shown(&self) -> bool {
-        let (seen, last) = (&self.in_sight, self.last_choice());
-        seen.now.contains(&last) || seen.before.contains(&last)
+        let seen = &self.in_sight;
+        let chosen = (self.last_choice(), self.choice_turn());
+        seen.now.contains(&chosen) || seen.before.contains(&chosen)
     }
 
     /// Видно ли выбранное последним для клавиш, которые ничего не стирают. Только что выбранное считается видимым: их очередь не
@@ -60,8 +65,9 @@ impl UiState {
 
     /// Кадр нарисован, а того, что выбрали ещё до него, на экране нет.
     pub fn has_choice_left_sight(&self) -> bool {
-        self.choice_turn() == self.in_sight.turn_now
-            && !self.in_sight.now.contains(&self.last_choice())
+        let last = self.last_choice();
+        let mut shown = self.in_sight.now.iter();
+        self.choice_turn() == self.in_sight.turn_now && !shown.any(|(chosen, _)| *chosen == last)
     }
 
     /// Ход выбора к началу кадра: что выбрали позже, то выбрали нажатиями этого кадра.

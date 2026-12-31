@@ -427,6 +427,7 @@ fn delete_removes_the_selected_keyframe_and_spares_the_clip() {
     app.delete_chosen(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_some(), "стёрт клип");
     app.state.select_clip(clip);
+    run_frame(&Context::default(), &mut app, Vec::new(), 0.0);
     app.delete_chosen(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_none());
 }
