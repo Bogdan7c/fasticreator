@@ -8,7 +8,7 @@
 //! - [`print`] — отпечаток: что именно нарисовано в куске.
 //! - [`shelf`] — готовые ролики на диске.
 //! - [`make`] — запись ролика и проверка, успевает ли кусок сам. Только в отдельном процессе.
-//! - [`survey`] — обход всего монтажа в своём потоке: его читают окно и фоновая работа.
+//! - [`survey`] — обход всего монтажа: по нему решают, что готовить впрок.
 mod make;
 mod print;
 mod shelf;
@@ -18,7 +18,7 @@ mod tests;
 
 pub use make::{ShownAs, StackOrder, make_stack, weigh_parts};
 pub use shelf::{OUTDATED_MARK, StackShelf};
-pub use survey::{Survey, SurveyedPart, Surveyor};
+pub use survey::{Survey, SurveyedPart};
 
 pub use print::{FramePrint, Lack};
 

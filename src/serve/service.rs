@@ -9,7 +9,10 @@ use crate::{
     effect_trial::Sought,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
-        ahead::{CardNotes, KnownProxies, NotesOfCard},
+        ahead::{
+            CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
+        },
+        frame_costs::FrameCosts,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, Workshop as _, exports::OwnerReads},
     },
@@ -160,7 +163,13 @@ impl Service {
             Some(CardNotes::beside(own.trials))
         });
         let proxies = KnownProxies::of_system(settings.proxies.scale(), notes);
-        let ahead = Ahead::new(makers, proxies, &attention);
+        let shop = Arc::clone(&card);
+        let costs: CostsOfCard = Arc::new(move || {
+            let own = shop.for_file().ok()?;
+            Some(FrameCosts::of_card(own.trials.card()))
+        });
+        let frames = KnownFrames::new(FrameShelves::of_system(), costs);
+        let ahead = Ahead::new(makers, (proxies, frames), &attention);
         let effects = ahead.known.effects.clone();
         let tools = Tools {
             ahead,

@@ -160,6 +160,8 @@ operations::reasons! {
 
     // Службы: впрок.
     PROXY_NOT_WRITTEN = "proxy.not_written", "Этой записью копия не пишется: кодер или его ключи не подошли. Подробности видит владелец.";
+    PIECE_NOT_WRITTEN = "cache.piece_not_written", "Кусок, который готовили впрок, не вышел. Показ обходится без него. Подробности видит владелец.";
+    FRAMES_ARE_OFF = "frames.off", "Готовые кадры монтажа выключены: настройка render_cache.frames.";
 
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";

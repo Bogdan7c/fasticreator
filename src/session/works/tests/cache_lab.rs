@@ -3,10 +3,15 @@ use super::{card::still, *};
 use crate::{
     cache_making::{CacheEvent, CacheTask, Stop, fake::FakeMaker},
     engine::{
-        ahead::{CardNotes, KnownProxies, timeline_of},
+        ahead::{
+            CardNotes, KnownFrames, KnownProxies, OnScreen,
+            frames::{FrameShelves, SeenVersion, Shown, WhichFrames},
+            timeline_of,
+        },
         cache_gate::CacheGates,
         file_paces::FilePaces,
         format_trials::FormatTrials,
+        frame_costs::FrameCosts,
         ports::{ForFile, Kit, Workshop},
         shelves::Shelves,
     },
@@ -14,7 +19,7 @@ use crate::{
     session::services::ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
     workspace::ProxySettings,
 };
-use media_engine::proxies::ProxyShelf;
+use media_engine::{proxies::ProxyShelf, stacks::StackShelf};
 use protocol::Place;
 
 const CARD: &str = "test card";
@@ -78,6 +83,18 @@ impl Lab {
             KnownProxies::new(shelf, Arc::new(notes))
         };
         let shelves = Shelves::within(folder.path().join("shelves"));
+        let frames = {
+            let open = |name: &str| StackShelf::open(folder.path().join(name));
+            let costs = folder.path().join("costs");
+            let shelves = FrameShelves {
+                playback: open("frames"),
+                originals: open("originals"),
+            };
+            KnownFrames::new(
+                shelves,
+                Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
+            )
+        };
         let mut gates = CacheGates::default();
         let bench = Bench::with(|tools| {
             tools.attention = attention.clone();
@@ -89,9 +106,11 @@ impl Lab {
                 making: fake::making(&maker),
                 ..fake::makers()
             };
-            tools.ahead = Ahead::new(makers, proxies, &attention);
+            tools.ahead = Ahead::new(makers, (proxies, frames), &attention);
             gates = tools.ahead.gates.clone();
         });
+        // Готовые кадры нужны не каждой проверке, и просят их отдельно.
+        bench.chosen.lock().unwrap().ahead.frames.which = WhichFrames::Nothing;
         Self {
             bench,
             maker,
@@ -110,10 +129,34 @@ impl Lab {
         let montage = timeline_of(&self.bench.document(), &self.shelves);
         let montage = Arc::new(montage.unwrap());
         let known = self.known();
-        let rules = ProxySettings::default().rules();
+        let rules = self.bench.chosen.lock().unwrap().proxies.clone();
         known.proxies.seek(Some(&montage), &rules);
         let format = self.trials_of_helper().best();
         known.footage.seek(Some(&montage), &self.shelves, format);
+        let everywhere = self.bench.host.everywhere();
+        let mut open = everywhere.documents.into_iter();
+        let frozen = open.find(|own| own.variant == everywhere.shown).unwrap();
+        let seen = OnScreen {
+            montage: &montage,
+            document: &frozen.document,
+            version: SeenVersion {
+                variant: frozen.variant,
+                revision: frozen.revision,
+                place: frozen.document.place(),
+            },
+            shown: Shown {
+                size: montage.canvas,
+                footage: Default::default(),
+            },
+        };
+        let rules = self.bench.chosen.lock().unwrap().ahead;
+        let style = rules.style(&self.trials_of_helper());
+        known.frames.seek(Some(seen), &rules, style);
+    }
+
+    /// Какие кадры монтажа готовить впрок.
+    pub fn wants(&self, which: WhichFrames) {
+        self.bench.chosen.lock().unwrap().ahead.frames.which = which;
     }
 
     /// Чего быть не должно, тому дают время случиться.

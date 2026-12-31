@@ -295,14 +295,13 @@ fn totals_of<L: CopyLook>(clips: &[Copied<L>]) -> FootageTotals {
     totals
 }
 
-/// Составляет план. Ходит на диск: на месте ли файл и лежит ли кусок.
+/// Составляет план отрезка `within`. Ходит на диск: на месте ли файл и лежит ли кусок.
 pub(super) fn plan(
-    montage: &Timeline,
+    (montage, within): (&Timeline, MediaRange),
     shelves: &FootageShelves,
     format: FilmFormat,
     hopeless: &Hopeless,
 ) -> FootagePlan {
-    let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
     let FootageShelves {
         clean,
         detail,
@@ -314,9 +313,9 @@ pub(super) fn plan(
     let is_clean = |part: &DetailPart| {
         noisy.contains(&part.source) || part.made_from().iter().all(|part| clean.has(part))
     };
-    let cleaned = montage.footage_to_clean(whole).into_iter();
+    let cleaned = montage.footage_to_clean(within).into_iter();
     let cleaned = cleaned.map(|need| copied(need, clean, &noisy, &|_| true));
-    let detailed = montage.footage_to_detail(whole).into_iter();
+    let detailed = montage.footage_to_detail(within).into_iter();
     let detailed: Vec<_> = detailed
         .map(|need| copied(need, detail, &plain, &is_clean))
         .collect();
@@ -324,7 +323,7 @@ pub(super) fn plan(
     let can_draw = |need: &SmoothNeed| {
         !jerky.contains(&need.source) && is_retouched(need, ready, [&noisy, &plain])
     };
-    let smoothed = montage.frames_to_smooth(whole).into_iter();
+    let smoothed = montage.frames_to_smooth(within).into_iter();
     let smoothed = smoothed.map(|need| Smoothed {
         ready: (smooth.share(&need) * need.frames.len() as f32).round() as usize,
         // Который из клипов ближе, решают потом, а внутри клипа кадры идут подряд.
@@ -475,7 +474,8 @@ mod tests {
                 smooth: self.shelves.smooth.clone(),
             };
             let montage = timeline_of(&self.film, &self.shelves).unwrap();
-            plan(&montage, &shelves, HEVC, &self.hopeless)
+            let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
+            plan((&montage, whole), &shelves, HEVC, &self.hopeless)
         }
 
         /// Имя файла и номер куска каждого дела, по порядку.

@@ -97,6 +97,7 @@ mod effect_tiles;
 mod export_desk;
 mod footage_desk;
 mod format_desk;
+mod frames_desk;
 pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 #[cfg(test)]
 mod black_box_tests;
@@ -361,13 +362,11 @@ pub struct EditorApp {
     format_trials: crate::engine::format_trials::FormatTrials,
     formats: format_desk::FormatDesk,
     /// Готовые кадры монтажа.
-    frames_ahead: frame_desk::FrameDesk,
+    frames_desk: frames_desk::FramesDesk,
     /// Проверка отрезка по исходникам.
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
-    /// Какими полки улучшенных файлов были в прошлом кадре.
-    shelves_seen: footage_desk::ShelvesSeen,
     /// Когда открыли проект: нужное ему уборка кеша не трогает.
     project_opened: std::time::SystemTime,
     #[cfg(test)]
@@ -619,7 +618,11 @@ impl EditorApp {
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let tools = Tools {
-            ahead: Ahead::new(services.makers, services.proxies, &attention),
+            ahead: Ahead::new(
+                services.makers,
+                (services.proxies, services.frames),
+                &attention,
+            ),
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
@@ -671,6 +674,8 @@ impl EditorApp {
         let known = engine_ports.ahead();
         let window = controller.waker();
         known.footage.calls(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        known.frames.calls(Arc::new(move || window.wake()));
         known.detail_pace.begins_with(services.detail_pace);
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
@@ -785,10 +790,9 @@ impl EditorApp {
             cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
             format_trials: services.format_trials,
             formats: format_desk::FormatDesk::default(),
-            frames_ahead: services.frames_ahead,
-            originals: services.originals,
+            frames_desk: Default::default(),
+            originals: Default::default(),
             proxies: proxy_desk::ProxyDesk::new(known_proxies),
-            shelves_seen: Default::default(),
             project_opened: std::time::SystemTime::now(),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
@@ -878,7 +882,7 @@ impl EditorApp {
         self.playback.replace_document();
         self.cache_desk.forget();
         self.engine_ports.ahead().footage.forget_project();
-        self.frames_ahead.forget_project();
+        self.engine_ports.ahead().frames.forget_project();
         self.originals.close();
         self.proxies.forget_project();
         self.project_opened = std::time::SystemTime::now();
@@ -2624,7 +2628,6 @@ mod motion_tests;
 #[cfg(test)]
 mod record_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
-mod frame_desk;
 #[cfg(test)]
 mod frame_grid_tests;
 mod frame_looks;

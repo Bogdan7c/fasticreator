@@ -1,16 +1,51 @@
 //! Одно дело работы впрок: что делает помощник и под каким именем это помнят.
 use crate::{
-    cache_making::CacheTask,
+    cache_making::{CacheTask, FramesTask, OpenMontage, ProxiesInUse, WeighTask},
     engine::{
         ahead::{
             footage::{FootageJob, FootageKind},
-            proxies::ProxyJob,
+            frames::{FrameJob, FramesShelf},
+            proxies::{ProxyJob, ProxyRules},
         },
         cache_kind::CacheKind,
+        frame_costs::Footage,
+        shelves::Shelves,
     },
+    model::project::Project,
 };
-use media_engine::{detail::DetailLook, films::FilmStyle};
+use media_engine::{detail::DetailLook, films::FilmStyle, stacks::StackPrint, timeline::PixelSize};
 use std::path::Path;
+
+/// Плёнки, из которых рисуют готовые кадры.
+const DRAWN_FROM: &[CacheKind] = &[
+    CacheKind::Edges,
+    CacheKind::CleanFootage,
+    CacheKind::DetailedFootage,
+    CacheKind::SmoothFrames,
+];
+
+/// Кадры куска с этим номером, каким бы он ни вышел: монтажа, о котором просили, на экране нет, и отпечатков его никто не знает.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnseenPart {
+    pub shelf: FramesShelf,
+    pub part: i64,
+    pub size: PixelSize,
+    pub style: FilmStyle,
+}
+
+/// Чем помощник соберёт тот же монтаж, что и мы.
+pub struct Materials<'a> {
+    pub document: &'a Project,
+    pub shelves: &'a Shelves,
+    /// По каким копиям монтаж показывают: цена кадра от них другая.
+    pub proxies: &'a ProxyRules,
+}
+
+impl Materials<'_> {
+    fn montage(&self) -> Result<OpenMontage, String> {
+        OpenMontage::of(self.document, self.shelves)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
@@ -18,6 +53,9 @@ pub enum Piece {
     Footage(FootageJob, FilmStyle),
     /// Лёгкая копия файла или замер ради неё.
     Proxy(ProxyJob),
+    /// Готовые кадры монтажа или их замер.
+    Frames(FrameJob),
+    UnseenFrames(UnseenPart),
 }
 
 impl Piece {
@@ -27,11 +65,18 @@ impl Piece {
             Self::Footage(job, style) => format!("{job:?}:{style:?}"),
             Self::Proxy(ProxyJob::Weigh { source, .. }) => format!("weigh:{}", source.display()),
             Self::Proxy(job @ ProxyJob::Make { .. }) => format!("{job:?}"),
+            Self::Frames(FrameJob::Render(shelf, order)) => {
+                let (print, size, style) = (order.print, order.size, order.style);
+                format!("{shelf:?}:{print:?}:{size:?}:{style:?}")
+            }
+            Self::Frames(job @ FrameJob::Weigh { .. }) => format!("{job:?}"),
+            Self::UnseenFrames(part) => format!("{part:?}"),
         }
     }
 
-    pub fn task(&self) -> CacheTask {
-        match self {
+    /// Задание помощнику. Кадрам нужен весь монтаж, и отказ — о нём: его не записать.
+    pub fn task(&self, from: &Materials<'_>) -> Result<CacheTask, String> {
+        Ok(match self {
             Self::Footage(job, style) => {
                 let style = *style;
                 match job.clone() {
@@ -48,6 +93,35 @@ impl Piece {
                 part: part.clone(),
                 recipe: recipe.clone(),
             },
+            Self::Frames(FrameJob::Render(shelf, order)) => {
+                CacheTask::Frames(FramesTask::new(from.montage()?, *shelf, order))
+            }
+            Self::Frames(FrameJob::Weigh { parts, shown }) => {
+                let proxies = ProxiesInUse {
+                    scale: from.proxies.scale,
+                    without: from.proxies.never.clone(),
+                };
+                CacheTask::Weigh(WeighTask {
+                    montage: from.montage()?,
+                    parts: parts.iter().map(|(part, _)| *part).collect(),
+                    width: shown.size.width,
+                    height: shown.size.height,
+                    proxies: (shown.footage == Footage::Proxies).then_some(proxies),
+                })
+            }
+            Self::UnseenFrames(own) => {
+                let look = (own.size, own.style);
+                let task = FramesTask::of_part(from.montage()?, own.shelf, own.part, look);
+                CacheTask::Frames(task)
+            }
+        })
+    }
+
+    /// Какой кусок каких кадров рисуют. `None` — дело не о них, или каким он выйдет, ещё неизвестно.
+    pub const fn drawn(&self) -> Option<(FramesShelf, StackPrint)> {
+        match self {
+            Self::Frames(FrameJob::Render(shelf, order)) => Some((*shelf, order.print)),
+            _ => None,
         }
     }
 
@@ -56,7 +130,9 @@ impl Piece {
         match self {
             Self::Footage(job, _) => Some(shelf_of(job.kind())),
             Self::Proxy(ProxyJob::Make { .. }) => Some(CacheKind::Proxies),
-            Self::Proxy(ProxyJob::Weigh { .. }) => None,
+            Self::Frames(FrameJob::Render(shelf, _)) => Some(shelf.kind()),
+            Self::UnseenFrames(own) => Some(own.shelf.kind()),
+            Self::Proxy(ProxyJob::Weigh { .. }) | Self::Frames(FrameJob::Weigh { .. }) => None,
         }
     }
 
@@ -68,6 +144,7 @@ impl Piece {
                 &[CacheKind::CleanFootage, CacheKind::DetailedFootage]
             }
             Self::Footage(FootageJob::Clean(_), _) | Self::Proxy(_) => &[],
+            Self::Frames(_) | Self::UnseenFrames(_) => DRAWN_FROM,
         }
     }
 
@@ -77,7 +154,7 @@ impl Piece {
             Self::Footage(job, _) if job.kind() == kind && job.source() == source => {
                 Some(job.size())
             }
-            Self::Footage(..) | Self::Proxy(_) => None,
+            _ => None,
         }
     }
 
@@ -85,13 +162,22 @@ impl Piece {
     pub const fn detail_look(&self) -> Option<DetailLook> {
         match self {
             Self::Footage(FootageJob::Detail(part), _) => Some(part.look),
-            Self::Footage(..) | Self::Proxy(_) => None,
+            _ => None,
         }
     }
 
-    /// Уступает ли начатое руке на ползунке и просьбам, которых ждут. Улучшенный файл дорог и нужен самому экспорту: его доделывают.
+    /// Уступает ли начатое руке на ползунке и просьбам, которых ждут. Улучшенный файл дорог и нужен самому экспорту: его доделывают. А проверку по исходникам просили сами.
     pub const fn is_light(&self) -> bool {
-        matches!(self, Self::Proxy(_))
+        match self {
+            Self::Footage(..) | Self::Frames(FrameJob::Render(FramesShelf::Originals, _)) => false,
+            Self::UnseenFrames(own) => matches!(own.shelf, FramesShelf::Playback),
+            Self::Proxy(_) | Self::Frames(_) => true,
+        }
+    }
+
+    /// Мерят ли скорость кадра. Пока видеокарта занята другим, замер солжёт.
+    pub const fn is_weighing_frames(&self) -> bool {
+        matches!(self, Self::Frames(FrameJob::Weigh { .. }))
     }
 }
 

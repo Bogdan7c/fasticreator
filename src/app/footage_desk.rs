@@ -10,10 +10,6 @@ use crate::{
 };
 use media_engine::films::FilmStyle;
 
-/// Какими полки были в прошлом кадре: с тех пор на них могло лечь новое.
-#[derive(Default, PartialEq)]
-pub(super) struct ShelvesSeen([u64; 3]);
-
 impl EditorApp {
     fn known_ahead(&self) -> &KnownAhead {
         self.engine_ports.ahead()
@@ -32,23 +28,6 @@ impl EditorApp {
         let montage = self.playback.document_montage().map(|(montage, _)| montage);
         let known = &self.engine_ports.ahead().footage;
         known.seek(montage, shelves, style.format);
-        let seen = ShelvesSeen([
-            shelves.clean.edition(),
-            shelves.detail.edition(),
-            shelves.smooth.edition(),
-        ]);
-        if std::mem::replace(&mut self.shelves_seen, seen) != self.shelves_seen {
-            // Диск от готовых роликов заполняется быстро, поэтому предел проверяется после каждого.
-            self.tidy_cache_soon();
-        }
-    }
-
-    /// Готовит ли служба то, что нужно раньше любых кадров монтажа. Пока это считают, думают, что готовит.
-    pub(super) fn awaits_footage(&self) -> bool {
-        let in_background = self.workspace.settings().render_cache.in_background;
-        let is_allowed = (in_background || self.checks_originals()) && !self.is_cache_full();
-        let plan = self.known_ahead().footage.settled();
-        is_allowed && plan.is_none_or(|plan| plan.has_work())
     }
 
     /// Что сказать под настройками выделенного клипа.

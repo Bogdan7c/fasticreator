@@ -1,5 +1,5 @@
 cache.measure	ещё не сделано
-cache.prepare	нет пути в окне
+cache.prepare	ещё не сделано
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
 chart.add	ещё не сделано

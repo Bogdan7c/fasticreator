@@ -1,33 +1,17 @@
-//! Работа впрок: что считать сейчас, что подождёт и что уже готово.
+//! Края кадров из соседних: последнее, что готовит впрок само окно, а не служба `cache.prepare`.
 //!
-//! Видеокарта одна, а два кодера разом она не терпит, поэтому помощник в любой миг один: кодер берут под
-//! расписку, и служба проб берёт его там же. Сначала идут пробы форматов: от них зависит, чем писать
-//! остальное. Кадры считаются, когда правки стихли. Воспроизведению помощник уступает, а на время экспорта закрывается совсем.
-
-use super::{
-    EditorApp,
-    frame_desk::{Circumstances, FrameJob, Shown},
-};
+//! Помощник у всех один: кодер берут под расписку, и служба берёт его там же. Сначала идут пробы форматов: от них зависит, чем писать остальное, а края нужны раньше всего другого —
+//! экспорт достраивает их всегда. Воспроизведению помощник уступает, а на время экспорта закрывается совсем.
+use super::EditorApp;
 use crate::{
-    cache_making::{
-        CacheEvent, CacheMaker, CacheRun, CacheTask, FramesShelf, FramesTask, OpenMontage,
-        ProxiesInUse, Stop, WeighTask,
-    },
-    engine::{
-        coder::Coder,
-        frame_costs::{Footage, SeenAs},
-        shelves::Shelves,
-    },
-    model::project::Project,
+    cache_making::{CacheEvent, CacheMaker, CacheRun, CacheTask, Stop},
+    engine::coder::Coder,
     session::{services::ahead::films::KnownFilms, works::attention::Heavy},
     state::prepared::PreparedView,
     ui::notices,
-    workspace::FrameChoice,
 };
 use media_engine::{
     films::{FilmFormat, FilmStyle},
-    playback::PaceNews,
-    stacks::StackPrint,
     steady::EdgePart,
 };
 
@@ -35,78 +19,16 @@ pub(super) struct CacheDesk {
     maker: Box<dyn CacheMaker>,
     running: Option<Running>,
     /// Что не вышло и каким форматом. Второй раз тем же не пишем: итог был бы прежним.
-    failed: Vec<(Film, FilmFormat)>,
+    failed: Vec<(EdgePart, FilmFormat)>,
     /// Что известно о форматах видеокарты.
     films: KnownFilms,
-    /// Играл ли монтаж в прошлом кадре окна.
-    was_playing: bool,
 }
 
 struct Running {
-    job: Job,
+    part: EdgePart,
+    style: FilmStyle,
     progress: f32,
     run: Box<dyn CacheRun>,
-}
-
-/// Ролик, который пишет помощник.
-#[derive(Clone, Debug, PartialEq)]
-enum Film {
-    Edges(EdgePart),
-    Frames(StackPrint),
-}
-
-#[derive(Clone, PartialEq)]
-enum Job {
-    Edges(EdgePart, FilmStyle),
-    Frames(FrameJob),
-}
-
-impl Job {
-    /// Ролик и его формат. `None` — работа ничего не пишет.
-    fn film(&self) -> Option<(Film, FilmFormat)> {
-        match self {
-            Self::Edges(part, style) => Some((Film::Edges(part.clone()), style.format)),
-            Self::Frames(FrameJob::Render(_, order)) => {
-                Some((Film::Frames(order.print), order.style.format))
-            }
-            Self::Frames(FrameJob::Weigh { .. }) => None,
-        }
-    }
-
-    /// Замер скорости: пока видеокарта занята другим, он соврёт.
-    const fn is_measuring(&self) -> bool {
-        matches!(self, Self::Frames(FrameJob::Weigh { .. }))
-    }
-
-    /// Задание помощнику. Кадрам нужен весь монтаж, каким он сейчас открыт.
-    fn task(
-        &self,
-        project: &Project,
-        shelves: &Shelves,
-        proxies: Option<ProxiesInUse>,
-    ) -> Result<CacheTask, String> {
-        Ok(match self {
-            Self::Edges(part, style) => CacheTask::edges(part, *style),
-            Self::Frames(FrameJob::Render(shelf, order)) => {
-                let montage = OpenMontage::of(project, shelves)?;
-                CacheTask::Frames(FramesTask::new(montage, *shelf, order))
-            }
-            Self::Frames(FrameJob::Weigh { parts, shown }) => CacheTask::Weigh(WeighTask {
-                montage: OpenMontage::of(project, shelves)?,
-                parts: parts.clone(),
-                width: shown.size.width,
-                height: shown.size.height,
-                proxies: proxies.filter(|_| shown.footage == Footage::Proxies),
-            }),
-        })
-    }
-}
-
-/// Работа, которая кончилась: её итог лежит на диске.
-enum Done {
-    Edges(EdgePart),
-    Frames(FramesShelf, StackPrint),
-    Weighed { parts: Vec<i64>, seen: SeenAs },
 }
 
 impl CacheDesk {
@@ -116,7 +38,6 @@ impl CacheDesk {
             running: None,
             failed: Vec::new(),
             films,
-            was_playing: false,
         }
     }
 
@@ -131,85 +52,37 @@ impl CacheDesk {
         self.failed.clear();
     }
 
-    /// Кадры, которые пишутся прямо сейчас, и готовая доля.
-    pub(super) fn rendering(&self, on: FramesShelf) -> Option<(StackPrint, f32)> {
-        let running = self.running.as_ref()?;
-        match &running.job {
-            Job::Frames(FrameJob::Render(shelf, order)) if *shelf == on => {
-                Some((order.print, running.progress))
-            }
-            _ => None,
-        }
-    }
-
     /// Забирает события. Отдаёт то, что легло на диск.
-    fn collect(&mut self) -> Vec<Done> {
+    fn collect(&mut self) -> Vec<EdgePart> {
         let mut ready = Vec::new();
         while let Some(running) = &mut self.running {
             match running.run.poll() {
                 None => break,
-                Some(CacheEvent::Progress(done)) => {
-                    running.progress = done;
-                }
+                Some(CacheEvent::Progress(done)) => running.progress = done,
                 Some(CacheEvent::Ended(outcome)) => {
-                    let job = running.job.clone();
+                    let (part, format) = (running.part.clone(), running.style.format);
                     self.running = None;
-                    ready.extend(self.finish(job, outcome));
+                    match outcome {
+                        Ok(()) => ready.push(part),
+                        // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
+                        Err(Stop::Cancelled | Stop::NotStarted(_)) => {}
+                        Err(Stop::Failed(failure)) => {
+                            let reason = notices::helper_failure_text(&failure);
+                            eprintln!("Края {} не достроены: {reason}", part.source.display());
+                            // Виноват может быть и сам формат: проба это покажет, и автоматика возьмёт другой.
+                            self.films.suspect(format);
+                            self.failed.push((part, format));
+                        }
+                    }
                 }
             }
         }
         ready
     }
 
-    fn finish(&mut self, job: Job, outcome: Result<(), Stop>) -> Option<Done> {
-        match outcome {
-            Ok(()) => {}
-            // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
-            Err(Stop::Cancelled | Stop::NotStarted(_)) => return None,
-            Err(Stop::Failed(failure)) => {
-                let reason = notices::helper_failure_text(&failure);
-                if let Some((film, format)) = job.film() {
-                    self.lost(film, format, &reason);
-                    return None;
-                }
-                // Что успело взвеситься, лежит на диске, а об остальном узнаем при проигрывании.
-                eprintln!("Кадры не взвешены: {reason}");
-            }
-        }
-        Some(match job {
-            Job::Edges(part, _) => Done::Edges(part),
-            Job::Frames(FrameJob::Render(shelf, order)) => Done::Frames(shelf, order.print),
-            Job::Frames(FrameJob::Weigh { parts, shown }) => Done::Weighed {
-                parts,
-                seen: shown.seen(),
-            },
-        })
-    }
-
-    fn lost(&mut self, film: Film, format: FilmFormat, reason: &str) {
-        match &film {
-            Film::Edges(part) => {
-                eprintln!("Края {} не достроены: {reason}", part.source.display());
-            }
-            Film::Frames(print) => eprintln!("Кадры {print:?} не готовы: {reason}"),
-        }
-        // Виноват может быть и сам формат: проба это покажет, и автоматика возьмёт другой.
-        self.films.suspect(format);
-        self.failed.push((film, format));
-    }
-
-    fn has_failed(&self, film: &Film, format: FilmFormat) -> bool {
-        self.failed
-            .iter()
-            .any(|(lost, with)| lost == film && *with == format)
-    }
-
-    fn has_failed_edges(&self, part: &EdgePart, format: FilmFormat) -> bool {
-        self.has_failed(&Film::Edges(part.clone()), format)
-    }
-
-    pub(super) fn has_failed_frames(&self, print: StackPrint, format: FilmFormat) -> bool {
-        self.has_failed(&Film::Frames(print), format)
+    fn has_failed(&self, part: &EdgePart, format: FilmFormat) -> bool {
+        let mut failed = self.failed.iter();
+        failed.any(|(lost, with)| lost == part && *with == format)
     }
 
     /// Место для новой работы: идущей нет, а попросить о чём-то можно.
@@ -217,43 +90,26 @@ impl CacheDesk {
         self.running.is_none()
     }
 
-    fn next_edges(&self, lacking: &[EdgePart], style: FilmStyle) -> Option<Job> {
+    fn next(&self, lacking: &[EdgePart], style: FilmStyle) -> Option<EdgePart> {
         let mut waiting = lacking.iter();
-        let part = waiting.find(|part| !self.has_failed_edges(part, style.format))?;
-        Some(Job::Edges(part.clone(), style))
+        let part = waiting.find(|part| !self.has_failed(part, style.format));
+        part.cloned()
     }
 
-    /// Отдаёт работу помощнику. Возвращает её, если передать не вышло.
-    fn start(
-        &mut self,
-        job: Job,
-        project: &Project,
-        shelves: &Shelves,
-        proxies: Option<ProxiesInUse>,
-        coder: Coder,
-    ) -> Result<(), Job> {
-        match job.task(project, shelves, proxies) {
-            Ok(task) => {
-                self.running = Some(Running {
-                    run: self.maker.start(task, coder),
-                    job,
-                    progress: 0.0,
-                });
-                Ok(())
-            }
-            Err(reason) => {
-                eprintln!("Помощнику нечего передать: {reason}");
-                self.failed.extend(job.film());
-                Err(job)
-            }
-        }
+    fn start(&mut self, part: EdgePart, style: FilmStyle, coder: Coder) {
+        self.running = Some(Running {
+            run: self.maker.start(CacheTask::edges(&part, style), coder),
+            part,
+            style,
+            progress: 0.0,
+        });
     }
 
     /// Как идут дела с кусками `wanted`: их просит выделенный клип.
     fn view(&self, lacking: &[EdgePart], wanted: &[EdgePart], outlook: Outlook) -> PreparedView {
         let missing = wanted.iter().filter(|part| lacking.contains(part));
         let (failed, waiting): (Vec<_>, Vec<_>) =
-            missing.partition(|part| self.has_failed_edges(part, outlook.format));
+            missing.partition(|part| self.has_failed(part, outlook.format));
         if !failed.is_empty() && !self.films.is_in_doubt() {
             return PreparedView::Failed;
         }
@@ -261,8 +117,11 @@ impl CacheDesk {
             return PreparedView::Settled;
         }
         let share = self.running.as_ref().map_or(0.0, |running| {
-            let is_wanted = matches!(&running.job, Job::Edges(part, _) if waiting.contains(&part));
-            if is_wanted { running.progress } else { 0.0 }
+            if waiting.contains(&&running.part) {
+                running.progress
+            } else {
+                0.0
+            }
         });
         if !outlook.in_background && self.running.is_none() {
             return PreparedView::OnExport;
@@ -280,242 +139,81 @@ struct Outlook {
 }
 
 impl EditorApp {
-    /// Раз в кадр: двигает работу впрок. Можно ли её двигать, решает [`Attention`](crate::session::works::attention::Attention).
+    /// Раз в кадр: показывает монтаж службам, которые готовят впрок, двигает края и рассказывает человеку, что готово. Можно ли занимать видеокарту, решает
+    /// [`Attention`](crate::session::works::attention::Attention).
     pub(super) fn follow_cache_making(&mut self, context: &egui::Context) {
-        for done in self.cache_desk.collect() {
-            self.take_ready(done);
+        for part in self.cache_desk.collect() {
+            // Новый путь посчитает поток стабилизации, и он же разбудит окно.
+            self.playback.edges_arrived(&part);
         }
         let settings = self.workspace.settings().render_cache;
         let style = settings.style(&self.format_trials);
-        let is_playing = self.playback.is_running();
-        self.follow_proxies();
-        self.follow_frames(is_playing);
-        self.follow_footage(style);
         let lacking = self.playback.lacking_edges();
-        let attention = self.engine_ports.attention().clone();
-        if attention.is_exporting() {
-            // Экспорт достраивает нужное сам, и второй кодер рядом с ним ни к чему.
-            self.cache_desk.stop();
-        }
-        let pause = settings.start_after();
-        let calm_in = attention.calm_in(pause);
-        self.drop_unwanted(&lacking, style);
-        self.choose_work(&lacking, style, attention.heavy(pause));
-        self.tell_obstacles(self.needs_helper(&lacking, style), style);
-        if let Some(running) = &mut self.cache_desk.running {
-            // Кадры ждут и правок: рука на ползунке важнее. Проверку просили прямо сейчас.
-            let gives_way = matches!(
-                &running.job,
-                Job::Frames(FrameJob::Weigh { .. } | FrameJob::Render(FramesShelf::Playback, _))
-            );
-            let is_held = attention.eyes_wait() || gives_way && calm_in.is_some();
-            running.run.hold(is_held);
-        }
-        if let Some(left) = calm_in
-            && self.has_calm_work(&lacking, style)
-        {
-            // Правок больше не будет, а начать всё равно надо.
-            context.request_repaint_after(left);
-        }
+        self.follow_edges(&lacking, style, context);
+        // Раньше самих вопросов: ответ мог бы прийти раньше, чем службы узнают, что им мешает.
+        self.tell_obstacles(self.needs_helper(&lacking, style));
+        self.follow_proxies();
+        self.follow_frames(style);
+        self.follow_footage(style);
+        self.tidy_after_new_films();
         let outlook = Outlook {
             format: style.format,
             in_background: settings.in_background,
         };
         self.state.steady_edges = self.selected_edges(&lacking, outlook);
         self.show_footage();
-        self.show_readiness(style);
+        self.show_readiness();
     }
 
-    /// Диск от готовых роликов заполняется быстро, поэтому предел проверяется после каждого.
-    fn take_ready(&mut self, done: Done) {
-        match done {
-            // Новый путь посчитает поток стабилизации, и он же разбудит окно.
-            Done::Edges(part) => self.playback.edges_arrived(&part),
-            Done::Frames(FramesShelf::Playback, print) => {
-                self.frames_ahead.shelf().arrived(print);
-                self.tidy_cache_soon();
-            }
-            Done::Frames(FramesShelf::Originals, print) => {
-                self.originals.shelf().arrived(print);
-                self.originals.review(self.frames_ahead.survey());
-                self.tidy_cache_soon();
-            }
-            Done::Weighed { parts, seen } => self.frames_ahead.weighed(&parts, seen),
+    fn follow_edges(&mut self, lacking: &[EdgePart], style: FilmStyle, context: &egui::Context) {
+        let attention = self.engine_ports.attention().clone();
+        let running = self.cache_desk.running.as_ref();
+        let is_wanted = running.is_none_or(|running| lacking.contains(&running.part));
+        // Экспорт достраивает нужное сам, и второй кодер рядом с ним ни к чему.
+        if attention.is_exporting() || !is_wanted {
+            self.cache_desk.stop();
         }
-    }
-
-    /// Считает пропавшие кадры. Число живёт до следующего пуска: его успевают прочесть.
-    fn count_dropped(&mut self, pace: &PaceNews, is_playing: bool) {
-        if is_playing && !std::mem::replace(&mut self.cache_desk.was_playing, is_playing) {
-            self.state.dropped_frames = 0;
+        let pause = self.workspace.settings().render_cache.start_after();
+        self.start_edges(lacking, style, attention.heavy(pause));
+        if let Some(running) = &mut self.cache_desk.running {
+            running.run.hold(attention.eyes_wait());
         }
-        self.cache_desk.was_playing = is_playing;
-        self.state.dropped_frames += pace.missed.iter().map(|missed| missed.frames).sum::<u64>();
-    }
-
-    /// Рассказывает столу готовых кадров, что на экране и как оно шло.
-    fn follow_frames(&mut self, is_playing: bool) {
-        let settings = self.workspace.settings().render_cache;
-        let montage = self.playback.document_montage();
-        let shown = montage.map(|(montage, size)| {
-            let least = settings.frame_size(montage.canvas).width;
-            self.frames_ahead.shelf().accept_from_width(least);
-            self.originals
-                .shelf()
-                .accept_from_width(montage.canvas.width);
-            size
-        });
-        let montage = montage.map(|(montage, _)| montage);
-        if self.frames_ahead.follow(montage) {
-            self.originals.review(self.frames_ahead.survey());
-        }
-        let pace = self.playback.take_pace();
-        self.count_dropped(&pace, is_playing);
-        if let (Some(size), Some(footage)) = (shown, self.proxies.footage()) {
-            let shown = Shown { size, footage };
-            self.frames_ahead.learn(&pace, shown.seen());
-        }
-        if !is_playing {
-            self.frames_ahead.save_costs();
+        if let Some(left) = attention.calm_in(pause)
+            && self.needs_helper(lacking, style)
+        {
+            // Правок больше не будет, а начать всё равно надо.
+            context.request_repaint_after(left);
         }
     }
 
-    /// Бросает работу, которая больше не нужна.
-    fn drop_unwanted(&mut self, lacking: &[EdgePart], style: FilmStyle) {
-        let Some(running) = &self.cache_desk.running else {
-            return;
-        };
-        // Проверку по исходникам и пробу записи просят прямо сейчас: фоновое начнётся заново
-        // после них.
-        let is_urgent = || self.awaits_trials() || self.next_original(style).is_some();
-        let settings = self.workspace.settings().render_cache;
-        let is_wanted = match &running.job {
-            Job::Edges(part, _) => lacking.contains(part),
-            Job::Frames(FrameJob::Render(FramesShelf::Originals, order)) => {
-                self.wants_original(order.print)
-            }
-            Job::Frames(FrameJob::Render(FramesShelf::Playback, order)) => {
-                settings.frames != FrameChoice::Off
-                    && !is_urgent()
-                    && self.frames_ahead.still_wants(order.print)
-            }
-            // Правка меняет и отпечатки: взвешенное после неё ничего бы не сказало.
-            Job::Frames(FrameJob::Weigh { .. }) => {
-                settings.frames == FrameChoice::Smart
-                    && !is_urgent()
-                    && self.frames_ahead.survey().is_some()
-            }
-        };
-        if !is_wanted {
-            self.cache_desk.running = None;
-        }
-    }
-
-    fn choose_work(&mut self, lacking: &[EdgePart], style: FilmStyle, permit: Heavy) {
+    fn start_edges(&mut self, lacking: &[EdgePart], style: FilmStyle, permit: Heavy) {
         // Пробы делает служба, и сначала они: от них зависит, чем писать остальное.
         let is_ours = self.cache_desk.is_free() && !self.awaits_trials();
         if !is_ours || self.cache_desk.films.is_in_doubt() || permit == Heavy::Nothing {
             return;
         }
-        let settings = self.workspace.settings().render_cache;
-        // Экспорт достраивает края всегда, поэтому проверке они нужны раньше кадров.
-        let is_time = permit == Heavy::Everything && settings.in_background;
-        let is_first = is_time || self.checks_originals();
-        let job = is_first
-            .then(|| self.cache_desk.next_edges(lacking, style))
-            .flatten()
-            .or_else(|| {
-                // Кадры рисуют по улучшенным файлам, а делает их служба.
-                let is_time = !self.awaits_footage();
-                is_time.then(|| self.next_original(style).map(Job::Frames))?
-            })
-            .or_else(|| {
-                (permit == Heavy::Everything && !self.is_cache_full())
-                    .then(|| self.next_frames(style))?
-            });
-        // Ленты кадров и миниатюры рисует та же видеокарта. Их последний ответ разбудит окно.
-        let job = job.filter(|job| self.media.is_idle() || !job.is_measuring());
+        let in_background = self.workspace.settings().render_cache.in_background;
+        let is_time = permit == Heavy::Everything && in_background;
+        // Экспорт достраивает края всегда, поэтому проверке по исходникам они нужны раньше кадров.
+        if !is_time && !self.checks_originals() {
+            return;
+        }
+        let part = self.cache_desk.next(lacking, style);
         // Кодер ещё у прежнего помощника или у службы: спросят в следующем кадре.
-        let coder = job.is_some().then(|| self.exports.borrow_coder()).flatten();
-        if let Some((job, coder)) = job.zip(coder) {
-            let project = self.controller.document();
-            let proxies = Some(ProxiesInUse {
-                scale: self.proxies.shelf().look(),
-                without: self.workspace.settings().proxies.never.clone(),
-            });
-            let shelves = self.playback.shelves();
-            let refused = self
-                .cache_desk
-                .start(job, project, shelves, proxies, coder)
-                .err();
-            if let Some(Job::Frames(FrameJob::Weigh { parts, shown })) = refused {
-                // Цена так и осталась неизвестной: второй раз не спрашиваем.
-                self.frames_ahead.weighed(&parts, shown.seen());
-            }
+        let coder = part
+            .is_some()
+            .then(|| self.exports.borrow_coder())
+            .flatten();
+        if let Some((part, coder)) = part.zip(coder) {
+            self.cache_desk.start(part, style, coder);
         }
     }
 
-    /// Занят ли помощник окном или вот-вот понадобится ему для того, что важнее работы служб: экспорт достраивает края всегда.
+    /// Занят ли помощник окном или вот-вот понадобится ему: края важнее работы служб, экспорт достраивает их всегда.
     fn needs_helper(&self, lacking: &[EdgePart], style: FilmStyle) -> bool {
         let settings = self.workspace.settings().render_cache;
         let is_first = settings.in_background || self.checks_originals();
-        !self.cache_desk.is_free()
-            || is_first && self.cache_desk.next_edges(lacking, style).is_some()
-    }
-
-    /// Есть ли работа, которая ждёт только тишины.
-    fn has_calm_work(&self, lacking: &[EdgePart], style: FilmStyle) -> bool {
-        let settings = self.workspace.settings().render_cache;
-        self.cache_desk.running.is_some()
-            || settings.in_background && self.cache_desk.next_edges(lacking, style).is_some()
-            || self.next_frames(style).is_some()
-    }
-
-    fn next_frames(&self, style: FilmStyle) -> Option<Job> {
-        let job = self.with_circumstances(style, |now| self.frames_ahead.next(now))??;
-        // Кадры рисуют по улучшенным файлам, а с копиями многие куски успевают и сами. Пока открыты настройки, копий не пишут, и ждать их нечего.
-        let are_copies_first = self.proxies.has_work() && !self.state.settings.is_open();
-        let are_files_first = are_copies_first || self.awaits_footage();
-        // Пока ищут путь камеры, картинка ещё не окончательная.
-        let is_settled = !self.playback.is_steadying(self.controller.document());
-        (is_settled && !are_files_first).then_some(Job::Frames(job))
-    }
-
-    /// `None` — документа сейчас нет на экране.
-    fn with_circumstances<T>(
-        &self,
-        style: FilmStyle,
-        ask: impl FnOnce(Circumstances<'_>) -> T,
-    ) -> Option<T> {
-        let (_, size) = self.playback.document_montage()?;
-        let shown = Shown {
-            size,
-            footage: self.proxies.footage().unwrap_or_default(),
-        };
-        let has_failed = |print| self.cache_desk.has_failed_frames(print, style.format);
-        Some(ask(Circumstances {
-            settings: &self.workspace.settings().render_cache,
-            style,
-            shown,
-            playhead: self.playback.position(),
-            has_failed: &has_failed,
-        }))
-    }
-
-    /// Обновляет полосу готового и сведения о проверке по исходникам.
-    fn show_readiness(&mut self, style: FilmStyle) {
-        let rendering = self.cache_desk.rendering(FramesShelf::Originals);
-        if let Some(strip) = self.follow_originals(rendering, style) {
-            self.state.ready_strip = strip;
-            return;
-        }
-        let rendering = self.cache_desk.rendering(FramesShelf::Playback);
-        let strip = self.with_circumstances(style, |now| self.frames_ahead.strip(now, rendering));
-        // Правка под мышью полосу не гасит: прежняя вернётся через мгновение.
-        if let Some(strip) = strip {
-            self.state.ready_strip = strip;
-            self.state.ready_strip.is_stuck = self.is_cache_full();
-        }
+        !self.cache_desk.is_free() || is_first && self.cache_desk.next(lacking, style).is_some()
     }
 
     fn selected_edges(&self, lacking: &[EdgePart], outlook: Outlook) -> PreparedView {

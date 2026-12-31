@@ -4,6 +4,8 @@ use super::{
     stopwatch::{Stopwatch, Timing},
 };
 use crate::session::works::attention::Attention;
+use kernel::ProjectTurn;
+use media_engine::time::MediaRange;
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -91,6 +93,8 @@ impl Drop for Waits {
 /// Что мешает готовить впрок или торопит, кроме показа и экспорта. Знает об этом только окно.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Obstacles {
+    /// Какой проект на экране. Открыли другой — планы ещё мгновение говорят о прежнем, и верить им нельзя. `None` — окна нет.
+    pub shows: Option<ProjectTurn>,
     /// Открыты настройки, и запись копий ещё описывают: полслова в ключах кодера — не выбор.
     pub is_being_set_up: bool,
     /// Кеш полон, и убирать из него больше нечего.
@@ -99,10 +103,12 @@ pub struct Obstacles {
     pub reads_files: bool,
     /// Помощник нужен самому окну для дела, которое важнее работы впрок.
     pub window_needs_helper: bool,
-    /// То, что ему нужно, человек ждёт прямо сейчас: копию ради этого бросают.
-    pub window_cannot_wait: bool,
-    /// Отрезок проверяют по исходникам: улучшенные файлы нужны без ожидания покоя.
-    pub checks_originals: bool,
+    /// Этот отрезок проверяют по исходникам: улучшенные файлы и кадры нужны без ожидания покоя, и ради них копию бросают.
+    pub checks: Option<MediaRange>,
+    /// На экране не документ, а правка под мышью или проба: какие кадры понадобятся, решать рано.
+    pub shows_a_try: bool,
+    /// Ищут путь камеры: с ним картинка станет другой.
+    pub is_steadying: bool,
 }
 
 /// Чем помощник занят по делу, за которое служба взялась.

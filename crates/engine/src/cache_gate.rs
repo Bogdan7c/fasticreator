@@ -8,8 +8,9 @@
 //! ждёт и видеокарту, и конца показа, а очистка простояла бы вместе с ней.
 use crate::cache_kind::CacheKind;
 use std::{
+    cell::Cell,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Так часто тот, кто ждёт полку, спрашивает, не велели ли ему бросить. Не настройка: будят его и раньше, как только полка свободна.
@@ -18,16 +19,16 @@ const LOOKS_EVERY: Duration = Duration::from_millis(50);
 type Shelves<T> = [T; CacheKind::ALL.len()];
 
 /// Полки кеша и те, кто с ними сейчас работает. Копия — те же полки.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CacheGates(Arc<Gates>);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Gates {
     shelves: Mutex<Shelves<Gate>>,
     changed: Condvar,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Gate {
     writers: usize,
     is_closed: bool,
@@ -57,43 +58,47 @@ impl CacheGates {
         self.shelves().iter().map(|gate| gate.era).sum()
     }
 
-    /// Закрывает эти полки и ждёт, пока их отпустят. `None` — бросить велели раньше: полки снова открыты, и на них всё по-прежнему.
+    /// Закрывает полку и ждёт, пока её отпустят, но не дольше `patience`. Отказ — полка снова открыта, и на ней всё по-прежнему.
     #[cfg_attr(
         not(any(test, feature = "test-support")),
         expect(dead_code, reason = "закрывать полки станет cache.clear")
     )]
     pub(crate) fn close(
         &self,
-        kinds: &[CacheKind],
+        kind: CacheKind,
+        patience: Duration,
         should_stop: &dyn Fn() -> bool,
-    ) -> Option<Closed> {
-        let mut own = Shelves::<bool>::default();
-        for kind in kinds {
-            own[*kind as usize] = true;
-        }
-        let every = |all: &Shelves<Gate>, is_so: fn(&Gate) -> bool| {
-            all.iter().zip(own).all(|(gate, own)| !own || is_so(gate))
+    ) -> Result<Closed, NotClosed> {
+        let is_late = Cell::new(false);
+        let until = Instant::now() + patience;
+        let gives_up = || {
+            is_late.set(Instant::now() >= until);
+            is_late.get() || should_stop()
         };
-        // Чужая очистка тех же полок: стирают по очереди.
-        let mut shelves = self.wait_until(should_stop, |all| every(all, |gate| !gate.is_closed))?;
-        for (gate, _) in shelves.iter_mut().zip(own).filter(|(_, own)| *own) {
-            gate.is_closed = true;
-        }
-        drop(shelves);
+        let why = |()| match is_late.get() {
+            true => NotClosed::Held,
+            false => NotClosed::Stopped,
+        };
+        let at = kind as usize;
+        // Чужая очистка той же полки: стирают по очереди.
+        let shelves = self.wait_until(&gives_up, |all| !all[at].is_closed);
+        shelves.ok_or(()).map_err(why)?[at].is_closed = true;
         let mut closed = Closed {
             gates: self.clone(),
-            own,
+            kind,
             has_begun: false,
         };
-        drop(self.wait_until(should_stop, |all| every(all, |gate| gate.writers == 0))?);
+        let shelves = self.wait_until(&gives_up, |all| all[at].writers == 0);
+        drop(shelves.ok_or(()).map_err(why)?);
         closed.begin();
-        Some(closed)
+        Ok(closed)
     }
 
     /// Проверке хозяина: очистка этих полок без всего остального. `erase` стирает то, что проверка на них положила.
     #[cfg(any(test, feature = "test-support"))]
     pub fn clears(&self, kinds: &[CacheKind], erase: impl FnOnce()) {
-        let _closed = self.close(kinds, &|| false);
+        let close = |kind: &CacheKind| self.close(*kind, Duration::MAX / 4, &|| false).ok();
+        let _closed: Vec<_> = kinds.iter().map(close).collect();
         erase();
     }
 
@@ -152,15 +157,29 @@ impl Drop for Writing {
     }
 }
 
-/// Полки закрыты: на них стирают. Открываются сами, чем бы очистка ни кончилась.
+/// Почему полку не закрыли.
 #[cfg_attr(
     not(any(test, feature = "test-support")),
     expect(dead_code, reason = "закрывать полки станет cache.clear")
 )]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotClosed {
+    /// Бросить велели раньше.
+    Stopped,
+    /// Её так и не отпустили.
+    Held,
+}
+
+/// Полка закрыта: на ней стирают. Открывается сама, чем бы очистка ни кончилась.
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(dead_code, reason = "закрывать полки станет cache.clear")
+)]
+#[derive(Debug)]
 pub(crate) struct Closed {
     gates: CacheGates,
-    own: Shelves<bool>,
-    /// Дождались ли, пока их отпустят. Нет — на них ничего и не тронули.
+    kind: CacheKind,
+    /// Дождались ли, пока её отпустят. Нет — на ней ничего и не тронули.
     has_begun: bool,
 }
 
@@ -169,26 +188,20 @@ pub(crate) struct Closed {
     expect(dead_code, reason = "закрывать полки станет cache.clear")
 )]
 impl Closed {
-    fn change(&self, change: impl Fn(&mut Gate)) {
-        let mut shelves = self.gates.shelves();
-        let own = shelves.iter_mut().zip(self.own).filter(|(_, own)| *own);
-        own.for_each(|(gate, _)| change(gate));
-    }
-
     fn begin(&mut self) {
         self.has_begun = true;
-        self.change(|gate| gate.era += 1);
+        self.gates.shelves()[self.kind as usize].era += 1;
     }
 }
 
 impl Drop for Closed {
     fn drop(&mut self) {
+        let mut shelves = self.gates.shelves();
+        let gate = &mut shelves[self.kind as usize];
+        gate.is_closed = false;
         // Стереть успели, может быть, и половину: верить прежнему нельзя всё равно.
-        let erased = u64::from(self.has_begun);
-        self.change(|gate| {
-            gate.is_closed = false;
-            gate.era += erased;
-        });
+        gate.era += u64::from(self.has_begun);
+        drop(shelves);
         self.gates.0.changed.notify_all();
     }
 }
@@ -221,12 +234,12 @@ mod tests {
     #[test]
     fn writing_and_clearing_take_turns() {
         let gates = CacheGates::default();
-        let writing = gates.write(CacheKind::Cutouts, &never).unwrap();
+        let kind = CacheKind::Cutouts;
+        let writing = gates.write(kind, &never).unwrap();
         thread::scope(|both| {
-            let clearing =
-                both.spawn(|| gates.close(&[CacheKind::Cutouts, CacheKind::Covers], &never));
+            let clearing = both.spawn(|| gates.close(kind, PATIENCE, &never));
             let deadline = Instant::now() + PATIENCE;
-            while !gates.is_closed(CacheKind::Covers) {
+            while !gates.is_closed(kind) {
                 assert!(Instant::now() < deadline, "полку так и не закрыли");
                 thread::yield_now();
             }
@@ -234,30 +247,33 @@ mod tests {
             drop(gates.write(CacheKind::Frames, &never).unwrap());
             drop(writing);
             let closed = clearing.join().unwrap().unwrap();
-            let begun = gates.era(CacheKind::Cutouts);
+            let begun = gates.era(kind);
             assert_ne!(
                 begun, 0,
                 "писатель должен узнать раньше, чем стёрт первый файл"
             );
-            assert!(gates.write(CacheKind::Cutouts, &|| true).is_none());
-            let writer = both.spawn(|| gates.write(CacheKind::Cutouts, &never).unwrap().era());
+            assert!(gates.write(kind, &|| true).is_none());
+            let writer = both.spawn(|| gates.write(kind, &never).unwrap().era());
             drop(closed);
             let now = writer.join().unwrap();
             assert_ne!(now, begun, "увиденное посреди стирания тоже забывают");
-            assert_eq!(gates.era(CacheKind::Cutouts), now);
+            assert_eq!(gates.era(kind), now);
         });
-        assert_ne!(gates.era(CacheKind::Covers), 0);
         assert_eq!(gates.era(CacheKind::Frames), 0);
     }
 
-    /// Передумали очищать, пока ждали: полка снова открыта, и всё на ней прежнее.
+    /// Передумали очищать или так и не дождались: полка снова открыта, и всё на ней прежнее.
     #[test]
     fn a_clearing_that_never_began_changes_nothing() {
         let gates = CacheGates::default();
-        let writing = gates.write(CacheKind::Cutouts, &never).unwrap();
-        assert!(gates.close(&[CacheKind::Cutouts], &|| true).is_none());
+        let kind = CacheKind::Cutouts;
+        let writing = gates.write(kind, &never).unwrap();
+        let stopped = gates.close(kind, PATIENCE, &|| true);
+        assert_eq!(stopped.unwrap_err(), NotClosed::Stopped);
+        let late = gates.close(kind, Duration::ZERO, &never);
+        assert_eq!(late.unwrap_err(), NotClosed::Held);
         drop(writing);
-        let again = gates.write(CacheKind::Cutouts, &|| true).unwrap();
+        let again = gates.write(kind, &|| true).unwrap();
         assert_eq!(again.era(), 0);
     }
 
@@ -265,17 +281,13 @@ mod tests {
     #[test]
     fn clearings_wait_for_each_other() {
         let gates = CacheGates::default();
-        let first = gates.close(&[CacheKind::Frames], &never).unwrap();
-        assert!(gates.close(&[CacheKind::Frames], &|| true).is_none());
-        assert!(
-            gates.is_closed(CacheKind::Frames),
-            "чужую полку не открывают"
-        );
+        let kind = CacheKind::Frames;
+        let first = gates.close(kind, PATIENCE, &never).unwrap();
+        assert!(gates.close(kind, PATIENCE, &|| true).is_err());
+        assert!(gates.is_closed(kind), "чужую полку не открывают");
         drop(first);
-        let before = gates.era(CacheKind::Frames);
-        gates.clears(&[CacheKind::Frames], || {
-            assert!(gates.is_closed(CacheKind::Frames));
-        });
-        assert_ne!(gates.era(CacheKind::Frames), before);
+        let before = gates.era(kind);
+        gates.clears(&[kind], || assert!(gates.is_closed(kind)));
+        assert_ne!(gates.era(kind), before);
     }
 }

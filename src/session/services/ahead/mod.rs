@@ -5,10 +5,11 @@
 //! | [`effects`] | `effect.check`: проба незнакомых эффектов, и чтение `effect.trials` |
 //! | [`measure`] | `cache.measure`: какие форматы даются видеокарте, и чтение `cache.formats` |
 //! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
-//! | [`prepare`] | `cache.prepare`: за что взяться сейчас |
+//! | [`prepare`], [`choice`] | `cache.prepare` и за что взяться сейчас |
 //! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
 //! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
-//! | [`told`] | Чтения `cache.progress` и `cache.clips` |
+//! | [`told`] | Чтения `cache.progress`, `cache.clips` и `cache.frames` |
+//! | [`range`] | Кадры отрезка, о котором попросили |
 //! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
 //! | [`films`] | Что известно о записи плёнок кеша |
@@ -16,6 +17,7 @@
 //! | [`nurse`] | Помощник движка под присмотром ряда |
 //!
 //! Чем эти службы работают, лежит в [`Ahead`], одном поле общих инструментов, а что помнят — в [`KnownAhead`]. Окно спрашивает память отсюда же, без диска и без замка ядра.
+mod choice;
 pub mod effects;
 pub mod films;
 mod helper;
@@ -25,6 +27,7 @@ mod nurse;
 pub mod pace;
 pub mod pieces;
 pub mod prepare;
+pub mod range;
 pub mod stopwatch;
 pub mod told;
 pub mod tries;
@@ -34,8 +37,9 @@ use crate::{
     cache_making::{self, CacheTask, Minder, Stop},
     effect_trial::{HelperJudge, Judge, KnownEffects},
     engine::{
-        ahead::{KnownFootage, KnownProxies},
+        ahead::{KnownFootage, KnownFrames, KnownProxies, frames::FramesShelf},
         cache_gate::CacheGates,
+        cache_kind::CacheKind,
     },
     session::works::{Served, attention::Attention, underway::Underway},
 };
@@ -75,6 +79,8 @@ pub struct KnownAhead {
     pub proxies: KnownProxies,
     /// Чего не хватает клипам, которые просили улучшить кадры файлов.
     pub footage: KnownFootage,
+    /// Какие куски монтажа готовы и каких не хватает.
+    pub frames: KnownFrames,
     /// Как быстро видеокарта прибавляет детали.
     pub detail_pace: pace::KnownDetailPace,
     /// За что помощник уже взялся и что ему мешает.
@@ -82,12 +88,13 @@ pub struct KnownAhead {
 }
 
 impl KnownAhead {
-    fn new(proxies: KnownProxies) -> Self {
+    fn new(proxies: KnownProxies, frames: KnownFrames) -> Self {
         Self {
             effects: KnownEffects::default(),
             films: films::KnownFilms::default(),
             proxies,
             footage: KnownFootage::default(),
+            frames,
             detail_pace: pace::KnownDetailPace::default(),
             preparing: turns::Preparing::default(),
         }
@@ -99,6 +106,27 @@ impl KnownAhead {
         self.films.calls(Arc::clone(wake));
         self.proxies.calls(Arc::clone(wake));
         self.footage.calls(Arc::clone(wake));
+        self.frames.calls(Arc::clone(wake));
+    }
+
+    /// Эту полку чистили: увиденное на ней и прежние неудачи забывают. Читает папку, поэтому зовут из работы или по просьбе человека.
+    pub fn cleared(&self, kind: CacheKind) {
+        match kind {
+            CacheKind::Proxies => self.proxies.look_at_disk(),
+            CacheKind::Frames => self.frames.look_at_disk(FramesShelf::Playback),
+            CacheKind::Originals => self.frames.look_at_disk(FramesShelf::Originals),
+            CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
+                self.footage.look_at_disk();
+            }
+            // О том, что лежит на этих полках, службы впрок не помнят.
+            CacheKind::CleanVoices
+            | CacheKind::Cutouts
+            | CacheKind::Covers
+            | CacheKind::CameraMotion
+            | CacheKind::Edges
+            | CacheKind::Transcripts
+            | CacheKind::Physics => {}
+        }
     }
 }
 
@@ -131,8 +159,12 @@ pub struct Ahead {
 
 impl Ahead {
     /// `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
-    pub fn new(makers: Makers, proxies: KnownProxies, attention: &Attention) -> Self {
-        let known = KnownAhead::new(proxies);
+    pub fn new(
+        makers: Makers,
+        (proxies, frames): (KnownProxies, KnownFrames),
+        attention: &Attention,
+    ) -> Self {
+        let known = KnownAhead::new(proxies, frames);
         let attention = attention.clone();
         let stir: Wake = Arc::new(move || attention.stir());
         known.calls(&stir);
@@ -146,8 +178,8 @@ impl Ahead {
     }
 
     /// С настоящими помощниками.
-    pub fn of_helpers(proxies: KnownProxies, attention: &Attention) -> Self {
-        Self::new(Makers::of_helpers(), proxies, attention)
+    pub fn of_helpers(known: (KnownProxies, KnownFrames), attention: &Attention) -> Self {
+        Self::new(Makers::of_helpers(), known, attention)
     }
 }
 

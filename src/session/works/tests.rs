@@ -10,6 +10,7 @@ mod endings;
 mod files;
 mod footage;
 mod formats;
+mod frames;
 mod hands;
 mod orders;
 mod own_drafts;

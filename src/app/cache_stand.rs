@@ -28,7 +28,9 @@ pub(super) fn calm(window: &mut Window) {
     }
     until(window, "планов", |window| {
         let known = window.app().engine_ports.ahead();
-        known.proxies.settled().is_some() && known.footage.settled().is_some()
+        known.proxies.settled().is_some()
+            && known.footage.settled().is_some()
+            && known.frames.settled().is_some()
     });
     // Часы здесь свои, и спящая служба о них не знает.
     window.app().engine_ports.attention().stir();

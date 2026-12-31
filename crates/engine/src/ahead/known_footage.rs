@@ -4,7 +4,12 @@ use super::{
     planned::{Planned, Planning},
 };
 use crate::shelves::Shelves;
-use media_engine::{films::FilmFormat, playback::Wake, timeline::Timeline};
+use media_engine::{
+    films::FilmFormat,
+    playback::Wake,
+    time::{MediaRange, MediaTime},
+    timeline::Timeline,
+};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::Receiver},
@@ -45,18 +50,19 @@ impl KnownFootage {
     pub fn seek(&self, montage: Option<&Arc<Timeline>>, shelves: &Shelves, format: FilmFormat) {
         let known = || self.0.asked().map(|asked| asked.montage);
         if let Some(montage) = montage.cloned().or_else(known) {
-            self.0.seek(Question::of(montage, shelves, format));
+            self.0.seek(Question::of(montage, None, shelves, format));
         }
     }
 
-    /// То же о монтаже, которого на экране нет: ответ придёт один раз.
+    /// То же о монтаже, которого на экране нет, целом или об одном его отрезке: ответ придёт один раз.
     pub fn plan_of(
         &self,
-        montage: Arc<Timeline>,
+        (montage, within): (Arc<Timeline>, Option<MediaRange>),
         shelves: &Shelves,
         format: FilmFormat,
     ) -> Receiver<Arc<FootagePlan>> {
-        self.0.ask_once(Question::of(montage, shelves, format))
+        let question = Question::of(montage, within, shelves, format);
+        self.0.ask_once(question)
     }
 
     /// Готовое легло на диск: пишет его другой процесс, и полки о нём ещё не знают. `shelves` — те, для которых делали; у окна они могли уже смениться.
@@ -104,6 +110,8 @@ impl FootageShelves {
 #[derive(Clone)]
 struct Question {
     montage: Arc<Timeline>,
+    /// `None` — весь монтаж.
+    within: Option<MediaRange>,
     shelves: FootageShelves,
     /// Которые по счёту перемены на полках.
     editions: [u64; 3],
@@ -111,9 +119,15 @@ struct Question {
 }
 
 impl Question {
-    fn of(montage: Arc<Timeline>, shelves: &Shelves, format: FilmFormat) -> Self {
+    fn of(
+        montage: Arc<Timeline>,
+        within: Option<MediaRange>,
+        shelves: &Shelves,
+        format: FilmFormat,
+    ) -> Self {
         Self {
             montage,
+            within,
             editions: [
                 shelves.clean.edition(),
                 shelves.detail.edition(),
@@ -128,6 +142,7 @@ impl Question {
 impl PartialEq for Question {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.montage, &other.montage)
+            && self.within == other.within
             && self.shelves == other.shelves
             && self.editions == other.editions
             && self.format == other.format
@@ -163,13 +178,15 @@ impl Planning for Planner {
         }
     }
 
-    fn plan(&mut self, question: &Question) -> Option<FootagePlan> {
-        let Question {
-            montage,
-            shelves,
-            format,
-            ..
-        } = question;
-        Some(plan(montage, shelves, *format, &self.hopeless))
+    fn plan(&mut self, question: &Question, _: &dyn Fn() -> bool) -> Option<FootagePlan> {
+        let montage = &question.montage;
+        let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
+        let within = question.within.unwrap_or(whole);
+        Some(plan(
+            (montage, within),
+            &question.shelves,
+            question.format,
+            &self.hopeless,
+        ))
     }
 }

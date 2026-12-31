@@ -786,6 +786,7 @@ impl PlaybackBridge {
         self.is_rough
     }
 
+    #[cfg(test)]
     pub(super) const fn position(&self) -> MediaTime {
         self.position
     }

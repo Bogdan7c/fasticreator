@@ -69,7 +69,7 @@ impl FormatTrials {
     }
 
     /// Чьи это записи: название видеокарты вместе с драйвером.
-    pub(crate) fn card(&self) -> &str {
+    pub fn card(&self) -> &str {
         &self.card
     }
 

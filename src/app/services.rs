@@ -1,20 +1,20 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
-use super::frame_desk::{FrameDesk, Surveying};
-use super::originals::OriginalsDesk;
 use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
 };
-use crate::engine::ahead::{CardNotes, KnownProxies, NotesOfCard};
+use crate::engine::ahead::{
+    CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
+};
 use crate::engine::detail_pace::DetailPace;
 #[cfg(test)]
 use crate::engine::file_paces::FilePaces;
 use crate::engine::format_trials::FormatTrials;
 use crate::workspace::ProxySettings;
 use crate::{
-    cache_making::{CacheMaker, FramesShelf, ProcessMaker},
+    cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
     engine::{
         cache_care::CacheCare,
@@ -49,10 +49,7 @@ use crate::{
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
-use media_engine::{
-    stacks::{StackShelf, Surveyor},
-    timeline::PixelSize,
-};
+use media_engine::timeline::PixelSize;
 use std::sync::Arc;
 
 pub(super) struct EngineServices {
@@ -76,8 +73,7 @@ pub(super) struct EngineServices {
     pub(super) format_trials: FormatTrials,
     /// Как быстро видеокарта прибавляет детали.
     pub(super) detail_pace: DetailPace,
-    pub(super) frames_ahead: FrameDesk,
-    pub(super) originals: OriginalsDesk,
+    pub(super) frames: KnownFrames,
     /// Каким файлам нужны лёгкие копии: это помнят и окно, и службы.
     pub(super) proxies: KnownProxies,
     pub(super) tracker: Box<dyn ObjectTracking>,
@@ -193,13 +189,9 @@ impl EngineServices {
             .context("Не удалось запустить уход за кешем")?;
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let detail_pace = DetailPace::of_card(&gpu.gpu.card());
-        let surveyor =
-            Surveyor::start(gpu.wake.clone()).context("Не удалось запустить разбор монтажа")?;
-        let shelf = |shelf: FramesShelf| StackShelf::open(shelf.folder());
-        let costs = FrameCosts::of_card(&gpu.gpu.card());
-        let surveying = Surveying::Thread(surveyor);
-        let frames_ahead = FrameDesk::new(surveying, shelf(FramesShelf::Playback), costs);
-        let originals = OriginalsDesk::new(shelf(FramesShelf::Originals));
+        let card = gpu.gpu.card();
+        let costs: CostsOfCard = Arc::new(move || Some(FrameCosts::of_card(&card)));
+        let frames = KnownFrames::new(FrameShelves::of_system(), costs);
         let trials = format_trials.clone();
         let notes: NotesOfCard = Arc::new(move || Some(CardNotes::beside(trials.clone())));
         let proxies = KnownProxies::of_system(ProxySettings::default().scale(), notes);
@@ -235,8 +227,7 @@ impl EngineServices {
             cache_care,
             format_trials,
             detail_pace,
-            frames_ahead,
-            originals,
+            frames,
             proxies,
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
@@ -340,12 +331,7 @@ impl EngineServices {
             fake_cache_maker: cache_maker,
             format_trials,
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),
-            frames_ahead: FrameDesk::new(
-                Surveying::Absent,
-                StackShelf::open("/nonexistent".into()),
-                FrameCosts::within("/nonexistent".into(), "test card"),
-            ),
-            originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
+            frames: KnownFrames::absent(),
             proxies,
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),

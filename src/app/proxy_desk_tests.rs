@@ -243,7 +243,9 @@ fn a_failed_copy_is_not_repeated_until_it_is_written_differently() {
     bench.copy();
     bench.end(Err(Stop::from("Invalid argument".to_owned())));
     bench.until("неудачи", |bench| {
-        !bench.window.app().proxies.has_work()
+        let known = bench.window.app().engine_ports.ahead();
+        let plan = known.proxies.settled();
+        plan.is_some_and(|plan| !plan.has_work())
     });
     bench
         .window

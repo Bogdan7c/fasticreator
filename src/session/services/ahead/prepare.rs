@@ -1,19 +1,19 @@
 //! `cache.prepare`: то, без чего монтаж играет с заминками, готовят заранее.
 //!
 //! Служба одна на всех, кто пишет плёнки кеша впрок: помощник у видеокарты один, и порядок дел важнее их числа. Чего не хватает, решают планы
-//! ([`KnownFootage`](crate::engine::ahead::KnownFootage), [`KnownProxies`](crate::engine::ahead::KnownProxies)), а здесь — за что взяться сейчас. Сама она берётся за дело, только
-//! когда монтаж показывает окно: без него готовые кадры не нужны никому, пока о них не попросят.
+//! ([`KnownFootage`](crate::engine::ahead::KnownFootage), [`KnownProxies`](crate::engine::ahead::KnownProxies), [`KnownFrames`](crate::engine::ahead::KnownFrames)), за что взяться сейчас —
+//! [`Choice`]. Сама она берётся за дело, только когда монтаж показывает окно: без него готовое не нужно никому, пока о нём не попросят.
 use super::{
-    KnownAhead,
-    helper::Pace,
+    choice::{Choice, pace_of},
     making::{do_everything, do_one},
     measure::HAND,
     pieces::Piece,
-    told::{self, CLIPS, clips_of, totals_of},
-    turns::{Drops, Obstacles, Urgent, Waits},
+    range::{AskedRange, FramesInput, do_range},
+    told::{self, CLIPS, FRAMES, clips_of, frames_of, frames_total, totals_of},
+    turns::{Drops, Urgent, Waits},
 };
 use crate::{
-    engine::{ahead::AheadRules, to_media_time},
+    engine::to_media_time,
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{
@@ -25,12 +25,11 @@ use crate::{
     },
 };
 use kernel::{Reading, ReadingAsked, reasons};
-use media_engine::{films::FilmStyle, time::MediaTime};
 use protocol::{ActsOn, HistoryEffect, Refusal, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 pub const PREPARE: &str = "cache.prepare";
 
@@ -39,18 +38,29 @@ pub const PREPARE: &str = "cache.prepare";
 pub struct PrepareInput {
     /// Ветка. Не названа — та, которую вы показываете.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    variant: Option<VariantId>,
+    pub variant: Option<VariantId>,
+    /// Готовые кадры отрезка вместо файлов всего монтажа. Файлы, по которым эти кадры рисуют, готовят тоже. Не названы — кадры не рисуют.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<FramesInput>,
 }
 
 pub enum PrepareErrand {
     /// Одно дело, за которое взялись сами.
     Own {
         piece: Arc<Piece>,
-        document: Box<Project>,
+        document: Arc<Project>,
     },
     /// Попросили приготовить всё, чего не хватает этому монтажу.
     Asked {
         document: Box<Project>,
+        #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
+        waits: Waits,
+    },
+    /// Попросили кадры отрезка.
+    Range {
+        /// Монтаж, о котором просили, каким его видно.
+        document: Box<Project>,
+        range: AskedRange,
         #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
         waits: Waits,
     },
@@ -68,8 +78,8 @@ impl Craft for Prepare {
         Described {
             id: PREPARE,
             summary: "Готовит заранее то, без чего монтаж играет с заминками: файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
-                      копии файлов, которые компьютер разбирает с трудом. Открытое окно делает это само, когда рука спокойна; просят об этом, чтобы дождаться конца, и там, где \
-                      окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог.",
+                      копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Открытое окно готовит нужное само, когда рука спокойна; \
+                      просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог.",
             doing: "Preparing the montage",
             occupation: HAND,
             signs: SignsOfLife::Given,
@@ -80,6 +90,9 @@ impl Craft for Prepare {
             answer: Map::new(),
             refusals: &[
                 reasons::PROXY_NOT_WRITTEN,
+                reasons::PIECE_NOT_WRITTEN,
+                reasons::FRAMES_ARE_OFF,
+                reasons::MOMENT_OUTSIDE,
                 reasons::CARD_NOT_OPENED,
                 reasons::HELPER_NOT_STARTED,
             ],
@@ -92,10 +105,19 @@ impl Craft for Prepare {
 
     fn order(
         &self,
-        _: PrepareInput,
+        input: PrepareInput,
         asking: &Asking<'_>,
     ) -> Result<Ordered<PrepareErrand>, Refusal> {
         let frozen = asking.frozen()?;
+        if let Some(frames) = input.frames {
+            let (document, range) = frames.read(&frozen, asking.settings)?;
+            let errand = PrepareErrand::Range {
+                document: Box::new(document),
+                range,
+                waits: self.urgent.waits(Drops::LightWork),
+            };
+            return Ok(Ordered::about(frozen, errand));
+        }
         let errand = PrepareErrand::Asked {
             document: Box::new(frozen.document.clone()),
             waits: self.urgent.waits(Drops::LightWork),
@@ -114,10 +136,17 @@ impl Craft for Prepare {
         let Some(shown) = documents.find(|own| own.variant == now.open.shown) else {
             return Vec::new();
         };
+        let obstacles = known.preparing.obstacles();
+        if obstacles
+            .shows
+            .is_some_and(|project| project != now.open.project)
+        {
+            return Vec::new();
+        }
         let choice = Choice {
             known,
             rules: now.settings.ahead,
-            obstacles: known.preparing.obstacles(),
+            obstacles,
             drops: self.urgent.drops(),
             playhead: to_media_time(attention.looked_at().moment),
         };
@@ -131,10 +160,14 @@ impl Craft for Prepare {
         let pieces: Vec<_> = begun.iter().cloned().chain(rest).collect();
         let wanted = pieces.into_iter().enumerate().map(|(place, piece)| {
             let key = piece.key();
+            let piece = Arc::new(piece);
             let order = move || {
+                // Кадрам нужен монтаж, каким он на экране: внутри графики, в своём виде и формате. Остальному хватит любого.
+                let seen = known.frames.plan().document().map(Arc::clone);
+                let document = seen.filter(|_| matches!(*piece, Piece::Frames(_)));
                 let errand = PrepareErrand::Own {
-                    piece: Arc::new(piece),
-                    document: Box::new(shown.document.clone()),
+                    document: document.unwrap_or_else(|| Arc::new(shown.document.clone())),
+                    piece,
                 };
                 Ordered::ahead(shown.clone(), errand)
             };
@@ -151,7 +184,7 @@ impl Craft for Prepare {
 
     fn inputs(&self, _: &PrepareErrand, _: &Project, _: &Knowledge) -> Inputs {
         Inputs::none(
-            "готовое зависит от файла и от того, как его улучшают, и нужно любому монтажу, где он так виден",
+            "готовое зависит от файла и от того, как его улучшают, и нужно любому монтажу, где он так виден, а кадры лежат под отпечатком того, что в них нарисовано",
         )
     }
 
@@ -165,20 +198,27 @@ impl Craft for Prepare {
                 Ok(Made::told(Map::new()))
             }
             PrepareErrand::Asked { document, .. } => do_everything(document, underway),
+            PrepareErrand::Range {
+                document, range, ..
+            } => do_range(document, range, underway),
         }
     }
 
     fn readings(&self) -> Vec<Telling> {
-        vec![told::progress(), told::clips()]
+        vec![told::progress(), told::clips(), told::frames()]
     }
 
     fn read(&self, asked: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
         let known = &memory.ahead;
         let footage = known.footage.plan();
-        let items = if asked.query == CLIPS {
-            clips_of(&footage, &known.preparing)
-        } else {
-            totals_of(&footage, &known.proxies.plan())
+        let items = match asked.query {
+            CLIPS => clips_of(&footage, &known.preparing),
+            FRAMES => frames_of(&known.frames.plan(), &known.preparing),
+            _ => {
+                let mut totals = totals_of(&footage, &known.proxies.plan());
+                totals.push(frames_total(&known.frames.plan()));
+                totals
+            }
         };
         Ok(Reading {
             items: Value::Array(items),
@@ -199,96 +239,5 @@ impl Craft for Prepare {
             &[kinds::ANSWERS],
         ];
         proof::Stage::of(film, serde_json::json!({}), lacks)
-    }
-}
-
-/// Улучшенный файл дорог, и начатый кусок доделывают, что бы ни делала рука. А копия уступает ей и посреди дела. Отрезок проверяют по исходникам — улучшенное нужно сейчас.
-const fn pace_of(piece: &Piece, obstacles: Obstacles, calm: Duration) -> Pace {
-    if piece.is_light() {
-        Pace {
-            before: calm,
-            during: calm,
-        }
-    } else if obstacles.checks_originals {
-        Pace::ASKED
-    } else {
-        Pace {
-            before: calm,
-            during: Duration::ZERO,
-        }
-    }
-}
-
-/// За что взяться сейчас. Порядок сложился живыми проверками: пробы форматов, края, улучшенные файлы, проверка по исходникам, копии, готовые кадры.
-struct Choice<'a> {
-    known: &'a KnownAhead,
-    rules: AheadRules,
-    obstacles: Obstacles,
-    drops: Option<Drops>,
-    playhead: MediaTime,
-}
-
-impl Choice<'_> {
-    /// Доделывать ли начатое.
-    fn keeps(&self, begun: &Piece) -> bool {
-        let known = self.known;
-        match begun {
-            Piece::Footage(job, _) => {
-                let plan = known.footage.of_shown();
-                self.drops != Some(Drops::Everything)
-                    && plan.is_some_and(|plan| plan.still_wants(job))
-            }
-            Piece::Proxy(job) => {
-                let plan = known.proxies.of_shown();
-                self.drops.is_none()
-                    && !self.obstacles.window_cannot_wait
-                    && plan.is_some_and(|plan| plan.still_wants(job))
-            }
-        }
-    }
-
-    /// Всё новое, по срочности.
-    fn pieces(&self) -> Vec<Piece> {
-        let obstacles = self.obstacles;
-        // От проб форматов зависит, чем писать остальное.
-        let has_to_wait = self.drops.is_some()
-            || self.known.films.is_in_doubt()
-            || obstacles.window_needs_helper
-            || obstacles.is_cache_full;
-        if has_to_wait {
-            return Vec::new();
-        }
-        let mut pieces = self.footage();
-        // Копии раньше готовых кадров, но позже проверки: её ждут сейчас, и помощник понадобится окну.
-        if !obstacles.window_cannot_wait && !obstacles.is_being_set_up {
-            pieces.extend(self.copies());
-        }
-        pieces
-    }
-
-    fn footage(&self) -> Vec<Piece> {
-        let is_allowed = self.rules.in_background || self.obstacles.checks_originals;
-        let plan = self.known.footage.of_shown().filter(|_| is_allowed);
-        let Some((plan, format)) = plan.and_then(|plan| {
-            let format = plan.format()?;
-            Some((plan, format))
-        }) else {
-            return Vec::new();
-        };
-        let style = FilmStyle {
-            format,
-            quality: self.rules.quality,
-        };
-        let jobs = plan.in_order(self.playhead).into_iter();
-        jobs.map(|job| Piece::Footage(job, style)).collect()
-    }
-
-    fn copies(&self) -> Vec<Piece> {
-        let Some(plan) = self.known.proxies.of_shown() else {
-            return Vec::new();
-        };
-        let jobs = plan.in_order(self.playhead).into_iter();
-        let jobs = jobs.filter(|job| !(self.obstacles.reads_files && job.is_measuring()));
-        jobs.map(Piece::Proxy).collect()
     }
 }

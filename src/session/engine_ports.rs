@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::ahead::{Ahead, KnownAhead},
+    services::ahead::{Ahead, KnownAhead, prepare::PREPARE},
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
@@ -11,7 +11,8 @@ use super::{
 use crate::{
     black_box::BlackBox,
     engine::{
-        ahead::KnownProxies,
+        ahead::{KnownFrames, KnownProxies},
+        cache_kind::CacheKind,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
@@ -65,7 +66,7 @@ impl EnginePorts {
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
         let attention = Attention::new(desk.clone());
         let tools = Tools {
-            ahead: Ahead::of_helpers(KnownProxies::absent(), &attention),
+            ahead: Ahead::of_helpers((KnownProxies::absent(), KnownFrames::absent()), &attention),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
@@ -92,6 +93,15 @@ impl EnginePorts {
     /// Что помнят службы, которые готовят и проверяют заранее.
     pub fn ahead(&self) -> &KnownAhead {
         &self.works.tools().ahead.known
+    }
+
+    /// Кеш очистили: готового больше нет, и службы, которые готовят впрок, берутся за дело заново.
+    pub fn forget_prepared(&self) {
+        let tools = self.works.tools();
+        for kind in CacheKind::ALL {
+            tools.ahead.known.cleared(kind);
+        }
+        tools.afresh.service(PREPARE);
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

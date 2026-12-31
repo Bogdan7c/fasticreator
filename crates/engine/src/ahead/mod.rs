@@ -9,14 +9,19 @@
 //! | [`known_proxies`] | Последний такой план: его спрашивают окно и службы |
 //! | [`footage`] | Чего не хватает клипам, которые просили убрать шум, прибавить деталей и сделать кадры плавными |
 //! | [`known_footage`] | Последний такой план |
+//! | [`frames`] | Какие куски монтажа нарисовать впрок |
+//! | [`known_frames`] | Последний такой план и то, что известно о цене кадров |
 //! | [`planned`] | Поток планов: общее у всех |
 pub mod footage;
+pub mod frames;
 pub mod known_footage;
+pub mod known_frames;
 pub mod known_proxies;
 mod planned;
 pub mod proxies;
 
 pub use known_footage::KnownFootage;
+pub use known_frames::{CostsOfCard, KnownFrames, OnScreen};
 pub use known_proxies::{CardNotes, KnownProxies, Loss, NotesOfCard};
 
 use crate::format_trials::FormatTrials;
@@ -24,6 +29,7 @@ use crate::{
     automation::SoundAutomation, effect_permits::EffectPermits, model::project::Project,
     plan::PlaybackPlan, shelves::Shelves, timeline::build_timeline,
 };
+use frames::FrameRules;
 use media_engine::{
     films::{FilmFormat, FilmQuality, FilmStyle},
     timeline::Timeline,
@@ -37,6 +43,8 @@ pub struct AheadRules {
     /// Чем писать. `None` — форматом, который не подвёл.
     pub format: Option<FilmFormat>,
     pub quality: FilmQuality,
+    /// Какие куски монтажа рисовать впрок.
+    pub frames: FrameRules,
 }
 
 impl AheadRules {

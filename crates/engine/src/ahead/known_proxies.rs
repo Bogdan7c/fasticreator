@@ -278,7 +278,7 @@ impl Planning for Planner {
         }
     }
 
-    fn plan(&mut self, question: &Question) -> Option<ProxyPlan> {
+    fn plan(&mut self, question: &Question, _: &dyn Fn() -> bool) -> Option<ProxyPlan> {
         let Question {
             montage,
             rules,

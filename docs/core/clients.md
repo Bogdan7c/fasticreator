@@ -278,7 +278,7 @@ macOS отвечает «connection refused» и живому редактору
 | `effect.check` | `effect`, `print` | `compile_shaders` |
 | `cache.measure` | `formats` | `engineering` |
 | `proxy.try` | — | `engineering` |
-| `cache.prepare` | `variant` | `engineering` |
+| `cache.prepare` | `variant`, `frames` | `engineering` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -379,6 +379,11 @@ macOS отвечает «connection refused» и живому редактору
   просят ради конца или там, где окна нет. В итоге `prepared`, по строке на вид (`what`): `ready` — уже в кеше, `missing` — не сделано (кеш полон), `failed_clips` — у скольких клипов не
   вышло, `unmeasured` — скольких файлов не измерили ради копий. То, что не вышло, работы не срывает. То же в любую минуту говорит чтение `cache.progress`, право `read_telemetry`, а у
   каждого клипа отдельно — `cache.clips`, право `read_project`: `state` там `ready`, `working`, `waiting` или `failed`.
+- **`cache.prepare` с полем `frames`** рисует заранее кадры отрезка: `range` и, если надо, `sequence`, `look`, `format`. Рисуют кусками по три секунды, все, которых отрезок коснулся, а сперва
+  готовят файлы, из которых эти кадры берут, — тоже только этого отрезка. `purpose: "playback"` — чтобы место игралось без заминок, в размере и качестве из настроек; `"originals"` — каким его
+  отдаст экспорт. Последняя строка `prepared` говорит о кусках: `ready`, `missing` — до них не дошло (кеш полон или в кадре ещё не всё посчитано), `failed`, `outdated` — их поправили, пока
+  рисовали остальные. Готовые кадры выключены в настройках — `frames.off`, отрезок за концом монтажа — `moment.outside`. Что из монтажа на экране уже нарисовано и что ждёт, говорит чтение
+  `cache.frames`, право `read_project`: `state` у куска — `ready`, `rendering`, `waiting` или `cache_full`.
 - Кодер у видеокарты один. Пока человек смотрит монтаж, такая работа стоит на паузе, а начался экспорт — начатый кусок или пробу бросают и делают заново, когда видео записано. Того, что редактор готовит сам, просьбы не ждут: он уступает.
 
 ### Окно и показ

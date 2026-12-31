@@ -1,10 +1,13 @@
 //! Как считать кадры впрок: раздел `[render_cache]` файла настроек.
-use crate::engine::{ahead::AheadRules, format_trials::FormatTrials};
-use crate::preferences::described::described;
-use media_engine::{
-    films::{FilmFormat, FilmQuality, FilmStyle},
-    timeline::PixelSize,
+use crate::engine::{
+    ahead::{
+        AheadRules,
+        frames::{self, FrameRules, WhichFrames},
+    },
+    format_trials::FormatTrials,
 };
+use crate::preferences::described::described;
+use media_engine::films::{FilmFormat, FilmQuality, FilmStyle};
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, time::Duration};
 
@@ -61,26 +64,6 @@ impl RenderCacheSettings {
     pub const WAITS_SECONDS: RangeInclusive<u32> = 1..=60;
     pub const SLOW_PERCENTS: RangeInclusive<u32> = 10..=100;
 
-    /// Дольше этого кадр рисоваться не должен. `frame` — сколько он стоит на экране.
-    pub fn slow_after(&self, frame: Duration) -> Duration {
-        let shares = Self::SLOW_PERCENTS;
-        let percent = self.slow_percent.clamp(*shares.start(), *shares.end());
-        frame * percent / 100
-    }
-
-    /// Размер готового кадра для монтажа с кадром `project`.
-    pub fn frame_size(&self, project: PixelSize) -> PixelSize {
-        // Половинки цвета кодеру не нужны: стороны остаются чётными.
-        let side = |side: u32| match self.size {
-            FrameScale::AsProject => side,
-            FrameScale::Half => (side / 4 * 2).max(2),
-        };
-        PixelSize {
-            width: side(project.width),
-            height: side(project.height),
-        }
-    }
-
     /// Сколько ждать. Число за краем из файла встаёт на край.
     pub fn start_after(&self) -> Duration {
         let waits = Self::WAITS_SECONDS;
@@ -89,11 +72,25 @@ impl RenderCacheSettings {
     }
 
     /// Те же настройки языком движка.
-    pub const fn rules(&self) -> AheadRules {
+    pub fn rules(&self) -> AheadRules {
+        let shares = Self::SLOW_PERCENTS;
         AheadRules {
             in_background: self.in_background,
             format: self.video,
             quality: self.quality,
+            frames: FrameRules {
+                which: match self.frames {
+                    FrameChoice::Off => WhichFrames::Nothing,
+                    FrameChoice::Smart => WhichFrames::WhatIsSlow,
+                    FrameChoice::Everything => WhichFrames::Everything,
+                    FrameChoice::ByHand => WhichFrames::OnlyAsked,
+                },
+                slow_percent: self.slow_percent.clamp(*shares.start(), *shares.end()),
+                scale: match self.size {
+                    FrameScale::AsProject => frames::FrameScale::AsMontage,
+                    FrameScale::Half => frames::FrameScale::Half,
+                },
+            },
         }
     }
 
@@ -121,6 +118,7 @@ impl Default for RenderCacheSettings {
 mod tests {
     use super::*;
     use crate::{engine::format_trials::Verdict, test_support::TempDir};
+    use media_engine::timeline::PixelSize;
 
     #[test]
     fn the_file_is_read_and_silly_numbers_are_corrected() {
@@ -143,9 +141,10 @@ mod tests {
             size: FrameScale::Half,
             ..RenderCacheSettings::default()
         };
+        let settings = settings.rules().frames;
+        let usual = RenderCacheSettings::default().rules().frames;
         let frame = Duration::from_millis(40);
         assert_eq!(settings.slow_after(frame), Duration::from_millis(4));
-        let usual = RenderCacheSettings::default();
         assert_eq!(usual.slow_after(frame), Duration::from_millis(28));
         let size = |width, height| PixelSize { width, height };
         assert_eq!(settings.frame_size(size(8192, 4320)), size(4096, 2160));

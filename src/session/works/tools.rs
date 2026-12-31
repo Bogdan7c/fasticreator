@@ -216,10 +216,6 @@ impl Afresh {
     }
 
     /// Одной, по имени её действия.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn service(&self, action: &str) {
         let mut told = self.told();
         *told.each.entry(action.to_owned()).or_default() += 1;

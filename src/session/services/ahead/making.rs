@@ -1,7 +1,7 @@
 //! Как делают то, что готовят впрок: одно дело и всё, чего не хватает монтажу, одно за другим.
 use super::{
     helper::{self, Pace, Watch},
-    pieces::Piece,
+    pieces::{Materials, Piece},
     told::totals_of,
     tries::not_written,
     turns::Preparing,
@@ -10,11 +10,13 @@ use crate::{
     engine::{
         ahead::{
             footage::{FootageJob, FootagePlan, detail_effort},
+            frames::FrameJob,
             proxies::{ProxyJob, ProxyPlan},
             timeline_of,
         },
         cache_gate::Writing,
         helper_channel::HelperFailure,
+        refusal::EngineRefusal,
         shelves::Shelves,
         to_media_time,
     },
@@ -27,7 +29,7 @@ use crate::{
 use kernel::reasons;
 use media_engine::{
     films::{FilmCoder, FilmFormat},
-    time::MediaTime,
+    time::{MediaRange, MediaTime},
     timeline::Timeline,
 };
 use protocol::{Refusal, RefusalCode};
@@ -42,7 +44,7 @@ use std::{
 };
 
 /// Как часто смотреть, составлен ли план: считает его соседний поток.
-const LOOKS_EVERY: Duration = Duration::from_millis(5);
+pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
 
 /// Окно говорит, чем помощник занят и сколько осталось.
 struct Seen<'a> {
@@ -76,9 +78,22 @@ pub(super) fn do_one(
 ) -> Result<Result<(), Refusal>, Refusal> {
     let tools = underway.tools();
     let known = &tools.ahead.known;
+    let settings = underway.settings();
     let kept = tools.workshop.for_file()?.shelves;
-    let kept = kept.improving(underway.settings().looks);
-    let task = piece.task();
+    let kept = kept.improving(settings.looks);
+    let task = piece.task(&Materials {
+        document,
+        shelves: &kept,
+        proxies: &settings.proxies,
+    });
+    let task = match task {
+        Ok(task) => task,
+        Err(reason) => {
+            let failure = HelperFailure::from(reason);
+            lost(piece, &failure, underway);
+            return Ok(Err(not_made(piece, &failure)));
+        }
+    };
     let seen = Seen {
         preparing: &known.preparing,
         piece,
@@ -114,11 +129,16 @@ pub(super) fn do_one(
                     return Ok(Ok(()));
                 }
             }
-            // Из-под рук убрали то, из чего он делал: ни файл, ни формат не виноваты.
-            Err(_) if was_cleared() => {}
+            // Из-под рук убрали то, из чего он делал: ни файл, ни формат не виноваты. Кадры без этих плёнок были бы уже другими, и решать о них будут заново.
+            Err(_) if was_cleared() => {
+                if matches!(**piece, Piece::Frames(_) | Piece::UnseenFrames(_)) {
+                    // О такой неудаче не помнят.
+                    return Ok(Err(Refusal::new(RefusalCode::Busy)));
+                }
+            }
             Err(failure) => {
                 lost(piece, &failure, underway);
-                return Ok(Err(not_written(&failure)));
+                return Ok(Err(not_made(piece, &failure)));
             }
         }
     }
@@ -160,6 +180,19 @@ fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
             known.proxies.arrived(part);
             known.proxies.shelf().has(part)
         }
+        Piece::Frames(FrameJob::Render(shelf, order)) => {
+            known.frames.arrived(*shelf, order.print);
+            known.frames.shelves().of(*shelf).has(order.print)
+        }
+        Piece::Frames(FrameJob::Weigh { parts, shown }) => {
+            let prints = parts.iter().map(|(_, print)| *print);
+            known.frames.weighed(prints.collect(), shown.seen());
+            true
+        }
+        Piece::UnseenFrames(own) => {
+            known.frames.look_at(own.shelf);
+            true
+        }
     }
 }
 
@@ -170,7 +203,7 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
         Piece::Footage(job, style) => {
             let source = job.source().display();
             eprintln!("{:?} для {source} не вышло: {failure:?}", job.kind());
-            suspect(style.format, underway);
+            suspect(style.format, failure, underway);
             known.footage.lost(job, style.format);
         }
         Piece::Proxy(ProxyJob::Weigh { source, .. }) => {
@@ -180,17 +213,59 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
         Piece::Proxy(ProxyJob::Make { part, recipe }) => {
             eprintln!("Копия {} не готова: {failure:?}", part.source.display());
             if let FilmCoder::Card(format) = recipe.coder {
-                suspect(format, underway);
+                suspect(format, failure, underway);
             }
             let (part, recipe) = (part.clone(), recipe.clone());
             known.proxies.lost(part, recipe, failure.clone());
         }
+        Piece::Frames(FrameJob::Render(shelf, order)) => {
+            eprintln!(
+                "Кадры {shelf:?} куска {} не готовы: {failure:?}",
+                order.part
+            );
+            suspect(order.style.format, failure, underway);
+            known.frames.lost(order.print, order.style.format);
+        }
+        Piece::Frames(FrameJob::Weigh { parts, shown }) => {
+            // Что успело взвеситься, лежит на диске, а об остальном узнают при проигрывании.
+            eprintln!("Кадры не взвешены: {failure:?}");
+            let prints = parts.iter().map(|(_, print)| *print);
+            known.frames.weighed(prints.collect(), shown.seen());
+        }
+        Piece::UnseenFrames(own) => {
+            eprintln!(
+                "Кадры {:?} куска {} не готовы: {failure:?}",
+                own.shelf, own.part
+            );
+            suspect(own.style.format, failure, underway);
+        }
     }
 }
 
-/// Виноват может быть и сам формат видеокарты: проба это покажет, и автоматика возьмёт другой.
-fn suspect(format: FilmFormat, underway: &Underway<'_>) {
-    underway.tools().ahead.known.films.suspect(format);
+/// Виноват может быть и сам формат видеокарты: проба это покажет, и автоматика возьмёт другой. Беду, которая названа и формата не касается, на него не валят.
+fn suspect(format: FilmFormat, failure: &HelperFailure, underway: &Underway<'_>) {
+    let is_about_writing = match failure {
+        HelperFailure::Told(_) => true,
+        HelperFailure::Engine(why) => matches!(
+            why,
+            EngineRefusal::NotWritten | EngineRefusal::GraphicsCard | EngineRefusal::HelperSilent
+        ),
+    };
+    if is_about_writing {
+        underway.tools().ahead.known.films.suspect(format);
+    }
+}
+
+/// Слова помощника остаются хозяину, а программе — вид беды.
+fn not_made(piece: &Piece, failure: &HelperFailure) -> Refusal {
+    if matches!(piece, Piece::Proxy(_)) {
+        return not_written(failure);
+    }
+    let refusal = Refusal::new(RefusalCode::Failed).because(reasons::PIECE_NOT_WRITTEN);
+    match failure {
+        HelperFailure::Engine(why) => refusal.with("why", why.name()),
+        HelperFailure::Told(_) => refusal,
+    }
 }
 
 /// Труд одного куска с деталями. `None` — дело не о них, или о файле ничего не известно.
@@ -203,74 +278,104 @@ pub fn effort_of(piece: &Piece, document: &Project) -> Option<f64> {
 
 /// Готовит всё, чего не хватает этому монтажу, одно за другим: сперва улучшенные файлы, потом лёгкие копии.
 pub(super) fn do_everything(document: &Project, underway: &Underway<'_>) -> Result<Made, Refusal> {
-    let known = &underway.tools().ahead.known;
-    let shelves = underway.tools().workshop.shelves()?;
-    let shelves = shelves.improving(underway.settings().looks);
-    let montage = timeline_of(document, &shelves);
-    let Some(montage) = montage.filter(|montage| !montage.footage().is_empty()) else {
+    let work = Work::of(document, None, underway)?;
+    let Some(work) = work.filter(|work| !work.montage.footage().is_empty()) else {
         // Файлов в кадре нет — готовить нечего, и видеокарта ни к чему.
-        return Ok(told(&totals_of(
+        return Ok(told(totals_of(
             &FootagePlan::default(),
             &ProxyPlan::default(),
         )));
     };
-    let montage = Arc::new(montage);
-    let work = Work {
-        montage,
-        shelves,
-        underway,
+    let lacking = || {
+        let (mut pieces, footage) = work.footage()?;
+        let (copies, proxies) = work.copies()?;
+        pieces.extend(copies);
+        Ok((pieces, totals_of(&footage, &proxies)))
     };
-    let mut tried = HashSet::new();
-    loop {
-        let (pieces, totals) = work.lacking()?;
-        let next = pieces
-            .into_iter()
-            .find(|piece| !tried.contains(&piece.key()));
-        let next = next.filter(|_| !known.preparing.obstacles().is_cache_full);
-        let Some(piece) = next else {
-            return Ok(told(&totals));
-        };
-        let (ready, whole) = share_of(&totals);
-        let mut say = |done: f32| underway.report((ready + done) / whole);
-        tried.insert(piece.key());
-        // О неудаче помнит план, а остальным делам она не мешает.
-        let _ = do_one(&Arc::new(piece), document, Pace::ASKED, underway, &mut say)?;
-    }
+    let totals = work.one_by_one(&lacking, &mut |share| underway.report(share))?;
+    Ok(told(totals))
 }
 
+/// Что осталось сделать, по срочности, и сколько уже готово, по строке на вид.
+pub(super) type Lacking = (Vec<Piece>, Vec<Value>);
+
 /// Монтаж из просьбы и то, чем его готовят.
-struct Work<'a> {
-    montage: Arc<Timeline>,
+pub(super) struct Work<'a> {
+    document: &'a Project,
+    pub montage: Arc<Timeline>,
+    /// `None` — весь монтаж.
+    within: Option<MediaRange>,
     shelves: Shelves,
     underway: &'a Underway<'a>,
 }
 
-impl Work<'_> {
-    /// Чего ещё не хватает, по срочности, и сколько уже готово.
-    fn lacking(&self) -> Result<(Vec<Piece>, Vec<Value>), Refusal> {
-        let underway = self.underway;
-        let tools = underway.tools();
-        let known = &tools.ahead.known;
-        let settings = underway.settings();
-        let style = settings.ahead.style(&tools.workshop.for_file()?.trials);
-        let montage = || Arc::clone(&self.montage);
-        let footage = known
-            .footage
-            .plan_of(montage(), &self.shelves, style.format);
-        let footage = self.answer(&footage)?;
-        let proxies = known.proxies.plan_of(montage(), &settings.proxies);
-        let proxies = self.answer(&proxies)?;
-        let playhead = self.playhead();
-        let pieces = footage.in_order(playhead).into_iter();
-        let pieces = pieces.map(|job| Piece::Footage(job, style));
-        let copies = proxies.in_order(playhead).into_iter().map(Piece::Proxy);
-        Ok((
-            pieces.chain(copies).collect(),
-            totals_of(&footage, &proxies),
-        ))
+impl<'a> Work<'a> {
+    /// `None` — такой монтаж не показать.
+    pub fn of(
+        document: &'a Project,
+        within: Option<MediaRange>,
+        underway: &'a Underway<'a>,
+    ) -> Result<Option<Self>, Refusal> {
+        let shelves = underway.tools().workshop.shelves()?;
+        let shelves = shelves.improving(underway.settings().looks);
+        let montage = timeline_of(document, &shelves);
+        Ok(montage.map(|montage| Self {
+            document,
+            montage: Arc::new(montage),
+            within,
+            shelves,
+            underway,
+        }))
     }
 
-    fn playhead(&self) -> MediaTime {
+    /// Делает всё, что называет `lacking`, и каждое не больше одного раза. Ответ — чем кончилось, по строке на вид.
+    pub fn one_by_one(
+        &self,
+        lacking: &dyn Fn() -> Result<Lacking, Refusal>,
+        say: &mut dyn FnMut(f32),
+    ) -> Result<Vec<Value>, Refusal> {
+        let preparing = &self.underway.tools().ahead.known.preparing;
+        let mut tried = HashSet::new();
+        loop {
+            let (pieces, totals) = lacking()?;
+            let next = pieces
+                .into_iter()
+                .find(|piece| !tried.contains(&piece.key()));
+            let next = next.filter(|_| !preparing.obstacles().is_cache_full);
+            let Some(piece) = next else {
+                return Ok(totals);
+            };
+            let (ready, whole) = share_of(&totals);
+            let mut say = |done: f32| say((ready + done) / whole);
+            tried.insert(piece.key());
+            let piece = Arc::new(piece);
+            // О неудаче помнит план, а остальным делам она не мешает.
+            let _ = do_one(&piece, self.document, Pace::ASKED, self.underway, &mut say)?;
+        }
+    }
+
+    /// Каких улучшенных файлов ещё не хватает.
+    pub fn footage(&self) -> Result<(Vec<Piece>, Arc<FootagePlan>), Refusal> {
+        let tools = self.underway.tools();
+        let style = self.underway.settings().ahead;
+        let style = style.style(&tools.workshop.for_file()?.trials);
+        let asked = (Arc::clone(&self.montage), self.within);
+        let known = &tools.ahead.known.footage;
+        let plan = self.answer(&known.plan_of(asked, &self.shelves, style.format))?;
+        let jobs = plan.in_order(self.playhead()).into_iter();
+        let pieces = jobs.map(|job| Piece::Footage(job, style)).collect();
+        Ok((pieces, plan))
+    }
+
+    fn copies(&self) -> Result<(Vec<Piece>, Arc<ProxyPlan>), Refusal> {
+        let known = &self.underway.tools().ahead.known.proxies;
+        let rules = &self.underway.settings().proxies;
+        let plan = self.answer(&known.plan_of(Arc::clone(&self.montage), rules))?;
+        let jobs = plan.in_order(self.playhead()).into_iter();
+        Ok((jobs.map(Piece::Proxy).collect(), plan))
+    }
+
+    pub fn playhead(&self) -> MediaTime {
         to_media_time(self.underway.tools().attention.looked_at().moment)
     }
 
@@ -301,7 +406,7 @@ fn share_of(totals: &[Value]) -> (f32, f32) {
     (ready, (ready + sum("missing")).max(1.0))
 }
 
-fn told(totals: &[Value]) -> Made {
-    let prepared = Value::Array(totals.to_vec());
+pub(super) fn told(totals: Vec<Value>) -> Made {
+    let prepared = Value::Array(totals);
     Made::told(Map::from_iter([("prepared".to_owned(), prepared)]))
 }

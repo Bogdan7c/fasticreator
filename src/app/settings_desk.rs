@@ -405,11 +405,8 @@ impl EditorApp {
         if std::mem::take(&mut self.is_clearing_cache) {
             // Нужное открытому проекту посчитается снова.
             self.playback.forget_ready_work();
-            self.frames_ahead.look_at_disk();
-            self.originals.look_at_disk();
-            self.proxies.look_at_disk();
             self.cache_desk.forget();
-            self.engine_ports.ahead().footage.look_at_disk();
+            self.engine_ports.forget_prepared();
         }
     }
 }

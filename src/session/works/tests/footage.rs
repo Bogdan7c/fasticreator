@@ -26,7 +26,12 @@ use crate::{
     test_support::DirectEdits as _,
 };
 use kernel::Opened;
-use media_engine::{denoise::CleanPart, detail::DetailPart, smooth::SmoothPart};
+use media_engine::{
+    denoise::CleanPart,
+    detail::DetailPart,
+    smooth::SmoothPart,
+    time::{MediaRange, MediaTime},
+};
 
 /// О чём просит клип.
 #[derive(Clone, Copy)]
@@ -127,7 +132,7 @@ fn every_step_is_made_from_the_one_before() {
     assert!(matches!(lab.bench.ended(job), JobState::Done { .. }));
     assert_eq!(states(&lab), ["ready", "ready", "ready"]);
     let told = lab.reads(PROGRESS);
-    let ready: Vec<_> = told.iter().map(|own| &own["ready"]).collect();
+    let ready: Vec<_> = told[..4].iter().map(|own| &own["ready"]).collect();
     assert_eq!(ready, [1, 2, 60, 0]);
     assert!(told.iter().all(|own| own["missing"] == 0));
 }
@@ -225,7 +230,10 @@ fn footage_waits_for_the_export_unless_originals_are_checked() {
     lab.shows();
     lab.stays_with(0);
     lab.meets(Obstacles {
-        checks_originals: true,
+        checks: Some(MediaRange::new(
+            MediaTime::ZERO,
+            MediaTime::from_secs_f64(1.0),
+        )),
         ..Default::default()
     });
     lab.cleans(1);

@@ -1,19 +1,35 @@
 //! Готовые кадры в настоящем окне: что считается впрок, в каком порядке и что видно на таймлайне.
 use super::{
-    super::{cache_stand::calm, editing_tests::Window, originals::OriginalsDesk},
+    super::{
+        cache_stand::{calm, does, ends, until, working},
+        editing_tests::Window,
+    },
     *,
 };
 use crate::{
-    cache_making::{CacheEvent, CacheTask, FramesTask, fake::FakeState},
-    engine::frame_costs::FrameCosts,
+    cache_making::{CacheEvent, CacheTask, FramesTask, Stop, WeighTask, fake::FakeState},
+    engine::{
+        ahead::frames::{FrameShelves, Readiness},
+        frame_costs::{FrameCosts, SeenAs},
+    },
     model::time::Time,
-    state::{ready_strip::Readiness, settings_window::SettingsPage},
+    state::settings_window::SettingsPage,
     test_support::TempDir,
+    workspace::RenderCacheSettings,
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::playback::{FrameCost, Missed, ReadyFrames};
-use std::{path::Path, sync::MutexGuard};
+use media_engine::{
+    playback::{FrameCost, Missed},
+    stacks::{StackOrder, StackPrint, StackShelf},
+    time::MediaTime,
+    timeline::PixelSize,
+};
+use std::{
+    path::Path,
+    sync::{Arc, MutexGuard},
+    time::Duration,
+};
 
 const CARD: &str = "test card";
 
@@ -27,14 +43,14 @@ impl Bench {
     pub(in crate::app) fn new(name: &str) -> Self {
         let home = TempDir::new(name);
         let mut window = Window::new();
-        let desk = FrameDesk::new(
-            Surveying::AtOnce(None),
-            StackShelf::open(home.path().join("frames")),
-            FrameCosts::within(home.path().join("costs"), CARD),
-        );
-        window.app().frames_ahead = desk;
-        let shelf = StackShelf::open(home.path().join("originals"));
-        window.app().originals = OriginalsDesk::new(shelf);
+        let shelves = FrameShelves {
+            playback: StackShelf::open(home.path().join("frames")),
+            originals: StackShelf::open(home.path().join("originals")),
+        };
+        let costs = home.path().join("costs");
+        let costs = move || Some(FrameCosts::within(costs.clone(), CARD));
+        let known = window.app().engine_ports.ahead().frames.clone();
+        known.moves_to(shelves, Arc::new(costs));
         let mut bench = Self { window, home };
         bench.set(|settings| settings.frames = FrameChoice::Off);
         bench
@@ -55,43 +71,75 @@ impl Bench {
         self.window.settle();
     }
 
-    fn last(&mut self) -> Option<CacheTask> {
-        self.maker().started.last().cloned()
+    /// Ждёт, пока помощник возьмётся взвешивать.
+    fn weighs(&mut self) -> WeighTask {
+        working(&mut self.window, "взвешивания", |task| match task {
+            CacheTask::Weigh(task) => Some(task.clone()),
+            _ => None,
+        })
     }
 
     /// Помощник взвесил все куски: у каждого своя цена в миллисекундах.
     fn weigh(&mut self, costs: &[(i64, u64)]) {
+        let task = self.weighs();
         let mut helper = FrameCosts::within(self.home.path().join("costs"), CARD);
-        let width = match self.last() {
-            Some(CacheTask::Weigh(task)) => task.width,
-            other => panic!("просили другое: {other:?}"),
-        };
-        let seen = crate::engine::frame_costs::SeenAs {
-            width,
+        let seen = SeenAs {
+            width: task.width,
             footage: Default::default(),
         };
+        let plan = self.window.app().engine_ports.ahead().frames.plan();
         for (part, cost) in costs {
-            let survey = self.window.app().frames_ahead.survey.clone().unwrap();
-            let print = survey.parts[*part as usize].whole().unwrap();
+            let print = plan.part(*part).unwrap().whole;
             helper.weighed(print, seen, Duration::from_millis(*cost));
         }
         helper.save_weighed();
-        self.end();
+        ends(&mut self.window, Ok(()));
     }
 
-    fn end(&mut self) {
-        self.maker().events = vec![CacheEvent::Ended(Ok(()))];
-        self.window.settle();
+    /// Ждёт, пока помощник возьмётся рисовать.
+    pub(in crate::app) fn draws(&mut self) -> FramesTask {
+        working(&mut self.window, "кадров", |task| match task {
+            CacheTask::Frames(task) => Some(task.clone()),
+            _ => None,
+        })
     }
 
     /// Помощник дописал ролик, который пишет.
     pub(in crate::app) fn finish(&mut self) -> FramesTask {
-        let Some(CacheTask::Frames(task)) = self.last() else {
-            panic!("роликов не просили: {:?}", self.last());
-        };
-        put_film(&self.film(task.shelf, task.order().print), &task.order());
-        self.end();
+        let task = self.draws();
+        let print = self.print_of(&task);
+        put_film(&self.film(task.shelf, print), &task.order(print));
+        let known = self.window.app().engine_ports.ahead().frames.clone();
+        ends(&mut self.window, Ok(()));
+        until(&mut self.window, "готового на полке", |_| {
+            known.shelves().of(task.shelf).has(print)
+        });
         task
+    }
+
+    /// Каким выйдет этот кусок. Помощник узнаёт это сам, если ему не сказали.
+    pub(in crate::app) fn print_of(&mut self, task: &FramesTask) -> StackPrint {
+        let plan = self.window.app().engine_ports.ahead().frames.plan();
+        task.print()
+            .unwrap_or_else(|| plan.part(task.part).unwrap().whole)
+    }
+
+    /// Ждёт, пока полоса над линейкой станет такой.
+    fn shows(&mut self, expected: &[Readiness]) {
+        until(
+            &mut self.window,
+            &format!("полосы {expected:?}"),
+            |window| {
+                let strip = &window.app().state.ready_strip;
+                strip.spans.iter().map(|(_, own)| own).eq(expected)
+            },
+        );
+    }
+
+    /// Чего быть не должно, тому дают время случиться.
+    fn stays_with(&mut self, started: usize) {
+        self.wait();
+        assert_eq!(self.maker().started.len(), started);
     }
 
     /// Папка ролика.
@@ -102,15 +150,6 @@ impl Bench {
         };
         let name = format!("{:016x}", print.number());
         self.home.path().join(shelf).join(name)
-    }
-
-    fn strip(&mut self) -> Vec<Readiness> {
-        let strip = &self.window.app().state.ready_strip;
-        strip
-            .spans
-            .iter()
-            .map(|(_, readiness)| *readiness)
-            .collect()
     }
 }
 
@@ -128,28 +167,26 @@ fn put_film(folder: &Path, order: &StackOrder) {
 fn smart_weighs_the_montage_and_renders_only_what_is_slow() {
     let mut bench = Bench::new("frames-smart");
     bench.set(|settings| settings.frames = FrameChoice::Smart);
-    let Some(CacheTask::Weigh(task)) = bench.last() else {
-        panic!("сначала узнают цену");
-    };
-    assert_eq!(task.parts, [0, 1, 2]);
+    assert_eq!(bench.weighs().parts, [0, 1, 2], "сначала узнают цену");
     // Кадр стоит 33 мс, медленным он считается с 70 % этого времени.
     bench.weigh(&[(0, 10), (1, 40), (2, 30)]);
-    assert_eq!(
-        bench.strip(),
-        [Readiness::Rendering(0.0), Readiness::Waiting]
-    );
-    bench.maker().events = vec![CacheEvent::Progress(0.5)];
-    bench.window.settle();
-    bench.window.harness.get_by_label("Rendered ahead: 0 of 2");
-    let task = bench.finish();
+    let task = bench.draws();
     assert_eq!((task.part, task.shelf), (1, FramesShelf::Playback));
+    bench.shows(&[Readiness::Rendering(0.0), Readiness::Waiting]);
+    does(&mut bench.window, 0.5);
+    bench.shows(&[Readiness::Rendering(0.5), Readiness::Waiting]);
+    bench.window.harness.get_by_label("Rendered ahead: 0 of 2");
     let size = bench.window.app().document().settings().frame_size();
-    assert_eq!(task.order().size.width, size.width());
-    assert_eq!(bench.strip(), [Readiness::Ready, Readiness::Rendering(0.0)]);
-    assert_eq!(bench.finish().part, 2);
-    assert_eq!(bench.strip(), [Readiness::Ready], "лёгкий кусок не отмечен");
-    bench.wait();
-    assert_eq!(bench.maker().started.len(), 3, "больше делать нечего");
+    let print = bench.print_of(&task);
+    assert_eq!(task.order(print).size.width, size.width());
+    bench.finish();
+    assert_eq!(bench.draws().part, 2);
+    bench.shows(&[Readiness::Ready, Readiness::Rendering(0.0)]);
+    bench.finish();
+    // Лёгкий кусок не отмечен.
+    bench.shows(&[Readiness::Ready]);
+    // Больше делать нечего.
+    bench.stays_with(3);
     // Тяжёлый кусок поправили: взвешивать его второй раз незачем.
     bench.window.seek(5.0);
     bench.window.press(Modifiers::ALT, Key::CloseBracket);
@@ -165,15 +202,15 @@ fn an_edit_spoils_its_part_only_and_undo_finds_the_old_one_ready() {
     for part in 0..3 {
         assert_eq!(bench.finish().part, part);
     }
-    assert_eq!(bench.strip(), [Readiness::Ready]);
+    bench.shows(&[Readiness::Ready]);
     // Клип разрезали и убрали хвост: последний кусок опустел, средний изменился.
     bench.window.seek(5.0);
     bench.window.press(Modifiers::ALT, Key::CloseBracket);
-    assert_eq!(bench.strip(), [Readiness::Ready, Readiness::Waiting]);
+    bench.shows(&[Readiness::Ready, Readiness::Waiting]);
     bench.window.press(Modifiers::CTRL, Key::Z);
-    assert_eq!(bench.strip(), [Readiness::Ready]);
-    bench.wait();
-    assert_eq!(bench.maker().started.len(), 3, "считать заново нечего");
+    bench.shows(&[Readiness::Ready]);
+    // Считать заново нечего.
+    bench.stays_with(3);
 }
 
 #[test]
@@ -186,19 +223,27 @@ fn the_part_under_the_playhead_goes_first() {
     assert_eq!(parts, [1, 2, 0]);
 }
 
+/// Отрезок просят у службы, той же просьбой, что и чужая программа: она видна в полосе работ, и кончается она вместе с кадрами.
 #[test]
 fn by_hand_renders_the_range_that_was_asked_for() {
     let mut bench = Bench::new("frames-by-hand");
     bench.set(|settings| settings.frames = FrameChoice::ByHand);
-    bench.wait();
-    assert!(bench.maker().started.is_empty());
+    bench.stays_with(0);
     bench.window.seek(6.5);
     bench.window.press(Modifiers::NONE, Key::I);
     bench.window.press(Modifiers::CTRL, Key::Slash);
     bench.wait();
-    assert_eq!(bench.finish().part, 2);
-    bench.wait();
-    assert_eq!(bench.maker().started.len(), 1);
+    assert_eq!(bench.draws().part, 2);
+    bench.shows(&[Readiness::Rendering(0.0)]);
+    let works = &bench.window.app().state.works;
+    assert_eq!(works.len(), 1, "{works:?}");
+    assert_eq!(works[0].doing, "Preparing the montage");
+    bench.finish();
+    bench.shows(&[Readiness::Ready]);
+    bench.stays_with(1);
+    until(&mut bench.window, "конца работы", |window| {
+        window.app().state.works.is_empty()
+    });
     // Выключенный кеш молча не притворяется, что работает.
     bench.set(|settings| settings.frames = FrameChoice::Off);
     bench.window.press(Modifiers::CTRL, Key::Slash);
@@ -209,7 +254,7 @@ fn by_hand_renders_the_range_that_was_asked_for() {
             .query_by_label_contains("Rendering ahead is off")
             .is_some()
     );
-    assert_eq!(bench.strip(), []);
+    bench.shows(&[]);
     let ready = playback(&mut bench);
     assert_eq!(ready, ReadyFrames::Ignored);
 }
@@ -224,7 +269,8 @@ fn playback_itself_shows_what_is_slow() {
     let mut bench = Bench::new("frames-played");
     bench.set(|settings| settings.frames = FrameChoice::Smart);
     bench.weigh(&[(0, 5), (1, 5), (2, 5)]);
-    assert_eq!(bench.strip(), []);
+    bench.stays_with(1);
+    bench.shows(&[]);
     let fake = bench.window.app().fake_playback.clone().unwrap();
     let frame = |number: i64| MediaTime::from_secs_f64(number as f64 / 30.0);
     let cost = |number| FrameCost {
@@ -244,7 +290,7 @@ fn playback_itself_shows_what_is_slow() {
     bench.wait();
     assert_eq!(bench.finish().part, 0);
     assert_eq!(bench.finish().part, 2);
-    assert_eq!(bench.maker().started.len(), 3);
+    bench.stays_with(3);
 }
 
 #[test]
@@ -252,14 +298,18 @@ fn a_hand_on_a_slider_makes_the_work_wait_and_a_full_cache_stops_it() {
     let mut bench = Bench::new("frames-wait");
     bench.set(|settings| settings.frames = FrameChoice::Everything);
     bench.wait();
+    bench.draws();
     assert!(!bench.maker().is_held);
     bench.window.seek(7.0);
     // Правят последний кусок, а пишут первый: он ждёт, но не бросается.
     bench.window.press(Modifiers::CTRL, Key::B);
-    assert!(bench.maker().is_held);
+    let is_held = |held: bool| {
+        move |window: &mut Window| window.app().fake_cache_maker.state().is_held == held
+    };
+    until(&mut bench.window, "помощник замер", is_held(true));
     assert_eq!(bench.maker().dropped, 0);
     bench.wait();
-    assert!(!bench.maker().is_held);
+    until(&mut bench.window, "помощник продолжил", is_held(false));
 
     let limit = bench.window.app().workspace().settings().storage.limit();
     let mut usage = crate::engine::cache_care::CacheUsage::default();
@@ -268,9 +318,40 @@ fn a_hand_on_a_slider_makes_the_work_wait_and_a_full_cache_stops_it() {
     let started = bench.maker().started.len();
     // Уборка в этом окне ходит по пустой папке: её ответ не должен прийти раньше проверки.
     bench.window.app().cache_checked_at = Some(f64::MAX);
-    bench.maker().events = vec![CacheEvent::Ended(Err(crate::cache_making::Stop::Cancelled))];
     bench.window.harness.step();
-    assert_eq!(bench.maker().started.len(), started);
+    bench.maker().events = vec![CacheEvent::Ended(Err(Stop::from("No space".to_owned())))];
+    until(
+        &mut bench.window,
+        "помощник услышан",
+        |window| window.app().fake_cache_maker.state().events.is_empty(),
+    );
+    // После неудачи проверяют сам формат, а кадров больше не пишут: класть их некуда.
+    ends(&mut bench.window, Ok(()));
+    bench.stays_with(started + 1);
+}
+
+/// Полосу над линейкой видит и чужая программа.
+#[test]
+fn a_program_reads_what_is_ready() {
+    let mut bench = Bench::new("frames-read");
+    bench.set(|settings| settings.frames = FrameChoice::Everything);
+    bench.wait();
+    bench.finish();
+    bench.draws();
+    bench.shows(&[
+        Readiness::Ready,
+        Readiness::Rendering(0.0),
+        Readiness::Waiting,
+    ]);
+    let app = bench.window.app();
+    let known = app.engine_ports.ahead();
+    let read =
+        crate::session::services::ahead::told::frames_of(&known.frames.plan(), &known.preparing);
+    let states: Vec<_> = read
+        .iter()
+        .map(|part| part["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["ready", "rendering", "waiting"]);
 }
 
 #[test]
@@ -287,7 +368,7 @@ fn the_page_offers_every_choice() {
         width: 1920,
         height: 1080,
     };
-    assert_eq!(settings.frame_size(size).width, 960);
+    assert_eq!(settings.rules().frames.frame_size(size).width, 960);
 }
 
 #[test]
@@ -296,12 +377,17 @@ fn a_new_project_starts_from_a_clean_desk() {
     bench.set(|settings| settings.frames = FrameChoice::Everything);
     bench.wait();
     bench.finish();
-    assert!(!bench.strip().is_empty());
+    bench.draws();
     let empty = crate::model::project::Project::new(Default::default());
     let origin = crate::editor::DocumentOrigin::New;
     bench.window.app().replace_document(empty, origin);
     bench.window.settle();
-    assert_eq!(bench.strip(), []);
+    bench.shows(&[]);
+    until(&mut bench.window, "помощник ушёл", |window| {
+        !window.app().fake_cache_maker.state().is_busy
+    });
     let range = TimeRange::new(Time::ZERO, Time::from_ticks(1)).unwrap();
-    assert!(!bench.window.app().frames_ahead.ask(range));
+    bench.window.app().state.mark_range_start(range.start());
+    bench.window.press(Modifiers::CTRL, Key::Slash);
+    bench.stays_with(2);
 }

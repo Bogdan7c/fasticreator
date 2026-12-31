@@ -14,11 +14,7 @@ use crate::{
     ui::notices,
     workspace::ProxyWish,
 };
-use media_engine::{
-    films::{FilmCoder, FilmStyle},
-    playback::PictureSources,
-    proxies::ProxyShelf,
-};
+use media_engine::{films::FilmCoder, playback::PictureSources, proxies::ProxyShelf};
 use std::{collections::HashMap, path::PathBuf};
 
 pub(super) struct ProxyDesk {
@@ -43,19 +39,9 @@ impl ProxyDesk {
         self.known.forget_project();
     }
 
-    /// Кеш почистили: и копии, и неудачи забываются.
-    pub(super) fn look_at_disk(&self) {
-        self.known.look_at_disk();
-    }
-
     /// По чему сейчас идёт монтаж. `None` — то так, то этак или ещё считают: судить о скорости рано.
     pub(super) fn footage(&self) -> Option<Footage> {
         self.known.settled()?.footage()
-    }
-
-    /// Есть ли копиям что делать. Пока это считают, думают, что есть: кадры монтажа ждут их, потому что с копиями многие куски успевают и сами.
-    pub(super) fn has_work(&self) -> bool {
-        self.known.settled().is_none_or(|plan| plan.has_work())
     }
 
     /// Сколько кусков готово. `None` — делать нечего.
@@ -90,16 +76,19 @@ impl EditorApp {
         };
     }
 
-    /// Рассказывает службе, что мешает готовить копии: этого не знает никто, кроме окна.
-    pub(super) fn tell_obstacles(&self, window_needs_helper: bool, style: FilmStyle) {
+    /// Рассказывает службе, что мешает готовить впрок и что торопит: этого не знает никто, кроме окна.
+    pub(super) fn tell_obstacles(&self, window_needs_helper: bool) {
         let obstacles = Obstacles {
+            shows: Some(self.controller.project_turn()),
             is_being_set_up: self.state.settings.is_open(),
             is_cache_full: self.is_cache_full(),
             // Ленты кадров и миниатюры рисует та же видеокарта.
             reads_files: !self.media.is_idle(),
             window_needs_helper,
-            window_cannot_wait: self.next_original(style).is_some(),
-            checks_originals: self.checks_originals(),
+            checks: self.originals.range(),
+            shows_a_try: self.playback.document_montage().is_none(),
+            // Пока ищут путь камеры, картинка ещё не окончательная.
+            is_steadying: self.playback.is_steadying(self.controller.document()),
         };
         if self.engine_ports.ahead().preparing.meets(obstacles) {
             self.engine_ports.attention().stir();

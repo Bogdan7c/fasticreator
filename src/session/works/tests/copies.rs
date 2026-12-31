@@ -117,7 +117,7 @@ fn a_program_prepares_the_montage_to_the_end() {
     let proxies = told.last().unwrap();
     let numbers = ["ready", "missing", "unmeasured"].map(|name| proxies[name].as_u64().unwrap());
     assert_eq!(numbers, [2, 0, 0]);
-    assert_eq!(lab.reads(PROGRESS), told);
+    assert_eq!(lab.reads(PROGRESS)[..told.len()], told);
     let trial = CacheTask::Trial {
         format: FilmFormat::Hevc,
     };
@@ -217,7 +217,7 @@ fn a_hand_on_a_slider_makes_a_copy_stand_still() {
     assert_eq!((lab.started(), lab.maker.state().dropped), (2, 0));
 }
 
-/// Начатое доделывают, а нового не начинают: кеш полон, открыты настройки, помощник нужен окну для более важного. А ждать совсем нельзя — бросают и начатое.
+/// Начатое доделывают, а нового не начинают: кеш полон, открыты настройки, помощник нужен окну для более важного.
 #[test]
 fn obstacles_hold_the_next_copy() {
     let lab = Lab::with_a_heavy_film();
@@ -235,13 +235,11 @@ fn obstacles_hold_the_next_copy() {
     lab.meets(Obstacles::default());
     lab.copies(3);
     lab.meets(Obstacles {
-        window_cannot_wait: true,
+        window_needs_helper: true,
         ..Default::default()
     });
-    until("копию бросили", || {
-        lab.maker.state().dropped == 1
-    });
     lab.stays_with(3);
+    assert_eq!(lab.maker.state().dropped, 0);
 }
 
 /// Пока программа сама читает файлы, замер солгал бы, и верили бы ему всегда. А копии уже измеренного пишут.

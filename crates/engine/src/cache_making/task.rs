@@ -1,5 +1,6 @@
 //! Задание помощнику.
 use crate::{
+    ahead::frames::FramesShelf,
     cutouts::CutoutRecipe,
     shelves::{FootageLooks, Shelves},
     smooth_frames::SmoothRecipe,
@@ -86,22 +87,13 @@ pub struct OpenMontage {
     kept_physics: Option<PathBuf>,
 }
 
-/// На какую полку класть кадры.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FramesShelf {
-    /// Для обычного показа.
-    Playback,
-    /// Для проверки по исходникам.
-    Originals,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FramesTask {
     pub(crate) montage: OpenMontage,
     pub shelf: FramesShelf,
     pub part: i64,
-    print: u64,
+    /// Что должно получиться. `None` — что получится: просили номер куска, а каким он выйдет, знает только помощник.
+    print: Option<u64>,
     width: u32,
     height: u32,
     pub style: FilmStyle,
@@ -171,22 +163,41 @@ impl OpenMontage {
 }
 
 impl FramesTask {
+    /// Склейка, отпечаток которой известен: выйдет другой — монтаж уже не тот, и работа не начнётся.
     pub fn new(montage: OpenMontage, shelf: FramesShelf, order: &StackOrder) -> Self {
         Self {
-            montage,
-            shelf,
-            part: order.part,
-            print: order.print.number(),
-            width: order.size.width,
-            height: order.size.height,
-            style: order.style,
+            print: Some(order.print.number()),
+            ..Self::of_part(montage, shelf, order.part, (order.size, order.style))
         }
     }
 
-    pub const fn order(&self) -> StackOrder {
+    /// Весь кусок с этим номером, каким бы он ни вышел.
+    pub const fn of_part(
+        montage: OpenMontage,
+        shelf: FramesShelf,
+        part: i64,
+        (size, style): (PixelSize, FilmStyle),
+    ) -> Self {
+        Self {
+            montage,
+            shelf,
+            part,
+            print: None,
+            width: size.width,
+            height: size.height,
+            style,
+        }
+    }
+
+    /// Что должно получиться. `None` — что получится.
+    pub fn print(&self) -> Option<StackPrint> {
+        self.print.map(StackPrint::from_number)
+    }
+
+    pub const fn order(&self, print: StackPrint) -> StackOrder {
         StackOrder {
             part: self.part,
-            print: StackPrint::from_number(self.print),
+            print,
             size: PixelSize {
                 width: self.width,
                 height: self.height,

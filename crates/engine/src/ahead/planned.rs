@@ -21,8 +21,18 @@ pub(super) trait Planning: Send + 'static {
 
     fn note(&mut self, news: Self::News);
 
-    /// `None` — считать пока нечем. Спросят снова — попробуют снова.
-    fn plan(&mut self, question: &Self::Question) -> Option<Self::Plan>;
+    /// Новость, каких бывают десятки в секунду: план от неё почти никогда не меняется, и ждать его из-за неё никто не должен. Ответ — изменился ли.
+    fn overhear(&mut self, news: Self::News) -> bool {
+        self.note(news);
+        true
+    }
+
+    /// `is_stale` — спросили уже о другом монтаже, и этот досчитывать незачем. `None` — считать пока нечем или незачем: спросят снова — попробуют снова.
+    fn plan(
+        &mut self,
+        question: &Self::Question,
+        is_stale: &dyn Fn() -> bool,
+    ) -> Option<Self::Plan>;
 }
 
 /// Копия указывает на ту же память. Поток заводят на первый вопрос, и живёт он, пока жива память.
@@ -55,6 +65,8 @@ enum Ask<P: Planning> {
     /// Монтаж, которого на экране нет.
     Once(Box<P::Question>, Sender<Arc<P::Plan>>),
     News(P::News),
+    /// Новость, из-за которой плана не ждут.
+    Aside(P::News),
 }
 
 impl<P: Planning> Planned<P> {
@@ -123,8 +135,20 @@ impl<P: Planning> Planned<P> {
         heard
     }
 
+    /// Рассказывает то, чего нет в вопросе. Ни о чём ещё не спрашивали — и помнить это некому: первый вопрос застанет всё как есть.
     pub fn tell(&self, news: P::News) {
-        self.ask(&mut self.kept(), Ask::News(news));
+        let mut kept = self.kept();
+        if kept.planner.is_some() {
+            self.ask(&mut kept, Ask::News(news));
+        }
+    }
+
+    /// То же о мелочи: прежний план остаётся в силе, пока она его не изменит.
+    pub fn mention(&self, news: P::News) {
+        let mut kept = self.kept();
+        if kept.planner.is_some() {
+            self.ask(&mut kept, Ask::Aside(news));
+        }
     }
 
     /// Открыли другой проект: прежний монтаж ничего больше не просит.
@@ -151,8 +175,9 @@ impl<P: Planning> Planned<P> {
                 Err(error) => return eprintln!("Поток {} не завёлся: {error}", P::NAME),
             },
         };
+        let is_awaited = !matches!(ask, Ask::Aside(_));
         if planner.send(ask).is_ok() {
-            kept.given += 1;
+            kept.given += u64::from(is_awaited);
         } else {
             // Слова паники уже в потоке ошибок. Следующий вопрос заведёт новый поток, а этот остаётся без ответа.
             kept.planner = None;
@@ -176,17 +201,19 @@ fn run<P: Planning>(planning: &mut P, kept: &Weak<Mutex<Kept<P>>>, asks: &Receiv
     while let Ok(first) = asks.recv() {
         let mut once = Vec::new();
         let mut heard = 0;
+        let mut is_moved = false;
         // Пока считали прежнее, могли спросить о многом: об экране отвечают на последнее.
         for ask in std::iter::once(first).chain(asks.try_iter()) {
-            heard += 1;
+            heard += u64::from(!matches!(ask, Ask::Aside(_)));
             match ask {
                 Ask::Shown => {}
                 Ask::Once(question, answer) => once.push((question, answer)),
                 Ask::News(news) => planning.note(news),
+                Ask::Aside(news) => is_moved |= planning.overhear(news),
             }
         }
         for (question, answer) in once {
-            let Some(plan) = planning.plan(&question).map(Arc::new) else {
+            let Some(plan) = planning.plan(&question, &|| false).map(Arc::new) else {
                 continue;
             };
             let Some(kept) = kept.upgrade() else {
@@ -204,14 +231,22 @@ fn run<P: Planning>(planning: &mut P, kept: &Weak<Mutex<Kept<P>>>, asks: &Receiv
         let Some(kept) = kept.upgrade() else {
             return;
         };
-        answer_the_window(planning, &kept, heard);
+        if heard > 0 || is_moved {
+            answer_the_window(planning, &kept, heard);
+        }
     }
 }
 
 /// Составляет план того, что на экране. Новости меняют его, даже когда монтаж прежний.
 fn answer_the_window<P: Planning>(planning: &mut P, kept: &Mutex<Kept<P>>, heard: u64) {
     let question = lock(kept).asked.clone();
-    let plan = question.as_ref().and_then(|own| planning.plan(own));
+    let plan = question.as_ref().and_then(|own| {
+        let is_stale = || {
+            let asked = &lock(kept).asked;
+            asked.as_ref().is_none_or(|asked| !P::is_about(asked, own))
+        };
+        planning.plan(own, &is_stale)
+    });
     let calls = {
         let mut kept = lock(kept);
         kept.heard += heard;
@@ -223,7 +258,12 @@ fn answer_the_window<P: Planning>(planning: &mut P, kept: &Mutex<Kept<P>>, heard
         if !is_about_shown {
             return;
         }
-        if let Some(plan) = plan.filter(|plan| *kept.plan != *plan) {
+        let plan = plan.filter(|plan| *kept.plan != *plan);
+        // О мелочи, которая плана не изменила, рассказывать нечего.
+        if heard == 0 && plan.is_none() {
+            return;
+        }
+        if let Some(plan) = plan {
             kept.plan = Arc::new(plan);
         }
         kept.calls.clone()
