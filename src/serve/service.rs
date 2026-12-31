@@ -167,6 +167,7 @@ impl Service {
             .and(Arc::new(NoWindow));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
+        black_box.watch_project(&host);
         settings_home.serve(&host);
         shelves_home.serve(&host);
         // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.

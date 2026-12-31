@@ -1,6 +1,12 @@
 //! Стенд: четыре исполнителя одного намерения и один наблюдатель на всех. Наблюдатель смотрит на ядро исполнителя теми же
 //! просьбами, что и любой клиент, поэтому разница в увиденном — разница в сделанном, а не в способе смотреть.
-use super::{speaker::*, start::Start, *};
+use super::{
+    eye::{Eye, Media},
+    shelf::Shelved,
+    speaker::*,
+    start::Start,
+    *,
+};
 use crate::editor::SaveState;
 use crate::session::works::{DraftBook, Tools, fake::card};
 use crate::widgets::words::OtherWords;
@@ -9,7 +15,7 @@ use crate::{
     app::{door_tests::Bench, editing_tests::Window},
     engine::{format_trials::FormatTrials, ports::LentCard, shelves::Shelves},
     export::{ExportDesk, HelperProcess},
-    project_file::{AtomicProjectWriter, load_document, save_document},
+    project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
         ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions, window::NoWindow,
@@ -23,8 +29,7 @@ use egui::{Key, Modifiers};
 use kernel::{Arrival, DiskFiles, Host, Opened, Rights, Standing};
 use media_engine::test_support::gpu;
 use protocol::{
-    ClientKind, ClientName, ConnectorId, Decision, Delivery, EventBody, Grant, Greeting, Place,
-    Request, ResourceId, Right, Scope, ServerMessage, Subscribe, Topic,
+    ClientKind, ClientName, ConnectorId, Decision, Delivery, Grant, Greeting, Right, Scope,
 };
 use serde_json::{Value, json};
 use std::{
@@ -36,15 +41,15 @@ use std::{
 /// Дольше этого здесь ничего не ждут.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Столько ждут новости, которую рассказывает чужой поток.
-const NEWS_PATIENCE: Duration = Duration::from_secs(10);
-/// Кадр берут в этот момент и такого размера: маленький считается быстро, а надпись и фигура на нём видны.
-const FRAME_AT: &str = "1s";
+/// Кадры берут посреди каждой половины секунды стартового проекта и за его концом, где ждут отказа: правка в любом месте и
+/// перемена длины попадают под взгляд. Маленький кадр считается быстро, а надпись и фигура на нём видны.
+pub(super) const FRAMES_AT: [&str; 9] = [
+    "0.25s", "0.75s", "1.25s", "1.75s", "2.25s", "2.75s", "3.25s", "3.75s", "4.25s",
+];
 const FRAME_WIDTH: u32 = 320;
 const FRAME_HEIGHT: u32 = 180;
-/// Кусок звука: десятая секунды с половины секунды от начала.
-const SOUND_FROM: i64 = 24_000;
-const SOUND_FRAMES: u32 = 4_800;
+/// Звук — весь стартовый проект и секунда за его концом.
+pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
 /// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы. Папка не названа: человеку в окне открыта любая.
 pub(super) const SETS_UP: [Right; 4] = [
@@ -94,6 +99,8 @@ enum Actor {
 pub(super) struct Stage {
     actor: Actor,
     eye: Eye,
+    /// Кем записывают авторство веток, заведённых этим исполнителем. `None` — человеком.
+    author: Option<String>,
     /// Пока стенд жив, подписи подменены, если он так одет.
     words: Option<OtherWords>,
     /// Свои файлы исполнителя: проект, который он открыл, и снимки документа наблюдателя.
@@ -133,6 +140,7 @@ impl Stage {
         let project = load_document(&file).unwrap().document;
         // Полки у каждого свои и на диске: без места шаблон сохранить некуда.
         let shelves = folder.file("shelves");
+        let mut author = None;
         let actor = match way {
             Way::Hand => {
                 let mut window = Window::with_shelves(ShelvesHome::in_folder(&shelves));
@@ -147,7 +155,8 @@ impl Stage {
                 give_card(&mut window);
                 keep_settings(&mut window);
                 let mut bench = Bench::around(window);
-                let (client, _) = bench.helper_with(SETS_UP);
+                let (client, connector) = bench.helper_with(SETS_UP);
+                author = Some(connector.as_str().to_owned());
                 Actor::Program(bench, client)
             }
             Way::Service => {
@@ -159,12 +168,14 @@ impl Stage {
                 };
                 let address = Local::at(headless.address.clone());
                 let client = Client::connect(address, entrance, settings).unwrap();
+                author = Some(headless.connector.clone());
                 Actor::Service(headless, client)
             }
             Way::Kernel => {
                 let shelves = ShelvesHome::in_folder(&shelves);
                 let (host, bare) = bare_kernel(project, shelves);
                 let driver = direct(&host, "driver");
+                author = Some("driver".to_owned());
                 Actor::Kernel {
                     host,
                     driver,
@@ -182,6 +193,7 @@ impl Stage {
         Self {
             actor,
             eye,
+            author,
             words: None,
             folder,
         }
@@ -245,34 +257,54 @@ impl Stage {
         }
     }
 
+    /// Одна правка словом программы — для проверок самого стенда. Отдаёт причину отказа.
+    pub(super) fn ask(&mut self, op: &'static str, input: Value) -> Option<String> {
+        let Actor::Kernel { driver, .. } = &mut self.actor else {
+            panic!("так просят только голое ядро");
+        };
+        driver.edit(VariantId::MAIN, &[(op, input)]).err()
+    }
+
     pub(super) fn variants(&mut self) -> Vec<protocol::Variant> {
         self.eye.look.variants()
     }
 
-    /// Документ ветки таким, каким он лёг бы в файл.
-    pub(super) fn document(&mut self, variant: VariantId) -> Value {
-        let view = self.eye.session.view_in(self.eye.link, variant).unwrap();
-        let file = self.folder.file("seen.fcreator");
-        save_document(&view.confirmed, &file, &AtomicProjectWriter::new()).unwrap();
-        let bytes = std::fs::read(&file).unwrap();
-        let mut document: Value = serde_json::from_slice(&bytes).unwrap();
-        // Ключ шаблона — новая случайная личность при каждом сохранении на полку: сравнивают, что она есть, а не какая.
-        let compounds = document["project"]["compounds"].as_array_mut();
-        for compound in compounds.into_iter().flatten() {
-            if let Some(key) = compound.pointer_mut("/template/key") {
-                *key = json!("новый ключ");
-            }
-        }
-        document
+    pub(super) fn shelves(&self) -> Shelved {
+        Shelved::read(&self.folder.file("shelves"))
     }
 
-    /// Записи истории ветки от свежей к старой: название и стоит ли она в документе. Версии и номера клиентов у каждого
-    /// исполнителя свои — их не сравнивают.
-    pub(super) fn history(&mut self, variant: VariantId) -> Vec<(Option<String>, bool)> {
-        let items = self.eye.look.page(variant, "history.list", json!({}));
-        let past: Vec<protocol::PastEdit> = serde_json::from_value(items).unwrap();
-        let entry = |edit: protocol::PastEdit| (edit.label, edit.is_standing);
-        past.into_iter().map(entry).collect()
+    /// Документ ветки таким, каким он лёг бы в файл.
+    pub(super) fn document(&mut self, variant: VariantId) -> Value {
+        let (session, link) = self.eye.look.parts();
+        let view = session.view_in(link, variant).unwrap();
+        self.written(ProjectRecord::of_project(&view.confirmed, None))
+    }
+
+    /// Проект целиком, как в файле: главная ветка, остальные и то, от чего каждая выросла. Кто завёл ветку, у руки и у
+    /// программы законно разное: своё авторство убирают, чужое остаётся и даёт разницу.
+    pub(super) fn whole(&mut self) -> Value {
+        let (whole, _) = self.eye.host.work();
+        let record = ProjectRecord::of_project(&whole.document, None);
+        let mut written = self.written(record.with_variants(&whole.variants));
+        let branches = written["variants"]["list"].as_array_mut();
+        for branch in branches.into_iter().flatten() {
+            let fields = branch.as_object_mut().expect("ветка");
+            let made_by = fields.get("made_by").and_then(Value::as_str);
+            if made_by == self.author.as_deref() {
+                fields.remove("made_by");
+            }
+        }
+        written
+    }
+
+    fn written<'a>(&self, record: ProjectRecord<'a>) -> Value {
+        let file = self.folder.file("seen.fcreator");
+        save_document(record, &file, &AtomicProjectWriter::new()).unwrap();
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap()
+    }
+
+    pub(super) fn history(&mut self, variant: VariantId) -> Vec<Value> {
+        self.eye.history(variant)
     }
 
     /// Значения настроек, какими их читает клиент.
@@ -281,22 +313,25 @@ impl Stage {
         read["values"].take()
     }
 
-    pub(super) fn events(&mut self, expects_settings: bool) -> Vec<Value> {
-        self.eye.events(expects_settings)
+    pub(super) fn events(&mut self, awaited: &[&str]) -> Vec<Value> {
+        self.eye.events(awaited)
     }
 
-    /// Кадр ветки точками RGBA.
-    pub(super) fn frame(&mut self, variant: VariantId) -> Vec<u8> {
-        let input = json!({
-            "at": FRAME_AT,
-            "within": { "width": FRAME_WIDTH, "height": FRAME_HEIGHT },
-        });
-        self.eye.resource("project.frame", input, variant)
+    /// Кадры ветки точками RGBA.
+    pub(super) fn frames(&mut self, variant: VariantId) -> Vec<Media> {
+        let mut frame = |at: &&str| {
+            let input = json!({
+                "at": at,
+                "within": { "width": FRAME_WIDTH, "height": FRAME_HEIGHT },
+            });
+            self.eye.resource("project.frame", input, variant)
+        };
+        FRAMES_AT.iter().map(&mut frame).collect()
     }
 
-    /// Кусок звука ветки отсчётами f32.
-    pub(super) fn sound(&mut self, variant: VariantId) -> Vec<u8> {
-        let input = json!({ "first_frame": SOUND_FROM, "frames": SOUND_FRAMES });
+    /// Звук ветки отсчётами f32.
+    pub(super) fn sound(&mut self, variant: VariantId) -> Media {
+        let input = json!({ "first_frame": 0, "frames": SOUND_FRAMES });
         self.eye.resource("project.sound", input, variant)
     }
 }
@@ -346,9 +381,10 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
         program,
     )
     .unwrap();
+    // Службы ядра без рабочих только отказывают.
+    engine.start_works(&host).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
-    engine.start_works(&host).unwrap();
     let bare = Bare {
         _engine: engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
@@ -414,105 +450,4 @@ pub(super) fn direct(host: &Host, name: &str) -> Direct {
         deliveries: vec![Delivery::Raw],
     });
     Direct::new(session, joined.unwrap().link)
-}
-
-/// Наблюдатель: только читает.
-struct Eye {
-    look: Direct,
-    session: kernel::Session,
-    link: kernel::Link,
-}
-
-impl Eye {
-    fn new(host: &Host) -> Self {
-        let look = direct(host, "eye");
-        let (session, link) = look.parts();
-        Self {
-            look,
-            session,
-            link,
-        }
-    }
-
-    fn listen(&mut self) {
-        let subscribe = Subscribe {
-            topics: vec![Topic::Document, Topic::Settings],
-            after: None,
-        };
-        self.look.ask(Request::Subscribe(subscribe)).unwrap();
-    }
-
-    /// События без того, что у каждого прогона своё: номеров версий, клиентов, операций и личности проекта.
-    ///
-    /// Если настройки стали другими, ждёт новость о них: не пришла за срок — это разница с рукой, а не повод мигать.
-    fn events(&mut self, expects_settings: bool) -> Vec<Value> {
-        let until = Instant::now() + NEWS_PATIENCE;
-        let mut bodies = Vec::new();
-        loop {
-            let batch = self.session.read_events(self.link, usize::MAX).unwrap();
-            assert!(
-                batch.gap.is_none(),
-                "часть событий пропала: {:?}",
-                batch.gap
-            );
-            let fresh = batch.events.iter().map(|event| event.body.clone());
-            bodies.extend(fresh.map(without_run_numbers));
-            let is_told = bodies
-                .iter()
-                .any(|body| body["event"] == "settings_changed");
-            if !expects_settings || is_told || Instant::now() > until {
-                return bodies;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    fn resource(&mut self, resource: &str, input: Value, variant: VariantId) -> Vec<u8> {
-        let request = Request::Acquire {
-            resource: resource.to_owned(),
-            input,
-            place: Place::root(variant),
-        };
-        let lease = match self.look.ask(request) {
-            Ok(ServerMessage::Lease { lease, .. }) => lease,
-            other => panic!("ждали {resource}: {other:?}"),
-        };
-        assert!(!lease.is_draft, "{lease:?}");
-        let bytes = self.fetch(lease.id);
-        let released = self.look.ask(Request::Release { resource: lease.id });
-        released.unwrap();
-        bytes
-    }
-
-    fn fetch(&mut self, resource: ResourceId) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        loop {
-            let offset = bytes.len() as u64;
-            let request = Request::Fetch { resource, offset };
-            let (piece, total) = match self.look.ask(request) {
-                Ok(ServerMessage::Piece {
-                    bytes: piece,
-                    total,
-                    ..
-                }) => (piece, total),
-                other => panic!("ждали куска: {other:?}"),
-            };
-            bytes.extend_from_slice(&piece);
-            if bytes.len() as u64 >= total {
-                return bytes;
-            }
-        }
-    }
-}
-
-/// Поля, в которых у двух одинаковых прогонов законно разные числа.
-const RUN_NUMBERS: [&str; 4] = ["revision", "project", "undone", "of"];
-
-fn without_run_numbers(body: EventBody) -> Value {
-    let mut told = serde_json::to_value(body).unwrap();
-    let fields = told.as_object_mut().unwrap();
-    for name in RUN_NUMBERS {
-        fields.remove(name);
-    }
-    told
 }

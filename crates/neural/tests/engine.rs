@@ -1,8 +1,9 @@
 //! Очередь, менеджер моделей и память сети между кусками на настоящем Vulkan.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use gpu::{Gpu, GpuError, Purpose, Validation};
-use neural::*;
+use neural::{journal::JOB, *};
 use std::{
+    num::NonZeroUsize,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -10,6 +11,7 @@ use std::{
     },
     time::Duration,
 };
+use trace::{Level, Limits, Number, Phase, Record, Recorder};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -390,4 +392,42 @@ fn mistakes_in_a_network_are_explained() {
         Weights::read(b"not weights"),
         Err(NeuralError::Weights(_))
     ));
+}
+
+/// Сколько задание ждало, сколько кусков в нём было и чем кончилось, видно по одной записи.
+#[test]
+fn a_job_tells_how_long_it_waited_and_how_it_ended() {
+    // Столько кусков нет ни у одного задания соседних проверок: журнал у процесса один.
+    const PIECES: u32 = 37;
+    const HELD: Duration = Duration::from_millis(60);
+    let limits = Limits {
+        memory_bytes: 16 << 20,
+        records_per_thread: NonZeroUsize::new(1 << 10).unwrap(),
+    };
+    let journal = Recorder::new(limits).unwrap();
+    journal.set_every_level(Level::Telemetry);
+    trace::install(journal.clone()).unwrap();
+    let (_gpu, neural) = open();
+    let log = Arc::default();
+    let (first, started, open_gate) = Logged::new('a', 1, &log).gated();
+    let first = neural.run(Urgency::Interactive, first);
+    started.recv_timeout(WAIT).unwrap();
+    let queued = neural.run(Urgency::Background, Logged::new('b', PIECES, &log));
+    std::thread::sleep(HELD);
+    open_gate.send(()).unwrap();
+    first.wait(WAIT).unwrap().unwrap();
+    queued.wait(WAIT).unwrap().unwrap();
+    // Последний шаг кусков не отправляет, а только отдаёт ответ.
+    let steps = i64::from(PIECES) + 1;
+    let records = journal.last(WAIT);
+    let whole = |record: &Record, name: &str| match record.value(name).map(|value| value.number) {
+        Some(Number::Whole(number)) => number,
+        other => panic!("{name}: {other:?}"),
+    };
+    let mut told = records.records().filter(|record| {
+        record.is(&JOB) && record.phase == Phase::Begin && whole(record, "pieces") == steps
+    });
+    let told = told.next().expect("о задании ни слова");
+    assert_eq!((whole(&told, "urgency"), whole(&told, "result")), (2, 1));
+    assert!(whole(&told, "waited") >= HELD.as_nanos() as i64);
 }

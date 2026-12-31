@@ -126,16 +126,27 @@ impl Direct {
     }
 
     pub(super) fn page(&mut self, variant: VariantId, query: &str, input: Value) -> Value {
+        self.page_of(variant, query, input, None).0
+    }
+
+    /// Одна страница списка и то, откуда читать следующую.
+    pub(super) fn page_of(
+        &mut self,
+        variant: VariantId,
+        query: &str,
+        input: Value,
+        page: Option<protocol::Page>,
+    ) -> (Value, Option<String>) {
         let read = Read {
             query: query.to_owned(),
             input,
             place: Place::root(variant),
             state: Default::default(),
             at: None,
-            page: None,
+            page,
         };
         match self.ask(Request::Read(read)) {
-            Ok(ServerMessage::Page { page, .. }) => page.items,
+            Ok(ServerMessage::Page { page, .. }) => (page.items, page.next),
             other => panic!("ждали страницу {query}: {other:?}"),
         }
     }

@@ -367,7 +367,7 @@ fn the_last_orders_are_carried_out_and_strangers_are_refused() {
     act(&home, curve("First", Easing::Hold, IfTaken::Refuse)).unwrap();
     // Соседняя программа как раз пишет этот файл.
     let theirs = FileLock::take(&curve_file(&folder)).unwrap();
-    home.ask_as_owner(curve("Last", spring(0.4), IfTaken::Refuse));
+    home.ask_as_owner(Cause::kernel(), curve("Last", spring(0.4), IfTaken::Refuse));
     home.stop_accepting();
     let refused = act(&home, curve("Late", Easing::Hold, IfTaken::Refuse));
     assert_eq!(refused, Err(NotDone::Ending));
@@ -394,7 +394,10 @@ fn a_silent_disk_does_not_keep_the_program() {
     let home = ShelvesHome::in_folder(folder.path());
     curves(&home);
     let _theirs = FileLock::take(&curve_file(&folder)).unwrap();
-    home.ask_as_owner(curve("Last", Easing::Hold, IfTaken::Refuse));
+    home.ask_as_owner(
+        Cause::kernel(),
+        curve("Last", Easing::Hold, IfTaken::Refuse),
+    );
     let began = std::time::Instant::now();
     assert!(!home.finish(&|| true));
     assert!(began.elapsed() < Duration::from_secs(10));
@@ -427,7 +430,10 @@ fn the_hands_work_without_a_window() {
             std::thread::sleep(Duration::from_millis(2));
         }
     };
-    let ticket = home.ask_as_owner(curve("Mine", Easing::Hold, IfTaken::Refuse));
+    let ticket = home.ask_as_owner(
+        Cause::kernel(),
+        curve("Mine", Easing::Hold, IfTaken::Refuse),
+    );
     let answer = std::cell::RefCell::new(None);
     wait("ответ", &|| {
         *answer.borrow_mut() = home.take_answer();

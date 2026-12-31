@@ -34,6 +34,7 @@ impl Rounds {
                 unix_milliseconds: 0,
             },
             holds: Default::default(),
+            missed: Default::default(),
         };
         let signal = Signal {
             kind: TriggerKind::Error,

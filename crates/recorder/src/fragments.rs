@@ -76,10 +76,13 @@ impl fmt::Display for PinRefused {
 
 impl std::error::Error for PinRefused {}
 
-struct Hold {
-    id: FragmentId,
-    period: Period,
-    is_kept: bool,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hold {
+    pub id: FragmentId,
+    pub fired: Fired,
+    pub period: Period,
+    /// Держится, пока не освободят: такое хранят и на диске.
+    pub is_kept: bool,
 }
 
 /// Интервалы, которые нельзя удалять ни с диска, ни из захваченного.
@@ -99,6 +102,20 @@ impl Holds {
 
     fn release(&self, id: FragmentId) {
         self.list().retain(|hold| hold.id != id);
+    }
+
+    pub fn has(&self, id: FragmentId) -> bool {
+        self.list().iter().any(|hold| hold.id == id)
+    }
+
+    /// Те, что не уступают места.
+    pub fn kept(&self) -> Vec<Hold> {
+        let list = self.list();
+        list.iter().filter(|hold| hold.is_kept).copied().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list().is_empty()
     }
 
     /// Нужно ли это время хоть одному фрагменту.
@@ -254,6 +271,7 @@ impl Shelf {
             fired.kind == TriggerKind::Manual || settings.triggers.when_full == WhenFull::KeepAll;
         let hold = Hold {
             id,
+            fired,
             period,
             is_kept,
         };

@@ -36,6 +36,8 @@ mod personal_home;
 mod preferences;
 /// Слова к причинам отказа: одни и те же в окне и без него.
 mod refusal_words;
+// Проверка сохранённого отчёта о беде без окна.
+mod report_check;
 // Сборка сцены сценарием без окна.
 /// Просьбы и события файла проекта.
 mod saving;
@@ -112,6 +114,9 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         }
         if flag == serve::CONNECTORS_FLAG {
             return serve::manage_connectors(rest);
+        }
+        if flag == report_check::FLAG {
+            return Ok(report_check::run(rest));
         }
     }
     // И так же считают впрок то, чему нужен свежий процесс.

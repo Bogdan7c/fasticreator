@@ -1,11 +1,12 @@
 //! Ресурс `project.frame`: кадр подтверждённого проекта.
 use super::{
-    ServingLimits, input,
+    ServingLimits, input, journal,
     montages::{Lacking, Montages, Need},
     studio::{Craft, go_on},
     workshop::Kit,
 };
 use crate::{
+    black_box::{FrameClient, Witness},
     frame_look::FrameLook,
     model::project::{FrameFormat, Place, Project, SequenceId},
     plan::Purpose,
@@ -35,6 +36,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+use trace::FrameTrace;
 
 pub(super) const FRAME: &str = "project.frame";
 
@@ -202,6 +204,10 @@ pub(super) struct FrameOrder {
     quality: Quality,
     if_lacking: IfLacking,
     handing: Handing,
+    /// Чёрный ящик снимает такой кадр, только если об этом просил тот же клиент или у программы нет окна.
+    witness: Witness,
+    /// Кто просит: по этому снимок потом отличат от того, что видел человек.
+    asked: FrameClient,
 }
 
 /// Каким путём отдать кадр.
@@ -217,6 +223,7 @@ enum Handing {
 pub(super) fn order(
     wanted: &Wanted<'_>,
     limits: &ServingLimits,
+    witness: Witness,
 ) -> Result<(u64, FrameOrder), Refusal> {
     let input: FrameInput = input::read(wanted.input)?;
     let handing = wanted
@@ -250,6 +257,11 @@ pub(super) fn order(
         quality: input.quality,
         if_lacking: input.if_lacking,
         handing,
+        witness,
+        asked: FrameClient {
+            client: wanted.client,
+            variant: wanted.frozen.variant,
+        },
     };
     Ok((bytes, order))
 }
@@ -319,9 +331,12 @@ impl Craft for FrameCraft {
         let mut lacking = Lacking::of(&montage, shown);
         lacking.note_prepared(&print.lacking);
         let size = size_of(timeline.canvas, order.within, order.handing)?;
-        let tools = self.tools.get_or_insert_with(|| Tools {
-            renderer: FrameRenderer::new(kit.gpu.clone(), RenderPace::Offline),
-            handout: None,
+        let tools = self.tools.get_or_insert_with(|| {
+            order.witness.describe_card(&kit.gpu);
+            Tools {
+                renderer: FrameRenderer::new(kit.gpu.clone(), RenderPace::Offline),
+                handout: None,
+            }
         });
         if !lacking.is_empty() {
             self.montages.look_again(&kit);
@@ -330,8 +345,15 @@ impl Craft for FrameCraft {
         }
         order.if_lacking.check(&lacking)?;
         go_on(stop)?;
+        let trace = FrameTrace::ordered(None);
+        let drawing = journal::drawing(trace, shown.start, revision);
+        let captures = order.witness.captures();
+        tools.renderer.work_for(trace);
+        tools.renderer.snap_next(captures.order_for(order.asked));
         let frame = tools.renderer.render(timeline, shown.start, size);
-        let frame = frame.map_err(|error| input::engine_failed(&error))?;
+        let mut frame = frame.map_err(|error| input::engine_failed(&error))?;
+        drawing.end();
+        captures.client_got(frame.snaps.take(), order.asked);
         // Клип, который не нарисовался, кадра не отменяет, но промолчать о нём нельзя.
         for issue in &frame.issues {
             eprintln!("Кадр для клиента без клипа {}: {}", issue.clip, issue.error);

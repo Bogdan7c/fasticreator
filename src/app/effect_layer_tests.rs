@@ -211,6 +211,8 @@ fn deleting_layers_leaves_no_empty_tracks() {
     // Средний слой: номера смыкаются.
     let middle = window.state().document().tracks()[1].clips()[0].id();
     window.state_mut().state.select_clip(middle);
+    // Удаляют только то, что уже показали выбранным.
+    window.step();
     window.key_press(egui::Key::Delete);
     window.step();
     window.step();
@@ -218,6 +220,7 @@ fn deleting_layers_leaves_no_empty_tracks() {
 
     let rest: Vec<_> = layers(window.state()).iter().map(|it| it.id()).collect();
     window.state_mut().state.set_selection(&rest, false);
+    window.step();
     window.key_press(egui::Key::Delete);
     window.step();
     window.step();

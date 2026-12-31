@@ -6,7 +6,10 @@
 //! | `stand` | Четыре исполнителя и наблюдатель за их ядрами |
 //! | `speaker` | Как просит программа |
 //! | `start` | С какого проекта начинают |
-//! | `compare` | Что сравнивают и с какими допусками |
+//! | `compare` | Что сравнивают; `compare_tests` — что испорченное сравнитель замечает |
+//! | `eye` | Наблюдатель: чем он читает |
+//! | `numbers` | Номера, свои у каждого прогона, в порядковые |
+//! | `shelf` | Что лежит на полках и с чем связана графика |
 //! | `intents` | Сами намерения |
 //! | `process` | Три намерения ещё и через отдельный процесс службы: файл байт в байт |
 //! | `coverage` | Что не сравнивается: список в `uncovered.txt` только убывает |
@@ -22,10 +25,14 @@ use crate::test_support::DirectEdits as _;
 use protocol::VariantId;
 
 mod compare;
+mod compare_tests;
 mod coverage;
+mod eye;
 mod intents;
+mod numbers;
 #[cfg(unix)]
 mod process;
+mod shelf;
 mod speaker;
 mod stand;
 mod start;

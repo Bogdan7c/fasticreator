@@ -3,7 +3,7 @@
 use crate::{events::Cause, leases::LeaseEnd, reasons};
 use protocol::{
     ClientId, EventNumber, Gap, Job, JobState, OperationId, QuestionId, Refusal, ResourceId,
-    Revision,
+    Revision, VariantId,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 use trace::{Label, Level, Subsystem, Value};
@@ -32,6 +32,8 @@ static RETURNED: Label = Label::new(Subsystem::Clients, Level::Telemetry, "clien
     .with_values(&["resource", "why"]);
 static REPEATED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.repeated").with_values(&["client"]);
+static RECEIVED: Label =
+    Label::new(Subsystem::Commands, Level::Telemetry, "commands.received").with_values(&["client"]);
 static APPLIED: Label =
     Label::new(Subsystem::Commands, Level::Events, "commands.applied").with_values(&["client"]);
 static UNDONE: Label =
@@ -64,6 +66,11 @@ fn origin(client: Option<ClientId>, operation: Option<&OperationId>) -> Option<t
 
 fn number(client: ClientId) -> Value {
     Value::count(client.0)
+}
+
+/// Заказчика может и не быть: тогда ноль, у клиентов такого номера нет.
+fn of_client(client: Option<ClientId>) -> Value {
+    Value::count(client.map_or(0, |client| client.0))
 }
 
 pub(crate) fn joined(client: ClientId, connection: u64) {
@@ -110,7 +117,7 @@ pub(crate) fn answer_ended(client: ClientId, question: QuestionId) {
 pub(crate) fn refused(cause: &Cause, refusal: &Refusal) {
     trace::event(&REFUSED)
         .caused_by(origin(cause.client, cause.operation.as_ref()))
-        .value(Value::count(cause.client.map_or(0, |client| client.0)))
+        .value(of_client(cause.client))
         .value(Value::code(refusal.code as i64))
         .send();
 }
@@ -145,20 +152,42 @@ pub(crate) fn repeated(client: ClientId, operation: &OperationId) {
         .send();
 }
 
-/// Вышла версия документа.
-pub(crate) fn applied(client: ClientId, operation: &OperationId, revision: Revision) {
-    released(&APPLIED, client, operation, revision);
+/// Просьба пришла: отсюда считают, сколько ждали ответа и картинки.
+pub(crate) fn received(client: ClientId, operation: &OperationId) {
+    trace::event(&RECEIVED)
+        .about(operation_number(client, operation))
+        .value(number(client))
+        .send();
 }
 
-pub(crate) fn undone(client: ClientId, operation: &OperationId, revision: Revision) {
-    released(&UNDONE, client, operation, revision);
+/// Вышла версия документа в этой ветке.
+pub(crate) fn applied(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
+    released(&APPLIED, (Some(client), Some(operation)), None, at);
 }
 
-fn released(label: &'static Label, client: ClientId, operation: &OperationId, revision: Revision) {
+/// Версию принесла готовая работа. Просьба за ней та же, что и за самой работой, но между собой их связывает только этот номер. Работу могла
+/// завести и сама программа: тогда ни заказчика, ни просьбы у версии нет.
+pub(crate) fn applied_by_job(job: protocol::JobId, cause: &Cause, at: (VariantId, Revision)) {
+    let customer = (cause.client, cause.operation.as_ref());
+    released(&APPLIED, customer, Some(trace::JobId::new(job.0)), at);
+}
+
+pub(crate) fn undone(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
+    released(&UNDONE, (Some(client), Some(operation)), None, at);
+}
+
+fn released(
+    label: &'static Label,
+    (client, operation): (Option<ClientId>, Option<&OperationId>),
+    job: Option<trace::JobId>,
+    (variant, revision): (VariantId, Revision),
+) {
     trace::event(label)
         .about(trace::RevisionId::new(revision.0))
-        .caused_by(operation_number(client, operation))
-        .value(number(client))
+        .about(trace::VariantId::new(variant.0))
+        .caused_by(origin(client, operation))
+        .caused_by(job)
+        .value(of_client(client))
         .send();
 }
 
@@ -182,6 +211,7 @@ pub(crate) fn session_damaged() {
 pub(crate) fn opened(revision: Revision) {
     trace::event(&OPENED)
         .about(trace::RevisionId::new(revision.0))
+        .about(trace::VariantId::new(VariantId::MAIN.0))
         .send();
 }
 

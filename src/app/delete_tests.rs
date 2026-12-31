@@ -42,10 +42,14 @@ use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
 use sound::{Anchor, Beat};
 
+mod collapsed;
 mod elsewhere;
 mod let_go;
 mod out_of_sight;
 mod placed;
+mod same_frame;
+mod twins;
+mod unseen;
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 

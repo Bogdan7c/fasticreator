@@ -104,6 +104,8 @@ pub struct UiState {
     pub last_notice: Option<String>,
     /// Подробность к нему: видна, когда на сообщение наведут мышь. В самой строке места мало.
     notice_detail: Option<String>,
+    /// Идёт ли запись дороже обычной. Знак об этом виден всегда, а не только на странице «Diagnostics».
+    pub is_recording_deeply: bool,
     /// Доля сделанного, пока считается баланс звука.
     pub balance_progress: Option<f32>,
     /// Очистка голоса выбранных клипов, у которых она ещё не готова.
@@ -303,6 +305,8 @@ impl UiState {
             drawing_problems: _,
             motion_sound: _,
             transcript: _,
+            // Знак глубокой записи: пишет редактор, а не проект.
+            is_recording_deeply: _,
         } = self;
         library.clear_card();
         timeline.forget_project();
@@ -454,6 +458,7 @@ impl UiState {
     pub fn notify(&mut self, text: impl Into<String>) {
         // Заменяем прошлое сообщение актуальным результатом последнего действия.
         self.last_notice = Some(text.into());
+        super::journal::noticed();
         self.notice_detail = None;
         self.notice_since = None;
     }

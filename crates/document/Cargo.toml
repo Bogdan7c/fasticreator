@@ -9,7 +9,7 @@ license.workspace = true
 
 [features]
 # Средства тестов для других крейтов: временная папка, готовые документы и правки мимо команд.
-test-support = []
+test-support = ["free-place/test-support"]
 
 [dependencies]
 # Профили камер: документ хранит, чем снят файл.

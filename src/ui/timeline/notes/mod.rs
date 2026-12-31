@@ -27,6 +27,7 @@ use crate::{
     },
     state::{UiState, last_choice::LastChoice},
     timeline::{layout::TimelineFrame, note_rows::step_from, view::TimelineView},
+    widgets::control::Availability,
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use plot::Plot;
@@ -74,6 +75,14 @@ struct Score<'a> {
 }
 
 impl Score<'_> {
+    /// Можно ли менять узор: на закрытой дорожке его только смотрят.
+    fn availability(&self) -> Availability {
+        match self.is_locked {
+            true => Availability::disabled(LOCKED),
+            false => Availability::enabled(),
+        }
+    }
+
     fn edit(&self, edit: PatternEdit) -> EditorCommand {
         EditorCommand::EditPattern {
             pattern: self.pattern,

@@ -1,7 +1,13 @@
 //! Фоновая работа чёрного ящика: разбор рассказов и запись отчёта. Окно только просит и забирает ответы.
 
-use super::{evidence::Report, incident::Told, signals};
-use recorder::{Cancel, ExportError, Fired, FlightRecorder, Folders, FragmentId};
+use super::{
+    incident::Told,
+    journey::{self, Opened},
+    papers::Papers,
+    report::ReportDraft,
+    signals,
+};
+use recorder::{Cancel, Fired, FlightRecorder, FragmentId, FragmentNotReady};
 use std::{
     io,
     path::PathBuf,
@@ -19,23 +25,36 @@ pub enum ReportRefusal {
     /// По этому пути уже что-то лежит: отчёт ничего не затирает.
     TargetIsTaken,
     /// Фрагмент освобождён или его время ещё не закончилось.
-    Unavailable,
+    Unavailable(FragmentNotReady),
+    /// Выбрано больше, чем разрешено настройкой.
+    TooLarge {
+        limit_bytes: u64,
+    },
     Failed(String),
 }
 
 pub(super) enum Job {
     Read(Vec<(FragmentId, Fired)>),
-    Save {
+    /// Человек открыл происшествие: нужен его путь.
+    Open(FragmentId, Fired),
+    /// Собрать черновик отчёта: на диск это ничего не пишет.
+    Prepare {
         id: FragmentId,
+        story: String,
+    },
+    Save {
+        draft: Box<ReportDraft>,
         target: PathBuf,
-        report: Report,
     },
 }
 
 pub(super) enum Answer {
     /// `None` — рассказа об этом фрагменте получить нельзя.
     Read(Vec<(FragmentId, Option<Told>)>),
-    Saved(Result<PathBuf, ReportRefusal>),
+    Opened(FragmentId, Opened),
+    Prepared(Result<Box<ReportDraft>, ReportRefusal>),
+    /// Черновик возвращается, если записать его не вышло: выбирать заново не придётся.
+    Saved(Result<PathBuf, (ReportRefusal, Box<ReportDraft>)>),
 }
 
 pub(super) struct Desk {
@@ -47,7 +66,7 @@ pub(super) struct Desk {
 }
 
 impl Desk {
-    pub fn open(flight: Arc<FlightRecorder>) -> io::Result<Self> {
+    pub fn open(flight: Arc<FlightRecorder>, papers: Papers) -> io::Result<Self> {
         let (jobs, asked) = mpsc::channel();
         let (answer, answers) = mpsc::channel();
         let (leaving, finished) = mpsc::channel::<()>();
@@ -56,7 +75,7 @@ impl Desk {
         thread::Builder::new()
             .name("black-box-desk".into())
             .spawn(move || {
-                serve(&flight, &asked, &answer, &cancelled);
+                serve((&flight, &papers), &asked, &answer, &cancelled);
                 // Порядок важен: знак «вышел» подаётся, только когда рекордер уже отпущен, иначе
                 // остановка не смогла бы забрать его себе и дописать журнал.
                 drop(flight);
@@ -87,7 +106,12 @@ impl Desk {
     }
 }
 
-fn serve(flight: &FlightRecorder, asked: &Receiver<Job>, answer: &Sender<Answer>, cancel: &Cancel) {
+fn serve(
+    (flight, papers): (&FlightRecorder, &Papers),
+    asked: &Receiver<Job>,
+    answer: &Sender<Answer>,
+    cancel: &Cancel,
+) {
     let signals = signals::table();
     for job in asked {
         let reply = match job {
@@ -100,33 +124,23 @@ fn serve(flight: &FlightRecorder, asked: &Receiver<Job>, answer: &Sender<Answer>
                     })
                     .collect(),
             ),
-            Job::Save { id, target, report } => {
-                Answer::Saved(save(flight, id, target, report, cancel))
+            Job::Open(id, fired) => {
+                let story = flight.fragment(id);
+                let told = story.map(|story| Opened::Told(journey::read(&story, fired)));
+                Answer::Opened(id, told.unwrap_or(Opened::Gone))
             }
+            Job::Prepare { id, story } => {
+                let draft = ReportDraft::prepare((flight, papers), id, story, cancel);
+                Answer::Prepared(draft.map(Box::new))
+            }
+            Job::Save { draft, target } => Answer::Saved(match draft.save(&target, cancel) {
+                Ok(saved) => Ok(saved.path),
+                Err(refusal) => Err((refusal, draft)),
+            }),
         };
         // Некому отвечать — редактор закрывается.
         if answer.send(reply).is_err() {
             return;
         }
-    }
-}
-
-fn save(
-    flight: &FlightRecorder,
-    id: FragmentId,
-    target: PathBuf,
-    report: Report,
-    cancel: &Cancel,
-) -> Result<PathBuf, ReportRefusal> {
-    let draft = flight
-        .draft(id, Arc::new(report))
-        .map_err(|error| match error {
-            recorder::DraftError::Fragment(_) => ReportRefusal::Unavailable,
-            error => ReportRefusal::Failed(error.to_string()),
-        })?;
-    match draft.export(&target, &Folders, cancel) {
-        Ok(exported) => Ok(exported.path),
-        Err(ExportError::TargetIsTaken) => Err(ReportRefusal::TargetIsTaken),
-        Err(error) => Err(ReportRefusal::Failed(error.to_string())),
     }
 }

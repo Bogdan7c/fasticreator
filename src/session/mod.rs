@@ -119,8 +119,12 @@ pub fn start(
     let run = SystemIdentities.fresh().to_string();
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let works = Arc::clone(&engine.works.port);
-    let mut all_actions: Vec<Arc<dyn Actions>> =
-        vec![actions.clone(), engine.exports.clone(), works.clone()];
+    let mut all_actions: Vec<Arc<dyn Actions>> = vec![
+        actions.clone(),
+        engine.exports.clone(),
+        engine.diagnostics.clone(),
+        works.clone(),
+    ];
     all_actions.extend(program.actions);
     let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone(), works];
     all_readings.extend(program.readings);

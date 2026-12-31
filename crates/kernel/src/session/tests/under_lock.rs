@@ -6,7 +6,7 @@ use document::model::{ids::ClipId, project::LinkPolicy};
 use protocol::{
     Ask, DocumentState, GestureId, GestureStep, Read, Subscribe, Topic, Unit, VariantId,
 };
-use std::time::SystemTime;
+use std::{sync::Mutex, time::SystemTime};
 
 /// Три тысячи клипов, восемь клиентов, полная история, жесты поверх чужих правок, споры, чтения, отмены, сохранение, уход
 /// чужих и другой проект — всё, что сессия умеет, хотя бы по разу. Каждый вход под замок сам проверил, что документа внутри
@@ -201,4 +201,39 @@ fn a_walk_under_the_lock_is_noticed() {
         let document = inside.branches.main().editor.confirmed_document();
         document.touched_since(document)
     });
+}
+
+/// Чужое, которое, уходя, берётся за замок того, кто спросил.
+struct Grabby(Arc<Mutex<u32>>);
+
+impl Drop for Grabby {
+    fn drop(&mut self) {
+        // Ждать здесь значило бы зависнуть навсегда; `try_lock` превращает зависание в число.
+        if let Ok(mut taken) = self.0.try_lock() {
+            *taken += 1;
+        }
+    }
+}
+
+/// О прошлом спрашивают посреди прохода рекордера, под его замком. Ничего чужого сессия при этом не отпускает: иначе оно могло бы
+/// позвать рекордер и ждать его вечно. Отпустит следующий обычный вход.
+#[test]
+fn a_look_at_the_past_frees_nothing_that_is_not_its_own() {
+    let history = HistoryLimits::default();
+    let table = Table::new(FixtureId::ManyClips, history, Arc::new(NothingHere));
+    let recorder = Arc::new(Mutex::new(0));
+    let left = Grabby(Arc::clone(&recorder));
+    table.session.0.lock.enter().spent.leave(left);
+    let held = recorder.lock().unwrap();
+    let past = table.host.whole_ago(Duration::ZERO);
+    assert!(past.is_exact);
+    assert_eq!(
+        Arc::strong_count(&recorder),
+        2,
+        "чужое отпустили под замком"
+    );
+    drop(held);
+    table.host.revision();
+    assert_eq!(Arc::strong_count(&recorder), 1);
+    assert_eq!(*recorder.lock().unwrap(), 1);
 }

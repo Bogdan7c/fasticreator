@@ -49,17 +49,21 @@ fn what_the_person_lets_go_gives_way_to_what_is_still_lit() {
         state.choose_keys(vec![key(clip)]);
         assert_eq!(state.last_choice(), LastChoice::Keys);
     };
-    let roads: [fn(&mut UiState, ClipId); 3] = [
+    let roads: [fn(&mut UiState, ClipId); 2] = [
         |state, clip| state.toggle_key(key(clip)),
         |state, _| state.leave_keys(),
-        // Свёрнутые ряды выбранных ключей не прячут: в них ничего не выбрано.
-        |state, _| state.toggle_key_panel(),
     ];
     for (road, let_go) in roads.into_iter().enumerate() {
         chosen(&mut state);
         let_go(&mut state, clip);
         assert_eq!(state.last_choice(), LastChoice::Clips, "дорога {road}");
     }
+
+    // Свернуть ряды — не снять выбор: выбран по-прежнему ключ, а не клип под ним.
+    chosen(&mut state);
+    state.toggle_key_panel();
+    assert_eq!(state.last_choice(), LastChoice::Keys);
+    state.toggle_key_panel();
 
     let note = NoteId::from_value(3);
     let roads: [fn(&mut UiState, NoteId); 2] = [

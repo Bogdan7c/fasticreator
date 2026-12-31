@@ -60,6 +60,9 @@ fn roads(kind: Kind) -> &'static [Road] {
         Kind::Transition | Kind::Marker | Kind::Range | Kind::TableCells => &[NO_TIMELINE],
         Kind::Keys => &[
             NO_TIMELINE,
+            ("свернули ряды", |bench| {
+                bench.app().state.toggle_key_panel();
+            }),
             ("открыли другую кривую", |bench| {
                 let clip = bench.hosts.path;
                 let parameter = StyleParameter::Rotation.into();
@@ -127,6 +130,7 @@ impl Bench {
             ..app.workspace.memory().scopes
         };
         app.workspace.set_scopes(scopes);
+        app.state.timeline.keys.open();
         app.state.timeline.keys.view = KeyView::Keys;
         app.state.timeline.notes.choices.open = true;
         app.state.library.query.search.clear();
@@ -153,19 +157,6 @@ fn delete_leaves_alone_what_is_out_of_sight() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// Щёлкнули и тут же нажали Delete: подсветить выбранное ещё не успели, но выбрал его человек, и стирают его.
-#[test]
-fn delete_does_not_wait_until_the_choice_is_drawn() {
-    let mut bench = Bench::new();
-    for kind in [Kind::Marker, Kind::Card] {
-        let (own, hosts) = (row(kind), bench.hosts);
-        let was = (own.count)(bench.app(), &hosts);
-        (own.choose)(&mut bench);
-        bench.window.press_at_once(Key::Delete);
-        assert_eq!((own.count)(bench.app(), &hosts), was - 1, "{kind:?}");
-    }
 }
 
 /// Вырезать невидимое тоже нельзя: клипы целы, а окно говорит почему.

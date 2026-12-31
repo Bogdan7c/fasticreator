@@ -1,5 +1,9 @@
 //! Куда ложатся файлы. Порт нужен, чтобы полный, медленный или отключённый диск проверялся без него, а
 //! платформа со своим хранилищем приносила своё.
+mod regular;
+
+pub use regular::{Links, open as open_regular};
+
 use std::{
     fs::{self, File, TryLockError},
     io::{self, Read, Write},
@@ -34,10 +38,11 @@ pub trait Storage: Send {
     /// Занимает папку для записи. У журнала один пишущий: только так квота верна, а очистка не стирает файл,
     /// в который кто-то ещё пишет. Не ждёт. Чтению папка не нужна и занятая.
     fn claim(&mut self) -> io::Result<Claim>;
-    /// Папки ещё нет — пусто, а не ошибка.
+    /// Обычные файлы папки: ни ссылок, ни каналов, ни вложенных папок здесь нет. Папки ещё нет — пусто, а не ошибка.
     fn files(&mut self) -> io::Result<Vec<StoredFile>>;
     /// Заводит новый файл и, если надо, саму папку. Существующий файл не затирает.
     fn create(&mut self, name: &str) -> io::Result<Box<dyn Sink>>;
+    /// Не обычный файл — отказ: идти по ссылке и ждать на канале здесь нельзя.
     fn open(&mut self, name: &str) -> io::Result<Box<dyn Read>>;
     fn remove(&mut self, name: &str) -> io::Result<()>;
     /// Сколько места осталось на носителе. `None` — хранилище не говорит.
@@ -52,10 +57,13 @@ pub trait Storages: Send + Sync {
     fn folder(&self, path: &Path) -> io::Result<Box<dyn Storage>>;
     /// Есть ли по этому пути хоть что-нибудь.
     fn is_taken(&self, path: &Path) -> io::Result<bool>;
-    /// Переименовывает готовую папку одним действием: видно её либо целиком, либо никак.
+    /// Заводит новую папку. Такая уже есть, чья бы она ни была, — отказ [`AlreadyExists`](io::ErrorKind::AlreadyExists).
+    fn create_folder(&self, path: &Path) -> io::Result<Box<dyn Storage>>;
+    /// Переименовывает готовую папку одним действием: видно её либо целиком, либо никак. Место занято — тот же отказ, и занявшее его
+    /// цело.
     fn publish(&self, ready: &Path, target: &Path) -> io::Result<()>;
-    /// Убирает папку со всем содержимым. Её нет — уже хорошо.
-    fn discard(&self, path: &Path) -> io::Result<()>;
+    /// Убирает пустую папку. Её нет — уже хорошо, а с содержимым — отказ: чужого рекордер не стирает.
+    fn remove_empty(&self, path: &Path) -> io::Result<()>;
 }
 
 /// Обычные файлы системы.
@@ -105,9 +113,7 @@ const LOCK: &str = "recorder.lock";
 impl Storage for Folder {
     fn claim(&mut self) -> io::Result<Claim> {
         fs::create_dir_all(&self.0)?;
-        let mut options = File::options();
-        options.write(true).create(true).truncate(false);
-        let lock = options.open(self.0.join(LOCK))?;
+        let lock = regular::open_or_create(&self.0.join(LOCK))?;
         match lock.try_lock() {
             Ok(()) => Ok(Claim::Ours(Box::new(lock))),
             Err(TryLockError::WouldBlock) => Ok(Claim::Busy),
@@ -127,7 +133,7 @@ impl Storage for Folder {
         let mut files = Vec::new();
         for file in folder {
             let file = file?;
-            // Файл мог исчезнуть между перечислением и вопросом о нём.
+            // Файл мог исчезнуть между перечислением и вопросом о нём. О ссылке здесь спрашивают её саму.
             let Some(about) = if_missing(file.metadata().map(Some), None)? else {
                 continue;
             };
@@ -149,7 +155,7 @@ impl Storage for Folder {
     }
 
     fn open(&mut self, name: &str) -> io::Result<Box<dyn Read>> {
-        Ok(Box::new(File::open(self.path(name)?)?))
+        Ok(Box::new(regular::open(&self.path(name)?, Links::Refuse)?))
     }
 
     fn remove(&mut self, name: &str) -> io::Result<()> {
@@ -166,11 +172,20 @@ impl Storages for Folders {
         path.try_exists()
     }
 
-    fn publish(&self, ready: &Path, target: &Path) -> io::Result<()> {
-        fs::rename(ready, target)
+    fn create_folder(&self, path: &Path) -> io::Result<Box<dyn Storage>> {
+        if let Some(around) = path.parent() {
+            fs::create_dir_all(around)?;
+        }
+        fs::create_dir(path)?;
+        self.folder(path)
     }
 
-    fn discard(&self, path: &Path) -> io::Result<()> {
-        if_missing(fs::remove_dir_all(path), ())
+    fn publish(&self, ready: &Path, target: &Path) -> io::Result<()> {
+        // Прежнее имя остаётся рядом только у файла, а здесь папка.
+        free_place::settle(ready, target).map(drop)
+    }
+
+    fn remove_empty(&self, path: &Path) -> io::Result<()> {
+        if_missing(fs::remove_dir(path), ())
     }
 }

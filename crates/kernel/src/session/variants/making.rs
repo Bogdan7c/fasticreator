@@ -179,6 +179,7 @@ impl Inside {
             made_by,
             base: Base::new(base, branch.revision(), at),
             branch,
+            grown_at: now.running,
         };
         self.branches.add(variant, grown);
         let made = self.describe_variant(link, variant, now)?;
@@ -302,11 +303,13 @@ impl Inside {
         self.check_no_own_hand_in(variant)?;
         self.end_gestures_in(variant, now);
         self.let_go_of_the_base(variant);
-        let Some(gone) = self.branches.remove(variant) else {
+        let Some(gone) = self.branches.remove(variant, now.running) else {
             return Err(no_such(variant).into());
         };
         self.move_out_of(variant, gone.parent);
         self.spent.leave(gone);
+        let former = self.branches.forget_gone(now.running);
+        self.spent.leave_all(former);
         self.hub.drop_variant(variant, now);
         let body = EventBody::VariantsChanged {
             variant,
@@ -365,7 +368,7 @@ impl Inside {
         }
         self.stand_in(link, variant);
         if self.is_owner(link) {
-            self.branches.show(variant);
+            self.branches.show(variant, now.running);
         }
         let body = EventBody::Acted {
             action: action.to_owned(),

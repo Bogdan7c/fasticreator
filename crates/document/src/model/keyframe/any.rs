@@ -20,6 +20,31 @@ pub enum TrackRef<'a> {
     Path(&'a KeyframeTrack<PathPoint>),
 }
 
+/// Что стало с ключами, неотличимыми от названного: с тем же значением и плавностью. Своего номера у ключа нет, и только по местам
+/// таких же видно, мог ли на его время переехать другой.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Twins {
+    /// На каком-то из прежних мест такого ключа больше нет.
+    pub has_left: bool,
+    /// Такой ключ стоит там, где прежде не стоял.
+    pub has_arrived: bool,
+}
+
+fn twins<V: PartialEq>(now: &[Keyframe<V>], was: &[Keyframe<V>], at: Time) -> Option<Twins> {
+    let named = was.iter().find(|key| key.at == at)?;
+    let is_twin = |key: &&Keyframe<V>| key.value == named.value && key.easing == named.easing;
+    // Ключи на дорожке идут по времени, и хватает одного прохода по обеим.
+    let covers = |all: &[Keyframe<V>], part: &[Keyframe<V>]| {
+        let mut places = all.iter().filter(is_twin).map(|key| key.at);
+        let mut needed = part.iter().filter(is_twin).map(|key| key.at);
+        needed.all(|at| places.any(|own| own == at))
+    };
+    Some(Twins {
+        has_left: !covers(now, was),
+        has_arrived: !covers(was, now),
+    })
+}
+
 /// Одно и то же действие с дорожкой любого вида.
 macro_rules! with_track {
     ($self:ident, $track:ident => $action:expr, $shown:ident) => {
@@ -77,6 +102,16 @@ impl TrackRef<'_> {
                 .key_at(at)
                 .is_some_and(|key| other.key_at(at) == Some(key)),
             _ => false,
+        }
+    }
+
+    /// Двойники ключа, который стоял в миг `at` на дорожке `was`. `None` — там ключа не было или дорожки разного вида.
+    pub fn twins_since(self, was: TrackRef<'_>, at: Time) -> Option<Twins> {
+        match (self, was) {
+            (Self::Numbers(now), TrackRef::Numbers(was)) => twins(now.keys(), was.keys(), at),
+            (Self::Knob(now), TrackRef::Knob(was)) => twins(now.keys(), was.keys(), at),
+            (Self::Path(now), TrackRef::Path(was)) => twins(now.keys(), was.keys(), at),
+            _ => None,
         }
     }
 

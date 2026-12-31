@@ -5,6 +5,7 @@ use super::{
     records::{Record, Records},
 };
 use crate::cache_folder::{cache_folder, share_cache_home};
+use crate::journal::{self, Helper, HelperIs};
 use effect_catalog::Effect;
 use media_engine::Gpu;
 use std::{
@@ -56,8 +57,16 @@ impl HelperJudge {
             }
             Some(Record::Started) | None => {}
         }
-        self.run_helper(effect)?;
-        match self.records.read(fingerprint)? {
+        let story = journal::helper(Helper::EffectTrial);
+        let ran = self.run_helper(effect);
+        let record = ran.and_then(|()| self.records.read(fingerprint));
+        // Отказать незнакомому эффекту — тоже сделанная работа. Плохо, когда помощник не сказал ничего, не запустился или итог его
+        // не прочесть: о каждом таком случае сказано раньше, чем ошибка уйдёт дальше.
+        story.is_over(match &record {
+            Ok(Some(Record::Finished(_))) => HelperIs::Done,
+            Ok(Some(Record::Started) | None) | Err(_) => HelperIs::Failed,
+        });
+        match record? {
             Some(Record::Finished(outcome)) => Ok(outcome),
             Some(Record::Started) => self.interrupted(effect),
             None => Err(std::io::Error::other("the checker did not start")),

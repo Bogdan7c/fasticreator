@@ -1,6 +1,9 @@
 //! Звук, музыка и правки по речи.
 use super::*;
-use crate::app::{speech_edit_tests::click_word, transcript_tests};
+use crate::{
+    app::{speech_edit_tests::click_word, transcript_tests},
+    model::performance::Performance,
+};
 use media_engine::{
     test_support::spoken,
     transcript::{SpeechProgress, Transcripts},
@@ -8,7 +11,16 @@ use media_engine::{
 use model_store::Presence;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&MUTE, &TEMPO, &CUT_WORD];
+pub(super) const ALL: &[&Intent] = &[
+    &MUTE,
+    &BALANCE,
+    &TEMPO,
+    &METER,
+    &PATTERN_NAME,
+    &PATTERN_LENGTH,
+    &INSTRUMENT_NAME,
+    &CUT_WORD,
+];
 
 /// Что звучит в тоне стенда по словам распознавателя: четыре слова по полсекунды с первой секунды.
 const PHRASE: &str = "раз два три четыре";
@@ -26,20 +38,31 @@ const MUTE: Intent = Intent {
     ends: DONE,
 };
 
+/// Звук: уравнять громкость под подкаст. Это служба ядра: рука жмёт кнопку, программа заказывает работу и ждёт конца.
+const BALANCE: Intent = Intent {
+    name: "уравнять звук",
+    covers: &["sound.balance"],
+    start: Start::plain,
+    hand: |window, _| {
+        window.click("Balance sound");
+        window.click("Podcast");
+        wait_until(window, "расчёт кончился", |window| {
+            window.app().state.balance_progress.is_none()
+        });
+    },
+    program: |speaker, _| {
+        speaker
+            .work("sound.balance", json!({ "loudness": -16.0 }))
+            .map(drop)
+    },
+    ends: DONE,
+};
+
 /// Музыка: темп проекта из сетки нот.
 const TEMPO: Intent = Intent {
     name: "темп",
     covers: &["music.set_tempo"],
-    start: || {
-        let notes = json!([{ "from": "0q", "pitch": 60, "to": "1q" }]);
-        let new = json!({
-            "place": { "new_track": "bottom" },
-            "plays": { "notes": { "notes": notes } },
-            "sound": { "name": "bell" },
-            "timeline": { "start": "0s", "end": "4s" },
-        });
-        Start::plain().prepared(&[("instrument.place", json!({ "new": new }))])
-    },
+    start: with_bell,
     hand: |window, _| {
         click_chip(window, "Bell");
         type_number(window, "Tempo", "96");
@@ -47,6 +70,116 @@ const TEMPO: Intent = Intent {
     program: |speaker, _| ask(speaker, "music.set_tempo", json!({ "tempo": 96 })),
     ends: DONE,
 };
+
+/// Музыка: размер такта, рядом с темпом.
+const METER: Intent = Intent {
+    name: "размер такта",
+    covers: &["music.set_meter"],
+    start: with_bell,
+    hand: |window, _| {
+        click_chip(window, "Bell");
+        type_number(window, "Beats in a bar", "3");
+    },
+    program: |speaker, _| {
+        let meter = json!({ "beats": 3, "unit": 4 });
+        ask(speaker, "music.set_meter", json!({ "meter": meter }))
+    },
+    ends: DONE,
+};
+
+/// Музыка: имя узора из меню на самом имени.
+const PATTERN_NAME: Intent = Intent {
+    name: "имя узора",
+    covers: &["pattern.rename"],
+    start: with_bell,
+    hand: |window, _| {
+        click_chip(window, "Bell");
+        rename(window, "Pattern name", "Verse");
+    },
+    program: |speaker, start| {
+        let input = json!({ "pattern": pattern_of(start), "name": "Verse" });
+        ask(speaker, "pattern.rename", input)
+    },
+    ends: DONE,
+};
+
+/// Музыка: длина узора из того же меню.
+const PATTERN_LENGTH: Intent = Intent {
+    name: "длина узора",
+    covers: &["pattern.set_length"],
+    start: with_bell,
+    hand: |window, _| {
+        click_chip(window, "Bell");
+        open_menu(window, "Pattern name");
+        type_number(window, "Pattern length", "3");
+    },
+    program: |speaker, start| {
+        // Три такта по четыре четверти.
+        let input = json!({ "pattern": pattern_of(start), "length": "12q" });
+        ask(speaker, "pattern.set_length", input)
+    },
+    ends: DONE,
+};
+
+/// Музыка: имя инструмента из инспектора.
+const INSTRUMENT_NAME: Intent = Intent {
+    name: "имя инструмента",
+    covers: &["instrument.rename"],
+    start: with_bell,
+    hand: |window, _| {
+        click_chip(window, "Bell");
+        rename(window, "Instrument name", "Chime");
+    },
+    program: |speaker, start| {
+        let instrument = performance_of(start).instrument().value();
+        let input = json!({ "instrument": format!("instrument:{instrument}"), "name": "Chime" });
+        ask(speaker, "instrument.rename", input)
+    },
+    ends: DONE,
+};
+
+/// Проект стенда с колоколом, у которого есть своя нота.
+fn with_bell() -> Start {
+    let notes = json!([{ "from": "0q", "pitch": 60, "to": "1q" }]);
+    let new = json!({
+        "place": { "new_track": "bottom" },
+        "plays": { "notes": { "notes": notes } },
+        "sound": { "name": "bell" },
+        "timeline": { "start": "0s", "end": "4s" },
+    });
+    Start::plain().prepared(&[("instrument.place", json!({ "new": new }))])
+}
+
+/// Что играет единственный клип с инструментом.
+fn performance_of(start: &Start) -> &Performance {
+    let mut clips = start
+        .project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips());
+    clips
+        .find_map(|clip| clip.performance())
+        .expect("клип с инструментом")
+}
+
+fn pattern_of(start: &Start) -> String {
+    let (pattern, _) = performance_of(start).pattern().expect("узор");
+    format!("pattern:{}", pattern.value())
+}
+
+/// Правый щелчок по имени: меню узора или инструмента.
+fn open_menu(window: &mut Window, name: &str) {
+    window.harness.get_by_label(name).click_secondary();
+    window.settle();
+}
+
+/// Переименовать рукой: пункт меню, набор и Enter.
+fn rename(window: &mut Window, name: &str, typed: &str) {
+    open_menu(window, name);
+    window.click("Rename");
+    retype(window, typed);
+    window.press(Modifiers::NONE, Key::Enter);
+}
 
 /// Правка по речи: щёлкнуть слово в тексте и убрать его из монтажа.
 pub(super) const CUT_WORD: Intent = Intent {
@@ -81,6 +214,31 @@ pub(super) const CUT_WORD: Intent = Intent {
     },
     ends: DONE,
 };
+
+#[test]
+fn a_balance_is_the_same_by_every_way() {
+    all_ways_agree(&BALANCE);
+}
+
+#[test]
+fn a_meter_is_the_same_by_every_way() {
+    all_ways_agree(&METER);
+}
+
+#[test]
+fn a_pattern_name_is_the_same_by_every_way() {
+    all_ways_agree(&PATTERN_NAME);
+}
+
+#[test]
+fn a_pattern_length_is_the_same_by_every_way() {
+    all_ways_agree(&PATTERN_LENGTH);
+}
+
+#[test]
+fn an_instrument_name_is_the_same_by_every_way() {
+    all_ways_agree(&INSTRUMENT_NAME);
+}
 
 #[test]
 fn a_muted_track_is_the_same_by_every_way() {

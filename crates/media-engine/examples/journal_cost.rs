@@ -4,31 +4,55 @@
 //! Меряется время процессора у двух потоков движка, картинки и звука: всё, чем журнал мог бы задержать кадр. Звуковая
 //! карта подставная, динамики молчат.
 //!
+//! Последней строкой — глубокий захват наготове: снимки каждого кадра копятся в видеопамяти, как если бы ждали беду. Ниже — цена одной
+//! метки: по ней считают те, что пишет не проигрыватель, — окно, сборка монтажа, физика, нейросети, помощники.
+//!
 //! `cargo run --release -p media-engine --example journal_cost`
 #![allow(clippy::unwrap_used)]
+use color::{Lut, LutInput};
 use media_engine::{
     playback::{
-        Player,
+        PictureSources, Player,
         stand::{StandCard, player_of},
     },
+    snaps::{SnapOrder, SnapPoint, SnapRoom},
     test_support::*,
     timeline::*,
 };
 use recorder::{FlightRecorder, Folders, Levels, Ports, Settings};
 use std::{
+    collections::BTreeSet,
     fs,
+    num::NonZeroU32,
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
-use trace::{Level, Recorder};
+use trace::{Label, Level, Recorder, Subsystem, Value};
 
 const ROUNDS: usize = 16;
 /// Столько играет один уровень за круг.
 const TURN: Duration = Duration::from_millis(1500);
 /// После смены уровня столько не меряют: в работе ещё прежние кадры.
 const SETTLING: Duration = Duration::from_millis(200);
-const LEVELS: [Level; 3] = [Level::Off, Level::Events, Level::Telemetry];
+/// Уровень журнала и держат ли при нём захват наготове.
+const STATES: [(&str, Level, Captures); 4] = [
+    ("off", Level::Off, Captures::Off),
+    ("events", Level::Events, Captures::Off),
+    ("telemetry", Level::Telemetry, Captures::Off),
+    ("+ захват", Level::Telemetry, Captures::Ready),
+];
+/// Столько меток пишут подряд, чтобы узнать цену одной.
+const MARKS: u32 = 1_000_000;
+static MARK: Label = Label::new(Subsystem::Tools, Level::Telemetry, "example.mark")
+    .with_values(&["first", "second"]);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Captures {
+    Off,
+    Ready,
+}
+
 /// Имена потоков система хранит обрезанными до пятнадцати букв.
 const THREADS: [(&str, &str); 2] = [("картинка", "fasticreator-pi"), ("звук", "fasticreator-so")];
 /// Файла хватает на столько, поэтому клипы повторяются.
@@ -47,6 +71,9 @@ fn scene() -> Timeline {
         "cost-tone.wav",
         "-f lavfi -i sine=f=300:r=48000:d=120 -ac 2 -c:a pcm_s16le",
     );
+    // Чуть теплее, чем было: таблица обязана что-то менять, иначе её незачем рисовать.
+    let cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 0.9\n1 0 0.9\n0 1 0.9\n1 1 0.9\n";
+    let table = Arc::new(Lut::from_cube_file("warm".into(), cube).unwrap());
     let whole = CLIPS as f64 * CLIP_SECONDS;
     let place = |id: u64| {
         let from = id as f64 * CLIP_SECONDS;
@@ -56,7 +83,12 @@ fn scene() -> Timeline {
         let content = VisualContent::Media(segment(pictures.clone(), 0.0));
         let mut filmed = clip(id + 1, content, VisualStyle::default());
         filmed.range = place(id);
-        filmed.effects = vec![effect("gaussian_blur", &[])].into();
+        let graded = VideoEffect::Lut {
+            table: table.clone(),
+            input: LutInput::Screen,
+            strength: 1.0,
+        };
+        filmed.effects = vec![effect("gaussian_blur", &[]), graded].into();
         filmed
     });
     let glass = VisualStyle {
@@ -155,6 +187,33 @@ fn black_box() -> FlightRecorder {
     FlightRecorder::start(journal, settings, ports).unwrap().0
 }
 
+/// Готовый кадр и каждый клип после эффектов, до 640 точек: столько берёт захват из коробки.
+fn everything_the_page_offers() -> Arc<SnapOrder> {
+    let one = NonZeroU32::MIN;
+    Arc::new(SnapOrder {
+        points: BTreeSet::from([SnapPoint::Frame, SnapPoint::Clip]),
+        clip: None,
+        longest_side: NonZeroU32::new(640).unwrap(),
+        most_numbers: 1 << 20,
+        room: SnapRoom::of(64 << 20),
+        every: one,
+        turn: 0,
+        sound: None,
+    })
+}
+
+/// Сколько наносекунд стоит одна метка там, где её ставят.
+fn mark_cost() -> f64 {
+    let began = Instant::now();
+    for number in 0..MARKS {
+        trace::event(&MARK)
+            .value(Value::code(1))
+            .value(Value::count(number.into()))
+            .send();
+    }
+    began.elapsed().as_secs_f64() * 1e9 / f64::from(MARKS)
+}
+
 fn main() {
     let gpu = gpu();
     let scene = scene();
@@ -164,14 +223,20 @@ fn main() {
     let mut without = Measured::default();
     (0..4).for_each(|_| turn(&player, &mut without));
 
+    let order = everything_the_page_offers();
     let _flight = black_box();
     let journal = trace::installed().unwrap();
-    let mut levels = vec![Measured::default(); LEVELS.len()];
+    let mut levels = vec![Measured::default(); STATES.len()];
     for round in 0..ROUNDS {
-        for step in 0..LEVELS.len() {
+        for step in 0..STATES.len() {
             // Порядок сдвигается: никто не идёт всё время первым после соседа.
-            let place = (round + step) % LEVELS.len();
-            journal.set_every_level(LEVELS[place]);
+            let place = (round + step) % STATES.len();
+            let (_, level, captures) = STATES[place];
+            journal.set_every_level(level);
+            player.draw_from(PictureSources {
+                snaps: (captures == Captures::Ready).then(|| order.clone()),
+                ..PictureSources::default()
+            });
             turn(&player, &mut levels[place]);
         }
     }
@@ -182,7 +247,7 @@ fn main() {
     );
     let silent = levels[0].clone();
     let named = std::iter::once(("без журнала", &without));
-    let named = named.chain(LEVELS.iter().map(|level| level.name()).zip(&levels));
+    let named = named.chain(STATES.iter().map(|(name, ..)| *name).zip(&levels));
     for (name, measured) in named {
         print!(
             "{name:>12}: {:6.1} записей",
@@ -205,5 +270,13 @@ fn main() {
             );
         }
         println!();
+    }
+    for level in [Level::Off, Level::Telemetry] {
+        journal.set_every_level(level);
+        println!(
+            "Метка с двумя числами, {:>9}: {:.0} нс",
+            level.name(),
+            mark_cost()
+        );
     }
 }

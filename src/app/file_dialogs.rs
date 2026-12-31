@@ -4,7 +4,6 @@
 //! отдельный поток, а окно каждый кадр спрашивает `take_answer`. Одновременно открыт один
 //! диалог: второй вопрос, заданный поверх первого, не задаётся.
 
-use crate::black_box::FragmentId;
 use crate::model::ids::ClipId;
 use protocol::ConnectorId;
 use std::path::PathBuf;
@@ -71,7 +70,6 @@ pub enum FilePurpose {
     DoorFolder(ConnectorId),
     /// Куда записать отчёт о происшествии.
     SaveReport {
-        id: FragmentId,
         suggested: PathBuf,
     },
 }
@@ -216,7 +214,7 @@ fn show_dialog(picker: &dyn FilePicker, purpose: &FilePurpose) -> Vec<PathBuf> {
         | FilePurpose::DoorFolder(_)
         | FilePurpose::ExportFolder
         | FilePurpose::ExportEffect { .. } => picker.pick_folder().into_iter().collect(),
-        FilePurpose::SaveReport { suggested, .. } => {
+        FilePurpose::SaveReport { suggested } => {
             picker.pick_report_to_save(suggested).into_iter().collect()
         }
         FilePurpose::ExportSubtitles { suggested } => picker

@@ -12,12 +12,14 @@ mod soundtrack;
 mod stumble;
 
 #[cfg(test)]
+mod snap_order_tests;
+#[cfg(test)]
 mod tests;
 
 pub use pace::{FrameCost, Missed, PaceNews};
 pub use programme::{PlannedProgramme, Programme, SideView, ViewPace, ViewTag};
 pub(crate) use ready_frames::FramePurpose;
-pub use ready_frames::{PictureSources, ReadyFrames, Stills};
+pub use ready_frames::{Motion, PictureSources, ReadyFrames, SourcesChange, Stills};
 pub use session::PlaybackPhase;
 #[cfg(any(test, feature = "test-support"))]
 pub use sound::stand;
@@ -150,13 +152,14 @@ impl Player {
         Ok(player)
     }
 
-    fn change(&self, change: impl FnOnce(&mut Session, Instant)) {
+    fn change<Told>(&self, change: impl FnOnce(&mut Session, Instant) -> Told) -> Told {
         let now = Instant::now();
         let mut session = self.shared.lock();
         session.settle(now);
-        change(&mut session, now);
+        let told = change(&mut session, now);
         drop(session);
         self.shared.notify();
+        told
     }
 
     /// Новая версия монтажа; проигрывание продолжается с того же места.
@@ -171,9 +174,9 @@ impl Player {
         self.change(|session, _| session.open(programme, output));
     }
 
-    /// Откуда брать кадры.
-    pub fn draw_from(&self, sources: PictureSources) {
-        self.change(|session, _| session.draw_from(sources));
+    /// Откуда брать кадры. Отвечает, соберут ли заново уже нарисованное.
+    pub fn draw_from(&self, sources: PictureSources) -> SourcesChange {
+        self.change(|session, _| session.draw_from(sources))
     }
 
     /// Выключает звук в колонках. Часы, индикатор и громкость в проекте не меняются.
@@ -268,6 +271,7 @@ fn failed_frame(
         is_rough: false,
         submission: None,
         trace: job.trace,
+        snaps: None,
     }
 }
 
@@ -321,6 +325,7 @@ fn run_picture(shared: &Shared, gpu: gpu::Gpu, blank: &gpu::Texture, wake: &Wake
                 let preparing = journal::preparing(job.trace);
                 stopwatch.start(&job);
                 renderer.work_for(job.trace);
+                renderer.snap_next(job.snaps.clone());
                 renderer.set_detail(job.detail.clone());
                 let drawn = match &job.stacks {
                     Some(stacks) => {

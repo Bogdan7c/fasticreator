@@ -167,7 +167,7 @@ impl Inside {
             touched,
             from_variant: None,
         };
-        record::applied(case.link.client(), &case.operation, revision);
+        record::applied(case.link.client(), &case.operation, (variant, revision));
         let receipt = self.announce(case, (variant, revision), composed, Some(body), now);
         Ok(Some((receipt, Some(outcome))))
     }

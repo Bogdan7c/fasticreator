@@ -70,7 +70,7 @@ fn on_card() -> Shelves {
     }
 }
 
-fn timeline_on(project: &Project, shelves: &Shelves) -> Timeline {
+pub(crate) fn timeline_on(project: &Project, shelves: &Shelves) -> Timeline {
     let plan = PlaybackPlan::snapshot(project).unwrap();
     build_timeline(
         &plan,
@@ -182,7 +182,7 @@ fn bell(notes: Value, timeline: Value) -> Value {
 }
 
 /// Колокол с эхом в темпе 90: первая нота на сетке, вторая свободная.
-fn song() -> Value {
+pub(crate) fn song() -> Value {
     json!([
         {"op": "music.set_tempo", "input": {"tempo": 90}},
         bell(json!([

@@ -1,5 +1,5 @@
 //! Полки-списки у хозяина: чтение файла, правка одной записи и взгляд на то, что в него записали другие.
-use super::{ShelvesHome, clean, lock, not_written, print_of};
+use super::{Credit, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
     personal_file::{self, IfTaken, Next, NoPlace, Rewritten, Unwritten},
     shelves::{
@@ -170,13 +170,16 @@ impl ShelvesHome {
         let index = layout.items(file).into_iter();
         let index = index.map(|(item, record)| (item, print_of(record.to_string())));
         let index = index.collect();
-        Ok(
-            self.accept(layout.shelf(), index, cause, |contents| match records {
+        Ok(self.accept(
+            layout.shelf(),
+            index,
+            Credit::Whole(cause),
+            |contents| match records {
                 Records::Presets(presets) => contents.presets = presets,
                 Records::Curves(curves) => contents.curves = curves,
                 Records::Styles(styles) => contents.styles = styles,
-            }),
-        )
+            },
+        ))
     }
 
     /// Смотрит, не записал ли файл полки кто-то другой.

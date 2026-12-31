@@ -2,6 +2,7 @@
 //! умолчаний не держит.
 //!
 //! Из коробки — уровень «События» в памяти. На диск без явного включения не попадает ничего.
+pub mod bounds;
 mod levels;
 mod limits;
 
@@ -9,8 +10,10 @@ pub use levels::Levels;
 pub use limits::Correction;
 
 use crate::{
+    captures::CapturePoint,
     forms::{milliseconds, milliseconds_or_never},
     package::Sensitivity,
+    trigger::TriggerKind,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, num::NonZeroUsize, path::PathBuf, time::Duration};
@@ -61,7 +64,8 @@ pub struct Disk {
     /// Папка журнала. Не задана — диск не пишется, и состояние об этом говорит.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
-    /// Сколько места занимает журнал самое большее, вместе с прошлыми запусками.
+    /// Сколько места занимает журнал самое большее, вместе с прошлыми запусками. Отметки о сбережённом сюда не входят: каждая меньше
+    /// килобайта.
     pub quota_bytes: u64,
     /// Файл такого размера заканчивают и начинают следующий.
     pub segment_bytes: u64,
@@ -158,15 +162,36 @@ pub struct ShareTrigger {
     pub over_percent: u32,
 }
 
-/// Глубокий захват: кадры, буферы и звук рядом с записями. Держится только в памяти и уходит наружу одним
-/// путём — явным экспортом пакета. Выключен — не выделяет ничего.
+/// Глубокий захват: картинки, числа расчётов и звук рядом с записями. Держится только в памяти и уходит наружу одним
+/// путём — явным экспортом пакета. Пока никто не просил, не выделяет ничего.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Captures {
+    /// Держать наготове последние кадры и звук: только тогда у происшествия будет снято и то, что было до него. Стоит
+    /// лишнего вычисления в каждом кадре.
     pub enabled: bool,
+    /// При какой беде снимать самому. Пусто — только по просьбе.
+    pub on_trouble: BTreeSet<TriggerKind>,
+    pub points: BTreeSet<CapturePoint>,
+    /// Сколько кадров до события и после него.
+    pub before_frames: u32,
+    pub after_frames: u32,
     /// Брать каждый такой по счёту кадр.
     pub every_frame: u32,
-    /// Старое уступает место новому, кроме взятого в закреплённый фрагмент.
+    /// Длинная сторона снимка, в точках. Больше — уменьшается.
+    pub longest_side: u32,
+    /// Столько байт одного расчёта физики.
+    pub numbers_bytes: u64,
+    /// Сколько звука до события и после него.
+    #[serde(rename = "sound_before_ms", with = "milliseconds")]
+    pub sound_before: Duration,
+    #[serde(rename = "sound_after_ms", with = "milliseconds")]
+    pub sound_after: Duration,
+    /// Сколько ждать кадров после события: на паузе их может и не быть.
+    #[serde(rename = "wait_ms", with = "milliseconds")]
+    pub wait: Duration,
+    /// Всё захваченное вместе. Столько же, не больше, занимает снятое, но ещё не прочитанное: снимки на видеокарте, у кого бы они
+    /// ни ждали, и лента звука.
     pub memory_bytes: u64,
     /// Содержимое каких видов вообще разрешено захватывать.
     pub contents: BTreeSet<Sensitivity>,
@@ -181,6 +206,10 @@ pub struct Package {
     pub limit_bytes: u64,
     /// Сжатие журнала внутри пакета.
     pub compression: u32,
+    /// Сколько самое большее программа ждёт один исходный файл ради пакета. Диск не ответил — пакет выходит без остальных и говорит об
+    /// этом.
+    #[serde(rename = "wait_for_files_ms", with = "milliseconds")]
+    pub wait_for_files: Duration,
 }
 
 /// Редкие ручки: как часто крейт работает сам и сколько ждёт.
@@ -268,8 +297,17 @@ impl Default for Captures {
     fn default() -> Self {
         Self {
             enabled: false,
+            on_trouble: BTreeSet::new(),
+            points: BTreeSet::from([CapturePoint::Frame, CapturePoint::Clip]),
+            before_frames: 3,
+            after_frames: 3,
             every_frame: 1,
-            memory_bytes: 256 * MIB,
+            longest_side: 640,
+            numbers_bytes: MIB,
+            sound_before: Duration::from_secs(2),
+            sound_after: Duration::from_secs(1),
+            wait: Duration::from_secs(10),
+            memory_bytes: 64 * MIB,
             contents: Sensitivity::ALL.iter().copied().collect(),
         }
     }
@@ -282,9 +320,11 @@ impl Default for Package {
                 Sensitivity::Technical,
                 Sensitivity::SystemDetails,
                 Sensitivity::Settings,
+                Sensitivity::Fingerprints,
             ]),
             limit_bytes: 2048 * MIB,
             compression: 6,
+            wait_for_files: Duration::from_secs(10),
         }
     }
 }
@@ -309,6 +349,11 @@ impl Settings {
             memory_bytes: usize::try_from(memory.rings_bytes).unwrap_or(usize::MAX),
             records_per_thread: NonZeroUsize::new(records).unwrap_or(NonZeroUsize::MIN),
         }
+    }
+
+    /// Пишется ли что-то дороже обычной телеметрии: подробности кадров или кадры наготове.
+    pub fn is_deep(&self) -> bool {
+        self.ring_levels().deepest() > Level::Telemetry || self.captures.enabled
     }
 
     /// Сколько писать в кольца, чтобы хватило каждому включённому приёмнику.
