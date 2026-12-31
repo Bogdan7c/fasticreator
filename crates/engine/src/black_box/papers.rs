@@ -2,10 +2,10 @@
 //! происшествие: к мигу, когда человек попросит отчёт, проект уже другой.
 //!
 //! Снимок проекта стоит нескольких указателей: документы делят между собой всё, чего правки не касались.
-use kernel::{Past, WeakHost};
+use kernel::{Host, Past, WeakHost};
 use recorder::FragmentId;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
@@ -54,6 +54,14 @@ struct State {
     cases: HashMap<FragmentId, Arc<Case>>,
 }
 
+/// Что бумаги взяли на время или больше не держат. Отпускают это без чужих замков: ссылка на сессию могла остаться последней, и тогда
+/// вместе с ней закроется вся сессия, а документы бывают большими.
+#[must_use = "отпустить надо уже без замка рекордера"]
+pub(super) struct Leftovers {
+    _session: Option<Host>,
+    _cases: Vec<Arc<Case>>,
+}
+
 /// Ручка к бумагам: у чёрного ящика, его свидетелей и рекордера она общая.
 #[derive(Clone, Default)]
 pub(super) struct Papers(Arc<Mutex<State>>);
@@ -78,13 +86,18 @@ impl Papers {
 
     /// Закрепили происшествие, которое случилось `ago` назад. Бумаги тех, что уже не живы, забывает.
     ///
-    /// Зовут посреди прохода рекордера, где ждать нельзя. Замок сессии коротким сделан нарочно: под ним только берут указатели.
-    pub fn keep(&self, fragment: FragmentId, ago: Duration, is_alive: impl Fn(FragmentId) -> bool) {
+    /// Зовут посреди прохода рекордера, где ждать нельзя. Замок сессии коротким сделан нарочно: под ним только берут указатели. Сам
+    /// ничего не отпускает: взятое и ненужное отдаёт тому, кто сделает это после прохода.
+    pub fn keep(
+        &self,
+        fragment: FragmentId,
+        ago: Duration,
+        is_alive: impl Fn(FragmentId) -> bool,
+    ) -> Leftovers {
         let host = self.state().host.clone();
         // Свой замок к этому мигу отпущен: два сразу не держат.
-        let past = host
-            .and_then(|host| host.upgrade())
-            .map(|host| host.whole_ago(ago));
+        let session = host.and_then(|host| host.upgrade());
+        let past = session.as_ref().map(|host| host.whole_ago(ago));
         let mut state = self.state();
         let case = Arc::new(Case {
             at: SystemTime::now()
@@ -95,13 +108,20 @@ impl Papers {
             card: state.card.clone(),
         });
         // Повтор той же беды дописывают в прежний фрагмент: бумаги остаются от первого раза.
-        state.cases.entry(fragment).or_insert(case);
+        let unneeded = match state.cases.entry(fragment) {
+            Entry::Occupied(_) => Some(case),
+            Entry::Vacant(empty) => {
+                empty.insert(case);
+                None
+            }
+        };
         let known: Vec<_> = state.cases.keys().copied().collect();
         let gone = known.into_iter().filter(|id| !is_alive(*id));
-        let former: Vec<_> = gone.filter_map(|id| state.cases.remove(&id)).collect();
-        drop(state);
-        // Большой документ освобождают уже без замка.
-        drop(former);
+        let former = gone.filter_map(|id| state.cases.remove(&id));
+        Leftovers {
+            _session: session,
+            _cases: former.chain(unneeded).collect(),
+        }
     }
 
     pub fn of(&self, incident: FragmentId) -> Option<Arc<Case>> {

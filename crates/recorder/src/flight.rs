@@ -2,7 +2,7 @@
 use crate::{
     captures::{CaptureRefused, CaptureStore, Captured},
     chapter::Opening,
-    collector::{Collector, Rest},
+    collector::{Collector, Left, Rest},
     coverage::FileNumber,
     disk::{DiskSink, Run, Watching},
     fragments::{FragmentId, FragmentNotReady, Holds, PinRefused},
@@ -67,7 +67,7 @@ struct Shared {
     recorder: Recorder,
     requests: Requests,
     captures: CaptureStore,
-    /// Держит его один проход или одна просьба; диска под ним никто не ждёт.
+    /// Держит его один проход или одна просьба; диска под ним никто не ждёт и чужого не отпускает.
     collector: Mutex<Collector>,
     /// Состояние после последнего прохода: его отдают, пока идёт следующий.
     published: Mutex<Status>,
@@ -83,12 +83,17 @@ pub(crate) fn locked<Guarded>(guarded: &Mutex<Guarded>) -> MutexGuard<'_, Guarde
 }
 
 impl Shared {
-    /// Делает что-нибудь с рекордером и сразу обновляет состояние: спросивший после этого увидит новое.
+    /// Делает что-нибудь с рекордером и сразу обновляет состояние: спросивший после этого увидит новое. Всё, посреди чего могут
+    /// закрепить фрагмент, идёт только сюда: здесь отпускают то, что отдал слушатель.
     fn act<Answer>(&self, act: impl FnOnce(&mut Collector) -> Answer) -> Answer {
         let mut collector = locked(&self.collector);
         let answer = act(&mut collector);
         self.captures.forget_released();
         *locked(&self.published) = collector.status(&self.requests, &self.captures);
+        let left = collector.take_left();
+        drop(collector);
+        // Последняя ссылка на сессию могла остаться здесь, а сессия, закрываясь, вправе спросить и рекордер.
+        drop(left);
         answer
     }
 }
@@ -245,11 +250,18 @@ impl FlightRecorder {
 
     /// Кому сказать о каждом закреплённом фрагменте. Зовут его посреди прохода рекордера: спрашивать рекордер и ждать там
     /// нельзя, только передать записку своему потоку. Второе слово отвечает, жив ли ещё фрагмент с таким номером.
-    pub fn tell_pinned(
+    ///
+    /// Взятое на время — ссылку, которая может оказаться последней, большие данные — слушатель не отпускает сам, а возвращает:
+    /// рекордер отпустит это после прохода, когда его уже можно спрашивать.
+    pub fn tell_pinned<Taken: Send + 'static>(
         &self,
-        listener: impl Fn(Pinned, &dyn Fn(FragmentId) -> bool) + Send + 'static,
+        listener: impl Fn(Pinned, &dyn Fn(FragmentId) -> bool) -> Taken + Send + 'static,
     ) {
-        locked(&self.shared.collector).tell_pinned(Box::new(listener));
+        let listener = move |pinned: Pinned, is_alive: &dyn Fn(FragmentId) -> bool| -> Left {
+            Box::new(listener(pinned, is_alive))
+        };
+        let former = locked(&self.shared.collector).tell_pinned(Box::new(listener));
+        drop(former);
     }
 
     /// Последние `length` времени из памяти.
@@ -358,7 +370,8 @@ impl FlightRecorder {
         self.collector.unpark();
         // Упавший поток уже закончил, а собранное до того всё равно отдаётся диску ниже.
         let _panicked = thread.join();
-        let writing = locked(&self.shared.collector).close(&self.shared.requests);
+        let shared = &*self.shared;
+        let writing = shared.act(|collector| collector.close(&shared.requests));
         settled(&writing, self.settings().pace.close_within)
     }
 }

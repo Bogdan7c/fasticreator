@@ -485,8 +485,13 @@ fn counting_film() -> Project {
 
 /// Сессия, которой хватает подтверждённого проекта: ни карты, ни клиентов.
 pub(crate) fn host_of(opened: Opened) -> Host {
+    host_by(Arc::new(SystemClock::started_now()), opened)
+}
+
+/// То же, но время сессии говорят эти часы.
+pub(crate) fn host_by(clock: Arc<dyn Clock>, opened: Opened) -> Host {
     let ports = Ports {
-        clock: Arc::new(SystemClock::started_now()),
+        clock,
         files: Arc::new(DiskFiles),
         identities: Arc::new(Counted::default()),
         actions: Arc::new(NothingHere),

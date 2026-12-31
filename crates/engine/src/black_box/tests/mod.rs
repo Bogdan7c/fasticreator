@@ -1,5 +1,6 @@
 //! Признаки беды по-настоящему закрепляют время вокруг себя.
 mod causes;
+mod closing;
 mod reports;
 
 use super::{BlackBox, signals};

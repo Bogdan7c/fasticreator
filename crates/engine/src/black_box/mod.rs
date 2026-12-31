@@ -157,14 +157,17 @@ impl BlackBox {
         }
     }
 
-    /// О каждом закреплённом происшествии узнают двое: бумаги берут проект его мига, а захват решает, снимать ли.
+    /// О каждом закреплённом происшествии узнают двое: бумаги берут проект его мига, а захват решает, снимать ли. Зовут их под замком
+    /// рекордера, поэтому всё взятое уходит ему: отпустит он это уже без замка.
     fn follow_troubles(&self, flight: &FlightRecorder, journal: &Recorder, captures: &Captures) {
         let (papers, captures) = (self.papers.clone(), captures.downgrade());
         let journal = journal.clone();
         flight.tell_pinned(move |pinned, is_alive| {
             let ago = journal.now().since(pinned.fired.at).unwrap_or_default();
-            papers.keep(pinned.fragment, ago, is_alive);
-            captures.upgrade().trouble(pinned);
+            let leftovers = papers.keep(pinned.fragment, ago, is_alive);
+            let captures = captures.upgrade();
+            captures.trouble(pinned);
+            (leftovers, captures)
         });
     }
 

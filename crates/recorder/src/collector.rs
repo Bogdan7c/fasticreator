@@ -15,6 +15,7 @@ use crate::{
     trigger::{Fired, Pinned, Requests, Signal, TriggerKind, Watch, WhoCaptures, is_own},
 };
 use std::{
+    any::Any,
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -55,10 +56,15 @@ pub(crate) struct Collector {
     meter: Meter,
     /// Кому сказать о закреплённом фрагменте.
     listener: Option<PinListener>,
+    /// Что слушатель отдал отпустить: заберут отсюда и отпустят уже без замка.
+    left: Vec<Left>,
 }
 
-/// Закреплённый фрагмент и вопрос «жив ли ещё такой»: по нему слушатель забывает своё о прежних.
-pub(crate) type PinListener = Box<dyn Fn(Pinned, &dyn Fn(FragmentId) -> bool) + Send>;
+/// Чужое, которое осталось отпустить. Что с ним случится при этом, рекордер не знает: могут и позвать его самого.
+pub(crate) type Left = Box<dyn Any + Send>;
+
+/// Закреплённый фрагмент и вопрос «жив ли ещё такой»: по нему слушатель забывает своё о прежних. Взятое по дороге он отдаёт.
+pub(crate) type PinListener = Box<dyn Fn(Pinned, &dyn Fn(FragmentId) -> bool) -> Left + Send>;
 
 /// Глава, которую ещё собирают для диска.
 struct Outbox {
@@ -103,14 +109,23 @@ impl Collector {
             run,
             recorder,
             listener: None,
+            left: Vec::new(),
         }
     }
 
-    pub fn tell_pinned(&mut self, listener: PinListener) {
-        self.listener = Some(listener);
+    /// Прежнего слушателя отдаёт: у него тоже своё, и отпускают его без замка.
+    #[must_use = "отпустить прежнего надо уже без замка"]
+    pub fn tell_pinned(&mut self, listener: PinListener) -> Option<PinListener> {
+        self.listener.replace(listener)
     }
 
-    fn tell(&self, fragment: FragmentId, fired: Fired, captures: WhoCaptures) {
+    /// Всё, что пора отпустить, — тому, кто сделает это без замка.
+    #[must_use = "отпустить надо уже без замка"]
+    pub fn take_left(&mut self) -> Vec<Left> {
+        std::mem::take(&mut self.left)
+    }
+
+    fn tell(&mut self, fragment: FragmentId, fired: Fired, captures: WhoCaptures) {
         if let Some(listener) = &self.listener {
             let holds = &self.shelf.holds;
             let pinned = Pinned {
@@ -118,7 +133,8 @@ impl Collector {
                 fired,
                 captures,
             };
-            listener(pinned, &|id| holds.has(id));
+            let left = listener(pinned, &|id| holds.has(id));
+            self.left.push(left);
         }
     }
 
