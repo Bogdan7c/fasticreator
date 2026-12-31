@@ -271,6 +271,12 @@ impl VisualClip {
             });
         }
     }
+
+    /// Нарисовали ли клип не там, потому что его расчёт сорвался. Спрашивают после рисования: позу ждут, и сорваться расчёт мог как раз тогда.
+    pub(crate) fn is_torn(&self, shot: Shot) -> bool {
+        let own = self.reckoning.as_ref();
+        own.is_some_and(|own| own.broken_within(self.exposed(shot)).is_some())
+    }
 }
 
 impl MediaSegment {

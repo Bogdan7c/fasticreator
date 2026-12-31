@@ -24,6 +24,8 @@ pub mod stand;
 pub(crate) mod video;
 
 #[cfg(test)]
+mod physics_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -268,6 +270,7 @@ fn write_file(
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     let mut mixer = AudioMixer::new();
     let frames = settings.frames();
+    renderer.demand_counted_physics();
     for (index, at) in (0_i64..).zip(frames.moments()) {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);

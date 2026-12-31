@@ -140,6 +140,7 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::InvalidRequest(_) => Self::NotPlayable,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
+            EngineError::PhysicsBroke => Self::Physics,
             EngineError::Cancelled => Self::Cancelled,
         }
     }
