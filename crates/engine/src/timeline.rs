@@ -206,8 +206,9 @@ impl TimelineBuilder {
     ) -> Timeline {
         let mut materials = Materials::new(plan, offline, automation, shelves, permits);
         materials.hurries = true;
-        // Спрашивают до сборки: граф, который доспеет посреди неё, соберут следующей.
+        // Спрашивают до сборки: граф, который доспеет посреди неё, и удары, которые в это время досчитаются, соберут следующей.
         let graphs_edition = shelves.sounds.edition();
+        let awaits_hits = knocks::awaits(plan);
         materials.previous = self.previous.take().filter(|previous| {
             !previous.awaits_hits
                 && previous.graphs_edition == graphs_edition
@@ -222,7 +223,7 @@ impl TimelineBuilder {
             permits: permits.clone(),
             montages: materials.montages.into_inner(),
             dressed: materials.dressed.into_inner(),
-            awaits_hits: knocks::awaits(plan),
+            awaits_hits,
             graphs_edition,
         });
         timeline
