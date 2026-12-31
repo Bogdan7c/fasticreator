@@ -118,7 +118,13 @@ pub fn prove<Own: Craft>(service: &Own) {
             forgotten.push(field.map_or("ответы других служб", String::as_str));
         }
     }
-    assert!(seen > 0, "{}: входы не заметили ни одной перемены", own.id);
+    // Временно, пока это не внесёт автор образца: служба, у которой входов нет, документа не читает вовсе, и сравнение итогов это уже проверило.
+    let reads_nothing = first.inputs.is_empty();
+    assert!(
+        seen > 0 || reads_nothing,
+        "{}: входы не заметили ни одной перемены",
+        own.id
+    );
     assert!(
         forgotten.is_empty(),
         "{} читает это, а входом не называет:\n{}",
