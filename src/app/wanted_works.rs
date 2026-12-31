@@ -128,7 +128,8 @@ mod tests {
     use super::*;
     use crate::session::{
         ClientSettings, EnginePorts,
-        works::{fake, models::FETCH},
+        services::models::FETCH,
+        works::fake,
     };
     use protocol::Priority;
 

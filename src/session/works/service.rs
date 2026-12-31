@@ -1,7 +1,10 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, SignsOfLife},
-    drafts::{self, Draft, Placed},
+    craft::{
+        About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
+        SignsOfLife,
+    },
+    drafts::{self, Placed, Ready},
     row::Silence,
     standing::Situation,
     tools::Chosen,
@@ -119,6 +122,15 @@ impl Held {
 }
 
 pub(super) struct Of<Own>(pub Own);
+
+/// Служба, готовая встать в ряд. Что с ней делают дальше, знает только образец.
+pub struct Served(pub(super) Arc<dyn Service>);
+
+impl Served {
+    pub fn by(own: impl Craft) -> Self {
+        Self(Arc::new(Of(own)))
+    }
+}
 
 /// То, что работа несёт от заказа к исполнителю.
 struct Parcel<Own> {
@@ -324,7 +336,7 @@ fn end_unplaced(host: &Host, run: JobRun, why: NotPublished) {
 }
 
 /// Правка вправе назвать то, что служба сделала сама.
-pub(super) fn own_files(host: &Host, run: &JobRun, files: &[Box<dyn Draft>]) {
+pub(super) fn own_files(host: &Host, run: &JobRun, files: &[Ready]) {
     let places = files.iter().filter_map(|file| file.place());
     places.for_each(|place| host.own_file(run, place.to_owned()));
 }
@@ -396,7 +408,7 @@ impl<Own: Craft> Of<Own> {
             &JobEdit {
                 place: edit.place,
                 while_in_hand: edit.while_in_hand,
-                completes: edit.completes,
+                completes: edit.completes.map(PriorEdit::revision),
                 told: &*edit.told,
                 inputs: &inputs,
                 commands: &*edit.commands,

@@ -4,12 +4,12 @@
 //! полю и сравнивают два итога на новом документе: посчитанный раньше и посчитанный заново. Итоги разные, а входы те же — служба прочитала то, чего не
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
-//! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из [`super::all`] сами.
+//! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из `services::all` сами.
 //!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made},
-    drafts::Draft,
+    drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
     standing::Situation,
@@ -300,7 +300,7 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
     fn lay_on(&self, document: &Project, knowledge: &Knowledge) -> Laid {
         let why = |refusal: &Refusal| refusal.reason.as_deref().map(str::to_owned);
         let made = self.made.as_ref().map_err(why)?;
-        let look = |file: &dyn Draft| (file.place().map(PathBuf::from), file.content());
+        let look = |file: &Ready| (file.place().map(PathBuf::from), file.content());
         let mut laid = Outcome {
             document: document.clone(),
             told: Map::new(),
@@ -311,11 +311,11 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
             Goods::Usual { files, end } => (files, end),
             Goods::Replacing { told, file } => {
                 laid.told = told.clone();
-                laid.files.push(look(file.seen()));
+                laid.files.push(file.seen());
                 return Ok(laid);
             }
         };
-        laid.files.extend(files.iter().map(|file| look(&**file)));
+        laid.files.extend(files.iter().map(look));
         let edit = match end {
             End::Told(told) => {
                 laid.told = told.clone();

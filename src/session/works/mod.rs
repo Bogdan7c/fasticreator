@@ -16,15 +16,14 @@
 //! | [`draft_book`] | Чьё из написанного ещё не принято и уборка черновиков после падения |
 //! | [`helpers`] | Помощники в отдельных процессах: зависшего убивают |
 //! | [`turns`] | Очередь к тому, что двоим делать незачем |
+//! | [`model_draft`] | Скачанная модель, которая ждёт своего места |
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
-//! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
-//! | [`models`] | `models.fetch` и чтение `models.list` |
-//! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
+//!
+//! Сами службы живут рядом, в [`services`](super::services): что здесь помечено `pub(super)`, им не видно.
 pub mod attention;
-pub mod balance;
 mod clerk;
-mod craft;
+pub(super) mod craft;
 mod crew;
 #[cfg_attr(
     not(test),
@@ -35,7 +34,7 @@ mod draft_book;
     not(test),
     expect(dead_code, reason = "файлы пока не пишет ни одна служба")
 )]
-mod drafts;
+pub(super) mod drafts;
 #[cfg(test)]
 pub mod fake;
 #[cfg_attr(
@@ -43,29 +42,30 @@ pub mod fake;
     expect(dead_code, reason = "помощника пока не заводит ни одна служба")
 )]
 mod helpers;
-mod known_models;
-pub mod models;
+pub(super) mod known_models;
+pub(super) mod model_draft;
 #[cfg(test)]
-mod proof;
-pub mod relink;
+pub(super) mod proof;
 mod row;
 mod service;
-mod standing;
+pub(super) mod standing;
 #[cfg(test)]
 mod tests;
-mod tools;
-mod turns;
-mod underway;
+pub(super) mod tools;
+pub(super) mod turns;
+pub(super) mod underway;
 
 pub use clerk::{Clerk, Ticket};
 pub use crew::Patience;
 pub use draft_book::DraftBook;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
+pub(super) use service::Served;
 #[cfg(test)]
 pub use tools::Examined;
 pub use tools::{Choices, Chosen, Examine, Heard, Tools, examine_files};
 
+use super::services;
 use craft::About;
 use craft::Asking;
 #[cfg(test)]
@@ -75,18 +75,9 @@ use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, Remem
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service, crashed, limited};
+use service::{Service, crashed, limited};
 use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Все службы. Новая — модуль рядом и строка здесь.
-fn all() -> Vec<Arc<dyn Service>> {
-    vec![
-        Arc::new(Of(balance::Balance)),
-        Arc::new(Of(models::Fetch::default())),
-        Arc::new(Of(relink::Relink)),
-    ]
-}
 
 /// Есть ли кому работать.
 #[derive(Clone)]
@@ -175,12 +166,12 @@ impl Actions for WorksPort {
 
 impl Readings for WorksPort {
     fn list(&self) -> Vec<Capability> {
-        vec![models::listed()]
+        vec![services::models::listed()]
     }
 
     fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
         Ok(Reading {
-            items: models::list(&self.tools.models),
+            items: services::models::list(&self.tools.models),
             next: None,
         })
     }
@@ -198,7 +189,9 @@ pub struct Works {
 
 impl Works {
     pub fn new(tools: Tools, settings: Choices, staff: Staff) -> Self {
-        Self::of(all(), tools, settings, staff)
+        let services = services::all().into_iter();
+        let services = services.map(|own| own.0).collect();
+        Self::of(services, tools, settings, staff)
     }
 
     fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {

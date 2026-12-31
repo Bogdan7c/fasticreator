@@ -1,5 +1,5 @@
-//! Службы, которыми до сих пор распоряжается окно. Новая служба живёт в `src/session/works`: её заказывают действием, двигают свои потоки, а ход и
-//! итог видят все (`docs/core/contracts.md`, «Службы»). В `src/app` остаётся рисунок, рука и слова.
+//! Службы, которыми до сих пор распоряжается окно. Новая служба живёт в `src/session/services`: её заказывают действием, двигают потоки образца
+//! (`src/session/works`), а ход и итог видят все (`docs/core/contracts.md`, «Службы»). В `src/app` остаётся рисунок, рука и слова.
 //!
 //! Службу в окне выдаёт одно из трёх:
 //! - свой поток (`thread::Builder`, `thread::spawn`);
@@ -12,7 +12,10 @@
 //! окна нет вовсе, им достаётся память о том же, например `KnownModels`.
 //!
 //! А сама служба ходит на диск только через `Tools`: у `Craft::make` они есть, у `Craft::order` — нет, и заказчик не ждёт того, что должен делать
-//! поток работ. Поэтому `fs`, `File` и `canonicalize` в `src/session/works` не пишут. Файлы, где живут сами инструменты, названы здесь.
+//! поток работ. Поэтому `fs`, `File` и `canonicalize` не пишут ни в службах, ни в образце. Файлы, где живут сами инструменты, названы здесь.
+//!
+//! Согласие заменить чужой файл даёт человек в системном окне. Поэтому вид файла для согласия снимают в `src/app`, и больше нигде ([`CONSENT`]): служба иначе выдала бы
+//! его себе сама.
 //!
 //! И процессы служба заводит только через `underway.help`: такого помощника ряд знает и убьёт, если тот завис. Процесс, заведённый мимо, держал бы поток
 //! до конца программы. Поэтому `spawn()`, `output()` и `status()` стоят в одном файле ([`HELPERS`]).
@@ -23,7 +26,11 @@
 use super::{lexer::Tree, ratchet::Finding, source::SourceFile};
 
 const WINDOW: &str = "src/app/";
-const WORKS: &str = "src/session/works/";
+/// Образец служб и сами службы.
+const WORKS: &[&str] = &["src/session/works/", "src/session/services/"];
+/// Согласие человека на замену файла. Заведено оно в черновиках, а зовёт его окно.
+const CONSENT: &str = "agreed_by_person";
+const CONSENT_IS_MADE: &str = "src/session/works/drafts.rs";
 /// Где окну собирают его исполнителей.
 const EXECUTORS: &str = "src/app/services.rs";
 
@@ -90,19 +97,22 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
         let mut found = Vec::new();
         if file.path.starts_with(WINDOW) {
             scan(&file.trees, &file.path, &mut found);
-            scan_for_disk(&file.trees, &[LOOKS], &mut found);
+            scan_for_names(&file.trees, &[LOOKS], &mut found);
             if !ASSEMBLY.contains(&file.path.as_str()) {
-                scan_for_disk(&file.trees, &[DISK_TYPES], &mut found);
+                scan_for_names(&file.trees, &[DISK_TYPES], &mut found);
             }
         } else if file.path.starts_with(PANELS) {
-            scan_for_disk(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
-        } else if file.path.starts_with(WORKS) {
+            scan_for_names(&file.trees, &[LOOKS, DISK_TYPES], &mut found);
+        } else if WORKS.iter().any(|own| file.path.starts_with(own)) {
             if !TOOLS.contains(&file.path.as_str()) {
-                scan_for_disk(&file.trees, &[DISK], &mut found);
+                scan_for_names(&file.trees, &[DISK], &mut found);
             }
             if file.path != HELPERS {
                 scan_for_processes(&file.trees, &mut found);
             }
+        }
+        if !file.path.starts_with(WINDOW) && file.path != CONSENT_IS_MADE {
+            scan_for_names(&file.trees, &[&[CONSENT]], &mut found);
         }
         findings.extend(found.into_iter().map(|(target, line)| Finding {
             rule: "service",
@@ -172,12 +182,12 @@ fn scan_for_processes(trees: &[Tree], found: &mut Vec<(String, u32)>) {
     }
 }
 
-fn scan_for_disk(trees: &[Tree], names: &[&[&str]], found: &mut Vec<(String, u32)>) {
-    let is_disk = |name: &str| names.iter().any(|names| names.contains(&name));
+fn scan_for_names(trees: &[Tree], names: &[&[&str]], found: &mut Vec<(String, u32)>) {
+    let is_named = |name: &str| names.iter().any(|names| names.contains(&name));
     for tree in trees {
         match tree {
-            Tree::Group { trees, .. } => scan_for_disk(trees, names, found),
-            Tree::Ident { name, line } if is_disk(name) => {
+            Tree::Group { trees, .. } => scan_for_names(trees, names, found),
+            Tree::Ident { name, line } if is_named(name) => {
                 found.push((name.clone(), *line));
             }
             _ => {}

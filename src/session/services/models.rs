@@ -2,19 +2,17 @@
 //!
 //! Сама программа ничего не качает: просит человек или чужая программа с правом выходить в сеть. Проекта это не касается, и скачанное
 //! остаётся, какой бы ни открыли. Второй заказ того же не качает дважды: дождётся первого и увидит, что всё на месте.
-use super::{
+use crate::model::{knowledge::Knowledge, project::Project};
+use crate::session::works::{
     craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
-    drafts::{Draft, Placed},
+    drafts::Ready,
     known_models::{KnownModels, ModelShelf},
+    model_draft::not_fetched,
     turns::{Turn, Turns},
     underway::{Underway, left},
 };
-use crate::{
-    engine::models::FetchedModel,
-    model::{knowledge::Knowledge, project::Project},
-};
 use kernel::reasons;
-use model_store::{Model, Presence, Purpose, StoreError, Terms};
+use model_store::{Model, Presence, Purpose, Terms};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value,
 };
@@ -69,34 +67,6 @@ struct Taken {
 impl Drop for Taken {
     fn drop(&mut self) {
         self.known.ask_to_look();
-    }
-}
-
-/// Скачанная модель, которой осталось занять своё место. Брошенная остаётся недокачанной, и в другой раз её только сверят.
-struct FetchedDraft {
-    model: Model,
-    fetched: Box<dyn FetchedModel>,
-    shelf: ModelShelf,
-    _taken: Arc<Taken>,
-}
-
-impl Draft for FetchedDraft {
-    /// Модель общая, и место у неё своё: чем бы работа ни кончилась, встала — останется.
-    fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
-        let Self {
-            model,
-            fetched,
-            shelf,
-            _taken,
-        } = *self;
-        fetched
-            .publish()
-            .map_err(|error| not_fetched(&model, &error))?;
-        // Все узнают о ней раньше, чем о конце работы.
-        if shelf.look_at(&model) == Presence::Ready {
-            return Ok(Placed::for_good());
-        }
-        Err(failed(reasons::MODEL_NOT_STORED).with("model", model.id.as_str()))
     }
 }
 
@@ -196,8 +166,8 @@ impl Craft for Fetch {
     }
 
     #[cfg(test)]
-    fn trial(&self) -> super::proof::Trial {
-        super::proof::Trial::Beside
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        crate::session::works::proof::Trial::Beside
     }
 }
 
@@ -208,7 +178,7 @@ impl Fetch {
         model: &Model,
         all: &[Model],
         underway: &Underway<'_>,
-    ) -> Result<Option<Box<dyn Draft>>, Refusal> {
+    ) -> Result<Option<Ready>, Refusal> {
         let shelf = &underway.tools().models;
         let tell_of = |done| tell(underway, all, Some((model, done)));
         let turn = self.turns.wait_for(&model.id, underway, tell_of)?;
@@ -228,12 +198,7 @@ impl Fetch {
         while !underway.should_stop() {
             if let Some(outcome) = download.poll() {
                 let fetched = outcome.map_err(|error| not_fetched(model, &error))?;
-                return Ok(Some(Box::new(FetchedDraft {
-                    model: model.clone(),
-                    fetched,
-                    shelf: shelf.clone(),
-                    _taken: taken,
-                })));
+                return Ok(Some(shelf.ready(model, fetched, taken)));
             }
             if has_news {
                 let done = download.done_bytes();
@@ -259,28 +224,6 @@ fn tell(underway: &Underway<'_>, all: &[Model], here: Option<(&Model, u64)>) {
     });
     let (done, total) = (done.sum::<u64>(), all.iter().map(Model::bytes).sum::<u64>());
     underway.report((done as f64 / total.max(1) as f64) as f32);
-}
-
-fn failed(reason: &str) -> Refusal {
-    Refusal::new(RefusalCode::Failed).because(reason)
-}
-
-/// Слова системы с путями остаются владельцу, а заказчику — вид беды и числа.
-fn not_fetched(model: &Model, error: &StoreError) -> Refusal {
-    eprintln!("Модель {} не скачана: {error}", model.id);
-    let refusal = match error {
-        StoreError::Network { .. } => failed(reasons::MODEL_NETWORK),
-        StoreError::Damaged(_) => failed(reasons::MODEL_DAMAGED),
-        StoreError::NoSpace { needed, free } => failed(reasons::MODEL_NO_SPACE)
-            .with("needed", *needed)
-            .with("free", *free),
-        StoreError::Busy => failed(reasons::MODEL_BUSY),
-        StoreError::Crashed => failed(reasons::CRASHED),
-        StoreError::Disk { source, .. } => {
-            failed(reasons::MODEL_NOT_STORED).with("why", source.kind().to_string())
-        }
-    };
-    refusal.with("model", model.id.as_str())
 }
 
 /// Что о модели надо знать, прежде чем её качать.
@@ -325,7 +268,7 @@ fn described_model() -> Value {
 }
 
 /// Описание чтения `models.list`.
-pub(super) fn listed() -> Capability {
+pub(in crate::session) fn listed() -> Capability {
     let mut model = described_model();
     model["properties"]["about"] = json!({ "type": "string" });
     model["properties"]["purpose"] =
@@ -350,7 +293,7 @@ pub(super) fn listed() -> Capability {
 }
 
 /// Спрашивает чужая программа, в своём потоке, поэтому на диск за ответом можно и сходить.
-pub(super) fn list(shelf: &ModelShelf) -> Value {
+pub(in crate::session) fn list(shelf: &ModelShelf) -> Value {
     shelf.look_at_all();
     let known = shelf.known();
     let models = known.catalogue().all().map(|(own, model)| {

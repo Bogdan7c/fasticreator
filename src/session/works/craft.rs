@@ -3,7 +3,7 @@
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
 use super::{
-    drafts::{Draft, Replacement},
+    drafts::{Ready, Replacement},
     standing::Situation,
     tools::Chosen,
     underway::Underway,
@@ -12,7 +12,7 @@ use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
 };
-use document::editor::Batch;
+use document::editor::{Batch, CommandOutcome};
 use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
@@ -20,7 +20,7 @@ use protocol::{
     VariantId,
 };
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
 
 /// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
@@ -233,13 +233,34 @@ pub type Told = Box<dyn Fn(&Project) -> Map<String, Value> + Send>;
 /// Последний взгляд перед тем, как правка выйдет. Здесь ещё можно сходить на диск: под замком ядра и рядом с ним уже нельзя.
 pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
 
+/// Правка, к которой просят дописать итог: клип бросили на лицо, а путь лица нашёлся потом. Называет её заказчик, во входе просьбы: версию ему вернула его же
+/// команда. Иначе её и не взять. Версия из снимка документа сюда не годится: между командой и заказом мог успеть кто-то ещё, и отмена сняла бы вместе с итогом
+/// постороннее.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct PriorEdit(Revision);
+
+impl PriorEdit {
+    /// Та, которой кончилась эта команда: так её называет окно.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первым понадобится броску на лицо или предмет")
+    )]
+    pub fn of(outcome: &CommandOutcome) -> Self {
+        Self(Revision(outcome.revision().value()))
+    }
+
+    pub(super) const fn revision(self) -> Revision {
+        self.0
+    }
+}
+
 /// Готовая правка: пакет, который выйдет одной записью истории от имени заказчика.
 pub struct Edit {
     pub place: Place,
     pub while_in_hand: WhileInHand,
-    /// Правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Здесь версия, которой та кончилась, и отменятся они вместе, если
-    /// в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
-    pub completes: Option<Revision>,
+    /// Правка, к которой это продолжение. Отменятся они вместе, если в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
+    pub completes: Option<PriorEdit>,
     /// Что ответить вместе с итогом. Версию ядро допишет само.
     pub told: Told,
     /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
@@ -257,7 +278,7 @@ pub struct Answers {
 }
 
 /// Чем кончился расчёт.
-pub enum End {
+pub(super) enum End {
     /// Посчитанное целиком в ответе.
     Told(Map<String, Value>),
     #[cfg_attr(
@@ -280,7 +301,7 @@ pub struct Made(Goods);
 /// Что внутри готового. Нужно это тому, кто ставит и сдаёт; обратно в [`Made`] отсюда не попасть.
 pub(super) enum Goods {
     Usual {
-        files: Vec<Box<dyn Draft>>,
+        files: Vec<Ready>,
         end: End,
     },
     /// Файл поверх прежнего, и больше ничего.
@@ -323,7 +344,7 @@ impl Made {
 
     /// Файлы к этому концу. Рядом с заменой их не бывает: служба, которая так просит, падает здесь, пока на диске ещё ничего не тронуто.
     #[must_use]
-    pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
+    pub fn with_files(self, files: impl IntoIterator<Item = Ready>) -> Self {
         let Goods::Usual {
             files: mut all,
             end,
@@ -408,7 +429,7 @@ pub trait Craft: Send + Sync + 'static {
     /// вернуть после этого, неважно.
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
 
-    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из [`super::all`], а без этого
+    /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из `services::all`, а без этого
     /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.
     #[cfg(test)]
     fn trial(&self) -> super::proof::Trial;

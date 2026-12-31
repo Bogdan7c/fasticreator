@@ -288,7 +288,7 @@ pub struct FilingErrand {
 }
 
 /// Готовое, которое едет столько.
-struct Lazy(Box<dyn drafts::Draft>, Duration);
+struct Lazy(drafts::Ready, Duration);
 
 impl drafts::Draft for Lazy {
     fn place(&self) -> Option<&std::path::Path> {
@@ -302,7 +302,7 @@ impl drafts::Draft for Lazy {
 }
 
 /// Готовое, которое переезжает долго.
-struct Slow(Box<dyn drafts::Draft>, Gate);
+struct Slow(drafts::Ready, Gate);
 
 impl drafts::Draft for Slow {
     fn place(&self) -> Option<&std::path::Path> {
@@ -322,10 +322,10 @@ impl Filing {
         errand: &FilingErrand,
         number: u64,
         underway: &underway::Underway<'_>,
-    ) -> Result<Box<dyn drafts::Draft>, Refusal> {
+    ) -> Result<drafts::Ready, Refusal> {
         let made_for = format!("{} {number}", errand.place.display());
         if let Some(made) = underway.made_before(&made_for) {
-            return Ok(Box::new(made));
+            return Ok(made);
         }
         let mut place = errand.place.clone();
         place.set_extension(format!("{number}.dat"));
@@ -340,11 +340,11 @@ impl Filing {
         let draft = underway.draft(place, &made_for)?;
         self.written.fetch_add(1, Ordering::SeqCst);
         std::fs::write(draft.path(), format!("piece {number}")).unwrap();
-        let draft = Box::new(draft.seal()?);
+        let draft = draft.seal()?;
         Ok(if errand.is_slow {
-            Box::new(Slow(draft, self.moves.clone()))
+            drafts::Ready::of(Slow(draft, self.moves.clone()))
         } else {
-            Box::new(Lazy(draft, errand.takes))
+            drafts::Ready::of(Lazy(draft, errand.takes))
         })
     }
 }

@@ -1,6 +1,6 @@
 //! Файлы, которые пишут службы: чьи они, пока их не приняли, и что от них остаётся после падения.
 use super::{
-    drafts::{self, Draft as _, FileSeen, Placed},
+    drafts::{self, FileSeen, Placed},
     endings::Place,
     *,
 };
@@ -9,7 +9,7 @@ use super::{
 fn placed(book: &DraftBook, place: drafts::Place, content: &str) -> Result<Placed, Refusal> {
     let draft = book.draft(place, content, None)?;
     std::fs::write(draft.path(), content).unwrap();
-    Box::new(draft.seal()?).publish()
+    draft.seal()?.publish()
 }
 
 /// Приём кончился так.
@@ -51,7 +51,7 @@ fn crash(place: &Place) -> String {
     let draft = book.draft(drafts::Place::Exactly(place.piece(1)), &made_for, None);
     let draft = draft.unwrap();
     std::fs::write(draft.path(), b"piece 1").unwrap();
-    let placed = Box::new(draft.seal().unwrap()).publish().unwrap();
+    let placed = draft.seal().unwrap().publish().unwrap();
     // Так падает программа: ничего за собой не убрав. Замок на странице при этом отпускает система.
     std::mem::forget(placed);
     let pages = std::fs::read_dir(place.book_folder()).unwrap().flatten();
@@ -102,11 +102,11 @@ fn a_file_of_a_crashed_run_is_never_deleted() {
     for _ in 0..2 {
         let made = book.made_before(&made_for, None).unwrap();
         assert!(book.made_before(&made_for, None).is_none(), "взяли двое");
-        decide(&book, Box::new(made).publish().unwrap(), false);
+        decide(&book, made.publish().unwrap(), false);
         assert_eq!(place.files(), ["film.1.dat"]);
     }
     let made = book.made_before(&made_for, None).unwrap();
-    decide(&book, Box::new(made).publish().unwrap(), true);
+    decide(&book, made.publish().unwrap(), true);
     assert!(book.made_before(&made_for, None).is_none());
     assert_eq!((place.files().len(), marks(&place)), (1, 0));
 }
@@ -292,7 +292,7 @@ impl craft::Craft for Replacing {
         let Some(agreed) = errand.agreed.clone() else {
             let draft = underway.draft(drafts::Place::Exactly(place), "new")?;
             std::fs::write(draft.path(), "new").unwrap();
-            let file: Box<dyn drafts::Draft> = Box::new(draft.seal()?);
+            let file = draft.seal()?;
             return Ok(craft::Made::told(told).with_files([file]));
         };
         let draft = underway.draft_over(place, agreed)?;
@@ -302,7 +302,7 @@ impl craft::Craft for Replacing {
             return Ok(made);
         }
         let beside = drafts::Place::Exactly(errand.place.with_extension("beside"));
-        let beside: Box<dyn drafts::Draft> = Box::new(underway.draft(beside, "beside")?.seal()?);
+        let beside: drafts::Ready = underway.draft(beside, "beside")?.seal()?;
         Ok(made.with_files([beside]))
     }
 
@@ -333,7 +333,7 @@ fn nothing_goes_beside_a_replacement() {
     let bench = Bench::serving(Arc::new(Of(Replacing(gate))), |tools| {
         tools.drafts = place.book();
     });
-    let agreed = FileSeen::at(&target);
+    let agreed = FileSeen::agreed_by_person(&target);
     let input = json!({ "place": target, "agreed": agreed, "greedy": true });
     let job = bench.orders(bench.owner, "file.replace", input);
     assert_eq!(why(&bench.ended(job)), reasons::CRASHED);
@@ -494,7 +494,7 @@ fn the_same_size_is_not_the_same_file() {
         }
         let draft = next.draft(by_content(&place), "same", None).unwrap();
         std::fs::write(draft.path(), "same").unwrap();
-        let ready = Box::new(draft.seal().unwrap());
+        let ready = draft.seal().unwrap();
         if is_late {
             spoil();
         }
@@ -672,9 +672,9 @@ fn a_book_is_closed_without_the_disk() {
 fn half_of_the_files_is_not_left() {
     let place = Place::new("half");
     let book = place.book();
-    let ready = |number: u64| -> Box<dyn drafts::Draft> {
+    let ready = |number: u64| -> drafts::Ready {
         let draft = book.draft(drafts::Place::Exactly(place.piece(number)), "half", None);
-        Box::new(draft.unwrap().seal().unwrap())
+        draft.unwrap().seal().unwrap()
     };
     let both = vec![ready(1), ready(2)];
     std::fs::write(place.piece(2), b"mine").unwrap();
@@ -692,9 +692,9 @@ fn half_of_the_files_is_not_left() {
 fn the_rest_of_the_files_hears_the_stop() {
     let place = Place::new("rest");
     let book = place.book();
-    let ready = |number: u64| -> Box<dyn drafts::Draft> {
+    let ready = |number: u64| -> drafts::Ready {
         let draft = book.draft(drafts::Place::Exactly(place.piece(number)), "rest", None);
-        Box::new(draft.unwrap().seal().unwrap())
+        draft.unwrap().seal().unwrap()
     };
     let all = (1..=3).map(ready).collect();
     let asked = AtomicUsize::new(0);

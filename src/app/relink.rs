@@ -1,11 +1,11 @@
 //! Поиск потерянного файла глазами окна: выбранную замену проверяет и ставит служба
-//! [`media.source.relink`](crate::session::works::relink), а здесь говорят, что вышло.
+//! [`media.source.relink`](crate::session::services::relink), а здесь говорят, что вышло.
 use super::{EditorApp, window_controller::DoneWork};
 use crate::{
     model::{ids::MediaId, media::MediaSource, project::Place},
-    session::works::{
-        Ticket,
-        relink::{RELINK, RelinkInput, relinked, version_of},
+    session::{
+        services::relink::{RELINK, RelinkInput, relinked, version_of},
+        works::Ticket,
     },
     state::client_view::Seat,
     ui::notices,

@@ -94,7 +94,7 @@ impl craft::Craft for Forgetful {
                 let place = drafts::Place::Exactly(self.place.piece(1));
                 let draft = underway.draft(place, "names")?;
                 std::fs::write(draft.path(), &errand.name).unwrap();
-                let file: Box<dyn drafts::Draft> = Box::new(draft.seal()?);
+                let file = draft.seal()?;
                 craft::Made::told(nothing()).with_files([file])
             }
             Through::Answers => {

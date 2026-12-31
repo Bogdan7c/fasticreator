@@ -1,6 +1,6 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    drafts::{self, Draft, DraftFile, FileSeen, MadeBefore, OverDraft, Place, Placed},
+    drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready},
     helpers::{Helper, Helpers},
     service::own_files,
     tools::{Chosen, Tools},
@@ -206,7 +206,7 @@ impl<'a> Underway<'a> {
         not(test),
         expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
     )]
-    pub fn made_before(&self, made_for: &str) -> Option<MadeBefore> {
+    pub fn made_before(&self, made_for: &str) -> Option<Ready> {
         let steps = self.steps();
         self.tools().drafts.made_before(made_for, Some(&steps))
     }
@@ -228,7 +228,7 @@ impl<'a> Underway<'a> {
     /// Ставит часть готового на место, не дожидаясь конца: одну модель из двух, минуту из часа. Входы и отмену сверяют здесь же, и если готовое уже
     /// не нужно, черновики исчезают, а ответ — отказ, с которым остаётся уйти. Поставленное остаётся, чем бы работа ни кончилась. Велели остановиться,
     /// пока оно вставало, — об этом скажет следующий вопрос.
-    pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
+    pub fn publish(&self, drafts: Vec<Ready>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
         let begin = || self.host.begin_publishing(self.run, self.inputs);
         let done = drafts::publish(drafts, begin, || self.host.begin_next_file(self.run));
@@ -309,7 +309,7 @@ impl<'a> Underway<'a> {
     }
 
     /// То же, но не дольше. `false` — вышел срок, и никто не звонил.
-    pub(super) fn wait_for_news_within(&self, at_most: Duration) -> bool {
+    pub fn wait_for_news_within(&self, at_most: Duration) -> bool {
         self.should_stop() || self.sleep(at_most)
     }
 
@@ -385,7 +385,7 @@ impl<'a> Underway<'a> {
 }
 
 /// Работу остановили. Почему, ядро знает само.
-pub(super) fn left() -> Refusal {
+pub fn left() -> Refusal {
     Refusal::new(RefusalCode::Cancelled)
 }
 

@@ -2,7 +2,7 @@
 //!
 //! Файл сначала читают и только потом меняют путь: неподходящую замену называют, а проект остаётся прежним. Команда языка `media.relink`
 //! меняет путь не глядя.
-use super::{
+use crate::session::works::{
     craft::{
         About, Asking, Craft, Described, Edit, Inputs, Made, Occupation, Ordered, SignsOfLife,
     },
@@ -183,11 +183,13 @@ impl Craft for Relink {
     }
 
     #[cfg(test)]
-    fn trial(&self) -> super::proof::Trial {
-        let (film, media, _) = super::fake::spoken_film();
-        let found = super::fake::voice().to_string_lossy().into_owned();
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        let (film, media, _) = crate::session::works::fake::spoken_film();
+        let found = crate::session::works::fake::voice()
+            .to_string_lossy()
+            .into_owned();
         let input = RelinkInput::of(media, found, VariantId::MAIN);
-        super::proof::Stage::of(film, json!(input))
+        crate::session::works::proof::Stage::of(film, json!(input))
     }
 }
 

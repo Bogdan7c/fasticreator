@@ -394,7 +394,7 @@ impl DraftBook {
     }
 
     /// Убирает черновики запусков, которые кончились не по-хорошему. Ходит на диск, в том числе на давно отключённый: зовут в своём потоке.
-    pub fn sweep(&self) {
+    pub(super) fn sweep(&self) {
         let Ok(pages) = fs::read_dir(&self.0.folder) else {
             // Книги ещё нет.
             return;
