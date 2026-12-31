@@ -13,6 +13,7 @@ use crate::engine::{recorder::VoiceRun, to_project_time};
 use crate::model::project::TakePlace;
 use crate::model::settings::FrameRate;
 use crate::model::time::Time;
+use crate::state::last_choice::ChoiceTurn;
 use crate::state::voice::{MicrophoneSound, PEAKS_PER_SECOND, VoiceStage, VoiceView};
 use media_engine::{
     error::EngineError,
@@ -76,6 +77,8 @@ pub(super) struct VoiceRecording {
     run: Box<dyn VoiceRun>,
     stage: Stage,
     start: Time,
+    /// На каком ходу выбора просили дубль: сперва это начало записи, а потом нажатие «стоп».
+    asked: ChoiceTurn,
     /// Привязка места монтажа к часам.
     heard: Option<Heard>,
     /// Когда монтаж впервые стал слышен.
@@ -86,9 +89,10 @@ pub(super) struct VoiceRecording {
 }
 
 impl VoiceRecording {
-    pub(super) fn new(run: Box<dyn VoiceRun>, start: Time) -> Self {
+    pub(super) fn new(run: Box<dyn VoiceRun>, start: Time, asked: ChoiceTurn) -> Self {
         Self {
             run,
+            asked,
             stage: Stage::Opening,
             start,
             heard: None,
@@ -158,9 +162,17 @@ impl VoiceRecording {
     }
 
     /// Просит закончить и сохранить сказанное.
-    pub(super) fn finish(&mut self) {
+    pub(super) fn finish(&mut self, asked: ChoiceTurn) {
+        // «Стоп» нажимают один раз, а дописывают файл потом.
+        if !self.is_finishing() {
+            self.asked = asked;
+        }
         self.run.finish();
         self.stage = Stage::Finishing;
+    }
+
+    pub(super) const fn asked(&self) -> ChoiceTurn {
+        self.asked
     }
 
     /// Бросает запись вместе с файлом.
@@ -231,8 +243,8 @@ impl VoiceRecording {
     }
 
     /// Останавливает запись и ждёт её файл. Нужно там, где следующего кадра уже не будет.
-    pub(super) fn finish_now(&mut self) -> LastWord {
-        self.finish();
+    pub(super) fn finish_now(&mut self, asked: ChoiceTurn) -> LastWord {
+        self.finish(asked);
         let patience = Instant::now() + LAST_WAIT;
         loop {
             match self.run.phase() {

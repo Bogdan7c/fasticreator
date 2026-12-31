@@ -35,7 +35,7 @@ impl EditorApp {
         };
         let rate = self.controller.document().settings().frame_rate();
         let start = rate.frame_start_at(self.state.player.playhead());
-        let voice = VoiceRecording::new(self.microphone.start(path), start);
+        let voice = VoiceRecording::new(self.microphone.start(path), start, self.turn_of_request());
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);
     }
@@ -47,8 +47,9 @@ impl EditorApp {
     fn finish_voice_recording(&mut self) {
         // Открытая обрезка держит документ, и дубль не смог бы встать на место.
         self.finish_open_crop();
+        let asked = self.turn_of_request();
         if let Some(voice) = &mut self.voice {
-            voice.finish();
+            voice.finish(asked);
             self.pause_playback();
         }
     }
@@ -73,13 +74,14 @@ impl EditorApp {
 
     /// Дальше будет другой монтаж или закрытие окна: сказанное встаёт на место прямо сейчас.
     pub(super) fn keep_voice_take_now(&mut self) {
+        let asked = self.turn_of_request();
         let Some(voice) = &mut self.voice else {
             return;
         };
         if !voice.is_rolling() && !voice.is_finishing() {
             return self.cancel_voice_recording();
         }
-        let last_word = voice.finish_now();
+        let last_word = voice.finish_now(asked);
         self.pause_playback();
         if self.controller.gesture_active() {
             self.apply_actions(vec![EditorAction::CommitGesture]);
@@ -133,6 +135,7 @@ impl EditorApp {
         if self.voice.is_some() && self.modal_blocks_editor_input() {
             self.wind_up_voice_recording();
         }
+        let asked = self.turn_of_request();
         let (Some(voice), Some(view)) = (&mut self.voice, &mut self.state.voice) else {
             return;
         };
@@ -143,7 +146,7 @@ impl EditorApp {
                 Some(heard) => voice.hear(heard),
                 None if self.playback.has_ended() => voice.outlive_montage(),
                 // Монтаж остановил кто-то другой: говорить дальше не под что.
-                None if voice.has_played() && self.playback.is_paused() => voice.finish(),
+                None if voice.has_played() && self.playback.is_paused() => voice.finish(asked),
                 None => {}
             }
         }
@@ -196,6 +199,9 @@ impl EditorApp {
             .as_ref()
             .and_then(|voice| voice.place(take, rate));
         let older = document.voice_takes(is_take);
+        // Пока файл дописывался, могли выбрать другое: тогда дубль встаёт молча.
+        let asked = self.voice.as_ref().map(VoiceRecording::asked);
+        let asked = asked.unwrap_or_else(|| self.turn_of_request());
         let has_stuttered = self
             .voice
             .as_ref()
@@ -219,7 +225,10 @@ impl EditorApp {
             older,
         };
         // При отказе файл остаётся на диске: его можно добавить обычным импортом.
-        if self.carry_out(command).is_none() {
+        if self
+            .answering(asked, |app| app.carry_out(command))
+            .is_none()
+        {
             return;
         }
         let mut said = notices::voice_recorded(&name, take.interrupted.as_ref());

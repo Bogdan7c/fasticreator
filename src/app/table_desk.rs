@@ -2,7 +2,11 @@
 //!
 //! Файлы читает общий поток [`FileWatch`]; документ меняется здесь обычными командами, поэтому и ввоз, и
 //! обновление отменяются.
-use super::{EditorApp, file_dialogs::FilePurpose, file_requests::AskedIn};
+use super::{
+    EditorApp,
+    file_dialogs::FilePurpose,
+    file_requests::{AskedIn, UseOf},
+};
 use crate::{
     editor::{DocumentChange, EditorAction, EditorCommand},
     file_watch::{FileNews, FileWatch, Wanted},
@@ -12,7 +16,7 @@ use crate::{
         project::{CellEdit, TableEdit},
         table::{TableFile, TableSpec},
     },
-    state::{EditorInputZone, table_view::CellPlace},
+    state::{last_choice::LastChoice, table_view::CellPlace},
     ui::{
         notices,
         tables::{self, TableAction, TableHealth},
@@ -81,22 +85,22 @@ impl EditorApp {
         Ok(())
     }
 
-    pub(super) fn import_tables(&mut self, files: Vec<PathBuf>) {
+    pub(super) fn import_tables(&mut self, files: Vec<PathBuf>, use_of: UseOf) {
         for file in files {
-            self.read_table(file, None);
+            self.read_table(file, self.asked_here(None, use_of));
         }
     }
 
     /// Таблица `table` берётся теперь из файла `file`.
     pub(super) fn relink_table(&mut self, table: TableId, file: &Path) {
-        self.read_table(file.to_owned(), Some(table));
+        let asked = self.asked_here(Some(table), UseOf::Library);
+        self.read_table(file.to_owned(), asked);
     }
 
-    fn read_table(&mut self, file: PathBuf, table: Option<TableId>) {
+    fn read_table(&mut self, file: PathBuf, asked: AskedIn<TableId>) {
         if is_workbook(&file) {
             return self.state.notify(notices::workbook(&file));
         }
-        let asked = self.asked_here(table);
         let watch = self.tables.watch.as_ref();
         if !watch.is_some_and(|watch| watch.import(file, asked)) {
             self.state.notify(notices::NO_TABLES);
@@ -156,7 +160,11 @@ impl EditorApp {
     /// Прочитанное ложится в ту ветку, где о нём просили, даже если открыта уже другая.
     fn take_asked_table(&mut self, path: &Path, read: ReadSheet, asked: AskedIn<TableId>) {
         let ReadSheet { sheet, oddities } = read;
-        let AskedIn { variant, thing } = asked;
+        let AskedIn {
+            variant,
+            turn,
+            thing,
+        } = asked;
         let is_here = variant == self.controller.variant();
         let file = |is_followed| TableFile {
             path: path.to_string_lossy().into_owned(),
@@ -181,10 +189,15 @@ impl EditorApp {
                     file: Some(file(self.workspace.settings().tables.follows_file)),
                     mark: None,
                 };
-                if is_here {
+                // Таблица открывается на месте таймлайна. Выбрали с тех пор другое — под ней его не прячут.
+                if is_here && turn == Some(self.state.choice_turn()) {
                     self.add_table(spec)
                 } else {
-                    self.add_table_in(variant, spec)
+                    let added = self.add_table_in(variant, spec);
+                    if is_here && added.is_some() {
+                        self.state.notify(notices::TABLE_IS_READY);
+                    }
+                    added
                 }
             }
         };
@@ -213,7 +226,7 @@ impl EditorApp {
     pub(super) fn add_table(&mut self, spec: TableSpec) -> Option<TableId> {
         let is_followed = spec.file.as_ref().is_some_and(|file| file.is_followed);
         let table = self.add_table_in(self.controller.variant(), spec)?;
-        self.state.library.select_card(CardKey::Table(table));
+        self.state.choose_card(CardKey::Table(table));
         self.open_table(table);
         self.state.notify(if is_followed {
             notices::TABLE_FOLLOWS_FILE
@@ -233,16 +246,13 @@ impl EditorApp {
     }
 
     pub(super) fn open_table(&mut self, table: TableId) {
-        self.state.tables.open(table);
-        self.state.activate_input_zone(EditorInputZone::Timeline);
-        self.state.leave_parts();
+        self.state.open_table(table);
         self.tables.wants_panel = true;
     }
 
     /// На место таблицы возвращается монтаж, и клавиши снова его.
     pub(super) fn close_table(&mut self) {
-        self.state.tables.close();
-        self.state.activate_input_zone(EditorInputZone::Timeline);
+        self.state.leave_table();
     }
 
     /// Файл изменился: меняются все таблицы, которые за ним идут.
@@ -294,9 +304,9 @@ impl EditorApp {
         };
         if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|input| input.pointer.any_pressed())
         {
-            // Щёлкнули по таблице: Delete больше не о карточке библиотеки.
-            self.state.activate_input_zone(EditorInputZone::Timeline);
+            self.state.choose_table_cells();
         }
+        self.state.see(LastChoice::TableCells);
         let oddities = self.tables.oddities.get(&(variant, table.id()));
         let health = TableHealth {
             problem: problem.as_deref(),

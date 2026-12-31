@@ -332,3 +332,68 @@ fn no_kind_of_knob_leaves_its_limits_on_the_way() {
         assert!(touches(0.0) && touches(most), "{parameter:?}: {shown:?}");
     }
 }
+
+/// Ключ зовут по времени от начала клипа. Он остаётся собой, пока на этом времени не оказался другой.
+#[test]
+fn a_key_is_the_same_until_another_stands_in_its_place() {
+    let (mut project, id, _) = animated();
+    let opacity = KeyframeParameter::from(StyleParameter::Opacity);
+    let (first, second) = (seconds(0.5), seconds(1.0));
+    for (at, value) in [(first, 40.0), (second, 80.0)] {
+        project.set_clip_keyframe(id, opacity, at, value).unwrap();
+    }
+    let was = project.clip(id).unwrap().clone();
+    let keeps = |change: fn(&mut Project, ClipId, Time), at| {
+        let mut project = project.clone();
+        change(&mut project, id, was.start());
+        project.clip(id).unwrap().keeps_keys(&was, &[(opacity, at)])
+    };
+    const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
+    let same: [fn(&mut Project, ClipId, Time); 3] = [
+        |_, _, _| {},
+        // Значение поменяли, а стоит он там же.
+        |project, id, _| {
+            let done = project.set_clip_keyframe(id, OPACITY, seconds(1.0), 15.0);
+            assert_eq!(done, Ok(EditOutcome::Changed));
+        },
+        // Соседа убрали.
+        |project, id, _| {
+            project
+                .delete_clip_keyframe(id, OPACITY, seconds(0.5))
+                .unwrap();
+        },
+    ];
+    for (road, change) in same.into_iter().enumerate() {
+        assert!(keeps(change, second), "дорога {road}");
+    }
+    let other: [fn(&mut Project, ClipId, Time); 3] = [
+        |project, id, _| {
+            project
+                .delete_clip_keyframe(id, OPACITY, seconds(1.0))
+                .unwrap();
+        },
+        // На место первого встал второй: у него другое значение.
+        |project, id, _| {
+            project
+                .delete_clip_keyframe(id, OPACITY, seconds(0.5))
+                .unwrap();
+            let keys = [(OPACITY, seconds(1.0))];
+            let by = TimeShift::between(seconds(1.0), seconds(0.5));
+            project.move_clip_keyframes(id, &keys, by).unwrap();
+        },
+        |project, id, start| {
+            let at = start.checked_add(seconds(0.5)).unwrap();
+            project.trim_clip(id, ClipEdge::Start, at).unwrap();
+        },
+    ];
+    for (road, change) in other.into_iter().enumerate() {
+        let at = if road == 0 { second } else { first };
+        assert!(!keeps(change, at), "дорога {road}");
+    }
+    let blur = project.clip(id).unwrap().animated_parameters();
+    let mut all: Vec<_> = blur.into_iter().map(|own| (own, Time::ZERO)).collect();
+    assert!(was.keeps_keys(&was, &all));
+    // Одного из названных там нет — набор уже не тот.
+    all.push((opacity, seconds(0.7)));
+    assert!(!was.keeps_keys(&was, &all));
+}

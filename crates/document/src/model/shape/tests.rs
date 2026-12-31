@@ -199,6 +199,32 @@ fn a_pen_path_grows_by_points_and_keeps_its_course() {
     assert_eq!(short.without_point(0), None, "из одной точки линии нет");
 }
 
+/// Точку пути зовут по номеру. Под тем же номером она та же, пока соседей не убрали, не вставили и не поставили на её место.
+#[test]
+fn a_point_is_the_same_until_a_neighbour_takes_its_number() {
+    let path = Shape::new(ShapeKind::Path).path().unwrap();
+    assert!(path.keeps_point(&path, 1));
+    let aside = |index: usize| {
+        let mut point = path.points()[index];
+        point.position = point.position.plus(MaskVector::new(7.0, 3.0));
+        path.with_changed_point(index, point).unwrap()
+    };
+    assert!(aside(1).keeps_point(&path, 1), "точку сдвинули");
+    assert!(aside(0).keeps_point(&path, 1), "сдвинули соседнюю");
+    let grown = MaskVector::new(2.0, 2.0);
+    let larger = path.placed(|place| place.times(2.0), grown);
+    assert!(larger.keeps_point(&path, 1), "фигуру растянули");
+
+    let longer = path.with_point_on_side(0, 0.5).unwrap();
+    assert!(!longer.keeps_point(&path, 1));
+    assert!(!longer.without_point(0).unwrap().keeps_point(&longer, 1));
+    let mut swapped = path.points().to_vec();
+    swapped.swap(0, 1);
+    let swapped = PenPath::new(swapped).unwrap();
+    assert!(!swapped.keeps_point(&path, 1), "точки поменяли местами");
+    assert!(!path.keeps_point(&path, 9));
+}
+
 fn named(name: &str) -> KnobValue {
     KnobValue::Form(Form::Named(Id::new(name).unwrap()))
 }

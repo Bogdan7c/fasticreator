@@ -390,7 +390,7 @@ impl EditorApp {
     pub(super) fn follow_effect_list(&mut self, request: EffectListRequest) {
         match request {
             EffectListRequest::Choose { clip, effect } => {
-                self.state.effect_choice.choose(clip, effect);
+                self.state.choose_effect(clip, effect);
             }
             EffectListRequest::AddCorrection { clip, add } => {
                 self.open_added(add, clip);
@@ -438,7 +438,9 @@ impl EditorApp {
         let known = self.controller.document().clip(clip)?;
         let mut effects = known.effects().instances().iter().map(EffectInstance::id);
         let added = effects.find(|id| created.contains(&DocumentObject::Effect(*id)))?;
-        self.state.reveal_effect(clip, added);
+        if !self.answers_late() {
+            self.state.reveal_effect(clip, added);
+        }
         Some(added)
     }
 
@@ -461,6 +463,7 @@ impl EditorApp {
         let awaited = Awaited::Table {
             destination,
             dropped,
+            asked: self.turn_of_request(),
         };
         self.ask_shelf(Deed::ReadTable { file }, awaited);
     }

@@ -30,7 +30,7 @@ struct Spot {
 impl EditorApp {
     pub(super) fn fix_box_of(&mut self, object: ObjectId) {
         self.clear_frame_for_tracking();
-        self.state.track_tool.fix(object);
+        self.state.fix_tracked(object);
     }
 
     pub(super) fn repair_track(&mut self, way: RepairWay) {

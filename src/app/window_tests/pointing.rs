@@ -13,7 +13,7 @@ use crate::{
         simulation::{ForcePush, ParticlePreset},
     },
     session::door::DoorAction,
-    state::EditorInputZone as Zone,
+    state::last_choice::LastChoice,
 };
 use egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
@@ -94,6 +94,13 @@ fn with_everything(desk: &mut Desk) -> Things {
     }
 }
 
+/// До кнопки человек занимался библиотекой.
+fn choose_a_card(desk: &mut Desk) -> LastChoice {
+    let source = desk.app().document().media_sources()[0].id();
+    desk.app().state.choose_card(CardKey::Source(source));
+    desk.app().state.last_choice()
+}
+
 /// Каждый вид указанного подсвечен и подписан, а в окне при этом не изменилось ничего из того, к чему относятся клавиши. По Show
 /// окно выбирает клип и открывает названное.
 #[test]
@@ -120,9 +127,10 @@ fn everything_is_pointed_at_and_opened_by_the_person() {
             "{name:?}"
         );
 
-        desk.app().state.activate_input_zone(Zone::Library);
+        let was = choose_a_card(&mut desk);
         desk.window().click("Show");
-        assert_eq!(desk.app().state.input_zone(), Zone::Timeline, "{name:?}");
+        // Delete теперь о показанном, чем бы ни занимались до этого.
+        assert_ne!(desk.app().state.last_choice(), was, "{name:?}");
         let after = desk.state();
         assert_eq!(after.chosen.clips, [clip(owner)], "{name:?}");
         let open = [
@@ -186,9 +194,9 @@ fn time_and_joints_are_pointed_at_too() {
     ] {
         desk.point(at.clone(), "here");
         assert_eq!(uncounted(desk.state()), before, "{at}");
-        desk.app().state.activate_input_zone(Zone::Library);
+        let was = choose_a_card(&mut desk);
         desk.window().click("Show");
-        assert_eq!(desk.app().state.input_zone(), Zone::Timeline, "{at}");
+        assert_ne!(desk.app().state.last_choice(), was, "{at}");
         let after = desk.state();
         let chosen = &after.chosen;
         let is_chosen = [
@@ -206,7 +214,7 @@ fn time_and_joints_are_pointed_at_too() {
         desk.app().state.select_nothing();
         desk.app().state.timeline.range.clear();
         if desk.app().state.timeline.keys.is_open() {
-            desk.app().state.timeline.keys.toggle();
+            desk.app().state.toggle_key_panel();
         }
         desk.window().seek(0.0);
         assert_eq!(uncounted(desk.state()), before, "{at}");
@@ -400,9 +408,7 @@ fn delete_after_show_is_about_the_shown() {
     desk.run(EditorCommand::AddMarker { at: seconds(6.0) });
     let marker = desk.app().document().markers()[0].id();
     let source = desk.app().document().media_sources()[0].id();
-    let library = &mut desk.app().state.library;
-    library.select_card(CardKey::Source(source));
-    desk.app().state.activate_input_zone(Zone::Library);
+    desk.app().state.choose_card(CardKey::Source(source));
     desk.point(
         json!({ "object": ObjectId::Marker(marker.value()) }),
         "here",
@@ -420,7 +426,7 @@ fn delete_after_show_is_about_the_shown() {
     desk.run(EditorCommand::EditClipMask { clip: owner, edit });
     let mask = desk.app().document().clip(owner).unwrap().masks().masks()[0].id();
     desk.app().state.mask_tool.close();
-    desk.app().state.activate_input_zone(Zone::Library);
+    desk.app().state.choose_card(CardKey::Source(source));
     let mask = ObjectId::Mask(mask.value());
     desk.point(json!({ "object": mask }), "here");
     desk.window().click("Show");
@@ -460,7 +466,7 @@ fn delete_over_a_shown_table_is_not_about_the_pin() {
     let mut desk = Desk::around(window);
     let table = places::people(&mut desk);
     let pins = pin_tests::places(desk.window(), shape);
-    desk.app().state.pin_tool.choose(Some(pins[0].number));
+    desk.app().state.choose_pin(shape, Some(pins[0].number));
     desk.point(json!({ "object": table }), "a name is missing");
     desk.window().click("Show");
     desk.window().press(Modifiers::NONE, Key::Delete);

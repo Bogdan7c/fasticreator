@@ -216,9 +216,9 @@ fn delete_stays_with_the_mask_while_the_player_and_the_inspector_are_used() {
         },
         |window| window.click("Next frame"),
         |window| {
-            // Занялись таймлайном, а потом вернулись к ручкам маски.
-            let zone = crate::state::EditorInputZone::Timeline;
-            window.app().state.activate_input_zone(zone);
+            // Занялись клипом, а потом вернулись к ручкам маски.
+            let clip = window.app().state.selection().clips()[0];
+            window.app().state.select_clip(clip);
             let switch = window
                 .harness
                 .get_by_role_and_label(Role::CheckBox, "Invert");
@@ -250,8 +250,12 @@ fn delete_under_the_hand_removes_nothing() {
         .harness
         .event(egui::Event::PointerMoved(center + Vec2::new(20.0, 0.0)));
     window.harness.step();
-    window.press(Modifiers::NONE, Key::Delete);
-    window.press(Modifiers::NONE, Key::Backspace);
+    for key in [Key::Delete, Key::Backspace] {
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, key);
+        let notice = window.app().state.last_notice.clone();
+        assert!(notice.is_some(), "{key:?}: промолчали");
+    }
     button(&mut window, center + Vec2::new(20.0, 0.0), false);
     let left = masks(&window, clip);
     assert!(value(&left[0], MaskParameter::PositionX) > 0.0);
@@ -449,4 +453,84 @@ fn hovering_a_blend_mode_shows_it_without_touching_the_document() {
     );
     window.press(Modifiers::CTRL, Key::Z);
     assert_eq!(blend(&mut window), BlendMode::Normal);
+}
+
+/// Точка контура, которую поставили или взяли, и есть выбранное: Delete убирает её, а не всю маску. Без трёх точек контура нет.
+#[test]
+fn delete_takes_the_contour_point_and_not_the_mask() {
+    let (mut window, clip) = opened();
+    add(&mut window, "Contour");
+    let center = middle(&window);
+    let places =
+        [(-80.0, -60.0), (80.0, -60.0), (90.0, 50.0)].map(|(x, y)| center + Vec2::new(x, y));
+    for place in places {
+        click(&mut window, place);
+    }
+    click(&mut window, places[0]);
+    let drawn = |window: &Window| masks(window, clip)[0].contour().clone();
+    let before = drawn(&window);
+    let side = places[0].lerp(places[1], 0.5);
+    click(&mut window, side);
+    assert_eq!(drawn(&window).points().len(), 4);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), before);
+    // Дальше не о маске: её точку убрали, а другой не выбирали.
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), before);
+
+    click(&mut window, side);
+    click(&mut window, places[2]);
+    window.press(Modifiers::NONE, Key::Delete);
+    let left = drawn(&window);
+    assert_eq!(left.points().len(), 3);
+    assert!(
+        !left.points().contains(&before.points()[2]),
+        "убрана другая"
+    );
+    click(&mut window, places[0]);
+    window.app().state.last_notice = None;
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(drawn(&window), left);
+    assert!(window.app().state.last_notice.is_some(), "промолчали");
+}
+
+/// Нажали на сторону контура, и точка встала под рукой, а Escape её убрал. Выбирали её, а не ту, что стоит под тем же номером теперь.
+/// Взялись за готовую точку и передумали — выбор жеста тоже кончился.
+#[test]
+fn escape_ends_the_choice_the_gesture_has_made() {
+    let (mut window, clip) = opened();
+    add(&mut window, "Contour");
+    let center = middle(&window);
+    let corners = [(-80.0, -60.0), (80.0, -60.0), (80.0, 60.0), (-80.0, 60.0)];
+    let places = corners.map(|(x, y)| center + Vec2::new(x, y));
+    for place in places {
+        click(&mut window, place);
+    }
+    click(&mut window, places[0]);
+    let drawn = |window: &Window| masks(window, clip)[0].contour().clone();
+    let before = drawn(&window);
+    assert_eq!(before.points().len(), 4);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for (place, held) in [(places[0].lerp(places[1], 0.5), 5), (places[1], 4)] {
+        window.harness.event(Event::PointerMoved(place));
+        window.harness.event(button(place, true));
+        window
+            .harness
+            .event(Event::PointerMoved(place + Vec2::new(0.0, 20.0)));
+        window.harness.step();
+        assert_eq!(drawn(&window).points().len(), held);
+        window.press(Modifiers::NONE, Key::Escape);
+        window.harness.event(button(place, false));
+        window.settle();
+        assert_eq!(drawn(&window), before, "жест не отменился");
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, Key::Delete);
+        assert_eq!(drawn(&window), before, "стёрта прежняя точка");
+        assert!(window.app().state.last_notice.is_some(), "промолчали");
+    }
 }

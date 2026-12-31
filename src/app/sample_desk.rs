@@ -18,6 +18,7 @@ use crate::{
     state::{
         compare::{Against, CompareWish, CompareWork, ShownCompare},
         effect_choice::is_correction,
+        last_choice::ChoiceTurn,
     },
     ui::notices,
 };
@@ -64,6 +65,8 @@ pub(super) struct Shot {
     pub(super) matched: Option<EffectId>,
     /// Каким был номер кадра, когда о клипе спросили: более старые кадры его не показывают.
     asked_on: u64,
+    /// На каком ходу выбора просили.
+    asked: ChoiceTurn,
 }
 
 #[derive(Default)]
@@ -243,7 +246,9 @@ impl EditorApp {
         };
         let taken = self.samples.taken;
         match self.samples.follow(self.frames.current(), name_of) {
-            Ok(Some(measured)) => self.apply_match(&measured),
+            Ok(Some(measured)) => {
+                self.answering(measured.shot.asked, |app| app.apply_match(&measured));
+            }
             Ok(None) => {}
             Err(error) => self.state.notify(notices::engine_error_text(&error)),
         }
@@ -292,6 +297,7 @@ impl EditorApp {
                 CompareWish::TakeSample => None,
             },
             asked_on,
+            asked: self.turn_of_request(),
         };
         self.samples.work = Some(match wish {
             CompareWish::TakeSample => Work::Taking(shot),
@@ -316,12 +322,17 @@ impl EditorApp {
             return;
         };
         let matched = matched.filter(|effect| target.effects().instance(*effect).is_some());
-        self.state.select_clip(clip);
+        // Пока считали, могли выбрать другое: тогда коррекция ложится молча.
+        if !self.answers_late() {
+            self.state.select_clip(clip);
+        }
         self.apply_actions(vec![EditorAction::BeginGesture]);
         if let Some(effect) = matched {
             let replace = EditorCommand::SetClipEffectKind { clip, effect, kind };
             self.apply_actions(vec![EditorAction::Command(replace)]);
-            self.state.reveal_effect(clip, effect);
+            if !self.answers_late() {
+                self.state.reveal_effect(clip, effect);
+            }
         } else if let Some(effect) = self.place_effect(clip, kind, EffectPlacement::Last) {
             let name = EffectName::new(MATCH_NAME);
             let rename = EditorCommand::RenameClipEffect { clip, effect, name };

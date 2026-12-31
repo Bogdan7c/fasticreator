@@ -9,10 +9,12 @@ use super::{
 };
 use crate::{
     export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
+    library::CardKey,
     model::{
         mask::{ClueSide, MaskOperation, MaskParameter},
         time::TimeRange,
     },
+    state::last_choice::LastChoice,
     test_support::TempDir,
     workspace::CutoutOrder,
 };
@@ -495,7 +497,43 @@ fn the_mask_in_hand_goes_first() {
     };
     assert_eq!(Some(first(&mut window)), hint_of(&known[1]));
     let mask = window.app().document().clip(clip).unwrap().masks().masks()[0].id();
-    window.app().state.mask_tool.edit(mask);
+    window.app().state.edit_mask(mask);
     window.settle();
     assert_eq!(Some(first(&mut window)), hint_of(&known[0]));
+}
+
+/// Щёлкнули по предмету или обвели его и, пока его разглядывали, выбрали карточку. Предмет вырезан, а Delete по-прежнему о карточке.
+#[test]
+fn an_object_found_late_does_not_take_the_choice_away() {
+    let sides = [Vec2::ZERO, Vec2::new(60.0, 40.0)];
+    for (side, chooses) in sides
+        .into_iter()
+        .flat_map(|side| [(side, false), (side, true)])
+    {
+        let (mut window, clip) = ready();
+        start_picking(&mut window);
+        let at = middle(&window);
+        // Ответа ждут, пока плеер не постоит на кадре.
+        for (corner, pressed) in [(at - side, true), (at + side, false)] {
+            window.harness.event(Event::PointerMoved(corner));
+            window.harness.step();
+            press(&mut window, corner, pressed, Modifiers::NONE);
+        }
+        assert_eq!(objects(&window, clip), vec![], "ответ пришёл сразу");
+        let source = window.app().document().media_sources()[0].id();
+        let card = CardKey::Source(source);
+        if chooses {
+            window.app().state.choose_card(card);
+        }
+        wait(&mut window);
+        let found = objects(&window, clip);
+        assert_eq!(found.len(), 1, "предмет не вырезан");
+        assert_eq!(found[0].frame.is_some(), side != Vec2::ZERO);
+        let last = window.app().state.last_choice();
+        if chooses {
+            assert_eq!(last, LastChoice::Card(card));
+        } else {
+            assert!(matches!(last, LastChoice::Mask(_)), "{last:?}");
+        }
+    }
 }

@@ -18,6 +18,7 @@ use crate::{
     state::{
         UiState,
         key_desk::{CurveKind, KeyframeSelection},
+        last_choice::{LastChoice, Placed},
     },
     theme::shape::SMALL_RADIUS,
     ui::{
@@ -111,6 +112,11 @@ pub(super) fn show(
     ends::show(ui, area, actions, context);
     handles(ui, &plot, (active, &graph), state, actions);
     keys(ui, &plot, (active, &graph), state, actions);
+    // Ключи других ручек на графике не нарисованы.
+    let mut chosen = state.timeline.keys.selected().iter();
+    if chosen.all(|key| key.parameter == active) {
+        state.see(LastChoice::Keys);
+    }
     let playhead = context
         .frame
         .screen_x(context.view, state.player.playhead());
@@ -211,7 +217,7 @@ fn ground(
     let is_on_line = pointer.is_some_and(|pointer| nearest(plot, graph, pointer));
     if response.double_clicked() && !context.locked && is_on_line {
         if let Some(pointer) = pointer {
-            add_key(plot, active, pointer, actions);
+            add_key(plot, active, pointer, state, actions);
         }
     } else if response.clicked()
         && let Some(pointer) = pointer
@@ -225,7 +231,7 @@ fn ground(
         });
         match other {
             Some((parameter, _)) => state.timeline.keys.active = Some(*parameter),
-            None => state.timeline.keys.clear_selection(),
+            None => state.leave_keys(),
         }
     }
     let origin = ui.input(|input| input.pointer.press_origin());
@@ -252,7 +258,7 @@ fn ground(
             parameter: active,
             at: key.at,
         });
-        state.timeline.keys.select_all(chosen.collect());
+        state.choose_keys(chosen.collect());
     }
     response
 }
@@ -268,6 +274,7 @@ fn add_key(
     plot: &Plot<'_>,
     parameter: KeyframeParameter,
     pointer: Pos2,
+    state: &mut UiState,
     actions: &mut Vec<TimelineAction>,
 ) {
     let context = plot.context;
@@ -283,6 +290,11 @@ fn add_key(
             value,
         };
         actions.push(EditorAction::Command(command).into());
+        state.place(Placed::Key(KeyframeSelection {
+            clip: clip.id(),
+            parameter,
+            at: local,
+        }));
     }
 }
 

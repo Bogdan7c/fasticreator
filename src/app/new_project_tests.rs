@@ -119,20 +119,18 @@ fn nothing_chosen_or_open_outlives_the_project() {
     let zone = own.copies().unwrap().zones().nth(1).unwrap();
     let force = cloud.simulation().unwrap().forces().nth(1).unwrap();
     let pin = own.pins().unwrap().numbers().next();
-    app.state
-        .effect_choice
-        .choose(clip, ChosenEffect::Placed(effect));
-    app.state.zones.choose(clip, zone);
-    app.state.particles.choose(cloud.id(), force);
+    app.state.choose_effect(clip, ChosenEffect::Placed(effect));
+    app.state.choose_zone(clip, zone);
+    app.state.choose_force(cloud.id(), force);
     app.state.pin_tool.open(clip);
-    app.state.pin_tool.choose(pin);
+    app.state.choose_pin(clip, pin);
     app.state.draw_tool.pick(ShapeKind::Rectangle);
     app.state.recording.arm(clip);
-    app.state.timeline.keys.select(KeyframeSelection {
+    app.state.choose_keys(vec![KeyframeSelection {
         clip,
         parameter: OPACITY,
         at,
-    });
+    }]);
 
     // Смотрят сразу, до первого кадра: часть забытого окно убрало бы само, а часть успела бы подействовать.
     let twin = window.app().document().clone();
@@ -184,7 +182,7 @@ fn the_ways_of_the_person_stay() {
     app.state.timeline.toggle_snapping();
     app.state.timeline.toggle_main_magnet();
     app.state.player.monitor_audio = false;
-    app.state.timeline.keys.toggle();
+    app.state.toggle_key_panel();
     let was = app.state.timeline.clone();
     open_a_twin(&mut window);
     let state = &window.app().state;

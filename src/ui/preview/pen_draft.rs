@@ -7,7 +7,7 @@ use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
     model::{mask::MaskVector, project::Project, shape::PenPath, time::Time},
-    state::{canvas::ProjectPoint, draw_tool::DrawTool},
+    state::{UiState, canvas::ProjectPoint, draw_tool::DrawTool},
 };
 use egui::{Painter, PointerButton, Pos2, Response, Shape, Stroke, Ui};
 
@@ -41,9 +41,10 @@ impl PenStage<'_> {
         ui: &Ui,
         response: &Response,
         (hand, snapped): (MaskVector, &Snapped),
-        tool: &mut DrawTool,
+        state: &mut UiState,
     ) -> Option<EditorAction> {
         let place = hand.plus(snapped.by);
+        let tool = &mut state.draw_tool;
         // Двойной щелчок кончает путь там, где щёлкнули первый раз: второй точки он не ставит.
         if response.double_clicked() {
             return self.finish(tool, Ending::Open);
@@ -55,9 +56,10 @@ impl PenStage<'_> {
             }
             // Второе нажатие двойного щелчка приходится на ту же точку.
             if !self.is_on_last(tool, hand) {
-                tool.pen_from(self.at).place(place);
+                state.place_pen_point(self.at, place);
             }
         }
+        let tool = &mut state.draw_tool;
         let is_down = ui.input(|input| input.pointer.primary_down());
         if let Some(pen) = tool.pen_mut() {
             if !is_down {

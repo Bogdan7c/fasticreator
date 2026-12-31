@@ -165,55 +165,75 @@ fn settings_never_grow_past_what_can_be_read() {
 }
 
 /// Редактор текста сохраняет файл вплотную за нашей записью. Приметы, которые мы запомнили, обязаны быть приметами своего файла: принятый
-/// за своё чужой файл уже никто не прочёл бы.
+/// за своё чужой файл уже никто не прочёл бы. А когда рядом никто не пишет, приметы известны: иначе каждая своя запись читалась бы заново.
 #[test]
 fn a_foreign_file_is_never_taken_for_our_own() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
     /// Этого значения мы сами не пишем.
     const THEIRS: &str = "strength = 40";
+    /// Сколько раз сосед пишет вдогонку. Попадает он каждый раз в другое место нашей записи.
+    const ROUNDS: u8 = 200;
     let directory = TempDir::new("workspace-foreign-stamp");
     let path = directory.file(FILE_NAME);
     fs::write(&path, BY_HAND).unwrap();
     let store = WorkspaceStore::at(path.clone());
-    let changes = |strength| {
+    let write = |round: u8| {
         let mut other = WorkspaceSettings::default();
-        other.noise.strength = strength;
+        other.noise.strength = round % 30 + 1;
         let trees = (registry::usual(), &tree_of(&other));
-        changes_between(registry::settings(), trees, registry::usual())
+        let changes = changes_between(registry::settings(), trees, registry::usual());
+        store.change(&changes, &serde_json::Value::Null, Changes::new)
     };
     let is_over = AtomicBool::new(false);
-    let checked = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            while !is_over.load(Ordering::Acquire) {
+    // Соседу говорят, когда ждать нашей записи, а он отвечает, что написал своё. Часов здесь нет: на занятой машине круг идёт дольше, а
+    // проверяет то же самое.
+    let (order, ordered) = mpsc::channel::<()>();
+    let (report, written) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let (path, is_over) = (&path, &is_over);
+        scope.spawn(move || {
+            let is_ours = || fs::read_to_string(path).is_ok_and(|text| !text.contains(THEIRS));
+            for () in ordered {
                 // Увидел нашу запись — тут же поверх неё своя.
-                if fs::read_to_string(&path).is_ok_and(|text| !text.contains(THEIRS)) {
-                    fs::write(&path, BY_HAND).unwrap();
+                while !is_ours() {
+                    if is_over.load(Ordering::Acquire) {
+                        return;
+                    }
                 }
+                fs::write(path, BY_HAND).unwrap();
+                report.send(()).unwrap();
             }
         });
-        let (mut checked, mut foreign) = (0, 0);
-        let until = std::time::Instant::now() + Duration::from_secs(4);
-        for round in (0..).take_while(|_| std::time::Instant::now() < until) {
-            let changes = changes((round % 30) as u8 + 1);
-            let written = store.change(&changes, &serde_json::Value::Null, Changes::new);
-            // Восемь раз подряд опередили — тоже ответ.
-            let Ok(written) = written else { continue };
-            let (Some(stamp), now) = (written.stamp, store.stamp()) else {
-                continue;
-            };
-            let text = read(&path);
-            if now == Some(stamp) && store.stamp() == now {
-                checked += 1;
-                foreign += usize::from(text.contains(THEIRS));
-            }
+        // Упавшая проверка отпускает соседа: иначе он ждал бы нашей записи вечно.
+        let _release = Release(is_over);
+        for round in 0..ROUNDS {
+            order.send(()).unwrap();
+            let ours = write(round).unwrap();
+            written.recv().unwrap();
+            assert!(read(path).contains(THEIRS));
+            let now = store.stamp();
+            assert!(ours.stamp.is_none() || ours.stamp != now, "{round}: чужое");
+            // Сосед ждёт следующего слова, и теперь пишем мы одни.
+            let ours = write(round).unwrap();
+            assert!(ours.stamp.is_some(), "{round}: приметы неизвестны");
+            assert_eq!(ours.stamp, store.stamp(), "{round}");
+            fs::write(path, BY_HAND).unwrap();
         }
-        // Проверяют, когда соседний поток уже отпущен: упавшую проверку он ждал бы вечно.
-        is_over.store(true, Ordering::Release);
-        assert_eq!(foreign, 0, "чужое принято за своё");
-        checked
+        // Больше слов не будет, и сосед кончает.
+        drop(order);
     });
-    // Приметы бывают и неизвестны, но не всегда: иначе каждая своя запись читалась бы заново.
-    assert!(checked > 0);
+}
+
+/// Говорит соседнему потоку, что ждать больше нечего, как бы проверка ни кончилась.
+struct Release<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Ключ, который уже стоит в файле, при возврате к исходному меняется на месте: слова рядом с ним остаются о нём. А нового ключа

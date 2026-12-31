@@ -48,7 +48,7 @@ impl PenDraft {
         self.is_bending
     }
 
-    pub fn place(&mut self, position: MaskVector) {
+    pub(super) fn place(&mut self, position: MaskVector) {
         if self.points.len() < PenPath::MOST_POINTS {
             self.points.push(ContourPoint::corner(position));
             self.is_bending = true;
@@ -122,7 +122,7 @@ impl DrawTool {
     }
 
     /// Начатый путь; если его ещё нет, он начнётся в момент `at`.
-    pub fn pen_from(&mut self, at: Time) -> &mut PenDraft {
+    pub(super) fn pen_from(&mut self, at: Time) -> &mut PenDraft {
         self.pen.get_or_insert_with(|| PenDraft::new(at))
     }
 

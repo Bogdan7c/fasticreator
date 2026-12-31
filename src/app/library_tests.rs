@@ -789,7 +789,6 @@ fn track_kind(material: MediaKind) -> TrackKind {
 #[test]
 fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
     use crate::app::editor_actions::EditorActionRequest as Do;
-    use crate::state::EditorInputZone;
     let mut app = EditorApp::for_tests(AppConfig::default());
     let context = egui::Context::default();
     let clip = app.document().tracks()[2].clips()[0].id();
@@ -809,8 +808,7 @@ fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
         links: crate::model::project::LinkPolicy::IgnoreLinks,
     })]);
     app.state.select_clip(clip);
-    app.state.library.select_card(CardKey::Source(unused));
-    app.state.activate_input_zone(EditorInputZone::Library);
+    app.state.choose_card(CardKey::Source(unused));
     app.invoke_editor_action(Do::DeleteSelection, &context);
     assert!(app.document().media_source(unused).is_none());
     assert!(app.document().clip(clip).is_some());

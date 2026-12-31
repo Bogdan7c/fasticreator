@@ -389,8 +389,8 @@ fn open_menu(
 ) {
     // Правый клик сначала адресует конкретный ClipId, а уже затем открывает меню. Поэтому
     // действие не попадает в старое выделение, даже если меню показывается на другом клипе.
-    if response.clicked_by(PointerButton::Secondary) && !state.is_clip_selected(clip.id()) {
-        gesture::select_with_links(state, ctx.document, clip.id(), ctx.modes.linked);
+    if response.clicked_by(PointerButton::Secondary) {
+        gesture::hold_clip(state, ctx.document, clip.id(), ctx.modes.linked);
     }
     clip_menu::show(response, *ctx, clip, actions);
 }

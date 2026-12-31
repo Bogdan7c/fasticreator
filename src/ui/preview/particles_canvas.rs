@@ -16,6 +16,7 @@ use crate::{
     state::{
         UiState,
         canvas::ProjectPoint,
+        last_choice::LastChoice,
         particle_desk::{ParticleGrip, ParticleHold},
     },
 };
@@ -51,6 +52,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     for force in &view.forces {
         if Some(force.number) == open {
             paint_force(stage, force);
+            state.see(LastChoice::Force {
+                clip: clip.id(),
+                force: force.number,
+            });
         }
     }
     let mut holds = Vec::new();
@@ -354,13 +359,13 @@ fn handle(
         });
     }
     if let (true, ParticleHold::Force(force)) = (response.clicked(), hold) {
-        state.particles.choose(stage.clip.id(), force);
+        state.choose_force(stage.clip.id(), force);
     }
     if response.drag_started_by(PointerButton::Primary)
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
     {
         let shown = stage.clip.shown_style_at(stage.at, stage.sights);
-        state.particles.hold(ParticleGrip {
+        state.hold_particles(ParticleGrip {
             clip: stage.clip.clone(),
             hold,
             offset: shown.on_frame(place).minus(under(stage, pressed)),

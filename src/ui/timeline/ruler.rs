@@ -262,9 +262,7 @@ fn drag_range(
         && !marker_takes_input
         && let Some(origin) = origin
     {
-        // Delete после этого относится к отрезку, а не к выбранным раньше клипу или маркеру.
-        state.focus_range();
-        state.timeline.range.begin_drag(frame_edge(origin));
+        state.begin_range(frame_edge(origin));
     }
     if !state.timeline.range.is_dragging() {
         return false;
@@ -394,7 +392,7 @@ fn handle_markers(
         // Поле имени открывается для маркера под курсором, если он там есть.
         if let Some(marker) = hovered {
             // Открываем правку имени: маркер становится и выбранным.
-            state.marker.open_editor(marker.id());
+            state.open_marker_name(marker.id());
         }
     } else if response.clicked() {
         // Разбираем попадание клика.
@@ -404,7 +402,7 @@ fn handle_markers(
                 state.select_marker(marker.id());
             }
             // Клик по пустому месту линейки снимает выбор маркера.
-            None => state.marker.clear(),
+            None => state.leave_marker(),
         }
         // Клик заканчивает правку имени: поле имени живёт до следующего действия.
         state.marker.close_editor();

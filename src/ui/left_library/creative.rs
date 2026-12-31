@@ -6,7 +6,9 @@ use super::{LibraryAction, hover_preview, labelled_icon_button, own_effects, tem
 use crate::config::AppConfig;
 use crate::effect_library::{EffectLibrary, MAX_LUTS, OwnEffect, OwnLut};
 use crate::library::search::{Facts, relevance};
-use crate::library::{CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog};
+use crate::library::{
+    CardKey, CreativeEntry, CreativeGroup, GroupOwner, LibraryTab, Shelves, catalog,
+};
 use crate::model::{effects::EffectTarget, sound_nodes};
 use crate::state::UiState;
 use crate::state::effect_tile::{EffectTile, TileKey};
@@ -35,18 +37,28 @@ const STAR: f32 = 20.0;
 const STAR_INSET: f32 = 4.0;
 const GHOST_SCALE: f32 = 0.7;
 
-/// Рисует каталог вкладки. `false` — у вкладки каталога нет, её рисуют карточки файлов.
+/// Чем подсвечена плитка выбранной графики.
+const CHOSEN_EDGE: f32 = 2.0;
+
+/// Нарисованный каталог.
+pub(super) struct Catalogue {
+    /// Выбранная карточка проекта, если её плитка здесь есть.
+    pub(super) chosen: Option<CardKey>,
+}
+
+/// Рисует каталог вкладки. `None` — у вкладки каталога нет, её рисуют карточки файлов.
 pub(super) fn show(
     ui: &mut Ui,
     state: &UiState,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
-) -> bool {
+) -> Option<Catalogue> {
     let shelves = shelves(state);
     let groups = catalog(state.library.tab, shelves);
     if groups.is_empty() {
-        return false;
+        return None;
     }
+    let mut chosen = None;
     let search = state.library.query.search.trim();
     ScrollArea::vertical()
         .id_salt("creative_catalog")
@@ -61,7 +73,7 @@ pub(super) fn show(
             for group in groups.into_iter().filter(|group| !repeats(group)) {
                 let shown = GroupTiles::of(group, state.library.tab, shelves, search);
                 found |= !shown.is_empty();
-                show_group(list, &shown, state, config, actions);
+                chosen = chosen.or(show_group(list, &shown, state, config, actions));
             }
             if state.library.tab == LibraryTab::Color && state.effects.luts().has_more() {
                 let text = format!("Only the first {MAX_LUTS} LUTs are shown.");
@@ -71,7 +83,7 @@ pub(super) fn show(
                 list.colored_label(config.theme.text_secondary, "Nothing found.");
             }
         });
-    true
+    Some(Catalogue { chosen })
 }
 
 pub(super) fn shelves(state: &UiState) -> Shelves<'_> {
@@ -147,20 +159,22 @@ impl<'a> GroupTiles<'a> {
     }
 }
 
+/// Отдаёт выбранную карточку проекта, если её плитка в этом разделе.
 fn show_group(
     list: &mut Ui,
     group: &GroupTiles<'_>,
     state: &UiState,
     config: &AppConfig,
     actions: &mut Vec<LibraryAction>,
-) {
+) -> Option<CardKey> {
     let has_button = matches!(
         group.owner,
         GroupOwner::User | GroupOwner::Drawings | GroupOwner::Templates
     );
     if group.is_empty() && (group.is_searched || !has_button) {
-        return;
+        return None;
     }
+    let mut chosen = None;
     match group.owner {
         GroupOwner::Program | GroupOwner::Favorites | GroupOwner::Tables => {
             list.colored_label(config.theme.text_secondary, group.title.as_ref());
@@ -198,6 +212,16 @@ fn show_group(
             let effect = entry.effect_id();
             let own = effect.and_then(|id| state.effects.own_effect(id));
             let tile = tile(row, entry, width, tile_source(state), config);
+            if let CreativeEntry::Drawing(compound) = entry
+                && let card = CardKey::Compound(compound)
+                && state.library.is_card_selected(card)
+            {
+                let art = Rect::from_min_size(tile.rect.min, art_size(width));
+                let edge = Stroke::new(CHOSEN_EDGE, config.theme.accent);
+                row.painter()
+                    .rect_stroke(art, CARD_RADIUS, edge, StrokeKind::Inside);
+                chosen = Some(card);
+            }
             if let Some(id) = effect
                 && favorite_star(row, &tile, state.library.favorites.contains(&id), config)
             {
@@ -266,6 +290,7 @@ fn show_group(
         }
     });
     list.add_space(10.0);
+    chosen
 }
 
 fn art_size(width: f32) -> Vec2 {

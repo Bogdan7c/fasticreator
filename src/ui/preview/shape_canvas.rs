@@ -26,6 +26,7 @@ use crate::{
     state::{
         UiState,
         canvas::{ProjectPoint, ShapeGrip, ShapeHold, TextEdge},
+        last_choice::LastChoice,
     },
 };
 use egui::{CursorIcon, FontId, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -201,16 +202,23 @@ pub(super) fn show_handle(
                     .rect_stroke(place, 2.0, stroke, StrokeKind::Middle);
             }
         }
-        ShapeHold::Knot(_) => {
-            stage
-                .painter
-                .circle_filled(at, KNOT_RADIUS + 1.5, theme.overlay_text);
-            let ink = if is_active {
-                theme.overlay_bg
-            } else {
-                theme.accent
+        ShapeHold::Knot(index) => {
+            let own = LastChoice::Knot {
+                clip: stage.clip.id(),
+                index,
             };
-            stage.painter.circle_filled(at, KNOT_RADIUS, ink);
+            // Выбранная — наоборот: светлая в цветном кольце. Усов у угловой точки нет, и по ним её не узнать.
+            let (ring, ink) = if state.last_choice() == own {
+                state.see(own);
+                (theme.accent, theme.overlay_text)
+            } else if is_active {
+                (theme.overlay_text, theme.overlay_bg)
+            } else {
+                (theme.overlay_text, theme.accent)
+            };
+            let painter = stage.painter;
+            painter.circle_filled(at, KNOT_RADIUS + 1.5, ring);
+            painter.circle_filled(at, KNOT_RADIUS, ink);
         }
         ShapeHold::Corner(_) | ShapeHold::Tail | ShapeHold::Bend | ShapeHold::KnotWhisker(..) => {
             let back = Stroke::new(3.0, theme.overlay_bg);

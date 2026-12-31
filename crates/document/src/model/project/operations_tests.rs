@@ -533,3 +533,30 @@ fn cutting_fast_clips_leaves_no_scraps() {
     }
     assert!(scraps.is_empty(), "{scraps:?}");
 }
+
+/// Пары находят одним обходом монтажа, а ответ тот же, что у каждого клипа по отдельности: каждый по разу и в том же порядке.
+#[test]
+fn partners_of_many_clips_are_the_partners_of_each() {
+    let Montage {
+        mut project,
+        videos,
+        sounds,
+    } = montage();
+    project.unlink_clips(&[videos[1]]).unwrap();
+    let asked = [sounds[2], videos[0], videos[1], videos[2], sounds[0]];
+    for links in [PreserveLinks, IgnoreLinks] {
+        let mut expected = Vec::new();
+        for clip in asked {
+            let partners = match links {
+                PreserveLinks => project.linked_partners(clip),
+                IgnoreLinks => Vec::new(),
+            };
+            for id in std::iter::once(clip).chain(partners) {
+                if !expected.contains(&id) {
+                    expected.push(id);
+                }
+            }
+        }
+        assert_eq!(project.with_partners(&asked, links), expected, "{links:?}");
+    }
+}

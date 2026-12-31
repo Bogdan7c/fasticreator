@@ -327,3 +327,107 @@ fn long_project_frame_cost() {
         vec![egui::Event::PointerMoved(over_clips(frame))]
     });
 }
+
+/// Рамка, Ctrl+A и правка, когда выделено всё, на монтаже из трёх тысяч клипов: полторы тысячи роликов со своим звуком.
+/// `cargo test -p fasticreator --bin fasticreator selection_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn selection_cost_of_three_thousand_clips() {
+    use super::editing_tests::{Window, seconds};
+    use crate::model::{
+        media::{MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
+        time::{Time, TimeRange},
+    };
+    use crate::ui::editor_request::EditorActionRequest;
+
+    const PAIRS: u32 = 1500;
+    let mut project = Project::new(Default::default());
+    let streams = MediaStreams {
+        video: true,
+        audio: true,
+    };
+    let spec = MediaSourceSpec::new("talk.mp4", streams, seconds(20.0));
+    let media = project.add_source(spec).unwrap();
+    let mut place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
+    for index in 0..PAIRS {
+        let start = f64::from(index);
+        let range = TimeRange::assume(seconds(start), seconds(start + 1.0));
+        let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
+        project.insert_media(spec, place).unwrap();
+        place = MediaPlace::Track(project.tracks()[0].id());
+    }
+    let mut window = Window::new();
+    window.app().replace_document(project, DocumentOrigin::New);
+    window.settle();
+    let clips: Vec<_> = window
+        .app()
+        .document()
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .map(|clip| clip.id())
+        .collect();
+    assert_eq!(clips.len(), 3000);
+    let measure = |window: &mut Window, what: &str, act: &mut dyn FnMut(&mut Window)| {
+        const TIMES: u32 = 10;
+        let began = std::time::Instant::now();
+        for _ in 0..TIMES {
+            act(window);
+        }
+        let one = began.elapsed().as_secs_f64() * 1000.0 / f64::from(TIMES);
+        eprintln!("{what}: {one:.1} мс");
+    };
+    let frame = &mut |window: &mut Window| {
+        window.harness.step();
+    };
+    measure(&mut window, "кадр, не выделено ничего", frame);
+    let links = window.app().link_policy();
+    // Рамка накрыла всё и каждый кадр спрашивает заново.
+    timeline::gesture::begin_marquee(&mut window.app().state, 0.0, 0.0, false);
+    let marquee = window.app().state.timeline.marquee_mut().unwrap();
+    marquee.drag_to(500.0, 500.0);
+    measure(
+        &mut window,
+        "рамка по всем: счёт выделения",
+        &mut |window| {
+            let app = window.app();
+            let document = app.controller.document();
+            timeline::gesture::apply_marquee(&mut app.state, document, &clips, links);
+            app.settle_choice();
+        },
+    );
+    window.app().state.timeline.cancel_interaction();
+    let context = window.harness.ctx.clone();
+    measure(&mut window, "Ctrl+A без кадра", &mut |window| {
+        let app = window.app();
+        app.state.clear_selection();
+        app.invoke_editor_action(EditorActionRequest::SelectAllClips, &context);
+        app.settle_choice();
+    });
+    measure(&mut window, "кадр, выделено всё", frame);
+    measure(
+        &mut window,
+        "правка, выделено всё",
+        &mut |window| {
+            let at = window.app().state.player.playhead();
+            let command = EditorCommand::AddMarker { at };
+            window.app().state.set_selection(&clips, false);
+            window
+                .app()
+                .apply_actions(vec![EditorAction::Command(command)]);
+            window.app().apply_actions(vec![EditorAction::Undo]);
+        },
+    );
+    measure(
+        &mut window,
+        "вырезать всё и отменить",
+        &mut |window| {
+            let app = window.app();
+            app.state.set_selection(&clips, false);
+            app.invoke_editor_action(EditorActionRequest::CutSelection, &context);
+            assert_eq!(app.document().clip_count(), 0);
+            app.apply_actions(vec![EditorAction::Undo]);
+        },
+    );
+}

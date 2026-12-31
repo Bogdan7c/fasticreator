@@ -5,13 +5,15 @@
 //! документ изменённым частично, поэтому вызывается только через контроллер: он применяет
 //! команду к копии.
 
-use super::{Clip, ClipEdge, ClipOpError, LinkPolicy, Project, speech_edit::ShortenedCaptions};
+use super::{
+    Clip, ClipEdge, ClipOpError, LinkPolicy, Project, Track, speech_edit::ShortenedCaptions,
+};
 use crate::model::creative::Transition;
-use crate::model::ids::{ClipId, TrackId};
+use crate::model::ids::{ClipId, LinkGroupId, TrackId};
 use crate::model::knowledge::Knowledge;
 use crate::model::shared::Shared;
 use crate::model::time::{Time, TimeRange};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Что делать с пустым местом, которое осталось после правки.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,18 +295,36 @@ impl Project {
 
     /// Клипы вместе с их парами, каждый по одному разу; без связи — ровно те, что названы.
     pub fn with_partners(&self, clips: &[ClipId], links: LinkPolicy) -> Vec<ClipId> {
-        let clips = self.with_members(clips);
-        let mut all: Vec<ClipId> = Vec::with_capacity(clips.len());
-        for clip in &clips {
-            let partners = match links {
-                LinkPolicy::PreserveLinks => self.linked_partners(*clip),
-                LinkPolicy::IgnoreLinks => Vec::new(),
-            };
-            for id in std::iter::once(*clip).chain(partners) {
-                if !all.contains(&id) {
-                    all.push(id);
-                }
+        let named = self.with_members(clips);
+        if links == LinkPolicy::IgnoreLinks {
+            return named;
+        }
+        // Выделяют и тысячи клипов, а рамка спрашивает каждый кадр: монтаж обходят дважды, а не для каждого клипа заново.
+        let every = || self.tracks().iter().flat_map(Track::clips);
+        let asked: HashSet<_> = named.iter().collect();
+        let group_of: HashMap<ClipId, LinkGroupId> = every()
+            .filter_map(|clip| Some((clip.id(), clip.link()?)))
+            .filter(|(clip, _)| asked.contains(clip))
+            .collect();
+        let mut pairs: HashMap<LinkGroupId, Vec<ClipId>> = HashMap::new();
+        for group in group_of.values() {
+            pairs.insert(*group, Vec::new());
+        }
+        for clip in every() {
+            if let Some(pair) = clip.link().and_then(|group| pairs.get_mut(&group)) {
+                pair.push(clip.id());
             }
+        }
+        let mut known = HashSet::with_capacity(named.len());
+        let mut all = Vec::with_capacity(named.len());
+        for clip in named {
+            let partners = group_of.get(&clip).and_then(|group| pairs.get(group));
+            let partners = partners.into_iter().flatten().copied();
+            all.extend(
+                std::iter::once(clip)
+                    .chain(partners)
+                    .filter(|id| known.insert(*id)),
+            );
         }
         all
     }

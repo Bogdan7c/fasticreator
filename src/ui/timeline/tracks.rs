@@ -22,6 +22,7 @@ use crate::model::project::{LinkPolicy, Project, Track};
 use crate::model::time::Time;
 use crate::state::UiState;
 use crate::state::drag::DragKind;
+use crate::state::last_choice::LastChoice;
 use crate::timeline::layout::TimelineFrame;
 use crate::timeline::view::TimelineView;
 use crate::ui::timeline::TimelineAction;
@@ -187,6 +188,9 @@ pub fn show(
                 }
                 if let Some(lanes) = &lanes {
                     let open = state.track_tool.open_object();
+                    if let Some(open) = open {
+                        state.see(LastChoice::Tracked(open));
+                    }
                     lanes.show(content, ctx, open, &mut actions);
                 }
                 // Предпросмотр жеста рисуется поверх плашек, но под рамкой выделения.
