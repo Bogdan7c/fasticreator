@@ -1,10 +1,15 @@
 //! Всё о двери, что показывает окно настроек. Слов для человека здесь почти нет: их подбирает окно.
-use super::{Access, Connector, Deed, DoorDesk, gates::Gate, seconds_since_1970};
+use super::{
+    Access, Connector, Deed, DoorDesk,
+    gates::Gate,
+    roles::{self, RightStanding, Role},
+    seconds_since_1970,
+};
 use channel::{TurnedAway, Way};
 use kernel::{DiskFiles, FolderProblem, Rights};
 use protocol::{
     ClientId, ClientName, ConnectorId, Participant, Question, RefusalNote, Request, RequestId,
-    ServerMessage,
+    RuledRight, ServerMessage,
 };
 use std::{collections::BTreeMap, time::SystemTime};
 
@@ -13,6 +18,7 @@ pub struct DoorView {
     pub local: GateView,
     pub web: GateView,
     pub connectors: Vec<ConnectorView>,
+    pub roles: Vec<RoleView>,
     /// Вопросы, на которые ждут ответа владельца.
     pub questions: Vec<Question>,
     /// Кого не пустили, последние в конце. Незнакомая страница с её адресом — готовая просьба разрешить её.
@@ -39,8 +45,14 @@ pub enum GateView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectorView {
     pub connector: Connector,
-    /// Права ступенью. `None` — составлены по-своему.
+    /// Свои права ступенью. `None` — составлены по-своему.
     pub access: Option<Access>,
+    /// Имя надетой роли.
+    pub role: Option<String>,
+    /// Что выходит по каждому праву и почему.
+    pub standing: Vec<RightStanding>,
+    /// Чем урезаны новые подключения: тем же, чем урезали какое-то из нынешних.
+    pub newcomers: Vec<RuledRight>,
     /// Папки из прав, которые не прочитались: разрешение на них не действует.
     pub problems: Vec<FolderProblem>,
     /// Кто сейчас подключён через него.
@@ -53,6 +65,13 @@ pub struct ConnectorView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct RoleView {
+    pub role: Role,
+    /// Имена коннекторов, которые её носят.
+    pub worn_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClientView {
     pub id: ClientId,
     /// Как программа назвала себя сама. Это слова, а не доказательство.
@@ -61,6 +80,8 @@ pub struct ClientView {
     /// Страница, с которой пришёл браузер.
     pub page: Option<String>,
     pub since: SystemTime,
+    /// Что владелец решил об этом подключении.
+    pub rules: Vec<RuledRight>,
     /// В чём ей отказали.
     pub refusals: Vec<RefusalNote>,
 }
@@ -76,12 +97,31 @@ impl DoorDesk {
             .map(super::Watch::seen)
             .unwrap_or_default();
         let list = self.admission.list();
+        let roles = self.admission.roles();
+        let role_views = roles.iter().map(|role| {
+            let worn_by = list
+                .iter()
+                .filter(|one| one.role.as_ref() == Some(&role.id));
+            RoleView {
+                role: role.clone(),
+                worn_by: worn_by.map(|one| one.name.clone()).collect(),
+            }
+        });
+        let role_views = role_views.collect();
+        let now = seconds_since_1970(SystemTime::now());
         let connectors = list.into_iter().map(|connector| {
             let id = &connector.id;
-            let rights = Rights::read(&DiskFiles, connector.grants.clone());
+            let rights = Rights::read(&DiskFiles, roles::effective(&connector, &roles));
+            let newcomers = self.watch.as_ref().and_then(|watch| {
+                let told = self.session.newcomer_rules(watch.owner, id);
+                told.ok()
+            });
             let seen_now = seen.get(id).copied().map(seconds_since_1970);
             ConnectorView {
                 access: Access::read(&connector.grants),
+                role: roles::worn(&connector, &roles).map(|role| role.name.clone()),
+                standing: roles::standing(&connector, &roles, now),
+                newcomers: newcomers.unwrap_or_default(),
                 problems: rights.problems().to_vec(),
                 clients: clients.remove(id).unwrap_or_default(),
                 people: self
@@ -98,6 +138,7 @@ impl DoorDesk {
             local: view_of(&self.gates.local, |open| open.path().display().to_string()),
             web: view_of(&self.gates.web, |open| format!("ws://{}/", open.address())),
             connectors: connectors.collect(),
+            roles: role_views,
             questions,
             turned_away: self.door.turned_away(),
             problem: self.admission.problem(),
@@ -179,6 +220,7 @@ impl DoorDesk {
                 way: connection.way,
                 page: connection.page.map(|page| page.to_string()),
                 since: connection.since,
+                rules: known.rules.clone(),
                 refusals: known.refusals.clone(),
             });
         }

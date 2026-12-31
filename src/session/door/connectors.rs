@@ -2,9 +2,13 @@
 //! открытый только владельцу. Самого секрета в нём нет.
 //!
 //! Не прочиталось — не разрешено: испорченный файл не пускает никого, и поверх него не пишут, пока владелец не разберётся.
-use super::{private_file, profiles::Profile};
+use super::{
+    private_file,
+    profiles::Profile,
+    roles::{self, RightChoice, Role, RoleId},
+};
 use channel::{Origin, Pass, SecretPrint};
-use protocol::{ConnectorId, Grant, Secret};
+use protocol::{ConnectorId, Decision, Grant, Right, Secret};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
@@ -12,8 +16,10 @@ use std::{
 };
 
 pub(super) const FILE_NAME: &str = "connectors.json";
-/// Версия файла: чужую не читают наугад.
-const VERSION: u32 = 1;
+/// Версия файла: чужую не читают наугад. Во второй появились роли.
+const VERSION: u32 = 2;
+/// Прежнюю читают без потерь и переписывают нынешней при первой правке.
+const WITHOUT_ROLES: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,8 +30,12 @@ pub struct Connector {
     pub profile: Profile,
     /// Отключённого не пускают, но права и секрет его целы.
     pub is_on: bool,
-    /// Права, в порядке, в котором их сверяет ядро.
+    /// Свои выдачи, в порядке, в котором их сверяет ядро. За ними идут выдачи роли.
     pub grants: Vec<Grant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleId>,
+    #[serde(default, skip_serializing_if = "EngineeringLine::is_settled")]
+    pub engineering: EngineeringLine,
     /// Адреса страниц, которым можно стучаться от его имени.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<String>,
@@ -33,6 +43,37 @@ pub struct Connector {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
     secret_sha256: Print,
+}
+
+/// Ждёт ли коннектор из прежней версии решения об инженерном праве. Настройки скорости и памяти он менял одним правом
+/// на настройки; теперь для них нужно ещё инженерное, и само оно не прибавляется. Пока владелец не решил, окно это говорит.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineeringLine {
+    #[default]
+    Settled,
+    Undecided,
+}
+
+impl EngineeringLine {
+    // Так просит serde: по ссылке.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_settled(&self) -> bool {
+        *self == Self::Settled
+    }
+
+    /// Что сказать о коннекторе из файла без ролей: спрашивать есть о чём, только если настройки он менять мог.
+    fn after_upgrade(grants: &[Grant]) -> Self {
+        let may_change = grants
+            .iter()
+            .any(|grant| grant.right == Right::ChangeSettings && grant.decision != Decision::Deny);
+        let is_named = grants.iter().any(|grant| grant.right == Right::Engineering);
+        if may_change && !is_named {
+            Self::Undecided
+        } else {
+            Self::Settled
+        }
+    }
 }
 
 /// Отпечаток секрета, как он записан в файле. В `Debug` его не видно: тот попадает и в журнал, и в чужие отчёты.
@@ -69,7 +110,16 @@ impl Connector {
 #[serde(deny_unknown_fields)]
 struct File {
     version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    roles: Vec<Role>,
     connectors: Vec<Connector>,
+}
+
+/// Всё, что лежит в файле: коннекторы и роли, которые они носят.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Listing {
+    pub connectors: Vec<Connector>,
+    pub roles: Vec<Role>,
 }
 
 /// Почему со списком не вышло.
@@ -88,12 +138,18 @@ pub enum ConnectorsError {
     NotAPage(String),
     #[error("the system gave no random numbers for a secret")]
     NoRandomness,
+    #[error("there is no such role")]
+    NoSuchRole,
+    #[error("a role needs a name of its own")]
+    RoleName,
+    #[error("files are allowed only in folders: add a folder first")]
+    NoFolder,
 }
 
 /// Список вместе со своим файлом.
 #[derive(Default)]
 pub(super) struct Connectors {
-    list: Vec<Connector>,
+    listing: Listing,
     /// `None` — хранить негде: список живёт до закрытия программы.
     path: Option<PathBuf>,
     problem: Option<ConnectorsError>,
@@ -123,16 +179,17 @@ impl Connectors {
         if self.in_file.as_ref() == Some(&in_file) {
             return false;
         }
-        let list = match &in_file {
+        let listing = match &in_file {
             Ok(Some(bytes)) => read_list(bytes),
-            Ok(None) => Ok(Vec::new()),
+            Ok(None) => Ok(Listing::default()),
             Err(why) => Err(why.clone()),
         };
-        (self.list, self.problem) = match list {
-            Ok(list) => (list, None),
+        (self.listing, self.problem) = match listing {
+            Ok(listing) => (listing, None),
             Err(why) => {
                 let path = path.clone();
-                (Vec::new(), Some(ConnectorsError::Unreadable { path, why }))
+                let problem = ConnectorsError::Unreadable { path, why };
+                (Listing::default(), Some(problem))
             }
         };
         self.in_file = Some(in_file);
@@ -140,7 +197,11 @@ impl Connectors {
     }
 
     pub fn list(&self) -> &[Connector] {
-        &self.list
+        &self.listing.connectors
+    }
+
+    pub fn roles(&self) -> &[Role] {
+        &self.listing.roles
     }
 
     pub fn problem(&self) -> Option<&ConnectorsError> {
@@ -151,7 +212,7 @@ impl Connectors {
     /// исчезли бы. От чтения до записи список занят: правка, сделанная тем временем другой программой, иначе пропала бы.
     fn change<T>(
         &mut self,
-        how: impl FnOnce(&mut Vec<Connector>) -> Result<T, ConnectorsError>,
+        how: impl FnOnce(&mut Listing) -> Result<T, ConnectorsError>,
     ) -> Result<T, ConnectorsError> {
         let turn = self.path.as_deref().map(private_file::Turn::wait);
         let _turn = turn.transpose().map_err(|error| self.not_written(&error))?;
@@ -159,20 +220,21 @@ impl Connectors {
         if let Some(problem) = &self.problem {
             return Err(problem.clone());
         }
-        let mut list = self.list.clone();
-        let done = how(&mut list)?;
-        self.write(&list)?;
-        self.list = list;
+        let mut listing = self.listing.clone();
+        let done = how(&mut listing)?;
+        self.write(&listing)?;
+        self.listing = listing;
         Ok(done)
     }
 
-    fn write(&mut self, list: &[Connector]) -> Result<(), ConnectorsError> {
+    fn write(&mut self, listing: &Listing) -> Result<(), ConnectorsError> {
         let Some(path) = &self.path else {
             return Ok(());
         };
         let file = File {
             version: VERSION,
-            connectors: list.to_vec(),
+            roles: listing.roles.clone(),
+            connectors: listing.connectors.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(|error| error.to_string());
         let written = bytes.and_then(|bytes| {
@@ -207,12 +269,14 @@ impl Connectors {
             profile,
             is_on: true,
             grants,
+            role: None,
+            engineering: EngineeringLine::Settled,
             pages: Vec::new(),
             last_seen: None,
             secret_sha256: Print::of(&secret),
         };
-        self.change(|list| {
-            list.push(connector);
+        self.change(|listing| {
+            listing.connectors.push(connector);
             Ok(())
         })?;
         Ok((id, secret))
@@ -223,9 +287,8 @@ impl Connectors {
         id: &ConnectorId,
         how: impl FnOnce(&mut Connector),
     ) -> Result<(), ConnectorsError> {
-        self.change(|list| {
-            let known = list.iter_mut().find(|one| one.id == *id);
-            how(known.ok_or(ConnectorsError::NotFound)?);
+        self.change(|listing| {
+            how(listing.connector(id)?);
             Ok(())
         })
     }
@@ -259,8 +322,8 @@ impl Connectors {
         &mut self,
         seen: impl Fn(&ConnectorId) -> Option<u64>,
     ) -> Result<(), ConnectorsError> {
-        self.change(|list| {
-            for connector in list {
+        self.change(|listing| {
+            for connector in &mut listing.connectors {
                 connector.last_seen = seen(&connector.id).or(connector.last_seen);
             }
             Ok(())
@@ -268,23 +331,220 @@ impl Connectors {
     }
 
     pub fn remove(&mut self, id: &ConnectorId) -> Result<(), ConnectorsError> {
-        self.change(|list| {
+        self.change(|listing| {
+            let list = &mut listing.connectors;
             let known = list.iter().position(|one| one.id == *id);
             list.remove(known.ok_or(ConnectorsError::NotFound)?);
             Ok(())
         })
     }
+
+    /// Права целиком, какими их составили: ступенью или по-своему.
+    pub fn set_grants(
+        &mut self,
+        id: &ConnectorId,
+        grants: Vec<Grant>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| {
+            connector.grants = grants;
+            connector.decide_engineering_if_named();
+        })
+    }
+
+    /// Своё слово коннектора об одном праве.
+    pub fn choose_right(
+        &mut self,
+        id: &ConnectorId,
+        right: Right,
+        choice: RightChoice,
+    ) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            let connector = listing.connector(id)?;
+            // Новая выдача живёт столько же, сколько остальные: срок «на час» относится ко всему коннектору.
+            let until = connector.grants.iter().find_map(|grant| grant.scope.until);
+            if !roles::choose(&mut connector.grants, right, choice, until) {
+                return Err(ConnectorsError::NoFolder);
+            }
+            connector.decide_engineering_if_named();
+            Ok(())
+        })
+    }
+
+    /// Предел отданного по праву: байты. `None` — без предела.
+    pub fn limit_bytes(
+        &mut self,
+        id: &ConnectorId,
+        right: Right,
+        most: Option<u64>,
+    ) -> Result<(), ConnectorsError> {
+        self.edit(id, |connector| limit(&mut connector.grants, right, most))
+    }
+
+    pub fn limit_role_bytes(
+        &mut self,
+        id: &RoleId,
+        right: Right,
+        most: Option<u64>,
+    ) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            limit(&mut listing.role(id)?.grants, right, most);
+            Ok(())
+        })
+    }
+
+    pub fn settle_engineering(
+        &mut self,
+        id: &ConnectorId,
+        answer: EngineeringAnswer,
+    ) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            let connector = listing.connector(id)?;
+            if answer == EngineeringAnswer::Allow {
+                let until = connector.grants.iter().find_map(|grant| grant.scope.until);
+                let right = Right::Engineering;
+                roles::choose(&mut connector.grants, right, RightChoice::Allow, until);
+            }
+            connector.engineering = EngineeringLine::Settled;
+            Ok(())
+        })
+    }
+
+    /// Надевает роль на коннектор или снимает её.
+    pub fn wear(&mut self, id: &ConnectorId, role: Option<RoleId>) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            if let Some(role) = &role {
+                listing.role(role)?;
+            }
+            let connector = listing.connector(id)?;
+            // Свои выдачи перекрыли бы роль, а человек только что выбрал её.
+            if role.is_some() && connector.role != role {
+                connector.grants.clear();
+            }
+            connector.role = role;
+            Ok(())
+        })
+    }
+
+    /// Заводит роль из того, что сейчас можно коннектору, и надевает её на него: права при этом не меняются.
+    pub fn make_role(&mut self, name: &str, from: &ConnectorId) -> Result<RoleId, ConnectorsError> {
+        let name = plain_name(name).map_err(|_| ConnectorsError::RoleName)?;
+        let id = RoleId(new_id(&name)?.as_str().to_owned());
+        let made = id.clone();
+        self.change(|listing| {
+            listing.name_is_free(&name, &id)?;
+            let connector = listing.connectors.iter().find(|one| one.id == *from);
+            let connector = connector.ok_or(ConnectorsError::NotFound)?;
+            let grants = roles::effective(connector, &listing.roles);
+            listing.roles.push(Role {
+                id: id.clone(),
+                name,
+                grants,
+            });
+            let connector = listing.connector(from)?;
+            connector.role = Some(id);
+            connector.grants.clear();
+            Ok(())
+        })?;
+        Ok(made)
+    }
+
+    pub fn rename_role(&mut self, id: &RoleId, name: &str) -> Result<(), ConnectorsError> {
+        let name = plain_name(name).map_err(|_| ConnectorsError::RoleName)?;
+        self.change(|listing| {
+            listing.name_is_free(&name, id)?;
+            listing.role(id)?.name = name;
+            Ok(())
+        })
+    }
+
+    pub fn choose_role_right(
+        &mut self,
+        id: &RoleId,
+        right: Right,
+        choice: RightChoice,
+    ) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            let role = listing.role(id)?;
+            if !roles::choose(&mut role.grants, right, choice, None) {
+                return Err(ConnectorsError::NoFolder);
+            }
+            Ok(())
+        })
+    }
+
+    /// Убирает роль. Кто её носил, остаётся при своих выдачах: ролевые права кончаются, как при отзыве.
+    pub fn remove_role(&mut self, id: &RoleId) -> Result<(), ConnectorsError> {
+        self.change(|listing| {
+            listing.role(id)?;
+            listing.roles.retain(|role| role.id != *id);
+            for connector in &mut listing.connectors {
+                if connector.role.as_ref() == Some(id) {
+                    connector.role = None;
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
-fn read_list(bytes: &[u8]) -> Result<Vec<Connector>, String> {
-    let file: File = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if file.version != VERSION {
-        return Err(format!(
-            "version {}, this program reads version {VERSION}",
-            file.version
-        ));
+/// Что владелец решил об инженерном праве коннектора из прежней версии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineeringAnswer {
+    Allow,
+    KeepAsIs,
+}
+
+impl Connector {
+    /// Владелец назвал инженерное право сам — спрашивать о нём больше нечего.
+    fn decide_engineering_if_named(&mut self) {
+        let mut grants = self.grants.iter();
+        if grants.any(|grant| grant.right == Right::Engineering) {
+            self.engineering = EngineeringLine::Settled;
+        }
     }
-    Ok(file.connectors)
+}
+
+impl Listing {
+    fn connector(&mut self, id: &ConnectorId) -> Result<&mut Connector, ConnectorsError> {
+        let known = self.connectors.iter_mut().find(|one| one.id == *id);
+        known.ok_or(ConnectorsError::NotFound)
+    }
+
+    fn role(&mut self, id: &RoleId) -> Result<&mut Role, ConnectorsError> {
+        let known = self.roles.iter_mut().find(|one| one.id == *id);
+        known.ok_or(ConnectorsError::NoSuchRole)
+    }
+
+    /// Две роли под одним именем человек не различил бы.
+    fn name_is_free(&self, name: &str, but: &RoleId) -> Result<(), ConnectorsError> {
+        let mut others = self.roles.iter().filter(|role| role.id != *but);
+        if others.any(|role| role.name == name) {
+            return Err(ConnectorsError::RoleName);
+        }
+        Ok(())
+    }
+}
+
+fn read_list(bytes: &[u8]) -> Result<Listing, String> {
+    let file: File = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let mut connectors = file.connectors;
+    match file.version {
+        VERSION => {}
+        WITHOUT_ROLES => {
+            for connector in &mut connectors {
+                connector.engineering = EngineeringLine::after_upgrade(&connector.grants);
+            }
+        }
+        newer => {
+            return Err(format!(
+                "version {newer}, this program reads versions up to {VERSION}"
+            ));
+        }
+    }
+    Ok(Listing {
+        connectors,
+        roles: file.roles,
+    })
 }
 
 /// Длиннее в списке не прочитать.
@@ -325,4 +585,10 @@ fn new_id(name: &str) -> Result<ConnectorId, ConnectorsError> {
     let start = if words.is_empty() { "client" } else { words };
     let id = format!("{start}-{}", random::<3>()?);
     ConnectorId::new(id).map_err(|_| ConnectorsError::NoName)
+}
+
+/// Предел отданного — у всех выдач этого права разом: решает первая подошедшая, и предел не должен от этого зависеть.
+fn limit(grants: &mut [Grant], right: Right, most: Option<u64>) {
+    let own = grants.iter_mut().filter(|grant| grant.right == right);
+    own.for_each(|grant| grant.scope.most_bytes = most);
 }

@@ -2,7 +2,10 @@
 //!
 //! Файл списка один на все запущенные редакторы. Поменял его другой — здесь это действует так же, как своя правка: отключённый
 //! там перестаёт входить и сюда.
-use super::connectors::{Connector, Connectors, ConnectorsError};
+use super::{
+    connectors::{Connector, Connectors, ConnectorsError},
+    roles::{self, Role},
+};
 use channel::Door;
 use kernel::{DiskFiles, Host, Rights};
 use protocol::{ConnectorId, Grant};
@@ -84,6 +87,10 @@ impl Admission {
         self.lock().connectors.list().to_vec()
     }
 
+    pub fn roles(&self) -> Vec<Role> {
+        self.lock().connectors.roles().to_vec()
+    }
+
     pub fn problem(&self) -> Option<String> {
         let listed = self.lock();
         listed.connectors.problem().map(ToString::to_string)
@@ -94,8 +101,9 @@ impl Listed {
     /// Приводит ядро и дверь к списку. С теми, кого по нему не пустили бы, связь рвётся здесь же.
     fn apply(&mut self, host: &Host, door: &Door) {
         let is_on = self.connectors.list().iter().filter(|one| one.is_on);
+        let roles = self.connectors.roles();
         let wanted: BTreeMap<_, _> = is_on
-            .map(|one| (one.id.clone(), one.grants.clone()))
+            .map(|one| (one.id.clone(), roles::effective(one, roles)))
             .collect();
         // У выключенных и убранных прав нет и в ядре: то, что держалось на прежних, кончается.
         for gone in self.told.keys().filter(|id| !wanted.contains_key(id)) {
