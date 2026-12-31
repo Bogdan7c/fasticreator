@@ -86,6 +86,10 @@ impl ExportFormat {
             .ok_or(NoSuchFormat::Codec)
     }
 
+    pub(crate) const fn codec(self) -> ExportCodec {
+        self.codec
+    }
+
     pub fn label(self) -> String {
         let container = match self.container {
             ExportContainer::Mp4 => "MP4",
@@ -129,7 +133,7 @@ impl ExportFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportQuality {
     Draft,
@@ -160,7 +164,7 @@ impl ExportQuality {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportAudio {
     #[default]

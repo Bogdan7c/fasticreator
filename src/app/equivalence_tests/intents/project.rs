@@ -3,7 +3,32 @@ use super::*;
 use crate::app::equivalence_tests::start::id;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB];
+pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB, &EXPORT_NOWHERE];
+
+/// Папка, которой нет ни на одной машине.
+const NOWHERE: &str = "/nonexistent-folder/film.mp4";
+
+/// Экспорт: заказ у всех один, поэтому и причина отказа одна. Записанное видео сравнивают `neighbour_export_tests`: здесь у каждого исполнителя своя
+/// папка.
+const EXPORT_NOWHERE: Intent = Intent {
+    name: "экспорт в папку, которой нет",
+    covers: &["export.video"],
+    start: Start::plain,
+    hand: |window, _| {
+        window.click("Export");
+        let output = std::path::Path::new(NOWHERE);
+        window.app().export_ui.set_output(output);
+        window.settle();
+        window.click("Export video");
+        window.app().waits_for_exports();
+        window.settle();
+    },
+    program: |speaker, _| {
+        let asked = speaker.act("export.video", json!({ "path": NOWHERE }));
+        asked.map(drop)
+    },
+    ends: Ends::Refused("export.no_folder"),
+};
 
 /// Шаблон: сохранить графику на полку и пометить её в проекте.
 const TEMPLATE: Intent = Intent {

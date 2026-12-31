@@ -3,10 +3,14 @@ use super::acceptance_tests::{Interaction, labels};
 use super::*;
 use super::{file_dialogs::FilePurpose, picker::FilePicker};
 use crate::config::AppConfig;
-use crate::export::{ExportPhase, RunEvent};
+use crate::export::{
+    ExportAudio, ExportFormat, ExportPhase, ExportQuality, ExportRequest, RunEvent,
+};
+use crate::model::time::{Time, TimeRange};
 use crate::project_file::AtomicProjectWriter;
 use crate::test_support::TempDir;
 use crate::ui::editor_request::RangeEdit;
+use crate::ui::export::ExportUiAction;
 use crate::ui::top_bar::TopBarAction;
 use egui::Context;
 use media_engine::{error::EngineError, export::IfTaken};
@@ -26,6 +30,7 @@ impl Stage {
             input: Interaction::new(),
             folder: TempDir::new("export-dialog"),
         };
+        stage.app.gets_ready_to_export();
         stage.input.label(&mut stage.app, "Export");
         stage.app.export_ui.set_output(&stage.file());
         stage.app.export_ui.accept();
@@ -38,6 +43,8 @@ impl Stage {
 
     fn press(&mut self, label: &str) {
         self.input.label(&mut self.app, label);
+        self.app.waits_for_exports();
+        self.input.settle(&mut self.app);
     }
 
     fn sees(&mut self, text: &str) -> bool {
@@ -47,6 +54,7 @@ impl Stage {
 
     fn send(&mut self, event: RunEvent) {
         self.app.fake_exports.send(event);
+        self.app.waits_for_exports();
         self.input.settle(&mut self.app);
     }
 
@@ -126,6 +134,23 @@ fn an_ending_window_leaves_no_export_behind() {
     leaving.join().unwrap();
 }
 
+/// Просьба вывести весь монтаж в этот файл, какой её соберёт нетронутая форма.
+fn request_of(montage: &crate::model::project::Project, output: PathBuf) -> ExportRequest {
+    ExportRequest {
+        output,
+        publishing: Default::default(),
+        range: TimeRange::new(Time::ZERO, montage.content_duration()).unwrap(),
+        frame_size: montage.settings().material_frame(),
+        frame_rate: montage.settings().frame_rate(),
+        format: ExportFormat::ALL[0],
+        quality: ExportQuality::Standard,
+        audio: ExportAudio::Include,
+        spare: Default::default(),
+        row: None,
+        frame: None,
+    }
+}
+
 /// Окно выбора файла, где всегда выбирают одно и то же.
 struct VideoPicker(PathBuf);
 
@@ -197,6 +222,106 @@ fn a_file_that_appeared_after_the_press_is_left_alone() {
     stage.press("Retry");
     assert_eq!(stage.started(), 1);
     assert!(stage.sees("already exists"));
+}
+
+/// Окно свернули сразу после нажатия: кадров ему никто не заказывает. Набор всё равно выводится до конца, а в чёрном ящике и в списке он есть.
+#[test]
+fn a_series_is_written_while_nobody_draws_the_window() {
+    let mut stage = Stage::new();
+    let first = stage.app.exports.queue().jobs().len();
+    assert_eq!(first, 0);
+    let montage = stage.app.document().clone();
+    let films = ["one.mp4", "two.mp4", "three.mp4"].map(|name| {
+        let output = stage.folder.path().join(name);
+        request_of(&montage, output)
+    });
+    stage.app.start_export(films.into());
+    for count in 1..=3 {
+        stage.app.waits_for_exports();
+        assert_eq!(stage.started(), count);
+        stage.app.fake_exports.send(RunEvent::Finished);
+    }
+    stage.app.waits_for_exports();
+    let queue = stage.app.exports.queue();
+    let phases: Vec<_> = queue.jobs().iter().map(|job| job.phase().clone()).collect();
+    assert_eq!(phases, vec![ExportPhase::Succeeded; 3]);
+}
+
+/// Файла монтажа нет на месте. Об этом говорят сразу и по имени, а не после очереди, и в списке ничего не появляется.
+#[test]
+fn a_lost_file_is_named_before_anything_starts() {
+    let mut stage = Stage::new();
+    let demo = crate::model::fixtures::Fixture::default_fixture().into_project();
+    let lost = demo
+        .media_sources()
+        .iter()
+        .next()
+        .unwrap()
+        .name()
+        .to_owned();
+    let origin = crate::editor::DocumentOrigin::New;
+    stage.app.replace_document(demo, origin);
+    stage.press("Export video");
+    assert!(stage.sees("Missing files: "));
+    assert!(stage.sees(&lost));
+    assert_eq!(stage.started(), 0);
+    assert!(stage.app.exports.queue().jobs().is_empty());
+}
+
+/// Двойной щелчок по кнопке — одна просьба: иначе второй ролик пожаловался бы, что файл уже пишет первый.
+#[test]
+fn a_double_press_is_one_export() {
+    let mut stage = Stage::new();
+    let montage = stage.app.document().clone();
+    for _ in 0..2 {
+        let film = request_of(&montage, stage.file());
+        stage.app.start_export(vec![film]);
+    }
+    stage.app.waits_for_exports();
+    stage.input.settle(&mut stage.app);
+    assert_eq!(stage.app.exports.queue().jobs().len(), 1);
+    assert!(!stage.sees("already being exported"));
+}
+
+/// Видео из середины набора отменили, пока оно ждало. Строка остаётся, соседи идут дальше, а повтор ставит его в конец.
+#[test]
+fn a_waiting_video_is_cancelled_and_repeated() {
+    let mut stage = Stage::new();
+    let montage = stage.app.document().clone();
+    let films = ["one.mp4", "two.mp4", "three.mp4"].map(|name| {
+        let output = stage.folder.path().join(name);
+        request_of(&montage, output)
+    });
+    stage.app.start_export(films.into());
+    stage.app.waits_for_exports();
+    let second = stage.app.exports.queue().jobs()[1].id();
+    let actions = vec![ExportUiAction::CancelExport(second)];
+    stage.app.apply_export_actions(actions);
+    let phase = |stage: &Stage| stage.app.exports.queue().jobs()[1].phase().clone();
+    assert_eq!(phase(&stage), ExportPhase::Cancelled);
+    assert_eq!(
+        stage.app.engine_ports.export_job(second),
+        None,
+        "в ядре тоже"
+    );
+    stage.send(RunEvent::Finished);
+    let actions = vec![ExportUiAction::RetryExport(second)];
+    stage.app.apply_export_actions(actions);
+    stage.app.waits_for_exports();
+    stage.send(RunEvent::Finished);
+    stage.send(RunEvent::Finished);
+    let files: Vec<_> = {
+        let script = stage.app.fake_exports.script();
+        let files = script
+            .started
+            .iter()
+            .map(|own| own.request().output.clone());
+        files
+            .map(|file| file.file_name().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(files, ["one.mp4", "three.mp4", "two.mp4"]);
+    assert_eq!(phase(&stage), ExportPhase::Succeeded);
 }
 
 #[test]

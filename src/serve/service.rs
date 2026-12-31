@@ -10,7 +10,7 @@ use crate::{
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
         models::{ModelLibrary, StoredModels},
-        ports::{OwnCard, exports::Finished},
+        ports::{OwnCard, exports::OwnerReads},
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -148,7 +148,10 @@ impl Service {
         let history = settings.history.limits();
         let desk = ExportDesk::new(runner, settings.clients.exports_kept());
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
-        let card = Arc::new(as_asked(&settings_home, Arc::new(card)));
+        let file = home.clone();
+        let card = Arc::new(as_asked(&settings_home, Arc::new(card), move || {
+            file.path()
+        }));
         let attention = Attention::new(desk.clone());
         let ahead = Ahead::new(judging, &attention);
         let effects = ahead.effects.clone();
@@ -182,7 +185,7 @@ impl Service {
             }
         });
         replaces.serve(&host);
-        engine.carry_exports(&host, Finished::IsForgotten)?;
+        engine.carry_exports(&host, OwnerReads::TheTerminal)?;
         engine.start_works(&host)?;
         home.tell_trouble(&host);
         match home.trouble() {
@@ -371,16 +374,17 @@ impl Service {
     }
 
     /// Запустивший нас ушёл, а видео просил дописать и без него. Остальные его экспорты ядро уже остановило. Система просит
-    /// закончить — ждать перестают: недописанное уберёт помощник. Перестают и тогда, когда помощник слишком долго молчит: сам
-    /// по себе зависший не кончится никогда.
+    /// закончить — ждать перестают: недописанное уберёт помощник. За молчащим помощником экспорт смотрит сам, а здесь ждут, чтобы он успел его
+    /// закрыть. Не вышел и тогда — держать из-за него службу незачем.
     fn finish_exports(&self, stop: &Stop) {
+        let patience = self.silence + self.helper_leaves_within;
         let (mut heard, mut since) = (self.engine.exports_heard(), Instant::now());
         while self.engine.has_exports() && !stop.is_asked_again() {
             std::thread::sleep(EXPORT_LOOKS_EVERY);
             let now_heard = self.engine.exports_heard();
             if now_heard != heard {
                 (heard, since) = (now_heard, Instant::now());
-            } else if since.elapsed() >= self.silence {
+            } else if since.elapsed() >= patience {
                 eprintln!(
                     "The export said nothing for {} s, so it was stopped",
                     self.silence.as_secs()

@@ -321,7 +321,10 @@ fn the_settings_decide_when_and_how_the_work_goes() {
 /// Писать в плёнку может кто-то один: пока идёт экспорт, это его помощник.
 #[test]
 fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
-    let (mut window, _) = ready();
+    let (mut window, clip) = ready();
+    window.app().gets_ready_to_export();
+    window.app().state.select_clip(clip);
+    window.seek(4.0);
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
@@ -343,6 +346,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         audio: ExportAudio::Muted,
     };
     window.app().start_export(vec![request]);
+    window.app().waits_for_exports();
     window.settle();
     assert!(window.app().fake_cutouts.state().wanted.is_empty());
     assert!(is_shown(&window, "Continues after the export"));
@@ -357,6 +361,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     );
     assert_eq!(recipe.detail, edge.detail);
     window.app().fake_exports.send(RunEvent::Finished);
+    window.app().waits_for_exports();
     window.settle();
     assert!(!is_shown(&window, "Continues after the export"));
     assert_eq!(

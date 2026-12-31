@@ -126,7 +126,8 @@ pub fn start(
         works.clone(),
     ];
     all_actions.extend(program.actions);
-    let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone(), works];
+    let mut all_readings: Vec<Arc<dyn Readings>> =
+        vec![engine.diagnostics.clone(), engine.exports.clone(), works];
     all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),

@@ -24,7 +24,10 @@ struct Studio {
 
 impl Studio {
     fn new(cells: &str) -> Self {
-        let mut window = Window::new();
+        Self::in_window(Window::new(), cells)
+    }
+
+    fn in_window(mut window: Window, cells: &str) -> Self {
         window.harness.set_size(Vec2::new(1900.0, 1000.0));
         let spec = TimeRange::new(seconds(20.0), seconds(23.0)).unwrap();
         let spec = ClipSpec::text("Title", "Kyiv", spec);
@@ -118,7 +121,9 @@ fn the_player_shows_a_row_and_the_project_stays() {
 
 #[test]
 fn videos_go_through_the_export_window_with_their_names() {
-    let mut studio = Studio::new(CITIES);
+    let mut window = Window::new();
+    window.app().gets_ready_to_export();
+    let mut studio = Studio::in_window(window, CITIES);
     let folder = TempDir::new("rows");
     studio.window.click_control("Separate videos");
     studio.window.click_control("Make 3 videos…");
@@ -126,13 +131,34 @@ fn videos_go_through_the_export_window_with_their_names() {
     studio.settle();
     let names = "Kyiv.mp4, Odesa.mp4, Lviv.mp4";
     assert!(studio.window.harness.query_by_label(names).is_some());
-    assert!(
-        studio
-            .window
-            .harness
-            .query_by_label("Export 3 videos")
-            .is_some()
-    );
+    // Одно имя уже занято: спрашивают о нём и не начинают ничего.
+    std::fs::write(folder.path().join("Odesa.mp4"), "прежнее").unwrap();
+    let press = |studio: &mut Studio| {
+        studio.window.click("Export 3 videos");
+        studio.window.app().waits_for_exports();
+        studio.window.settle();
+    };
+    press(&mut studio);
+    let asks = "This file already exists. Export again to replace it.";
+    assert!(studio.window.harness.query_by_label(asks).is_some());
+    assert!(studio.window.app().exports.queue().jobs().is_empty());
+    press(&mut studio);
+    // Три видео ждут в одном списке, и у каждого своя строка таблицы.
+    let queue = studio.window.app().exports.queue();
+    let videos: Vec<_> = queue
+        .jobs()
+        .iter()
+        .map(|job| {
+            let (snapshot, graphic) = (job.snapshot(), studio.graphic);
+            let shown = snapshot.project().clip(graphic).unwrap();
+            let shown = shown.outside().unwrap();
+            let words = shown.words_of(shown.face()[0].id).unwrap().to_owned();
+            let file = snapshot.request().output.file_stem().unwrap();
+            (file.to_string_lossy().into_owned(), words)
+        })
+        .collect();
+    let cities = ["Kyiv", "Odesa", "Lviv"].map(|city| (city.to_owned(), city.to_owned()));
+    assert_eq!(videos, cities);
 }
 
 /// Без выделенной графики панель объясняет, чего не хватает, а не прячется.

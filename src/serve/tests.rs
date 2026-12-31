@@ -9,7 +9,7 @@ use crate::{
     black_box::BlackBox,
     effect_trial::fake::FakeJudge,
     ending::{Ending, Stop},
-    engine::models::fake::FakeModels,
+    engine::{models::fake::FakeModels, ports::exports::OwnerReads},
     export::{RunEvent, fake::FakeRunner},
     model::{
         fixtures::{Fixture, FixtureId},
@@ -211,6 +211,16 @@ impl Bench {
         Client::connect(local, self.entrance.clone(), settings).unwrap()
     }
 
+    /// Молчащего помощника ждут не дольше этого. Зовут раньше первого заказа: прежний поток экспорта уходит вместе со своим.
+    fn hurries_exports(&mut self, patience: Duration) {
+        let service = &mut self.service;
+        service.silence = patience;
+        service.helper_leaves_within = Duration::from_millis(200);
+        service.engine.hurry_exports(patience);
+        let owner = OwnerReads::TheTerminal;
+        service.engine.carry_exports(&service.host, owner).unwrap();
+    }
+
     /// Программа заказала видео и ушла, не дождавшись.
     fn leaves_an_export(&self) {
         let output = self.folder.file("film.mp4");
@@ -326,14 +336,26 @@ fn a_service_left_alone_finishes_the_video() {
     writing.join().unwrap();
 }
 
+/// Физику закрепили за проектом. Экспорт без окна берёт её там же, где окно: рядом с файлом. Полки служба собирает раньше, чем узнаёт, какой проект
+/// открыт.
+#[test]
+fn an_export_takes_the_physics_kept_with_the_project() {
+    let bench = Bench::with(titled());
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.leaves_an_export();
+    let beside = crate::engine::solids::folder_beside(&bench.film);
+    let script = bench.runner.script();
+    assert_eq!(script.started[0].kept_physics(), Some(&*beside));
+}
+
 /// Помощник завис: ни хода, ни конца. Служба ждёт его столько, сколько велено, а потом отменяет и уходит. Пока он подаёт
 /// голос, срок идёт заново.
 #[test]
 fn a_silent_export_does_not_hold_the_service_forever() {
     let mut bench = Bench::with(titled());
     bench.disk.change(|disk| disk.is_free = true);
+    bench.hurries_exports(Duration::from_millis(600));
     bench.leaves_an_export();
-    bench.service.silence = Duration::from_millis(600);
     let runner = bench.runner.clone();
     let talking = std::thread::spawn(move || {
         for step in 1..=4 {

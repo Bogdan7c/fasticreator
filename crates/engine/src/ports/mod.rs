@@ -9,7 +9,7 @@
 //! | `studio` | Поток, который держит тяжёлое между просьбами и отпускает, когда просить перестали |
 //! | `montages` | Монтаж одной версии, собранный так, как для файла, и чего ему не хватает |
 //! | `frames`, `sounds` | Ресурсы `project.frame` и `project.sound` |
-//! | [`exports`] | Действие `export.video`: работа ядра поверх общей очереди экспорта |
+//! | [`exports`] | Видео в файл: работы ядра поверх общей очереди экспорта, повтор и список заказанного |
 //! | [`diagnostics`] | Чтения журнала, происшествий, памяти и кеша |
 //! | `chains` | Путь от просьбы до показа |
 //! | `reports` | Отчёт о происшествии: состав и запись |
@@ -33,7 +33,7 @@ pub(crate) mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
-pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
+pub use workshop::{AsAsked, Asked, Card, ForFile, Kit, LentCard, OnHand, OwnCard, Workshop};
 
 use crate::black_box::{BlackBox, NoAnswer, Witness};
 use frames::FrameCraft;

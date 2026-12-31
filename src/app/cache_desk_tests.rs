@@ -21,6 +21,12 @@ fn maker(window: &mut Window) -> MutexGuard<'_, FakeState> {
 /// Окно, где стабилизация уже ответила, но краёв ещё нет. Отдаёт просьбу о них.
 fn lacking() -> (Window, crate::model::ids::ClipId, EdgePart) {
     let (mut window, clip) = opened();
+    let part = lacks_edges(&mut window);
+    (window, clip, part)
+}
+
+/// Просит у выделенного клипа плавности, и на края для неё ответа ещё нет.
+fn lacks_edges(window: &mut Window) -> EdgePart {
     window.click("Smooth");
     let fill = window.app().fake_steady.state().wanted[0].fill.clone();
     let part = EdgePart::covering(&fill.expect("края просят сами")).remove(0);
@@ -28,7 +34,7 @@ fn lacking() -> (Window, crate::model::ids::ClipId, EdgePart) {
     let path = Arc::new(Steadied::shifted([0.0; 2], 1.2, None));
     window.app().fake_steady.answer(SteadyProgress::Ready(path));
     window.settle();
-    (window, clip, part)
+    part
 }
 
 /// Проходит время, за которое правки успевают стихнуть.
@@ -84,14 +90,20 @@ fn playback_makes_the_work_wait() {
 
 #[test]
 fn an_export_takes_the_card_for_itself() {
-    let (mut window, ..) = lacking();
+    let (mut window, clip) = opened();
+    window.app().gets_ready_to_export();
+    window.app().state.select_clip(clip);
+    window.settle();
+    lacks_edges(&mut window);
     wait(&mut window);
+    assert_eq!(maker(&mut window).started.len(), 1);
     let folder = TempDir::new("edges-export");
     let output = folder.path().join("film.mp4");
     window.click("Export");
     window.app().export_ui.set_output(&output);
     window.app().export_ui.accept();
     window.click("Export video");
+    window.app().waits_for_exports();
     window.settle();
     assert_eq!(maker(&mut window).dropped, 1);
     wait(&mut window);

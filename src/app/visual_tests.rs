@@ -402,6 +402,7 @@ fn state_gallery(mode: Evidence) {
 
     // Ход экспорта и вопрос при закрытии. Кодирует управляемый исполнитель.
     let folder = crate::test_support::TempDir::new("export-gallery");
+    ui.state_mut().gets_ready_to_export();
     ui.state_mut()
         .export_ui
         .set_output(&folder.path().join("Untitled.mp4"));
@@ -411,6 +412,8 @@ fn state_gallery(mode: Evidence) {
     ui.state()
         .fake_exports
         .send(crate::export::RunEvent::Progress(0.42));
+    ui.state().waits_for_exports();
+    settle(&mut ui);
     ui.state_mut()
         .export_ui
         .set_output(std::path::Path::new("/videos/Untitled.mp4"));

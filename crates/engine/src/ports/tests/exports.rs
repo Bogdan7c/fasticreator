@@ -204,17 +204,10 @@ fn an_order_counts_until_it_is_over() {
 /// Видеоблок один: пока пишется файл окна, работа клиента честно стоит в очереди, а человек её потом видит в своём списке.
 #[test]
 fn the_window_and_a_program_share_one_queue() {
-    let project = counting_film();
-    let bench = Bench::new(project.clone());
-    let own = as_from_the_window(&project, &target(&bench, "own.mp4"));
-    let shelves = crate::shelves::Shelves::within(bench.folder.path());
-    {
-        let mut queue = bench.desk.queue();
-        queue
-            .submit(own, &project, FilmStyle::default(), &shelves)
-            .unwrap();
-        queue.poll();
-    }
+    let bench = Bench::new(counting_film());
+    let own = json!({ "path": target(&bench, "own.mp4") });
+    bench.owner().act("own", "export.video", own).unwrap();
+    wait_for_start(&bench, 1);
     let program = bench.program("maker", &TO_EXPORT);
     let taken = json!({ "path": target(&bench, "own.mp4") });
     let refused = program.act("same", "export.video", taken).unwrap_err();
@@ -234,8 +227,8 @@ fn the_window_and_a_program_share_one_queue() {
     program.wait_for_job(job, JobState::is_over);
     let mut queue = bench.desk.queue();
     assert_eq!(queue.jobs().len(), 2);
-    // Двигал очередь и поток клиентов, но итог обоих экспортов окно всё равно узнает.
-    assert_eq!(queue.poll().len(), 2);
+    // Двигал очередь поток экспорта, а итог обоих окно всё равно узнает.
+    assert_eq!(queue.take_news().len(), 2);
 }
 
 #[test]
@@ -341,5 +334,5 @@ fn closing_the_program_cancels_what_was_begun() {
     bench.worker = None;
     assert_eq!(bench.runner.script().cancelled, 1);
     assert!(!bench.exports.has_orders());
-    assert!(bench.exports.ready("export.video").is_ok());
+    assert!(Actions::ready(&*bench.exports, "export.video").is_ok());
 }

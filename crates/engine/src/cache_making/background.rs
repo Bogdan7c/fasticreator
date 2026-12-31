@@ -93,10 +93,9 @@ impl Drop for ProcessRun {
 
 /// Исполнитель для проверок окна: события придумывает тест.
 #[cfg(any(test, feature = "test-support"))]
-#[expect(clippy::unwrap_used, reason = "это часть тестов")]
 pub mod fake {
     use super::*;
-    use std::sync::{Mutex, MutexGuard};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     #[derive(Default)]
     pub struct FakeState {
@@ -112,7 +111,8 @@ pub mod fake {
 
     impl FakeMaker {
         pub fn state(&self) -> MutexGuard<'_, FakeState> {
-            self.0.lock().unwrap()
+            // Упавшая проверка должна рассказать о себе, а не оборвать все остальные: брошенная работа спрашивает состояние и из `Drop`.
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
         }
     }
 

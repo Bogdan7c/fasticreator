@@ -51,8 +51,13 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки.
-pub(super) const SETS_UP: [Right; 2] = [Right::ChangeSettings, Right::ChangeShelves];
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, а одно выводит видео.
+pub(super) const SETS_UP: [Right; 4] = [
+    Right::ChangeSettings,
+    Right::ChangeShelves,
+    Right::Export,
+    Right::WriteFiles,
+];
 
 /// Как выглядит окно у исполнителя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,7 +351,7 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = Arc::new(as_asked(&settings, lent));
+    let workshop = Arc::new(as_asked(&settings, lent, || None));
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());

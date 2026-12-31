@@ -13,9 +13,7 @@ service | src/app/drawing_desk.rs | background.drawing_check_interval | 1 | CORE
 service | src/app/effect_preview.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/file_requests.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/file_requests.rs | symlink_metadata | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/app/mod.rs | background.export_check_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/mod.rs | background.poll_interval | 3 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
-service | src/app/mod.rs | symlink_metadata | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/object_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/physics_desk.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
 service | src/app/physics_desk.rs | fs | 8 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

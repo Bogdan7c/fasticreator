@@ -60,7 +60,7 @@ effect_folder.remove	ещё не сделано
 effect_folder.rename	ещё не сделано
 effect_folder.set_enabled	ещё не сделано
 effect_folder.set_order	ещё не сделано
-export.video	ещё не сделано
+export.retry	ещё не сделано
 format.add	ещё не сделано
 format.fit	ещё не сделано
 format.forget	ещё не сделано

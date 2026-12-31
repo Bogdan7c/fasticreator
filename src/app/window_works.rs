@@ -13,10 +13,10 @@ use crate::{
     state::works::AwaitedWork,
     ui::notices,
 };
-use kernel::ProjectTurn;
+use kernel::{ProjectTurn, reasons};
 use operations::wire::ids::Numbered;
 use protocol::{
-    Action, ClientId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
+    Action, ClientId, JobId, JobState, OperationId, Refusal, RefusalCode, Request, RequestId,
     ServerMessage, Value, VariantId,
 };
 use serde::Serialize;
@@ -91,6 +91,16 @@ impl WindowController {
     /// Останавливает работу. Кончилась сама — останавливать нечего.
     pub fn stop_work(&self, work: &Ticket) {
         work.give_up(&self.session, self.link);
+    }
+
+    /// То же для работы, которую заказало не окно или заказало давно: её знают по номеру. Кончилась раньше — останавливать нечего.
+    pub fn cancel_job(&self, job: JobId) {
+        let Err(refusal) = self.session.cancel_job(self.link, job) else {
+            return;
+        };
+        if refusal.reason.as_deref() != Some(reasons::JOB_IS_OVER) {
+            eprintln!("Работу не отменить: {:?}", refusal.reason);
+        }
     }
 
     /// Почему работа кончилась ничем. Имён в отказе нет, только номера: у заказчика может не быть права на них. Окно же узнаёт предмет по

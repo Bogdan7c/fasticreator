@@ -86,7 +86,7 @@ impl ExportUiState {
         self.replaces.iter().any(|known| known == file)
     }
 
-    /// Файл уже есть: просит подтвердить замену вторым нажатием.
+    /// Файл уже есть: просит подтвердить замену вторым нажатием. На прежние имена человек уже согласился, и второй раз о них не спрашивают.
     pub fn ask_to_replace(&mut self, files: Vec<PathBuf>) {
         let text = match files.as_slice() {
             [_] => "This file already exists. Export again to replace it.".to_owned(),
@@ -98,11 +98,16 @@ impl ExportUiState {
             }
         };
         self.refusal = Some(text);
-        self.replaces = files;
+        self.replaces.extend(files);
     }
 
     pub fn refuse(&mut self, error: ExportValidationError) {
-        self.refusal = Some(refusal_text(error));
+        self.refuse_because(refusal_text(error));
+    }
+
+    /// Экспорт не начат по причине, которой форма не знает: её слова уже подобраны.
+    pub fn refuse_because(&mut self, text: String) {
+        self.refusal = Some(text);
     }
 
     /// Экспорт принят: разрешение на замену было одноразовым.

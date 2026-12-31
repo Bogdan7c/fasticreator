@@ -46,10 +46,14 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 /// Чаще сообщать незачем: полоса в окне сдвинется меньше чем на точку.
 const PROGRESS_STEP: f64 = 0.005;
+/// Но и молчать дольше нельзя: по голосу редактор отличает долгую работу от зависшей, а полпроцента длинного видео на слабой машине — это
+/// десятки минут. Не настройка: самое короткое терпение, которое можно выбрать, вдвое больше.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout. `black_box` — что помнить о работе:
 /// при провале это уходит в вывод ошибок.
@@ -159,12 +163,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     if !lost.is_empty() {
         return Err(format!("Missing files: {}", lost.join(", ")).into());
     }
-    let mut reported = 0.0;
+    let mut telling = Told::default();
     let mut report = |done: f64| {
-        if done - reported < PROGRESS_STEP {
+        let Some(done) = telling.next(done, Instant::now()) else {
             return;
-        }
-        reported = done;
+        };
         if send(&HelperMessage::Progress(done)).is_err() {
             // Редактора больше нет: дописывать файл не для кого.
             cancel.store(true, Ordering::Relaxed);
@@ -235,6 +238,28 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let errand = ExportErrand::default();
     export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling)?;
     Ok(())
+}
+
+/// Что о ходе уже сказано и когда.
+#[derive(Default)]
+struct Told {
+    share: f64,
+    at: Option<Instant>,
+}
+
+impl Told {
+    /// Что сказать теперь. `None` — ничего нового, и молчат недолго. Назад полоса не ходит.
+    fn next(&mut self, done: f64, now: Instant) -> Option<f64> {
+        let is_silent = self.at.is_none_or(|at| now - at >= SIGN_OF_LIFE);
+        if done - self.share < PROGRESS_STEP && !is_silent {
+            return None;
+        }
+        *self = Self {
+            share: done.max(self.share),
+            at: Some(now),
+        };
+        Some(self.share)
+    }
 }
 
 /// Рассказывает редактору, как идёт запись.
@@ -467,22 +492,34 @@ fn clean_voices(
 
 /// Имена материалов, которые слышны или видны в отрезке, но чьих файлов нет на месте.
 /// Превью такие клипы пропускает, а в готовом файле тихая потеря недопустима.
-pub(crate) fn lost_sources(
+fn lost_sources(
     project: &Project,
     plan: &PlaybackPlan,
     range: TimeRange,
     offline: &HashSet<MediaId>,
 ) -> Vec<String> {
     let mut lost = Vec::new();
-    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
-        if !offline.contains(&source) {
-            return;
-        }
+    for source in lost_media(plan, range, offline) {
         let name = project
             .media_source(source)
             .map_or_else(String::new, |source| source.name().to_owned());
         if !lost.contains(&name) {
             lost.push(name);
+        }
+    }
+    lost
+}
+
+/// Они же номерами, каждый один раз.
+pub(crate) fn lost_media(
+    plan: &PlaybackPlan,
+    range: TimeRange,
+    offline: &HashSet<MediaId>,
+) -> Vec<MediaId> {
+    let mut lost = Vec::new();
+    sources_within(plan, plan.montage(), range, Side::Both, &mut |source| {
+        if offline.contains(&source) && !lost.contains(&source) {
+            lost.push(source);
         }
     });
     lost
@@ -573,6 +610,20 @@ mod tests {
             )
             .unwrap()
         });
+    }
+
+    /// Полпроцента долгого видео на слабой машине — десятки минут. Помощник всё это время работает, и редактор обязан об этом слышать.
+    #[test]
+    fn a_slow_film_gives_signs_of_life() {
+        let mut told = Told::default();
+        let start = Instant::now();
+        let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
+        assert_eq!(told.next(0.0, at(0.0)), Some(0.0), "первое слово сразу");
+        assert_eq!(told.next(0.001, at(1.0)), None);
+        assert_eq!(told.next(0.006, at(1.1)), Some(0.006), "полоса сдвинулась");
+        assert_eq!(told.next(0.007, at(6.0)), None);
+        assert_eq!(told.next(0.007, at(6.2)), Some(0.007), "просто жив");
+        assert_eq!(told.next(0.002, at(12.0)), Some(0.007), "назад не ходит");
     }
 
     #[test]

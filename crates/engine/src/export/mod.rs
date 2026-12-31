@@ -18,17 +18,18 @@ mod protocol;
 mod queue;
 mod request;
 
+pub(crate) use desk::Enlisted;
 pub use desk::ExportDesk;
 pub use helper::run as run_helper;
 pub use process::{HELPER_LEAVES_WITHIN, HelperProcess};
 pub use protocol::HELPER_FLAG;
-pub(crate) use queue::Attempt;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::RunEvent;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::fake;
+pub(crate) use queue::{Attempt, ExportSnapshot, NotEnlisted};
 pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner};
 pub use request::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError};
 
-pub(crate) use helper::lost_sources;
+pub(crate) use helper::lost_media;
 pub(crate) use request::{ExportCodec, NoSuchFormat};

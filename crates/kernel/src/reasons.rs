@@ -134,6 +134,7 @@ operations::reasons! {
     EXPORT_OVER_SOURCE = "export.over_source", "Это исходник самого проекта: видео его бы затёрло.";
     EXPORT_SAME_FILE = "export.same_file", "Этот файл уже пишет другая работа.";
     EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
+    EXPORT_NOT_REPEATED = "export.not_repeated", "Повторить можно видео, которое не записалось или было отменено, пока его помнит список.";
     EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
 
     // Службы.
@@ -193,7 +194,7 @@ operations::reasons! {
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard и work — версия работы из situation, которую вы видели (в отказе она тоже названа). Сделали после неё ещё что-то — нужно новое согласие.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
     FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
-    FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";
+    FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace. Если занято несколько имён одного заказа, они названы в files.";
     FILE_WRONG_NAME = "file.wrong_name", "Имя файла проекта кончается на .fcreator.";
     FILE_NOT_WRITTEN = "file.not_written", "Файл не записался. Прежний цел.";
     /// Что с этим делать, решает человек или тот, кто просил: ядро чужой работы не затирает.

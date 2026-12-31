@@ -149,6 +149,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "project.open" => "Opened a project".to_owned(),
         "project.new" => "Started a new project".to_owned(),
         "export.video" => "Started a video export".to_owned(),
+        "export.retry" => "Repeated a video export".to_owned(),
         "diagnostics.capture" => "Looked inside the frame on screen".to_owned(),
         "diagnostics.save_report" => "Saved a diagnostics report".to_owned(),
         "job.cancel" => "Stopped its own work".to_owned(),

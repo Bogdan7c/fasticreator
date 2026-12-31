@@ -44,6 +44,8 @@ pub enum EngineRefusal {
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
+    /// Помощник так долго молчал, что ждать его перестали.
+    HelperSilent,
     Cancelled,
 }
 
@@ -68,6 +70,7 @@ impl EngineRefusal {
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
+            Self::HelperSilent => "helper_silent",
             Self::Cancelled => "cancelled",
         }
     }
@@ -96,6 +99,7 @@ impl EngineRefusal {
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
+            "helper_silent" => Self::HelperSilent,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })

@@ -4,6 +4,7 @@ mod captures;
 mod diagnostics;
 mod exports;
 mod frames;
+mod orders;
 mod prices;
 mod reports;
 mod sounds;
@@ -22,7 +23,7 @@ use crate::{
     },
     ports::{
         diagnostics::{Diagnostics, TellingLimits},
-        exports::{ExportActions, ExportWorker, Finished},
+        exports::{ExportActions, ExportWorker, OwnerReads},
     },
     test_support::{DirectEdits, TempDir},
 };
@@ -32,7 +33,6 @@ use document::{
     project_file::Variants,
 };
 use kernel::*;
-use media_engine::films::FilmStyle;
 use protocol::*;
 use serde_json::json;
 use std::{
@@ -87,7 +87,7 @@ impl Both {
 
 impl Actions for Both {
     fn list(&self) -> Vec<Capability> {
-        let (first, second) = (self.0.list(), Actions::list(&*self.1));
+        let (first, second) = (Actions::list(&*self.0), Actions::list(&*self.1));
         first.into_iter().chain(second).collect()
     }
 
@@ -114,6 +114,29 @@ impl Actions for Both {
         input: &Value,
     ) -> Result<Acted, Refusal> {
         self.owner(action).perform(asked, action, input)
+    }
+}
+
+impl Readings for Both {
+    fn list(&self) -> Vec<Capability> {
+        let (first, second) = (Readings::list(&*self.0), Readings::list(&*self.1));
+        first.into_iter().chain(second).collect()
+    }
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        let is_first = Readings::list(&*self.0).iter().any(|own| own.id == query);
+        if is_first {
+            return Ok(());
+        }
+        Readings::ready(&*self.1, query)
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let is_first = Readings::list(&*self.0)
+            .iter()
+            .any(|own| own.id == asked.query);
+        let owner: &dyn Readings = if is_first { &*self.0 } else { &*self.1 };
+        owner.read(asked)
     }
 }
 
@@ -200,13 +223,14 @@ impl Bench {
         let resources = Arc::new(MediaResources::new(Arc::clone(&shop), limits));
         let exports = Arc::new(ExportActions::new(Arc::clone(&shop), desk.clone()));
         let diagnostics = Arc::new(Diagnostics::new(shop, telling()));
+        let both = Arc::new(Both(exports.clone(), diagnostics.clone()));
         let ports = Ports {
             clock: Arc::new(SystemClock::started_now()),
             files: Arc::new(DiskFiles),
             identities: Arc::new(Counted::default()),
-            actions: Arc::new(Both(exports.clone(), diagnostics.clone())),
+            actions: both.clone(),
             resources: resources.clone(),
-            readings: diagnostics.clone(),
+            readings: both,
         };
         let opened = Opened {
             document: project,
@@ -216,7 +240,7 @@ impl Bench {
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();
         exports.serve(&host);
-        let worker = ExportWorker::start(&host, desk.clone(), Finished::StaysListed).unwrap();
+        let worker = exports.carry(&host, OwnerReads::TheList, PATIENCE).unwrap();
         Self {
             host,
             resources,
@@ -235,6 +259,11 @@ impl Bench {
             .frozen(self.host.project_turn(), VariantId::MAIN)
             .unwrap()
             .document
+    }
+
+    /// Человек за окном: ему открыто всё.
+    fn owner(&self) -> Program {
+        self.connect("window", (Standing::Owner, ClientKind::Window), Vec::new())
     }
 
     /// Чужая программа с этими правами. Видеопамять ей не отдать: берёт байтами.
@@ -282,6 +311,16 @@ impl Bench {
         let grants = self.host.signed(grants.collect());
         let rights = Rights::read(&DiskFiles, grants);
         self.host.load_rights(&connector, rights).unwrap();
+        let guest = (Standing::Guest(connector), ClientKind::Program);
+        self.connect(name, guest, deliveries)
+    }
+
+    fn connect(
+        &self,
+        name: &str,
+        (standing, kind): (Standing, ClientKind),
+        deliveries: Vec<Delivery>,
+    ) -> Program {
         let session = self.host.session();
         let joined = session.connect(Arrival {
             greeting: Greeting {
@@ -290,8 +329,8 @@ impl Bench {
                 resume: None,
                 deliveries: deliveries.clone(),
             },
-            standing: Standing::Guest(connector),
-            kind: ClientKind::Program,
+            standing,
+            kind,
             deliveries,
         });
         let link = joined.unwrap().link;

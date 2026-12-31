@@ -281,7 +281,8 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
-| `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `export.video` | `path`, `if_exists`, `row`, `also`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
+| `export.retry` | `export` | `export`, `write_files` |
 | `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep` |
 | `diagnostics.save_report` | `incident`, `path` | `read_deep`, `write_files` |
 
@@ -459,6 +460,17 @@ macOS отвечает «connection refused» и живому редактору
 с видом беды; пути и слова системы видит только владелец. Программа, которая отключилась, уносит свою работу с собой; `"if_client_leaves":
 "finish"` просит дописать и без неё.
 
+Несколько видео просят одним заказом: первое — как обычно, остальные — в `also`, у каждого свои `path`, `if_exists`, `row`, `frame` и `size`, прочее общее.
+Начинаются либо все, либо ни одно, и в ответе тогда `{"jobs": [7, 8, 9]}` по порядку; пишутся они по очереди, а останавливать можно и по одному. Не
+годится одно — отказ называет его поле (`also[1].path`). Заняты несколько имён — они перечислены в `details.files`. `row` подставляет в графику строку
+таблицы: `{"clip": "clip:9", "values": …}`, те же значения, что у `graphic.place_rows`; сам проект от этого не меняется. Потерянных файлов в видео не
+бывает: `export.lost_files` приходит до начала, с их номерами в `details.media`.
+
+`export.list` — видео ветки, которые ждут, пишутся и уже кончились, новые сверху, кто бы их ни заказал. У своих сказано, куда они ложатся; о чужих —
+столько же, сколько в списке работ. Не записалось или отменили — `export.retry` с номером `export` повторит из того же снимка: правки, вышедшие с тех
+пор, в файл не попадут, а согласием на замену повтор не становится. Повторяют своё; чужое — тот, кому открыто содержимое всего проекта. Помощника,
+который молчит дольше `silent_export_seconds`, закрывают, и видео кончается `export.failed` с `"why": "helper_silent"`, а следующее начинается.
+
 ### Настройки редактора
 
 Вид окна, поведение ползунков, подавление шума, плавность, кеш и ещё больше сотни настроек читают и меняют по именам. Меняет их и человек в
@@ -617,7 +629,7 @@ allow_minutes = 60     # на сколько разрешает средняя �
 `sound_seconds = 60` (длина звука), `piece_kilobytes = 1024` (кусок байтов), `engine_rest_seconds = 20` (когда без просьб закрыть файлы),
 `engine_waiting = 16` (просьб в очереди), `lease_megabytes = 512` и `all_leases_megabytes = 1024` (память отданного одному и всем),
 `story_rows = 100`, `story_rows_most = 1000` и `story_seconds = 10` (страница и время журнала), `exports_kept = 50` (законченных видео в памяти),
-`silent_export_seconds = 900` (сколько служба ждёт видео, которое молчит), `window_milliseconds = 100` и `playhead_milliseconds = 250` (как часто
+`silent_export_seconds = 900` (сколько помощнику видео можно молчать), `window_milliseconds = 100` и `playhead_milliseconds = 250` (как часто
 рассказывать о переменах окна и о самом ходе показа). Там же — сколько работ одного рода службы делают разом:
 `files_at_once = 1`, `downloads_at_once = 3`, `sounds_at_once = 1`, `networks_at_once = 1`, `helpers_at_once = 1`; сколько секунд такой работе можно
 молчать: `files_silent_seconds = 30`, `downloads_silent_seconds = 90`, `sounds_silent_seconds = 60`, `networks_silent_seconds = 120`,
@@ -653,8 +665,8 @@ SIGTERM, SIGHUP, Ctrl+C и закрытый stdin (с `--stdin`) заканчи�
 Видеокарту служба открывает по первой просьбе о кадре, звуке или видео. Нет её — всё остальное работает, а на эту просьбу придёт `card.not_opened`.
 Звук без неё балансируют тоже: те же отсчёты считает процессор. Работы, которые не кончились к концу службы, она бросает.
 Кеш у службы и окна общий, но устойчивых путей, копий без шума и масок сама она впрок не считает: чего нет, названо в `lacking`.
-Уходя, служба отменяет недописанное видео; то, что просили закончить без заказчика, она дописывает, если закончить велел закрытый stdin. Видео,
-которое молчит дольше `silent_export_seconds`, она бросает, а помощника, который не слышит отмены, через несколько секунд останавливает.
+Уходя, служба отменяет недописанное видео; то, что просили закончить без заказчика, она дописывает, если закончить велел закрытый stdin. Зависшего
+помощника видео она не ждёт: молчит он дольше `silent_export_seconds` — его закрывают, а кто и отмены не слышит, того через несколько секунд останавливают.
 
 ## 13. От чего это защищает, а от чего нет
 

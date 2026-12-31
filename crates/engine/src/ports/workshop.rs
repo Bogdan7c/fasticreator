@@ -2,13 +2,17 @@
 use crate::{
     format_trials::FormatTrials,
     shelves::{FootageLooks, Shelves},
+    solids::folder_beside,
     sound_graphs::{SoundChoices, SoundGraphs},
 };
 use gpu::{GpuError, GpuFault};
 use kernel::reasons;
 use media_engine::{Gpu, Neural, Validation, films::FilmStyle};
 use protocol::{Refusal, RefusalCode};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// Видеокарта, полки готового и чем писать недостающие кадры. Копия стоит нескольких указателей.
 #[derive(Clone)]
@@ -36,6 +40,13 @@ impl Kit {
     }
 }
 
+/// Чем улучшать кадры готового видео. Самой видеокарты здесь нет: пишет его помощник, и карту он открывает себе сам.
+pub struct ForFile {
+    pub shelves: Shelves,
+    /// Чем писать кадры, которых монтажу не хватает впрок.
+    pub prepared: FilmStyle,
+}
+
 /// Кто знает, чем сейчас считать. Настройки человек меняет на ходу, поэтому спрашивают перед каждой работой.
 pub trait Workshop: Send + Sync {
     /// Зовут из потока клиента: открыть видеокарту здесь можно.
@@ -45,9 +56,22 @@ pub trait Workshop: Send + Sync {
     /// звучат они так же.
     fn shelves(&self) -> Result<Shelves, Refusal>;
 
+    /// То, что нужно видео в файл.
+    fn for_file(&self) -> Result<ForFile, Refusal> {
+        self.kit().map(|kit| ForFile {
+            shelves: kit.shelves,
+            prepared: kit.prepared,
+        })
+    }
+
     /// Есть ли надежда, что [`kit`](Self::kit) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// То же о [`for_file`](Self::for_file).
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.ready()
     }
 }
 
@@ -69,9 +93,19 @@ pub trait Card: Send + Sync {
     /// Полки, есть видеокарта или нет.
     fn shelves(&self) -> Result<Shelves, Refusal>;
 
+    /// Полки и то, с какими форматами карта справилась. Держать её саму для этого не нужно.
+    fn for_file(&self) -> Result<(Shelves, FormatTrials), Refusal> {
+        self.on_hand().map(|own| (own.shelves, own.trials))
+    }
+
     /// Есть ли надежда, что [`on_hand`](Self::on_hand) ответит. Ничего не открывает.
     fn ready(&self) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// То же о [`for_file`](Self::for_file).
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.ready()
     }
 }
 
@@ -140,17 +174,36 @@ impl Card for LentCard {
         self.lent(|lent| Some(lent.shelves.clone()))
     }
 
+    fn for_file(&self) -> Result<(Shelves, FormatTrials), Refusal> {
+        self.lent(|lent| Some((lent.shelves.clone(), lent.trials.clone())))
+    }
+
     fn ready(&self) -> Result<(), Refusal> {
         self.on_hand().map(drop)
+    }
+
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.shelves().map(drop)
     }
 }
 
 /// Как человек просит считать прямо сейчас.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Asked {
     pub looks: FootageLooks,
     /// Чем писать недостающие кадры.
     pub prepared: FilmStyle,
+    /// Файл открытого проекта: рядом с ним лежит закреплённая физика. Полки собирают один раз, а проект открывают какой угодно.
+    pub project: Option<PathBuf>,
+}
+
+impl Asked {
+    /// Полки, какими их просят сейчас.
+    fn applied_to(&self, shelves: Shelves) -> Shelves {
+        let mut shelves = shelves.improving(self.looks);
+        shelves.physics.beside_project = self.project.as_deref().map(folder_beside);
+        shelves
+    }
 }
 
 /// Мастерская, которая перед каждой работой узнаёт, как человек просит считать. Настройку мог сменить и тот, кто просит кадр,
@@ -180,12 +233,12 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             shelves,
             trials,
         } = self.shop.on_hand()?;
-        let Asked { looks, prepared } = (self.asked)(&trials);
+        let asked = (self.asked)(&trials);
         Ok(Kit {
             gpu,
             neural,
-            shelves: shelves.improving(looks),
-            prepared,
+            shelves: asked.applied_to(shelves),
+            prepared: asked.prepared,
         })
     }
 
@@ -193,8 +246,21 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
         self.shop.shelves()
     }
 
+    fn for_file(&self) -> Result<ForFile, Refusal> {
+        let (shelves, trials) = self.shop.for_file()?;
+        let asked = (self.asked)(&trials);
+        Ok(ForFile {
+            shelves: asked.applied_to(shelves),
+            prepared: asked.prepared,
+        })
+    }
+
     fn ready(&self) -> Result<(), Refusal> {
         self.shop.ready()
+    }
+
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        self.shop.ready_for_file()
     }
 }
 
@@ -315,6 +381,31 @@ mod tests {
         assert_eq!(sounds[0], sounds[1]);
         window.lend(None, &shelves, &trials);
         assert!(lent().sounds.is_for(None));
+    }
+
+    /// Видео в файл собирает помощник на своей карте: окну для этого показывать свою не нужно. Закреплённую физику он ищет рядом с тем проектом,
+    /// который открыт сейчас, а не когда собирали полки.
+    #[test]
+    fn a_film_needs_the_shelves_and_not_the_card() {
+        let window = Arc::new(LentCard::default());
+        let project = Arc::new(Mutex::new(Some(PathBuf::from("/films/one.fcreator"))));
+        let opened = Arc::clone(&project);
+        let shop = AsAsked::new(Arc::clone(&window), move |_| Asked {
+            looks: FootageLooks::usual(),
+            prepared: FilmStyle::default(),
+            project: opened.lock().unwrap().clone(),
+        });
+        assert!(shop.ready_for_file().is_err() && shop.for_file().is_err());
+        let trials = FormatTrials::within("/nonexistent".into(), "test card");
+        window.lend(None, &Shelves::within("/nonexistent"), &trials);
+        shop.ready_for_file().unwrap();
+        assert!(shop.kit().is_err());
+        let beside = || shop.for_file().unwrap().shelves.physics.beside_project;
+        assert_eq!(beside(), Some("/films/one Physics".into()));
+        *project.lock().unwrap() = Some("/films/two.fcreator".into());
+        assert_eq!(beside(), Some("/films/two Physics".into()));
+        *project.lock().unwrap() = None;
+        assert_eq!(beside(), None);
     }
 
     #[test]

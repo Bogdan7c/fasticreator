@@ -178,6 +178,7 @@ fn a_safe_zone_is_chosen_in_the_player() {
 #[test]
 fn chosen_formats_are_exported_together() {
     let (mut window, title) = window_with_title();
+    window.app().gets_ready_to_export();
     let add = FrameEdit::Add {
         size: FrameAspectPreset::Portrait.frame_size(),
         name: String::new(),
@@ -200,6 +201,7 @@ fn chosen_formats_are_exported_together() {
     chips.last().unwrap().click();
     window.settle();
     window.click("Export video");
+    window.app().waits_for_exports();
     let jobs: Vec<_> = {
         let queue = window.app().exports.queue();
         let jobs = queue.jobs().iter();
