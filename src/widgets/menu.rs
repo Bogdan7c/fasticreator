@@ -45,6 +45,9 @@ pub fn menu_row(
     // Конфиг темы.
     config: &AppConfig,
 ) -> Response {
+    // В проверках подпись можно подменить.
+    #[cfg(test)]
+    let label: &str = &crate::widgets::words::said(label);
     // Строка занимает всю ширину меню.
     let size = Vec2::new(row_width(ui), ROW_HEIGHT);
     // Нажатие распознаётся по всей строке, а не только по тексту.

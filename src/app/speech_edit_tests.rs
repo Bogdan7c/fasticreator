@@ -45,7 +45,7 @@ fn place_of(window: &Window, line: &str, word: &str) -> Pos2 {
     Pos2::new(row.left() + 58.0 + x, row.center().y)
 }
 
-fn click_word(window: &mut Window, line: &str, word: &str, modifiers: Modifiers) {
+pub(super) fn click_word(window: &mut Window, line: &str, word: &str, modifiers: Modifiers) {
     let at = place_of(window, line, word);
     window.click_at(at, PRIMARY, modifiers);
     // Следующий щелчок не должен стать двойным.

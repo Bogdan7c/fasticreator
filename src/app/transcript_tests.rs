@@ -15,10 +15,10 @@ use media_engine::transcript::{Reach, SpeechProgress, Transcripts};
 use model_store::{Presence, StoreError};
 
 /// Самая точная модель: её предлагают сразу.
-const BEST: &str = "whisper-large-v3";
+pub(super) const BEST: &str = "whisper-large-v3";
 const FAST: &str = "whisper-large-v3-turbo";
 /// Модель, которая находит слова: одна на все.
-const WORDS: &str = "omniasr-ctc-300m";
+pub(super) const WORDS: &str = "omniasr-ctc-300m";
 
 /// Окно на вкладке Captions. На монтаже запись `talk.mp4`, первые восемь секунд.
 pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
