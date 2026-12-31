@@ -10,7 +10,7 @@ use super::{
     table_tests::Studio,
     tests::ruler_band,
 };
-use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
+use egui::{Event, ImeEvent, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
@@ -229,5 +229,25 @@ fn a_number_takes_what_is_typed_right_after_the_click_instead_of_the_old_one() {
         window.settle();
         let beats = window.app().document().music().meter().beats();
         assert_eq!(beats, 3, "{pace:?}");
+    }
+}
+
+/// Набрали в поле и тем же медленным кадром щёлкнули другое: набранное остаётся за тем полем, где его набирали. Другое поле нарисовано раньше и забрало бы фокус до
+/// того, как первое набранное увидит. Набирают и клавишами, и через метод ввода.
+#[test]
+fn a_number_keeps_what_was_typed_just_before_a_click_on_another_field() {
+    let composed = vec![Event::Ime(ImeEvent::Commit("3".to_owned()))];
+    for typed in [letter(Key::Num3, "3"), composed] {
+        let mut window = window_with("Bell");
+        let tempo = number_place(&window, "Tempo");
+        let beats = click(number_place(&window, "Beats in a bar"));
+        at_once(&mut window.harness, beats);
+        window.settle();
+        let mut events = typed.clone();
+        events.extend(click(tempo));
+        at_once(&mut window.harness, events);
+        window.settle();
+        let beats = window.app().document().music().meter().beats();
+        assert_eq!(beats, 3, "{typed:?}");
     }
 }

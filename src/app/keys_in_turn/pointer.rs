@@ -24,6 +24,8 @@ pub(super) struct Pass {
     is_pulled: bool,
     /// Где в этом кадре отпустили кнопку.
     released_at: Option<Pos2>,
+    /// В этом кадре уже набирали.
+    has_typed: bool,
 }
 
 impl Pass {
@@ -34,6 +36,7 @@ impl Pass {
             is_fresh_press: false,
             is_pulled: false,
             released_at: None,
+            has_typed: false,
         }
     }
 
@@ -44,12 +47,14 @@ impl Pass {
         };
         self.would_move_the_click(rest)
             || self.would_type_before_the_click(event)
+            || self.would_click_after_typing(event)
             || self.would_move_the_drag(event)
             || self.would_hide_the_drag(event)
     }
 
     /// Событие досталось этому кадру.
     pub(super) fn take(&mut self, event: &Event) {
+        self.has_typed |= is_typing(event);
         match event {
             Event::PointerButton {
                 pos, pressed: true, ..
@@ -110,16 +115,12 @@ impl Pass {
 
     /// Набранное после щелчка: щелчок мог открыть поле, и буквы должны достаться ему, а не сочетаниям окна.
     fn would_type_before_the_click(&self, event: &Event) -> bool {
-        let is_typing = matches!(
-            event,
-            Event::Key { pressed: true, .. }
-                | Event::Text(_)
-                | Event::Paste(_)
-                | Event::Copy
-                | Event::Cut
-                | Event::Ime(_)
-        );
-        self.released_at.is_some() && is_typing
+        self.released_at.is_some() && is_typing(event)
+    }
+
+    /// Щелчок после набранного: поле под ним забрало бы клавиатуру раньше, чем то, где набирали, увидит набранное, — нарисованное выше берёт фокус первым.
+    fn would_click_after_typing(&self, event: &Event) -> bool {
+        self.has_typed && matches!(event, Event::PointerButton { .. })
     }
 
     /// Нажали и сразу повели: тащить должны то, на чём нажали, а не то, куда уже увели.
@@ -148,6 +149,19 @@ impl Pass {
             .pressed_at
             .is_some_and(|pressed| pressed.distance(*pos) > self.reach)
     }
+}
+
+/// Набирает: клавишей, буквами, из буфера или методом ввода.
+fn is_typing(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key { pressed: true, .. }
+            | Event::Text(_)
+            | Event::Paste(_)
+            | Event::Copy
+            | Event::Cut
+            | Event::Ime(_)
+    )
 }
 
 /// Только показывает, где указатель: ничего не нажимает и не набирает.
