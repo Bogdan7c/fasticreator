@@ -671,10 +671,8 @@ impl FrameRenderer {
     /// Сорвался ли расчёт, по которому стоят предметы этого кадра. О вложенных монтажах отвечает внешний. Спрашивают после дорожек: рисуя,
     /// кадр ждал своих поз, и сорваться расчёт мог как раз тогда.
     fn look_for_broken_physics(&mut self, timeline: &Timeline, at: MediaTime, lowest: usize) {
-        let rate = timeline.frame_rate;
-        let shown = rate.frame_index(at);
-        let shown = MediaRange::new(rate.frame_start(shown), rate.frame_start(shown + 1));
-        let needed = timeline.picture_from(lowest, shown);
+        let moment = MediaRange::new(at, at.saturating_add(MediaTime::from_ticks(1)));
+        let needed = timeline.picture_from(lowest, moment);
         if needed.iter().any(|own| own.broken().is_some()) {
             self.lacking.insert(Lack::Physics);
         }

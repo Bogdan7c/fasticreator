@@ -125,11 +125,26 @@ impl Timeline {
     /// То же для дорожек не ниже `lowest`: те, что под ними, взяты готовыми, и расчёт им уже не нужен.
     pub(crate) fn picture_from(&self, lowest: usize, span: MediaRange) -> Vec<Leaning> {
         let mut found = Found::default();
+        if span.start >= span.end {
+            return found.all;
+        }
+        let span = self.drawn_within(span);
         let frame = self.frame_rate.frame_start(1);
         for track in self.visual_tracks.iter().skip(lowest) {
             track.add_pictures(span, frame, &mut found);
         }
         found.all
+    }
+
+    /// Отрезок без хвоста после последнего кадра. Кадр рисуют по одному моменту, и сбой между этим моментом и концом отрезка ему не помеха.
+    fn drawn_within(&self, span: MediaRange) -> MediaRange {
+        let rate = self.frame_rate;
+        let last = span.end.saturating_sub(MediaTime::from_ticks(1));
+        // Экспорт отсчитывает кадры от начала отрезка, а окно — от начала монтажа. Верят тому, чей последний кадр позже.
+        let inside = rate.frame_index(last.saturating_sub(span.start));
+        let by_film = span.start.saturating_add(rate.frame_start(inside));
+        let by_montage = rate.frame_start(rate.frame_index(last));
+        at_least_a_moment(span.start, by_film.max(by_montage))
     }
 
     /// На какие расчёты опирается звук отрезка `span`. Предмет ударился раньше, а звон ещё слышен, поэтому и время здесь бывает раньше.

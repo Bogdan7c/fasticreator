@@ -4,6 +4,7 @@ use crate::{
     render::{FrameRenderer, RenderPace},
     stacks::Lack,
     test_support::*,
+    time::FrameRate,
     timeline::{
         AudioTrack, MatteReading, Moment, Pace, Sides, StyleSource, Transition, VisualStyle,
     },
@@ -47,9 +48,14 @@ fn graphic(inner: Timeline, place: MediaRange, source: f64, pace: Pace) -> Visua
     clip
 }
 
-/// О каком времени расчёта спросят ради картинки `span`. `None` — ни о каком.
+/// О каком времени расчёта спросят ради картинки `span`. `None` — ни о каком. Кадры здесь мельче допуска, и последний стоит у самого конца.
 #[track_caller]
 fn shown(timeline: &Timeline, span: MediaRange) -> Option<[f64; 2]> {
+    let mut timeline = timeline.clone();
+    timeline.frame_rate = FrameRate {
+        numerator: 10_000,
+        denominator: 1,
+    };
     let mut found = timeline.picture_leans_on(span).into_iter();
     let first = found.next()?;
     assert!(found.next().is_none(), "расчёт один");
@@ -79,6 +85,28 @@ fn a_clip_leans_on_the_time_it_is_shown() {
     let timeline = timeline(vec![vec![falling(1.0, 3.0)]]);
     assert_near(shown(&timeline, range(0.0, 2.0)), [1.0, 2.0]);
     assert_eq!(shown(&timeline, range(3.0, 4.0)), None);
+}
+
+/// Кадр рисуют по одному моменту. Поэтому нужен расчёт до последнего кадра, а не до конца отрезка, и отсчитывать кадры могут по-разному: окно —
+/// от начала монтажа, экспорт — от начала отрезка.
+#[test]
+fn nothing_is_needed_after_the_last_frame() {
+    let mut timeline = timeline(vec![vec![falling(0.0, 9.0)]]);
+    timeline.frame_rate = FrameRate {
+        numerator: 10,
+        denominator: 1,
+    };
+    let needed = |start: f64, end: f64| {
+        let found = timeline.picture_leans_on(range(start, end));
+        found.first().map(only_piece)
+    };
+    assert_near(needed(1.0, 2.0), [1.0, 1.9]);
+    assert_near(needed(1.0, 1.1), [1.0, 1.0]);
+    // Кадры ролика идут в 1,05, 1,15 и так до 1,95.
+    assert_near(needed(1.05, 2.0), [1.05, 1.95]);
+    // А этот кончается посреди кадра.
+    assert_near(needed(1.0, 1.95), [1.0, 1.9]);
+    assert_eq!(needed(1.0, 1.0), None);
 }
 
 /// Из содержимого видно ровно то, что оставили обрезка и скорость.
@@ -209,7 +237,7 @@ impl Reckoning for BrokenFrom {
 #[test]
 fn a_drawn_frame_tells_that_its_physics_broke() {
     let mut body = falling(0.0, 2.0);
-    body.reckoning = Some(Arc::new(BrokenFrom(1.0)));
+    body.reckoning = Some(Arc::new(BrokenFrom(1.01)));
     let timeline = timeline(vec![vec![body]]);
     let mut renderer = FrameRenderer::new(gpu(), RenderPace::Offline);
     let mut lacking = |at: f64| {
@@ -217,6 +245,8 @@ fn a_drawn_frame_tells_that_its_physics_broke() {
         frame.unwrap().lacking
     };
     assert_eq!(lacking(0.5), BTreeSet::new());
+    // Сорвался он, пока этот кадр ещё на экране, но нарисован кадр по моменту до сбоя.
+    assert_eq!(lacking(1.0), BTreeSet::new());
     assert_eq!(lacking(1.5), BTreeSet::from([Lack::Physics]));
 }
 

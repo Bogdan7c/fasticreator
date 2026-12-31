@@ -24,6 +24,9 @@ use std::{
 
 /// Столько записывают, если отрезка не назвали.
 const FIRST_SECOND: Range<f64> = 0.0..1.0;
+/// А столько — чтобы сбой, назначенный на первую половину секунды, пришёлся на середину: шаги считают порциями, и последняя успевает
+/// перешагнуть названный.
+const FIRST_SECONDS: Range<f64> = 0.0..2.0;
 /// Дольше этого программная карта пару секунд падения не считает.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -127,7 +130,7 @@ fn is_refused(outcome: &Result<(), Stop>) -> bool {
 #[test]
 fn a_film_whose_physics_broke_is_refused_and_leaves_nothing() {
     for step in [PHYSICS_STEPS as usize / 2, 1, 0] {
-        let (outcome, left) = written(&falling(step, json!([])), FIRST_SECOND, false);
+        let (outcome, left) = written(&falling(step, json!([])), FIRST_SECONDS, false);
         assert!(is_refused(&outcome), "шаг {step}: {outcome:?}");
         assert_eq!(left, [] as [&str; 0], "шаг {step}");
     }
@@ -141,7 +144,7 @@ fn physics_inside_a_graphic_and_behind_a_drum_counts_too() {
         "plays": {"hits": {"of": [{"$created": "box"}]}}}}}]);
     let folded = json!([{"op": "graphic.fold", "input": {"clips": [{"$created": "box"}]}}]);
     for more in [drum, folded] {
-        let (outcome, left) = written(&falling(30, more.clone()), FIRST_SECOND, false);
+        let (outcome, left) = written(&falling(30, more.clone()), FIRST_SECONDS, false);
         assert!(is_refused(&outcome), "{more}: {outcome:?}");
         assert_eq!(left, [] as [&str; 0], "{more}");
     }
@@ -204,11 +207,11 @@ fn only_the_shown_piece_of_a_compound_matters() {
     };
     let second = PHYSICS_STEPS as usize;
     trimmed("1", second * 3, false).unwrap();
-    assert!(is_refused(&trimmed("1", second / 2, true)));
-    // Ускоренный вдвое показывает за секунду две, замедленный — половину.
-    assert!(is_refused(&trimmed("2", second * 3 / 2, true)));
+    // Шаги считают порциями, и сорвать расчёт надо в самом начале: иначе показанное успели бы досчитать.
+    assert!(is_refused(&trimmed("1", 2, true)));
+    // Ускоренный вдвое показывает за секунду две, замедленный — половину. Ровно через секунду порция кончается сама.
+    assert!(is_refused(&trimmed("2", second, true)));
     trimmed("2", second * 3, true).unwrap();
-    // Шаги считают порциями, и сорвать расчёт надо в самом начале: иначе полсекунды успели бы досчитать.
     assert!(is_refused(&trimmed("1/2", 2, true)));
     trimmed("1/2", second * 2, true).unwrap();
 }
