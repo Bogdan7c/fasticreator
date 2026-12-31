@@ -342,7 +342,8 @@ impl EngineServices {
             speech: Box::new(speech.clone()),
             models: Arc::new(models.clone()),
             examine: crate::session::works::fake::examine_by_name(),
-            drafts: DraftBook::at("/nonexistent/drafts".into()),
+            // Файлы окно пишет в проверках по-настоящему, поэтому и книга настоящая. Одна на все: страница у каждого запуска своя.
+            drafts: DraftBook::at(std::env::temp_dir().join("fasticreator-test-drafts")),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,

@@ -26,6 +26,7 @@ impl EditorApp {
         }
         self.follow_hearing();
         self.follow_relinks();
+        self.follow_asked_works();
         self.follow_sound_balance();
         self.show_awaited_works();
     }

@@ -275,6 +275,7 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
+| `captions.export` | `path`, `replaces`, `place` | `read_content`, `write_files` |
 | `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
@@ -351,6 +352,10 @@ macOS отвечает «connection refused» и живому редактору
 
 #### Файлы, звук и речь
 
+- **`captions.export`** пишет субтитры файлом SRT, какими их видит зритель: и расслышанные, и набранные руками. `path` — полный путь вместе с расширением, папка
+  обязана быть: нет её — `export.no_folder`. `place` — чьи субтитры; не назван — главного монтажа ветки, которую вы показываете. Нет ни одного видимого —
+  `captions.none`. Место занято — `works.place_taken`: согласны заменить этот файл — пришлите его `lies` в `replaces`. Итог — `captions`, сколько их записано.
+  Субтитры поправили, пока файл писался, — `outdated`: закажите ещё раз.
 - **`sound.hear`** слушает файл или клип с инструментом. Редактор делает это сам, как только под звук что-нибудь движется, поэтому просить нужно редко: например,
   чтобы звук был готов раньше правки. Итог — `heard`: файла не прочитать, и движения под него стоят — тоже ответ, `false`, а не отказ. У файла без звука отказ
   `media.has_no_sound`, у клипа, в котором нечему играть, — `sound.silent`.

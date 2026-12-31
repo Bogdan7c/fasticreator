@@ -27,15 +27,7 @@ pub mod balance;
 mod clerk;
 mod craft;
 mod crew;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod draft_book;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "файлы пока не пишет ни одна служба")
-)]
 mod drafts;
 #[cfg(test)]
 pub mod fake;
@@ -62,6 +54,7 @@ mod underway;
 pub use clerk::{Clerk, Ticket};
 pub use crew::Patience;
 pub use draft_book::DraftBook;
+pub use drafts::FileSeen;
 pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]

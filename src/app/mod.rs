@@ -83,6 +83,7 @@ use presentation::FramePresentation;
 // Импортируем кэш library media presentation.
 use library_media::LibraryMediaPresentation;
 // Подмодуль выбора файла проекта: системный диалог и подставной выбор в тестах.
+mod asked_works;
 mod balance_actions;
 mod black_box_desk;
 mod copy_desk;
@@ -390,6 +391,7 @@ pub struct EditorApp {
     probe_batch: Vec<(ImportId, MediaPath)>,
     /// Замены потерянных файлов, которые ещё разбираются.
     relinks: Vec<relink::AwaitedRelink>,
+    asked_works: Vec<asked_works::AskedWork>,
     // Последние известные часы кадра: по ним медиасервис планирует сроки ответов.
     media_clock: MediaClock,
     // Поток работы с файлом проекта: путь, фоновая запись, autosave и вопросы пользователю.
@@ -774,6 +776,7 @@ impl EditorApp {
             // Буфер порции импорта пока пуст: очередь наполнится выбором файлов.
             probe_batch: Vec::new(),
             relinks: Vec::new(),
+            asked_works: Vec::new(),
             // До первого кадра окна часы стоят в начале отсчёта.
             media_clock: MediaClock::ZERO,
             save,

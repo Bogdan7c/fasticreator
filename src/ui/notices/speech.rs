@@ -71,18 +71,6 @@ pub(crate) fn subtitles_name_taken(file: &Path) -> String {
     format!("{name} already exists. Choose it again to replace it, or type another name.")
 }
 
-pub(crate) fn subtitles_not_saved(error: &std::io::Error) -> String {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => {
-            "The subtitles were not saved: this folder is read-only.".to_owned()
-        }
-        std::io::ErrorKind::StorageFull => {
-            "The subtitles were not saved: the disk is full.".to_owned()
-        }
-        _ => format!("The subtitles were not saved: {error}"),
-    }
-}
-
 /// Сколько слов выделено и сколько они звучат.
 pub(crate) fn selected_words(count: usize, length: Time) -> String {
     let words = if count == 1 { "word" } else { "words" };

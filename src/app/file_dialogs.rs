@@ -11,10 +11,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use super::caption_actions::chosen_for_subtitles;
 use super::creative_actions::EffectDestination;
 use super::picker::{DrawingChoice, FilePicker};
 use crate::model::ids::{CompoundId, MediaId, TableId};
-use crate::session::project::ChosenFile;
+use crate::session::{project::ChosenFile, works::FileSeen};
 use crate::ui::inspector::FontTarget;
 use effect_catalog::EffectFiles;
 use property::Id;
@@ -82,6 +83,8 @@ pub struct FileAnswer {
     pub files: Vec<PathBuf>,
     /// Место для проекта, каким оно было в миг ответа. Есть только у ответа на [`FilePurpose::SaveProject`].
     pub place: Option<ChosenFile>,
+    /// Файл, который лежал под выбранным именем в миг ответа: заменить согласились его. Есть только у ответа на [`FilePurpose::ExportSubtitles`].
+    pub lies: Option<FileSeen>,
 }
 
 struct OpenDialog {
@@ -94,16 +97,21 @@ struct OpenDialog {
 struct Picked {
     files: Vec<PathBuf>,
     place: Option<ChosenFile>,
+    lies: Option<FileSeen>,
 }
 
 impl Picked {
     /// Зовут в потоке диалога сразу после ответа: до следующего кадра окна под тем же именем успело бы появиться чужое.
     fn at_once(picker: &dyn FilePicker, purpose: &FilePurpose) -> Self {
-        let files = show_dialog(picker, purpose);
+        let mut files = show_dialog(picker, purpose);
         let is_place = matches!(purpose, FilePurpose::SaveProject { .. });
         let place = files.first().filter(|_| is_place);
         let place = place.cloned().map(ChosenFile::of);
-        Self { files, place }
+        let mut lies = None;
+        if let (FilePurpose::ExportSubtitles { .. }, Some(file)) = (purpose, files.first_mut()) {
+            (*file, lies) = chosen_for_subtitles(file);
+        }
+        Self { files, place, lies }
     }
 }
 
@@ -158,11 +166,12 @@ impl FileDialogs {
             Err(TryRecvError::Empty) => return None,
         };
         let purpose = self.open.take()?.purpose;
-        let Picked { files, place } = picked;
+        let Picked { files, place, lies } = picked;
         Some(FileAnswer {
             purpose,
             files,
             place,
+            lies,
         })
     }
 

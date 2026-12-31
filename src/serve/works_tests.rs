@@ -2,7 +2,10 @@
 use super::*;
 use crate::{
     model::ids::MediaId,
-    session::works::fake::{short_voice, spoken_film, voice},
+    session::works::{
+        fake::{short_voice, spoken_film, voice},
+        media::fake::film_with_captions,
+    },
 };
 use client::{
     News, Ordered,
@@ -170,6 +173,39 @@ fn a_found_file_must_be_allowed_and_must_fit() {
     assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
     let real = std::fs::canonicalize(&found).unwrap();
     assert_eq!(Path::new(&path_of(media)), real);
+}
+
+/// Окна нет, а субтитры лежат в файле. Чужой файл под этим именем цел, пока программа не согласилась заменить именно его; вне своей папки она не пишет.
+#[test]
+fn a_program_saves_captions() {
+    let bench = Bench::with(film_with_captions());
+    let client = bench.connect();
+    let target = bench.folder.file("film.srt");
+    let export = |input: serde_json::Value| {
+        let job = client.order("captions.export", input).unwrap().job;
+        client.wait_for_job(job, |_| ()).unwrap()
+    };
+    let read = || std::fs::read_to_string(&target).unwrap();
+    let job = export(json!({ "path": target }));
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    let written = read();
+    assert!(written.contains("00:00:01,000 --> 00:00:02,000\nраз два"));
+
+    std::fs::write(&target, "чужие").unwrap();
+    let job = export(json!({ "path": target }));
+    assert_eq!(why(&job), "works.place_taken");
+    assert_eq!(read(), "чужие");
+    let JobState::Failed { refusal } = job.state else {
+        unreachable!()
+    };
+    let agreed = &refusal.details["lies"];
+    let job = export(json!({ "path": target, "replaces": agreed }));
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    assert_eq!(read(), written);
+
+    let outside = TempDir::new("captions-outside").file("film.srt");
+    let job = export(json!({ "path": outside }));
+    assert_eq!(why(&job), "right.outside_folders");
 }
 
 /// Программа ушла — её скачивание ни к чему.

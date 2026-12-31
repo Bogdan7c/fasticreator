@@ -271,10 +271,6 @@ impl Made {
     }
 
     /// Файл поверх прежнего, и больше ничего: ни правки, ни других файлов рядом. Прежнего не вернуть, поэтому после такого переезда отказывать уже некому.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
-    )]
     pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
         Self {
             files: vec![file.into_draft()],

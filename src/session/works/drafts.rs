@@ -160,6 +160,10 @@ pub enum Place {
     /// Сюда и только сюда. Занято — отказ: чужого не заменяют.
     Exactly(PathBuf),
     /// В эту папку, под именем по содержимому. Такой там уже есть — второй ни к чему.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
     ByContent { folder: PathBuf, extension: String },
 }
 

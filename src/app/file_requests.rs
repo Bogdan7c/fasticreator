@@ -95,7 +95,7 @@ impl EditorApp {
             FilePurpose::ParticlePicture(clip) => self.import_particle_picture(clip, first),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, files, first),
             FilePurpose::CacheFolder => self.choose_cache_folder(first),
-            FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),
+            FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first, answer.lies),
             FilePurpose::DiagnosticsFolder => self.choose_diagnostics_folder(first),
             FilePurpose::DoorFolder(connector) => self.open_folder_to(&connector, first),
             FilePurpose::SaveReport { id, .. } => self.save_diagnostics_report(id, first),

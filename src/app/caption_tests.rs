@@ -226,13 +226,13 @@ fn subtitles_are_saved_as_the_viewer_sees_them() {
     let mut window = heard();
     create(&mut window, "Full phrases");
     let folder = TempDir::new("captions");
-    window.app().save_subtitles(&folder.path().join("фильм"));
+    save_as(&mut window, vec![folder.path().join("фильм")]);
     let saved = std::fs::read_to_string(folder.path().join("фильм.srt")).unwrap();
     let expected = "1\n00:00:01,000 --> 00:00:03,300\nраз два три четыре\n\n\
                     2\n00:00:05,000 --> 00:00:07,300\nпять шесть\n\n";
     assert_eq!(saved, expected);
     let missing = folder.path().join("нет такой папки").join("фильм.srt");
-    window.app().save_subtitles(&missing);
+    save_as(&mut window, vec![missing]);
     let message = window.app().state.last_notice.clone().unwrap_or_default();
     assert!(message.contains("not saved"), "{message}");
 }
@@ -268,6 +268,22 @@ impl FilePicker for TypedNames {
     }
 }
 
+/// Набирает эти имена одно за другим и ждёт, чем кончится запись. Ответ — что предлагало окно.
+fn save_as(window: &mut Window, typed: Vec<PathBuf>) -> Vec<PathBuf> {
+    let suggested = Arc::new(Mutex::new(Vec::new()));
+    let picker = TypedNames {
+        names: Mutex::new(typed.into()),
+        suggested: Arc::clone(&suggested),
+    };
+    window.app().save.use_picker(Box::new(picker));
+    window.app().ask_where_to_save_subtitles();
+    window.wait_until("субтитры записаны или нет", |window| {
+        window.app().asked_works.is_empty()
+    });
+    let suggested = suggested.lock().unwrap();
+    suggested.clone()
+}
+
 /// Имя набрали без расширения, а такой `.srt` уже есть: диалог спрашивал о другом имени. Файл не тронут, и человека
 /// спрашивают снова — полным именем; выбрал его же — значит, заменить согласен.
 #[test]
@@ -280,18 +296,10 @@ fn a_completed_name_never_replaces_subtitles_that_were_there() {
         std::fs::write(&taken, "чужие субтитры").unwrap();
         let again = confirms.then(|| taken.clone());
         let typed = std::iter::once(folder.path().join("фильм")).chain(again);
-        let suggested = Arc::new(Mutex::new(Vec::new()));
-        let picker = TypedNames {
-            names: Mutex::new(typed.collect()),
-            suggested: Arc::clone(&suggested),
-        };
-        window.app().save.use_picker(Box::new(picker));
-
-        window.app().ask_where_to_save_subtitles();
-        window.settle();
+        let suggested = save_as(&mut window, typed.collect());
 
         assert_eq!(
-            suggested.lock().unwrap().get(1),
+            suggested.get(1),
             Some(&taken),
             "спросили снова полным именем"
         );

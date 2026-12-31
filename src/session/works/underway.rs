@@ -181,10 +181,6 @@ impl<'a> Underway<'a> {
 
     /// Заводит черновик файла рядом с местом, где он будет. `made_for` — из чего и как его делают: имя и приметы исходника, настройки. По этим словам
     /// повтор того же заказа узнает файл, который прежний запуск поставил, а принять не успел ([`made_before`](Self::made_before)).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая пишет файлы")
-    )]
     pub fn draft(&self, place: Place, made_for: &str) -> Result<DraftFile, Refusal> {
         let steps = Some(self.steps());
         self.tools().drafts.draft(place, made_for, steps)
@@ -192,10 +188,6 @@ impl<'a> Underway<'a> {
 
     /// Черновик файла, который встанет поверх лежащего. `agreed` — вид, на который согласился заказчик: он пришёл во входе, и на диск за ним не ходят. Не было там
     /// ничего — это обычный [`draft`](Self::draft) на [`Place::Exactly`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
-    )]
     pub fn draft_over(&self, place: PathBuf, agreed: FileSeen) -> Result<OverDraft, Refusal> {
         let steps = Some(self.steps());
         self.tools().drafts.draft_over(place, agreed, steps)

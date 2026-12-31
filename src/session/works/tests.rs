@@ -1,4 +1,5 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod captions;
 mod card;
 mod downloads;
 mod drafts_kept;
