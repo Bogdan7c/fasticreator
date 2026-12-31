@@ -10,7 +10,7 @@ mod publishing;
 mod run;
 mod series;
 
-pub use errand::Errand;
+pub use errand::{Errand, Taken};
 pub use order::{InSeries, JobOrder, JobSeries, ResultIs, WhenClientLeaves};
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
@@ -340,6 +340,9 @@ impl Jobs {
         let is_recalled = entry.signal.is_stopped();
         if !is_recalled && entry.is_ready() {
             self.executors.ring(&entry.order.kind);
+        }
+        if let Some(errand) = entry.order.errand.as_ref().filter(|_| !is_recalled) {
+            errand.is_taken();
         }
         self.active.insert(id, entry);
         if is_recalled {
