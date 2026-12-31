@@ -1,5 +1,4 @@
 //! Чужая работа рядом со звуком: ею изображают занятую видеокарту.
-use super::WAIT;
 use gpu::{Buffer, ComputePipeline, ComputeSpec, Dispatch, Gpu, Lane, Purpose};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -17,6 +16,33 @@ var<immediate> rounds: u32;
     numbers[id.x] = number;
 }";
 const TOILERS: u32 = 1 << 16;
+/// Дольше одну отправку ждать незачем: видеокарта столько не считает.
+const WAIT: Duration = Duration::from_secs(20);
+/// Длиннее одной отправки не делают: за четыре секунды подряд amdgpu сбрасывает очередь, и страдают все.
+const LONGEST: Duration = Duration::from_millis(400);
+
+/// Чужие вычисления: в какой полосе, сколько длится одна отправка и как часто они идут; `None` — подряд.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Toil {
+    pub lane: Lane,
+    pub work: Duration,
+    pub every: Option<Duration>,
+}
+
+impl Toil {
+    /// Сколько на самом деле займёт одна отправка: длиннее [`LONGEST`] не делают, сколько бы ни просили.
+    fn length(self) -> Duration {
+        self.work.min(LONGEST)
+    }
+
+    pub const fn told(self) -> &'static str {
+        match self.lane {
+            Lane::Picture => "чужих отправок в полосе кадра",
+            Lane::Background => "чужих отправок в фоновой полосе",
+            Lane::Sound => "чужих отправок в полосе звука",
+        }
+    }
+}
 
 /// Чем занята видеокарта.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,17 +59,20 @@ impl Load {
         }
     }
 
-    /// Полоса, длина одной отправки и как часто они идут; `None` — подряд.
-    pub fn toils(self) -> Vec<(Lane, Duration, Option<Duration>)> {
+    pub fn toils(self) -> Vec<Toil> {
         match self {
             Self::Nothing => Vec::new(),
             Self::PictureAndNetwork => vec![
-                (
-                    Lane::Picture,
-                    Duration::from_millis(12),
-                    Some(Duration::from_micros(16_667)),
-                ),
-                (Lane::Background, Duration::from_millis(20), None),
+                Toil {
+                    lane: Lane::Picture,
+                    work: Duration::from_millis(12),
+                    every: Some(Duration::from_micros(16_667)),
+                },
+                Toil {
+                    lane: Lane::Background,
+                    work: Duration::from_millis(20),
+                    every: None,
+                },
             ],
         }
     }
@@ -93,30 +122,32 @@ impl<'a> Toiler<'a> {
             parameters: &rounds.to_ne_bytes(),
             groups: [TOILERS / 64, 1, 1],
         };
-        if lane == Lane::Picture {
-            let mut recorder = self.gpu.recorder().unwrap();
-            recorder.dispatch(&pass).unwrap();
-            return recorder.submit().unwrap();
-        }
-        let mut work = self.gpu.computation().unwrap();
+        let work = match lane {
+            Lane::Picture => {
+                let mut recorder = self.gpu.recorder().unwrap();
+                recorder.dispatch(&pass).unwrap();
+                return recorder.submit().unwrap();
+            }
+            Lane::Background => self.gpu.computation(),
+            Lane::Sound => self.gpu.sound_computation(),
+        };
+        let mut work = work.unwrap();
         work.dispatch(&pass).unwrap();
         work.submit().unwrap()
     }
 
-    /// Занимает полосу, пока не скажут хватит. Впереди всегда стоит ещё одна отправка: очередь не пустеет.
-    pub fn keep_busy(
-        &self,
-        lane: Lane,
-        work: Duration,
-        every: Option<Duration>,
-        enough: &AtomicBool,
-    ) {
+    /// Занимает полосу, пока не скажут хватит. Впереди всегда стоит ещё одна отправка: очередь не пустеет. Отвечает, сколько их было.
+    pub fn keep_busy(&self, toil: Toil, enough: &AtomicBool) -> usize {
+        let Toil { lane, every, .. } = toil;
         let numbers = self.numbers();
-        let rounds = (self.rounds_per_millisecond * work.as_secs_f64() * 1e3) as u32;
+        let length = toil.length().as_secs_f64();
+        let rounds = (self.rounds_per_millisecond * length * 1e3) as u32;
         let mut previous = None;
+        let mut times = 0;
         while !enough.load(Ordering::Relaxed) {
             let began = Instant::now();
             let sent = self.send(lane, &numbers, rounds);
+            times += 1;
             if let Some(previous) = previous.replace(sent) {
                 self.gpu.wait(previous, WAIT).unwrap();
             }
@@ -127,5 +158,22 @@ impl<'a> Toiler<'a> {
         if let Some(previous) = previous {
             self.gpu.wait(previous, WAIT).unwrap();
         }
+        times
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_submission_is_longer_than_the_card_can_bear() {
+        let toil = |milliseconds| Toil {
+            lane: Lane::Background,
+            work: Duration::from_millis(milliseconds),
+            every: None,
+        };
+        assert_eq!(toil(20).length(), Duration::from_millis(20));
+        assert_eq!(toil(4_000).length(), LONGEST);
     }
 }

@@ -448,6 +448,17 @@ impl CardLine {
         Ok(Answer::Taken)
     }
 
+    /// Сколько блоков после отсчёта `place` видеокарта уже досчитала. `None` — она об этом не отвечает.
+    pub(super) fn ready_after(&self, card: &Card, place: i64) -> Option<usize> {
+        let mut ready = 0;
+        for voyage in self.slots.voyages_after(place) {
+            let departed = voyage.departed().ok()?;
+            let is_back = departed.map(|departed| card.gpu.is_finished(departed.mark));
+            ready += usize::from(is_back.transpose().ok()?.unwrap_or(false));
+        }
+        Some(ready)
+    }
+
     /// Ещё ли блок ждёт отправки.
     pub(super) fn is_loading(&self, slot: SlotNumber) -> bool {
         let sent = self.slots.sent(slot);
