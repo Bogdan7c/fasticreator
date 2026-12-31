@@ -158,7 +158,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let offline: HashSet<MediaId> = unresolved_sources(&project).into_iter().collect();
     let lost = lost_sources(&project, &plan, range, &offline);
     if !lost.is_empty() {
-        return Err(format!("Missing files: {}", lost.join(", ")).into());
+        return Err(Stop::Failed(HelperFailure::MissingFiles(lost)));
     }
     let mut reported = 0.0;
     let mut report = |done: f64| {

@@ -84,8 +84,12 @@ fn a_refusal_reaches_the_queue_as_a_code_or_as_the_words_of_the_helper() {
             HelperFailure::Engine(EngineRefusal::Physics),
         ),
         (
-            r#"{"failed":"Missing files: intro.mov"}"#,
-            HelperFailure::Told("Missing files: intro.mov".to_owned()),
+            r#"{"failed":{"missing_files":["intro.mov","song.mp3"]}}"#,
+            HelperFailure::MissingFiles(vec!["intro.mov".to_owned(), "song.mp3".to_owned()]),
+        ),
+        (
+            r#"{"failed":"The export range is wrong"}"#,
+            HelperFailure::Told("The export range is wrong".to_owned()),
         ),
     ] {
         let mut queue = queue(&format!("echo '{line}'"));

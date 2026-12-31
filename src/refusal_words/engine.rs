@@ -11,6 +11,7 @@ pub(crate) fn engine_error_text(error: &EngineError) -> String {
 pub(crate) fn helper_failure_text(failure: &HelperFailure) -> String {
     match failure {
         HelperFailure::Engine(refusal) => engine_refusal_text(refusal),
+        HelperFailure::MissingFiles(files) => format!("Missing files: {}", files.join(", ")),
         HelperFailure::Told(reason) => reason.clone(),
     }
 }
@@ -98,6 +99,17 @@ mod tests {
             assert_eq!(helper_failure_text(&heard), words);
             assert_eq!(engine_error_text(&error), words);
         }
+    }
+
+    /// Пропавшие исходники человеку называют поимённо и все сразу.
+    #[test]
+    fn every_missing_file_is_named_to_the_person() {
+        let files = ["день рождения.mov", "song.mp3"].map(str::to_owned);
+        let failure = HelperFailure::MissingFiles(files.into());
+        let line = serde_json::to_string(&failure).unwrap();
+        let heard: HelperFailure = serde_json::from_str(&line).unwrap();
+        let words = helper_failure_text(&heard);
+        assert_eq!(words, "Missing files: день рождения.mov, song.mp3");
     }
 
     /// Файл с именем не в UTF-8 тоже называют: помощник не имеет права замолчать из-за имени.

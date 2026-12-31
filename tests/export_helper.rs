@@ -234,7 +234,7 @@ fn missing_source_is_named_and_nothing_is_written() {
     let (messages, code) = Helper::start(&task).finish();
     assert_eq!(
         messages,
-        [json!({"failed": "Missing files: quadrants.mp4"})]
+        [json!({"failed": {"missing_files": ["quadrants.mp4"]}})]
     );
     assert_eq!(code, Some(1));
     assert!(names(&folder).is_empty());

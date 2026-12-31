@@ -49,11 +49,14 @@ pub enum EngineRefusal {
     Cancelled,
 }
 
+/// Исходника нет на месте. Так эту беду зовут, кто бы её ни заметил: движок посреди работы или помощник до неё.
+pub(crate) const FILE_MISSING: &str = "file_missing";
+
 impl EngineRefusal {
     /// Постоянное имя отказа без имён файлов: то же, под которым он идёт в сообщении помощника.
     pub const fn name(&self) -> &'static str {
         match self {
-            Self::FileMissing { .. } => "file_missing",
+            Self::FileMissing { .. } => FILE_MISSING,
             Self::CannotOpen { .. } => "cannot_open",
             Self::NoPicture { .. } => "no_picture",
             Self::NoSound { .. } => "no_sound",
@@ -82,7 +85,7 @@ impl EngineRefusal {
     pub fn named(name: &str, file: Option<&str>) -> Option<Self> {
         let about_file = |own: fn(String) -> Self| file.map(|file| own(file.to_owned()));
         Some(match name {
-            "file_missing" => about_file(|file| Self::FileMissing { file })?,
+            FILE_MISSING => about_file(|file| Self::FileMissing { file })?,
             "cannot_open" => about_file(|file| Self::CannotOpen { file })?,
             "no_picture" => about_file(|file| Self::NoPicture { file })?,
             "no_sound" => about_file(|file| Self::NoSound { file })?,
