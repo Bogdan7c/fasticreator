@@ -8,6 +8,7 @@ use crate::{
     saving::SaveReason,
     session::project::{ChosenFile, NotKept, PutAside, Spot, Wanted},
 };
+use std::path::PathBuf;
 
 /// Вопрос о файле, в который не записать.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub(super) struct Stuck {
     trouble: FileTrouble,
     /// Место, куда не записать: ответ относится к нему и ни к какому другому.
     spot: Spot,
+    /// Где проект жил, когда спросили. Переехал — до этого места ему дела больше нет.
+    lived_at: Option<PathBuf>,
     /// Чего человек хотел, когда выяснилось, что записать нельзя: закрыть окно, открыть другой проект.
     intent: Option<PendingIntent>,
     urgency: Urgency,
@@ -70,17 +73,20 @@ impl ProjectDesk {
         self.stuck = Some(Stuck {
             trouble,
             spot,
+            lived_at: self.home.path(),
             intent,
             urgency,
         });
     }
 
-    /// Пока вопрос висел, беда прошла: другое окно закрыли, а чужую запись отменили. Спрашивать больше не о чем.
+    /// Пока вопрос висел, беда прошла: другое окно закрыли, чужую запись отменили, а сам проект записали в другое место. Спрашивать больше не о чем.
     pub(super) fn follow_stuck(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         let home = &self.home;
         let is_over = |stuck: &mut Stuck| {
             let lives_at = home.path();
-            lives_at.as_deref() == Some(stuck.spot.path()) && home.trouble().is_none()
+            let has_moved = lives_at != stuck.lived_at;
+            let is_well = || home.trouble().is_none();
+            has_moved || lives_at.as_deref() == Some(stuck.spot.path()) && is_well()
         };
         let settled = self.stuck.take_if(is_over);
         if let Some(intent) = settled.and_then(|stuck| stuck.intent) {
@@ -94,6 +100,8 @@ impl ProjectDesk {
         person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
+        // Проект мог переехать и после того, как вопрос нарисовали: нажатие по прежнему вопросу не значит ничего.
+        self.follow_stuck(person, events);
         let Some(stuck) = self.stuck.take() else {
             return;
         };

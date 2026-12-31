@@ -186,6 +186,44 @@ fn a_hung_copy_does_not_hold_the_window_that_leaves_it() {
     }
 }
 
+/// Файл изменили снаружи, и окно об этом спросило. Пока вопрос висел, программа записала проект в другой файл: отвечать больше не о чем, и
+/// чужая работа цела, на что бы ни нажали.
+#[test]
+fn a_question_about_a_file_goes_when_the_project_moves() {
+    let folder = TempDir::new("moved-away");
+    let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
+    let mut app = saved_and_edited(&path, writer());
+    let theirs = foreign(5);
+    fs::write(&path, &theirs).unwrap();
+    save(&mut app);
+    assert!(app.save.asks_now());
+    neighbour_saves_as(&mut app, &other);
+    app.pump_save();
+    let is_asked = app.save.stuck().is_some();
+    app.answer_file_question(FileChoice::Replace);
+    wait_for_save(&mut app);
+    assert_eq!(fs::read(&path).unwrap(), theirs, "чужую работу затёрли");
+    assert!(!is_asked, "спрашивать больше не о чем");
+    assert_eq!(app.save.location(), Some(&*other));
+    assert_eq!(markers_in(&other), 2);
+}
+
+/// То же, а вопрос держал закрытие окна: проект записан, и окно закрывается, как и просили.
+#[test]
+fn what_waited_for_the_question_goes_on_when_the_project_moves() {
+    let folder = TempDir::new("moved-closing");
+    let (path, other) = (folder.file("film.fcreator"), folder.file("other.fcreator"));
+    let mut app = saved_and_edited(&path, writer());
+    fs::write(&path, foreign(5)).unwrap();
+    app.request_close();
+    app.apply_unsaved_answer(UnsavedAnswer::Save);
+    wait_for_save(&mut app);
+    assert!(app.save.asks_now());
+    neighbour_saves_as(&mut app, &other);
+    wait_for_close(&Context::default(), &mut app, 1.0);
+    assert_eq!(markers_in(&other), 2);
+}
+
 /// «Open that version», а чужая версия испорчена. Человек узнаёт и об этом, и о том, где лежит копия его работы и что с ней станет.
 #[test]
 fn both_the_failure_and_the_kept_copy_are_told() {

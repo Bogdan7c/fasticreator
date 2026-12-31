@@ -194,7 +194,7 @@ impl ProjectDesk {
     pub(super) fn follow_ended(&mut self, ended: Ended, events: &mut Vec<SaveEvent>) {
         let Ended {
             spot,
-            is_at_home: _,
+            is_at_home,
             reason,
             is_counter,
             stored,
@@ -215,6 +215,10 @@ impl ProjectDesk {
         };
         if is_counter {
             eprintln!("Счёт номеров в {} не записан: {why:?}", path.display());
+            return;
+        }
+        if is_at_home && has_moved {
+            // Пока писали, проект записали в другой файл. До прежнего места ему дела больше нет, и спрашивать о нём нечего.
             return;
         }
         let trouble = why.trouble();
