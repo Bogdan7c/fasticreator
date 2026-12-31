@@ -50,6 +50,20 @@ pub struct Work {
     copies: Vec<KeptCopy>,
     /// Текст копии. Собирают его один раз, сколько бы мест потом ни пробовали.
     file: OnceLock<Result<PreparedFile, WriteError>>,
+    #[cfg(test)]
+    when_written: WhenWritten,
+}
+
+/// Проверкам: что позвать, когда копия уже записана, а нужна ли она ещё, не спрошено.
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct WhenWritten(Option<Arc<dyn Fn() + Send + Sync>>);
+
+#[cfg(test)]
+impl std::fmt::Debug for WhenWritten {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("WhenWritten")
+    }
 }
 
 impl Work {
@@ -78,6 +92,8 @@ impl Work {
             former,
             copies,
             file: OnceLock::new(),
+            #[cfg(test)]
+            when_written: WhenWritten::default(),
         }
     }
 
@@ -98,6 +114,22 @@ impl Work {
             former: former.map(Path::to_owned),
             copies: Vec::new(),
             file: OnceLock::new(),
+            when_written: WhenWritten::default(),
+        }
+    }
+
+    /// Та же работа, но записавший копию зовёт `pause` и идёт дальше, только когда тот вернётся.
+    #[cfg(test)]
+    pub(super) fn pausing_when_written(mut self, pause: impl Fn() + Send + Sync + 'static) -> Self {
+        self.when_written = WhenWritten(Some(Arc::new(pause)));
+        self
+    }
+
+    /// Копия записана. Вне проверок здесь ничего не происходит.
+    #[cfg(test)]
+    pub(super) fn is_written(&self) {
+        if let Some(pause) = &self.when_written.0 {
+            pause();
         }
     }
 

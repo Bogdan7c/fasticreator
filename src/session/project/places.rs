@@ -76,6 +76,8 @@ impl Place {
             return Err(NotKept::Outdated);
         }
         let copy = KeptCopy::put(self.free_place(work.name(), work)?, work)?;
+        #[cfg(test)]
+        work.is_written();
         if work.is_outdated() {
             copy.withdraw();
             return Err(NotKept::Outdated);
