@@ -136,6 +136,25 @@ operations::reasons! {
     EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
     EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
 
+    // Службы.
+    EXECUTORS_STUCK = "works.stuck", "Диск или другая часть системы не отвечает, и браться за такую работу пока некому. Повторить позже.";
+    HELPER_NOT_STARTED = "works.helper_not_started", "Помощник — отдельный процесс, которым работает служба, — не запустился. Что именно случилось, говорит why.";
+    TOO_MANY_ORDERS = "works.too_many", "Сразу составляют слишком много просьб. Повторить, когда дойдут прежние.";
+    PLACE_TAKEN = "works.place_taken", "Там, куда вставало готовое, уже лежит другой файл. Чужого не заменяют.";
+    RESULT_NOT_STORED = "works.not_stored", "Готовое не записалось на диск. Что именно случилось, говорит why.";
+    SOUND_SILENT = "sound.silent", "В монтаже нечего слушать.";
+    MEDIA_HAS_NO_SOUND = "media.has_no_sound", "У файла нет звука, а он нужен.";
+    MEDIA_OTHER_KIND = "media.other_kind", "Картинка и видео друг друга не заменяют.";
+    MEDIA_FILE_MISSING = "media.file_missing", "Такого файла на диске нет.";
+    MEDIA_FILE_UNREADABLE = "media.file_unreadable", "Файл не прочитался. Подробности видит владелец.";
+    MEDIA_FILE_CHANGED = "media.file_changed", "Файл изменился, пока его читали: проверено было уже не то. Попробуйте ещё раз.";
+    MODEL_UNKNOWN = "model.unknown", "Такой модели в каталоге нет или не названо ни одной. Имена перечисляет models.list.";
+    MODEL_NETWORK = "model.network", "Скачивание остановилось: сеть или сервер не отвечают. Продолжится оно с того же места.";
+    MODEL_DAMAGED = "model.damaged", "Скачанное не сошлось с суммой и удалено. Скачать надо заново.";
+    MODEL_NO_SPACE = "model.no_space", "На диске мало места. Сколько байт нужно и сколько есть, сказано в needed и free.";
+    MODEL_BUSY = "model.busy", "Эту модель уже скачивает другое окно редактора.";
+    MODEL_NOT_STORED = "model.not_stored", "Модель не легла на диск. Подробности видит владелец.";
+
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
     INCIDENT_GONE = "incident.gone", "Такого происшествия нет: не было или его уже вытеснили новые.";
@@ -199,6 +218,7 @@ operations::reasons! {
     JOB_QUEUE_FULL = "job.queue_full", "Очередь работ этого клиента полна.";
     JOB_FORGOTTEN = "job.forgotten", "Работа была, но её итог уже забыт.";
     JOB_NOT_CANCELLABLE = "job.not_cancellable", "Такую работу не отменить.";
+    JOB_SILENT = "job.silent", "Работа слишком долго не подавала признаков жизни, и её остановили: чаще всего молчит диск или сеть. Сколько она молчала, говорит seconds.";
     JOB_IS_OVER = "job.is_over", "Работа уже закончена.";
     JOB_NOT_READY = "job.not_ready", "Работа ещё ждёт других.";
     JOB_WRONG_STATE = "job.wrong_state", "Из этого состояния работу так не перевести.";

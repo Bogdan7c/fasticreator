@@ -1,0 +1,210 @@
+//! Службы глазами чужой программы за настоящим каналом: заказ, доля, итог, отказ и конец.
+use super::*;
+use crate::{
+    model::ids::MediaId,
+    session::works::fake::{short_voice, spoken_film, voice},
+};
+use client::{
+    News, Ordered,
+    protocol::{EventBody, Job, JobState, Topic},
+};
+use model_store::StoreError;
+
+const HOLDER: &str = "edgetam";
+
+fn why(job: &Job) -> &str {
+    match &job.state {
+        JobState::Failed { refusal } => refusal.reason.as_deref().unwrap(),
+        other => panic!("ждали неудачи: {other:?}"),
+    }
+}
+
+fn fetch(client: &Client) -> Result<Ordered, Error> {
+    client.order("models.fetch", json!({ "models": [HOLDER] }))
+}
+
+/// Правка выходит от имени заказчика и с номером его просьбы, а доля по дороге только растёт.
+#[test]
+fn a_program_balances_the_sound() {
+    let bench = Bench::with(spoken_film().0);
+    let client = bench.connect();
+    client.subscribe(&[Topic::Document]).unwrap();
+    let ordered = client.order("sound.balance", json!({ "loudness": -16.0 }));
+    let mut shares = Vec::new();
+    let job = client.wait_for_job(ordered.unwrap().job, |job| {
+        if let JobState::Running { progress } = job.state {
+            shares.extend(progress);
+        }
+    });
+    let job = job.unwrap();
+    let JobState::Done { result } = &job.state else {
+        panic!("баланс не вышел: {job:?}");
+    };
+    let told = result.as_ref().unwrap();
+    let loudness = told["loudness"].as_f64().unwrap();
+    assert!((loudness + 16.0).abs() < 0.3, "{loudness}");
+    assert!(shares.is_sorted(), "{shares:?}");
+    let edited = loop {
+        match client.next_news(PATIENCE).unwrap().expect("правка вышла") {
+            News::Event(event) => {
+                if let EventBody::Edited { revision, .. } = event.body {
+                    break (event.client, event.operation.clone(), revision);
+                }
+            }
+            other => panic!("ждали события: {other:?}"),
+        }
+    };
+    assert_eq!(edited.0, Some(client.id()));
+    assert_eq!(edited.1, job.operation);
+    assert_eq!(told["revision"], edited.2.0);
+}
+
+/// Без права выходить в сеть модель не скачать, а с ним ответ сразу говорит, чья она и сколько весит.
+#[test]
+fn a_model_is_fetched_only_with_the_right_and_the_license_is_told_first() {
+    let bench = Bench::new();
+    let client = bench.connect();
+    let refused = fetch(&client).unwrap_err();
+    let refusal = refused.refusal().unwrap();
+    assert_eq!(refusal.missing_right, Some(Right::Network));
+    assert!(bench.models.started().is_empty());
+
+    bench.allow([Right::Network]);
+    let ordered = fetch(&client).unwrap();
+    let told = &ordered.told["models"][0];
+    let license = told["license"].as_str().unwrap();
+    assert!(license.starts_with("Apache-2.0"), "{license}");
+    assert_eq!(told["terms"], "any_use");
+    let bytes = told["bytes"].as_u64().unwrap();
+    assert_eq!(ordered.told["bytes"], bytes);
+    let models = bench.models.clone();
+    let mut is_half_seen = false;
+    let job = client.wait_for_job(ordered.job, |job| {
+        let JobState::Running {
+            progress: Some(share),
+        } = job.state
+        else {
+            return;
+        };
+        if (share - 0.5).abs() < 0.01 {
+            is_half_seen = true;
+            models.finish(HOLDER, Ok(()));
+        } else {
+            // Сразу за прежним словом: о такой доле ядро сперва промолчит, а больше скачивание ничего не скажет.
+            models.bring(HOLDER, bytes / 2);
+        }
+    });
+    assert!(is_half_seen);
+    assert!(matches!(job.unwrap().state, JobState::Done { .. }));
+    let list = client.pages("models.list", json!({}), Place::root(VariantId::MAIN));
+    let list = list.map(Result::unwrap).next().unwrap().items;
+    let known = list.as_array().unwrap().iter();
+    let states: Vec<_> = known.map(|model| (&model["id"], &model["state"])).collect();
+    assert!(states.contains(&(&json!(HOLDER), &json!("ready"))));
+    assert!(states.iter().any(|(_, state)| **state == json!("absent")));
+}
+
+#[test]
+fn a_failed_download_tells_the_program_why() {
+    let bench = Bench::new();
+    bench.allow([Right::Network]);
+    let client = bench.connect();
+    let ordered = fetch(&client).unwrap();
+    let error = StoreError::Network {
+        file: "model".into(),
+        reason: "timeout".into(),
+    };
+    bench.models.finish(HOLDER, Err(error));
+    let job = client.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert_eq!(why(&job), "model.network");
+}
+
+/// Право отобрали посреди скачивания — оно кончается, а не доводится до конца тайком.
+#[test]
+fn a_right_taken_away_stops_the_download() {
+    let bench = Bench::new();
+    bench.allow([Right::Network]);
+    let client = bench.connect();
+    let ordered = fetch(&client).unwrap();
+    bench.models.wait_for(HOLDER);
+    bench.allow([]);
+    bench.models.wait_for_quiet();
+    let job = client.wait_for_job(ordered.job, |_| ()).unwrap();
+    assert!(!matches!(job.state, JobState::Done { .. }), "{job:?}");
+}
+
+/// Файл берут только из разрешённой папки и только подходящий.
+#[test]
+fn a_found_file_must_be_allowed_and_must_fit() {
+    let (film, media, _) = spoken_film();
+    let bench = Bench::with(film);
+    let client = bench.connect();
+    let relink = |path: &Path| {
+        let input = json!({ "media": format!("media:{}", media.value()), "path": path });
+        client.order("media.source.relink", input)
+    };
+    let path_of = |media: MediaId| {
+        let host = &bench.service.host;
+        let frozen = host.frozen(host.project_turn(), VariantId::MAIN).unwrap();
+        let source = frozen.document.media_source(media).unwrap();
+        source.asset_path().unwrap().to_owned()
+    };
+    let before = path_of(media);
+    // Куда ведёт путь, узнаёт сама работа, поэтому и отказ приходит от неё.
+    let job = relink(&voice()).unwrap().job;
+    let job = client.wait_for_job(job, |_| ()).unwrap();
+    assert_eq!(why(&job), "right.outside_folders");
+    assert_eq!(path_of(media), before);
+
+    let short = bench.folder.file("short.wav");
+    std::fs::copy(short_voice(), &short).unwrap();
+    let job = relink(&short).unwrap().job;
+    let job = client.wait_for_job(job, |_| ()).unwrap();
+    assert_eq!(why(&job), "media.too_short");
+    assert_eq!(path_of(media), before);
+
+    let found = bench.folder.file("found.wav");
+    std::fs::copy(voice(), &found).unwrap();
+    let job = relink(&found).unwrap().job;
+    let job = client.wait_for_job(job, |_| ()).unwrap();
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    let real = std::fs::canonicalize(&found).unwrap();
+    assert_eq!(Path::new(&path_of(media)), real);
+}
+
+/// Программа ушла — её скачивание ни к чему.
+#[test]
+fn a_program_that_leaves_takes_its_work_with_it() {
+    let bench = Bench::new();
+    bench.allow([Right::Network]);
+    let client = bench.connect();
+    fetch(&client).unwrap();
+    bench.models.wait_for(HOLDER);
+    client.close();
+    bench.models.wait_for_quiet();
+}
+
+/// Службу просят закончить посреди скачивания: проект записан, а ждать сети она не станет.
+#[test]
+fn the_end_does_not_wait_for_a_download() {
+    let bench = Bench::new();
+    bench.disk.change(|disk| disk.is_free = true);
+    bench.allow([Right::Network]);
+    let client = bench.connect();
+    fetch(&client).unwrap();
+    mark(&client, "1s").unwrap();
+    bench.models.wait_for(HOLDER);
+    let before = markers_in(&bench.film);
+    let Bench {
+        service,
+        film,
+        models,
+        folder: _folder,
+        ..
+    } = bench;
+    let began = Instant::now();
+    service.serve_until(&asked(1)).unwrap();
+    assert!(began.elapsed() < PATIENCE / 4);
+    models.wait_for_quiet();
+    assert_eq!(markers_in(&film), before + 1);
+}

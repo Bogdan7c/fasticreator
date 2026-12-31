@@ -1,6 +1,6 @@
 //! Скачивание целиком: настоящий HTTP на своём сервере, настоящие файлы на диске.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use model_store::{Download, Model, Presence, RemoteFile, Store, StoreError, Terms};
+use model_store::{Download, Fetched, Model, Presence, RemoteFile, Store, StoreError, Terms};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -144,7 +144,12 @@ fn model(server: &Server) -> Model {
     }
 }
 
+/// Скачанное сразу встаёт на место.
 fn wait(download: &Download) -> Result<PathBuf, StoreError> {
+    fetched(download)?.publish()
+}
+
+fn fetched(download: &Download) -> Result<Fetched, StoreError> {
     let start = Instant::now();
     loop {
         if let Some(outcome) = download.poll() {
@@ -221,6 +226,71 @@ fn a_cancelled_download_is_continued_later() {
     assert_eq!(fs::read(path.join("weights")).unwrap(), content());
     let asked = server.asked();
     assert!(asked[1] >= 200_000, "{asked:?}");
+}
+
+/// Скачанное и сверенное ещё не модель: имя ей даёт тот, кто заказывал. Не дал — всё остаётся на диске, и второй раз из сети не берут ничего. Пока он
+/// решает, в папку никто не пишет.
+#[test]
+fn a_model_gets_its_name_from_the_one_who_ordered_it() {
+    let folder = Folder::new("unnamed");
+    let store = Store::new(folder.0.clone());
+    let server = Server::new(content(), vec![Manner::Honest]);
+    let model = model(&server);
+    let bytes = SIZE as u64;
+    let unnamed = fetched(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(store.presence(&model), Presence::Partial { bytes });
+    let second = wait(&store.download(&model, || {}).unwrap());
+    assert!(matches!(second, Err(StoreError::Busy)), "{second:?}");
+    drop(unnamed);
+    assert_eq!(store.presence(&model), Presence::Partial { bytes });
+    let place = wait(&store.download(&model, || {}).unwrap()).unwrap();
+    assert_eq!(fs::read(place.join("weights")).unwrap(), content());
+    assert_eq!(store.presence(&model), Presence::Ready);
+    assert_eq!(server.asked().len(), 1);
+}
+
+/// Сервер отказывает раз за разом, и ни байта нет. Скачивание всё равно подаёт голос при каждой попытке: молчащего сочли бы зависшим.
+#[test]
+fn every_attempt_is_heard_even_without_a_byte() {
+    let busy = Manner::Status("503 Busy");
+    let server = Server::new(content(), vec![busy, busy, Manner::Honest]);
+    let model = model(&server);
+    let folder = Folder::new("attempts");
+    let store = Store::new(folder.0.clone());
+    let asked = Arc::clone(&server.asked);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let download = store.download(&model, {
+        let heard = Arc::clone(&heard);
+        move || heard.lock().unwrap().push(asked.lock().unwrap().len())
+    });
+    assert!(wait(&download.unwrap()).is_ok());
+    let heard = heard.lock().unwrap();
+    for attempt in 0..3 {
+        assert!(
+            heard.contains(&attempt),
+            "молчала попытка {attempt}: {heard:?}"
+        );
+    }
+}
+
+/// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.
+#[test]
+fn a_crashed_download_answers_too() {
+    let server = Server::new(content(), vec![Manner::Slow, Manner::Honest]);
+    let model = model(&server);
+    let folder = Folder::new("crashed");
+    let store = Store::new(folder.0.clone());
+    // Первый раз зовут ещё до первого байта, второй — когда на диске уже что-то есть.
+    let calls = AtomicUsize::new(0);
+    let download = store.download(&model, move || {
+        let is_second = calls.fetch_add(1, Ordering::SeqCst) == 1;
+        assert!(!is_second, "так падает поток");
+    });
+    let outcome = wait(&download.unwrap());
+    assert!(matches!(outcome, Err(StoreError::Crashed)), "{outcome:?}");
+    assert!(matches!(store.presence(&model), Presence::Partial { .. }));
+    let again = store.download(&model, || ()).unwrap();
+    assert!(wait(&again).is_ok(), "место свободно");
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! Настоящие файлы проходят настоящий разбор: от запроса службы до события с результатом.
 use super::*;
 use crate::{media::MediaService, model::ids::MediaId};
-use media_engine::test_support::{assert_color, counter, gpu, media, quadrants, read_texture};
+use media_engine::test_support::{
+    SlowFile, assert_color, counter, gpu, media, quadrants, read_texture,
+};
 use std::time::Instant;
 
 fn seconds(value: f64) -> Time {
@@ -57,6 +59,27 @@ fn silent_video_is_reported_without_sound() {
     assert!(report.has_video() && !report.has_audio());
     assert_eq!(report.frame_size(), FrameSize::new(640, 360).ok());
     assert!((report.duration().as_secs_f64() - 6.0).abs() < 0.05);
+}
+
+/// Разбор файла с медленного диска отменили: следующий файл его не ждёт.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_analysis_does_not_hold_the_next_one() {
+    let mut service = service();
+    let slow = SlowFile::new("provider");
+    let analyze = |path: &Path| MediaIntent::AnalyzeSource {
+        path: media_path(path),
+    };
+    let dropped = service.submit(analyze(&slow.path()), MediaClock::ZERO);
+    std::thread::sleep(Duration::from_millis(50));
+    service.cancel(dropped.unwrap(), MediaClock::ZERO).unwrap();
+    let began = Instant::now();
+    let next = ask(&mut service, analyze(&counter()));
+    assert!(
+        matches!(next, MediaEvent::SourceAnalyzed { .. }),
+        "{next:?}"
+    );
+    assert!(began.elapsed() < PATIENCE / 4);
 }
 
 #[test]

@@ -11,6 +11,16 @@
   "threshold": 0.6,
   "images": [
     {
+      "file": "awaited-work.png",
+      "sha256": "76359fc8f4f3a24ec28e1dceff3ec92ac930771db94bc73ecaf4204e0afcde1d",
+      "pixels": "1360x780"
+    },
+    {
+      "file": "awaited-works.png",
+      "sha256": "0d600fa1dfd063a413c2265651c3d781b01301f351480b9f7cc666e0148fdb90",
+      "pixels": "1360x780"
+    },
+    {
       "file": "blend-list.png",
       "sha256": "89833ec292b001f0ccd5613cb72c3affd8d976c58bf0c0e0c1c67602fac85b15",
       "pixels": "1360x1100"

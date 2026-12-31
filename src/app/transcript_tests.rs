@@ -27,8 +27,8 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
         window.app().fake_speech.clone(),
         window.app().fake_models.clone(),
     );
-    models.put(BEST, presence);
-    models.put(WORDS, presence);
+    window.app().puts_model(BEST, presence);
+    window.app().puts_model(WORDS, presence);
     window.app().state.library.select_tab(LibraryTab::Subtitles);
     window.settle();
     (window, speech, models)
@@ -36,6 +36,16 @@ pub(super) fn window(presence: Presence) -> (Window, FakeSpeech, FakeModels) {
 
 fn is_shown(window: &Window, text: &str) -> bool {
     window.harness.query_by_label_contains(text).is_some()
+}
+
+fn waits_for(window: &mut Window, text: &str) {
+    window.wait_until(text, |window| is_shown(window, text));
+}
+
+fn wait_to_listen(window: &mut Window, speech: &FakeSpeech) {
+    window.wait_until("слушают всё", |_| {
+        last_order(speech).reach == Reach::Everything
+    });
 }
 
 fn last_order(speech: &FakeSpeech) -> Wanted {
@@ -56,28 +66,20 @@ fn one_click_downloads_the_model_and_listens() {
     assert!(is_shown(&window, "The model is downloaded once (4.4 GB)"));
     // Без просьбы ничего не слушают: берут только готовое с диска.
     assert_eq!(last_order(&speech).reach, Reach::Stored);
-    assert!(models.download().is_none());
+    assert!(models.started().is_empty());
 
     window.click("Download and transcribe");
-    let download = models.download().unwrap();
-    download.lock().unwrap().progress = (1_200_000_000, 3_100_000_000);
-    window.settle();
-    assert!(is_shown(&window, "1.2 GB of 4.4 GB"));
+    models.bring(BEST, 1_200_000_000);
+    waits_for(&mut window, "1.2 GB of 4.4 GB");
     assert_eq!(last_order(&speech).reach, Reach::Stored);
 
     // Следом тем же ходом идёт модель слов: полоса не начинается заново.
-    models.put(BEST, Presence::Ready);
-    download.lock().unwrap().progress = (3_100_000_000, 3_100_000_000);
-    download.lock().unwrap().outcome = Some(Ok(()));
-    window.settle();
+    models.finish(BEST, Ok(()));
+    models.bring(WORDS, 650_000_000);
+    waits_for(&mut window, "3.7 GB of 4.4 GB");
     assert_eq!(last_order(&speech).reach, Reach::Stored);
-    let download = models.download().unwrap();
-    download.lock().unwrap().progress = (650_000_000, 1_300_000_000);
-    window.settle();
-    assert!(is_shown(&window, "3.8 GB of 4.4 GB"));
-    models.put(WORDS, Presence::Ready);
-    download.lock().unwrap().outcome = Some(Ok(()));
-    window.settle();
+    models.finish(WORDS, Ok(()));
+    wait_to_listen(&mut window, &speech);
     let order = last_order(&speech);
     assert_eq!(order.reach, Reach::Everything);
     assert_eq!(order.listener.model, BEST);
@@ -104,7 +106,7 @@ fn one_click_downloads_the_model_and_listens() {
 #[test]
 fn an_old_text_can_get_its_words() {
     let (mut window, speech, models) = window(Presence::Ready);
-    models.put(WORDS, Presence::Absent);
+    window.app().puts_model(WORDS, Presence::Absent);
     window.app().state.library.select_tab(LibraryTab::Media);
     window.settle();
     window.app().state.library.select_tab(LibraryTab::Subtitles);
@@ -114,10 +116,8 @@ fn an_old_text_can_get_its_words() {
     assert!(is_shown(&window, "давно услышанное"));
     assert!(is_shown(&window, "one more download (1.3 GB)"));
     window.click("Download and find words");
-    models.put(WORDS, Presence::Ready);
-    let download = models.download().unwrap();
-    download.lock().unwrap().outcome = Some(Ok(()));
-    window.settle();
+    models.finish(WORDS, Ok(()));
+    wait_to_listen(&mut window, &speech);
     let order = last_order(&speech);
     assert_eq!(order.reach, Reach::Everything);
     assert!(order.listener.words.is_some());
@@ -129,21 +129,20 @@ fn an_old_text_can_get_its_words() {
 fn a_cancelled_download_can_be_resumed() {
     let (mut window, speech, models) = window(Presence::Absent);
     window.click("Download and transcribe");
+    models.wait_for(BEST);
     models.put(BEST, Presence::Partial { bytes: 1_000_000 });
     window.click("Cancel");
-    assert!(models.download().is_none(), "скачивание осталось жить");
+    models.wait_for_quiet();
     assert_eq!(last_order(&speech).reach, Reach::Stored);
     window.click("Resume download");
-    let download = models.download().unwrap();
     let failure = StoreError::Network {
         file: "model".into(),
         reason: "timeout".into(),
     };
-    download.lock().unwrap().outcome = Some(Err(failure));
-    window.settle();
-    assert!(is_shown(&window, "check the internet connection"));
+    models.finish(BEST, Err(failure));
+    waits_for(&mut window, "check the internet connection");
     window.click("Try again");
-    assert!(models.download().is_some());
+    models.wait_for(BEST);
 }
 
 /// Щелчок по фразе ставит курсор на её начало, а фразы едут вместе с клипами.

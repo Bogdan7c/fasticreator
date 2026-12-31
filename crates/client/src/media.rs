@@ -84,9 +84,7 @@ impl Client {
     /// Ставит вывод видео в очередь. Дождаться его — [`wait_for_job`](Self::wait_for_job), передумать —
     /// [`cancel_job`](Self::cancel_job).
     pub fn export(&self, input: Value) -> Result<JobId, Error> {
-        let output = self.act(EXPORT, input)?;
-        let job = output["job"].as_u64().ok_or(Error::Unexpected)?;
-        Ok(JobId(job))
+        self.order(EXPORT, input).map(|ordered| ordered.job)
     }
 
     /// Берёт ресурс, читает его целиком и сразу возвращает.

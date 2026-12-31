@@ -1,6 +1,9 @@
 //! Сколько чего ядро держит для своих клиентов: раздел `[clients]` файла настроек. Своих полей в окне нет: обычному человеку
 //! хватает умолчаний, а числа эти становятся важны, когда к редактору подключают много программ сразу.
-use super::window::WindowPace;
+use super::{
+    window::WindowPace,
+    works::{AtOnce, Patience, Silence, Staff},
+};
 use crate::engine::ports::{ServingLimits, diagnostics::TellingLimits};
 use kernel::{
     ClientLimits, EventLimits, HubLimits, LeaseLimits, OperationLimits, QuestionLimits,
@@ -80,6 +83,31 @@ limits! {
     background_turn: (1..=1_000), 4;
     /// Как часто рассказывать о доле одной работы.
     progress_milliseconds: (0..=60_000), 100;
+    /// Сколько файлов службы читают и проверяют разом.
+    files_at_once: (1..=64), 1;
+    /// Сколько скачиваний идёт разом.
+    downloads_at_once: (1..=64), 3;
+    /// Сколько сведений и разборов звука идёт разом. Каждое само занимает несколько ядер процессора.
+    sounds_at_once: (1..=64), 1;
+    /// Сколько работ разом кормят нейросети. Сами сети считаются по очереди.
+    networks_at_once: (1..=64), 1;
+    /// Сколько помощников в отдельных процессах работают разом.
+    helpers_at_once: (1..=64), 1;
+    /// Сколько секунд работа с файлом может не подавать признаков жизни: ни доли, ни шага, ни вопроса от FFmpeg. Замолчала дольше — её остановят, а
+    /// долгой это не мешает.
+    files_silent_seconds: (1..=86_400), 30;
+    /// То же у скачивания. Меньше, чем оно само ждёт ответа сервера, ставить не стоит: тогда причиной назовут молчание, а не сеть.
+    downloads_silent_seconds: (1..=86_400), 90;
+    /// То же у сведения и разбора звука.
+    sounds_silent_seconds: (1..=86_400), 60;
+    /// То же у нейросетей: первый запуск сети бывает долгим.
+    networks_silent_seconds: (1..=86_400), 120;
+    /// То же у помощников.
+    helpers_silent_seconds: (1..=86_400), 60;
+    /// Сколько секунд ждать работу, которой велели остановиться. Дольше не останавливается зависший диск: её кончают без него.
+    stuck_seconds: (1..=3_600), 10;
+    /// Скольких зависших разом заменять новыми потоками. Каждый держит память, пока диск не отзовётся.
+    stuck_replaced: (0..=64), 4;
     /// Кадров, звуков и буферов у одного клиента сразу.
     leases: (1..=10_000), 16;
     /// Сколько памяти они занимают вместе.
@@ -197,6 +225,31 @@ impl ClientSettings {
             rows: some(own.story_rows),
             most_rows: some(own.story_rows_most.min(fits)),
             seconds: at_least_one(own.story_seconds),
+        }
+    }
+
+    /// Кто работает у служб: сколько потоков каждого рода и сколько ждать зависших.
+    pub fn staff(&self) -> Staff {
+        let own = self.within_reason();
+        Staff {
+            at_once: AtOnce {
+                files: some(own.files_at_once),
+                downloads: some(own.downloads_at_once),
+                sounds: some(own.sounds_at_once),
+                networks: some(own.networks_at_once),
+                helpers: some(own.helpers_at_once),
+            },
+            silence: Silence {
+                files: seconds(own.files_silent_seconds),
+                downloads: seconds(own.downloads_silent_seconds),
+                sounds: seconds(own.sounds_silent_seconds),
+                networks: seconds(own.networks_silent_seconds),
+                helpers: seconds(own.helpers_silent_seconds),
+            },
+            patience: Patience {
+                wait: seconds(own.stuck_seconds),
+                replaced: count(own.stuck_replaced),
+            },
         }
     }
 

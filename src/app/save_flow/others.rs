@@ -1,7 +1,7 @@
 //! Файл проекта и чужие программы: место файла у всех одно, правят проект все, а открыть другой они просят окно.
-use super::{SaveFlow, WindowController};
+use super::{LostFiles, SaveFlow, WindowController};
 use crate::{
-    model::ids::MediaId,
+    project_file::LostFile,
     saving::{SaveEvent, SaveReason},
     session::project::{Next, ProjectFile, has_nothing_to_lose},
 };
@@ -56,14 +56,14 @@ impl SaveFlow {
             identity: file.identity,
             view: file.view,
             written_at: file.written_at,
-            unresolved: file.unresolved,
+            lost: file.lost,
             parting,
         }
     }
 
-    /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто. `unresolved` — источники, файлы
+    /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто. `lost` — источники, файлы
     /// которых недоступны: библиотека покажет их состояние.
-    pub fn is_settled(&mut self, controller: &WindowController, unresolved: Vec<MediaId>) {
+    pub fn is_settled(&mut self, controller: &WindowController, lost: Vec<LostFile>) {
         self.location = controller.home().path();
         self.chosen = None;
         self.late = None;
@@ -72,6 +72,6 @@ impl SaveFlow {
         self.parted_at = None;
         self.dialogs.forget_the_place();
         self.has_refused_to_save = false;
-        self.unresolved = unresolved;
+        self.lost = LostFiles::of(lost, controller.stored_document());
     }
 }

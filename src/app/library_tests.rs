@@ -840,8 +840,10 @@ fn a_located_file_replaces_the_missing_one_after_analysis() {
     };
     let before = path(&app);
     app.request_relink(video, std::path::Path::new("/found/voice.wav"));
-    for step in 0..12 {
-        let _ = super::tests::run_frame(&context, &mut app, Vec::new(), f64::from(step) * 0.1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !app.relinks.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "замену не проверили");
+        let _ = super::tests::run_frame(&context, &mut app, Vec::new(), 0.0);
     }
     assert_eq!(path(&app), before, "звук не заменяет видео");
     let notice = app.state.last_notice.clone().unwrap();

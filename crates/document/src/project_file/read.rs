@@ -61,7 +61,6 @@ use crate::model::ids::{
 };
 use crate::model::mask::MaskOwner;
 // Импортируем маркер и его реестр в документе.
-use crate::model::media::MediaSource;
 // Импортируем вид содержимого источника.
 use crate::model::media::MediaKind;
 use crate::model::media::MediaStreams;
@@ -115,8 +114,8 @@ pub struct LoadedProject {
     pub view: WindowView,
     // Время последней успешной записи файла: оно берётся у файла, а не у часов отрисовки.
     pub written_at: Option<SystemTime>,
-    // Источники, файлы которых недоступны: из документа они не выбрасываются.
-    pub unresolved_sources: Vec<MediaId>,
+    /// Источники, файлы которых недоступны, во всех ветках: из документа они не выбрасываются.
+    pub lost_files: Vec<LostFile>,
     /// Что лежало в файле: по этому его потом узнают.
     pub print: FilePrint,
 }
@@ -139,13 +138,13 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         // Из метаданных нужно именно время последнего изменения.
         .and_then(|metadata| metadata.modified().ok());
     // Отмечаем источники, файлы которых недоступны.
-    let mut unresolved = unresolved_sources(&document);
+    let mut lost: Vec<_> = lost_files(&document).collect();
     // Файл могли принести и в одну лишь ветку.
     for variant in &variants.list {
-        unresolved.extend(unresolved_sources(&variant.document));
+        lost.extend(lost_files(&variant.document));
     }
-    unresolved.sort_unstable();
-    unresolved.dedup();
+    lost.sort_unstable();
+    lost.dedup();
     // Отдаём документ вместе с фактами окружения.
     Ok(LoadedProject {
         // Проверенный документ.
@@ -156,7 +155,7 @@ pub fn load_document(path: &Path) -> Result<LoadedProject, LoadError> {
         // Время записи файла.
         written_at,
         // Источники без доступного файла.
-        unresolved_sources: unresolved,
+        lost_files: lost,
         print,
     })
 }
@@ -285,22 +284,30 @@ fn identity_of(file: &IdentityFile) -> Option<ProjectIdentity> {
     })
 }
 
-// Отмечаем источники, до файлов которых не дотянуться.
-// Путь не записан или файла по пути нет: источник остаётся в документе, но помечается неразрешённым.
+/// Источник, до файла которого не дотянуться. Путь у каждой ветки свой, и одного номера источника мало.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LostFile {
+    pub media: MediaId,
+    /// `None` — где лежит материал, не записано вовсе.
+    pub path: Option<String>,
+}
+
+/// Источники документа, до файлов которых не дотянуться. Из документа они не выбрасываются.
+fn lost_files(document: &Project) -> impl Iterator<Item = LostFile> {
+    let sources = document.media_sources().iter();
+    let lost = sources.filter(|source| {
+        let path = source.asset_path().map(Path::new);
+        path.is_none_or(|path| !path.exists())
+    });
+    lost.map(|source| LostFile {
+        media: source.id(),
+        path: source.asset_path().map(str::to_owned),
+    })
+}
+
+/// То же номерами источников.
 pub fn unresolved_sources(document: &Project) -> Vec<MediaId> {
-    // Обходим источники документа.
-    document
-        .media_sources()
-        .iter()
-        .filter(|source| match source.asset_path() {
-            // Путь записан: проверяем, существует ли файл.
-            Some(path) => !Path::new(path).exists(),
-            // Путь не записан: местоположение материала неизвестно.
-            None => true,
-        })
-        // Возвращаем идентификаторы, по которым библиотека сможет показать состояние.
-        .map(MediaSource::id)
-        .collect()
+    lost_files(document).map(|lost| lost.media).collect()
 }
 
 // Превращаем описание файла в описание документа.

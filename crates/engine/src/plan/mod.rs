@@ -27,7 +27,9 @@ use crate::model::project::{ClipContent, MontageView, Project, SequenceId, Surro
 use crate::model::settings::{FrameSize, ProjectSettings};
 use crate::model::time::Time;
 use media_engine::timeline::AfterEnd;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hasher as _};
 use std::sync::Arc;
 use together::Inside;
 use track::PlaybackClip;
@@ -158,6 +160,38 @@ impl PlaybackPlan {
             &self.compounds,
             names.collect::<Vec<_>>(),
         )
+    }
+
+    /// Число, по которому видно, что звучать монтаж стал иначе. Годится, только пока программа работает: на диск его не кладут.
+    ///
+    /// Сюда входит всё, из чего складывают звук: настройки, дорожки, клипы, стыки и файлы, в том числе внутри составных. Чего на
+    /// звуковых дорожках нет, то числа не меняет. Клип переименовали — меняет: лучше посчитать лишний раз, чем поверить старому.
+    pub fn sound_print(&self) -> u64 {
+        struct Digest(DefaultHasher);
+        impl std::fmt::Write for Digest {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0.write(text.as_bytes());
+                Ok(())
+            }
+        }
+        let montages: Vec<_> = self.every_montage().collect();
+        let clips = montages.iter().flat_map(|own| own.audio.tracks());
+        let clips = clips.flat_map(PlaybackTrack::clips);
+        let files: BTreeSet<MediaId> = clips
+            .filter_map(|clip| match clip.content() {
+                ClipContent::Media(media) => Some(*media),
+                _ => None,
+            })
+            .collect();
+        let sources = self.sources.iter();
+        let sources = sources.filter(|source| files.contains(&source.resolved().media()));
+        let heard = montages.iter();
+        let heard = heard.map(|own| (own.duration, &own.audio, &own.transitions));
+        let (sources, heard): (Vec<_>, Vec<_>) = (sources.collect(), heard.collect());
+        let mut digest = Digest(DefaultHasher::new());
+        // Запись в счётчик отказать не может.
+        let _ = write!(digest, "{:?}", (self.settings.audio(), sources, heard));
+        digest.0.finish()
     }
 
     pub fn montage(&self) -> &MontagePlan {

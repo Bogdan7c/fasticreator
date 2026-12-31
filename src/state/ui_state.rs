@@ -123,6 +123,8 @@ pub struct UiState {
     /// Проверка по исходникам. `None` — показ обычный.
     pub originals: Option<crate::state::originals::OriginalsCheck>,
     pub proxies: crate::state::proxies::ProxiesView,
+    /// Работы, которых ждёт человек.
+    pub works: Vec<crate::state::works::AwaitedWork>,
     /// Сколько кадров пропало за последнее проигрывание.
     pub dropped_frames: u64,
     /// Что из монтажа готово впрок.
@@ -293,6 +295,7 @@ impl UiState {
             smooth_frames: _,
             originals: _,
             proxies: _,
+            works: _,
             dropped_frames: _,
             ready_strip: _,
             effect_notes: _,

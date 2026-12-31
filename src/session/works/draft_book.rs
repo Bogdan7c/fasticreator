@@ -1,0 +1,438 @@
+//! Книга черновиков: что из написанного ещё не принято и чьё оно.
+//!
+//! ```text
+//! <папка>/<запуск>/lock            замок: программа жива
+//! <папка>/<запуск>/17              путь черновика
+//! <папка>/made/<заказ>-<запуск>-18 поставленный файл, которого ещё не приняли
+//! ```
+//!
+//! За каждую пометку кто-то отвечает: работа, пока идёт, или запуск, пока жив. Чужого не берут и не убирают: файл, которого ждёт соседняя работа,
+//! пропал бы у неё из-под рук. Берут только то, что осталось от мёртвых.
+use super::drafts::not_written;
+use document::atomic_file;
+use protocol::Refusal;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    fs::{self, File, TryLockError},
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// С этого начинается имя всякого черновика. Уборка трогает только такие, что бы ни говорила пометка.
+const DRAFT: &str = ".fasticreator-draft-";
+/// Файл, замок на котором держит живая программа.
+const LOCK: &str = "lock";
+/// Папка пометок о поставленном, но ещё не принятом.
+const MADE: &str = "made";
+
+/// Копия — та же самая книга.
+#[derive(Clone)]
+pub struct DraftBook(Arc<Book>);
+
+struct Book {
+    folder: PathBuf,
+    /// Страница этого запуска. Заводят её с первым черновиком: на диск за ней идёт служба, а не тот, кто собирает программу.
+    page: Mutex<Option<Page>>,
+    last: AtomicU64,
+    /// Пометки о поставленном, за которые сейчас отвечает чья-то работа.
+    held: Mutex<HashSet<PathBuf>>,
+    spots: Mutex<HashMap<PathBuf, Weak<Spot>>>,
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Page {
+    folder: PathBuf,
+    /// Пока он держится, чужая уборка сюда не придёт.
+    _lock: File,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.folder.join(LOCK));
+        // Осталась пометка — останется и папка: уберут при следующем запуске.
+        let _ = fs::remove_dir(&self.folder);
+    }
+}
+
+/// Пометка о черновике. Уходит вместе с ним.
+pub(super) struct Noted(PathBuf);
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        remove(&self.0);
+    }
+}
+
+/// Пометка о поставленном. Пока она в руках, чужим этот файл не станет.
+pub(super) struct Mark {
+    path: PathBuf,
+    book: DraftBook,
+}
+
+impl Mark {
+    /// Готовое приняли, или его и нет: помнить больше нечего.
+    pub fn erase(self) {
+        remove(&self.path);
+    }
+}
+
+impl Drop for Mark {
+    /// Сама пометка остаётся: пригодится повтору того же заказа.
+    fn drop(&mut self) {
+        lock(&self.book.0.held).remove(&self.path);
+    }
+}
+
+/// Поставленное, о котором помнят до приёма.
+#[derive(Serialize, Deserialize)]
+struct Made {
+    place: PathBuf,
+    size: u64,
+    /// Время записи, наносекунды от начала 1970 года. Переезд его не меняет.
+    written: Option<u64>,
+}
+
+/// Место, где лежит готовое, которого ещё не приняли. Ждать приёма могут сразу несколько работ: у одинакового содержимого и имя одно.
+pub(super) struct Spot {
+    place: PathBuf,
+    claims: Mutex<Claims>,
+}
+
+#[derive(Default)]
+struct Claims {
+    /// Сколько работ ещё ждут, примут ли у них этот файл.
+    waiting: usize,
+    /// Хоть у одной приняли.
+    is_kept: bool,
+}
+
+/// Одна из таких работ. Бросили — ей файл не нужен, и если он не нужен никому, его убирают.
+pub(super) struct Claim(Arc<Spot>);
+
+impl Claim {
+    pub fn keep(self) {
+        lock(&self.0.claims).is_kept = true;
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut claims = lock(&self.0.claims);
+        claims.waiting -= 1;
+        if claims.waiting == 0 && !claims.is_kept {
+            // Под замком этого места: иначе сосед успел бы решить, что файл уже лежит.
+            remove(&self.0.place);
+        }
+    }
+}
+
+impl Spot {
+    /// Ставит сюда черновик. `None` — тот же файл лежал здесь и раньше, и убирать его не нам. Занято другим — ошибка `AlreadyExists`. `is_same` решает,
+    /// тот ли это файл, и спрашивают его, только если место занято.
+    pub fn occupy(
+        self: Arc<Self>,
+        draft: &Path,
+        is_same: impl FnOnce() -> bool,
+    ) -> io::Result<Option<Claim>> {
+        let mut claims = lock(&self.claims);
+        match atomic_file::settle(draft, &self.place) {
+            Ok(_) => claims.is_kept = false,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && is_same() => {
+                if claims.waiting == 0 {
+                    return Ok(None);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        claims.waiting += 1;
+        drop(claims);
+        Ok(Some(Claim(self)))
+    }
+}
+
+impl DraftBook {
+    pub fn at(folder: PathBuf) -> Self {
+        Self(Arc::new(Book {
+            folder,
+            page: Mutex::default(),
+            last: AtomicU64::new(0),
+            held: Mutex::default(),
+            spots: Mutex::default(),
+        }))
+    }
+
+    fn next(&self) -> u64 {
+        self.0.last.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Заводит пустой черновик в этой папке.
+    pub(super) fn begin(
+        &self,
+        folder: &Path,
+        extension: Option<OsString>,
+    ) -> Result<(PathBuf, Noted), Refusal> {
+        let number = self.next();
+        let mut name = OsString::from(format!("{DRAFT}{}-{number}", std::process::id()));
+        if let Some(extension) = extension {
+            // Чем писать, многие узнают по расширению.
+            name.push(".");
+            name.push(extension);
+        }
+        let draft = folder.join(name);
+        let noted = fs::create_dir_all(folder)
+            .and_then(|()| self.note(number, &draft))
+            .and_then(|noted| File::create_new(&draft).map(|_| noted));
+        let noted = noted.map_err(|error| not_written(&draft, &error))?;
+        Ok((draft, noted))
+    }
+
+    fn note(&self, number: u64, draft: &Path) -> io::Result<Noted> {
+        let noted = self.page()?.join(number.to_string());
+        fs::write(&noted, draft.as_os_str().as_encoded_bytes())?;
+        Ok(Noted(noted))
+    }
+
+    /// Папка страницы этого запуска.
+    fn page(&self) -> io::Result<PathBuf> {
+        let mut page = lock(&self.0.page);
+        if let Some(page) = &*page {
+            return Ok(page.folder.clone());
+        }
+        let new = new_page(&self.0.folder)?;
+        let folder = new.folder.clone();
+        *page = Some(new);
+        Ok(folder)
+    }
+
+    pub(super) fn spot(&self, place: &Path) -> Arc<Spot> {
+        let mut spots = lock(&self.0.spots);
+        spots.retain(|_, spot| spot.strong_count() > 0);
+        let known = spots.get(place).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let spot = Arc::new(Spot {
+                place: place.to_owned(),
+                claims: Mutex::default(),
+            });
+            spots.insert(place.to_owned(), Arc::downgrade(&spot));
+            spot
+        })
+    }
+
+    /// Новое имя пометки о таком заказе. Запуск в нём назван, чтобы было видно, чья она.
+    fn mark_of(&self, order: &str) -> io::Result<PathBuf> {
+        let page = self.page()?;
+        let run = page.file_name().and_then(|run| run.to_str());
+        let name = format!("{order}-{}-{}", run.unwrap_or_default(), self.next());
+        Ok(self.0.folder.join(MADE).join(name))
+    }
+
+    /// Помечает файл, который вот-вот встанет на место. Упадёт программа между ними — пометка ни на что не укажет, и это безвредно.
+    pub(super) fn mark(&self, made_for: &str, draft: &Path, place: &Path) -> Result<Mark, Refusal> {
+        let marked = fs::metadata(draft).and_then(|found| {
+            let made = Made {
+                place: place.to_owned(),
+                size: found.len(),
+                written: written_at(&found),
+            };
+            fs::create_dir_all(self.0.folder.join(MADE))?;
+            let mark = self.hold(self.mark_of(&order_of(made_for))?);
+            atomic_file::replace(&mark.path, &serde_json::to_vec(&made)?)?;
+            Ok(mark)
+        });
+        marked.map_err(|error| not_written(place, &error))
+    }
+
+    fn hold(&self, path: PathBuf) -> Mark {
+        lock(&self.0.held).insert(path.clone());
+        let book = self.clone();
+        Mark { path, book }
+    }
+
+    /// Файл, который для того же самого поставил мёртвый запуск и не успел принять, вместе с пометкой. Изменился с тех пор — это уже не он.
+    pub(super) fn left_for(&self, made_for: &str) -> Option<(PathBuf, Mark)> {
+        let order = order_of(made_for);
+        let marks = fs::read_dir(self.0.folder.join(MADE)).ok()?;
+        for mark in marks.flatten() {
+            let name = mark.file_name().to_str().and_then(MarkName::read);
+            let Some(mark) = name
+                .filter(|name| name.order == order)
+                .and_then(|name| self.take_over(&mark.path(), &name))
+            else {
+                continue;
+            };
+            let made = fs::read(&mark.path).ok();
+            let made = made.and_then(|known| serde_json::from_slice::<Made>(&known).ok());
+            let found = made.as_ref().map(|made| fs::metadata(&made.place));
+            match (made, found) {
+                (Some(made), Some(Ok(found)))
+                    if found.len() == made.size && written_at(&found) == made.written =>
+                {
+                    return Some((made.place, mark));
+                }
+                // Диск не ответил: пропал ли файл, неизвестно.
+                (_, Some(Err(error))) if error.kind() != io::ErrorKind::NotFound => drop(mark),
+                _ => mark.erase(),
+            }
+        }
+        None
+    }
+
+    /// Берёт пометку себе. `None` — за неё отвечает кто-то живой, или её взяли раньше: переименовать её выйдет только у одного.
+    fn take_over(&self, mark: &Path, name: &MarkName) -> Option<Mark> {
+        if lock(&self.0.held).contains(mark) || self.is_alive_elsewhere(&name.run) {
+            return None;
+        }
+        let own = self.hold(self.mark_of(&name.order).ok()?);
+        fs::rename(mark, &own.path).ok()?;
+        Some(own)
+    }
+
+    /// Жива ли другая программа, которая вела эту страницу. Своя жива всегда, но за брошенное своими работами в ней уже никто не отвечает.
+    fn is_alive_elsewhere(&self, run: &str) -> bool {
+        let folder = self.0.folder.join(run);
+        let is_own = lock(&self.0.page)
+            .as_ref()
+            .is_some_and(|page| page.folder == folder);
+        if is_own {
+            return false;
+        }
+        match File::open(folder.join(LOCK)) {
+            // Замков здесь не бывает — чья пометка, не узнать, и её не трогают.
+            Ok(held) => held.try_lock().is_err(),
+            Err(error) => error.kind() != io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Убирает черновики запусков, которые кончились не по-хорошему. Ходит на диск, в том числе на давно отключённый: зовут в своём потоке.
+    pub fn sweep(&self) {
+        let Ok(pages) = fs::read_dir(&self.0.folder) else {
+            // Книги ещё нет.
+            return;
+        };
+        for page in pages.flatten() {
+            if page.file_name() == MADE {
+                self.sweep_made(&page.path());
+            } else {
+                sweep_page(&page.path());
+            }
+        }
+    }
+
+    /// Файла по пометке уже нет — нет смысла и в ней. Сам файл не трогают, каким бы лишним он ни казался. Пометку живого запуска тоже: файл, может быть,
+    /// как раз встаёт.
+    fn sweep_made(&self, folder: &Path) {
+        let marks = fs::read_dir(folder).into_iter().flatten().flatten();
+        for mark in marks {
+            let path = mark.path();
+            let name = mark.file_name().to_str().and_then(MarkName::read);
+            let is_held = lock(&self.0.held).contains(&path);
+            if is_held || name.is_some_and(|name| self.is_alive_elsewhere(&name.run)) {
+                continue;
+            }
+            let made = fs::read(&path).ok();
+            let made = made.and_then(|known| serde_json::from_slice::<Made>(&known).ok());
+            if made.is_none_or(|made| !made.place.exists()) {
+                remove(&path);
+            }
+        }
+    }
+}
+
+/// Имя пометки о поставленном: `<заказ>-<запуск>-<номер>`.
+struct MarkName {
+    order: String,
+    /// Имя страницы того запуска.
+    run: String,
+}
+
+impl MarkName {
+    fn read(name: &str) -> Option<Self> {
+        let (order, rest) = name.split_once('-')?;
+        let (run, _) = rest.rsplit_once('-')?;
+        Some(Self {
+            order: order.to_owned(),
+            run: run.to_owned(),
+        })
+    }
+}
+
+/// Страница запуска. Чужая уборка могла прийти, пока замка на ней ещё не было, поэтому после замка смотрят, цела ли она.
+fn new_page(book: &Path) -> io::Result<Page> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let started = now.unwrap_or_default().as_nanos();
+    for attempt in 0..u32::MAX {
+        let folder = book.join(format!("{}-{started}-{attempt}", std::process::id()));
+        fs::create_dir_all(&folder)?;
+        let lock = folder.join(LOCK);
+        let held = File::create(&lock)?;
+        // Где замков не бывает, там никто и не уберёт: уборка без замка не работает.
+        let is_ours = !matches!(held.try_lock(), Err(TryLockError::WouldBlock));
+        if is_ours && lock.exists() {
+            return Ok(Page {
+                folder,
+                _lock: held,
+            });
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+fn sweep_page(folder: &Path) {
+    // Замка нет — запуск только заводит страницу. Замок держат — запуск жив.
+    let Ok(lock) = File::open(folder.join(LOCK)) else {
+        return;
+    };
+    if lock.try_lock().is_err() {
+        return;
+    }
+    let marks = fs::read_dir(folder).into_iter().flatten().flatten();
+    for mark in marks.filter(|mark| mark.file_name() != LOCK) {
+        if let Some(draft) = draft_named_in(&mark.path()) {
+            remove(&draft);
+        }
+        remove(&mark.path());
+    }
+    remove(&folder.join(LOCK));
+    let _ = fs::remove_dir(folder);
+}
+
+/// Черновик, о котором говорит пометка. Имя у него наше, иначе это не черновик, а испорченная пометка.
+fn draft_named_in(mark: &Path) -> Option<PathBuf> {
+    let known = fs::read(mark).ok()?;
+    let draft = PathBuf::from(String::from_utf8(known).ok()?);
+    let name = draft.file_name()?.to_str()?;
+    name.starts_with(DRAFT).then_some(draft)
+}
+
+fn order_of(made_for: &str) -> String {
+    hex(&Sha256::digest(made_for))
+}
+
+pub(super) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn written_at(found: &fs::Metadata) -> Option<u64> {
+    let written = found.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(written.as_nanos()).ok()
+}
+
+pub(super) fn remove(file: &Path) {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            eprintln!("{} не убран: {error}", file.display());
+        }
+        _ => {}
+    }
+}

@@ -231,13 +231,26 @@ fn analyze(job: &Job, settings: ProviderSettings) -> Outcome {
     Ok(MediaEvent::SourceAnalyzed {
         request: job.request,
         path: path.clone(),
-        report: examine(path, settings.still_duration)?,
+        report: {
+            let cancelled = Arc::clone(&job.cancelled);
+            let should_stop = move || cancelled.load(Ordering::Relaxed);
+            examine_until(path, settings.still_duration, should_stop)?
+        },
     })
 }
 
 /// Читает, что лежит в файле. `still_duration` — сколько в монтаже длится неподвижная картинка.
 pub fn examine(path: &MediaPath, still_duration: Time) -> Result<SourceReport, EngineError> {
-    let info = analysis::probe(Path::new(path.as_str()))?;
+    examine_until(path, still_duration, || false)
+}
+
+/// То же, но читать бросают, как только ответа больше не ждут: [`analysis::probe_until`].
+pub fn examine_until(
+    path: &MediaPath,
+    still_duration: Time,
+    should_stop: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<SourceReport, EngineError> {
+    let info = analysis::probe_until(Path::new(path.as_str()), should_stop)?;
     source_report(&info, path, ProviderSettings { still_duration })
 }
 

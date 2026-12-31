@@ -5,6 +5,7 @@
 /// Цвета живут отдельно: две палитры и роли описаны в [`crate::theme`].
 pub use crate::theme::AppTheme;
 // Импортируем вектор для минимального размера окна.
+use crate::model::time::Time;
 use egui::Vec2;
 
 // Структура размеров: ширины и высоты панелей на уровне окна.
@@ -58,6 +59,7 @@ pub struct LayoutConfig {
     pub inspector_rows: InspectorRowsLayout,
     /// На что указывают чужие программы.
     pub pointing: PointingLayout,
+    pub works: WorksLayout,
     pub variants: VariantsLayout,
 }
 
@@ -107,6 +109,16 @@ pub struct PointingLayout {
     pub button_text: f32,
     /// Доля свободного места полосы, которую подпись занимает, пока рядом стоит сообщение.
     pub beside_notice: f32,
+}
+
+/// Работы, которых ждёт человек, в служебной полосе. Кнопки у них те же, что у подписи о чужой программе.
+#[derive(Debug, Clone)]
+pub struct WorksLayout {
+    /// Дальше этого слова обрезаются.
+    pub width: f32,
+    pub gap: f32,
+    /// Сделанное быстрее в полосе не мелькает.
+    pub appears_after: std::time::Duration,
 }
 
 /// Сетка нот под дорожками.
@@ -322,6 +334,11 @@ impl Default for LayoutConfig {
                 mark: 2.0,
                 dash: [4.0, 3.0],
             },
+            works: WorksLayout {
+                width: 340.0,
+                gap: 8.0,
+                appears_after: std::time::Duration::from_millis(400),
+            },
             pointing: PointingLayout {
                 line: 2.0,
                 dash: [7.0, 4.0],
@@ -447,6 +464,15 @@ pub struct MediaConfig {
     pub still_duration: std::time::Duration,
     /// Длина стоп-кадра, вставленного на месте курсора.
     pub freeze_duration: std::time::Duration,
+}
+
+impl MediaConfig {
+    /// Сколько картинка длится в монтаже, временем документа.
+    pub fn still_time(&self) -> anyhow::Result<Time> {
+        let seconds = self.still_duration.as_secs_f64();
+        Time::try_from_secs_f64(seconds)
+            .map_err(|error| anyhow::anyhow!("Недопустимая длительность картинки: {error:?}"))
+    }
 }
 
 impl Default for MediaConfig {

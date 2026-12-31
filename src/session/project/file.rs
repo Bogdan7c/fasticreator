@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     editor::DocumentOrigin,
-    model::{identity::ProjectIdentity, ids::MediaId, window_view::WindowView},
-    project_file::{LoadError, OwnFile},
+    model::{identity::ProjectIdentity, window_view::WindowView},
+    project_file::{LoadError, LostFile, OwnFile},
 };
 use kernel::{Opened, Whole};
 use protocol::VariantId;
@@ -26,7 +26,7 @@ pub struct ProjectFile {
     pub view: WindowView,
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны.
-    pub unresolved: Vec<MediaId>,
+    pub lost: Vec<LostFile>,
 }
 
 impl ProjectFile {
@@ -44,7 +44,7 @@ impl ProjectFile {
             identity: loaded.identity,
             view: loaded.view,
             written_at: loaded.written_at,
-            unresolved: loaded.unresolved_sources,
+            lost: loaded.lost_files,
         })
     }
 

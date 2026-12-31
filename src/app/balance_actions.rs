@@ -1,61 +1,103 @@
-//! Баланс звука глазами окна: начать, дождаться, применить одной правкой и сказать, что вышло.
+//! Баланс звука глазами окна: заказать службе [`sound.balance`](crate::session::works::balance), показать ход и сказать, что вышло.
 use super::EditorApp;
-use crate::model::project::SequenceId;
-use crate::model::sound_care::LoudnessTarget;
-use crate::sound_balance::{Balanced, Montage};
-use crate::ui::notices;
+use crate::{
+    model::{project::SequenceId, sound_care::LoudnessTarget},
+    session::works::{
+        Ticket,
+        balance::{BALANCE, BalanceInput, LOUDNESS},
+    },
+    ui::notices,
+};
+use kernel::ProjectTurn;
+use protocol::{JobState, Value, VariantId};
+
+/// Баланс, которого ждёт человек.
+#[derive(Clone, Debug)]
+pub(super) struct AwaitedBalance {
+    work: Ticket,
+    target: LoudnessTarget,
+    project: ProjectTurn,
+    variant: VariantId,
+}
 
 impl EditorApp {
     pub(super) fn balance_sound(&mut self, target: LoudnessTarget) {
         // Общий выход принадлежит всему монтажу, а не составному клипу.
-        if self.controller.place().sequence != SequenceId::Root {
-            return;
+        if self.controller.place().sequence == SequenceId::Root {
+            self.order_balance(target, self.controller.variant());
         }
-        let montage = Montage {
-            document: self.controller.stored_document(),
-            knowledge: self.controller.knowledge(),
-            revision: self.controller.revision(),
-            hearing: self.sound.hearing(),
-            shelves: self.playback.shelves().clone(),
-            offline: self.save.unresolved_sources().iter().copied().collect(),
+    }
+
+    fn order_balance(&mut self, target: LoudnessTarget, variant: VariantId) {
+        self.stop_balance();
+        let project = self.controller.project_turn();
+        // Что окно уже слышало, службе слушать незачем.
+        let heard = self.engine_ports.heard();
+        heard.learn(project, self.sound.hearing());
+        let input = BalanceInput::of(target.lufs(), variant);
+        self.balance = Some(AwaitedBalance {
+            work: self.controller.order(BALANCE, &input),
+            target,
+            project,
+            variant,
+        });
+    }
+
+    pub(super) fn stop_balance(&mut self) {
+        if let Some(awaited) = self.balance.take() {
+            self.controller.stop_work(&awaited.work);
+        }
+    }
+
+    /// Правку отменили посреди расчёта: новая запись истории отняла бы возврат.
+    pub(super) fn stop_balance_for_redo(&mut self) {
+        if self.balance.is_some() {
+            self.stop_balance();
+            self.state
+                .notify(notices::BALANCE_STOPPED_BY_UNDO.to_owned());
+        }
+    }
+
+    /// Раз в кадр: ход работы и её конец. Кадр нужен только рисунку, сама работа его не ждёт.
+    pub(super) fn follow_sound_balance(&mut self) {
+        self.state.balance_progress = None;
+        let Some(awaited) = self.balance.clone() else {
+            return;
         };
-        self.balancer.start(target, montage);
-    }
-
-    /// Забирает готовый баланс. Посреди жеста документ не трогает: рука ещё тянет ползунок.
-    pub(super) fn follow_sound_balance(&mut self, context: &egui::Context) {
-        // Внутри составного клипа расчёт ждёт возвращения: применить его там не к чему.
-        let is_at_root = self.controller.document().open_sequence() == SequenceId::Root;
-        if is_at_root && !self.controller.gesture_active() {
-            if let Some(target) = self.balancer.outdated(self.controller.revision()) {
-                if self.controller.can_redo() {
-                    // Правку отменили посреди расчёта: новая запись истории отняла бы возврат.
-                    self.balancer.stop();
-                    self.state
-                        .notify(notices::BALANCE_STOPPED_BY_UNDO.to_owned());
-                } else {
-                    self.balance_sound(target);
-                }
-            }
-            match self.balancer.poll() {
-                Some(Ok(balanced)) => self.apply_balance(&balanced),
-                Some(Err(reason)) => self.state.notify(notices::unbalanced_text(&reason)),
-                None => {}
-            }
-        }
-        self.state.balance_progress = self.balancer.progress();
-        if self.state.balance_progress.is_some() {
-            context.request_repaint_after(self.config.background.poll_interval);
-        }
-    }
-
-    fn apply_balance(&mut self, balanced: &Balanced) {
-        if let Some(command) = balanced.command()
-            && self.carry_out(command).is_none()
-        {
+        if awaited.project != self.controller.project_turn() {
+            // Ядро уже остановило её вместе с прежним проектом.
+            self.balance = None;
             return;
         }
-        self.state
-            .notify(notices::balanced_text(balanced.loudness()));
+        let state = self.controller.work_state(&awaited.work);
+        if !state.is_over() {
+            let share = match state {
+                JobState::Running { progress } | JobState::Publishing { progress } => {
+                    progress.unwrap_or_default()
+                }
+                _ => 0.0,
+            };
+            self.state.balance_progress = Some(share);
+            return;
+        }
+        self.balance = None;
+        match state {
+            JobState::Done { result } => {
+                self.follow_others();
+                let loudness = result.as_ref().and_then(|told| told.get(LOUDNESS));
+                let loudness = loudness.and_then(Value::as_f64).unwrap_or_default();
+                self.state.notify(notices::balanced_text(loudness));
+            }
+            // Пока считали, монтаж зазвучал иначе: человек ждёт баланса нынешнего.
+            JobState::Outdated => {
+                self.order_balance(awaited.target, awaited.variant);
+                // Место отсчёта не пропадает с экрана и на кадр.
+                self.state.balance_progress = Some(0.0);
+            }
+            JobState::Failed { refusal } => {
+                self.state.notify(self.controller.refusal_text(&refusal));
+            }
+            _ => {}
+        }
     }
 }

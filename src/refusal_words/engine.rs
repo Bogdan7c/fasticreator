@@ -15,7 +15,7 @@ pub(crate) fn helper_failure_text(failure: &HelperFailure) -> String {
     }
 }
 
-fn engine_refusal_text(refusal: &EngineRefusal) -> String {
+pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
     let words = match refusal {
         EngineRefusal::FileMissing { file } => return format!("File not found: {file}"),
         EngineRefusal::CannotOpen { file } => return format!("Cannot open {file}"),

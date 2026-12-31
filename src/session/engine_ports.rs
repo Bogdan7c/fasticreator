@@ -1,14 +1,25 @@
-//! Движок в сессии: кадры, звук, экспорт и диагностика для клиентов ядра. Окну и службе без окна порты достаются одни и те
+//! Движок в сессии: кадры, звук, экспорт, диагностика и службы для клиентов ядра. Окну и службе без окна порты достаются одни и те
 //! же, разница только в том, чья видеокарта.
-use super::ClientSettings;
+use super::{
+    ClientSettings,
+    works::{
+        DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
+        examine_files,
+    },
+};
 use crate::{
     black_box::BlackBox,
-    engine::ports::{
-        MediaResources, Workshop,
-        diagnostics::Diagnostics,
-        exports::{ExportActions, ExportWorker, Finished},
+    engine::{
+        models::StoredModels,
+        ports::{
+            MediaResources, Workshop,
+            diagnostics::Diagnostics,
+            exports::{ExportActions, ExportWorker, Finished},
+        },
+        shelves::Shelves,
     },
     export::{ExportDesk, HelperProcess},
+    model::time::Time,
 };
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
 use operations::Access;
@@ -20,36 +31,80 @@ pub struct EnginePorts {
     pub(super) resources: Arc<MediaResources>,
     pub(super) exports: Arc<ExportActions>,
     pub(super) diagnostics: Arc<Diagnostics>,
+    pub(super) works: Works,
     desk: ExportDesk,
     /// Есть, только пока экспорты клиентов кому-то нести в очередь.
     worker: Option<ExportWorker>,
 }
 
 impl EnginePorts {
-    /// `desk` — очередь экспорта этой программы: у окна и клиентов она одна.
-    pub fn new(workshop: Arc<dyn Workshop>, desk: ExportDesk, limits: &ClientSettings) -> Self {
+    /// `tools` — чем работают службы, `desk` — очередь экспорта этой программы: у окна и клиентов она одна.
+    pub fn new(tools: Tools, desk: ExportDesk, limits: &ClientSettings) -> Self {
+        let workshop = Arc::clone(&tools.workshop);
         let resources = MediaResources::new(Arc::clone(&workshop), limits.of_engine());
         let exports = ExportActions::new(Arc::clone(&workshop), desk.clone());
         Self {
             resources: Arc::new(resources),
             exports: Arc::new(exports),
             diagnostics: Arc::new(Diagnostics::new(workshop, limits.of_diagnostics())),
+            works: Works::new(tools, limits.staff().silence),
             desk,
             worker: None,
         }
     }
 
     /// Порты программы, которая ничего не считает: список коннекторов правят и без движка.
-    pub fn absent() -> Self {
+    pub fn absent() -> anyhow::Result<Self> {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-        Self::new(Arc::new(NoEngine), desk, &limits)
+        let tools = Tools {
+            workshop: Arc::new(NoEngine),
+            // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
+            models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),
+            examine: examine_files(Time::ZERO),
+            heard: Default::default(),
+            attention: Attention::new(desk.clone()),
+            drafts: DraftBook::at("/nonexistent".into()),
+        };
+        Ok(Self::new(tools, desk, &limits))
+    }
+
+    /// Можно ли сейчас занимать видеокарту. Окно рассказывает ему о себе.
+    pub fn attention(&self) -> &Attention {
+        &self.works.tools().attention
+    }
+
+    /// Что программа уже услышала в файлах открытого проекта. Остальных инструментов служб окну не дают: диск и видеокарта заняли бы его
+    /// поток.
+    pub fn heard(&self) -> &Heard {
+        &self.works.tools().heard
+    }
+
+    /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.
+    pub fn works(&self) -> &Works {
+        &self.works
+    }
+
+    /// Какие бывают модели и какие скачаны: память о них, а не сам диск.
+    pub fn known_models(&self) -> &KnownModels {
+        self.works.tools().models.known()
+    }
+
+    /// Служба моделей сходила на диск. Проверке ждать её поток незачем.
+    #[cfg(test)]
+    pub(crate) fn look_at_models(&self) {
+        self.works.tools().models.look_at_all();
     }
 
     /// Сессия появляется позже своих портов.
     pub(super) fn serve(&self, host: &Host) {
         self.exports.serve(host);
+    }
+
+    /// Начинает делать то, что просят у служб.
+    pub fn start_works(&mut self, host: &Host, limits: &ClientSettings) -> std::io::Result<()> {
+        self.works.start(host, &limits.staff())
     }
 
     /// Начинает нести экспорты клиентов в общую очередь.
@@ -91,9 +146,11 @@ impl EnginePorts {
         self.resources.resume();
     }
 
-    /// Отменяет экспорты клиентов, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу — отказ.
+    /// Отменяет экспорты клиентов, останавливает службы, бросает начатый кадр и отпускает видеокарту. Дальше на любую просьбу —
+    /// отказ.
     pub fn close(&mut self) {
         self.worker = None;
+        self.works.close();
         self.resources.close();
     }
 }
@@ -109,6 +166,10 @@ impl NoEngine {
 
 impl Workshop for NoEngine {
     fn kit(&self) -> Result<crate::engine::ports::Kit, Refusal> {
+        Err(Self::refusal())
+    }
+
+    fn shelves(&self) -> Result<Shelves, Refusal> {
         Err(Self::refusal())
     }
 
@@ -160,6 +221,11 @@ impl Actions for AllActions {
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {
         self.owner_of(action)?.access(action, input)
+    }
+
+    fn names_files_later(&self, action: &str) -> bool {
+        let owner = self.owner_of(action);
+        owner.is_ok_and(|owner| owner.names_files_later(action))
     }
 
     fn why_absent(&self, action: &str) -> Option<Refusal> {

@@ -226,6 +226,7 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     let parting = desk.host.parting_with_all();
     let asked = Asked {
+        frozen: Vec::new(),
         client: desk.guest.client(),
         operation: OperationId::new("late").unwrap(),
         project: parting.project,

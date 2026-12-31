@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -55,7 +56,32 @@ pub struct Download {
 struct Shared {
     done: AtomicU64,
     is_cancelled: AtomicBool,
-    outcome: Mutex<Option<Result<PathBuf>>>,
+    outcome: Mutex<Option<Result<Fetched>>>,
+}
+
+/// Скачанная и сверенная модель. Имён у её файлов ещё нет: их даёт [`publish`](Self::publish). Пока она не на месте, в её папку никто другой не
+/// пишет. Бросили — скачанное остаётся, и в другой раз его только сверят.
+#[derive(Debug)]
+#[must_use = "модели ещё нет на месте"]
+pub struct Fetched {
+    folder: PathBuf,
+    /// Недокачанное имя и настоящее.
+    files: Vec<(PathBuf, PathBuf)>,
+    /// Замок папки. Уходит последним.
+    _lock: File,
+}
+
+impl Fetched {
+    /// Даёт файлам настоящие имена. Ответ — папка с готовой моделью.
+    pub fn publish(self) -> Result<PathBuf> {
+        for (draft, place) in &self.files {
+            fs::rename(draft, place).map_err(|source| StoreError::Disk {
+                path: place.clone(),
+                source,
+            })?;
+        }
+        Ok(self.folder)
+    }
 }
 
 impl Download {
@@ -90,8 +116,8 @@ impl Download {
         (self.shared.done.load(Ordering::Relaxed), self.total)
     }
 
-    /// Чем кончилось; ответ отдаётся один раз. При успехе — папка с готовой моделью.
-    pub fn poll(&self) -> Option<Result<PathBuf>> {
+    /// Чем кончилось; ответ отдаётся один раз. При успехе модели осталось встать на место.
+    pub fn poll(&self) -> Option<Result<Fetched>> {
         let outcome = self.shared.outcome.lock();
         outcome.unwrap_or_else(PoisonError::into_inner).take()
     }
@@ -140,29 +166,38 @@ struct Part {
 
 impl<F: Fn()> Worker<F> {
     fn run(mut self, model: &Model) {
-        let outcome = match self.fetch_all(model) {
-            Ok(()) => Ok(self.folder.clone()),
-            Err(Trouble::Fatal(error)) => Err(error),
+        // Ответа ждут, и упавший поток обязан ответить тоже: иначе ждали бы вечно. Слова паники уже в потоке ошибок.
+        let fetched = catch_unwind(AssertUnwindSafe(|| self.fetch_all(model)));
+        let outcome = match fetched {
+            Ok(Ok(fetched)) => Ok(fetched),
+            Ok(Err(Trouble::Fatal(error))) => Err(error),
             // Отменивший ответа не ждёт. Временная беда сюда не доходит.
-            Err(Trouble::Cancelled | Trouble::Passing(_)) => return,
+            Ok(Err(Trouble::Cancelled | Trouble::Passing(_))) => return,
+            Err(_) => Err(StoreError::Crashed),
         };
         let slot = self.shared.outcome.lock();
         *slot.unwrap_or_else(PoisonError::into_inner) = Some(outcome);
         (self.on_change)();
     }
 
-    fn fetch_all(&mut self, model: &Model) -> Result<(), Trouble> {
+    fn fetch_all(&mut self, model: &Model) -> Result<Fetched, Trouble> {
         fs::create_dir_all(&self.folder).map_err(|source| disk(&self.folder, source))?;
         // Папку держит одно окно программы. Замок исчезает сам, даже если программа упадёт.
         let folder = File::open(&self.folder).map_err(|source| disk(&self.folder, source))?;
         self.lock(&folder)?;
         self.check_space(model)?;
+        let mut files = Vec::new();
         for file in &model.files {
             if !is_ready(&self.folder, file) {
-                self.fetch(file)?;
+                let draft = self.fetch(file)?;
+                files.push((draft, self.folder.join(&file.name)));
             }
         }
-        Ok(())
+        Ok(Fetched {
+            folder: self.folder.clone(),
+            files,
+            _lock: folder,
+        })
     }
 
     fn lock(&self, folder: &File) -> Result<(), Trouble> {
@@ -196,11 +231,13 @@ impl<F: Fn()> Worker<F> {
         Ok(())
     }
 
-    /// Скачивает файл, сверяет сумму и только тогда даёт ему настоящее имя.
-    fn fetch(&mut self, file: &RemoteFile) -> Result<(), Trouble> {
+    /// Скачивает файл и сверяет сумму. Ответ — где он лежит.
+    fn fetch(&mut self, file: &RemoteFile) -> Result<PathBuf, Trouble> {
         let mut part = self.open_part(file)?;
         let mut failures = 0;
         while part.bytes < file.bytes {
+            // Попытка за попыткой без единого байта — тоже работа, а не молчание.
+            (self.on_change)();
             let before = part.bytes;
             match self.fetch_rest(file, &mut part) {
                 Ok(()) => {}
@@ -221,7 +258,7 @@ impl<F: Fn()> Worker<F> {
     }
 
     /// Открывает недокачанный файл и досчитывает сумму того, что в нём есть.
-    fn open_part(&self, file: &RemoteFile) -> Result<Part, Trouble> {
+    fn open_part(&mut self, file: &RemoteFile) -> Result<Part, Trouble> {
         let path = partial(&self.folder, file);
         let options = OpenOptions::new()
             .read(true)
@@ -242,6 +279,8 @@ impl<F: Fn()> Worker<F> {
             }
             sum.update(&chunk[..count]);
             bytes += count as u64;
+            // Сверять скачанные гигабайты долго.
+            self.report();
         }
         let mut part = Part {
             path,
@@ -296,15 +335,20 @@ impl<F: Fn()> Worker<F> {
             }
             part.append(&chunk[..count])?;
             self.shared.done.fetch_add(count as u64, Ordering::Relaxed);
-            if self.reported.elapsed() >= REPORT_EVERY {
-                self.reported = Instant::now();
-                (self.on_change)();
-            }
+            self.report();
         }
         Ok(())
     }
 
-    fn accept(&self, file: &RemoteFile, part: Part) -> Result<(), Trouble> {
+    /// Рассказывает о себе, но не слишком часто.
+    fn report(&mut self) {
+        if self.reported.elapsed() >= REPORT_EVERY {
+            self.reported = Instant::now();
+            (self.on_change)();
+        }
+    }
+
+    fn accept(&self, file: &RemoteFile, part: Part) -> Result<PathBuf, Trouble> {
         let sum: String = part
             .sum
             .finalize()
@@ -320,8 +364,7 @@ impl<F: Fn()> Worker<F> {
         // Имя обещает, что внутри всё на месте, поэтому сначала данные доходят до диска.
         let synced = part.file.sync_all();
         synced.map_err(|source| disk(&part.path, source))?;
-        let path = self.folder.join(&file.name);
-        fs::rename(&part.path, &path).map_err(|source| disk(&path, source))
+        Ok(part.path)
     }
 
     fn sleep(&self, pause: Duration) -> Result<(), Trouble> {

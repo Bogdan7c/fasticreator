@@ -167,6 +167,8 @@ impl Inside {
                 branch.editor.cancel_gesture_by(author);
             }
             self.spent.leave(hand);
+            // Готовый итог работы этого автора ждал, пока он отпустит.
+            self.hub.ring_for_overseers();
         }
     }
 

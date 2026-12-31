@@ -227,17 +227,19 @@ impl EditorApp {
             self.save.save_itself(now.autosaving());
         }
         if now.tracking != before.tracking {
-            self.tracking_network.follow_settings(&now.tracking);
+            self.tracking_network
+                .follow_settings(&now.tracking, &self.controller);
         }
         let models =
             |own: &WorkspaceSettings| (own.tracking.model.clone(), own.object_masks.model.clone());
         if models(&now) != models(before) {
             let (holder, edge) = models(&now);
-            self.objects
-                .follow_settings(holder.as_deref(), edge.as_deref());
+            let chosen = [holder.as_deref(), edge.as_deref()];
+            self.objects.follow_settings(chosen, &self.controller);
         }
         if now.speech_model != before.speech_model {
-            self.transcript.follow_settings(now.speech_model.as_deref());
+            let model = now.speech_model.as_deref();
+            self.transcript.follow_settings(model, &self.controller);
         }
         if now.black_box != before.black_box {
             self.black_box.apply(recorder_settings(&now.black_box));
