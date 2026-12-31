@@ -580,6 +580,37 @@ fn drafts_of_a_crashed_run_are_swept() {
     assert_eq!(place.files(), ["film.mp4"]);
 }
 
+/// Диск завис на уборке, а работы кончаются одна за другой. Поток у уборки один, и очередь к нему конечна: лишнее не копится, а остаётся следующему запуску.
+#[test]
+fn a_dead_disk_does_not_breed_threads() {
+    let place = Place::new("one-cleaner");
+    let book = place.book();
+    let dead = Gate::default();
+    let begun = Arc::<AtomicUsize>::default();
+    {
+        let (gate, begun) = (dead.clone(), Arc::clone(&begun));
+        book.before_chores(move || {
+            begun.fetch_add(1, Ordering::SeqCst);
+            gate.pass();
+        });
+    }
+    let done = Arc::<AtomicUsize>::default();
+    let all = 5_000;
+    for _ in 0..all {
+        let done = Arc::clone(&done);
+        book.aside(move || {
+            done.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    dead.wait_for_work();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(begun.load(Ordering::SeqCst), 1, "у каждого дела свой поток");
+    dead.open();
+    tidied(&book);
+    let done = done.load(Ordering::SeqCst);
+    assert!((1..all).contains(&done), "очередь без предела: {done}");
+}
+
 /// Программа ушла по-хорошему. На диск её книга при этом не ходит: зависни он, выход ждал бы его вечно. Страница остаётся без замка, и убирает её следующий запуск.
 #[test]
 fn a_book_is_closed_without_the_disk() {

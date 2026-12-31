@@ -22,6 +22,7 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
     },
     thread::Builder,
     time::{SystemTime, UNIX_EPOCH},
@@ -32,6 +33,8 @@ use std::{
 const DRAFT: &str = ".fasticreator-draft-";
 /// Сколько байт читать за раз, когда считают сумму.
 const CHUNK: usize = 1 << 20;
+/// Сколько дел стоит в очереди к уборке. Не настройка: это предел памяти, и до него доходит только мёртвый диск.
+const CHORES_KEPT: usize = 1_024;
 /// Файл, замок на котором держит живая программа.
 const LOCK: &str = "lock";
 /// Папка пометок о поставленном, но ещё не принятом.
@@ -52,8 +55,10 @@ struct Book {
     by_content: Mutex<HashMap<PathBuf, FileLook>>,
     /// Места, у которых прямо сейчас что-то делают.
     spots: Mutex<HashMap<PathBuf, Weak<Spot>>>,
-    /// Сколько дел с диском ещё делают в стороне.
-    chores: AtomicUsize,
+    /// Очередь к тому, кто убирает в стороне. Заводят его с первым делом, и живёт он, пока жива книга.
+    cleaner: Mutex<Option<SyncSender<Chore>>>,
+    /// Сколько дел с диском ещё не сделано.
+    chores: Arc<AtomicUsize>,
     /// Проверка стоит в начале каждого такого дела: так зависает диск.
     #[cfg(test)]
     before_chore: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -143,12 +148,30 @@ impl Spot {
 }
 
 /// Дело с диском в стороне.
-struct Chore(Arc<Book>);
+type Chore = Box<dyn FnOnce() + Send>;
 
-impl Drop for Chore {
-    fn drop(&mut self) {
-        self.0.chores.fetch_sub(1, Ordering::AcqRel);
+/// Несделанное дело: сделали его или бросили — его больше нет.
+struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    fn one_more(chores: &Arc<AtomicUsize>) -> Self {
+        chores.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(chores))
     }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Поток, который убирает. Уходит вместе с книгой.
+fn start_cleaner() -> io::Result<SyncSender<Chore>> {
+    let (cleaner, chores) = mpsc::sync_channel::<Chore>(CHORES_KEPT);
+    let thread = Builder::new().name("works-cleanup".to_owned());
+    thread.spawn(move || chores.iter().for_each(|chore| chore()))?;
+    Ok(cleaner)
 }
 
 impl DraftBook {
@@ -160,30 +183,46 @@ impl DraftBook {
             held: Mutex::default(),
             by_content: Mutex::default(),
             spots: Mutex::default(),
-            chores: AtomicUsize::new(0),
+            cleaner: Mutex::default(),
+            chores: Arc::default(),
             #[cfg(test)]
             before_chore: Mutex::default(),
         }))
     }
 
-    /// Делает это в стороне. Работа уже кончена, и ждать диска здесь некому: ни предел молчания, ни смотритель зависшего поверх неё не заметят. Своя
-    /// нить у каждого дела: одно, вставшее на мёртвом диске, не держит остальных. Не вышло или не успели — лишняя пометка безвредна, а лишний файл лучше пропавшего.
+    /// Делает это в стороне. Работа уже кончена, и ждать диска здесь некому: ни предел молчания, ни смотритель зависшего поверх неё не заметят. Поток у уборки
+    /// один, а очередь к нему конечна: диск, который перестал отвечать, не съест всю память и все потоки. Не влезло — остаётся, как есть: лишняя пометка безвредна и
+    /// достанется следующему запуску, а лишний файл лучше пропавшего.
     pub(super) fn aside(&self, chore: impl FnOnce() + Send + 'static) {
-        self.0.chores.fetch_add(1, Ordering::AcqRel);
-        let counted = Chore(Arc::clone(&self.0));
-        let thread = Builder::new().name("works-cleanup".to_owned());
-        let thread = thread.spawn(move || {
+        let counted = Counted::one_more(&self.0.chores);
+        #[cfg(test)]
+        let stop = lock(&self.0.before_chore).clone();
+        let chore: Chore = Box::new(move || {
             #[cfg(test)]
-            {
-                let stop = lock(&counted.0.before_chore).clone();
-                stop.iter().for_each(|stop| stop());
-            }
+            stop.iter().for_each(|stop| stop());
             chore();
             drop(counted);
         });
-        if let Err(error) = thread {
-            eprintln!("Лишнее на диске убрать некому: {error}");
-        }
+        let left = {
+            let mut cleaner = lock(&self.0.cleaner);
+            if cleaner.is_none() {
+                match start_cleaner() {
+                    Ok(new) => *cleaner = Some(new),
+                    Err(error) => eprintln!("Лишнее на диске убрать некому: {error}"),
+                }
+            }
+            let left = match &*cleaner {
+                Some(own) => own.try_send(chore).err(),
+                None => Some(TrySendError::Disconnected(chore)),
+            };
+            if matches!(left, Some(TrySendError::Disconnected(_))) {
+                // Того потока больше нет: следующему делу заведут новый.
+                *cleaner = None;
+            }
+            left
+        };
+        // Вместе с делом отпускают и пометку, а за ней стоит замок самой книги.
+        drop(left);
     }
 
     /// Все такие дела сделаны.
