@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -249,6 +249,30 @@ fn a_model_gets_its_name_from_the_one_who_ordered_it() {
     assert_eq!(server.asked().len(), 1);
 }
 
+/// Сервер отказывает раз за разом, и ни байта нет. Скачивание всё равно подаёт голос при каждой попытке: молчащего сочли бы зависшим.
+#[test]
+fn every_attempt_is_heard_even_without_a_byte() {
+    let busy = Manner::Status("503 Busy");
+    let server = Server::new(content(), vec![busy, busy, Manner::Honest]);
+    let model = model(&server);
+    let folder = Folder::new("attempts");
+    let store = Store::new(folder.0.clone());
+    let asked = Arc::clone(&server.asked);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let download = store.download(&model, {
+        let heard = Arc::clone(&heard);
+        move || heard.lock().unwrap().push(asked.lock().unwrap().len())
+    });
+    assert!(wait(&download.unwrap()).is_ok());
+    let heard = heard.lock().unwrap();
+    for attempt in 0..3 {
+        assert!(
+            heard.contains(&attempt),
+            "молчала попытка {attempt}: {heard:?}"
+        );
+    }
+}
+
 /// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.
 #[test]
 fn a_crashed_download_answers_too() {
@@ -256,9 +280,11 @@ fn a_crashed_download_answers_too() {
     let model = model(&server);
     let folder = Folder::new("crashed");
     let store = Store::new(folder.0.clone());
-    let has_crashed = AtomicBool::new(false);
+    // Первый раз зовут ещё до первого байта, второй — когда на диске уже что-то есть.
+    let calls = AtomicUsize::new(0);
     let download = store.download(&model, move || {
-        assert!(has_crashed.swap(true, Ordering::SeqCst), "так падает поток");
+        let is_second = calls.fetch_add(1, Ordering::SeqCst) == 1;
+        assert!(!is_second, "так падает поток");
     });
     let outcome = wait(&download.unwrap());
     assert!(matches!(outcome, Err(StoreError::Crashed)), "{outcome:?}");
