@@ -390,6 +390,8 @@ pub struct EditorApp {
     export_ui: ExportUiState,
     /// Просьба об экспорте, на которую ядро ещё не ответило.
     asked_export: Option<export_desk::AskedExport>,
+    /// Чем кончились видео, о которых человек ещё не узнал.
+    exports_report: crate::ui::export::ExportsReport,
     project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
@@ -617,7 +619,8 @@ impl EditorApp {
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
-        let exports = ExportDesk::new(services.exports, clients.exports_kept());
+        let gates = services.cache_care.gates().clone();
+        let exports = ExportDesk::new(services.exports, clients.exports_kept(), gates);
         let lent_card = Arc::<LentCard>::default();
         let models = ModelShelf::new(services.models);
         let (card, file) = (lent_card.clone(), home.clone());
@@ -822,6 +825,7 @@ impl EditorApp {
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
             asked_export: None,
+            exports_report: Default::default(),
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
@@ -903,10 +907,10 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.engine_ports.ahead().footage.forget_project();
-        self.engine_ports.ahead().frames.forget_project();
+        self.engine_ports
+            .ahead()
+            .opens(self.controller.project_turn());
         self.originals.close();
-        self.proxies.forget_project();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -2331,6 +2335,8 @@ mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
 mod provider_route_tests;

@@ -11,19 +11,23 @@ use crate::{
         ahead::frames::{FramesShelf, WhichFrames},
         cache_kind::CacheKind,
         frame_costs::{Footage, FrameCosts, SeenAs},
-        helper_channel::HelperFailure,
+        helper_channel::{HelperFailure, Skipped},
         refusal::EngineRefusal,
     },
     model::{
         clip_style::ClipStyle,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
-        project::{ClipSpec, Speed, TrackKind},
+        project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
         time::TimeRange,
     },
-    session::services::ahead::{
-        prepare::PREPARE,
-        told::{FRAMES, PROGRESS},
-        turns::Obstacles,
+    session::services::{
+        ahead::{
+            prepare::PREPARE,
+            told::{FRAMES, PROGRESS},
+            tries::TRY,
+            turns::Obstacles,
+        },
+        media::cache::CLEAR,
     },
     test_support::DirectEdits as _,
     workspace::ProxySettings,
@@ -80,7 +84,7 @@ impl Lab {
         self.ends(Ok(()));
     }
 
-    fn film_at(&self, number: usize) -> FramesTask {
+    pub(super) fn film_at(&self, number: usize) -> FramesTask {
         match self.waits_for(number) {
             CacheTask::Frames(task) => task,
             other => panic!("ждали кадров: {other:?}"),
@@ -88,17 +92,14 @@ impl Lab {
     }
 
     /// Помощник дописал кусок. Каким он вышел, говорит `print`: задание называет отпечаток не всегда.
-    fn renders(&self, task: &FramesTask, print: StackPrint) {
+    pub(super) fn renders(&self, task: &FramesTask, print: StackPrint) {
         self.puts(task.shelf, &task.order(print));
         self.ends(Ok(()));
     }
 
     fn puts(&self, shelf: FramesShelf, order: &StackOrder) {
-        let name = match shelf {
-            FramesShelf::Playback => "frames",
-            FramesShelf::Originals => "originals",
-        };
-        let folder = self.folder.path().join(name);
+        let folder = self.folder.path().join("cache");
+        let folder = folder.join(shelf.kind().folder());
         let folder = folder.join(format!("{:016x}", order.print.number()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("film"), "film").unwrap();
@@ -168,6 +169,152 @@ fn a_program_renders_a_range_without_a_window() {
     assert_eq!((task.part, task.shelf), (2, FramesShelf::Originals));
     lab.fails();
     assert_eq!(counts(&lab.row(job)), [0, 0, 1, 0]);
+}
+
+/// Между клипами пусто, и рисовать там нечего. Готовым такое место не называют: на полке ничего не прибавилось.
+#[test]
+fn an_empty_place_is_not_called_ready() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    let clips = lab.bench.document().tracks()[0].clips()[..2].to_vec();
+    lab.bench.person(EditorCommand::DeleteClips {
+        clips: clips.iter().map(|clip| clip.id()).collect(),
+        gap: GapPolicy::Keep,
+        links: LinkPolicy::PreserveLinks,
+    });
+    // Последний клип начинается с восьмой секунды, а до него теперь пусто.
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "2s"));
+    lab.film_at(1);
+    // Так отвечает помощник, когда соберёт монтаж и увидит, что рисовать нечего.
+    lab.ends(Err(Stop::Skipped(Skipped::Empty)));
+    let row = lab.row(job);
+    assert_eq!((&row["empty"], counts(&row)), (&json!(1), [0, 0, 0, 0]));
+}
+
+/// Кадру не хватает маски, а вырезать её никто не собирается. Ждать нечего, и готовым такой кусок не называют.
+#[test]
+fn what_nobody_counts_is_named_missing() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("1s", "2s"));
+    lab.film_at(1);
+    lab.ends(Err(Stop::Skipped(Skipped::TooEarly)));
+    assert_eq!(counts(&lab.row(job)), [0, 1, 0, 0]);
+    assert_eq!(lab.started(), 1);
+}
+
+/// Кеш полон, и рисовать отрезок некуда. Ждать можно и час, поэтому ждёт просьба, а не работа: помощник свободен для проб, а место появилось — отрезок рисуют без новой просьбы.
+#[test]
+fn a_range_waits_for_room_without_holding_the_helper() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.fills_cache(true);
+    let order = || {
+        lab.bench
+            .orders(lab.bench.owner, PREPARE, range("1s", "5s"))
+    };
+    let JobState::Done { result } = lab.bench.ended(order()) else {
+        panic!("просьба держит руку помощника");
+    };
+    let result = result.unwrap();
+    assert_eq!(result["waits_for"], json!("room"));
+    assert_eq!(
+        counts(result["prepared"].as_array().unwrap().last().unwrap()),
+        [0, 2, 0, 0]
+    );
+    let trying = lab.bench.orders(lab.bench.owner, TRY, json!({}));
+    assert!(matches!(lab.waits_for(1), CacheTask::Check { .. }));
+    lab.fails();
+    lab.bench.ended(trying);
+    lab.stays_with(1);
+
+    lab.fills_cache(false);
+    assert_eq!(lab.film_at(2).part, 0);
+    lab.ends(Ok(()));
+    assert_eq!(lab.film_at(3).part, 1);
+    lab.ends(Ok(()));
+    lab.stays_with(3);
+    until("просьба исполнена", || {
+        lab.reads("cache.waiting").is_empty()
+    });
+
+    // Снять её можно, пока она ждёт.
+    lab.fills_cache(true);
+    lab.bench.ended(order());
+    let waiting = lab.reads("cache.waiting");
+    assert_eq!(waiting[0]["waits_for"], json!("room"));
+    let forget = json!({ "request": waiting[0]["request"] });
+    let forgotten = lab
+        .bench
+        .orders(lab.bench.owner, "cache.forget", forget.clone());
+    assert!(matches!(lab.bench.ended(forgotten), JobState::Done { .. }));
+    lab.fills_cache(false);
+    lab.stays_with(3);
+    let again = lab.bench.orders(lab.bench.owner, "cache.forget", forget);
+    assert!(matches!(lab.bench.ended(again), JobState::Failed { .. }));
+}
+
+/// Первый кусок записали, а пока рисовали второй, полку очистили. Готовым называют только то, что лежит на ней в конце: стёртое рисуют снова.
+#[test]
+fn what_was_cleared_on_the_way_is_drawn_again() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    // Клип, который просит убрать шум, в отрезок не попал, и чистить его сейчас незачем.
+    lab.bench.chosen.lock().unwrap().ahead.in_background = false;
+    lab.shows();
+    let prints: Vec<_> = (0..2).map(|part| lab.print_of(part)).collect();
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "5s"));
+    lab.renders(&lab.film_at(1), prints[0]);
+    let second = lab.film_at(2);
+    let clear = json!({ "kinds": ["frames"] });
+    let clearing = lab.bench.orders(lab.bench.owner, CLEAR, clear);
+    assert!(matches!(lab.bench.ended(clearing), JobState::Done { .. }));
+    lab.renders(&second, prints[1]);
+    let again = lab.film_at(3);
+    assert_eq!((again.part, again.print()), (0, Some(prints[0])));
+    lab.renders(&again, prints[0]);
+    assert_eq!(counts(&lab.row(job)), [2, 0, 0, 0]);
+    assert!(prints.iter().all(|print| {
+        let shelves = lab.known().frames.shelves();
+        shelves.playback.has(*print)
+    }));
+}
+
+/// Место кончилось посреди отрезка, а перед этим полку успели очистить. И здесь готовым зовут только то, что на ней лежит.
+#[test]
+fn a_range_that_waits_for_room_counts_what_lies_on_the_shelf() {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.bench.chosen.lock().unwrap().ahead.in_background = false;
+    lab.shows();
+    let prints: Vec<_> = (0..2).map(|part| lab.print_of(part)).collect();
+    let job = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("0s", "9s"));
+    lab.gets_clean(1);
+    lab.renders(&lab.film_at(2), prints[0]);
+    let second = lab.film_at(3);
+    let clear = json!({ "kinds": ["frames"] });
+    let clearing = lab.bench.orders(lab.bench.owner, CLEAR, clear);
+    assert!(matches!(lab.bench.ended(clearing), JobState::Done { .. }));
+    lab.fills_cache(true);
+    lab.renders(&second, prints[1]);
+    assert_eq!(counts(&lab.row(job)), [1, 2, 0, 0]);
+
+    lab.fills_cache(false);
+    let mut drawn = [4, 5].map(|number| {
+        let task = lab.film_at(number);
+        lab.renders(&task, task.print().unwrap_or(prints[0]));
+        task.part
+    });
+    drawn.sort_unstable();
+    assert_eq!(drawn, [0, 2], "стёртое и недостающее");
 }
 
 /// Отрезка в монтаже нет, готовые кадры выключены, такого монтажа не бывает: отказывают сразу и по имени.

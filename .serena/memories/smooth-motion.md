@@ -8,6 +8,6 @@ Human-readable: `docs/video-networks.md` (scope decided by the owner: only netwo
 - `FrameFill::{Repeat, Blend, Smooth(SmoothShelf)}` in the engine, `speed_curve::FrameFill` in the document (file field `frames`). Until a frame is ready neighbours are blended.
 - Drawn from cleaned footage when the clip asks for it: `SmoothPart.clean: Option<CleanMark>`; the desk waits for clean parts (`mem:noise`).
 - App: `[smooth_motion]` = `workspace/smooth.rs::SmoothSettings`; `engine/smooth_frames.rs::SmoothRecipe` travels to the helpers (`OpenMontage`, `ExportTask`); `Shelves::smooth`; `CacheKind::SmoothFrames`; `CacheTask::Smooth`; `app/footage_desk.rs` (needs, progress, next part), run by `cache_desk`. `playback_bridge` refreshes the picture when the shelf `edition` changes. `state/prepared.rs::PreparedView` is shared with stabilisation edges.
-- Export sets `timeline.frame_rate` to the file rate, draws what is missing in separate helper processes; a failure leaves blending and does not break export.
+- Export sets `timeline.frame_rate` to the file rate, draws what is missing in separate helper processes; a failure leaves blending and does not break export; the clips are named (`export/shortfall.rs`).
 - UI: "Frames" row in Speed (`ui/inspector/timing.rs`): at unusual speed Repeat/Blend/Smooth, at normal speed Repeat/Smooth only if the file has fewer frames per second than the project.
 - Tests: `neural between::`, `media-engine smooth::`, `app::footage_desk::smooth_tests`; real files through `FASTICREATOR_BETWEEN`, `FASTICREATOR_STRIP`.

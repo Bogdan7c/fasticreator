@@ -25,9 +25,10 @@ impl EditorApp {
         self.playback.set_detail_look(detail.look());
         self.playback.set_smooth_look(smooth);
         let shelves = self.playback.shelves();
-        let montage = self.playback.document_montage().map(|(montage, _)| montage);
+        let montage = self.playback.document_montage();
+        let seen = montage.map(|(montage, _)| (montage, self.controller.document()));
         let known = &self.engine_ports.ahead().footage;
-        known.seek(montage, shelves, style.format);
+        known.seek(seen, shelves, style.format);
     }
 
     /// Что сказать под настройками выделенного клипа.
@@ -47,7 +48,11 @@ impl EditorApp {
             return PreparedView::Settled;
         };
         if state.is_hopeless {
-            return PreparedView::Failed;
+            return if state.share > 0.0 {
+                PreparedView::PartlyFailed
+            } else {
+                PreparedView::Failed
+            };
         }
         let running = known.preparing.running();
         let in_background = self.workspace.settings().render_cache.in_background;

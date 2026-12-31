@@ -5,7 +5,7 @@
 use super::{
     Outcome, Refusal,
     process::PATIENCE,
-    records::{Record, Records},
+    records::{Attempt, Record, Records},
 };
 use crate::helper_channel::end_now;
 use effect_catalog::{Effect, EffectFiles};
@@ -21,11 +21,13 @@ use std::{collections::BTreeMap, process::ExitCode, sync::Arc};
 pub(super) struct TrialTask {
     description: String,
     shaders: BTreeMap<String, String>,
+    /// Чьей меткой пометить начало.
+    attempt: Attempt,
     pub(super) records: Records,
 }
 
 impl TrialTask {
-    pub(super) fn new(effect: &Effect, records: Records) -> Self {
+    pub(super) fn new(effect: &Effect, attempt: Attempt, records: Records) -> Self {
         let files = effect.files();
         let shaders = files.shaders.iter();
         Self {
@@ -33,6 +35,7 @@ impl TrialTask {
             shaders: shaders
                 .map(|(name, text)| (name.clone(), text.as_ref().to_owned()))
                 .collect(),
+            attempt,
             records,
         }
     }
@@ -76,13 +79,16 @@ pub(super) fn perform(task: &TrialTask) -> Result<(), String> {
     let fingerprint = effect.fingerprint();
     let text = |error: std::io::Error| error.to_string();
     let _lock = task.records.lock().map_err(text)?;
-    if let Some(Record::Finished(_)) = task.records.read(fingerprint).map_err(text)? {
+    match task.records.read(fingerprint).map_err(text)? {
         // Пока ждали очереди, тот же эффект проверил другой помощник.
-        return Ok(());
+        Some(Record::Finished(_)) => return Ok(()),
+        // Или начал и сорвался. Что об этом думать, решает окно, а эффект, который роняет помощников, второй раз не запускают.
+        Some(Record::Started(_)) => return Err("another check has left its mark".to_owned()),
+        None => {}
     }
     let gpu = Gpu::headless(Validation::from_environment()).map_err(|error| error.to_string())?;
     task.records
-        .write(fingerprint, &Record::Started)
+        .write(fingerprint, &Record::Started(task.attempt))
         .map_err(text)?;
     let outcome = match try_out(&gpu, &effect) {
         Ok(cost) => Outcome::Passed(cost),

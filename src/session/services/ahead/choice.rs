@@ -37,6 +37,8 @@ pub(super) struct Choice<'a> {
     pub known: &'a KnownAhead,
     pub rules: AheadRules,
     pub obstacles: Obstacles,
+    /// Кеш полон, и убирать из него больше нечего.
+    pub is_cache_full: bool,
     pub drops: Option<Drops>,
     pub playhead: MediaTime,
 }
@@ -86,7 +88,7 @@ impl Choice<'_> {
         if has_to_wait {
             return Vec::new();
         }
-        let mut pieces = if obstacles.is_cache_full {
+        let mut pieces = if self.is_cache_full {
             Vec::new()
         } else {
             self.footage()
@@ -99,7 +101,7 @@ impl Choice<'_> {
             // Остальное уступает проверке, даже пока она сама ждёт файлов.
             return pieces;
         }
-        if obstacles.is_cache_full {
+        if self.is_cache_full {
             return pieces;
         }
         // Чего не хватает файлам, ещё считают: начатый замер или копия задержали бы их.
@@ -121,9 +123,7 @@ impl Choice<'_> {
     /// Готовят ли ещё файлы, по которым рисуют кадры. Пока это считают, думают, что готовят.
     fn awaits_footage(&self) -> bool {
         let plan = self.known.footage.settled();
-        self.improves_footage()
-            && !self.obstacles.is_cache_full
-            && plan.is_none_or(|plan| plan.has_work())
+        self.improves_footage() && !self.is_cache_full && plan.is_none_or(|plan| plan.has_work())
     }
 
     /// Пока открыты настройки, копий не пишут, и ждать их нечего.
@@ -133,7 +133,7 @@ impl Choice<'_> {
     }
 
     fn footage(&self) -> Vec<Piece> {
-        let plan = self.known.footage.of_shown();
+        let plan = self.known.footage.settled_of_shown();
         let plan = plan.filter(|_| self.improves_footage());
         let Some((plan, format)) = plan.and_then(|plan| {
             let format = plan.format()?;
@@ -161,7 +161,7 @@ impl Choice<'_> {
     }
 
     fn copies(&self) -> Vec<Piece> {
-        let Some(plan) = self.known.proxies.of_shown() else {
+        let Some(plan) = self.known.proxies.settled_of_shown() else {
             return Vec::new();
         };
         let jobs = plan.in_order(self.playhead).into_iter();

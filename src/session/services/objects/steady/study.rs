@@ -6,22 +6,28 @@
 //! Дела у неё два. Измерить движение долго, зато зависит оно только от файла. Придумать по замеру путь — мгновение, и делают это на каждый шаг ползунка. Поэтому у замера своё
 //! имя, и ползунок его не бросает: сменилась сила — сменилось только второе.
 //!
+//! Считают то, что одинаково, один раз, а отвечают каждому, кто спросил. Две ветки с разной силой у штатива ждут одного пути: сила для него ничего не значит. Пришла такая
+//! ветка, когда ответ уже есть, — ей его просто рассказывают.
+//!
+//! Ответу перестают верить, когда очистили кеш или легли края, которых не хватало. Прежний путь тогда остаётся на экране, но не последним словом: подтвердить по нему правку
+//! нельзя, пока не посчитают новый.
+//!
 //! Показу она не уступает: без пути клип не показать таким, каким он выйдет.
 use super::{
     KnownSteady, Student,
-    known::{OwnStudy, Print},
+    known::{Named, Outcome, OwnStudy, Print, is_told},
     progress::PathNumbers,
 };
 use crate::{
     engine::{
         ports::input,
-        steady_making::{SteadyAsk, picture_of},
+        steady_making::{PrintedAsk, SteadyAsk, picture_of},
     },
     model::{
         ids::{ClipId, MediaId},
         knowledge::{Knowledge, Question, Told},
         project::Project,
-        steadiness::{SteadyOrder, SteadyQuestion},
+        steadiness::{SteadyOrder, SteadyPicture, SteadyQuestion},
     },
     session::works::{
         craft::{
@@ -36,7 +42,7 @@ use crate::{
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
 use media_engine::{
     error::EngineError,
-    steady::{Filmed, Steadied, SteadyBy, Studied},
+    steady::{Filmed, Steadied, SteadyBy},
 };
 use operations::{
     reasons::CLIP_NOT_FOUND,
@@ -49,7 +55,11 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    sync::Arc,
+};
 
 pub const STUDY: &str = "stabilize.study";
 
@@ -64,7 +74,7 @@ pub struct StudyInput {
 }
 
 pub struct StudyErrand {
-    ask: SteadyAsk,
+    ask: PrintedAsk,
     task: Task,
     frozen: Frozen,
     whose: Whose,
@@ -75,7 +85,14 @@ enum Task {
     /// Только измерить это движение: путь придумают следующим делом.
     Measure(Print, Filmed),
     Answer,
+    /// Ответ уже есть, но спросили о нём не все: рассказать остальным.
+    Tell(Outcome),
+    /// Этим ответам больше не верят. Пока считают новый, они годятся только для показа.
+    Doubt(Vec<News>),
 }
+
+/// Что документ узнает: вопрос и ответ на него.
+type News = (SteadyQuestion, Told<SteadyPicture>);
 
 /// Кому это понадобилось.
 enum Whose {
@@ -134,11 +151,33 @@ enum Turn {
     Elsewhere,
 }
 
+/// Одно дело и все, кому оно нужно.
 struct Need<'a> {
     turn: Turn,
+    ask: PrintedAsk,
+    /// Пустым не бывает: первым стоит тот, из-за кого о деле узнали.
+    askers: Vec<Asker<'a>>,
+}
+
+struct Asker<'a> {
     frozen: &'a Frozen,
-    ask: SteadyAsk,
-    print: Print,
+    question: SteadyQuestion,
+}
+
+impl<'a> Asker<'a> {
+    /// Что ему ответили окончательно: внешнее `None` — ещё ничего, внутреннее — убрать тряску не вышло.
+    fn told(&self) -> Option<Option<&'a SteadyPicture>> {
+        self.frozen
+            .knowledge
+            .steady_pictures()
+            .settled(&self.question)
+    }
+
+    /// Показывать можно и дальше, верить — уже нет. Не вышло — и показывать нечего.
+    fn doubt(&self) -> Option<News> {
+        let told = self.told()?.cloned().map_or(Told::NotReady, Told::Rough);
+        Some((self.question.clone(), told))
+    }
 }
 
 impl Craft for Study {
@@ -179,7 +218,7 @@ impl Craft for Study {
     ) -> Result<Ordered<StudyErrand>, Refusal> {
         let frozen = asking.frozen()?;
         let errand = StudyErrand {
-            ask: ask_of(&frozen, input.clip)??,
+            ask: ask_of(&frozen, input.clip)??.into(),
             task: Task::Answer,
             frozen: frozen.clone(),
             whose: Whose::Asked,
@@ -187,51 +226,79 @@ impl Craft for Study {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Сначала пути, которым осталось мгновение, потом замеры. И в тех и в других первыми — те, которых ждёт чья-то правка, за ними то, что под рукой и на экране.
+    /// Сначала то, что уже известно, потом пути, которым осталось мгновение, потом замеры. Везде первыми — те, которых ждёт чья-то правка, за ними то, что под рукой и на экране.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, StudyErrand>> {
         let steady = now.memory.objects.steady();
         let needs = needs_now(now);
-        let asks: Vec<_> = needs.iter().map(|need| &need.ask).collect();
-        steady.names(now.open.project, &asks);
-        if steady.lacks_card() {
-            return Vec::new();
-        }
-        let every: Arc<[_]> = asks.iter().map(|ask| ask.question.clone()).collect();
-        let era = steady.era();
-        let (mut answers, mut motions) = (Vec::new(), Vec::new());
+        steady.names(now.open.project, needs.iter().map(Need::named).collect());
+        let askers = needs.iter().flat_map(|need| &need.askers);
+        let every: Arc<[_]> = askers.map(|asker| asker.question.clone()).collect();
+        // Полку очистили или карты не нашлось — попытка уже другая.
+        let tries = format!("{}-{}", steady.era(), steady.card_refusals());
+        let (mut news, mut answers, mut motions) = (Vec::new(), Vec::new(), Vec::new());
         let mut measured = HashSet::new();
         for need in needs {
-            let known = need.frozen.knowledge.steady_pictures();
-            let told = known.settled(&need.ask.question);
-            if told.is_some_and(|told| steady.is_fresh(need.print, told)) {
-                continue;
-            }
-            let motion = need.ask.motion().zip(filmed(&need.ask));
-            let motion = motion.filter(|(motion, _)| !steady.is_measured(*motion));
+            let print = need.ask.print();
             let whose = Whose::Own {
                 is_in_hand: need.turn == Turn::InHand,
                 every: Arc::clone(&every),
             };
+            let attempt = format!("{print:016x}-{tries}-{}", steady.turn_of(print));
+            if let Some(outcome) = steady.fresh(print) {
+                let is_untold = |asker: &&Asker<'_>| !is_told(&outcome, asker.told());
+                let untold: Vec<_> = need.askers.iter().filter(is_untold).collect();
+                if let Some(first) = untold.first() {
+                    let key = format!("tell-{attempt}-{:016x}", mark_of(&untold));
+                    news.push(need.wanted(first.frozen, key, Task::Tell(outcome), whose));
+                }
+                continue;
+            }
+            // Пересчитывать всё равно не на чем: прежний ответ остаётся последним словом.
+            if steady.lacks_card() {
+                continue;
+            }
+            let doubted = need.askers.iter().filter(|asker| asker.told().is_some());
+            let doubted: Vec<_> = doubted.collect();
+            if let Some(first) = doubted.first() {
+                let key = format!("doubt-{attempt}-{:016x}", mark_of(&doubted));
+                let earlier = doubted.iter().filter_map(|asker| asker.doubt()).collect();
+                news.push(need.wanted(first.frozen, key, Task::Doubt(earlier), whose));
+                continue;
+            }
+            let first = need.askers[0].frozen;
+            let motion = need.ask.motion().zip(filmed(&need.ask));
+            let motion = motion.filter(|(motion, _)| !steady.is_measured(*motion));
             if let Some((motion, filmed)) = motion {
                 // Одно и то же движение ждут и разные просьбы: мерят его один раз.
                 if measured.insert(motion) {
-                    let key = format!("measure-{motion:016x}-{era}");
+                    let key = format!("measure-{motion:016x}-{tries}");
                     let task = Task::Measure(motion, filmed);
-                    motions.push(need.wanted(key, task, whose));
+                    motions.push(need.wanted(first, key, task, whose));
                 }
             } else {
-                let turn = steady.turn_of(need.print);
-                let key = format!("answer-{:016x}-{era}-{turn}", need.print);
-                answers.push(need.wanted(key, Task::Answer, whose));
+                let key = format!("answer-{attempt}");
+                answers.push(need.wanted(first, key, Task::Answer, whose));
             }
         }
-        answers.extend(motions);
-        answers
+        news.into_iter().chain(answers).chain(motions).collect()
     }
 
-    /// Вход — сама просьба вместе с путём предмета, который держат, и файл. Остальной монтаж вправе меняться.
+    /// Вход пути — сама просьба вместе с местами предмета, который держат, и файл. Вход замера — только файл, профиль и отрезок: ползунок и другой способ его не роняют. Остальной
+    /// монтаж вправе меняться.
     fn inputs(&self, errand: &StudyErrand, document: &Project, _: &Knowledge) -> Inputs {
-        let StudyErrand { ask, whose, .. } = errand;
+        let StudyErrand {
+            ask, task, whose, ..
+        } = errand;
+        let (name, own) = match task {
+            Task::Measure(motion, _) => ("motion", *motion),
+            _ => ("path", ask.print()),
+        };
+        let is_needed = |other: &SteadyAsk| match (task, whose) {
+            (Task::Measure(..), _) => other.motion() == Some(own),
+            // Программе отвечают именно о том, о чём она просила, а служба — всем, кто ждёт того же пути.
+            (_, Whose::Asked) => other.question == *ask.question(),
+            (_, Whose::Own { .. }) => other.print() == own,
+        };
         // Того, что под рукой, в документе и не искали: отпустят не там — ответ не понадобится, и только.
         let is_in_hand = matches!(
             whose,
@@ -240,38 +307,37 @@ impl Craft for Study {
                 ..
             }
         );
-        let is_asked = is_in_hand || document.steady_questions().contains(&ask.question);
-        let own = is_asked.then(|| ("path".to_owned(), ask.print()));
-        Inputs::of(own).with_files(document.media_source(ask.question.order.source))
+        let source = ask.question().order.source;
+        let is_asked =
+            is_in_hand || SteadyAsk::all_about(document, source).any(|other| is_needed(&other));
+        let own = is_asked.then(|| (name.to_owned(), own));
+        Inputs::of(own).with_files(document.media_source(source))
     }
 
     fn make(&self, errand: &StudyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let own = &underway.tools().objects;
         let steady = own.memory.steady();
+        match &errand.task {
+            Task::Tell(outcome) => return Ok(errand.answered(steady, outcome)),
+            Task::Doubt(earlier) => {
+                let told = Map::from_iter([errand.file(), ("doubted".to_owned(), json!(true))]);
+                return Ok(errand.learned(earlier.clone(), told));
+            }
+            Task::Measure(..) | Task::Answer => {}
+        }
+        let visit = steady.card_visit();
         let student = (own.means.steady)(underway);
-        let mut student = student.inspect_err(|_| steady.has_no_card())?;
-        let print = errand.ask.print();
-        let (path, told) = match &errand.task {
-            Task::Measure(motion, filmed) => {
-                let mut work = steady.begin(*motion);
-                let measured = measure(&mut *student, (*motion, filmed), &mut work, underway);
-                is_over(&measured)?;
-                return Ok(Made::told(errand.told(measured.err().as_ref())));
-            }
-            Task::Answer => {
-                let mut work = steady.begin(print);
-                let studied = errand.studied(&mut *student, (steady, &mut work), underway);
-                is_over(&studied)?;
-                let mut told = errand.told(studied.as_ref().err());
-                let path = studied.as_ref().ok().map(|own| Arc::clone(&own.steadied));
-                if let Some(path) = &path {
-                    told.insert("path".to_owned(), json!(numbers_of(path)));
-                }
-                work.answered(print, studied);
-                (path, told)
-            }
-        };
-        Ok(errand.learned(path, told))
+        let mut student = student.inspect_err(|_| steady.has_no_card(visit))?;
+        if let Task::Measure(motion, filmed) = &errand.task {
+            let mut work = steady.begin(*motion);
+            let measured = measure(&mut *student, (*motion, filmed), &mut work, underway);
+            is_over(&measured)?;
+            return Ok(Made::told(errand.told(measured.err().as_ref())));
+        }
+        let mut work = steady.begin(errand.ask.print());
+        let outcome = errand.studied(&mut *student, (steady, &mut work), underway);
+        is_over(&outcome)?;
+        Ok(errand.answered(steady, &outcome))
     }
 
     fn readings(&self) -> Vec<Telling> {
@@ -288,7 +354,7 @@ impl Craft for Study {
     }
 }
 
-/// Всё, о чём просят открытые ветки и рука, каждое один раз и по очереди.
+/// Всё, о чём просят открытые ветки и рука, по очереди: каждое дело один раз и вместе со всеми, кто его ждёт.
 fn needs_now<'a>(now: &Situation<'a>) -> Vec<Need<'a>> {
     let documents = &now.open.documents;
     let is_shown = |frozen: &Frozen| frozen.variant == now.open.shown;
@@ -314,28 +380,60 @@ fn needs_now<'a>(now: &Situation<'a>) -> Vec<Need<'a>> {
                 if (*source, *span) == (own.source, own.span))
         })
     };
-    // То, что есть и в документе, рука не присваивает: его входы сверяют с документом.
-    let needs = documents.iter().flat_map(of_document).chain(in_hand);
-    let needs = needs.map(|(turn, frozen, ask)| Need {
-        turn: if turn != Turn::InHand && is_awaited(&ask) {
-            Turn::Awaited
-        } else {
-            turn
-        },
-        frozen,
-        print: ask.print(),
-        ask,
-    });
-    let mut known = HashSet::new();
-    let mut needs: Vec<_> = needs.filter(|need| known.insert(need.print)).collect();
+    let mut needs: Vec<Need<'a>> = Vec::new();
+    let mut places = HashMap::new();
+    for (turn, frozen, ask) in documents.iter().flat_map(of_document).chain(in_hand) {
+        let is_awaited = turn != Turn::InHand && is_awaited(&ask);
+        let turn = if is_awaited { Turn::Awaited } else { turn };
+        let asker = Asker {
+            frozen,
+            question: ask.question.clone(),
+        };
+        let ask = PrintedAsk::from(ask);
+        let place = *places.entry(ask.print()).or_insert(needs.len());
+        let Some(need) = needs.get_mut(place) else {
+            let askers = vec![asker];
+            needs.push(Need { turn, ask, askers });
+            continue;
+        };
+        // То, что есть и в документе, рука не присваивает: его входы сверяют с документом.
+        if turn != Turn::InHand {
+            need.turn = need.turn.min(turn);
+        }
+        need.askers.push(asker);
+    }
     // Сортировка устойчивая: остальные остаются в порядке монтажа.
     needs.sort_by_key(|need| need.turn);
     needs
 }
 
-impl<'a> Need<'a> {
-    fn wanted(self, key: String, task: Task, whose: Whose) -> Wanted<'a, StudyErrand> {
-        let Self { frozen, ask, .. } = self;
+/// Кому рассказывают. Спросил ещё кто-то — рассказ уже другой, и прежний его не заменит.
+fn mark_of(askers: &[&Asker<'_>]) -> u64 {
+    let mut mark = DefaultHasher::new();
+    for asker in askers {
+        format!("{:?}", asker.question).hash(&mut mark);
+    }
+    mark.finish()
+}
+
+impl Need<'_> {
+    fn named(&self) -> Named {
+        Named {
+            print: self.ask.print(),
+            motion: self.ask.motion(),
+            questions: self.askers.iter().map(|own| own.question.clone()).collect(),
+        }
+    }
+
+    /// Дело для этой ветки: по её документу его и сверяют, и отвечают.
+    fn wanted<'a>(
+        &self,
+        frozen: &'a Frozen,
+        key: String,
+        task: Task,
+        whose: Whose,
+    ) -> Wanted<'a, StudyErrand> {
+        let ask = self.ask.clone();
         Wanted::new(key, move || {
             let errand = StudyErrand {
                 ask,
@@ -355,7 +453,7 @@ impl StudyErrand {
         student: &mut dyn Student,
         (steady, work): (&KnownSteady, &mut OwnStudy),
         underway: &Underway<'_>,
-    ) -> Result<Studied, EngineError> {
+    ) -> Outcome {
         let motion = self.ask.motion().zip(filmed(&self.ask));
         match (motion, &self.whose) {
             (Some((motion, filmed)), Whose::Asked) => {
@@ -363,22 +461,33 @@ impl StudyErrand {
             }
             (Some((motion, _)), Whose::Own { .. }) => {
                 if let Some(failure) = steady.why_not_measured(motion) {
+                    work.answered(self.ask.print(), Err(failure.clone()));
                     return Err(failure);
                 }
             }
             (None, _) => {}
         }
         let mut watch = |share| goes_on(work, underway, share);
-        let studied = student.answer(&self.ask.need, &mut watch);
+        let studied = student.answer(self.ask.need(), &mut watch);
         tell_owner(studied.as_ref().err());
-        studied
+        let outcome = studied.as_ref().map(|own| Arc::clone(&own.steadied));
+        let outcome = outcome.map_err(Clone::clone);
+        // Велели бросить — это не итог.
+        if outcome != Err(EngineError::Cancelled) {
+            work.answered(self.ask.print(), studied);
+        }
+        outcome
+    }
+
+    fn file(&self) -> (String, Value) {
+        let source: MediaId = self.ask.question().order.source;
+        ("media".to_owned(), json!(source.name()))
     }
 
     /// Рассказ: о каком файле речь и вышло ли.
     fn told(&self, failure: Option<&EngineError>) -> Map<String, Value> {
-        let source: MediaId = self.ask.question.order.source;
         let mut told = Map::from_iter([
-            ("media".to_owned(), json!(source.name())),
+            self.file(),
             ("studied".to_owned(), json!(failure.is_none())),
         ]);
         let refusal =
@@ -387,16 +496,38 @@ impl StudyErrand {
         told
     }
 
-    /// Ответ, который узнаёт документ. `None` — убрать тряску не вышло: клип показывают, как он снят.
-    fn learned(&self, path: Option<Arc<Steadied>>, told: Map<String, Value>) -> Made {
+    /// Ответ для всех, кто спрашивает о том же прямо сейчас: пока считали, вопросов могло стать больше.
+    fn answered(&self, steady: &KnownSteady, outcome: &Outcome) -> Made {
+        let mut askers = steady.askers_of(self.ask.print());
+        if !askers.contains(self.ask.question()) {
+            askers.push(self.ask.question().clone());
+        }
+        let picture = outcome
+            .as_ref()
+            .ok()
+            .map(|path| picture_of(Arc::clone(path)));
+        let news = askers.into_iter();
+        let news = news.map(|question| (question, Told::Exact(picture.clone())));
+        let mut told = self.told(outcome.as_ref().err());
+        if let Ok(path) = outcome {
+            told.insert("path".to_owned(), json!(numbers_of(path)));
+        }
+        self.learned(news.collect(), told)
+    }
+
+    /// Документ узнаёт эти новости.
+    fn learned(&self, news: Vec<News>, told: Map<String, Value>) -> Made {
         let seen = &self.frozen.knowledge;
-        let answer = Told::Exact(path.map(picture_of));
-        let pictures = seen.steady_pictures();
-        let pictures = pictures.with(self.ask.question.clone(), answer);
+        let questions: Vec<_> = news.iter().map(|(question, _)| question.clone()).collect();
+        let known = seen.steady_pictures().clone();
+        let pictures = news
+            .into_iter()
+            .fold(known, |known, (question, told)| known.with(question, told));
         let pictures = match &self.whose {
             // О том, что нужно остальным, просьба не знает.
             Whose::Asked => pictures,
-            Whose::Own { every, .. } => pictures.only_for(every),
+            // Кто спросил уже после заказа, в его списке не стоит.
+            Whose::Own { every, .. } => pictures.only_for(&[every, &*questions].concat()),
         };
         Made::learned(Answers {
             seen: seen.clone(),
@@ -437,8 +568,8 @@ fn is_over<T>(outcome: &Result<T, EngineError>) -> Result<(), Refusal> {
 }
 
 /// Что надо измерить по кадрам. `None` — нечего: где был предмет, уже известно.
-fn filmed(ask: &SteadyAsk) -> Option<Filmed> {
-    match &ask.need.by {
+fn filmed(ask: &PrintedAsk) -> Option<Filmed> {
+    match &ask.need().by {
         SteadyBy::Camera(filmed) => Some(filmed.clone()),
         SteadyBy::Object { .. } => None,
     }

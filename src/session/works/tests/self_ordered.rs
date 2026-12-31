@@ -35,6 +35,26 @@ impl Bench {
         bench
     }
 
+    /// Заводит ветку от главной.
+    pub(super) fn branch(&self, name: &str) -> VariantId {
+        let input = json!({ "name": name, "parent": 1 });
+        let made = self.acts(self.owner, "variant.make", input).unwrap();
+        VariantId(made["id"].as_u64().unwrap())
+    }
+
+    pub(super) fn removes(&self, variant: VariantId) {
+        let documents = self.host.everywhere().documents;
+        let known = documents.iter().find(|own| own.variant == variant);
+        let input = json!({ "variant": variant.0, "at": known.unwrap().revision.0 });
+        self.acts(self.owner, "variant.remove", input).unwrap();
+    }
+
+    /// Дальше человек правит эту ветку.
+    pub(super) fn goes_to(&self, variant: VariantId) {
+        let input = json!({ "variant": variant.0 });
+        self.acts(self.owner, "variant.choose", input).unwrap();
+    }
+
     fn stock(&self) -> &Stock {
         &self.stock
     }
@@ -58,7 +78,12 @@ impl Bench {
     fn until(&self, what: &str, is_so: impl Fn(&Stock) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !is_so(&self.stock) {
-            assert!(Instant::now() < deadline, "не дождались: {what}");
+            assert!(
+                Instant::now() < deadline,
+                "не дождались: {what}; начато {:?}, брошено {:?}",
+                self.begun(),
+                self.stock.left.lock().unwrap()
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -312,6 +337,56 @@ fn another_project_begins_from_nothing() {
     bench.edits_beside(1);
     bench.is_asked_about_now();
     assert_eq!(bench.begun().len(), 5);
+}
+
+/// Ветку, для которой взялись, убрали. Само дело тут ни при чём: пока оно нужно хоть кому-то, за него берутся снова, каждый раз для живой ветки. Не нужно никому — не берутся.
+#[test]
+fn a_branch_that_is_gone_does_not_take_its_work_along() {
+    let bench = Bench::stocking(0);
+    let stock = bench.stock();
+    let mut others = ["One", "Two", "Three"]
+        .map(|name| bench.branch(name))
+        .to_vec();
+    stock.holds.store(true, Ordering::SeqCst);
+    stock.is_for_newest.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    let begun = |count: usize| {
+        bench.until("дела", |stock| {
+            stock.begun.lock().unwrap().len() == count
+        });
+        bench.until("ухода от прежнего", |stock| {
+            stock.left.lock().unwrap().len() == count - 1
+        });
+    };
+    // Для которой взялись, знает только сама служба: круг мог начаться раньше, чем завели последнюю.
+    let customer = || *stock.customers.lock().unwrap().last().unwrap();
+    begun(1);
+    for number in 2..4 {
+        let gone = customer();
+        bench.removes(gone);
+        others.retain(|own| *own != gone);
+        begun(number);
+        assert!(others.contains(&customer()), "взялись не для живой ветки");
+    }
+    // Последняя уходит, когда дело не нужно уже никому.
+    stock.urgent.lock().unwrap().push("nothing");
+    bench.removes(customer());
+    bench.until("ухода", |stock| stock.left.lock().unwrap().len() == 3);
+    for number in 1..5 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun(), named(&["voice"; 3]));
+    stock.urgent.lock().unwrap().clear();
+    stock.holds.store(false, Ordering::SeqCst);
+    bench.edits_beside(5);
+    bench.until("конца", |stock| stock.begun.lock().unwrap().len() == 4);
+    bench.quiet(STOCK);
+    for number in 6..10 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun(), named(&["voice"; 4]), "сделанное повторяют");
 }
 
 /// Служба падает, решая, чего ей не хватает. Остальных это не касается, а её не спрашивают до следующего проекта или пока не попросят попробовать снова: упала бы после каждой

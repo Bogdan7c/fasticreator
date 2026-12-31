@@ -4,7 +4,7 @@ use crate::model::project::Project;
 use crate::model::settings::{FrameRate, FrameSize};
 use crate::model::time::TimeRange;
 use media_engine::{
-    export::{FolderMark, IfTaken, Publishing},
+    export::{FolderMark, Publishing},
     reshape::SpareSpace,
 };
 use property::Id;
@@ -209,6 +209,14 @@ pub enum ExportValidationError {
     FolderChanged,
 }
 
+/// Стоит ли монтаж на этом файле: путь к нему уже раскрыт. Ходит на диск: под другим именем файл может быть тем же самым.
+pub(crate) fn stands_on(project: &Project, existing: &Path) -> bool {
+    let sources = project.media_sources().iter();
+    sources
+        .filter_map(|source| Path::new(source.asset_path()?).canonicalize().ok())
+        .any(|source| source == existing)
+}
+
 impl ExportRequest {
     /// Проверка по документу, без обращения к диску.
     pub fn validate(&self, project: &Project) -> Result<(), ExportValidationError> {
@@ -225,6 +233,12 @@ impl ExportRequest {
         Ok(())
     }
 
+    /// Обе проверки. Ходит на диск.
+    pub(crate) fn check(&self, project: &Project) -> Result<(), ExportValidationError> {
+        self.validate(project)?;
+        self.check_destination(project)
+    }
+
     /// Проверка места на диске: папка есть и та самая, чужой файл и исходники проекта останутся целы. Последнее слово всё равно
     /// за публикацией: пока экспорт ждёт и пишет, место могут занять.
     pub(crate) fn check_destination(&self, project: &Project) -> Result<(), ExportValidationError> {
@@ -237,19 +251,14 @@ impl ExportRequest {
             return Err(ExportValidationError::FolderChanged);
         }
         // Ссылка в никуда тоже занимает имя.
-        if self.publishing.if_taken == IfTaken::Refuse && self.output.symlink_metadata().is_ok() {
+        if !self.publishing.is_free(&self.output) {
             return Err(ExportValidationError::PlaceTaken);
         }
         // Файла ещё нет — заменять нечего. Ссылки раскрываются: имя другое, а файл может быть тот же.
         let Ok(existing) = self.output.canonicalize() else {
             return Ok(());
         };
-        let replaces_source = project
-            .media_sources()
-            .iter()
-            .filter_map(|source| Path::new(source.asset_path()?).canonicalize().ok())
-            .any(|source| source == existing);
-        if replaces_source {
+        if stands_on(project, &existing) {
             return Err(ExportValidationError::WouldReplaceSource);
         }
         Ok(())

@@ -21,13 +21,20 @@ use std::{
 const IMPORT: &str = "files.import";
 const ONE: &str = "files.check";
 
-/// Считает, сколько поручений уже освободили.
-struct Baggage(Arc<AtomicU32>);
+/// Считает, сколько поручений уже освободили и сколько из них пропало, так и не став работами.
+struct Baggage {
+    freed: Arc<AtomicU32>,
+    unborn: Arc<AtomicU32>,
+    taken: Taken,
+}
 
 impl Drop for Baggage {
     fn drop(&mut self) {
         assert!(!is_under_lock(), "чужой код зовут под замком");
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.freed.fetch_add(1, Ordering::SeqCst);
+        if !self.taken.is_so() {
+            self.unborn.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -36,13 +43,20 @@ impl Drop for Baggage {
 #[derive(Default)]
 struct Importer {
     freed: Arc<AtomicU32>,
+    unborn: Arc<AtomicU32>,
     asked: AtomicU32,
 }
 
 impl Importer {
     fn order(&self, kind: &str) -> JobOrder {
+        let taken = Taken::default();
+        let baggage = Baggage {
+            freed: Arc::clone(&self.freed),
+            unborn: Arc::clone(&self.unborn),
+            taken: taken.clone(),
+        };
         JobOrder {
-            errand: Some(Errand::new(Baggage(Arc::clone(&self.freed)))),
+            errand: Some(Errand::telling(baggage, taken)),
             ..JobOrder::new(kind, Priority::Interactive)
         }
     }
@@ -559,4 +573,22 @@ fn a_waiting_job_gives_its_place_back_at_once() {
     assert_eq!(bench.desk.host.unfinished_jobs(&[ONE]).len(), 1);
     ann.act("now", ONE, json!({})).unwrap();
     bench.ends(going, Outcome::Done(None));
+}
+
+/// Поручение пропадает и когда заказ не приняли, и когда принятую работу отменили до начала. Хозяин поручения отличает одно от другого: отменённое можно предложить повторить.
+#[test]
+fn an_errand_knows_whether_its_job_was_ever_born() {
+    let bench = Bench::new();
+    let rights = vec![allow(Right::ReadProject), allow(Right::Export)];
+    let ann = bench.desk.join("ann", rights);
+    let answer = ann.act("one", IMPORT, json!({ "count": 2 })).unwrap();
+    for job in numbers(&answer) {
+        ann.session.cancel_job(ann.link, job).unwrap();
+    }
+    let unborn = || bench.importer.unborn.load(Ordering::SeqCst);
+    assert_eq!((bench.freed(), unborn()), (2, 0));
+    // Имя входа занято ядром: такой заказ не принимают целиком.
+    let refused = json!({ "count": 2, "input": "project" });
+    ann.act("two", IMPORT, refused).unwrap_err();
+    assert_eq!((bench.freed(), unborn()), (4, 2));
 }

@@ -41,6 +41,12 @@ fn limited(limit: u64) -> Allowance {
     }
 }
 
+/// Прибирает кеш в этой папке: полки свободны, и всё, что должно уйти, уходит.
+fn tidied(home: &Home, allowance: &Allowance) {
+    let swept = CacheCare::of(home.0.clone()).tidy(allowance, &|| false);
+    swept.left.unwrap();
+}
+
 fn hours(count: u64) -> Duration {
     Duration::from_secs(count * 3600)
 }
@@ -61,16 +67,16 @@ fn outdated_and_forgotten_work_leaves_when_its_time_is_up() {
     let needed = home.put(CacheKind::Frames, "00000000000000cc/film", 100, 0);
     let forgotten = home.put(CacheKind::Covers, "00000000000000dd", 100, 24 * 40);
     let mut allowance = limited(10_000);
-    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
+    tidied(&home, &allowance);
     assert!(
         old.exists() && forgotten.exists(),
         "места хватает, срока нет"
     );
     allowance.keep_outdated = Some(hours(24));
-    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
+    tidied(&home, &allowance);
     assert!(!old.exists() && new.exists() && needed.exists() && forgotten.exists());
     allowance.keep_unused = Some(hours(24 * 30));
-    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
+    tidied(&home, &allowance);
     assert!(new.exists() && !forgotten.exists());
 }
 
@@ -86,30 +92,24 @@ fn room_is_made_from_what_the_open_project_does_not_need() {
         ..limited(400)
     };
     // Занято 300 из 400: до запаса не хватает пятидесяти, и уходит негодное.
-    tidy(&home.0, &allowance, &|| false, &mut 0).unwrap();
+    tidied(&home, &allowance);
     assert!(!useless.exists() && foreign.exists());
-    tidy(
-        &home.0,
+    tidied(
+        &home,
         &Allowance {
             room: 250,
             ..allowance
         },
-        &|| false,
-        &mut 0,
-    )
-    .unwrap();
+    );
     assert!(!foreign.exists() && ours.exists());
     // Больше взять неоткуда: нужное проекту ради запаса не трогают.
-    tidy(
-        &home.0,
+    tidied(
+        &home,
         &Allowance {
             room: 400,
             ..allowance
         },
-        &|| false,
-        &mut 0,
-    )
-    .unwrap();
+    );
     assert!(ours.exists());
 }
 
@@ -132,10 +132,10 @@ fn the_oldest_goes_first_whatever_it_is_and_fresh_work_stays() {
         [300, 0, 100, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     );
 
-    tidy(&home.0, &limited(850), &|| false, &mut 0).unwrap();
+    tidied(&home, &limited(850));
     assert!(!old.exists() && voice.exists() && fresh.exists());
     // Свежее остаётся, даже если предел меньше него.
-    tidy(&home.0, &limited(10), &|| false, &mut 0).unwrap();
+    tidied(&home, &limited(10));
     assert!(!voice.exists() && fresh.exists());
     assert!(foreign.exists(), "чужой файл не наш");
 }
@@ -225,4 +225,70 @@ fn a_shelf_that_is_held_too_long_is_left_alone() {
     assert_eq!((swept.freed, swept.held), (40, vec![CacheKind::Cutouts]));
     assert!(film.exists() && !frames.exists());
     assert_eq!(care.era(CacheKind::Cutouts), 0, "прежнему можно верить");
+}
+
+/// Экспорту нужны маски: их не стирает ни просьба, ни уборка, сколько бы места ни не хватало. Кончился экспорт — стирают, как всё.
+#[test]
+fn what_an_export_keeps_is_left_alone() {
+    let home = Home::new("export");
+    let mask = home.put(CacheKind::Cutouts, "00000000000000aa", 100, 50);
+    let frame = home.put(CacheKind::Frames, "00000000000000bb", 100, 40);
+    let care = CacheCare::of(home.0.clone());
+    let kept = care.keep_for_export();
+    let second = care.keep_for_export();
+    let swept = care.tidy(&limited(10), &|| false);
+    assert_eq!(swept.in_export, [CacheKind::Cutouts]);
+    assert_eq!((swept.freed, swept.left.unwrap().whole()), (100, 100));
+    assert!(
+        mask.exists() && !frame.exists(),
+        "место освобождает остальное"
+    );
+    drop(kept);
+    let swept = care.clear(&[CacheKind::Cutouts], &|| false);
+    assert_eq!(swept.in_export, [CacheKind::Cutouts], "второй ещё идёт");
+    assert!(mask.exists() && swept.left.is_ok());
+    assert_eq!(care.era(CacheKind::Cutouts), 0);
+    drop(second);
+    assert_eq!(care.clear(&[CacheKind::Cutouts], &|| false).freed, 100);
+    assert!(!mask.exists());
+}
+
+/// Видео попросили посреди очистки. Она уступает на следующем же файле, честно говорит, сколько успела, а экспорт ждёт только этого и начинает не раньше.
+#[test]
+fn a_clearing_gives_way_to_an_export() {
+    let home = Home::new("gives-way");
+    let masks = ["00000000000000aa", "00000000000000bb", "00000000000000cc"];
+    let masks = masks.map(|name| home.put(CacheKind::Cutouts, name, 100, 5));
+    let care = CacheCare::of(home.0.clone());
+    let kept = std::cell::OnceCell::new();
+    let swept = care.clear(&[CacheKind::Cutouts, CacheKind::Frames], &|| {
+        if kept.get().is_none() && masks.iter().any(|mask| !mask.exists()) {
+            let own = care.keep_for_export();
+            assert!(!own.settle(&|| true), "с полки ещё стирают");
+            kept.set(own).unwrap();
+        }
+        false
+    });
+    assert_eq!(
+        (swept.freed, &*swept.in_export),
+        (100, &[CacheKind::Cutouts][..])
+    );
+    assert_eq!(masks.iter().filter(|mask| mask.exists()).count(), 2);
+    assert!(swept.left.is_ok(), "это не беда");
+    assert!(kept.get().unwrap().settle(&|| false));
+    assert_ne!(care.era(CacheKind::Cutouts), 0, "стёртому больше не верят");
+}
+
+/// Уборка говорит номером полки, откуда она что-нибудь взяла. Где ничего не стёрто, готовому верят по-прежнему.
+#[test]
+fn a_tidied_shelf_gets_another_number() {
+    let home = Home::new("number");
+    home.put(CacheKind::Frames, "00000000000000aa", 100, 50);
+    home.put(CacheKind::Covers, "00000000000000bb", 100, 40);
+    let care = CacheCare::of(home.0.clone());
+    assert_eq!(care.tidy(&limited(500), &|| false).freed, 0);
+    assert_eq!(care.gates().eras(), 0);
+    assert_eq!(care.tidy(&limited(150), &|| false).freed, 100);
+    assert_ne!(care.era(CacheKind::Frames), 0);
+    assert_eq!(care.era(CacheKind::Covers), 0);
 }

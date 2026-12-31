@@ -4,8 +4,11 @@
 //! и ход задач принадлежат [`ExportQueue`], а содержимое полей — [`draft`].
 mod draft;
 pub(super) mod form;
+mod outcome;
+mod unimproved;
 
 use crate::config::AppConfig;
+use crate::engine::ports::exports::FileView;
 use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
 use crate::library::{ImportId, ImportQueue};
 use crate::model::project::Project;
@@ -19,7 +22,9 @@ use crate::widgets::dialog::dialog;
 pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
+pub(crate) use outcome::ExportsReport;
 use std::path::{Path, PathBuf};
+use unimproved::unimproved_text;
 
 const DIALOG_WIDTH: f32 = 530.0;
 /// Список задач не должен вытолкнуть кнопки окна за край экрана.
@@ -33,16 +38,49 @@ pub struct ExportUiState {
     draft: ExportDraft,
     /// Почему экспорт не начат.
     refusal: Option<String>,
-    /// Файлы, которые уже есть на диске. Второе нажатие разрешает их заменить.
-    replaces: Vec<PathBuf>,
+    /// Вопрос о занятых именах, который человек видел последним. Следующее нажатие — ответ на него, если это та же кнопка, и любое нажатие его гасит.
+    question: Option<Question>,
+    /// Видео, чем кончилось которых в прошлом кадре было видно на экране.
+    in_sight: Vec<ExportJobId>,
 }
+
+/// Кто спрашивает, можно ли заменить файл.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// Кнопка Export: видео, собранные формой.
+    Form,
+    /// Кнопка Retry у этой строки.
+    Row(ExportJobId),
+}
+
+#[derive(Debug, Clone)]
+struct Question {
+    asker: Asker,
+    /// Места и какие файлы там видели, когда спрашивали.
+    places: Vec<Taken>,
+}
+
+/// На что согласились этим нажатием.
+#[derive(Debug, Clone, Default)]
+pub struct Answer(Vec<Taken>);
+
+impl Answer {
+    /// Какой файл под этим именем согласились заменить.
+    pub fn agreed(&self, file: &Path) -> Option<FileView> {
+        let own = self.0.iter().find(|(known, _)| known == file);
+        own.map(|(_, lies)| lies.clone())
+    }
+}
+
+/// Занятое имя и файл под ним.
+pub type Taken = (PathBuf, FileView);
 
 impl ExportUiState {
     /// Открывает окно; `target` — предложенный файл, расширение подставит формат.
     pub fn open(&mut self, project: &Project, target: &Path, range: Option<TimeRange>) {
         self.open = true;
         self.refusal = None;
-        self.replaces.clear();
+        self.question = None;
         self.draft.fill(project, target, range);
     }
 
@@ -63,42 +101,55 @@ impl ExportUiState {
     /// Папка набора выбрана в системном окне.
     pub fn set_folder(&mut self, folder: &Path) {
         self.draft.output = folder.to_string_lossy().into_owned();
-        self.replaces.clear();
+        self.question = None;
         self.refusal = None;
     }
 
     /// Предлагает этот файл. Согласия заменить то, что там лежит, в этом нет.
     pub fn set_output(&mut self, file: &Path) {
         self.draft.set_output(file);
-        self.replaces.clear();
+        self.question = None;
         self.refusal = None;
     }
 
-    /// Файл уже был, когда его выбрали в системном окне, и о замене оно спросило само.
-    pub fn agree_to_replace(&mut self, file: &Path) {
+    /// Файл уже был, когда его выбрали в системном окне, и о замене оно спросило само. `lies` — каким он был в миг ответа.
+    pub fn agree_to_replace(&mut self, file: &Path, lies: FileView) {
         // Дописанное расширение даёт другой файл, и про него ещё никто не спрашивал.
-        if Path::new(&self.draft.output) == file {
-            self.replaces = vec![file.to_owned()];
-        }
+        let is_same = Path::new(&self.draft.output) == file;
+        self.question = is_same.then(|| Question {
+            asker: Asker::Form,
+            places: vec![(file.to_owned(), lies)],
+        });
     }
 
-    pub fn may_replace(&self, file: &Path) -> bool {
-        self.replaces.iter().any(|known| known == file)
+    /// Нажали кнопку. Согласием это будет, только если последний вопрос задала она же; а вопрос на этом кончается в любом случае.
+    pub fn answer(&mut self, asker: Asker) -> Answer {
+        let question = self.question.take();
+        let own = question.filter(|question| question.asker == asker);
+        Answer(own.map(|question| question.places).unwrap_or_default())
     }
 
-    /// Файл уже есть: просит подтвердить замену вторым нажатием. На прежние имена человек уже согласился, и второй раз о них не спрашивают.
-    pub fn ask_to_replace(&mut self, files: Vec<PathBuf>) {
-        let text = match files.as_slice() {
-            [_] => "This file already exists. Export again to replace it.".to_owned(),
-            several => {
-                let names = several.iter().filter_map(|file| file.file_name());
-                let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
-                let names = names.join(", ");
-                format!("These files already exist: {names}. Export again to replace them.")
-            }
+    /// Имена заняты: просит подтвердить замену вторым нажатием той же кнопки. Называют все, какие заняты сейчас, и согласятся тоже на все.
+    pub fn ask_to_replace(&mut self, asker: Asker, places: Vec<Taken>) {
+        let button = match asker {
+            Asker::Form => "Export",
+            Asker::Row(_) => "Retry",
         };
-        self.refusal = Some(text);
-        self.replaces.extend(files);
+        let names = places.iter().filter_map(|(file, _)| file.file_name());
+        let names: Vec<_> = names.map(|name| name.to_string_lossy()).collect();
+        self.refusal = Some(match names.as_slice() {
+            [name] => format!("{name} already exists. {button} again to replace it."),
+            several => {
+                let names = several.join(", ");
+                format!("These files already exist: {names}. {button} again to replace them.")
+            }
+        });
+        self.question = Some(Question { asker, places });
+    }
+
+    /// Видео, чем кончилось которых человек только что видел.
+    pub fn in_sight(&self) -> &[ExportJobId] {
+        &self.in_sight
     }
 
     /// Эти файлы уже пишет другое видео. Называют все, а у набора — и строки таблицы: иначе искать пришлось бы самому.
@@ -128,12 +179,14 @@ impl ExportUiState {
     /// Экспорт не начат по причине, которой форма не знает: её слова уже подобраны.
     pub fn refuse_because(&mut self, text: String) {
         self.refusal = Some(text);
+        // Вопроса больше не видно, и отвечать не на что.
+        self.question = None;
     }
 
     /// Экспорт принят: разрешение на замену было одноразовым.
     pub fn accept(&mut self) {
         self.refusal = None;
-        self.replaces.clear();
+        self.question = None;
     }
 }
 
@@ -168,10 +221,12 @@ pub(crate) fn show(
     config: &AppConfig,
     view: ExportUiView<'_>,
 ) -> Vec<ExportUiAction> {
+    state.in_sight.clear();
     if !state.is_open() {
         return Vec::new();
     }
     let mut actions = Vec::new();
+    let mut in_sight = Vec::new();
     let modal = dialog(Id::new("export_dialog"), config).show(ui.ctx(), |body| {
         body.set_width(DIALOG_WIDTH);
         body.label(fonts::strong("Export", 16.0, config.theme.text_primary));
@@ -183,8 +238,13 @@ pub(crate) fn show(
             body.add_space(6.0);
         }
         buttons(body, state, config, view.project, &mut actions);
-        tasks(body, config, &view, &mut actions);
+        tasks(body, config, &view, (&mut actions, &mut in_sight));
     });
+    // Свёрнутому окну кадры иногда рисуют, но на экране их нет.
+    let is_shown = ui.input(|input| input.viewport().visible() != Some(false));
+    if is_shown {
+        state.in_sight = in_sight;
+    }
     // Escape закрывает окно, начатый экспорт продолжается. Промах мышью мимо окна
     // его не закрывает: пропало бы всё, что уже введено.
     if modal.should_close() && !modal.backdrop_response.clicked() {
@@ -212,7 +272,7 @@ fn buttons(
             if button(right, &label, ButtonLook::Accent, config).clicked() {
                 match state.draft.requests(project) {
                     Ok(requests) => actions.push(ExportUiAction::Start(requests)),
-                    Err(refusal) => state.refusal = Some(refusal),
+                    Err(refusal) => state.refuse_because(refusal),
                 }
             }
         });
@@ -224,7 +284,7 @@ fn tasks(
     ui: &mut Ui,
     config: &AppConfig,
     view: &ExportUiView<'_>,
-    actions: &mut Vec<ExportUiAction>,
+    (actions, in_sight): (&mut Vec<ExportUiAction>, &mut Vec<ExportJobId>),
 ) {
     if view.exports.jobs().is_empty() && view.imports.jobs().is_empty() {
         return;
@@ -244,7 +304,7 @@ fn tasks(
         // и прятал полосу прогресса.
         .min_scrolled_height(TASKS_HEIGHT)
         .show(ui, |list| {
-            show_export_tasks(list, config, view.exports, actions);
+            show_export_tasks(list, config, view.exports, (actions, in_sight));
             show_import_tasks(list, config, view.imports, actions);
         });
 }
@@ -280,7 +340,7 @@ fn show_export_tasks(
     ui: &mut Ui,
     config: &AppConfig,
     exports: &ExportQueue,
-    actions: &mut Vec<ExportUiAction>,
+    (actions, in_sight): (&mut Vec<ExportUiAction>, &mut Vec<ExportJobId>),
 ) {
     // Последний экспорт сверху: ради него окно обычно и открывают.
     for job in exports.jobs().iter().rev() {
@@ -292,8 +352,13 @@ fn show_export_tasks(
             request.format.label(),
             request.quality.label(),
         );
-        let (phase, progress) = export_phase(job.phase());
-        task_row(
+        let (mut phase, progress) = export_phase(job.phase());
+        if *job.phase() == ExportPhase::Succeeded
+            && let Some(left) = unimproved_text(&job.unimproved())
+        {
+            phase = format!("{phase}. {left}");
+        }
+        let is_in_sight = task_row(
             ui,
             config,
             &title.to_string_lossy(),
@@ -314,6 +379,9 @@ fn show_export_tasks(
                 ExportPhase::Cancelling | ExportPhase::Succeeded => {}
             },
         );
+        if is_in_sight && !job.phase().is_unfinished() {
+            in_sight.push(job.id());
+        }
     }
 }
 
@@ -334,7 +402,7 @@ fn export_phase(phase: &ExportPhase) -> (String, Option<f32>) {
     }
 }
 
-/// Единое представление всех длительных задач: title, detail, phase, один progress format и actions.
+/// Единое представление всех длительных задач: title, detail, phase, один progress format и actions. Ответ — видно ли на экране, что с ней: список прокручивается, и строка бывает за его краем.
 fn task_row(
     ui: &mut Ui,
     config: &AppConfig,
@@ -343,20 +411,23 @@ fn task_row(
     phase: &str,
     progress: Option<f32>,
     actions: impl FnOnce(&mut Ui),
-) {
-    Frame::new()
+) -> bool {
+    let row = Frame::new()
         .fill(config.theme.card_bg)
         .stroke(Stroke::new(1.0, config.theme.border_control))
         .corner_radius(CornerRadius::same(CARD_RADIUS as u8))
         .inner_margin(Margin::same(10))
         .show(ui, |row| {
-            row.horizontal(|line| {
-                line.vertical(|copy| {
+            let copy = row.horizontal(|line| {
+                let copy = line.vertical(|copy| {
                     copy.colored_label(config.theme.text_primary, title);
                     copy.colored_label(config.theme.text_secondary, detail);
-                    copy.colored_label(config.theme.text_secondary, phase);
+                    let phase = copy.colored_label(config.theme.text_secondary, phase);
+                    // Длинная причина занимает несколько строк и целиком может не поместиться: хватит её середины.
+                    copy.clip_rect().contains(phase.rect.center())
                 });
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+                copy.inner
             });
             if let Some(fraction) = progress {
                 let bar = ProgressBar::new(fraction)
@@ -365,8 +436,10 @@ fn task_row(
                     .fill(config.theme.contrast);
                 row.add(bar);
             }
+            copy.inner
         });
     ui.add_space(4.0);
+    row.inner
 }
 
 fn import_phase(job: &crate::library::import::ImportJob) -> &'static str {

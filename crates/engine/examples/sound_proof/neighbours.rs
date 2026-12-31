@@ -129,7 +129,7 @@ fn write_again(order: Order, enough: &AtomicBool) -> Result<Done, String> {
         prepared,
     } = order;
     let shelves = Shelves::of_system(engine::shelves::FootageLooks::usual());
-    let mut queue = ExportQueue::new(runner, 1);
+    let mut queue = ExportQueue::alone(runner, 1);
     let mut amount = 0.0;
     let mut outcome = Ok(());
     while !enough.load(Ordering::Relaxed) && outcome.is_ok() {
@@ -141,6 +141,8 @@ fn write_again(order: Order, enough: &AtomicBool) -> Result<Done, String> {
             match news {
                 ExportNews::Finished { .. } => amount += 1.0,
                 ExportNews::Failed { reason, .. } => outcome = Err(format!("{reason:?}")),
+                // Замер слышит о каждом видео сразу, и забывать ему нечего.
+                ExportNews::Forgotten => {}
             }
         }
         thread::sleep(ASKING);

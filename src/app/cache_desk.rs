@@ -5,7 +5,7 @@
 use super::EditorApp;
 use crate::{
     cache_making::{CacheEvent, CacheMaker, CacheRun, CacheTask, Stop},
-    engine::{coder::Coder, steady_making::need_of},
+    engine::{coder::Coder, steady_making::PrintedAsk},
     session::{services::ahead::films::KnownFilms, works::attention::Heavy},
     state::prepared::PreparedView,
     ui::notices,
@@ -73,7 +73,7 @@ impl CacheDesk {
                     match outcome {
                         Ok(()) => ready.push(part),
                         // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
-                        Err(Stop::Cancelled | Stop::NotStarted(_)) => {}
+                        Err(Stop::Cancelled | Stop::NotStarted(_) | Stop::Skipped(_)) => {}
                         Err(Stop::Failed(failure)) => {
                             let reason = notices::helper_failure_text(&failure);
                             eprintln!("Края {} не достроены: {reason}", part.source.display());
@@ -160,6 +160,10 @@ impl EditorApp {
         let style = settings.style(&self.format_trials);
         let lacking = self.engine_ports.objects().steady().lacking_edges();
         self.follow_edges(&lacking, style, context);
+        // Планы прежнего проекта забывают раньше, чем покажут новый монтаж.
+        self.engine_ports
+            .ahead()
+            .opens(self.controller.project_turn());
         // Раньше самих вопросов: ответ мог бы прийти раньше, чем службы узнают, что им мешает.
         self.tell_obstacles(self.needs_helper(&lacking, style));
         self.follow_proxies();
@@ -169,7 +173,8 @@ impl EditorApp {
             format: style.format,
             in_background: settings.in_background,
         };
-        self.state.steady_edges = self.selected_edges(&lacking, outlook);
+        let asked = self.selected_steady();
+        self.state.steady_edges = self.selected_edges(asked.as_ref(), &lacking, outlook);
         self.show_footage();
         self.show_readiness();
     }
@@ -225,18 +230,20 @@ impl EditorApp {
         !self.cache_desk.is_free() || is_first && self.cache_desk.next(lacking, style).is_some()
     }
 
-    fn selected_edges(&self, lacking: &[EdgePart], outlook: Outlook) -> PreparedView {
-        let document = self.controller.document();
-        let selected = document.sole_subject(self.state.selection().clips());
-        let order = selected.and_then(|clip| document.steady_order_of(clip.id()));
-        // Все куски краёв, которые нужны клипу с такой просьбой, а не только недостающие.
-        let wanted = order.map(|order| {
-            let fill = need_of(document, &order).and_then(|need| need.fill);
-            fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
-        });
-        wanted.map_or(PreparedView::Settled, |wanted| {
-            self.cache_desk.view(lacking, &wanted, outlook)
-        })
+    /// Как идут края у выделенного клипа с такой просьбой.
+    fn selected_edges(
+        &self,
+        asked: Option<&PrintedAsk>,
+        lacking: &[EdgePart],
+        outlook: Outlook,
+    ) -> PreparedView {
+        // Все куски краёв, которые ему нужны, а не только недостающие.
+        let filled = asked.and_then(|ask| ask.need().fill.as_ref());
+        filled
+            .map(EdgePart::covering)
+            .map_or(PreparedView::Settled, |wanted| {
+                self.cache_desk.view(lacking, &wanted, outlook)
+            })
     }
 }
 

@@ -1,18 +1,23 @@
 //! Проба формата: как быстро эта видеокарта пишет и читает его и сколько места он займёт.
 //!
+//! Проба идёт секунды, а с медленным кодером и минуты, поэтому на каждом шаге рассказывает о себе. Там же её задерживают, пока видеокарта нужна показу, и
+//! останавливают.
+//!
 //! ВНИМАНИЕ: проба пишет, поэтому ей тоже нужен свой свежий процесс, один на формат.
-use super::{FilmRecipe, FilmStyle, FilmWriter, film_moment};
+use super::{Film, FilmRecipe, FilmStyle, FilmWriter, OpenFilm, film_moment};
 use crate::{
+    course::Course,
     decode::stream::DecodePath,
     error::{EngineError, Result},
     render::{FrameRenderer, RenderPace},
     timeline::PixelSize,
 };
-use gpu::{Format, Gpu, Purpose, Size, Texture};
+use gpu::{Format, Gpu, GpuFault, Purpose, Size, Texture};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    sync::atomic::AtomicBool,
+    time::Duration,
 };
 
 /// Размер самого частого проекта.
@@ -43,6 +48,14 @@ pub struct FilmTrial {
     pub read: Duration,
 }
 
+/// Чем кончилась проба, которая состоялась. Не состоялась — это ошибка, и о записи она не говорит ничего.
+#[derive(Debug)]
+pub enum Judged {
+    Works(FilmTrial),
+    /// Видеокарта или кодер с такой записью не справились, и в другой раз было бы то же.
+    Unfit(EngineError),
+}
+
 /// Пробный ролик, который не должен остаться на диске.
 struct Scrap(PathBuf);
 
@@ -57,14 +70,46 @@ impl Drop for Scrap {
     }
 }
 
-/// Пишет ролик в папку `folder`, читает его и убирает за собой.
-pub fn try_format(gpu: &Gpu, folder: &Path, style: FilmStyle) -> Result<FilmTrial> {
-    trial(gpu, folder, &style.into(), Reader::OnlyCard)
+/// Пишет ролик в папку `folder`, читает его и убирает за собой. `progress` зовут на каждом шаге: пока он не вернётся, проба стоит, и это время в замер не идёт.
+pub fn try_format(
+    gpu: &Gpu,
+    folder: &Path,
+    style: FilmStyle,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<Judged> {
+    let recipe = FilmRecipe::from(style);
+    try_with(gpu, folder, (&recipe, Reader::OnlyCard), cancel, progress)
 }
 
 /// То же для записи, которую описал владелец: такой ролик может читать и процессор.
-pub fn try_recipe(gpu: &Gpu, folder: &Path, recipe: &FilmRecipe) -> Result<FilmTrial> {
-    trial(gpu, folder, recipe, Reader::Any)
+pub fn try_recipe(
+    gpu: &Gpu,
+    folder: &Path,
+    recipe: &FilmRecipe,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<Judged> {
+    try_with(gpu, folder, (recipe, Reader::Any), cancel, progress)
+}
+
+fn try_with(
+    gpu: &Gpu,
+    folder: &Path,
+    (recipe, reader): (&FilmRecipe, Reader),
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<Judged> {
+    let open = |path: &Path, size, rate| -> Result<Box<dyn Film>> {
+        let writer = FilmWriter::create_by(gpu.clone(), path, size, recipe, rate)?;
+        Ok(Box::new(writer))
+    };
+    let scene = Scene {
+        folder,
+        size: FULL_HD,
+        reader,
+    };
+    trial(gpu, &scene, &open, Course::new(COURSE, cancel, progress))
 }
 
 /// Кому разрешено читать пробный ролик.
@@ -74,26 +119,77 @@ enum Reader {
     Any,
 }
 
-fn trial(gpu: &Gpu, folder: &Path, recipe: &FilmRecipe, reader: Reader) -> Result<FilmTrial> {
+/// Что и где снимают.
+struct Scene<'a> {
+    folder: &'a Path,
+    size: PixelSize,
+    reader: Reader,
+}
+
+/// Шаги пробы: нарисовать картинки, записать кадры и дважды их прочесть.
+const COURSE: usize = STEPS + FRAMES + 2 * FRAMES;
+
+fn trial(
+    gpu: &Gpu,
+    scene: &Scene<'_>,
+    open: OpenFilm<'_>,
+    mut course: Course<'_>,
+) -> Result<Judged> {
+    match measured(gpu, scene, open, &mut course) {
+        Ok(trial) => Ok(Judged::Works(trial)),
+        // После потерянной видеокарты отказывает и исправный кодер.
+        Err(error) if blames_the_film(&error) && gpu.lost().is_none() => Ok(Judged::Unfit(error)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Говорит ли эта ошибка о самой записи. Место на диске, память, занятая или потерянная видеокарта и остановка о ней молчат: винят её, только когда отказал кодер
+/// или готовый ролик не прочёлся.
+fn blames_the_film(error: &EngineError) -> bool {
+    match error {
+        EngineError::Encode(reason) => !tells_of_memory(reason),
+        EngineError::InvalidRequest(_)
+        | EngineError::Open { .. }
+        | EngineError::NoStream { .. }
+        | EngineError::Decode { .. } => true,
+        EngineError::Gpu(failure) => failure.fault == GpuFault::Other,
+        _ => false,
+    }
+}
+
+/// Кодер отказывает и тогда, когда ему не хватило памяти, а узнать об этом можно лишь по словам FFmpeg.
+fn tells_of_memory(reason: &str) -> bool {
+    let errno = ffmpeg_next::ffi::ENOMEM;
+    reason.ends_with(&ffmpeg_next::Error::Other { errno }.to_string())
+}
+
+fn measured(
+    gpu: &Gpu,
+    scene: &Scene<'_>,
+    open: OpenFilm<'_>,
+    course: &mut Course<'_>,
+) -> Result<FilmTrial> {
+    let folder = scene.folder;
     std::fs::create_dir_all(folder).map_err(|error| EngineError::Output {
         path: folder.to_owned(),
         reason: error.to_string(),
     })?;
     let name = format!("trial-{}", std::process::id());
     let film = Scrap(folder.join(name));
-    let pictures = moving_scene(gpu, FULL_HD)?;
+    let pictures = moving_scene(gpu, scene.size, course)?;
     // Туда и обратно: в точке поворота картинка не прыгает.
     let there_and_back = (0..STEPS).chain((1..STEPS - 1).rev()).cycle();
-    let mut writer = FilmWriter::create_by(gpu.clone(), &film.0, FULL_HD, recipe, USUAL_RATE)?;
-    let mut started = Instant::now();
+    let mut writer = open(&film.0, scene.size, USUAL_RATE)?;
+    let mut watch = course.watch();
     for (index, step) in there_and_back.take(FRAMES).enumerate() {
         if index == WARM_UP {
-            started = Instant::now();
+            watch = course.watch();
         }
         writer.add(&pictures[step])?;
+        course.step()?;
     }
-    writer.finish()?;
-    let write = started.elapsed() / (FRAMES - WARM_UP) as u32;
+    writer.finish_in_steps(&mut || course.is_alive())?;
+    let write = watch.worked(course) / (FRAMES - WARM_UP) as u32;
     let bytes = std::fs::metadata(&film.0).map_err(|error| EngineError::Output {
         path: film.0.clone(),
         reason: error.to_string(),
@@ -101,19 +197,24 @@ fn trial(gpu: &Gpu, folder: &Path, recipe: &FilmRecipe, reader: Reader) -> Resul
     Ok(FilmTrial {
         frame_bytes: bytes.len() / FRAMES as u64,
         write,
-        read: reading_time(gpu, &film.0, reader)?,
+        read: reading_time(gpu, &film.0, scene.reader, course)?,
     })
 }
 
 /// За сколько кадр появляется в видеопамяти, когда их показывают подряд. Ролик проигрывается
 /// дважды: первый раз видеокарта только просыпается и набирает частоту.
-fn reading_time(gpu: &Gpu, film: &Path, reader: Reader) -> Result<Duration> {
+fn reading_time(
+    gpu: &Gpu,
+    film: &Path,
+    reader: Reader,
+    course: &mut Course<'_>,
+) -> Result<Duration> {
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-    let mut started = Instant::now();
+    let mut watch = course.watch();
     for index in (0..FRAMES).chain(0..FRAMES) {
         // Первый кадр каждого круга ищут по файлу, поэтому счёт идёт со второго.
         if index == 1 {
-            started = Instant::now();
+            watch = course.watch();
         }
         match renderer.decode_prepared(film, film_moment(index))? {
             Some(DecodePath::Gpu) => {}
@@ -123,13 +224,14 @@ fn reading_time(gpu: &Gpu, film: &Path, reader: Reader) -> Result<Duration> {
             }
             None => return Err(EngineError::Encode(format!("в ролике нет кадра {index}"))),
         }
+        course.step()?;
     }
-    Ok(started.elapsed() / (FRAMES - 1) as u32)
+    Ok(watch.worked(course) / (FRAMES - 1) as u32)
 }
 
 /// Сцена, у которой мелкого и крупного столько же, сколько у настоящей съёмки: по гладкому
 /// переходу или по чистому шуму размер кадра вышел бы неправдой.
-fn moving_scene(gpu: &Gpu, size: PixelSize) -> Result<Vec<Texture>> {
+fn moving_scene(gpu: &Gpu, size: PixelSize, course: &mut Course<'_>) -> Result<Vec<Texture>> {
     let wide = size.width + STEPS as u32 * STEP;
     let stride = wide as usize * BYTES;
     let scene = scene(wide, size.height, 0);
@@ -145,7 +247,9 @@ fn moving_scene(gpu: &Gpu, size: PixelSize) -> Result<Vec<Texture>> {
             // Последней строке хвоста до полного шага не хватает: ей он и не нужен.
             let rows = grainy[start..].as_flattened();
             let size = Size::new(size.width, size.height);
-            Ok(gpu.upload_texture(Purpose::Source, size, Format::Rgba8, rows, stride)?)
+            let picture = gpu.upload_texture(Purpose::Source, size, Format::Rgba8, rows, stride)?;
+            course.step()?;
+            Ok(picture)
         })
         .collect()
 }
@@ -221,3 +325,7 @@ fn chance(x: u32, y: u32, spot: u32, kind: u32) -> f32 {
     mixed = (mixed ^ (mixed >> 12)).wrapping_mul(0x297A_2D39);
     (mixed ^ (mixed >> 15)) as f32 / u32::MAX as f32
 }
+
+#[cfg(test)]
+#[path = "trial_tests.rs"]
+mod tests;

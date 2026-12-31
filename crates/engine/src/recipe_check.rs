@@ -1,24 +1,38 @@
-//! Итог пробы записи, которую владелец описал сам. Пробу делает помощник, поэтому числа он
+//! Итог пробы записи, которую владелец описал сам. Пробу делает помощник, поэтому ответ он
 //! оставляет на диске.
-use super::cache_folder::cache_folder;
+use super::{cache_folder::cache_folder, helper_channel::HelperFailure};
 use media_engine::films::{FilmRecipe, FilmTrial};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
-pub(crate) const FOLDER: &str = "recipe-check";
+const FOLDER: &str = "recipe-check";
 const FILE: &str = "last.json";
+
+/// Чем кончилась проба, которая состоялась.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Works(FilmTrial),
+    /// Отказал кодер: такую запись он не делает.
+    Unfit(HelperFailure),
+}
 
 /// Нужна только последняя проба: её и показывает окно.
 #[derive(Serialize, Deserialize)]
 struct Record {
     recipe: FilmRecipe,
-    trial: FilmTrial,
+    answer: Answer,
 }
 
-pub(crate) fn remember(folder: &Path, recipe: &FilmRecipe, trial: FilmTrial) -> io::Result<()> {
+/// Оставляет ответ там, где его ждёт окно.
+pub fn keep(recipe: &FilmRecipe, answer: Answer) -> io::Result<()> {
+    remember(&cache_folder(FOLDER), recipe, answer)
+}
+
+fn remember(folder: &Path, recipe: &FilmRecipe, answer: Answer) -> io::Result<()> {
     let record = Record {
         recipe: recipe.clone(),
-        trial,
+        answer,
     };
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(format!("{}.part", std::process::id()));
@@ -27,19 +41,19 @@ pub(crate) fn remember(folder: &Path, recipe: &FilmRecipe, trial: FilmTrial) -> 
 }
 
 /// `None` — пробовали что-то другое или ответ не читается.
-pub(crate) fn recall(folder: &Path, recipe: &FilmRecipe) -> Option<FilmTrial> {
+fn recall(folder: &Path, recipe: &FilmRecipe) -> Option<Answer> {
     let record: Record = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
-    (record.recipe == *recipe).then_some(record.trial)
+    (record.recipe == *recipe).then_some(record.answer)
 }
 
-pub fn last(recipe: &FilmRecipe) -> Option<FilmTrial> {
+pub fn last(recipe: &FilmRecipe) -> Option<Answer> {
     recall(&cache_folder(FOLDER), recipe)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::{refusal::EngineRefusal, test_support::TempDir};
     use std::time::Duration;
 
     #[test]
@@ -52,8 +66,14 @@ mod tests {
         };
         let recipe = FilmRecipe::default();
         assert_eq!(recall(home.path(), &recipe), None);
-        remember(home.path(), &recipe, trial).unwrap();
-        assert_eq!(recall(home.path(), &recipe), Some(trial));
+        for answer in [
+            Answer::Works(trial),
+            Answer::Unfit("libx264: unknown preset".to_owned().into()),
+            Answer::Unfit(EngineRefusal::GraphicsCard.into()),
+        ] {
+            remember(home.path(), &recipe, answer.clone()).unwrap();
+            assert_eq!(recall(home.path(), &recipe), Some(answer));
+        }
         let other = FilmRecipe {
             key_every: 9,
             ..recipe

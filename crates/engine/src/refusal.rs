@@ -43,6 +43,8 @@ pub enum EngineRefusal {
     },
     /// На месте разрешённой папки теперь другая.
     FolderChanged,
+    /// Пока видео ждало или писалось, файл на его месте стал исходником открытого проекта.
+    OverSource,
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
@@ -59,6 +61,11 @@ pub enum EngineRefusal {
     },
     /// Клип в готовом файле лёг бы поверх того, что проходит перед ним. `clip` и `number` — те же.
     NotCovered {
+        clip: String,
+        number: Option<u64>,
+    },
+    /// Тряску у клипа просили убрать, а путь камеры не посчитан: в готовый файл она бы вернулась. `clip` и `number` — те же.
+    NotSteadied {
         clip: String,
         number: Option<u64>,
     },
@@ -87,6 +94,7 @@ impl EngineRefusal {
             Self::NotWritten => "not_written",
             Self::PlaceTaken { .. } => "place_taken",
             Self::FolderChanged => "folder_changed",
+            Self::OverSource => "over_source",
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
@@ -95,6 +103,7 @@ impl EngineRefusal {
             Self::FilmDamaged => "film_damaged",
             Self::NotCutOut { .. } => "not_cut_out",
             Self::NotCovered { .. } => "not_covered",
+            Self::NotSteadied { .. } => "not_steadied",
             Self::Cancelled => "cancelled",
         }
     }
@@ -121,6 +130,7 @@ impl EngineRefusal {
             "filter" => Self::Filter,
             "not_written" => Self::NotWritten,
             "folder_changed" => Self::FolderChanged,
+            "over_source" => Self::OverSource,
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
@@ -129,6 +139,7 @@ impl EngineRefusal {
             "film_damaged" => Self::FilmDamaged,
             "not_cut_out" => about_file(|clip| Self::NotCutOut { clip, number: None })?,
             "not_covered" => about_file(|clip| Self::NotCovered { clip, number: None })?,
+            "not_steadied" => about_file(|clip| Self::NotSteadied { clip, number: None })?,
             "cancelled" => Self::Cancelled,
             _ => return None,
         })
@@ -177,6 +188,10 @@ impl From<&EngineError> for EngineRefusal {
                 clip: format!("clip {clip}"),
                 number: Some(*clip),
             },
+            EngineError::NotSteadied { clip } => Self::NotSteadied {
+                clip: format!("clip {clip}"),
+                number: Some(*clip),
+            },
             EngineError::Cancelled => Self::Cancelled,
         }
     }
@@ -206,6 +221,7 @@ mod tests {
             EngineRefusal::NotWritten,
             EngineRefusal::PlaceTaken { file: file() },
             EngineRefusal::FolderChanged,
+            EngineRefusal::OverSource,
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,
@@ -216,6 +232,10 @@ mod tests {
                 number: None,
             },
             EngineRefusal::NotCovered {
+                clip: file(),
+                number: None,
+            },
+            EngineRefusal::NotSteadied {
                 clip: file(),
                 number: None,
             },

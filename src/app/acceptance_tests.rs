@@ -54,6 +54,8 @@ impl FilePicker for AcceptancePicker {
 pub(super) struct Interaction {
     context: Context,
     seconds: f64,
+    /// Окно свёрнуто: кадры идут, а на экране их нет.
+    pub(super) is_hidden: bool,
 }
 
 impl Interaction {
@@ -61,12 +63,16 @@ impl Interaction {
         Self {
             context: Context::default(),
             seconds: 0.0,
+            is_hidden: false,
         }
     }
 
     pub(super) fn frame(&mut self, app: &mut EditorApp, events: Vec<Event>) -> FullOutput {
         self.seconds += 0.05;
-        run_frame_output(&self.context, app, raw_input(events, self.seconds))
+        let mut input = raw_input(events, self.seconds);
+        let window = input.viewports.entry(input.viewport_id).or_default();
+        window.minimized = Some(self.is_hidden);
+        run_frame_output(&self.context, app, input)
     }
 
     pub(super) fn settle(&mut self, app: &mut EditorApp) -> FullOutput {

@@ -7,7 +7,7 @@ use crate::{
     editor::{Basis, CommandError, EditorCommand, apply_to},
     engine::{
         object_tracking::fake::TrackingProgress,
-        steady_making::{SteadyAsk, fake::SteadyProgress},
+        steady_making::{PrintedAsk, SteadyAsk, fake::SteadyProgress},
     },
     model::{
         ids::ClipId,
@@ -72,7 +72,7 @@ pub(in crate::app) fn reply(window: &mut Window, progress: SteadyProgress) {
     app.fake_steady.state().progress = Some(progress.clone());
     app.engine_ports.objects().steady().begins_anew();
     app.engine_ports.afresh().ask_again();
-    let asks = asks(window);
+    let asks: Vec<_> = asks(window).into_iter().map(PrintedAsk::from).collect();
     let app = window.app();
     let host = app.controller.host().clone();
     let steady = app.engine_ports.objects().steady().clone();
@@ -112,7 +112,8 @@ fn a_clip_is_steadied_from_the_inspector_and_the_player_gets_the_answer() {
 
     let steady = |window: &mut Window| {
         let state = window.app().fake_playback().state();
-        state.timeline.visual_tracks[0].clips[0].steady.clone()
+        let clip = &state.timeline.visual_tracks[0].clips[0];
+        clip.steady.ready().cloned()
     };
     assert!(steady(&mut window).is_none(), "пока виден снятый кадр");
     reply(&mut window, ready(1.08, None));
@@ -168,6 +169,29 @@ fn a_clip_is_steadied_from_the_inspector_and_the_player_gets_the_answer() {
         .get_by_label("There is nothing to hold on to in this clip.");
     window.click("Off");
     assert!(steadiness(&window, clip).is_none());
+}
+
+/// Просьбу выделенного клипа собирают один раз на версию документа: у предмета с долгим путём это тысячи точек, а окно спрашивает о ней в каждом кадре, и не один раз.
+#[test]
+fn the_ask_of_the_selected_clip_is_gathered_once_per_edit() {
+    let (mut window, _) = opened();
+    window.click("Smooth");
+    reply(&mut window, ready(1.0, None));
+    let ask = |window: &mut Window| {
+        window
+            .app()
+            .selected_steady()
+            .expect("стабилизация включена")
+    };
+    let smooth = ask(&mut window);
+    window.settle();
+    assert!(ask(&mut window).is_the_same(&smooth), "документ прежний");
+    window.click("Tripod");
+    let tripod = ask(&mut window);
+    assert!(!tripod.is_the_same(&smooth));
+    assert_eq!(tripod.need().wish.hold, Hold::Tripod);
+    window.click("Off");
+    assert!(window.app().selected_steady().is_none());
 }
 
 #[test]
@@ -228,7 +252,8 @@ fn an_earlier_path_is_shown_but_never_confirmed() {
     reply(&mut window, SteadyProgress::Working(0.5));
     let is_shown = {
         let state = window.app().fake_playback().state();
-        state.timeline.visual_tracks[0].clips[0].steady.is_some()
+        let clip = &state.timeline.visual_tracks[0].clips[0];
+        clip.steady.ready().is_some()
     };
     assert!(is_shown, "прежний путь на экране");
 

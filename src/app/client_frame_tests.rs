@@ -96,7 +96,7 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let card = Arc::new(card);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
-    let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+    let desk = ExportDesk::alone(Box::new(runner), limits.exports_kept());
     let tools = crate::session::works::fake::tools(card, &desk);
     let engine = EnginePorts::new(
         tools,

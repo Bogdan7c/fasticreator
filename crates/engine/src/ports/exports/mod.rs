@@ -9,15 +9,18 @@
 //! | Модуль | За что отвечает |
 //! | --- | --- |
 //! | `input` | Вход просьбы и задание помощнику из него |
+//! | `consent` | Согласие заменить именно тот файл, который лежал на месте видео |
 //! | `carrier` | Поток между двумя очередями и присмотр за молчащим помощником |
 //! | `listed` | Чьи строки в общем списке и чтение о них |
 //! | `refusals` | Беды экспорта постоянными именами |
 mod carrier;
+mod consent;
 mod input;
 mod listed;
 mod refusals;
 
 pub use carrier::{ExportWorker, OwnerReads};
+pub use consent::FileView;
 pub use input::{ExportInput, RetryInput};
 pub use listed::LIST;
 pub use refusals::why_not_started;
@@ -25,8 +28,8 @@ pub use refusals::why_not_started;
 use super::{input as inputs, workshop::Workshop};
 use crate::{
     export::{
-        Enlisted, ExportDesk, ExportJobId, ExportSnapshot, ExportValidationError, NotEnlisted,
-        lost_media,
+        Enlisted, ExportDesk, ExportJobId, ExportRequest, ExportSnapshot, ExportValidationError,
+        NotEnlisted, lost_media, stands_on,
     },
     model::{
         ids::MediaId,
@@ -36,10 +39,10 @@ use crate::{
     plan::PlaybackPlan,
     project_file::unresolved_sources,
 };
-use input::{IfClientLeaves, folder_of, in_video, same_file};
+use input::{IfClientLeaves, folder_of, in_video, same_file, with_taken};
 use kernel::{
-    Acted, Actions, Asked, Errand, Host, JobOrder, JobSeries, Reading, ReadingAsked, Readings,
-    ResultIs, WeakHost, WhenClientLeaves, reasons,
+    Acted, Actions, Asked, Errand, Frozen, Host, JobOrder, JobSeries, Reading, ReadingAsked,
+    Readings, ResultIs, Taken, WeakHost, WhenClientLeaves, reasons,
 };
 use listed::{LINE, Origin, Origins};
 use operations::{
@@ -54,6 +57,7 @@ use refusals::{not_here, not_startable};
 use serde_json::json;
 use std::{
     collections::HashSet,
+    path::Path,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -66,6 +70,17 @@ struct VideoErrand {
     enlisted: Enlisted,
     revision: Revision,
     underway: Underway,
+    /// Взяло ли заказ ядро.
+    taken: Taken,
+}
+
+impl Drop for VideoErrand {
+    /// Не взяли — от заказа не остаётся ничего. Взяли и отменили, пока он ждал, — видео остаётся в списке, откуда бы его ни отменили: из окна, программой или вместе с ней.
+    fn drop(&mut self) {
+        if self.taken.is_so() {
+            self.enlisted.stays_cancelled();
+        }
+    }
 }
 
 /// Знак того, что заказанное видео ещё не кончилось: ждёт в ядре, ждёт в очереди или пишется. Живёт, пока жива хоть одна
@@ -82,6 +97,26 @@ pub struct ExportActions {
     origins: Origins,
     /// Образец: лишние копии — у заказанных видео.
     underway: Underway,
+}
+
+/// Видео, которому осталось узнать, чем и как его считать.
+struct Draft {
+    /// Файл словами заказчика.
+    path: String,
+    request: ExportRequest,
+    project: Project,
+}
+
+/// Стоит ли на этом файле проект, который открыт сейчас, в любой из его веток. Такой не заменяют никогда. Ходит на диск.
+fn is_in_use(host: &Host, output: &Path) -> bool {
+    let Ok(existing) = output.canonicalize() else {
+        // Файла ещё нет, и стоять на нём нечему.
+        return false;
+    };
+    let documents = host.everywhere().documents;
+    documents
+        .iter()
+        .any(|own| stands_on(&own.document, &existing))
 }
 
 impl ExportActions {
@@ -130,58 +165,28 @@ impl ExportActions {
     /// Составляет заказ: все видео или ни одного. Отказ приходит раньше первой работы.
     fn order(&self, asked: &Asked, input: &ExportInput) -> Result<Acted, Refusal> {
         let host = self.host()?;
-        // Полки раньше документа: пока проект тот же, что при просьбе, и папка с его физикой — его.
+        // Монтаж снят в миг просьбы, и ветка в нём та, в которой проверены права. Пока заказ составляют, его могли и поправить: выводят то, что видели, когда просили.
+        let frozen = asked.frozen.first();
+        let frozen = frozen.ok_or_else(|| Refusal::new(RefusalCode::NotFound))?;
+        let drafts = self.drafts(asked, input, frozen)?;
+        // Карту и полки спрашивают после всего, что заказчик может исправить сам: без неё видео не выйдет никак, и об остальном он узнал бы, только когда она появится.
         let how = self.workshop.for_file()?;
-        // Ветку берут у ядра, а не из входа ещё раз: права проверены именно в ней. И заменить файл разрешили этому проекту, а не тому, который
-        // могли открыть с тех пор.
-        let frozen = host.frozen(asked.project, asked.variant)?;
-        // В файл уходит весь проект, а не содержимое составного клипа.
-        let root = frozen.document.opened_at(SequenceId::Root);
-        let root = root.map_err(|_| Refusal::new(RefusalCode::NotFound))?;
-        let names = inputs::no_names();
-        let around = Around::new(&root, &names, &frozen.knowledge);
-        let offline: HashSet<MediaId> = unresolved_sources(&root).into_iter().collect();
-        let (mut snapshots, mut taken) = (Vec::new(), Vec::new());
-        let mut paths = Vec::new();
-        for (place, video) in input.videos().into_iter().enumerate() {
-            let named = |refusal| in_video(place, refusal);
-            let output = asked.real(&video.path).map(kernel::RealPath::as_path);
-            let forbidden = || Refusal::new(RefusalCode::Forbidden).in_field("path");
-            let output = output.ok_or_else(forbidden).map_err(named)?;
-            let request = input.request_of(&video, output, &around).map_err(named)?;
-            let filled = match &request.row {
-                Some(row) => root.with_row(row, &frozen.knowledge).map_err(|_| {
-                    let unknown = Refusal::new(RefusalCode::NotFound);
-                    named(unknown.in_field("row"))
-                })?,
-                None => root.clone(),
-            };
-            let project = match request.frame {
-                Some(frame) => filled.in_format(frame, &frozen.knowledge),
-                None => Some(filled),
-            };
-            let project = project
-                .ok_or_else(|| named(Refusal::new(RefusalCode::NotFound).in_field("frame")))?;
-            let range = request.range;
-            let snapshot = ExportSnapshot::new(request, project, how.prepared, &how.shelves);
-            match snapshot.check() {
-                Ok(()) => {}
-                // О занятых именах говорят разом: согласие на замену человек даёт им всем.
-                Err(ExportValidationError::PlaceTaken) => {
-                    taken.push((place, video.path));
-                    continue;
-                }
-                Err(error) => return Err(named(not_startable(error))),
-            }
-            check_sources(snapshot.project(), range, &offline)?;
-            snapshots.push(snapshot);
-            paths.push(video.path);
+        // Заменить файл разрешили этому проекту, а не тому, который могли открыть с тех пор. И папка с физикой на полках — его, только пока он открыт.
+        if host.project_turn() != asked.project {
+            return Err(Refusal::new(RefusalCode::Conflict).because(reasons::PROJECT_REPLACED));
         }
-        if let Some((first, _)) = taken.first() {
-            let refusal = in_video(*first, not_startable(ExportValidationError::PlaceTaken));
-            let files: Vec<String> = taken.into_iter().map(|(_, path)| path).collect();
-            return Err(refusal.with("files", files));
-        }
+        let (paths, snapshots): (Vec<_>, Vec<_>) = drafts
+            .into_iter()
+            .map(|own| {
+                let Draft {
+                    path,
+                    request,
+                    project,
+                } = own;
+                let snapshot = ExportSnapshot::new(request, project, how.prepared, &how.shelves);
+                (path, snapshot)
+            })
+            .unzip();
         let enlisted = self
             .desk
             .enlist(snapshots)
@@ -213,6 +218,73 @@ impl ExportActions {
         })
     }
 
+    /// Разбирает просьбу и сверяет всё, что видно без видеокарты: отрезок, имена, папки и исходники.
+    fn drafts(
+        &self,
+        asked: &Asked,
+        input: &ExportInput,
+        frozen: &Frozen,
+    ) -> Result<Vec<Draft>, Refusal> {
+        // В файл уходит весь проект, а не содержимое составного клипа.
+        let root = frozen.document.opened_at(SequenceId::Root);
+        let root = root.map_err(|_| Refusal::new(RefusalCode::NotFound))?;
+        let names = inputs::no_names();
+        let around = Around::new(&root, &names, &frozen.knowledge);
+        let offline: HashSet<MediaId> = unresolved_sources(&root).into_iter().collect();
+        let (mut drafts, mut taken) = (Vec::new(), Vec::new());
+        // Первое видео, места для которого нет: согласия на лежащий там файл не давали.
+        let mut homeless = None;
+        for (place, video) in input.videos().into_iter().enumerate() {
+            let named = |refusal| in_video(place, refusal);
+            let output = asked.real(&video.path).map(kernel::RealPath::as_path);
+            let forbidden = || Refusal::new(RefusalCode::Forbidden).in_field("path");
+            let output = output.ok_or_else(forbidden).map_err(named)?;
+            let request = input.request_of(&video, output, &around).map_err(named)?;
+            let filled = match &request.row {
+                Some(row) => root.with_row(row, &frozen.knowledge).map_err(|_| {
+                    let unknown = Refusal::new(RefusalCode::NotFound);
+                    named(unknown.in_field("row"))
+                })?,
+                None => root.clone(),
+            };
+            let project = match request.frame {
+                Some(frame) => filled.in_format(frame, &frozen.knowledge),
+                None => Some(filled),
+            };
+            let project = project
+                .ok_or_else(|| named(Refusal::new(RefusalCode::NotFound).in_field("frame")))?;
+            // О занятых именах говорят разом: согласие на замену человек даёт им всем.
+            if let Some(lies) = FileView::at(&request.output) {
+                taken.push((video.path.clone(), lies));
+            }
+            match request.check(&project) {
+                Ok(()) => {}
+                Err(ExportValidationError::PlaceTaken) => {
+                    homeless.get_or_insert(place);
+                    continue;
+                }
+                Err(error) => return Err(named(not_startable(error))),
+            }
+            check_sources(&project, request.range, &offline)?;
+            drafts.push(Draft {
+                path: video.path,
+                request,
+                project,
+            });
+        }
+        if let Some(first) = homeless {
+            let refusal = in_video(first, not_startable(ExportValidationError::PlaceTaken));
+            return Err(with_taken(refusal, taken));
+        }
+        let outputs = drafts.iter().map(|own| own.request.output.as_path());
+        let sharing = self.desk.queue().sharing(outputs);
+        if !sharing.is_empty() {
+            let paths: Vec<_> = drafts.into_iter().map(|own| own.path).collect();
+            return Err(same_file(&sharing, &paths));
+        }
+        Ok(drafts)
+    }
+
     fn job(&self, enlisted: Enlisted, input: JobInput) -> JobOrder {
         JobOrder {
             input: Some(input),
@@ -220,16 +292,21 @@ impl ExportActions {
             versions: [(LINE.to_owned(), enlisted.id().number())].into(),
             // Файл записан, какой бы проект ни был открыт теперь.
             result: ResultIs::OnItsOwn,
-            errand: Some(Errand::new(VideoErrand {
-                enlisted,
-                revision: input.revision,
-                underway: self.underway.clone(),
-            })),
+            errand: Some({
+                let taken = Taken::default();
+                let errand = VideoErrand {
+                    enlisted,
+                    revision: input.revision,
+                    underway: self.underway.clone(),
+                    taken: taken.clone(),
+                };
+                Errand::telling(errand, taken)
+            }),
             ..JobOrder::new(EXPORT, Priority::Background)
         }
     }
 
-    /// Повторяет неудачное или отменённое из того же снимка. Согласием на замену повтор не становится.
+    /// Повторяет неудачное или отменённое из того же снимка. Согласием на замену повтор не становится: прежнее живо, пока на месте тот самый файл, а на другой нужно новое.
     fn order_again(&self, asked: &Asked, input: &RetryInput) -> Result<JobOrder, Refusal> {
         let export = input.export();
         let gone = || Refusal::new(RefusalCode::NotFound).in_field("export");
@@ -247,9 +324,22 @@ impl ExportActions {
         let not_started = |error| not_startable(error).in_field("export");
         let folder = folder_of(&former.request().output);
         let folder = folder.map_err(|refusal| refusal.in_field("export"))?;
-        let snapshot = former.again_in(folder);
+        let output = &former.request().output;
+        let consent = input.agreed.as_ref();
+        let consent = consent.map(|agreed| FileView::consent(Some(agreed), output));
+        let snapshot = former.again_in(folder, consent);
+        // Снимок — прежнего проекта, а открыт уже, может быть, другой: его исходники берегут так же.
+        if is_in_use(&self.host()?, output) {
+            return Err(not_started(ExportValidationError::WouldReplaceSource));
+        }
         // За это время папка могла исчезнуть, а файл — появиться.
-        snapshot.check().map_err(not_started)?;
+        snapshot.check().map_err(|error| match error {
+            ExportValidationError::PlaceTaken => {
+                let taken = FileView::at(output).map(|lies| (sent.clone().into_owned(), lies));
+                with_taken(not_started(error), taken.into_iter().collect())
+            }
+            error => not_started(error),
+        })?;
         let enlisted = self.desk.enlist_again(export, snapshot);
         let enlisted = enlisted.map_err(|why| match why {
             NotEnlisted::SameFile => not_started(ExportValidationError::AlreadyExporting),

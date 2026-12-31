@@ -1,6 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
+use super::shortfall::unimproved;
 use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
@@ -21,7 +22,7 @@ use crate::{
     shelves::{Shelves, steady_shelf},
     solids::{SolidsWorks, Stock},
     sound_graphs::SoundGraphs,
-    steady_making::{ReadyPaths, found, needs_of},
+    steady_making::{ReadyPaths, shelved_paths},
     timeline::build_timeline,
     whole_montage::{Side, sources_within},
 };
@@ -36,7 +37,6 @@ use media_engine::{
     },
     reshape::SpareSpace,
     smooth::{SmoothNeed, SmoothShelf},
-    steady::steady_known,
     time::{FrameRate, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
 };
@@ -93,6 +93,8 @@ impl From<cache_making::Stop> for Stop {
         match stop {
             cache_making::Stop::Cancelled => Self::Cancelled,
             cache_making::Stop::Failed(reason) => Self::Failed(reason),
+            // Так отвечают только о готовых кадрах, а их экспорт не просит.
+            cache_making::Stop::Skipped(_) => "The helper had nothing to do".to_owned().into(),
             cache_making::Stop::NotStarted(why) => format!("Cannot start: {why}").into(),
         }
     }
@@ -223,6 +225,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
         report(before + done);
     })?;
+    // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
+    let left = unimproved(&project, (&timeline, settings.range), &shelves);
+    if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
+        cancel.store(true, Ordering::Relaxed);
+    }
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
         let before = prepared;
         clean_voices(&gpu, &timeline, cancel, &mut |done| {
@@ -271,7 +278,9 @@ fn write_down(
     }
     written.map_err(|error| match error {
         // Номер клипа человеку ничего не говорит.
-        EngineError::NotCutOut { .. } | EngineError::NotCovered { .. } => {
+        EngineError::NotCutOut { .. }
+        | EngineError::NotCovered { .. }
+        | EngineError::NotSteadied { .. } => {
             eprintln!("export: {error}");
             Stop::Failed(refusal_in(project, &error).into())
         }
@@ -364,15 +373,9 @@ fn prepare(
     control: &Control,
     report: &mut dyn FnMut(f64),
 ) -> Result<(ReadyPaths, f64), Stop> {
-    let (orders, needs): (Vec<_>, Vec<_>) = needs_of(project).into_iter().unzip();
     // За пределом следит окно редактора: помощник про него не знает.
     let shelf = steady_shelf(u64::MAX);
-    let known = || {
-        let (paths, lacking) = steady_known(&shelf, &needs);
-        let ready = orders.iter().copied().zip(paths);
-        let ready = ready.map(|(order, path)| (order, found(path)));
-        (ready.collect::<ReadyPaths>(), lacking)
-    };
+    let known = || shelved_paths(project, &shelf);
     let mut spent = 0.0;
     let (ready, _) = known();
     let ExportSettings {
@@ -389,7 +392,8 @@ fn prepare(
         let lacks = lacks_masks(part, project, ready, &task.recipe, &is_wanted)?;
         lacks.ok_or(Stop::Cancelled)
     };
-    if ready.len() < needs.len() || lacks(ready)? {
+    let is_unsteady = ready.waiting().next().is_some();
+    if is_unsteady || lacks(ready)? {
         make(&montage, control, &mut |done| {
             report(MONTAGE_SHARE * f64::from(done));
         })?;
@@ -612,6 +616,9 @@ mod music_tests;
 #[cfg(test)]
 #[path = "physics_tests.rs"]
 mod physics_tests;
+#[cfg(test)]
+#[path = "unsteady_tests.rs"]
+mod unsteady_tests;
 
 #[cfg(test)]
 mod tests {
@@ -628,7 +635,7 @@ mod tests {
     fn the_film_is_improved_the_way_the_window_shows_it() {
         let gpu = media_engine::test_support::gpu();
         every_choice_reaches_the_helper("export-looks", |project, window| {
-            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
+            let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
             let request = request(project, "/tmp/movie.mp4");
             queue
                 .submit(request, project, FilmStyle::default(), window)

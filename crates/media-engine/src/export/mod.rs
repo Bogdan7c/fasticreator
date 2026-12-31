@@ -38,7 +38,7 @@ use crate::{
 };
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
-pub use place::{DraftFile, DraftOfAnother, FolderMark, IfTaken, Publishing};
+pub use place::{DraftFile, DraftOfAnother, FileMark, FolderMark, IfTaken, Publishing};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -129,6 +129,9 @@ trait PictureTrack {
 
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()>;
 }
+
+/// Кодер дописал ещё один кадр: работа жива. Ошибка в ответ значит, что продолжать не нужно.
+pub(crate) type Step<'a> = &'a mut dyn FnMut() -> Result<()>;
 
 /// Кому рассказывают, как идёт экспорт.
 pub trait ExportWatch {
@@ -268,7 +271,7 @@ fn write_file(
         SoundTrack::None => None,
     };
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
-    renderer.demand_ready_masks();
+    renderer.demand_everything_ready();
     let mut mixer = AudioMixer::new();
     let frames = settings.frames();
     renderer.demand_counted_physics();

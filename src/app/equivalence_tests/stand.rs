@@ -59,13 +59,14 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, а одно выводит видео. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 5] = [
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, одно выводит видео, и одно пробует кодеры. Папка не названа: человеку в окне открыта любая.
+pub(super) const SETS_UP: [Right; 6] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
     Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
+    Right::Engineering,
 ];
 
 /// Как выглядит окно у исполнителя.
@@ -136,8 +137,9 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу.
-fn answer_searches(window: &mut Window) {
+/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
+fn answer_at_once(window: &mut Window) {
+    window.app().fake_cache_maker.state().always = Some(Ok(()));
     fake::answer_at_once(&window.app().fake_tracker);
     fake::make_at_once(&window.app().fake_masks);
     fake::steady_at_once(&window.app().fake_steady);
@@ -171,7 +173,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
-                answer_searches(&mut window);
+                answer_at_once(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
@@ -179,7 +181,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
-                answer_searches(&mut window);
+                answer_at_once(&mut window);
                 // У службы и голого ядра нейросети уже на месте. Рука скачивает их сама, если они ей нужны.
                 for model in ["edgetam", "vitmatte-small-composition-1k"] {
                     window.app().puts_model(model, Presence::Ready);
@@ -491,7 +493,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
-    let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+    let desk = ExportDesk::alone(Box::new(runner), limits.exports_kept());
     let drafts = TempDir::new("stand-drafts");
     let usual = fake::tools(workshop, &desk);
     let tools = Tools {

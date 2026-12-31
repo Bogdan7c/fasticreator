@@ -280,62 +280,6 @@ fn a_large_document_keeps_selection_and_history() {
     assert!(app.state.is_clip_selected(clip));
 }
 
-/// Стоимость кадра длинного монтажа: 1200 клипов в окне целиком, под курсором и при игре.
-///
-/// Числа печатаются, а не утверждаются: они зависят от машины. Запуск:
-/// `cargo test --release -p fasticreator --bins long_project_frame_cost -- --ignored --nocapture`.
-#[test]
-#[ignore = "замер, а не проверка"]
-fn long_project_frame_cost() {
-    use crate::model::media::{MediaSourceSpec, MediaStreams};
-    use crate::model::project::{ClipSpec, MediaPlace, NewTrackPlace, Speed};
-    use crate::model::time::{Time, TimeRange};
-    const CLIPS: i64 = 600;
-    let second = Time::from_ticks(35_280_000);
-    let mut document = Project::new(Default::default());
-    let streams = MediaStreams {
-        video: true,
-        audio: true,
-    };
-    let source = MediaSourceSpec::new("talk.mp4", streams, Time::from_ticks(second.ticks() * 20))
-        .with_path("/tmp/talk.mp4");
-    let media = document.add_source(source).unwrap();
-    let mut place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
-    for index in 0..CLIPS {
-        let at = |clip: i64| Time::from_ticks(second.ticks() * 3 * clip);
-        let range = TimeRange::new(at(index), at(index + 1)).unwrap();
-        let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
-        let inserted = document.insert_media(spec, place).unwrap();
-        place = MediaPlace::Track(inserted.main.track);
-    }
-    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), document);
-    let context = Context::default();
-    let mut clock = run_frames(&context, &mut app, 30);
-    let mut measure = |name: &str, events: &dyn Fn(u32) -> Vec<egui::Event>| {
-        const FRAMES: u32 = 200;
-        let (mut compose, mut tessellate) = (Duration::ZERO, Duration::ZERO);
-        for frame in 0..FRAMES {
-            clock += 1.0 / 60.0;
-            let started = std::time::Instant::now();
-            let output = run_frame_output(&context, &mut app, raw_input(events(frame), clock));
-            compose += started.elapsed();
-            let started = std::time::Instant::now();
-            let _ = context.tessellate(output.shapes, output.pixels_per_point);
-            tessellate += started.elapsed();
-        }
-        println!(
-            "{name}: кадр {:?}, треугольники {:?}",
-            compose / FRAMES,
-            tessellate / FRAMES
-        );
-    };
-    measure("покой", &|_| Vec::new());
-    let over_clips = |frame: u32| egui::Pos2::new(300.0 + (frame * 7 % 900) as f32, 510.0);
-    measure("мышь над клипами", &|frame| {
-        vec![egui::Event::PointerMoved(over_clips(frame))]
-    });
-}
-
 /// Рамка, Ctrl+A и правка, когда выделено всё, на монтаже из трёх тысяч клипов: полторы тысячи роликов со своим звуком.
 /// `cargo test -p fasticreator --bin fasticreator selection_cost -- --ignored --nocapture`.
 #[test]

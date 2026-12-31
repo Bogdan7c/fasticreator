@@ -240,7 +240,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         pins: None,
         fall: None,
         copies: None,
-        steady: None,
+        steady: Default::default(),
         blend: BlendMode::Normal,
         shutter: None,
         reckoning: None,

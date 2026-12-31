@@ -186,3 +186,87 @@ fn only_the_trembling_part_of_a_bend_is_taken_away() {
         assert!(miss.abs() < 3e-4, "{frame} {miss}");
     }
 }
+
+fn folder_named(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("fasticreator-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn shelf_in(folder: &std::path::Path) -> SteadyShelf {
+    SteadyShelf {
+        folder: folder.join("motion"),
+        edges: folder.join("edges"),
+        limit: u64::MAX,
+    }
+}
+
+/// Клип из того же файла целиком лежит внутри другого. Его замер берут из длинного, и найти его потом обязаны и другие процессы: экспорт готовит пути в одном, а читает в другом.
+#[test]
+fn a_piece_of_a_longer_shot_is_found_on_the_disk_too() {
+    let folder = folder_named("steady-piece");
+    let source = folder.join("street.mp4");
+    std::fs::write(&source, "video").unwrap();
+    let need = |from: f64, to: f64| SteadyNeed {
+        by: SteadyBy::Camera(Filmed {
+            source: source.clone(),
+            profile: None,
+            span: crate::time::MediaRange::new(seconds(from), seconds(to)),
+        }),
+        wish: wish(Hold::Smooth { window: 0.5 }, 1.2),
+        fill: None,
+    };
+    let (long, short) = (need(0.0, 4.0), need(1.0, 2.0));
+    let shelf = shelf_in(&folder);
+    let SteadyBy::Camera(whole) = &long.by else {
+        unreachable!()
+    };
+    let record = super::record::Record {
+        aspect: ASPECT,
+        poses: filmed(120, 0.0),
+    };
+    let place = super::record::path_of(&shelf.folder, whole).unwrap();
+    record.write(&place).unwrap();
+    let needs = [long, short];
+    // Сам по себе он не известен: имя замера — его отрезок.
+    let alone = || steady_known(&shelf, &needs[1..]).0.remove(0);
+    assert_eq!(alone(), KnownPath::Missing);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let gpu = crate::test_support::gpu();
+    let made = steady_now(&gpu, &shelf, &needs, &cancel, &mut |_| {}).unwrap();
+    assert!(made.iter().all(Option::is_some));
+    assert!(matches!(alone(), KnownPath::Ready(_)), "короткий потерялся");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Папка куска на месте, а внутри не всё: описание испорчено или ролика нет. Готовым такой кусок не называют, иначе его ждали бы вечно.
+#[test]
+fn a_broken_part_of_edges_is_not_called_ready() {
+    let folder = folder_named("steady-broken-edges");
+    let source = folder.join("street.mp4");
+    std::fs::write(&source, "video").unwrap();
+    let part = EdgePart {
+        source,
+        profile: None,
+        number: 0,
+    };
+    let shelf = folder.join("edges");
+    for broken in ["film", "trust"] {
+        let film = folder.join("film.mp4");
+        std::fs::write(&film, "film").unwrap();
+        super::edges::keep_ready(&shelf, &part, &film, &[seconds(0.0)]);
+        let own = std::fs::read_dir(&shelf).unwrap().next().unwrap().unwrap();
+        match broken {
+            "film" => std::fs::remove_file(own.path().join("film")).unwrap(),
+            _ => std::fs::write(own.path().join("trust"), "rubbish").unwrap(),
+        }
+        let gpu = crate::test_support::gpu();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let style = crate::films::FilmStyle::default();
+        let made = make_edges(&gpu, &shelf, &part, style, &cancel, &mut |_| {});
+        // Файл здесь не настоящий, и достроить кусок не из чего. Но и готовым его не назвали.
+        assert!(made.is_err(), "{broken}: {made:?}");
+        let _ = std::fs::remove_dir_all(own.path());
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

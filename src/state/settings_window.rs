@@ -11,7 +11,10 @@ pub enum RecipeCheck {
     Waiting,
     Working,
     Works(FilmTrial),
+    /// Кодер отказал: такой записи этот компьютер не делает.
     Fails(String),
+    /// Проба не дошла до конца. Годится ли запись, по-прежнему неизвестно.
+    Unfinished(String),
 }
 
 /// Как идут пробы форматов.

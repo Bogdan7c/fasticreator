@@ -21,7 +21,7 @@ mod planned;
 pub mod proxies;
 
 pub use known_footage::KnownFootage;
-pub use known_frames::{CostsOfCard, KnownFrames, OnScreen};
+pub use known_frames::{AskedFrames, CostsOfCard, KnownFrames, OnScreen};
 pub use known_proxies::{CardNotes, KnownProxies, Loss, NotesOfCard};
 
 use crate::format_trials::FormatTrials;

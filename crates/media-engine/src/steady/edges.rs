@@ -130,8 +130,8 @@ impl Edges {
         let folder = part.folder(shelf).ok()?;
         let film = folder.join(FILM);
         let about = fs::read(folder.join(TRUST)).ok()?;
-        film.is_file()
-            .then(|| Self::parse(&about, film.into(), part.number))?
+        let has_film = fs::metadata(&film).is_ok_and(|film| film.is_file() && film.len() > 0);
+        has_film.then(|| Self::parse(&about, film.into(), part.number))?
     }
 
     /// Края кадра, который начался в момент `from`. `None` — такого кадра в куске нет.
@@ -283,7 +283,8 @@ pub fn make_edges(
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
     let target = part.folder(shelf)?;
-    if target.is_dir() {
+    // Папка могла остаться и от испорченного куска. Назови его готовым — и ждали бы его вечно: читатель такому не верит.
+    if Edges::read(shelf, part).is_some() {
         return Ok(());
     }
     let failure = |error: std::io::Error| EngineError::Output {
@@ -303,7 +304,20 @@ pub fn make_edges(
     let film = unfinished.0.join(FILM);
     let (ladder, frames) = film_edges(gpu, part, &film, style, &mut watch)?;
     fs::write(unfinished.0.join(TRUST), Edges::bytes(ladder, &frames)).map_err(failure)?;
-    fs::rename(&unfinished.0, &target).map_err(failure)
+    if Edges::read(shelf, part).is_some() {
+        // Пока считали, тот же кусок достроил другой процесс.
+        return Ok(());
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(failure)?;
+    }
+    fs::rename(&unfinished.0, &target).map_err(failure)?;
+    // Готовым называют то, что прочтёт и читатель.
+    let is_whole = Edges::read(shelf, part).is_some();
+    is_whole.then_some(()).ok_or_else(|| EngineError::Output {
+        path: target,
+        reason: "the part is not whole".to_owned(),
+    })
 }
 
 type Watch<'a> = &'a mut dyn FnMut(f32) -> Result<()>;

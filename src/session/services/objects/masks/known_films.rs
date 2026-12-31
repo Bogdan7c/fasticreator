@@ -4,6 +4,7 @@
 //! каждом кадре, программа — чтением, и ни диска, ни замка ядра за этим нет.
 //!
 //! Одну и ту же маску показывают разные клипы и разные ветки, а считают её один раз. Поэтому ход помнят у плёнки, а маски на неё ссылаются.
+use super::super::card::{Card, CardVisit};
 use super::giving_way::Shelf;
 use crate::{
     engine::cache_gate::Writing,
@@ -66,7 +67,7 @@ pub(super) enum Cause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lack {
     Networks,
-    Card,
+    Card(CardVisit),
 }
 
 /// Маска или накидка открытой ветки.
@@ -113,8 +114,8 @@ struct Films {
     suspects: HashSet<Print>,
     /// Сколько раз такую сверку пришлось кончить счётом.
     mends: HashMap<Print, u32>,
-    /// Считать не на чем: сами не берутся, пока видеокарта не найдётся.
-    lacks_card: bool,
+    /// Есть ли на чём считать: нет — сами не берутся.
+    card: Card,
     #[cfg(test)]
     rounds: u64,
 }
@@ -199,6 +200,18 @@ impl KnownFilms {
         is_any && undone.all(|state| matches!(state, FilmState::Waiting | FilmState::Failed(_)))
     }
 
+    /// Делают ли сейчас что-нибудь для этой ветки, или вот-вот возьмутся: кадр, которому чего-то не хватает, есть смысл подождать. Плёнка в руках у работы, пока о ней не рассказали всем:
+    /// услышавший «нет» уже видит и готовое, и новый [`grown`](Self::grown).
+    pub fn is_any_coming(&self, project: ProjectTurn, variant: VariantId) -> bool {
+        let films = self.films();
+        let is_coming = |own: &Named| {
+            let is_in_work = own.film.is_some_and(|film| films.in_work.contains(&film));
+            is_in_work || matches!(films.state(own), FilmState::Queued | FilmState::Working(_))
+        };
+        let mut own = films.named.iter().filter(|own| own.of.variant == variant);
+        films.project == Some(project) && own.any(is_coming)
+    }
+
     /// Все, что служба знает на этом клипе, вместе с ходом.
     pub(super) fn on_clip(
         &self,
@@ -241,16 +254,23 @@ impl KnownFilms {
     pub(super) fn lacks(&self, film: Print, lack: Lack) {
         let mut films = self.films();
         *films.turns.entry(film).or_default() += 1;
-        films.lacks_card |= lack == Lack::Card;
+        if let Lack::Card(visit) = lack {
+            films.card.refuses(visit);
+        }
+    }
+
+    /// За картой пошли. Откажут — вместе с этим ответом и запомнят: [`Lack::Card`].
+    pub(super) fn card_visit(&self) -> CardVisit {
+        self.films().card.visit()
     }
 
     pub(super) fn lacks_card(&self) -> bool {
-        self.films().lacks_card
+        self.films().card.is_lacking()
     }
 
     /// Появилась видеокарта, и за дело снова можно браться.
     pub(super) fn card_is_here(&self) {
-        self.films().lacks_card = false;
+        self.films().card.arrives();
     }
 
     pub(super) fn is_stopped(&self, of: FilmOf) -> bool {
@@ -352,7 +372,7 @@ impl KnownFilms {
         {
             let mut films = self.films();
             films.in_work.push(film);
-            films.lacks_card = false;
+            films.card.works();
             if cause == Cause::Asked {
                 *films.turns.entry(film).or_default() += 1;
                 films.mends.remove(&film);
@@ -641,6 +661,29 @@ mod tests {
         known.names(PROJECT, vec![named(1, Some(9), true)]);
         known.names(PROJECT, all());
         assert_eq!(state(1), Some(FilmState::Queued));
+    }
+
+    /// Ждать есть смысл, пока плёнка в очереди или в руках. Остановленную, сорвавшуюся и чужой ветки не ждут.
+    #[test]
+    fn only_what_somebody_makes_is_worth_waiting_for() {
+        let known = known(true);
+        let is_coming = || known.is_any_coming(PROJECT, VariantId::MAIN);
+        known.names(PROJECT, vec![named(1, Some(7), false)]);
+        assert!(!is_coming(), "сами за неё не берутся");
+        let own = known.begin(7, Cause::Asked);
+        assert!(is_coming(), "в руках, хотя ещё и не началась");
+        own.end(Err(&EngineError::NothingToTrack));
+        assert!(!is_coming());
+        known.names(
+            PROJECT,
+            vec![named(1, Some(7), true), named(2, Some(8), true)],
+        );
+        assert!(is_coming(), "вторая в очереди");
+        assert!(!known.is_any_coming(PROJECT, VariantId(5)));
+        for film in [7, 8] {
+            known.begin(film, Cause::Ahead).end(Ok(&written(&known)));
+        }
+        assert!(!is_coming());
     }
 
     /// Готовое, которого до конца не видно, картинку раньше времени не дёргает; а просьбу человека помнят, пока маска есть.

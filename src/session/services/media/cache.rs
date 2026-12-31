@@ -13,7 +13,7 @@ use crate::{
             About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Wanted,
         },
         standing::Situation,
-        tools::{Afresh, Tools},
+        tools::Afresh,
         underway::{Underway, left},
     },
 };
@@ -186,15 +186,6 @@ fn ended(swept: &Swept) -> Result<Map<String, Value>, Refusal> {
     }
 }
 
-/// Что из этого можно стереть прямо сейчас, а что — когда кончится экспорт. Он читает и дописывает свои полки другой программой: попросить её отпустить их нельзя, а стереть
-/// под ней — оставить видео без маски.
-fn beside_export(kinds: &[CacheKind], tools: &Tools) -> (Vec<CacheKind>, Vec<CacheKind>) {
-    if !tools.attention.is_exporting() {
-        return (kinds.to_vec(), Vec::new());
-    }
-    kinds.iter().partition(|kind| !kind.is_used_by_export())
-}
-
 /// Не тронули ничего: всё названное занято.
 fn all_taken(after_export: &[CacheKind], held: &[CacheKind]) -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotAllowedHere).in_field(KINDS);
@@ -274,22 +265,22 @@ impl Craft for Clear {
 
     fn make(&self, input: &ClearInput, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        let (kinds, after_export) = beside_export(&input.kinds, tools);
-        if kinds.is_empty() {
-            return Err(all_taken(&after_export, &[]));
-        }
         let steps = underway.steps();
-        let swept = tools.media.cache.clear(&kinds, &|| steps.should_stop());
+        let swept = tools
+            .media
+            .cache
+            .clear(&input.kinds, &|| steps.should_stop());
         // Стереть могли и половину, а потом остановиться: заново посчитают то, чего больше нет.
-        for kind in kinds.iter().filter(|kind| !swept.held.contains(kind)) {
+        for kind in input.kinds.iter().filter(|kind| !swept.held.contains(kind)) {
             tools.ahead.known.cleared(*kind);
         }
         tools.afresh.all();
         let mut told = ended(&swept)?;
-        if swept.held.len() == kinds.len() {
-            return Err(all_taken(&after_export, &swept.held));
+        let untouched = swept.held.len() + swept.in_export.len();
+        if untouched == input.kinds.len() && swept.freed == 0 {
+            return Err(all_taken(&swept.in_export, &swept.held));
         }
-        let left_alone = [(AFTER_EXPORT, after_export), (HELD, swept.held)];
+        let left_alone = [(AFTER_EXPORT, swept.in_export), (HELD, swept.held)];
         let left_alone = left_alone.into_iter().filter(|(_, own)| !own.is_empty());
         told.extend(left_alone.map(|(name, own)| (name.to_owned(), json!(own))));
         Ok(Made::told(told))
@@ -382,9 +373,21 @@ impl Craft for Tidy {
     }
 
     fn make(&self, errand: &TidyErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let care = &underway.tools().media.cache;
+        let tools = underway.tools();
         let steps = underway.steps();
-        let swept = care.tidy(&errand.0, &|| steps.should_stop());
+        let eras = || CacheKind::ALL.map(|kind| tools.media.cache.era(kind));
+        let before = eras();
+        let swept = tools.media.cache.tidy(&errand.0, &|| steps.should_stop());
+        let changed = CacheKind::ALL
+            .into_iter()
+            .zip(before.into_iter().zip(eras()));
+        for (kind, _) in changed.filter(|(_, (before, now))| before != now) {
+            tools.ahead.known.swept(kind);
+        }
+        if swept.freed > 0 {
+            // Стереть могли и нужное: пусть службы посмотрят, чего теперь не хватает. Неудач при этом не забывают — о них кеш не говорит.
+            tools.afresh.ask_again();
+        }
         ended(&swept).map(Made::told)
     }
 

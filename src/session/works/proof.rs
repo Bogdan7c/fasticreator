@@ -77,7 +77,7 @@ impl Stage {
         lacks: impl IntoIterator<Item = &'a [&'a str]>,
     ) -> Trial {
         let lacks = lacks.into_iter().flatten();
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         Trial::On(Box::new(Self {
             film,
             input,
@@ -333,7 +333,7 @@ fn why(refusal: &Refusal) -> Option<String> {
 impl<'a> Lab<'a> {
     fn of(stage: &'a Stage) -> Self {
         let limits = ClientSettings::default();
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         let engine = EnginePorts::new(stage.tools.clone(), fake::settings(), desk, &limits);
         let host = crate::session::start(
             Opened::new(stage.film.clone()),

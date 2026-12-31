@@ -178,7 +178,8 @@ impl Service {
         let replaces = Arc::new(ReplacesItself::new(home.clone()));
         let actions = Arc::new(ProjectActions::new(home.clone(), replaces.clone()));
         let history = settings.history.limits();
-        let desk = ExportDesk::new(runner, settings.clients.exports_kept());
+        let gates = cache.gates().clone();
+        let desk = ExportDesk::new(runner, settings.clients.exports_kept(), gates);
         let card = OwnCard::new(settings.footage_looks(), settings.sound_graphs.choices());
         let models = ModelShelf::new(models);
         let file = home.clone();

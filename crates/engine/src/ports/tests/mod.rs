@@ -15,6 +15,7 @@ mod waiting;
 
 use super::*;
 use crate::{
+    cache_care::CacheCare,
     export::{ExportDesk, fake::FakeRunner},
     model::{
         clip_style::ClipStyle,
@@ -75,6 +76,11 @@ impl Workshop for TestShop {
 
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
+    }
+
+    /// Как у службы без окна: свою карту она открывает только по просьбе, и заранее о ней ничего не известно.
+    fn ready_for_file(&self) -> Result<(), Refusal> {
+        Ok(())
     }
 }
 
@@ -176,6 +182,8 @@ struct Bench {
     diagnostics: Arc<Diagnostics>,
     desk: ExportDesk,
     runner: FakeRunner,
+    /// Кеш, из которого экспорт берёт готовое.
+    cache: CacheCare,
     /// Живёт, пока жив стол: переносит экспорты в очередь.
     worker: Option<ExportWorker>,
     folder: TempDir,
@@ -247,7 +255,8 @@ impl Bench {
     ) -> Self {
         let shop: Arc<dyn Workshop> = Arc::new(TestShop { kit });
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 100);
+        let cache = CacheCare::of(folder.path().join("cache"));
+        let desk = ExportDesk::new(Box::new(runner.clone()), 100, cache.gates().clone());
         let resources = Arc::new(MediaResources::new(Arc::clone(&shop), limits));
         let exports = Arc::new(ExportActions::new(Arc::clone(&shop), desk.clone()));
         let diagnostics = Arc::new(Diagnostics::new(shop, telling()));
@@ -262,7 +271,7 @@ impl Bench {
                 diagnostics.clone(),
                 resources.clone(),
                 exports.clone(),
-                Arc::new(Findings),
+                Arc::new(Findings::default()),
             ])),
         };
         let opened = Opened {
@@ -282,6 +291,7 @@ impl Bench {
             diagnostics,
             desk,
             runner,
+            cache,
             worker: Some(worker),
             folder,
         }
@@ -439,9 +449,24 @@ impl Program {
     }
 
     fn act(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_after(EventNumber(0), key, action, input)
+    }
+
+    /// То же, когда программа уже знает, что стало с проектом.
+    fn act_now(&self, key: &str, action: &str, input: Value) -> Result<Value, Refusal> {
+        self.act_after(self.situation().event, key, action, input)
+    }
+
+    fn act_after(
+        &self,
+        seen: EventNumber,
+        key: &str,
+        action: &str,
+        input: Value,
+    ) -> Result<Value, Refusal> {
         let request = Request::Act(Action {
             operation: OperationId::new(key).unwrap(),
-            seen: Some(EventNumber(0)),
+            seen: Some(seen),
             action: action.to_owned(),
             input,
         });

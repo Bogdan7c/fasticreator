@@ -39,7 +39,8 @@ pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{
     Ending, Errand, InSeries, JobOrder, JobRun, JobSeries, Moving, NotPublished, Outcome, Overdue,
-    OwnJob, Pulse, Report, ResultIs, SeriesLook, Settled, StopFlag, Unawaited, WhenClientLeaves,
+    OwnJob, Pulse, Report, ResultIs, SeriesLook, Settled, StopFlag, Taken, Unawaited,
+    WhenClientLeaves,
 };
 pub use leases::{Offer, Reserved};
 pub use limits::{

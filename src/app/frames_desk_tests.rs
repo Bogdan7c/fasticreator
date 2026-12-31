@@ -12,7 +12,7 @@ use crate::{
         ahead::frames::{FrameShelves, Readiness},
         frame_costs::{FrameCosts, SeenAs},
     },
-    model::time::Time,
+    model::time::{Time, TimeRange},
     state::settings_window::SettingsPage,
     test_support::TempDir,
     workspace::RenderCacheSettings,
@@ -131,7 +131,10 @@ impl Bench {
             &format!("полосы {expected:?}"),
             |window| {
                 let strip = &window.app().state.ready_strip;
-                strip.spans.iter().map(|(_, own)| own).eq(expected)
+                strip
+                    .spans()
+                    .map(|(_, own)| own)
+                    .eq(expected.iter().copied())
             },
         );
     }
@@ -343,13 +346,35 @@ fn a_program_reads_what_is_ready() {
     ]);
     let app = bench.window.app();
     let known = app.engine_ports.ahead();
-    let read =
-        crate::session::services::ahead::told::frames_of(&known.frames.plan(), &known.preparing);
+    let read = crate::session::services::ahead::told::frames_of(
+        &known.frames.plan(),
+        &known.preparing,
+        app.engine_ports.cache(),
+    );
     let states: Vec<_> = read
         .iter()
         .map(|part| part["state"].as_str().unwrap())
         .collect();
     assert_eq!(states, ["ready", "rendering", "waiting"]);
+}
+
+/// Полосу составляют вместе с планом. Кадр окна, в котором ничего не изменилось, берёт ту же самую, сколько бы в ней ни было мест.
+#[test]
+fn a_quiet_frame_does_not_make_the_strip_again() {
+    let mut bench = Bench::new("frames-strip");
+    bench.set(|settings| settings.frames = FrameChoice::Everything);
+    bench.wait();
+    bench.finish();
+    bench.draws();
+    let strip = |bench: &mut Bench| Arc::clone(&bench.window.app().state.ready_strip.settled);
+    let before = strip(&mut bench);
+    does(&mut bench.window, 0.5);
+    bench.shows(&[
+        Readiness::Ready,
+        Readiness::Rendering(0.5),
+        Readiness::Waiting,
+    ]);
+    assert!(Arc::ptr_eq(&before, &strip(&mut bench)));
 }
 
 #[test]
