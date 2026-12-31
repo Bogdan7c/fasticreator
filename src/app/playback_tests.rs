@@ -322,6 +322,7 @@ impl RealPlayback {
         playback.bridge.sync(
             Known {
                 seen: &playback.project,
+                shows: Shows::Document,
                 version: SeenVersion::default(),
                 revision: crate::editor::DocumentRevision::INITIAL,
                 stored: &playback.project,

@@ -1,17 +1,17 @@
 //! Монтаж одной версии для кадров и звука: собран как для файла и помнится до следующей.
-use super::{input, studio::go_on, workshop::Kit};
+use super::{input, sounds::lacks_voices, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
     model::{
         knowledge::KnowledgeRevision,
         project::Place,
-        time::TimeRange,
+        time::{Time, TimeRange},
     },
     plan::Purpose,
     smooth_frames::SmoothRecipe,
     solids::SolidsWorks,
     sound_graphs::SoundChoices,
-    timeline::to_project_time,
+    timeline::{to_media_time, to_project_time},
     whole_montage::{Assembly, AssemblyError, Show, WholeMontage},
 };
 use kernel::{Frozen, ProjectTurn, reasons};
@@ -19,8 +19,9 @@ use media_engine::{
     denoise::NoiseLook,
     detail::DetailLook,
     error::EngineError,
-    stacks::Lack,
+    stacks::{FramePrint, Lack},
     time::MediaRange,
+    timeline::Timeline,
 };
 use protocol::{Refusal, RefusalCode, Revision, VariantId};
 use std::{
@@ -175,6 +176,20 @@ fn not_assembled(error: &AssemblyError) -> Refusal {
             .because(reasons::ENGINE_FAILED)
             .with("why", "unreadable_project"),
     }
+}
+
+/// Чего ещё нет кадру этого монтажа, именами из `lacking` ресурсов. Файлов и пути камеры здесь нет: их видно по документу, а не по
+/// готовому монтажу.
+pub fn awaited_by(montage: &Timeline, at: Time) -> Vec<String> {
+    let start = montage.frame_rate.frame_index(to_media_time(at));
+    let [start, end] = [start, start + 1].map(|frame| montage.frame_rate.frame_start(frame));
+    let mut lacking = Lacking::default();
+    lacking.note_prepared(&FramePrint::of(montage, start).lacking);
+    lacking.note(
+        lacks_voices(montage, MediaRange::new(start, end)),
+        Lacking::CLEAN_VOICE,
+    );
+    lacking.names()
 }
 
 /// Чего не хватило готовому виду. Имена постоянные: их видит клиент.

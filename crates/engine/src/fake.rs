@@ -10,7 +10,7 @@ use media_engine::{
 };
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use trace::FrameTrace;
+use trace::{FrameTrace, PlanId};
 
 /// Что проигрыватель получил и чем тест управляет.
 pub struct FakeState {
@@ -29,6 +29,10 @@ pub struct FakeState {
     pub plays: usize,
     /// `false` — кадры не приходят, как при медленном диске.
     pub delivers_frames: bool,
+    /// Приходят ли кадры облегчёнными.
+    pub is_rough: bool,
+    /// План, по которому рисуют: номер едет с кадром, как у настоящего.
+    plan: Option<PlanId>,
     pub(crate) issues: Vec<LayerIssue>,
     pub device_error: Option<String>,
     pub levels: SoundLevels,
@@ -61,6 +65,8 @@ impl Default for FakePlayback {
             seeks: 0,
             plays: 0,
             delivers_frames: true,
+            is_rough: false,
+            plan: None,
             issues: Vec::new(),
             device_error: None,
             levels: SoundLevels::default(),
@@ -100,8 +106,9 @@ impl FakePlayback {
 
 impl PlaybackDevice for FakePlayback {
     fn open(&mut self, programme: PlannedProgramme, output: PixelSize) {
-        let programme = programme.programme;
+        let PlannedProgramme { programme, trace } = programme;
         let mut state = self.state();
+        state.plan = Some(trace.plan);
         state.timeline = programme.timeline;
         state.views = programme.views;
         state.output = output;
@@ -112,8 +119,9 @@ impl PlaybackDevice for FakePlayback {
     }
 
     fn update(&mut self, programme: PlannedProgramme, output: PixelSize) {
-        let programme = programme.programme;
+        let PlannedProgramme { programme, trace } = programme;
         let mut state = self.state();
+        state.plan = Some(trace.plan);
         state.position = state.position.min(programme.timeline.duration);
         state.timeline = programme.timeline;
         state.views = programme.views;
@@ -175,10 +183,10 @@ impl PlaybackDevice for FakePlayback {
                     FrameImage::new(2, 2, vec![90; 16]).expect("размер совпадает"),
                 ),
                 at: state.position,
-                is_rough: false,
+                is_rough: state.is_rough,
                 issues: state.issues.clone(),
                 views: Vec::new(),
-                trace: FrameTrace::UNKNOWN,
+                trace: FrameTrace::ordered(state.plan),
             }),
             levels: state.levels.clone(),
             sound_issues: Vec::new(),

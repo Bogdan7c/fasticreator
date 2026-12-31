@@ -31,6 +31,7 @@ mod tests;
 mod workshop;
 
 pub use frames::SharedFrame;
+pub use montages::awaited_by;
 pub use workshop::{AsAsked, Asked, Card, Kit, LentCard, OnHand, OwnCard, Workshop};
 
 use frames::FrameCraft;

@@ -128,6 +128,8 @@ mod root_tests;
 mod sample_desk;
 mod scope_desk;
 mod scope_mask;
+mod screen_desk;
+mod shown_trail;
 // Оправа панелей: зазоры, отступы окна и скруглённые углы; размеры панелей считает workspace.
 mod panel_chrome;
 // Подмодуль потока импорта: от выбранного файла до источника документа.
@@ -217,6 +219,7 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    screen::ScreenPort,
     window::WindowPort,
 };
 use kernel::{Opened, Parting, Refused, reasons};
@@ -318,6 +321,8 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
+    /// Что на экране и что слышно, для чужих программ.
+    screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
     imports: ImportQueue,
     /// Картинка с диска, которую ждут частицы.
@@ -580,9 +585,12 @@ impl EditorApp {
         let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
+        let screen_teller = screen_desk::ScreenTeller::default();
+        let screen_port = ScreenPort::new(screen_teller.desk().clone());
         let program = ProgramPorts::of(settings_port)
             .and(shelves_port)
-            .and(Arc::new(window_port));
+            .and(Arc::new(window_port))
+            .and_told_by(Arc::new(screen_port));
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);
@@ -604,6 +612,7 @@ impl EditorApp {
             door,
             errands,
             window_teller,
+            screen_teller,
             keeper: None,
             close: close::CloseState::Open,
             last_work: ending::LastWork::of(
@@ -1104,6 +1113,7 @@ impl EditorApp {
         }
         // Панели этого кадра уже сделали всё, о чём их просили: чужим программам рассказывают о том, что вышло.
         self.tell_window(ui.ctx());
+        self.tell_screen();
         // Только approval начинает teardown; Cancel и failed save сюда не попадают.
         self.follow_close_approval(ui.ctx());
     }

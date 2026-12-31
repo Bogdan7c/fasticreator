@@ -4,12 +4,16 @@
 //! Правки документа не останавливают проигрывание: новая версия монтажа передаётся
 //! проигрывателю только когда меняется то, что видно или слышно.
 use super::cutout_work::CutoutWork;
+use super::shown_trail::ShownTrail;
 use super::window_controller::SeenVersion;
 use super::{
     EditorApp, frame_looks::WantedLook, presentation::FramePresentation,
     shortened::ShortenedMontage, sound_keeper::SoundKeeper, voice_recording::Heard,
 };
-use crate::session::window::Walk;
+use crate::session::{
+    screen::{Shows, WindowAwaits},
+    window::Walk,
+};
 use crate::ui::inspector::LivePreview;
 use crate::workspace::SmoothSettings;
 use crate::{
@@ -76,6 +80,8 @@ use trace::{FrameTrace, PlanTrace, RevisionId};
 #[derive(Clone, Copy)]
 struct Known<'a> {
     seen: &'a Project,
+    /// Документ это или правка, которую ещё держат рукой.
+    shows: Shows,
     version: SeenVersion,
     /// Номер версии документа: по нему кадр в окне находит правку, из-за которой нарисован.
     revision: DocumentRevision,
@@ -202,6 +208,10 @@ pub(super) struct PlaybackBridge {
     stop_at: Option<MediaTime>,
     /// Момент последнего кадра текущей версии монтажа.
     shown_at: Option<MediaTime>,
+    /// Какой кадр посчитан и какой на экране.
+    trail: ShownTrail,
+    /// Путь камеры какого-то клипа ещё ищут.
+    awaits_steady: bool,
     /// Кадр получен, но ещё не показан: команда пришла посреди рисования панелей.
     arrived: Option<DeviceFrame>,
     /// Метка кадра, отданного на показ, пока окно не забрало её с собой.
@@ -251,6 +261,8 @@ impl PlaybackBridge {
             measured_at: None,
             stop_at: None,
             shown_at: None,
+            trail: ShownTrail::default(),
+            awaits_steady: false,
             arrived: None,
             to_carry: None,
             reported: Vec::new(),
@@ -274,6 +286,7 @@ impl PlaybackBridge {
     /// Следующая синхронизация откроет документ как новый проект.
     pub(super) fn replace_document(&mut self) {
         self.built = None;
+        self.trail.forget();
         self.pace = PaceNews::default();
         self.loaded = None;
         self.trial = None;
@@ -318,6 +331,10 @@ impl PlaybackBridge {
         let needs = needs_of(project);
         self.steady
             .want(needs.iter().map(|(_, need)| need.clone()).collect());
+        self.awaits_steady = needs.iter().any(|(_, need)| {
+            let progress = self.steady.progress(need);
+            matches!(progress, Some(SteadyProgress::Working(_)))
+        });
         let shown = needs.into_iter();
         let told = shown.map(|(order, need)| (order, self.told_of(&need)));
         self.shelves.steadied = told.collect::<ReadyPaths>();
@@ -415,6 +432,7 @@ impl PlaybackBridge {
     ) -> Option<Knowledge> {
         let Known {
             seen,
+            shows,
             version,
             revision,
             stored,
@@ -577,8 +595,15 @@ impl PlaybackBridge {
         let programme = Programme {
             timeline,
             views: views.collect(),
-        }
-        .planned(PlanTrace::fresh().caused_by(RevisionId::new(revision.value())));
+        };
+        let trace = PlanTrace::fresh().caused_by(RevisionId::new(revision.value()));
+        let shows = match (&self.trial, preview) {
+            (Some(_), _) => Shows::WithoutGaps,
+            (None, Some(_)) => Shows::Attempt,
+            (None, None) => shows,
+        };
+        self.trail.send(trace.plan, revision, shows);
+        let programme = programme.planned(trace);
         self.shown_at = None;
         self.reported.clear();
         if let Some(previous) = previous {
@@ -665,6 +690,7 @@ impl PlaybackBridge {
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
             self.is_rough = frame.is_rough;
+            self.trail.arrive(&frame);
             self.arrived = Some(frame);
         }
         self.stop_at_range_end(player);
@@ -716,6 +742,42 @@ impl PlaybackBridge {
         needs
             .map(|(_, need)| self.steady.progress(&need))
             .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
+    }
+
+    pub(super) const fn trail(&self) -> &ShownTrail {
+        &self.trail
+    }
+
+    /// Система показа приняла окно. `true` — кадр в нём новый.
+    pub(super) fn reach_screen(&mut self, now: Instant) -> bool {
+        self.trail.reach_screen(now)
+    }
+
+    /// На экране кадр последнего монтажа и нынешнего мига. На ходу это последний кадр, до которого дошёл показ.
+    pub(super) fn is_screen_current(&self) -> bool {
+        self.trail.is_latest_on_screen() && !self.awaits_frame()
+    }
+
+    /// Чего ждут, прежде чем картинка станет окончательной.
+    pub(super) fn awaits(&self) -> Vec<WindowAwaits> {
+        [
+            (self.awaits_frame(), WindowAwaits::Frame),
+            (
+                self.phase == PlaybackPhase::Buffering,
+                WindowAwaits::Playback,
+            ),
+            (self.trials.is_checking(), WindowAwaits::EffectTrial),
+            (self.awaits_steady, WindowAwaits::SteadyPath),
+        ]
+        .into_iter()
+        .filter_map(|(is_so, what)| is_so.then_some(what))
+        .collect()
+    }
+
+    /// Монтаж, по которому рисуют, и размер кадра проекта.
+    pub(super) fn montage_on_screen(&self) -> Option<(Arc<Timeline>, PixelSize)> {
+        let (montage, _) = self.built.as_ref()?;
+        Some((Arc::clone(montage), montage.canvas))
     }
 
     pub(super) const fn is_rough(&self) -> bool {
@@ -968,7 +1030,9 @@ impl PlaybackBridge {
         if is_empty {
             // Пустой монтаж — это отсутствие картинки, а не чёрный кадр.
             frames.clear();
+            self.trail.clear();
         } else if let Some(frame) = arrived {
+            self.trail.present();
             self.to_carry = Some(frame.trace);
             frames.present(context, frame);
         }
@@ -1233,6 +1297,11 @@ impl EditorApp {
         let told = self.playback.sync(
             Known {
                 seen: self.controller.document(),
+                shows: if self.controller.gesture_active() {
+                    Shows::Attempt
+                } else {
+                    Shows::Document
+                },
                 version: self.controller.seen_version(),
                 revision: self.controller.revision(),
                 stored: self.controller.stored_document(),

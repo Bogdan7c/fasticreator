@@ -16,6 +16,7 @@ mod keeper;
 pub mod project;
 #[cfg(test)]
 mod reach_tests;
+pub mod screen;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -92,6 +93,13 @@ impl ProgramPorts {
         self.readings.push(port);
         self
     }
+
+    /// И порт, который только рассказывает.
+    #[must_use]
+    pub fn and_told_by(mut self, port: Arc<dyn Readings>) -> Self {
+        self.readings.push(port);
+        self
+    }
 }
 
 /// Заводит сессию. `actions` — что программа умеет делать с файлом проекта, `engine` — чем она считает, `program` — всё прочее.
@@ -116,8 +124,10 @@ pub fn start(
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let mut all_actions: Vec<Arc<dyn Actions>> = vec![actions.clone(), engine.exports.clone()];
     all_actions.extend(program.actions);
-    let mut all_readings: Vec<Arc<dyn Readings>> =
-        vec![engine.diagnostics.clone(), engine.resources.clone()];
+    let mut all_readings: Vec<Arc<dyn Readings>> = vec![
+        engine.diagnostics.clone(),
+        engine.resources.clone(),
+    ];
     all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),
