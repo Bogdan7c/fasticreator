@@ -143,13 +143,13 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::AudioDevice(_) => 8,
         EngineError::Microphone(_) => 9,
         EngineError::InvalidRequest(_) => 10,
+        // Числа с 17 по 19 заняты отказами вырезанных масок.
+        EngineError::PhysicsBroke => 20,
         EngineError::NothingToTrack => 11,
         EngineError::SurfaceChanges => 12,
         EngineError::Cancelled => 13,
         EngineError::PlaceTaken(_) => 15,
         EngineError::FolderChanged(_) => 16,
-        // Числа с 17 по 19 заняты отказами вырезанных масок.
-        EngineError::PhysicsBroke => 20,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

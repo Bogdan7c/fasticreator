@@ -138,9 +138,9 @@ impl From<&EngineError> for EngineRefusal {
             EngineError::PlaceTaken(path) => Self::PlaceTaken { file: name(path) },
             EngineError::FolderChanged(_) => Self::FolderChanged,
             EngineError::InvalidRequest(_) => Self::NotPlayable,
+            EngineError::PhysicsBroke => Self::Physics,
             EngineError::NothingToTrack => Self::NothingToTrack,
             EngineError::SurfaceChanges => Self::SurfaceChanges,
-            EngineError::PhysicsBroke => Self::Physics,
             EngineError::Cancelled => Self::Cancelled,
         }
     }
