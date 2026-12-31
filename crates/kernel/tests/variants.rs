@@ -362,6 +362,7 @@ fn a_branch_waits_for_the_hand_of_the_owner() {
     let wanted = RemoveVariant {
         variant: made,
         at: ann.seen_now(made),
+        into_at: None,
     };
     assert_eq!(code(session.remove_variant(window, wanted)), busy);
     session.commit_gesture(window).unwrap();

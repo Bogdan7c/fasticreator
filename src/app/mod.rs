@@ -1453,7 +1453,7 @@ impl EditorApp {
             &self.config,
             title,
             &question,
-            confirm::AskedAbout(work),
+            confirm::AskedAbout::version(work),
         )
     }
 
