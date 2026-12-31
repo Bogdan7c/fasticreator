@@ -4,6 +4,7 @@ use super::{
     EditorApp,
     editing_tests::{PRIMARY, Window, seconds},
     effect_list_tests::{graded, header, layout},
+    music_handle_tests::number_place,
     note_tests::window_with,
     speech_edit_tests::{FIRST, heard, place_of},
     table_tests::Studio,
@@ -207,5 +208,26 @@ fn the_timecode_takes_what_is_typed_right_after_the_click() {
         window.settle();
         let playhead = window.app().state.player.playhead();
         assert_eq!(playhead, seconds(2.0), "{pace:?}");
+    }
+}
+
+/// Щёлкнули по числу и тут же набрали новое: оно встаёт вместо старого, а не приписывается к нему.
+#[test]
+fn a_number_takes_what_is_typed_right_after_the_click_instead_of_the_old_one() {
+    for pace in PACES {
+        let mut window = window_with("Bell");
+        let mut events = click(number_place(&window, "Beats in a bar"));
+        let mut typed = letter(Key::Num3, "3");
+        typed.extend(letter(Key::Enter, ""));
+        if pace == Pace::NextFrame {
+            at_once(&mut window.harness, events);
+            events = typed;
+        } else {
+            events.extend(typed);
+        }
+        at_once(&mut window.harness, events);
+        window.settle();
+        let beats = window.app().document().music().meter().beats();
+        assert_eq!(beats, 3, "{pace:?}");
     }
 }
