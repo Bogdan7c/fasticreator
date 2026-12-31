@@ -35,6 +35,7 @@ fn by_content(place: &Place) -> drafts::Place {
     drafts::Place::ByContent {
         folder: place.folder(),
         extension: "dat".to_owned(),
+        part: 0,
     }
 }
 
@@ -52,32 +53,60 @@ fn crash(place: &Place) -> String {
     let draft = draft.unwrap();
     std::fs::write(draft.path(), b"piece 1").unwrap();
     let placed = draft.seal().unwrap().publish().unwrap();
-    // Так падает программа: ничего за собой не убрав. Замок на странице при этом отпускает система.
     std::mem::forget(placed);
+    forget_the_run(place);
+    made_for
+}
+
+/// Так падает программа: ничего за собой не убрав. Замок на странице при этом отпускает система.
+fn forget_the_run(place: &Place) {
     let pages = std::fs::read_dir(place.book_folder()).unwrap().flatten();
     for page in pages.filter(|page| page.file_name() != "made") {
         std::fs::remove_dir_all(page.path()).unwrap();
     }
-    made_for
 }
 
-/// Уборка такого файла не трогает, а повтор того же заказа берёт готовым. Файл с тех пор изменили — это уже не он.
+/// Программу убили, когда файл уже стоял на месте, а правку о нём ещё не приняли. Повтор той же просьбы берёт его готовым. Файл с тех пор изменили или просят теперь при
+/// других настройках — это уже не он: за своё его не выдают и не трогают.
 #[test]
 fn a_file_of_a_crashed_run_is_taken_ready() {
-    for is_changed in [false, true] {
-        let place = Place::new(&format!("crashed-{is_changed}"));
-        crash(&place);
-        if is_changed {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Since {
+        Nothing,
+        ChangedByHand,
+        OtherSettings,
+    }
+    for since in [Since::Nothing, Since::ChangedByHand, Since::OtherSettings] {
+        let place = Place::new(&format!("crashed-{since:?}"));
+        let input = place.input(&["relinks"]);
+        let killed = place.bench();
+        killed.host.refuse_edits(NoEdits::Parting);
+        killed.ready.open();
+        killed.orders(killed.owner, "file.write", input.clone());
+        let deadline = Instant::now() + PATIENCE;
+        while place.files() != ["film.1.dat"] || marks(&place) == 0 {
+            assert!(Instant::now() < deadline, "файл так и не встал");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::mem::forget(killed);
+        forget_the_run(&place);
+
+        if since == Since::ChangedByHand {
             std::fs::write(place.piece(1), b"changed by hand").unwrap();
         }
+        let before = std::fs::read(place.piece(1)).unwrap();
         let bench = place.bench();
+        if since == Since::OtherSettings {
+            bench.chosen.lock().unwrap().calm = Duration::from_secs(7);
+        }
         bench.ready.open();
-        let job = bench.orders(bench.owner, "file.write", place.input(&["relinks"]));
+        let job = bench.orders(bench.owner, "file.write", input);
         let state = bench.ended(job);
         let written = bench.written.load(Ordering::SeqCst);
-        if is_changed {
-            assert_eq!(why(&state), reasons::PLACE_TAKEN);
-            assert_eq!(std::fs::read(place.piece(1)).unwrap(), b"changed by hand");
+        if since != Since::Nothing {
+            assert_eq!(why(&state), reasons::PLACE_TAKEN, "{since:?}");
+            assert_eq!(written, 1, "{since:?}: чужое сошло за своё");
+            assert_eq!(std::fs::read(place.piece(1)).unwrap(), before);
             continue;
         }
         assert!(matches!(state, JobState::Done { .. }), "{state:?}");
@@ -290,7 +319,7 @@ impl craft::Craft for Replacing {
         let place = errand.place.clone();
         let told = serde_json::Map::new();
         let Some(agreed) = errand.agreed.clone() else {
-            let draft = underway.draft(drafts::Place::Exactly(place), "new")?;
+            let draft = underway.draft(drafts::Place::Exactly(place))?;
             std::fs::write(draft.path(), "new").unwrap();
             let file = draft.seal()?;
             return Ok(craft::Made::told(told).with_files([file]));
@@ -302,7 +331,7 @@ impl craft::Craft for Replacing {
             return Ok(made);
         }
         let beside = drafts::Place::Exactly(errand.place.with_extension("beside"));
-        let beside: drafts::Ready = underway.draft(beside, "beside")?.seal()?;
+        let beside: drafts::Ready = underway.draft(beside)?.seal()?;
         Ok(made.with_files([beside]))
     }
 

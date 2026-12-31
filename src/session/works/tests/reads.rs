@@ -16,6 +16,10 @@ enum Through {
     Told,
     File,
     Answers,
+    /// Пишет в файл, откуда взят звук, а входом называет счётчик: после перезапуска он начнётся сначала.
+    Counter,
+    /// То же, но файл назван как файл.
+    Source,
 }
 
 /// Служба, которая забыла назвать вход: читает имя дорожки, а о нём молчит. Видно оно в рассказе, в файле или в ответах для всех служб.
@@ -26,6 +30,8 @@ struct Forgetful {
 
 struct ForgetfulErrand {
     name: String,
+    /// Где лежит звук.
+    source: String,
     file: crate::model::media::MediaContentKey,
     known: Knowledge,
 }
@@ -65,6 +71,11 @@ impl craft::Craft for Forgetful {
         let track = frozen.document.tracks().first();
         let errand = ForgetfulErrand {
             name: track.map(|own| own.name().to_owned()).unwrap_or_default(),
+            source: {
+                let source = frozen.document.media_sources().first();
+                let path = source.and_then(|own| own.asset_path());
+                path.unwrap_or_default().to_owned()
+            },
             // Файл у монтажа здесь один, и речь не о нём.
             file: spoken_film().0.media_sources()[0].content_key(),
             known: frozen.knowledge.clone(),
@@ -76,7 +87,15 @@ impl craft::Craft for Forgetful {
         let Some(track) = document.tracks().first() else {
             return craft::Inputs::none("дорожек нет");
         };
-        Listening.inputs(&track.id(), document, known)
+        let source = document.media_sources().first();
+        match self.through {
+            Through::Counter => craft::Inputs::of(source.map(|own| {
+                let version = crate::session::services::relink::version_of(own);
+                ("media".to_owned(), version)
+            })),
+            Through::Source => craft::Inputs::default().with_files(source),
+            _ => Listening.inputs(&track.id(), document, known),
+        }
     }
 
     fn make(
@@ -90,9 +109,14 @@ impl craft::Craft for Forgetful {
                 let told = [("name".to_owned(), json!(errand.name))];
                 craft::Made::told(serde_json::Map::from_iter(told))
             }
+            Through::Counter | Through::Source => {
+                let draft = underway.draft(drafts::Place::Exactly(self.place.piece(1)))?;
+                std::fs::write(draft.path(), &errand.source).unwrap();
+                craft::Made::told(nothing()).with_files([draft.seal()?])
+            }
             Through::File => {
                 let place = drafts::Place::Exactly(self.place.piece(1));
-                let draft = underway.draft(place, "names")?;
+                let draft = underway.draft(place)?;
                 std::fs::write(draft.path(), &errand.name).unwrap();
                 let file = draft.seal()?;
                 craft::Made::told(nothing()).with_files([file])
@@ -141,6 +165,18 @@ fn an_input_forgotten_in_a_file_is_found() {
 #[should_panic(expected = "/project/tracks/0/name")]
 fn an_input_forgotten_in_the_answers_is_found() {
     prove_forgetful(Through::Answers, "forgets-answers");
+}
+
+/// Файл узнают после падения по словам о том, из чего он сделан. Счётчик в них — обещание, которого не сдержать: другой файл под тем же номером сошёл бы за прежний.
+#[test]
+#[should_panic(expected = "два разных файла под одними словами: /project/sources")]
+fn a_file_named_by_a_counter_is_found() {
+    prove_forgetful(Through::Counter, "forgets-counter");
+}
+
+#[test]
+fn a_file_named_as_a_file_is_told_from_another() {
+    prove_forgetful(Through::Source, "names-source");
 }
 
 /// Ключ дела держится на том, что названо входом. Ревизия в нём значила бы новый заказ после каждой правки, и неудачного тоже.

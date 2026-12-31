@@ -51,6 +51,11 @@ impl Ready {
     pub(super) fn content(&self) -> Option<Vec<u8>> {
         self.0.content()
     }
+
+    #[cfg(test)]
+    pub(super) fn made_for(&self) -> Option<&str> {
+        self.0.made_for()
+    }
 }
 
 /// То же изнутри.
@@ -67,6 +72,12 @@ pub(super) trait Draft: Send {
     /// Что внутри: проверка сверяет файлы двух работ.
     #[cfg(test)]
     fn content(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Слова, по которым его узнают после падения.
+    #[cfg(test)]
+    fn made_for(&self) -> Option<&str> {
         None
     }
 }
@@ -194,8 +205,13 @@ pub(super) fn publish(
 pub enum Place {
     /// Сюда и только сюда. Занято — отказ: чужого не заменяют.
     Exactly(PathBuf),
-    /// В эту папку, под именем по содержимому. Такой там уже есть — второй ни к чему.
-    ByContent { folder: PathBuf, extension: String },
+    /// В эту папку, под именем по содержимому. Такой там уже есть — второй ни к чему. `part` — который это из файлов одной работы: имени у него ещё нет, а отличать их
+    /// надо. У единственного — ноль.
+    ByContent {
+        folder: PathBuf,
+        extension: String,
+        part: u32,
+    },
 }
 
 /// Вид файла в тот миг, когда человек или программа согласились его заменить. Строка непрозрачная: приходит в отказе [`reasons::PLACE_TAKEN`], поле `lies`, и
@@ -277,8 +293,7 @@ pub struct DraftFile {
 }
 
 impl DraftBook {
-    /// Заводит пустой черновик рядом с местом. `made_for` — из чего и как делают файл: по этим словам его узнает повтор того же заказа. Ревизий и
-    /// номеров работы среди них не бывает: после перезапуска они начинаются сначала, и чужое сошло бы за своё.
+    /// Заводит пустой черновик рядом с местом. `made_for` — из чего и как делают файл ([`recipe`](super::recipe)): по этим словам его узнает повтор того же заказа.
     pub(super) fn draft(
         &self,
         place: Place,
@@ -356,7 +371,9 @@ impl DraftFile {
                 let sum = sum_of(file, steps).map_err(not_sealed)?;
                 match place {
                     Place::Exactly(place) => (place.clone(), sum, None),
-                    Place::ByContent { folder, extension } => {
+                    Place::ByContent {
+                        folder, extension, ..
+                    } => {
                         let place = folder.join(format!("{sum}.{extension}"));
                         let twin = twin_at(&place, &sum, steps).map_err(not_sealed)?;
                         (place, sum, twin)
@@ -453,6 +470,11 @@ impl Draft for ReadyFile {
     #[cfg(test)]
     fn content(&self) -> Option<Vec<u8>> {
         fs::read(&self.draft.draft).ok()
+    }
+
+    #[cfg(test)]
+    fn made_for(&self) -> Option<&str> {
+        Some(&self.draft.made_for)
     }
 }
 

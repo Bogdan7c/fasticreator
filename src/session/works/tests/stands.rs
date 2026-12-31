@@ -323,21 +323,21 @@ impl Filing {
         number: u64,
         underway: &underway::Underway<'_>,
     ) -> Result<drafts::Ready, Refusal> {
-        let made_for = format!("{} {number}", errand.place.display());
-        if let Some(made) = underway.made_before(&made_for) {
-            return Ok(made);
-        }
         let mut place = errand.place.clone();
         place.set_extension(format!("{number}.dat"));
         let place = if errand.by_content {
             drafts::Place::ByContent {
                 folder: place.parent().unwrap().to_owned(),
                 extension: "dat".to_owned(),
+                part: u32::try_from(number).unwrap(),
             }
         } else {
             drafts::Place::Exactly(place)
         };
-        let draft = underway.draft(place, &made_for)?;
+        if let Some(made) = underway.made_before(&place) {
+            return Ok(made);
+        }
+        let draft = underway.draft(place)?;
         self.written.fetch_add(1, Ordering::SeqCst);
         std::fs::write(draft.path(), format!("piece {number}")).unwrap();
         let draft = draft.seal()?;

@@ -39,6 +39,11 @@ impl Variation {
         renew_bindings(&mut document, &self.former);
         Ok(document)
     }
+
+    /// Тот же документ, открытый после перезапуска программы: ревизии файлов в нём начинаются сначала, и другой файл по ней не узнать.
+    pub fn reopened(&self) -> Result<Project, String> {
+        read(&self.record)
+    }
 }
 
 /// Чем пробуют заполнить поле, которого в записи нет. Подходит то, что прочитает сам формат.

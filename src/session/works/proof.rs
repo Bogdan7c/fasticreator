@@ -6,12 +6,16 @@
 //!
 //! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из `services::all` сами.
 //!
+//! У той, что пишет файлы, сверяют и слова, по которым готовое узнают после падения ([`recipe`](super::recipe)): два разных файла под одними словами — и повтор заказа взял бы чужой.
+//! Документ для этого читают заново, как после перезапуска: версии файлов библиотеки в нём начинаются сначала.
+//!
 //! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
     craft::{About, Asking, Craft, End, Goods, Inputs, Made},
     drafts::Ready,
     fake::{self, NoCard},
     helpers::Helpers,
+    recipe::Order,
     standing::Situation,
     tools::{Chosen, Tools},
     underway::{Desk, Underway},
@@ -31,7 +35,12 @@ use document::{
 use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
 use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 /// На чём проверять службу.
 pub enum Trial {
@@ -93,11 +102,12 @@ pub fn prove<Own: Craft>(service: &Own) {
     let lab = Lab::of(&stage);
     let known = Knowledge::default();
     prove_keys(service, &stage);
-    let (original, others) = variations(&stage.film).unwrap();
+    let variations = variations(&stage.film).unwrap();
+    let (original, others) = &variations;
     assert!(others.len() > 10, "{}: менять в монтаже нечего", own.id);
     let read = |variation: &Variation| variation.document().unwrap();
-    let first = lab.work(service, &read(&original), &known);
-    let is_useful = first.lay_on(&read(&original), &known);
+    let first = lab.work(service, &read(original), &known);
+    let is_useful = first.lay_on(&read(original), &known);
     assert!(
         is_useful.is_ok(),
         "{}: и сам монтаж службе не подошёл: {is_useful:?}",
@@ -106,7 +116,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     let mut forgotten = Vec::new();
     let mut seen = 0;
     let others = others.iter().map(|other| (other, &known));
-    let answers = stage.answers.iter().map(|answers| (&original, answers));
+    let answers = stage.answers.iter().map(|answers| (original, answers));
     for (variation, known) in others.chain(answers) {
         if first.inputs_of(service, &read(variation), known) != first.inputs {
             seen += 1;
@@ -126,6 +136,38 @@ pub fn prove<Own: Craft>(service: &Own) {
         own.id,
         forgotten.join("\n")
     );
+    prove_words(service, &lab, &variations);
+}
+
+/// Падает, если у двух разных файлов одни и те же слова.
+fn prove_words<Own: Craft>(
+    service: &Own,
+    lab: &Lab<'_>,
+    (original, others): &(Variation, Vec<Variation>),
+) {
+    let written = |variation: &Variation| {
+        let document = variation.reopened().unwrap();
+        let worked = lab.work(service, &document, &Knowledge::default());
+        worked.written()
+    };
+    let mut known: HashMap<String, Vec<u8>> = HashMap::new();
+    let first = written(original);
+    if first.is_empty() {
+        return;
+    }
+    let others = others
+        .iter()
+        .map(|other| (other.field.as_str(), written(other)));
+    for (field, files) in [("сам монтаж", first)].into_iter().chain(others) {
+        for (words, content) in files {
+            let before = known.entry(words).or_insert_with(|| content.clone());
+            assert!(
+                *before == content,
+                "{}: два разных файла под одними словами: {field}",
+                service.described().id
+            );
+        }
+    }
 }
 
 /// Падает, если ключ дела стал другим, а входы у него прежние.
@@ -243,6 +285,7 @@ impl<'a> Lab<'a> {
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
         let models = self.stage.tools.models.known().catalogue();
         let asking = Asking::new(&asked, models, &self.stage.settings);
+        let settings = &self.stage.settings;
         let errand = match service.order(input, &asking) {
             Ok(ordered) => ordered.errand,
             Err(refusal) => {
@@ -264,20 +307,23 @@ impl<'a> Lab<'a> {
             patience: Duration::from_secs(1),
         };
         let nothing = |_: &Project, _: &Knowledge| InputVersions::new();
-        let made = service.make(
-            &errand,
-            &Underway::new(
-                (&self.host, &run),
-                &desk,
-                (None, &self.stage.settings),
-                &nothing,
-            ),
-        );
+        let (inputs, files) = service.inputs(&errand, document, knowledge).into_parts();
+        let asked = self.stage.input.to_string();
+        let order = Order {
+            service: id,
+            asked: &asked,
+            settings,
+            inputs: &inputs,
+            files: &files,
+        };
+        let underway = Underway::new((&self.host, &run), &desk, (None, order), &nothing);
+        let made = service.make(&errand, &underway);
+        drop(underway);
         let _ = self
             .host
             .finish_job(run, kernel::Outcome::Stopped, &InputVersions::new());
         Worked {
-            inputs: Inputs::versions(service.inputs(&errand, document, knowledge)),
+            inputs,
             errand: Some(errand),
             made,
         }
@@ -294,6 +340,16 @@ impl<Errand: Send + Sync + 'static> Worked<Errand> {
     ) -> InputVersions {
         let errand = self.errand.as_ref().unwrap();
         Inputs::versions(service.inputs(errand, document, knowledge))
+    }
+
+    /// Написанные файлы: слова о каждом и что внутри.
+    fn written(&self) -> Vec<(String, Vec<u8>)> {
+        let Some(Goods::Usual { files, .. }) = self.made.as_ref().ok().map(Made::goods) else {
+            return Vec::new();
+        };
+        let files = files.iter();
+        let files = files.filter_map(|file| Some((file.made_for()?.to_owned(), file.content()?)));
+        files.collect()
     }
 
     /// Что вышло бы, прими этот документ посчитанное.

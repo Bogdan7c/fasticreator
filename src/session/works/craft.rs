@@ -4,12 +4,14 @@
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
 use super::{
     drafts::{Ready, Replacement},
+    recipe::SourceFiles,
     standing::Situation,
     tools::Chosen,
     underway::Underway,
 };
 use crate::model::{
     knowledge::Knowledge,
+    media::MediaSource,
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
@@ -22,6 +24,7 @@ use protocol::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Map;
+use std::path::PathBuf;
 
 /// Чем занят поток, пока делает работу. Работы одного рода стоят в одной очереди и друг другу мешают, разных — нет: скачивание гигабайта
 /// не должно держать разбор файла.
@@ -368,22 +371,49 @@ impl Made {
 }
 
 /// От чего зависит результат: имена и версии, «media:7» и 4.
-pub struct Inputs(InputVersions);
+#[derive(Default)]
+pub struct Inputs {
+    versions: InputVersions,
+    /// Среди них — файлы библиотеки.
+    files: SourceFiles,
+}
 
 impl Inputs {
+    /// Версия здесь — отпечаток самого содержимого: он тот же и после перезапуска. У файла библиотеки версия другая, счётчик, и называют его через
+    /// [`with_files`](Self::with_files).
     pub fn of(versions: impl IntoIterator<Item = (String, u64)>) -> Self {
-        Self(versions.into_iter().collect())
+        Self {
+            versions: versions.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Файлы библиотеки, которые читают или чьи свойства важны. Другой файл на том же месте — другой вход.
+    #[must_use]
+    pub fn with_files<'a>(mut self, sources: impl IntoIterator<Item = &'a MediaSource>) -> Self {
+        for source in sources {
+            let name = format!("media:{}", source.id().value());
+            let version = source.content_key().revision().value();
+            self.versions.insert(name.clone(), version);
+            self.files
+                .insert(name, source.asset_path().map(PathBuf::from));
+        }
+        self
     }
 
     /// Результат ни от чего в документе не зависит. Причину называют вслух: «входов нет» и «забыл назвать» с виду одно и то же, а второе
     /// кладёт на монтаж посчитанное по прежнему.
     pub fn none(why: &'static str) -> Self {
         let _ = why;
-        Self(InputVersions::new())
+        Self::default()
     }
 
     pub(super) fn versions(self) -> InputVersions {
-        self.0
+        self.versions
+    }
+
+    pub(super) fn into_parts(self) -> (InputVersions, SourceFiles) {
+        (self.versions, self.files)
     }
 }
 

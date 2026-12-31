@@ -365,7 +365,10 @@ impl Bench {
             expected: revision,
         };
         let answer = self.host.session().handle(self.owner, RequestId(0), undo);
-        assert!(!matches!(answer, ServerMessage::Refused { .. }), "{answer:?}");
+        assert!(
+            !matches!(answer, ServerMessage::Refused { .. }),
+            "{answer:?}"
+        );
     }
 
     fn turns_down(&self) {

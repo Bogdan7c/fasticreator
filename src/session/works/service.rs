@@ -5,6 +5,7 @@ use super::{
         SignsOfLife,
     },
     drafts::{self, Placed, Ready},
+    recipe::{Order, SourceFiles},
     row::Silence,
     standing::Situation,
     tools::Chosen,
@@ -138,6 +139,10 @@ struct Parcel<Own> {
     about: Option<(ProjectTurn, VariantId)>,
     /// Настройки в миг просьбы.
     settings: Chosen,
+    /// Что просили: вход просьбы или ключ дела, за которое взялись сами.
+    asked: String,
+    /// Файлы библиотеки среди входов.
+    files: SourceFiles,
 }
 
 impl<Own: Craft> Service for Of<Own> {
@@ -200,16 +205,19 @@ impl<Own: Craft> Service for Of<Own> {
 
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<JobOrder, Refusal> {
         let ordered = self.0.order(input::read(input)?, asking)?;
-        Ok(self.job_of(ordered, asking.settings))
+        Ok(self.job_of(ordered, input.to_string(), asking.settings))
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {
         let settings = now.settings;
         let wanted = self.0.wanted(now).into_iter();
-        let wanted = wanted.map(|own| WantedOrder {
-            key: own.key,
-            overtakes: own.overtakes,
-            order: Box::new(move || self.job_of((own.order)(), settings)),
+        let wanted = wanted.map(|own| {
+            let asked = own.key.clone();
+            WantedOrder {
+                key: own.key,
+                overtakes: own.overtakes,
+                order: Box::new(move || self.job_of((own.order)(), asked, settings)),
+            }
         });
         wanted.collect()
     }
@@ -229,8 +237,14 @@ impl<Own: Craft> Service for Of<Own> {
                 .versions()
         };
         let (made, is_outdated) = {
-            let order = (parcel.about, &parcel.settings);
-            let underway = Underway::new((host, &run), desk, order, &inputs);
+            let order = Order {
+                service: run.kind(),
+                asked: &parcel.asked,
+                settings: &parcel.settings,
+                inputs: run.versions(),
+                files: &parcel.files,
+            };
+            let underway = Underway::new((host, &run), desk, (parcel.about, order), &inputs);
             let making = AssertUnwindSafe(|| self.0.make(&parcel.errand, &underway));
             // Слова паники уже в потоке ошибок.
             let made = catch_unwind(making).unwrap_or_else(|_| Err(crashed()));
@@ -354,23 +368,24 @@ fn finish_outdated(host: &Host, run: JobRun) {
 
 impl<Own: Craft> Of<Own> {
     /// Работа ядра из просьбы, которую служба поняла.
-    fn job_of(&self, ordered: Ordered<Own::Errand>, settings: &Chosen) -> JobOrder {
+    fn job_of(&self, ordered: Ordered<Own::Errand>, asked: String, settings: &Chosen) -> JobOrder {
         let Ordered {
             errand,
             about,
             answer,
             priority,
         } = ordered;
-        let versions = about.as_ref().map(|frozen| {
+        let inputs = about.as_ref().map(|frozen| {
             let (document, knowledge) = (&frozen.document, &frozen.knowledge);
-            self.0.inputs(&errand, document, knowledge).versions()
+            self.0.inputs(&errand, document, knowledge).into_parts()
         });
+        let (versions, files) = inputs.unwrap_or_default();
         JobOrder {
             input: about.as_ref().map(|frozen| JobInput {
                 variant: frozen.variant,
                 revision: frozen.revision,
             }),
-            versions: versions.unwrap_or_default(),
+            versions,
             result: if about.is_some() {
                 ResultIs::ForItsProject
             } else {
@@ -378,6 +393,8 @@ impl<Own: Craft> Of<Own> {
             },
             errand: Some(Errand::new(Parcel {
                 settings: settings.clone(),
+                asked,
+                files,
                 errand,
                 about: about.map(|frozen| (frozen.project, frozen.variant)),
             })),

@@ -136,9 +136,7 @@ impl Craft for Relink {
 
     /// Источник убрали или ему уже нашли другой файл — эта замена опоздала.
     fn inputs(&self, errand: &RelinkErrand, document: &Project, _: &Knowledge) -> Inputs {
-        let source = document.media_source(errand.media);
-        let source = source.map(|own| (format!("media:{}", own.id().value()), version_of(own)));
-        Inputs::of(source)
+        Inputs::default().with_files(document.media_source(errand.media))
     }
 
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
