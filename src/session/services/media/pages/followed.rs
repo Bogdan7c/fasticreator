@@ -3,7 +3,7 @@
 //! Помнит это одна память на программу. Пишут в неё службы ввоза и обновления, а читают окно, чужие программы и службы же, когда решают, не пора ли обновить. На диск
 //! ходит только наблюдатель, в своём потоке.
 use crate::{
-    file_watch::{FileWatch, Unsettled},
+    file_watch::{FileWatch, Standing, Unsettled},
     session::works::tools::Afresh,
 };
 use kernel::{Waker, reasons};
@@ -11,9 +11,15 @@ use protocol::{Refusal, RefusalCode};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
+
+/// Под этим именем за файлами следит окно, а не служба.
+const ROW_PICTURES: &str = "row pictures";
 
 /// Копия — та же самая память.
 #[derive(Clone)]
@@ -29,6 +35,8 @@ struct Memory {
     services: Afresh,
     /// И окно: беда с файлом видна и там.
     window: OnceLock<Waker>,
+    /// Сколько раз наблюдатель замечал перемену.
+    news: AtomicU64,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -43,6 +51,7 @@ impl Followed {
             troubles: Mutex::default(),
             services,
             window: OnceLock::new(),
+            news: AtomicU64::new(0),
         }))
     }
 
@@ -106,6 +115,36 @@ impl Followed {
         }
     }
 
+    /// Окну нужны картинки строк: на месте ли они. Прежние просьбы окна этим кончаются.
+    pub fn look_for(&self, files: &BTreeSet<PathBuf>, every: Duration) {
+        let is_same = match lock(&self.0.kept).get(ROW_PICTURES) {
+            Some(kept) => kept == files,
+            None => files.is_empty(),
+        };
+        if !is_same {
+            self.follow(ROW_PICTURES, files.clone(), every);
+        }
+    }
+
+    /// На месте ли файл, судя по последнему взгляду. `None` — на него ещё не смотрели, и скоро ответят. О молчащем диске не ждут: для него файла нет.
+    pub fn is_there(&self, path: &Path) -> Option<bool> {
+        let watch = self.0.watch.get()?;
+        let Some(watch) = watch else {
+            // Смотреть некому, и ответа не будет.
+            return Some(false);
+        };
+        if watch.unsettled(path) == Some(Unsettled::DiskIsSilent) {
+            return Some(false);
+        }
+        let standing = watch.settled(path)?;
+        Some(matches!(standing, Standing::Here(_)))
+    }
+
+    /// Стало другим — о каком-то файле известно новое.
+    pub fn news(&self) -> u64 {
+        self.0.news.load(Ordering::Acquire)
+    }
+
     /// Почему с этим файлом беда. Отвечает по памяти.
     pub fn trouble(&self, path: &Path) -> Option<Refusal> {
         let watch = self.0.watch.get().and_then(Option::as_ref);
@@ -136,6 +175,7 @@ impl Followed {
 
 impl Memory {
     fn ring(&self) {
+        self.news.fetch_add(1, Ordering::AcqRel);
         self.services.ask_again();
         self.window.get().iter().for_each(|window| window.wake());
     }

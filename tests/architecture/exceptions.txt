@@ -21,7 +21,6 @@ service | src/app/physics_desk.rs | is_file | 1 | CORE-05 | диск под ка
 service | src/app/physics_desk.rs | read_dir | 2 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/physics_desk.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
 service | src/app/picker.rs | is_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
-service | src/app/row_desk.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
 service | src/app/services.rs | dyn CacheMaker | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/services.rs | dyn CutoutMaking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
 service | src/app/services.rs | dyn FaceFinding | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра

@@ -83,19 +83,26 @@ const MOST_SILENT: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
     Here(FileStamp),
+    /// Под этим именем папка, труба или устройство.
+    NotAFile,
     /// Файла нет.
     Gone,
 }
 
 impl Standing {
     fn at(path: &Path) -> Self {
-        FileStamp::at(path).map_or(Self::Gone, Self::Here)
+        match fs::metadata(path) {
+            Ok(own) if own.is_file() => Self::Here(FileStamp::of(&own)),
+            Ok(_) => Self::NotAFile,
+            Err(_) => Self::Gone,
+        }
     }
 
     /// Одной строкой, чтобы сравнивать.
     pub(crate) fn written_out(&self) -> String {
         match self {
             Self::Here(stamp) => stamp.written_out(),
+            Self::NotAFile => "not a file".to_owned(),
             Self::Gone => "gone".to_owned(),
         }
     }
