@@ -91,6 +91,7 @@ mod asked_files;
 mod asked_works;
 mod balance_actions;
 mod black_box_desk;
+pub mod described;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
@@ -234,7 +235,7 @@ use window_controller::WindowController;
 
 use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
-    EnginePorts, Keeper, ProgramPorts,
+    EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
         Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
@@ -659,7 +660,7 @@ impl EditorApp {
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
         let screen_teller = screen_desk::ScreenTeller::default();
         let screen_port = ScreenPort::new(screen_teller.desk().clone());
-        let program = ProgramPorts::of_window(
+        let program = described::window_ports(
             SettingsPort::new(workspace.home().clone()),
             ShelvesPort::new(shelves_home.clone()),
             window_port,

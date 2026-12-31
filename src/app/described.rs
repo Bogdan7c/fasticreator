@@ -4,17 +4,17 @@
 //!
 //! Список не составлен руками: заводится настоящая сессия с теми же портами, что у окна, и описание — это её ответ. Порт,
 //! добавленный программе, попадает в файл сам.
-use super::{
-    ClientSettings, EnginePorts, ProgramPorts,
-    project::{Errands, ProjectActions, ProjectHome},
-    screen::ScreenPort,
-    window::WindowPort,
-    works::Choices,
-};
 use crate::{
     config::BackgroundProgressConfig,
     editor::HistoryLimits,
     model::project::Project,
+    session::{
+        ClientSettings, EnginePorts, ProgramPorts,
+        project::{Errands, ProjectActions, ProjectHome},
+        screen::ScreenPort,
+        window::WindowPort,
+        works::Choices,
+    },
     shelves::{ShelfPlaces, ShelvesHome, ShelvesPort},
     workspace::{SettingsHome, SettingsPort, WorkspaceSettings, WorkspaceStore},
 };
@@ -25,6 +25,20 @@ use std::{collections::BTreeSet, sync::Arc};
 
 /// Ключ запуска, которым программа печатает это описание. Нужен сборке репозитория, а не человеку, поэтому в справке его нет.
 pub const FLAG: &str = "--describe-program";
+
+/// Всё, что окно добавляет к движку и проекту. Этим же списком описывают программу, поэтому новый порт заводят здесь:
+/// мимо описания он не пройдёт.
+pub(super) fn window_ports(
+    settings: SettingsPort,
+    shelves: ShelvesPort,
+    window: WindowPort,
+    screen: ScreenPort,
+) -> ProgramPorts {
+    ProgramPorts::of(Arc::new(settings))
+        .and(Arc::new(shelves))
+        .and(Arc::new(window))
+        .and_told_by(Arc::new(screen))
+}
 
 /// Разделы файла. Команды и чтения документа лежат рядом, в `language.json`, поэтому своих разделов тут нет.
 const SECTIONS: [(&str, CapabilityKind); 4] = [
@@ -58,7 +72,7 @@ fn program_capabilities() -> anyhow::Result<Vec<Capability>> {
     let actions = ProjectActions::new(ProjectHome::default(), errands.clone());
     let engine = EnginePorts::absent(Choices::of(|| WorkspaceSettings::default().of_works()))?;
     // Порты окна, а не службы без окна: окно умеет всё то же и ещё своё.
-    let program = ProgramPorts::of_window(
+    let program = window_ports(
         SettingsPort::new(SettingsHome::load(
             WorkspaceStore::nowhere(),
             (&BackgroundProgressConfig::default()).into(),
@@ -70,7 +84,7 @@ fn program_capabilities() -> anyhow::Result<Vec<Capability>> {
         WindowPort::new(Arc::default(), errands),
         ScreenPort::new(Arc::default()),
     );
-    let host = super::start(
+    let host = crate::session::start(
         Opened::new(Project::new(Default::default())),
         &ClientSettings::default(),
         HistoryLimits::default(),

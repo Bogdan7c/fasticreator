@@ -87,9 +87,9 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     // Описание программы печатают до всего: оно не должно ни переносить папки человека, ни заглядывать в них.
     if args
         .first()
-        .is_some_and(|flag| flag == session::described::FLAG)
+        .is_some_and(|flag| flag == app::described::FLAG)
     {
-        print!("{}", session::described::description_text()?);
+        print!("{}", app::described::description_text()?);
         return Ok(std::process::ExitCode::SUCCESS);
     }
     // Раньше всех: дальше эти папки открывают и окно, и помощники.
