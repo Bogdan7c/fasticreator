@@ -31,9 +31,6 @@ impl EditorApp {
     fn order_balance(&mut self, target: LoudnessTarget, variant: VariantId) {
         self.stop_balance();
         let project = self.controller.project_turn();
-        // Что окно уже слышало, службе слушать незачем.
-        let heard = self.engine_ports.heard();
-        heard.learn(project, self.sound.hearing());
         let input = BalanceInput::of(target.lufs(), variant);
         self.balance = Some(AwaitedBalance {
             work: self.controller.order(BALANCE, &input),

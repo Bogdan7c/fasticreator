@@ -1,7 +1,6 @@
 //! Владелец интерфейса: собирает панели и хранит состояние.
 
 mod instrument_desk;
-mod instrument_sounds;
 #[cfg(test)]
 mod instrument_sounds_tests;
 #[cfg(test)]
@@ -77,7 +76,7 @@ use crate::workspace::{
 
 // Подмодуль адаптера представления: он владеет текстурами кадров, а не контракт.
 mod presentation;
-// Подмодуль результатов thumbnail и waveform для карточек библиотеки.
+// Подмодуль миниатюр и волн для карточек библиотеки.
 pub(crate) mod library_media;
 // Импортируем адаптер представления кадров.
 use presentation::FramePresentation;
@@ -255,7 +254,6 @@ pub struct EditorApp {
     /// Что услышано в файлах и какие кривые громкости из этого вышли.
     sound: sound_keeper::SoundKeeper,
     /// Послушанные инструменты.
-    made_sounds: crate::engine::made_sounds::MadeSounds,
     /// Баланс, который заказали из окна.
     balance: Option<balance_actions::AwaitedBalance>,
     /// Речь монтажа текстом и модели для неё.
@@ -375,7 +373,7 @@ pub struct EditorApp {
     /// Цветовые приборы.
     scopes: scope_desk::ScopeDesk,
     samples: sample_desk::SampleDesk,
-    // Результаты thumbnail и waveform живут отдельно от единственной текстуры preview.
+    // Миниатюры живут отдельно от единственной текстуры preview.
     library_media: LibraryMediaPresentation,
     /// Полоски кадров на клипах таймлайна.
     filmstrips: filmstrip::Filmstrips,
@@ -666,7 +664,6 @@ impl EditorApp {
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
-            made_sounds: services.made_sounds,
             balance: None,
             gaps: Default::default(),
             tracking: tracking_desk::TrackingDesk::new(services.tracker),
@@ -765,7 +762,7 @@ impl EditorApp {
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
-            // Карточки библиотеки ещё не получили texture или форму волны.
+            // Карточки библиотеки ещё не получили ни кадра, ни волны.
             library_media: LibraryMediaPresentation::new(services.pictures.clone()),
             filmstrips: filmstrip::Filmstrips::new(services.pictures),
             // Видимой части библиотеки ещё нет: панель заполнит её первым же кадром.
@@ -1079,13 +1076,13 @@ impl EditorApp {
         layout::show_panels(self, ui);
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
-        // Видимые карточки библиотеки получают каждый свою миниатюру или форму волны.
+        // Видимые карточки библиотеки получают каждый свою миниатюру, а волны им слушает служба.
         //
         // Порядок обязателен именно такой: запросы подаются по той видимой части, которую панель
         // нарисовала в этом же кадре. Поэтому прокрутка библиотеки сразу меняет набор работы,
         // а не ждёт следующего кадра; бюджет кадра и снятие ушедших из вида запросов живут там же.
         let library_work = self.sync_library_media();
-        self.follow_instrument_sounds();
+        self.seek_sounds();
         self.sync_filmstrips();
         // Пока provider не ответил, egui продолжает качать media clock без busy loop.
         // Панели могут запустить transport после pump_playback: следующий кадр
@@ -2289,22 +2286,6 @@ impl EditorApp {
                     self.follow_filmstrip_frame(context, request, frame);
                 }
             }
-            // Peaks waveform принадлежат только ожидающей audio-карточке.
-            MediaEvent::WaveformReady {
-                request,
-                media,
-                waveform,
-            } => {
-                // Library flow проверяет owner, source liveness, kind и media payload.
-                // Результат `false` значит «этот request библиотека уже закрыла или не владеет им»
-                // (поздний/дублированный ответ): другого владельца у waveform нет, показывать нечего.
-                let _library_took_waveform = self.follow_library_waveform(request, media, waveform);
-            }
-            MediaEvent::BandsHeard {
-                request,
-                media,
-                bands,
-            } => self.follow_bands(request, media, bands),
             // Отказ библиотеки закрывает только её pending request и становится состоянием карточки.
             MediaEvent::Failed { request, error } => {
                 // Библиотека уже показывает честный terminal результат; preview этот request не владеет.

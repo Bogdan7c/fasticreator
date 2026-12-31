@@ -8,7 +8,7 @@ use crate::model::ids::MediaId;
 use crate::model::settings::FrameSize;
 use crate::model::source_color::SourceColor;
 // Импортируем точное время и диапазон источника.
-use crate::model::time::{Time, TimeRange};
+use crate::model::time::Time;
 // Импортируем раздел работы: по нему проверяются возможности исполнителя.
 use super::capability::MediaFeature;
 
@@ -187,15 +187,6 @@ pub enum MediaIntent {
         // Размер миниатюры, который просит вызывающий код.
         size: FrameSize,
     },
-    // Отдать форму волны разрешённого source по заданному диапазону.
-    Waveform {
-        // Owned snapshot даёт provider-у путь без доступа к Project.
-        source: ResolvedMediaSource,
-        // Диапазон источника, для которого нужна форма волны.
-        range: TimeRange,
-    },
-    /// Разложить звук файла по частотам: под него что-то движется.
-    SoundBands { source: ResolvedMediaSource },
 }
 
 // Реализация свойств намерения.
@@ -208,8 +199,6 @@ impl MediaIntent {
             Self::AnalyzeSource { .. } => MediaFeature::SourceAnalysis,
             // Миниатюры.
             Self::Thumbnail { .. } => MediaFeature::Thumbnails,
-            // Форма волны.
-            Self::Waveform { .. } | Self::SoundBands { .. } => MediaFeature::Waveform,
         }
     }
 }

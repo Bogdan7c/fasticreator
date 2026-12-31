@@ -2,6 +2,7 @@
 use super::EditorApp;
 use crate::session::works::{
     attention::{LookedAt, Sight},
+    media::hear::HEAR,
     relink::RELINK,
 };
 use std::time::Duration;
@@ -17,10 +18,13 @@ impl EditorApp {
     /// Раз в кадр, сразу после новостей ядра. Работу мог заказать и не человек.
     pub(super) fn follow_ended_works(&mut self) {
         for done in self.controller.take_done_works() {
-            if done.kind == RELINK {
-                self.follow_done_relink(&done);
+            match done.kind.as_str() {
+                RELINK => self.follow_done_relink(&done),
+                HEAR => self.follow_heard(&done),
+                _ => {}
             }
         }
+        self.follow_hearing();
         self.follow_relinks();
         self.follow_sound_balance();
         self.show_awaited_works();

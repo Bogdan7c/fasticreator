@@ -58,7 +58,7 @@ fn steady(
 }
 
 fn read_back(path: &Path) -> analysis::HeardFile {
-    analysis::listen(path, 10, &AtomicBool::new(false)).unwrap()
+    analysis::listen(path, 10, |_| false).unwrap()
 }
 
 #[test]
@@ -281,7 +281,7 @@ fn a_recorded_click_lands_on_the_click_that_was_heard() {
     let RecordingPhase::Finished(take) = wait_for(&recorder, is_over) else {
         panic!("{:?}", recorder.phase());
     };
-    let columns = analysis::listen(&path, 1000, &AtomicBool::new(false)).unwrap();
+    let columns = analysis::listen(&path, 1000, |_| false).unwrap();
     std::fs::remove_file(&path).unwrap();
     let peaks = &columns.peaks;
     let click = peaks

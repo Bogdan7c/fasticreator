@@ -19,6 +19,7 @@
 //! | [`known_models`] | Какие модели скачаны: память, из-за которой на диск не ходит никто, кроме службы |
 //! | [`attention`] | Можно ли сейчас занимать видеокарту |
 //! | [`balance`] | `sound.balance`: громкости дорожек и всего ролика |
+//! | [`media`] | Файлы, звук и речь |
 //! | [`models`] | `models.fetch` и чтение `models.list` |
 //! | [`relink`] | `media.source.relink`: другой файл на место потерянного |
 pub mod attention;
@@ -44,6 +45,7 @@ pub mod fake;
 )]
 mod helpers;
 mod known_models;
+pub mod media;
 pub mod models;
 #[cfg(test)]
 mod proof;
@@ -81,11 +83,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Все службы. Новая — модуль рядом и строка здесь.
 fn all() -> Vec<Arc<dyn Service>> {
-    vec![
+    let mut own: Vec<Arc<dyn Service>> = vec![
         Arc::new(Of(balance::Balance)),
         Arc::new(Of(models::Fetch::default())),
         Arc::new(Of(relink::Relink)),
-    ]
+    ];
+    own.extend(media::all());
+    own
 }
 
 /// Есть ли кому работать.

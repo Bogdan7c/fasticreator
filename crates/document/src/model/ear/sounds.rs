@@ -27,6 +27,20 @@ pub enum SoundKey {
     Played(PlayedKey),
 }
 
+impl SoundKey {
+    /// Ведёт звук файла и звук инструмента разными дорогами к одному ответу.
+    pub fn split<Answer>(
+        self,
+        file: impl FnOnce(MediaContentKey) -> Answer,
+        played: impl FnOnce(PlayedKey) -> Answer,
+    ) -> Answer {
+        match self {
+            Self::File(own) => file(own),
+            Self::Played(own) => played(own),
+        }
+    }
+}
+
 impl From<MediaContentKey> for SoundKey {
     fn from(file: MediaContentKey) -> Self {
         Self::File(file)

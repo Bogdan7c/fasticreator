@@ -275,6 +275,7 @@ macOS отвечает «connection refused» и живому редактору
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
+| `sound.hear` | `sound`: `{"media": …}` или `{"clip": …}`, `variant` | `read_content` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -347,6 +348,12 @@ macOS отвечает «connection refused» и живому редактору
   получит `works.stuck` с кодом `busy`, и ваша работа, которая стояла в очереди, кончится им же: повторите позже. Диск завис, пока файл вставал на место, —
   `outcome_unknown`: проверьте, что вышло.
 - Отказ называет предмет номером, `media: "media:7"`, а не именем: имена читают отдельно, правом `read_content`.
+
+#### Файлы, звук и речь
+
+- **`sound.hear`** слушает файл или клип с инструментом. Редактор делает это сам, как только под звук что-нибудь движется, поэтому просить нужно редко: например,
+  чтобы звук был готов раньше правки. Итог — `heard`: файла не прочитать, и движения под него стоят — тоже ответ, `false`, а не отказ. У файла без звука отказ
+  `media.has_no_sound`, у клипа, в котором нечему играть, — `sound.silent`.
 
 ### Окно и показ
 

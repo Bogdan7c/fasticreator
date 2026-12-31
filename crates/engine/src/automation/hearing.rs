@@ -1,5 +1,7 @@
 //! Что услышано в файлах. Каждый файл слушают один раз, и дальше автоматика файлов не читает.
-use super::VOICE_LUFS;
+use super::{VOICE_LUFS, waves::Waves};
+use crate::media::payload::Waveform;
+use crate::model::ear::SoundKey;
 use crate::model::ids::MediaId;
 use crate::model::media::{MediaContentKey, MediaKind};
 use crate::model::project::ClipContent;
@@ -47,10 +49,12 @@ impl HeardSource {
     }
 }
 
-/// Все прослушанные файлы. Ключ — содержимое: после перепривязки прежние выводы не годятся.
+/// Всё прослушанное. Ключ — содержимое: после перепривязки прежние выводы не годятся. Копия дешёвая: окно берёт её в каждом кадре.
 #[derive(Debug, Clone, Default)]
 pub struct Hearing {
-    sources: HashMap<MediaContentKey, Arc<HeardSource>>,
+    sources: Arc<HashMap<MediaContentKey, Arc<HeardSource>>>,
+    /// Нарисованное. Выводов автоматики оно не касается, и версии не меняет.
+    waves: Waves,
     /// Растёт с каждым новым файлом: по нему видно, что кривые пора пересчитать.
     version: u64,
 }
@@ -60,23 +64,38 @@ impl Hearing {
         self.version
     }
 
-    pub(crate) fn knows(&self, content: MediaContentKey) -> bool {
+    /// Слушали ли уже этот файл.
+    pub fn knows(&self, content: MediaContentKey) -> bool {
         self.sources.contains_key(&content)
     }
 
     pub fn learn(&mut self, content: MediaContentKey, profile: &LoudnessProfile) {
         let heard = Arc::new(HeardSource::new(profile));
-        self.sources.insert(content, heard);
+        Arc::make_mut(&mut self.sources).insert(content, heard);
         self.version += 1;
+    }
+
+    /// Рисунок звука, который уже прослушали. `None` — его нет: не слушали или с тех пор забыли.
+    pub fn wave(&self, sound: impl Into<SoundKey>) -> Option<&Waveform> {
+        self.waves.of(sound.into())
+    }
+
+    /// Кладёт нарисованное. `shown` — что рисуют прямо сейчас: этого не забывают, сколько бы его ни было.
+    pub fn draw(&mut self, sound: impl Into<SoundKey>, wave: Arc<Waveform>, shown: &[SoundKey]) {
+        self.waves.draw(sound.into(), wave, shown);
     }
 
     /// Добавляет то, что услышал другой: слушать эти файлы второй раз незачем.
     pub fn join(&mut self, other: &Self) {
-        for (content, heard) in &other.sources {
-            if !self.knows(*content) {
-                self.sources.insert(*content, Arc::clone(heard));
-                self.version += 1;
-            }
+        self.waves.join(&other.waves);
+        if Arc::ptr_eq(&self.sources, &other.sources) {
+            return;
+        }
+        let news = other.sources.iter();
+        let news: Vec<_> = news.filter(|(content, _)| !self.knows(**content)).collect();
+        for (content, heard) in news {
+            Arc::make_mut(&mut self.sources).insert(*content, Arc::clone(heard));
+            self.version += 1;
         }
     }
 
@@ -159,7 +178,9 @@ pub fn hear_out(
         let Some(path) = source.resolved().asset_path() else {
             continue;
         };
-        match analysis::listen_until(Path::new(path.as_str()), PEAKS_NOT_NEEDED, &should_stop) {
+        match analysis::listen(Path::new(path.as_str()), PEAKS_NOT_NEEDED, |_| {
+            should_stop()
+        }) {
             Ok(heard) => hearing.learn(source.content_key(), &heard.loudness),
             Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
             Err(EngineError::SourceMissing(_)) => {}

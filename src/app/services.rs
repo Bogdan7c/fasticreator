@@ -20,7 +20,6 @@ use crate::{
         cutout_making::{CutoutMaking, GpuCutoutMaking},
         face_finding::{FaceFinding, GpuFaceFinding},
         frame_costs::FrameCosts,
-        made_sounds::MadeSounds,
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
         object_tracking::{GpuObjectTracking, ObjectTracking},
@@ -64,7 +63,6 @@ pub(super) struct EngineServices {
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
-    pub(super) made_sounds: MadeSounds,
     /// Физика. `None` — считать не на чем.
     pub(super) solids: Option<SolidsWorks>,
     pub(super) cache_care: CacheCare,
@@ -203,7 +201,6 @@ impl EngineServices {
         let solids = SolidsWorks::new(gpu.gpu.clone(), gpu.wake.clone())
             .context("Не удалось запустить физику")?;
         let sounds = SoundGraphs::of_window(gpu.gpu.clone(), gpu.wake.clone(), sound);
-        let made_sounds = MadeSounds::new(gpu.wake.clone());
         let card = (gpu.gpu.clone(), neural);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
@@ -223,7 +220,6 @@ impl EngineServices {
                 sounds,
                 ..Shelves::of_system(looks)
             },
-            made_sounds,
             solids: Some(solids),
             cache_maker,
             cache_care,
@@ -317,7 +313,6 @@ impl EngineServices {
             objects: Box::new(objects.clone()),
             steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
-            made_sounds: MadeSounds::new(std::sync::Arc::new(|| {})),
             solids: None,
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,

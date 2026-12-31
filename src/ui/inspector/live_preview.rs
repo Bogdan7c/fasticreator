@@ -80,6 +80,11 @@ impl LivePreview {
         matches!(self, Self::Revealed { .. })
     }
 
+    /// Примеряют ли движение под звук.
+    pub fn listens(&self) -> bool {
+        matches!(self, Self::Motion(parts) if parts.iter().any(|(_, kind, _)| kind.ear().is_some()))
+    }
+
     /// Файлы, которые надо прослушать, чтобы примерка пошла под звук.
     pub fn unheard_sounds(&self, project: &Project, knowledge: &Knowledge) -> Vec<SoundKey> {
         let Self::Motion(parts) = self else {

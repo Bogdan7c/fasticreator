@@ -371,12 +371,14 @@ fn library_media_results_arrive_while_preview_is_idle() {
             .thumbnail(content_of(&app, video))
             .is_some()
     );
-    // Audio request дошёл до app-owned waveform cache.
-    assert!(
-        app.library_media
-            .waveform(content_of(&app, audio).content())
-            .is_some()
-    );
+    // Волну слушает служба, в своём потоке: кадры лишь забирают готовое.
+    let is_heard = |app: &EditorApp| {
+        let content = content_of(app, audio).content();
+        app.library_media.waveform(content).is_some()
+    };
+    app.waits_for_waves();
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.55);
+    assert!(is_heard(&app));
     // Ни одна uploaded library texture не превосходит лимит из config даже при большом project output.
     assert!(
         uploaded

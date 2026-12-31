@@ -5,6 +5,7 @@ mod drafts_kept;
 mod endings;
 mod files;
 mod hands;
+mod hearing;
 mod orders;
 mod reads;
 mod self_ordered;

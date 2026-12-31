@@ -216,7 +216,6 @@ impl ProfileMeter {
 mod tests {
     use super::*;
     use crate::{analysis::listen, test_support::*};
-    use std::sync::atomic::AtomicBool;
 
     /// Громкость по секундам: каждое число держится одну секунду.
     fn seconds_of(levels: &[f32]) -> LoudnessProfile {
@@ -232,7 +231,7 @@ mod tests {
             "loudness-tone.wav",
             "-f lavfi -i aevalsrc='0.1*sin(2*PI*997*t)|0.1*sin(2*PI*997*t)':s=48000:d=3 -c:a pcm_f32le",
         );
-        let profile = listen(&path, 1, &AtomicBool::new(false)).unwrap().loudness;
+        let profile = listen(&path, 1, |_| false).unwrap().loudness;
         assert_eq!(profile.steps.len(), 60);
         let loudness = profile.loudness().unwrap();
         assert!((loudness + 20.0).abs() < 0.1, "{loudness}");
@@ -279,7 +278,7 @@ mod tests {
             return;
         };
         for file in files.split(':') {
-            let heard = listen(file.as_ref(), 1, &AtomicBool::new(false));
+            let heard = listen(file.as_ref(), 1, |_| false);
             let profile = heard.unwrap().loudness;
             println!(
                 "{:?} {:.1?} LUFS, тихих мест {:.3?}, фраз {}: {file}",

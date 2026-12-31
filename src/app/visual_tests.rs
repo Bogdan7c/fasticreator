@@ -70,9 +70,12 @@ fn harness_with(fixture: FixtureId, size: Vec2, settings: &str) -> Harness<'stat
 
 fn settle(harness: &mut Harness<'_, EditorApp>) {
     // Фиксированное время позволяет mock thumbnails и preview дойти до presentation.
-    for _ in 0..16 {
+    for _ in 0..15 {
         harness.step();
     }
+    // Волны слушает служба в своём потоке, и часы окна ей не указ.
+    harness.state().waits_for_waves();
+    harness.step();
 }
 
 fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {

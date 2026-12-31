@@ -348,7 +348,7 @@ fn answers_reach_the_document_only_while_they_are_wanted() {
     for (deed, expected) in deeds() {
         let bench = Bench::new();
         let file = bench.document().media_sources()[0].content_key();
-        let job = bench.orders(bench.owner, "sound.hear", json!({}));
+        let job = bench.orders(bench.owner, stands::TEACHING, json!({}));
         bench.ready.wait_for_work();
         deed(&bench, job);
         bench.ready.open();

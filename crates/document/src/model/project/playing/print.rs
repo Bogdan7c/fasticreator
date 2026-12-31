@@ -19,6 +19,13 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlayedKey(u64);
 
+impl PlayedKey {
+    /// Число, по которому один звук отличают от другого. Живёт оно столько же, сколько сама примета.
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 /// Так часто спрашивают ручку, которая едет: чаще её хода не слышит и движение под звук.
 const LOOK: Time = Time::from_ticks(TICKS_PER_SECOND / 50);
 
