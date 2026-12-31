@@ -528,7 +528,12 @@ fn an_edit_is_labelled_by_its_operations() {
     let demo = Demo::new();
     for operation in Operation::all() {
         let done = run(&demo.project, &[demo.example(operation)]).unwrap();
-        assert_eq!(label_of(&done.commands), operation.name);
+        // Группа называется по своим частям: в примере это два переноса клипа.
+        let expected = match operation.name {
+            "edit.group" => "clip.move",
+            own => own,
+        };
+        assert_eq!(label_of(&done.commands), expected);
     }
     let mark = |at: &str| command("marker.add", json!({ "at": at }));
     let delete = command("clip.delete", json!({ "clips": [demo.roles["clip:5"]] }));

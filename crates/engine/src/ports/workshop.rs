@@ -92,8 +92,10 @@ impl LentCard {
     pub fn lend(&self, card: Option<(&Gpu, &Neural)>, shelves: &Shelves, trials: &FormatTrials) {
         let mut lent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let choices = *shelves.sounds.choices();
+        // Прежние графы собраны на прежней карте. Дали другую, дали впервые или забрали — собирают заново.
+        let gpu = card.map(|(gpu, _)| gpu);
         let former = lent.take().map(|former| former.shelves.sounds);
-        let sounds = former.filter(|sounds| *sounds.choices() == choices);
+        let sounds = former.filter(|sounds| sounds.is_for(gpu) && *sounds.choices() == choices);
         let sounds = sounds.unwrap_or_else(|| match card {
             Some((gpu, _)) => SoundGraphs::of_helper(gpu.clone(), choices),
             None => SoundGraphs::on_processor(choices),
@@ -276,6 +278,26 @@ fn not_opened(error: &GpuError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use media_engine::test_support::gpu;
+
+    /// Графы звука собраны на той карте, что была под рукой. Окно показало новую — процессорный граф не остаётся, забрало — не
+    /// остаётся граф карты.
+    #[test]
+    fn sound_graphs_follow_the_card() {
+        let window = LentCard::default();
+        let shelves = Shelves::within("/nonexistent");
+        let trials = FormatTrials::within("/nonexistent".into(), "test card");
+        let neural = Neural::start(gpu(), || {}).unwrap();
+        let graphs = || {
+            window
+                .lent(|lent| Some(lent.shelves.sounds.clone()))
+                .unwrap()
+        };
+        for card in [None, Some(gpu()), Some(gpu()), None] {
+            window.lend(card.as_ref().map(|gpu| (gpu, &neural)), &shelves, &trials);
+            assert!(graphs().is_for(card.as_ref()));
+        }
+    }
 
     #[test]
     fn a_card_that_did_not_open_is_named_and_not_quoted() {

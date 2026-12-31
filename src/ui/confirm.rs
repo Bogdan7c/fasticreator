@@ -32,11 +32,21 @@ pub enum UnsavedAnswer {
 /// кнопки становятся другими, и нажатие по прежним не засчитывается: egui сверяет щелчок с тем, что было нарисовано в
 /// прошлом кадре.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AskedAbout(pub u64);
+pub struct AskedAbout(u64, u64);
 
 impl AskedAbout {
     /// Вопрос не о том, что меняется само.
-    pub const FIXED: Self = Self(0);
+    pub const FIXED: Self = Self(0, 0);
+
+    /// Ответ стоит на одной версии: пропадающего.
+    pub const fn version(lost: u64) -> Self {
+        Self(lost, 0)
+    }
+
+    /// Ответ стоит на двух: пропадающего и того, где оно уже есть.
+    pub const fn versions(lost: u64, kept: u64) -> Self {
+        Self(lost, kept)
+    }
 }
 
 // Ширина вопроса: длинная фраза переносится по строкам.

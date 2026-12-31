@@ -53,7 +53,11 @@ fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
     let known = session.variants(link).unwrap().into_iter();
     let mut found = known.filter(|own| own.id == variant);
     let at = found.next().expect("ветка на месте").revision;
-    RemoveVariant { variant, at }
+    RemoveVariant {
+        variant,
+        at,
+        into_at: None,
+    }
 }
 
 /// Всё из ветки — в той версии, какой окно видит её сейчас.
@@ -117,9 +121,11 @@ fn the_window_moves_between_branches() {
     };
     assert_eq!(names, [None, Some("Bright".to_owned())]);
     let controller = &mut window.app().controller;
-    controller.rename_variant(made, "Warm").unwrap();
+    let renamed = controller.renaming_of(made, "Warm");
+    controller.rename_variant(renamed).unwrap();
     assert_eq!(controller.variants()[1].name.as_deref(), Some("Warm"));
-    assert!(controller.rename_variant(VariantId::MAIN, "Main").is_err());
+    let main = controller.renaming_of(VariantId::MAIN, "Main");
+    assert!(controller.rename_variant(main).is_err());
     // Завели — ещё не показали.
     assert_eq!(window.app().controller.variant(), VariantId::MAIN);
     window.app().controller.show_variant(made).unwrap();

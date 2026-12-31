@@ -162,7 +162,7 @@ impl EditorApp {
         if *self.homeless_asked_at.get_or_insert(work) != work {
             text = format!("{} {text}", notices::CHANGED_WHILE_ASKED);
         }
-        let about = confirm::AskedAbout(work);
+        let about = confirm::AskedAbout::version(work);
         if let Some(answer) = confirm::show_homeless(ui, &self.config, &words, &text, about) {
             self.answer_homeless(answer);
         }

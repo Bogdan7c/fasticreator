@@ -53,6 +53,8 @@ pub fn labelled_button(
     availability: Availability,
     config: &AppConfig,
 ) -> Response {
+    #[cfg(test)]
+    let label: &str = &crate::widgets::words::said(label);
     let theme = &config.theme;
     let font = FontId::proportional(LABEL_SIZE);
     // Ширина не зависит от цвета, а цвет известен только после разметки.

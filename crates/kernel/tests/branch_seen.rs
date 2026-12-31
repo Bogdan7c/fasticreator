@@ -62,6 +62,27 @@ fn a_branch_that_moved_on_is_not_removed_unseen() {
     assert_eq!(window.list().len(), 1);
 }
 
+/// «Всё уже принято» верно лишь пока в главной это есть: решивший так называет и её версию.
+#[test]
+fn a_branch_thought_taken_is_not_removed_once_the_taking_is_undone() {
+    let (_desk, window, made) = trial();
+    let taken = json!({ "from": made, "at": seen_of(&window, made) });
+    accept(&window, "take", taken).unwrap();
+    let (at, into_at) = (seen_of(&window, made), seen_of(&window, VariantId::MAIN));
+    window.undo_in(VariantId::MAIN, "back").unwrap();
+
+    let decided = json!({ "variant": made, "at": at, "into_at": into_at });
+    let kept = remove(&window, "drop", decided);
+    let (code, reason) = refused(kept);
+    assert_eq!((code, reason.as_str()), GONE);
+    assert_eq!(window.list().len(), 2, "ветка цела");
+
+    let now = seen_of(&window, VariantId::MAIN);
+    let decided = json!({ "variant": made, "at": at, "into_at": now });
+    remove(&window, "drop again", decided).unwrap();
+    assert_eq!(window.list().len(), 1);
+}
+
 /// Ветку поправили после того, как на неё смотрели: называть по-новому то, чего не видели, тоже не стоит.
 #[test]
 fn a_branch_that_moved_on_is_not_renamed_unseen() {
