@@ -96,10 +96,10 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
             }
             let marks = desk.markers();
             let Errand { wish, answer } = errands.take().unwrap();
-            let Wish::Project { next, parting } = wish else {
+            let Wish::Project { next, leaving } = wish else {
                 panic!("просили о проекте, а не об окне");
             };
-            answer.give(desk.home.replace(&desk.host, next, parting));
+            answer.give(desk.home.replace(&desk.host, next, leaving));
             let reason = asking.join().unwrap().err();
             let reason = reason.and_then(|refusal| refusal.reason);
             let wanted = is_edited.then_some(reasons::PROJECT_UNSAVED);
@@ -126,11 +126,11 @@ impl BusyOnce {
 }
 
 impl ReplacesProject for BusyOnce {
-    fn replace(&self, next: Next, parting: kernel::Parting) -> Result<(), Refusal> {
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
         if !self.asked.swap(true, Ordering::SeqCst) {
             return Err(Refusal::new(RefusalCode::Busy));
         }
-        self.next.replace(next, parting)
+        self.next.replace(next, leaving)
     }
 }
 
@@ -255,7 +255,7 @@ fn a_project_that_came_while_the_place_was_looked_at_is_not_written() {
                 desk.person_starts_anew();
             });
             is_begun.store(true, Ordering::Release);
-            let to = Destination::FreeFile(&path);
+            let to = Destination::free(&path);
             desk.home
                 .begin_save(&desk.host, to, about, None, Cause::kernel())
         });

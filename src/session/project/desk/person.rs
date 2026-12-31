@@ -16,7 +16,7 @@ pub trait Person {
     fn save_state(&self) -> SaveState;
 
     /// Начинает запись от его имени и с его взглядом.
-    fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun>;
+    fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun>;
 
     /// То же без его просьбы.
     fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving>;

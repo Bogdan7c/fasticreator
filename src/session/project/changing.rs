@@ -2,16 +2,16 @@
 //!
 //! О несохранённом судит тот же [`judge`], что и для человека, а ответ программа даёт сразу, входом действия: спрашивать её по ходу дела некому.
 use super::{
-    NotKept, ProjectActions, Unsaved, Work, busy,
+    Leaving, LeftCopy, NotKept, ProjectActions, Unsaved, Wanted, Work, busy,
     described::{NewInput, OpenInput, Source, why_not_kept, why_not_read},
     desk::{Verdict, blank, judge},
     home::Next,
     not_here, project_replaced, real,
 };
-use crate::{editor::AutosaveScope, terminal::say};
+use crate::{editor::AutosaveScope, project_file::LoadError, terminal::say};
 use kernel::{Acted, Asked, Host, Parting, ProjectTurn, reasons};
 use protocol::{Refusal, RefusalCode};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Что станет с работой, которой нет в файле.
 enum WayOut {
@@ -23,16 +23,13 @@ enum WayOut {
 
 impl ProjectActions {
     pub(super) fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
-        let path = match input.source()? {
-            Source::File(path) => real(asked, path)?.to_owned(),
-            Source::NewestCopy => self.newest_allowed_copy(asked)?,
+        let wanted = match input.source()? {
+            Source::File(path) => Wanted::from(real(asked, path)?.to_owned()),
+            Source::NewestCopy => self.newest_allowed_copy(asked)?.into(),
         };
         // Записывают раньше, чем читают: открыть могли попросить и этот же файл, и прочитанное до записи было бы уже вчерашним.
         let way = self.way_out(asked, input.unsaved.with(input.work))?;
-        let file = self.home.read(path).map_err(|error| {
-            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
-            refusal.with("why", why_not_read(&error))
-        })?;
+        let file = self.home.read(wanted).map_err(|why| not_read(&why))?;
         self.replace(asked, way, Next::File(Box::new(file)))
     }
 
@@ -45,17 +42,18 @@ impl ProjectActions {
     pub(super) fn newest_copy(&self) -> Result<String, Refusal> {
         let copies = self.home.left_over().copies.into_iter();
         // Имени, которого не записать текстом, не назвать и праву.
-        let mut named = copies.filter_map(|copy| copy.into_os_string().into_string().ok());
+        let mut named = copies.filter_map(|copy| copy.path.into_os_string().into_string().ok());
         named.next().ok_or_else(no_kept_copy)
     }
 
-    /// Она же, но только если на неё и давали право: пока его сверяли, рядом могла лечь ещё одна.
-    fn newest_allowed_copy(&self, asked: &Asked) -> Result<PathBuf, Refusal> {
-        let copies = self.home.left_over().copies;
-        let mut allowed = copies
-            .iter()
-            .filter_map(|copy| asked.real(copy.to_str()?))
-            .map(|copy| copy.as_path().to_owned());
+    /// Она же, но только если на неё и давали право: пока его сверяли, рядом могла лечь ещё одна. Помнит и то, что в ней лежит: до самого чтения
+    /// ещё пишут нынешний проект, и под её именем успел бы оказаться другой.
+    fn newest_allowed_copy(&self, asked: &Asked) -> Result<LeftCopy, Refusal> {
+        let copies = self.home.left_over().copies.into_iter();
+        let mut allowed = copies.filter_map(|copy| {
+            let path = asked.real(copy.path.to_str()?)?.as_path().to_owned();
+            Some(LeftCopy { path, ..copy })
+        });
         allowed.next().ok_or_else(no_kept_copy)
     }
 
@@ -103,30 +101,28 @@ impl ProjectActions {
     }
 
     /// Меняет проект. Порядок один: сперва копия, потом замена, и расстаются ровно с тем, что в копию попало. Не сменился — копия
-    /// остаётся при проекте: её приберут, когда работа ляжет в свой файл, а повторная просьба положит свою туда же.
+    /// остаётся при проекте вместе с прежними: их приберут, когда работа ляжет в свой файл.
     fn replace(&self, asked: &Asked, way: WayOut, next: Next) -> Result<Acted, Refusal> {
-        let (parting, kept) = match way {
-            WayOut::Losing(parting) => (parting, None),
+        let leaving = match way {
+            WayOut::Losing(parting) => Leaving::from(parting),
             WayOut::KeepingACopy => {
                 let work = Work::of(&self.host()?, &self.home);
                 if work.turn != asked.project {
                     return Err(project_replaced());
                 }
-                let (parting, copy) = self.home.put_aside(work);
-                (parting, Some(copy.map_err(|why| not_kept(&why))?))
+                let aside = self.home.put_aside(work).map_err(|why| not_kept(&why))?;
+                Leaving::from(aside)
             }
         };
-        if let Err(refusal) = self.replaces.replace(next, parting) {
-            if let Some(copy) = kept {
-                self.home.is_kept_in(copy, parting.project);
-            }
-            return Err(refusal);
-        }
-        let kept = kept.as_ref().map(super::KeptCopy::path);
-        if let Some(copy) = kept {
-            self.replaces.tell_kept(copy);
-        }
-        self.opened_instead_of(asked.project, kept)
+        let kept = leaving.kept_copy().map(Path::to_owned);
+        self.replaces
+            .replace(next, leaving)
+            .map_err(|refusal| match &kept {
+                // Проект прежний, а копия уже лежит: программа узнаёт и о том, и о другом.
+                Some(copy) => refusal.with("kept_copy", copy.display().to_string()),
+                None => refusal,
+            })?;
+        self.opened_instead_of(asked.project, kept.as_deref())
     }
 
     /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог
@@ -149,6 +145,17 @@ impl ProjectActions {
 fn no_kept_copy() -> Refusal {
     let refusal = Refusal::new(RefusalCode::NotFound).because(reasons::PROJECT_NO_KEPT_COPY);
     refusal.in_field("copy")
+}
+
+fn not_read(why: &LoadError) -> Refusal {
+    let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
+    match why {
+        // Такое бывает только с копией: файл просят по имени, что бы в нём ни лежало.
+        LoadError::NotTheChosen { .. } => Refusal::new(RefusalCode::Conflict)
+            .because(reasons::FILE_CHANGED_OUTSIDE)
+            .in_field("copy"),
+        why => refusal.with("why", why_not_read(why)),
+    }
 }
 
 /// Копия не легла, и расставаться с работой нельзя: проект прежний.

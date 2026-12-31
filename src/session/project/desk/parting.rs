@@ -1,12 +1,11 @@
 //! Расставание с проектом: закрыть окно, открыть другой, начать новый. Спрашивают, только когда без ответа работа
 //! пропала бы. Если проект и так сохраняется сам, вопрос был бы лишним.
 use super::{
-    InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice, Verdict,
-    has_nothing_to_lose, judge, writing::Purpose,
+    super::Wanted, InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice,
+    Verdict, has_nothing_to_lose, judge, writing::Purpose,
 };
 use crate::editor::SaveState;
 use kernel::{NoEdits, Parting};
-use std::path::PathBuf;
 
 /// Вопрос о несохранённых правках.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +45,7 @@ pub(super) enum Leftover {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replacement {
     New,
-    File(PathBuf),
+    File(Wanted),
 }
 
 impl Waiting {
@@ -134,7 +133,7 @@ impl ProjectDesk {
     ) {
         // Человек уже хочет другого: то, что открывали до этого или собирались открыть, больше не нужно.
         self.to_take = None;
-        self.stop_opening();
+        self.stop_opening(events);
         self.host.refuse_edits(NoEdits::Parting);
         // Чужая правка могла выйти после прошлого взгляда окна: решать по нему — значит потерять её молча.
         person.look();

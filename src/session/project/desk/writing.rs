@@ -129,7 +129,7 @@ impl ProjectDesk {
     /// Пишет документ сюда. Сорвавшийся Save As не уводит проект с прежнего места: файл станет своим после удачной записи.
     fn start_write_to(
         &self,
-        to: Destination<'_>,
+        to: Destination,
         person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
         purpose: Purpose,
@@ -138,8 +138,9 @@ impl ProjectDesk {
             // Расставание продолжается: в эту запись попадёт всё, что чужие успели.
             self.host.refuse_edits(NoEdits::Parting);
         }
-        let begun = match (purpose.autosave_scope(), to) {
-            (Some(scope), Destination::OwnFile) => person.begin_autosave(scope),
+        let is_own = matches!(to, Destination::OwnFile);
+        let begun = match purpose.autosave_scope() {
+            Some(scope) if is_own => person.begin_autosave(scope),
             // Файла ещё нет, и счёту отставать не от чего.
             _ if purpose == Purpose::Counter => None,
             _ => match person.begin_save(to) {
@@ -192,14 +193,17 @@ impl ProjectDesk {
     /// Запись кончилась, и ядро об этом уже знает.
     pub(super) fn follow_ended(&mut self, ended: Ended, events: &mut Vec<SaveEvent>) {
         let Ended {
-            path,
+            spot,
+            is_at_home: _,
             reason,
             is_counter,
             stored,
         } = ended;
+        let path = spot.path().to_owned();
+        let has_moved = self.home.path().as_ref() != Some(&path);
         let why = match stored {
             // О счёте номеров человек не просил и не слышит. А проект за это время могли сменить: его файл — уже не наш.
-            Ok(()) if is_counter || self.home.path().as_ref() != Some(&path) => return,
+            Ok(()) if is_counter || has_moved => return,
             Ok(()) => {
                 self.location = Some(path.clone());
                 events.push(SaveEvent::Saved { path, reason });
@@ -215,7 +219,7 @@ impl ProjectDesk {
         }
         let trouble = why.trouble();
         match (trouble, why) {
-            (Some(trouble), _) => self.is_stuck_at(path, trouble, reason),
+            (Some(trouble), _) => self.is_stuck_at(spot, trouble, reason),
             (None, NotStored::File(error)) => events.push(SaveEvent::WriteFailed { path, error }),
             (
                 None,

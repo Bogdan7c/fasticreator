@@ -48,6 +48,7 @@ mod consent;
 mod foreign;
 mod identity;
 mod kept_view;
+mod last_copy;
 mod left_over;
 mod mid_gesture;
 mod numbers;
