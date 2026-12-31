@@ -1,0 +1,259 @@
+//! Поломки, которые видит только собранный код: убранная команда, пропавшее поле ответа, неопубликованное событие и правка,
+//! которая при той же схеме делает другое. Все вносятся в копию разом, а ловит каждую своя названная проверка.
+//!
+//! Сперва те же проверки гоняют на целой копии: красное после поломки доказывает что-то, только если до неё было зелёное.
+//! Крейты здесь переносимые, поэтому прогон идёт и там, где приложение не собрать.
+
+use crate::{
+    check::cargo_program,
+    language,
+    selftest::{Change, apply},
+};
+use anyhow::{Context, Result, bail};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// Чем поломку обязаны поймать.
+enum Caught {
+    /// `cargo xtask language`: описание `file` разошлось с программой, и из него пропало `name`.
+    Language {
+        file: &'static str,
+        name: &'static str,
+    },
+    /// Названный тест обязан упасть. Ошибка сборки падением не считается.
+    Test {
+        package: &'static str,
+        target: &'static [&'static str],
+        name: &'static str,
+    },
+}
+
+struct Mutant {
+    title: &'static str,
+    change: Change,
+    caught: Caught,
+}
+
+const MUTANTS: &[Mutant] = &[
+    Mutant {
+        title: "из языка пропала команда, которая есть в окне",
+        change: Change::Rename(
+            "crates/operations/src/commands/timeline.rs",
+            "\"track.set_muted\"",
+            "\"track.set_muted_gone\"",
+        ),
+        caught: Caught::Language {
+            file: "docs/core/language.json",
+            name: "\"track.set_muted\"",
+        },
+    },
+    Mutant {
+        title: "из ответа чтения пропало поле",
+        change: Change::Rename(
+            "crates/protocol/src/variant.rs",
+            "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub made_by",
+            "#[serde(skip)]\n    pub made_by",
+        ),
+        caught: Caught::Language {
+            file: "docs/core/protocol.json",
+            name: "made_by",
+        },
+    },
+    Mutant {
+        title: "отмена не опубликовала событие",
+        change: Change::Rename(
+            "crates/kernel/src/session/history.rs",
+            "composed, Some(body), now);",
+            "composed, Some(body).filter(|_| false), now);",
+        ),
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "history"],
+            name: "an_undo_takes_back_only_its_own",
+        },
+    },
+    Mutant {
+        title: "замок дорожки делает обратное, а схема та же",
+        change: Change::Rename(
+            "crates/document/src/model/project/editing.rs",
+            "replace(&mut track.locked, locked)",
+            "replace(&mut track.locked, !locked)",
+        ),
+        caught: Caught::Test {
+            package: "document",
+            target: &["--lib"],
+            name: "editor::tests::locked_track_rejects_property_edits",
+        },
+    },
+];
+
+/// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.
+struct Workplace {
+    tree: PathBuf,
+    build: OsString,
+}
+
+impl Workplace {
+    fn environment(&self) -> [(&str, &OsStr); 3] {
+        [
+            ("CARGO_TARGET_DIR", &self.build),
+            // Отладочные сведения и инкрементальные файлы копии ни к чему, а места занимают в разы больше самой сборки.
+            ("CARGO_PROFILE_DEV_DEBUG", OsStr::new("0")),
+            ("CARGO_INCREMENTAL", OsStr::new("0")),
+        ]
+    }
+}
+
+/// `copy` кладёт репозиторий в названную папку.
+pub fn run(root: &Path, copy: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let base = target_directory(root)?.join("selftest");
+    let workplace = Workplace {
+        tree: base.join("tree"),
+        build: base.join("build").into_os_string(),
+    };
+    // Остаток прерванного прогона мог быть уже сломанным.
+    remove(&workplace.tree)?;
+    let outcome = copy(&workplace.tree).and_then(|()| try_mutants(&workplace));
+    // Копия нужна только на время прогона, а собранное остаётся следующему.
+    remove(&workplace.tree)?;
+    outcome
+}
+
+fn remove(tree: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(tree) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("не удалилась {}", tree.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn target_directory(root: &Path) -> Result<PathBuf> {
+    let done = Command::new(cargo_program())
+        .current_dir(root)
+        .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
+        .output()
+        .context("не запустился cargo metadata")?;
+    if !done.status.success() {
+        bail!("cargo metadata: {}", done.status);
+    }
+    let told: serde_json::Value = serde_json::from_slice(&done.stdout)?;
+    let folder = told["target_directory"].as_str();
+    folder
+        .map(PathBuf::from)
+        .context("cargo metadata не назвал папку сборки")
+}
+
+/// Что сказала проверка о копии.
+enum Verdict {
+    Green,
+    /// Упала так, как и ждали от поломки.
+    Red,
+    /// Упала иначе или не дошла до дела: это не доказательство.
+    Broken(String),
+}
+
+fn try_mutants(workplace: &Workplace) -> Result<()> {
+    for mutant in MUTANTS {
+        match examine(workplace, &mutant.caught)? {
+            Verdict::Green => {}
+            Verdict::Red => bail!("целая копия уже красная: {}", name_of(&mutant.caught)),
+            Verdict::Broken(why) => bail!("целая копия: {}: {why}", name_of(&mutant.caught)),
+        }
+    }
+    println!("целая копия зелёная у всех проверок, вношу поломки");
+    for mutant in MUTANTS {
+        // Копию после прогона удаляют целиком: возвращать прежнее незачем.
+        apply(&workplace.tree, std::slice::from_ref(&mutant.change))?;
+    }
+    let mut failed = 0;
+    for mutant in MUTANTS {
+        let check = name_of(&mutant.caught);
+        match examine(workplace, &mutant.caught)? {
+            Verdict::Red => println!("поймано как надо: {} — {check}", mutant.title),
+            Verdict::Green => {
+                failed += 1;
+                println!("НЕ ПОЙМАНО: {} — {check} зелёная", mutant.title);
+            }
+            Verdict::Broken(why) => {
+                failed += 1;
+                println!("НЕ ПОЙМАНО: {} — {check}: {why}", mutant.title);
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("проверки пропустили поломок: {failed}");
+    }
+    Ok(())
+}
+
+fn name_of(caught: &Caught) -> String {
+    match caught {
+        Caught::Language { file, .. } => format!("cargo xtask language ({file})"),
+        Caught::Test {
+            package,
+            target,
+            name,
+        } => format!("cargo test -p {package} {} {name}", target.join(" ")),
+    }
+}
+
+fn examine(workplace: &Workplace, caught: &Caught) -> Result<Verdict> {
+    match caught {
+        Caught::Language { file, name } => compare_language(workplace, file, name),
+        Caught::Test {
+            package,
+            target,
+            name,
+        } => run_test(workplace, package, target, name),
+    }
+}
+
+fn compare_language(workplace: &Workplace, file: &str, name: &str) -> Result<Verdict> {
+    let described = language::ALL
+        .iter()
+        .find(|described| described.file == file);
+    let described = described.with_context(|| format!("нет такого описания: {file}"))?;
+    let known = std::fs::read_to_string(workplace.tree.join(file))
+        .with_context(|| format!("не прочитался {file}"))?;
+    let assembled = language::assembled(&workplace.tree, described, &workplace.environment());
+    let assembled = match assembled {
+        Ok(assembled) => String::from_utf8(assembled)?,
+        Err(error) => return Ok(Verdict::Broken(format!("{error:#}"))),
+    };
+    if assembled == known {
+        return Ok(Verdict::Green);
+    }
+    let count = |text: &str| text.matches(name).count();
+    Ok(if count(&assembled) < count(&known) {
+        Verdict::Red
+    } else {
+        Verdict::Broken(format!("описание разошлось, но {name} на месте"))
+    })
+}
+
+fn run_test(workplace: &Workplace, package: &str, target: &[&str], name: &str) -> Result<Verdict> {
+    let done = Command::new(cargo_program())
+        .current_dir(&workplace.tree)
+        .envs(workplace.environment())
+        .args(["test", "--locked", "--package", package])
+        .args(target)
+        .args(["--", "--exact", name])
+        .output()
+        .with_context(|| format!("не запустился тест {name}"))?;
+    let said = String::from_utf8_lossy(&done.stdout);
+    let has = |outcome: &str| said.contains(&format!("test {name} ... {outcome}"));
+    Ok(if done.status.success() && has("ok") {
+        Verdict::Green
+    } else if has("FAILED") {
+        Verdict::Red
+    } else {
+        let why = String::from_utf8_lossy(&done.stderr);
+        let mut tail: Vec<_> = why.lines().rev().take(20).collect();
+        tail.reverse();
+        Verdict::Broken(format!("тест не выполнился\n{}", tail.join("\n")))
+    })
+}

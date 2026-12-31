@@ -2,6 +2,7 @@
 
 mod check;
 mod language;
+mod mutants;
 mod selftest;
 mod suites;
 mod tree;

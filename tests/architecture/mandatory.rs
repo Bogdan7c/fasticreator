@@ -1,0 +1,117 @@
+//! Обязательные проверки не выпадают молча. Убранный из прогона шаг или удалённый сторож выглядит зелёным прогоном, поэтому
+//! названы поимённо: что зовёт полная проверка, что гоняет CI и какие тесты держат обещания блока «одно ядро».
+
+use super::Problem;
+use anyhow::{Context, Result};
+use std::{fs, path::Path};
+
+/// Где искать: весь файл или тело одной функции.
+enum Within {
+    File,
+    Function(&'static str),
+}
+
+struct Required {
+    file: &'static str,
+    within: Within,
+    /// Что там обязано стоять.
+    text: &'static str,
+}
+
+const fn step(function: &'static str, text: &'static str) -> Required {
+    Required {
+        file: "xtask/src/check.rs",
+        within: Within::Function(function),
+        text,
+    }
+}
+
+const fn job(text: &'static str) -> Required {
+    Required {
+        file: ".github/workflows/checks.yml",
+        within: Within::File,
+        text,
+    }
+}
+
+const fn guard(file: &'static str, text: &'static str) -> Required {
+    Required {
+        file,
+        within: Within::File,
+        text,
+    }
+}
+
+const REQUIRED: &[Required] = &[
+    step("whole", "static_checks(root)?;"),
+    step("whole", "selftest::run(root)?;"),
+    step("whole", "language::run(root, Purpose::Compare)?;"),
+    step("whole", "\"clippy\""),
+    step("whole", "suites::run(root"),
+    step("static_checks", "source_rules(root)"),
+    step("static_checks", "inventory(root)"),
+    step("source_rules", "\"fmt\""),
+    step("source_rules", "architecture_rules(root)"),
+    job("run: cargo xtask check --fast"),
+    job("run: cargo xtask selftest"),
+    job("cargo xtask check --profile ci-linux"),
+    job("run: cargo xtask check --profile portable"),
+    job("run: cargo xtask check --profile mobile"),
+    // Вид окна меняют — программа не замечает.
+    guard(
+        "src/app/equivalence_tests/ux.rs",
+        "fn a_hidden_inspector_does_not_break_the_program()",
+    ),
+    guard(
+        "src/app/equivalence_tests/ux.rs",
+        "fn renamed_menu_rows_do_not_break_the_program()",
+    ),
+    guard(
+        "src/app/equivalence_tests/ux.rs",
+        "fn a_renamed_button_does_not_break_the_program()",
+    ),
+    // Новая команда без сравнения путей обязана быть названа.
+    guard(
+        "src/app/equivalence_tests/coverage.rs",
+        "fn what_is_not_compared_is_named_and_only_shrinks()",
+    ),
+    guard("src/app/equivalence_tests/mod.rs", "mod compare_tests;"),
+    guard("src/app/equivalence_tests/mod.rs", "mod process;"),
+];
+
+pub fn check(root: &Path, problems: &mut Vec<Problem>) -> Result<()> {
+    for required in REQUIRED {
+        let Required { file, within, text } = required;
+        let read = fs::read_to_string(root.join(file));
+        let source = read.with_context(|| format!("не читается {file}"))?;
+        let (place, part) = match within {
+            Within::File => ((*file).to_owned(), Some(source.as_str())),
+            Within::Function(name) => (format!("{file}, fn {name}"), body(&source, name)),
+        };
+        // Закомментированная строка шагом не считается.
+        let is_there = part.is_some_and(|part| {
+            let mut lines = part.lines().map(str::trim_start);
+            lines.any(|line| {
+                !line.starts_with("//") && !line.starts_with('#') && line.contains(text)
+            })
+        });
+        if !is_there {
+            problems.push(Problem {
+                rule: "mandatory",
+                message: format!(
+                    "{place}: пропала обязательная проверка `{text}`. Переехала — поправьте список в \
+                     tests/architecture/mandatory.rs; убрана — это решение владельца"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Тело функции верхнего уровня: от её имени до закрывающей скобки в начале строки.
+fn body<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let head = format!("fn {name}(");
+    let from = source.find(&head)?;
+    let rest = &source[from..];
+    rest.find("\n}").map(|end| &rest[..end])
+}

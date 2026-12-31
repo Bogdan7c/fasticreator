@@ -1,10 +1,13 @@
-//! Проверка проверок: в копию репозитория вносится поломка, и правила архитектуры обязаны её назвать.
-//! Копия без поломок обязана быть зелёной, иначе красное ничего не доказывает. Запускатель тестов и
-//! чистоту дерева проверяют тесты самого `xtask`: они идут следом.
+//! Проверка проверок: в копию репозитория вносится поломка, и проверка обязана её назвать. Здесь поломки, которые видят
+//! правила архитектуры без сборки; те, что видит только собранный код, — в [`mutants`]. Копия без поломок обязана быть
+//! зелёной, иначе красное ничего не доказывает. Запускатель тестов и чистоту дерева проверяют тесты самого `xtask`: они
+//! идут следом. Что переименованная кнопка и переставленная панель не ломают программу, доказывают тесты `ux` стенда в
+//! полном прогоне; что они не пропали, стережёт правило `mandatory`.
 
 use crate::{
     architecture::{self, Lockfile},
     check::cargo,
+    mutants,
     tree::git,
 };
 use anyhow::{Context, Result, bail};
@@ -20,12 +23,16 @@ const COPIED_FOLDERS: &[&str] = &[
     "tests",
     "xtask",
     "examples",
+    ".cargo",
+    ".github/workflows",
     "docs/core/coverage",
+    "docs/core/language.json",
+    "docs/core/protocol.json",
 ];
 const EXCEPTIONS: &str = architecture::ratchet::EXCEPTIONS;
 const IGNORED: &str = architecture::ignored::LIST;
 
-enum Change {
+pub enum Change {
     Append(&'static str, &'static str),
     /// Вставить строку после первой строки, равной заданной.
     After(&'static str, &'static str, &'static str),
@@ -88,6 +95,63 @@ const CASES: &[Case] = &[
             "\nfn probe(own: &mut crate::editor::EditorController) { own.undo(); }\n",
         )],
         expected: &["новое нарушение: bypass | src/app/preview.rs | EditorController"],
+    },
+    Case {
+        title: "дверь программы правит документ мимо ядра",
+        changes: &[Change::Append(
+            "src/session/door/view.rs",
+            "\nfn probe(own: &mut crate::editor::EditorController) { own.undo(); }\n",
+        )],
+        expected: &["новое нарушение: bypass | src/session/door/view.rs | EditorController"],
+    },
+    Case {
+        title: "из полной проверки выпал шаг",
+        changes: &[Change::Rename(
+            "xtask/src/check.rs",
+            "    selftest::run(root)?;\n",
+            "",
+        )],
+        expected: &["fn whole: пропала обязательная проверка `selftest::run(root)?;`"],
+    },
+    Case {
+        title: "шаг полной проверки закомментирован",
+        changes: &[Change::Rename(
+            "xtask/src/check.rs",
+            "    language::run(root, Purpose::Compare)?;\n    let lint",
+            "    // language::run(root, Purpose::Compare)?;\n    let lint",
+        )],
+        expected: &[
+            "fn whole: пропала обязательная проверка `language::run(root, Purpose::Compare)?;`",
+        ],
+    },
+    Case {
+        title: "CI перестал гонять проверку проверок",
+        changes: &[Change::Rename(
+            ".github/workflows/checks.yml",
+            "      - run: cargo xtask selftest\n",
+            "",
+        )],
+        expected: &["пропала обязательная проверка `run: cargo xtask selftest`"],
+    },
+    Case {
+        title: "пропал тест о том, что переименованная кнопка не ломает программу",
+        changes: &[Change::Rename(
+            "src/app/equivalence_tests/ux.rs",
+            "fn a_renamed_button_does_not_break_the_program()",
+            "fn gone()",
+        )],
+        expected: &[
+            "пропала обязательная проверка `fn a_renamed_button_does_not_break_the_program()`",
+        ],
+    },
+    Case {
+        title: "переименованная кнопка правилам не поломка",
+        changes: &[Change::Rename(
+            "src/ui/timeline/notes/header.rs",
+            "\"Pattern name\"",
+            "\"Name of the pattern\"",
+        )],
+        expected: &[],
     },
     Case {
         title: "настройки и полки меняют мимо их столов",
@@ -381,7 +445,8 @@ pub fn run(root: &Path) -> Result<()> {
     // Копия нужна только на время прогона, удаляется и после провала.
     fs::remove_dir_all(&copy).with_context(|| format!("не удалилась {}", copy.display()))?;
     let runner = cargo(root, ["test", "--locked"], &["-p", "xtask"]);
-    outcome.and(runner)
+    let built = mutants::run(root, |tree| copy_repository(root, tree));
+    outcome.and(runner).and(built)
 }
 
 fn copy_repository(root: &Path, copy: &Path) -> Result<()> {
@@ -442,9 +507,9 @@ fn try_cases(copy: &Path) -> Result<()> {
 }
 
 /// Что вернуть на место: путь и прежнее содержимое, `None` — файла не было.
-type Originals = Vec<(PathBuf, Option<String>)>;
+pub type Originals = Vec<(PathBuf, Option<String>)>;
 
-fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
+pub fn apply(copy: &Path, changes: &[Change]) -> Result<Originals> {
     let mut originals = Vec::new();
     for change in changes {
         let (Change::Append(file, _)
