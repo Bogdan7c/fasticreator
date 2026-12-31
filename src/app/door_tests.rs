@@ -2,6 +2,8 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod meanwhile;
 mod never_stops;
+mod rights_matrix;
+mod rights_window;
 mod settings;
 mod shelves;
 mod undoing;

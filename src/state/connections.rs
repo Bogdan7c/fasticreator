@@ -1,12 +1,22 @@
 //! Что открыто на странице «Connections». К проекту и к правам это не относится: закрыли окно настроек — забыли.
-use crate::session::door::Profile;
-use protocol::{ConnectorId, Revision, Secret};
+use crate::session::door::{Profile, RoleId};
+use protocol::{ClientId, ConnectorId, Revision, Secret};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionsPage {
     /// Раскрытая карточка.
     pub open: Option<ConnectorId>,
+    /// Раскрыт ли в ней полный список прав.
+    pub all_rights: bool,
+    /// Чьё подключение урезают.
+    pub limited: Option<ClientId>,
+    /// Раскрытая роль.
+    pub open_role: Option<RoleId>,
+    /// Набранное новое имя раскрытой роли.
+    pub role_name: String,
+    /// Набранное имя роли, которую заводят.
+    pub new_role: String,
     /// Кого заводят, пока форма открыта.
     pub adding: Option<Profile>,
     pub name: String,

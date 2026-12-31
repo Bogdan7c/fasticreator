@@ -1,10 +1,10 @@
 //! Слова о чужих программах: что им можно, чего они просят и что сделали.
 use crate::{
-    session::door::{Deed, GateView, What},
+    session::door::{Deed, GateView, RightStanding, Source, What},
     state::connections::StandingEdit,
 };
 use channel::Why;
-use protocol::{Question, Right, ShelfName};
+use protocol::{ClientRule, Decision, Grant, Question, Right, ShelfName};
 use std::time::{Duration, SystemTime};
 
 pub const ABOUT: &str =
@@ -24,6 +24,188 @@ pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs 
 pub const DOWNLOAD_MODELS: &str = "Download models";
 pub const ABOUT_MODELS: &str = "Neural networks from the editor’s own list. The editor goes online for them, and some take gigabytes of your disk.";
 pub const NOBODY: &str = "Nothing is connected yet.";
+pub const ENGINEERING_NOW: &str = "Speed and memory settings now need “Engineering”";
+pub const ALL_RIGHTS: &str = "All rights…";
+pub const HIDE_RIGHTS: &str = "Hide rights";
+pub const NEWCOMERS_LIMITED: &str = "New connections of this program are limited the same way.";
+pub const LIFT_NEWCOMERS: &str = "Lift for new ones";
+pub const TAKE_OFF_ROLE: &str = "Take off the role";
+pub const MAKE_ROLE: &str = "Make a role from these rights";
+pub const DELETE_ROLE: &str = "Delete role";
+pub const NO_ROLE: &str = "No role";
+pub const ABOUT_ROLES: &str =
+    "One set of rights for several programs: change it here and it changes for all of them.";
+
+/// Группы прав, как они стоят в полном списке: наблюдение, изменения, инженерные, внешние.
+pub const GROUPS: [(&str, &[Right]); 4] = [
+    (
+        "Sees",
+        &[
+            Right::ReadProject,
+            Right::ReadContent,
+            Right::ReadFrames,
+            Right::ReadSound,
+            Right::ReadSources,
+            Right::ReadSettings,
+            Right::ReadTelemetry,
+            Right::ReadDeep,
+        ],
+    ),
+    (
+        "Changes",
+        &[
+            Right::EditOwnVariant,
+            Right::EditDirectly,
+            Right::Merge,
+            Right::SaveProject,
+            Right::Export,
+            Right::ControlPlayback,
+            Right::ChangeSettings,
+            Right::ChangeShelves,
+        ],
+    ),
+    ("Engineering", &[Right::Engineering, Right::CompileShaders]),
+    (
+        "Outside",
+        &[
+            Right::ReadFiles,
+            Right::WriteFiles,
+            Right::Network,
+            Right::Microphone,
+            Right::RunPrograms,
+        ],
+    ),
+];
+
+/// Имя права в списке.
+pub const fn title(right: Right) -> &'static str {
+    match right {
+        Right::ReadProject => "Project structure",
+        Right::ReadContent => "Texts and names",
+        Right::ReadFrames => "Frames",
+        Right::ReadSound => "Sound",
+        Right::ReadSources => "Original files",
+        Right::ReadSettings => "Editor settings",
+        Right::ReadTelemetry => "Speed counters",
+        Right::ReadDeep => "Deep insides",
+        Right::EditOwnVariant => "Its own variant",
+        Right::EditDirectly => "Your variants",
+        Right::Merge => "Merge variants",
+        Right::SaveProject => "Save project",
+        Right::Export => "Video export",
+        Right::ControlPlayback => "Playback, pointing",
+        Right::ChangeSettings => "Change settings",
+        Right::ChangeShelves => "Presets, templates",
+        Right::Engineering => "Captures and speed",
+        Right::CompileShaders => "Its own shaders",
+        Right::ReadFiles => "Read files",
+        Right::WriteFiles => "Write files",
+        Right::Network => "Network",
+        Right::Microphone => "Microphone",
+        Right::RunPrograms => "Run programs",
+        _ => "Another right",
+    }
+}
+
+/// Что именно станет видно или возможно: у чувствительных прав это сказано заранее.
+pub const fn reveals(right: Right) -> Option<&'static str> {
+    Some(match right {
+        Right::ReadContent => {
+            "Your titles, captions, spoken words, table cells, file names and paths."
+        }
+        Right::ReadFrames => "Pictures of your video, as you see them.",
+        Right::ReadSound => "Your voice and music.",
+        Right::ReadSources => "Whole copies of your original files.",
+        Right::ReadDeep => "Pictures between effects and the full journal of what the editor did.",
+        Right::Engineering => {
+            "Captures from inside, clearing and measuring the cache, speed and memory settings."
+        }
+        Right::Network => "The editor goes online for it.",
+        Right::Microphone => "Whatever your microphone hears.",
+        Right::RunPrograms => "Other programs started on this computer.",
+        _ => return None,
+    })
+}
+
+/// Решение о праве и его причина.
+pub fn reason(standing: &RightStanding) -> String {
+    let done = match standing.decision {
+        Decision::Allow => "Allowed",
+        Decision::Ask => "Asks you",
+        Decision::Deny => "Denied",
+    };
+    match &standing.source {
+        Source::Own => format!("{done} by you"),
+        Source::Role(name) => format!("{done} by role “{name}”"),
+        Source::NotGiven => "Not given".to_owned(),
+    }
+}
+
+/// Пределы выдачи словами. `None` — их нет.
+pub fn limits(grant: &Grant, now: u64) -> Option<String> {
+    let scope = &grant.scope;
+    if grant.decision == Decision::Deny {
+        return None;
+    }
+    let mut parts = Vec::new();
+    match scope.folders.len() {
+        0 => {}
+        1 => parts.push(format!("only in {}", scope.folders[0])),
+        folders => parts.push(format!("only in {folders} folders")),
+    }
+    if !scope.variants.is_empty() {
+        parts.push("only in some variants".to_owned());
+    }
+    if let Some(most) = scope.most_bytes {
+        parts.push(format!("up to {}", size(most)));
+    }
+    if let Some(until) = scope.until {
+        parts.push(left(until, now));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Объём крупнейшей целой мерой.
+pub fn size(bytes: u64) -> String {
+    const STEPS: [(u64, &str); 3] = [(1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
+    let step = STEPS.iter().find(|(step, _)| bytes >= *step);
+    match step {
+        Some((step, unit)) => format!("{} {unit}", bytes / step),
+        None => format!("{bytes} B"),
+    }
+}
+
+pub const fn rule(rule: ClientRule) -> &'static str {
+    match rule {
+        ClientRule::Ask => "Ask me",
+        ClientRule::Deny => "Deny",
+        ClientRule::AllowWhileHere => "Until it disconnects",
+        _ => "As the program",
+    }
+}
+
+/// Что владелец решил об одном подключении, одной строкой. `program` — что выходит по этому праву коннектору.
+pub fn ruled(right: Right, decided: ClientRule, program: Option<&RightStanding>) -> String {
+    let name = title(right);
+    let is_denied =
+        program.is_some_and(|own| own.decision == Decision::Deny && own.source != Source::NotGiven);
+    match decided {
+        ClientRule::AllowWhileHere if is_denied => {
+            format!("{name}: denied for the program, but you allowed it until it disconnects")
+        }
+        ClientRule::AllowWhileHere => format!("{name}: you allowed it until it disconnects"),
+        ClientRule::Deny => format!("{name}: you denied this connection"),
+        ClientRule::Ask => format!("{name}: this connection asks you"),
+        _ => format!("{name}: as the program"),
+    }
+}
+
+pub fn worn_by(names: &[String]) -> String {
+    match names {
+        [] => "Nobody wears it".to_owned(),
+        names => format!("Worn by {}", names.join(", ")),
+    }
+}
 
 /// Чего просят у владельца, после имени программы.
 pub fn wish(question: &Question) -> String {

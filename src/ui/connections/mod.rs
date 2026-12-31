@@ -1,5 +1,8 @@
 //! Чужие программы: страница «Connections» в настройках и плашка с их просьбой поверх редактора.
+mod clients;
 mod question;
+mod rights;
+mod roles;
 mod undoing;
 pub(crate) mod words;
 
@@ -10,7 +13,8 @@ use crate::preferences::touched::Touched;
 use crate::{
     config::AppConfig,
     session::door::{
-        Access, ConnectorView, DoorAction, DoorSettings, DoorView, Level, Profile, SettingsAccess,
+        Access, ConnectorView, DoorAction, DoorSettings, DoorView, EngineeringAnswer,
+        EngineeringLine, Level, Profile, RoleView, SettingsAccess,
     },
     state::connections::{ConnectionsPage, ConnectorPast, NewSecret},
     theme::{fonts, shape::CONTROL_RADIUS},
@@ -97,7 +101,7 @@ pub fn show(
         for connector in &view.connectors {
             // Кнопки одинаковы у всех карточек: без имени egui спутал бы их.
             ui.push_id(connector.connector.id.as_str(), |ui| {
-                card(ui, config, (connector, past), page, &mut asked);
+                card(ui, config, (connector, past, &view.roles), page, &mut asked);
             });
             ui.add_space(6.0);
         }
@@ -106,6 +110,7 @@ pub fn show(
             ui.add_space(6.0);
         }
         adding(ui, config, page, &mut asked);
+        roles::list(ui, config, view, page, &mut asked);
         turned_away(ui, config, view, &mut asked);
     });
     let asked = asked.into_iter().map(SettingsAction::Connections);
@@ -177,7 +182,7 @@ fn secret_card(ui: &mut Ui, config: &AppConfig, new: &NewSecret) -> bool {
 fn card(
     ui: &mut Ui,
     config: &AppConfig,
-    (view, past): (&ConnectorView, Option<&ConnectorPast>),
+    (view, past, roles): (&ConnectorView, Option<&ConnectorPast>, &[RoleView]),
     page: &mut ConnectionsPage,
     asked: &mut Vec<ConnectionsAction>,
 ) {
@@ -203,6 +208,8 @@ fn card(
                 if button(end, config, if is_open { "Close" } else { "Change…" }) {
                     page.open = (!is_open).then(|| id.clone());
                     page.name.clear();
+                    page.all_rights = false;
+                    page.limited = None;
                 }
                 let (label, action) = if view.connector.is_on {
                     ("Turn off", DoorAction::Disconnect(id.clone()))
@@ -215,6 +222,9 @@ fn card(
             });
         });
         ui.colored_label(theme.text_secondary, standing(view));
+        if view.connector.engineering == EngineeringLine::Undecided {
+            engineering_line(ui, config, id, asked);
+        }
         if let Some(deed) = &view.last_deed {
             ui.colored_label(theme.text_secondary, words::deed(deed, SystemTime::now()));
         }
@@ -224,7 +234,30 @@ fn card(
         }
         if is_open {
             ui.add_space(6.0);
-            details(ui, config, view, page, asked);
+            details(ui, config, (view, roles), page, asked);
+        }
+    });
+}
+
+/// Коннектору из прежней версии: почему он перестал менять часть настроек, и кнопки, которыми это решают.
+fn engineering_line(
+    ui: &mut Ui,
+    config: &AppConfig,
+    id: &ConnectorId,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    line(ui, |line| {
+        line.colored_label(config.theme.text_primary, words::ENGINEERING_NOW);
+        for (label, answer) in [
+            ("Allow it", EngineeringAnswer::Allow),
+            ("Keep as is", EngineeringAnswer::KeepAsIs),
+        ] {
+            if button(line, config, label) {
+                asked.push(ConnectionsAction::Ask(DoorAction::SettleEngineering {
+                    connector: id.clone(),
+                    answer,
+                }));
+            }
         }
     });
 }
@@ -246,12 +279,17 @@ fn standing(view: &ConnectorView) -> String {
     } else {
         "connected".to_owned()
     });
-    parts.push(
-        view.access
-            .as_ref()
-            .map_or("Custom", |access| access.level.title())
-            .to_lowercase(),
-    );
+    // Роль называют по имени, поэтому строчными пишут только ступень.
+    parts.push(match (&view.role, &view.access) {
+        (Some(role), _) => format!("role {role}"),
+        (None, Some(access)) if access.extra.is_empty() => access.level.title().to_lowercase(),
+        (None, Some(access)) => format!(
+            "{} and {} more rights",
+            access.level.title().to_lowercase(),
+            access.extra.len()
+        ),
+        (None, None) => "custom".to_owned(),
+    });
     let refusals = view.clients.iter().flat_map(|client| &client.refusals);
     let refused: u64 = refusals.map(|note| note.times).sum();
     if refused > 0 {
@@ -264,13 +302,69 @@ fn standing(view: &ConnectorView) -> String {
 fn details(
     ui: &mut Ui,
     config: &AppConfig,
-    view: &ConnectorView,
+    (view, roles): (&ConnectorView, &[RoleView]),
     page: &mut ConnectionsPage,
     asked: &mut Vec<ConnectionsAction>,
 ) {
     let id = &view.connector.id;
     naming(ui, config, view, page, asked);
-    clients(ui, config, view, asked);
+    clients::show(ui, config, view, page, asked);
+    match &view.role {
+        Some(role) => worn_role(ui, config, view, role, asked),
+        None => steps(ui, config, view, asked),
+    }
+    pages(ui, config, view, page, asked);
+    let label = match page.all_rights {
+        true => words::HIDE_RIGHTS,
+        false => words::ALL_RIGHTS,
+    };
+    if button(ui, config, label) {
+        page.all_rights = !page.all_rights;
+    }
+    if page.all_rights {
+        roles::of_connector(ui, config, (view, roles), page, asked);
+        rights::of_connector(ui, config, view, asked);
+    }
+    buttons(ui, config, id, asked);
+}
+
+/// Первый уровень у программы с ролью: права идут из неё, а свои отличия правят в полном списке.
+fn worn_role(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    role: &str,
+    asked: &mut Vec<ConnectionsAction>,
+) {
+    let mut is_taken_off = false;
+    row(ui, config, "It may", |line| {
+        is_taken_off = button(line, config, words::TAKE_OFF_ROLE);
+        let color = config.theme.text_primary;
+        line.colored_label(color, format!("What role “{role}” allows"));
+    });
+    let own = view.connector.grants.len();
+    if own > 0 {
+        hint(
+            ui,
+            config,
+            &format!("Its own changes on top: {own}. See all rights."),
+        );
+    }
+    if is_taken_off {
+        asked.push(ConnectionsAction::Ask(DoorAction::Wear {
+            connector: view.connector.id.clone(),
+            role: None,
+        }));
+    }
+}
+
+/// Первый уровень: ступени и то, что выбирают вместе с ними.
+fn steps(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &ConnectorView,
+    asked: &mut Vec<ConnectionsAction>,
+) {
     let before = view.access.clone();
     let mut access = before
         .clone()
@@ -284,25 +378,23 @@ fn details(
     });
     hint(ui, config, level.map_or(words::CUSTOM, Level::hint));
     let Some(level) = level else {
-        buttons(ui, config, id, asked);
         return;
     };
     if before.as_ref().map(|access| access.level) != Some(level) {
-        // Срок и папки человек выбрал сам, а вывод видео у каждой ступени свой.
+        // Срок и папки человек выбрал сам, а вывод видео у каждой ступени свой. Выданное сверх ступени другая не держит.
         access.export = Access::usual(level).export;
         access.level = level;
+        access.extra.clear();
     }
     if level > Level::NoAccess {
         limits(ui, config, view, &mut access, asked);
     }
-    pages(ui, config, view, page, asked);
     if before.as_ref() != Some(&access) {
         asked.push(ConnectionsAction::Ask(DoorAction::SetGrants {
-            connector: id.clone(),
+            connector: view.connector.id.clone(),
             grants: access.grants(),
         }));
     }
-    buttons(ui, config, id, asked);
 }
 
 /// Имя коннектора: им редактор называет программу в просьбах.
@@ -325,28 +417,6 @@ fn naming(
             page.name.clear();
         }
     });
-}
-
-/// Кто подключён через него прямо сейчас. Имя программа сказала сама, поэтому оно второстепенно.
-fn clients(
-    ui: &mut Ui,
-    config: &AppConfig,
-    view: &ConnectorView,
-    asked: &mut Vec<ConnectionsAction>,
-) {
-    for client in &view.clients {
-        ui.push_id(client.id.0, |ui| {
-            row(ui, config, "Connected now", |line| {
-                if button(line, config, "Disconnect") {
-                    asked.push(ConnectionsAction::Ask(DoorAction::Expel(client.id)));
-                }
-                let page = client.page.as_deref();
-                let page = page.map(|page| format!(" · {page}")).unwrap_or_default();
-                let name = format!("calls itself “{}”{page}", client.name.as_str());
-                line.colored_label(config.theme.text_secondary, name);
-            });
-        });
-    }
 }
 
 fn limits(
