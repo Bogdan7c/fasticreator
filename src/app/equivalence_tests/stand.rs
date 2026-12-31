@@ -2,6 +2,7 @@
 //! просьбами, что и любой клиент, поэтому разница в увиденном — разница в сделанном, а не в способе смотреть.
 use super::{speaker::*, start::Start, *};
 use crate::editor::SaveState;
+use crate::session::works::fake::card;
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
@@ -112,11 +113,11 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Окно считает чужим программам на видеокарте, когда дверь открыта; наблюдателю кадр нужен и без неё.
-fn lend_card(window: &mut Window) {
-    let app = window.app();
-    let trials = app.cache_desk.trials();
-    app.lent_card.lend(&gpu(), app.playback.shelves(), trials);
+/// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
+fn give_card(window: &mut Window) {
+    window.app().card = Some(card());
+    // Одалживает её окно само, в ближайшем кадре.
+    window.settle();
 }
 
 impl Stage {
@@ -131,14 +132,14 @@ impl Stage {
             Way::Hand => {
                 let mut window = Window::with_shelves(ShelvesHome::in_folder(&shelves));
                 open_in(&mut window, &file, &project);
-                lend_card(&mut window);
+                give_card(&mut window);
                 keep_settings(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
                 let mut window = Window::with_shelves(ShelvesHome::in_folder(&shelves));
                 open_in(&mut window, &file, &project);
-                lend_card(&mut window);
+                give_card(&mut window);
                 keep_settings(&mut window);
                 let mut bench = Bench::around(window);
                 let (client, _) = bench.helper_with(SETS_UP);
@@ -304,16 +305,18 @@ pub(super) struct Bare {
 }
 
 fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
-    let card = Arc::<LentCard>::default();
+    let lent = Arc::<LentCard>::default();
+    let (_, neural) = card();
     let shelves = Shelves::within("/nonexistent");
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
-    card.lend(&gpu(), &shelves, &trials);
+    lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let card = Arc::new(as_asked(&settings, card));
+    let workshop = Arc::new(as_asked(&settings, lent));
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let engine = EnginePorts::new(card, desk, &limits);
+    let tools = crate::session::works::fake::tools(workshop, &desk);
+    let engine = EnginePorts::new(tools, desk, &limits);
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),

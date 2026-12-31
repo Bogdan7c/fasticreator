@@ -1,14 +1,16 @@
 //! Служба без окна в этом же процессе: стенду сравнения путей (`app::equivalence_tests`) нужно ядро службы, чтобы посмотреть
 //! на то, что она сделала. Настоящий отдельный процесс стенд проверяет тоже, но заглянуть внутрь него нечем.
-use super::Service;
+use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
+    engine::models::fake::FakeModels,
     export::fake::FakeRunner,
     serve::following::lock,
     session::{
         ClientSettings,
         door::{Access, DoorAction, DoorAnswer, DoorSettings, Level, Profile},
         project::{ProjectHome, SafePlaces},
+        works::{DraftBook, fake::examine_by_name},
     },
     shelves::ShelvesHome,
     test_support::TempDir,
@@ -17,6 +19,7 @@ use crate::{
 use kernel::Host;
 use protocol::Right;
 use std::path::Path;
+use std::sync::Arc;
 
 pub(crate) struct Headless {
     /// Адрес локального канала и коннектор с правом править: с ними входит клиент.
@@ -35,9 +38,14 @@ impl Headless {
         let settings = SettingsHome::in_memory();
         let black_box = BlackBox::absent(settings.now().black_box.recorder(None));
         let homes = (settings, ShelvesHome::in_folder(shelves));
-        let runner = Box::new(FakeRunner::default());
+        let hands = Hands {
+            runner: Box::new(FakeRunner::default()),
+            models: Arc::new(FakeModels::default()),
+            examine: examine_by_name(),
+            drafts: DraftBook::at(folder.file("drafts")),
+        };
         let project = Some(project.to_owned());
-        let service = Service::open_with(ProjectHome::default(), runner, project, homes, black_box);
+        let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);
         let mut service = service.unwrap();
         // Копии работы не ложатся в личную папку человека.
         service
