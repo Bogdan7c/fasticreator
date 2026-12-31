@@ -79,6 +79,10 @@ impl Actions for Dimmer {
             } else {
                 WhenClientLeaves::Stop
             },
+            limits: JobLimits {
+                silent_ms: input["silent_ms"].as_u64(),
+                ..JobLimits::default()
+            },
             answer: Map::from_iter([("license".to_owned(), json!("MIT"))]),
             ..JobOrder::new(DIM, Priority::Interactive)
         })))
@@ -662,4 +666,40 @@ fn an_executor_gives_up_by_itself() {
     let done = Outcome::Done(None);
     let settled = desk.host.finish_job(run, done, &InputVersions::new());
     assert_eq!(settled, Settled::Outdated);
+}
+
+/// Готовое ждёт, пока человек решит, расставаться ли с проектом, хоть час: молчит здесь не исполнитель. А понесли снова и зависли на диске — молчание опять считают.
+#[test]
+fn a_result_that_waits_for_the_customer_is_not_silent() {
+    for is_stuck in [false, true] {
+        let dimmer = Arc::new(Dimmer(Default::default()));
+        let port = dimmer.clone();
+        let desk = Desk::on(film(), settings(), |own| Ports {
+            actions: port,
+            ..own
+        });
+        assert!(dimmer.0.set(desk.host.weak()).is_ok());
+        let ann = desk.editor("ann");
+        let job = order(&ann, "dim", json!({ "silent_ms": 10_000 }));
+        let run = start(&desk);
+        desk.host.refuse_edits(NoEdits::Parting);
+        let run = waiting(finish(&desk, run));
+        for _ in 0..60 {
+            desk.clock.pass(60);
+            desk.host.tick();
+        }
+        assert!(matches!(state(&ann, job), JobState::Running { .. }));
+        desk.host.accept_edits(NoEdits::Parting);
+        desk.host.bring_job_again(&run);
+        if is_stuck {
+            desk.clock.pass(11);
+            desk.host.tick();
+            assert_eq!(settled(finish(&desk, run)), Settled::Stopped);
+            assert_eq!(reason_of(state(&ann, job)), reasons::JOB_SILENT);
+        } else {
+            desk.clock.pass(9);
+            desk.host.tick();
+            assert_eq!(settled(finish(&desk, run)), Settled::Accepted);
+        }
+    }
 }

@@ -133,7 +133,7 @@ impl<'a> Draft<'a> {
     /// Дослушивает файлы, до которых редактор ещё не дошёл.
     fn listen(&mut self, watch: &Watch<'_>) -> Result<(), EngineError> {
         let plan = self.plan()?;
-        hear_out(self.hearing, &plan, watch.stop_flag())
+        hear_out(self.hearing, &plan, || watch.is_stopped())
     }
 
     fn automation(&self) -> Result<SoundAutomation, EngineError> {

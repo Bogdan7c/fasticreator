@@ -215,7 +215,7 @@ impl Shared {
                 };
                 // Сдавая, тоже можно зависнуть: перед этим ещё раз смотрят на диск.
                 let _ = self.crew.begin(hand, held.run());
-                let handing = AssertUnwindSafe(|| held.hand_in(&host));
+                let handing = AssertUnwindSafe(|| held.bring_again(&host));
                 let still = catch_unwind(handing).unwrap_or_default();
                 lock(&self.held).extend(still);
                 if !self.crew.end(hand) {

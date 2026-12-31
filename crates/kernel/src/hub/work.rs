@@ -213,6 +213,16 @@ impl Hub {
         self.settle_up();
     }
 
+    /// Готовое этой работы пока не взять: ждут её заказчика.
+    pub(crate) fn await_customer(&mut self, run: &JobRun) {
+        self.jobs.await_customer(run);
+    }
+
+    pub(crate) fn bring_job_again(&mut self, run: &JobRun, now: Now) {
+        let now = self.advance(now);
+        self.jobs.bring_again(run, now.running);
+    }
+
     /// Нынешнее подключение клиента: права спрашивают у него.
     pub(crate) fn link_of(&self, client: ClientId) -> Result<Link, Refusal> {
         let link = self.clients.get(client).map(Client::link);

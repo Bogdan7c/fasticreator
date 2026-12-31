@@ -131,3 +131,35 @@ fn a_neighbour_that_never_leaves_is_named() {
     assert_eq!(refusal.details["job"], first.0);
     bench.models.let_go(HOLDER);
 }
+
+/// Готовое ждёт человека, который расстаётся с проектом и думает дольше предела молчания. Работа не зависла, и её итог ложится, как только можно.
+#[test]
+fn a_ready_result_waits_for_the_person_as_long_as_it_takes() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    bench.host.refuse_edits(NoEdits::Parting);
+    let job = bench.orders(bench.owner, "file.linger", json!({}));
+    std::thread::sleep(Duration::from_millis(2_500));
+    let state = bench.job(job).state;
+    assert!(is_running(&state), "{state:?}");
+    bench.host.accept_edits(NoEdits::Parting);
+    let state = bench.ended(job);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+}
+
+/// Понесли снова, а диск, на который смотрят перед сдачей, завис, и никто ничего не отменял. Замечает это само ядро, а соседний итог ложится.
+#[test]
+fn a_dead_disk_at_the_second_try_is_noticed_too() {
+    let bench = Bench::within(soon_noticed(), |_| ());
+    bench.host.refuse_edits(NoEdits::Parting);
+    let [stuck, other] = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
+    let listening = bench.orders(bench.owner, "sound.listen", json!({}));
+    bench.wait(listening, "отложили", is_running);
+    bench.is_dead.store(true, Ordering::SeqCst);
+    bench.host.accept_edits(NoEdits::Parting);
+    bench.lingers.wait_for_work();
+    bench.is_dead.store(false, Ordering::SeqCst);
+    assert_eq!(why(&bench.ended(stuck)), reasons::JOB_SILENT);
+    let state = bench.ended(other);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    bench.lingers.open();
+}

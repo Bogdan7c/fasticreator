@@ -171,6 +171,15 @@ pub struct HeardFile {
 
 /// Слушает файл от начала до конца: для картинки волны и для автоматики громкости.
 pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result<HeardFile> {
+    listen_until(path, peaks_per_second, || cancel.load(Ordering::Relaxed))
+}
+
+/// То же, а не пора ли бросить, спрашивают у `should_stop` на каждом куске звука: по этим вопросам и видно, что дело идёт.
+pub fn listen_until(
+    path: &Path,
+    peaks_per_second: u32,
+    should_stop: impl Fn() -> bool,
+) -> Result<HeardFile> {
     let shape = AudioShape {
         format: HEARING,
         speed: PlaybackSpeed::NORMAL,
@@ -180,7 +189,7 @@ pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result
     let mut loudness = ProfileMeter::new(HEARING);
     let mut block = vec![0.0; LISTENING_BLOCK];
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if should_stop() {
             return Err(EngineError::Cancelled);
         }
         let read = reader.read(&mut block)?;

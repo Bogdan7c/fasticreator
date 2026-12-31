@@ -140,9 +140,10 @@ impl Craft for Balance {
             shelves: tools.workshop.shelves()?,
         };
         let mut hearing = tools.heard.in_project(errand.project);
-        let stop = underway.stop_flag();
+        let steps = underway.steps();
+        let should_stop = || steps.should_stop();
         let tell = |share| underway.report_in_loop(share);
-        let watch = Watch::new(stop.as_atomic(), &tell);
+        let watch = Watch::new(&should_stop, &tell);
         let balanced = balance(montage, errand.loudness, &mut hearing, &watch);
         // И от брошенного расчёта остаётся то, что уже прослушали.
         tools.heard.learn(errand.project, &hearing);

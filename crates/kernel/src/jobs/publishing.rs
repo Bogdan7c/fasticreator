@@ -48,6 +48,20 @@ impl Jobs {
         }
     }
 
+    /// Готовое принесли, а взять его пока не могут: [`Entry::await_customer`](super::entry::Entry::await_customer).
+    pub fn await_customer(&mut self, run: &JobRun) {
+        if let Some(entry) = self.entry_of(run) {
+            entry.await_customer();
+        }
+    }
+
+    /// Его несут снова.
+    pub fn bring_again(&mut self, run: &JobRun, now: Duration) {
+        if let Some(entry) = self.entry_of(run) {
+            entry.bring_again(now);
+        }
+    }
+
     /// Готовое пора ставить на место. Обратно этого уже не взять, поэтому входы сверяют сейчас, а не в конце. Право отдельно не спрашивают:
     /// отобрали его — остановлена и работа. Отказ — чем она кончится.
     pub fn begin_publishing(

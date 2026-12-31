@@ -26,6 +26,8 @@ pub(super) struct Entry {
     /// Когда рассказать о доле, о которой промолчали: говорить было рано. Новых вестей от исполнителя может и не быть.
     pub tell_at: Option<Duration>,
     heard: Heard,
+    /// Готовое принесли, а взять его пока не могут: занята рука заказчика. Молчит теперь не исполнитель.
+    awaits_customer: bool,
     /// Файлы, которые работа сделала сама: права на них у заказчика не спрашивают.
     pub own_files: Vec<PathBuf>,
 }
@@ -107,6 +109,7 @@ impl Entry {
             told_at: Duration::ZERO,
             tell_at: None,
             heard: Heard::default(),
+            awaits_customer: false,
             own_files: Vec::new(),
         }
     }
@@ -184,10 +187,22 @@ impl Entry {
         };
     }
 
-    /// Сколько ей можно молчать прямо сейчас. `None` — сколько угодно: предела нет или она стоит.
+    /// Готовое не взяли: дальше ждут заказчика, сколько бы он ни думал.
+    pub fn await_customer(&mut self) {
+        self.awaits_customer = true;
+    }
+
+    /// Готовое несут снова, и перед этим ещё раз смотрят на диск: молчать опять нельзя.
+    pub fn bring_again(&mut self, now: Duration) {
+        self.awaits_customer = false;
+        self.hear(now);
+    }
+
+    /// Сколько ей можно молчать прямо сейчас. `None` — сколько угодно: предела нет, она стоит или ждут не её.
     fn may_be_silent_for(&self) -> Option<Duration> {
         let limit = self.order.limits.silent_ms.map(Duration::from_millis);
-        limit.filter(|_| matches!(self.stage, Stage::Running { .. }))
+        let is_working = matches!(self.stage, Stage::Running { .. }) && !self.awaits_customer;
+        limit.filter(|_| is_working)
     }
 
     /// Прислушивается. Ответ есть, если исполнитель молчит дольше дозволенного: сколько ему позволяли.

@@ -53,7 +53,13 @@ impl Held {
         &self.run
     }
 
-    pub fn hand_in(self, host: &Host) -> Option<Self> {
+    /// Несёт отложенное снова.
+    pub fn bring_again(self, host: &Host) -> Option<Self> {
+        host.bring_job_again(&self.run);
+        self.hand_in(host)
+    }
+
+    fn hand_in(self, host: &Host) -> Option<Self> {
         let Self {
             run,
             finish,

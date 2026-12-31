@@ -12,7 +12,10 @@ use crate::model::time::{Time, TimeRange};
 use crate::shelves::Shelves;
 use crate::test_support::DirectEdits;
 use media_engine::{error::EngineError, test_support::media};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicBool, AtomicUsize},
+};
 
 const SECONDS: f64 = 24.0;
 
@@ -55,7 +58,7 @@ fn montage(project: &Project) -> Montage {
 }
 
 fn balanced(project: &Project, target: LoudnessTarget) -> Result<Balanced, Unbalanced> {
-    let (goes_on, told) = (AtomicBool::new(false), Mutex::new(Vec::new()));
+    let (goes_on, told) = (|| false, Mutex::new(Vec::new()));
     let tell = |share| told.lock().unwrap().push(share);
     let watch = Watch::new(&goes_on, &tell);
     let answer = balance(
@@ -209,7 +212,8 @@ fn a_stopped_balance_never_answers() {
     add_voice(&mut project);
     let is_stopped = AtomicBool::new(false);
     let stop = |_| is_stopped.store(true, Ordering::Relaxed);
-    let watch = Watch::new(&is_stopped, &stop);
+    let should_stop = || is_stopped.load(Ordering::Relaxed);
+    let watch = Watch::new(&should_stop, &stop);
     let target = LoudnessTarget::WebVideo;
     let answer = balance(
         montage(&project),
@@ -225,7 +229,7 @@ fn a_stopped_balance_never_answers() {
 fn what_was_heard_is_kept_for_the_next_time() {
     let mut project = Project::new(Default::default());
     add_voice(&mut project);
-    let (goes_on, tell) = (AtomicBool::new(false), |_| ());
+    let (goes_on, tell) = (|| false, |_| ());
     let mut hearing = Hearing::default();
     let target = LoudnessTarget::WebVideo;
     let mut again = || {
@@ -312,4 +316,31 @@ fn the_answer_suits_the_document_of_today() {
     add_voice(&mut without_music);
     assert_eq!(touches(&without_music), (true, false));
     apply(&mut without_music, &answer);
+}
+
+/// Пока слушают файлы, доли ещё нет, а длиться это может минуты. Не пора ли бросить, спрашивают и тогда, причём часто: по этим вопросам видно, что
+/// расчёт жив, и по ним же он останавливается.
+#[test]
+fn listening_asks_whether_to_stop_all_along() {
+    let mut project = Project::new(Default::default());
+    add_voice(&mut project);
+    let asked_before_first_share = AtomicUsize::new(0);
+    let has_told = AtomicBool::new(false);
+    let ask = || {
+        let is_early = !has_told.load(Ordering::Relaxed);
+        asked_before_first_share.fetch_add(usize::from(is_early), Ordering::Relaxed);
+        false
+    };
+    let tell = |_| has_told.store(true, Ordering::Relaxed);
+    let target = LoudnessTarget::WebVideo.lufs();
+    let hearing = &mut Hearing::default();
+    balance(montage(&project), target, hearing, &Watch::new(&ask, &tell)).unwrap();
+    let asked = asked_before_first_share.into_inner();
+    assert!(asked > 10, "за весь файл спросили {asked} раз");
+
+    let hearing = &mut Hearing::default();
+    let nobody_waits = Watch::new(&|| true, &|_| panic!("доли у брошенного нет"));
+    let answer = balance(montage(&project), target, hearing, &nobody_waits);
+    assert_eq!(answer, Err(Unbalanced::Failed(EngineError::Cancelled)));
+    assert_eq!(hearing.version(), 0, "файл дослушивать не стали");
 }

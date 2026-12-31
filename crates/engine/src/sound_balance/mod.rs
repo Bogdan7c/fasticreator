@@ -10,13 +10,13 @@ pub use work::{Balanced, Montage, Unbalanced, balance};
 
 use std::sync::{
     Mutex, PoisonError,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicU32, Ordering},
 };
 
 /// Кто смотрит за расчётом: велит остановиться и слушает, сколько сделано. Дорожки меряют в нескольких потоках, и рассказывают они
 /// вперемежку.
 pub struct Watch<'a> {
-    stop: &'a AtomicBool,
+    should_stop: &'a (dyn Fn() -> bool + Sync),
     tell: &'a (dyn Fn(f32) + Sync),
     /// Сколько сведений всего монтажа предстоит.
     passes: AtomicU32,
@@ -25,22 +25,19 @@ pub struct Watch<'a> {
 }
 
 impl<'a> Watch<'a> {
-    /// `tell` слышит долю сделанного от нуля до единицы.
-    pub fn new(stop: &'a AtomicBool, tell: &'a (dyn Fn(f32) + Sync)) -> Self {
+    /// `should_stop` спрашивают то и дело, даже когда доли ещё нет: пока слушают файлы, по одним этим вопросам и видно, что расчёт не завис. `tell`
+    /// слышит долю сделанного от нуля до единицы.
+    pub fn new(should_stop: &'a (dyn Fn() -> bool + Sync), tell: &'a (dyn Fn(f32) + Sync)) -> Self {
         Self {
-            stop,
+            should_stop,
             tell,
             passes: AtomicU32::default(),
             done: Mutex::default(),
         }
     }
 
-    const fn stop_flag(&self) -> &AtomicBool {
-        self.stop
-    }
-
     fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        (self.should_stop)()
     }
 
     fn expect(&self, passes: usize) {
