@@ -274,16 +274,18 @@ fn a_frame_the_output_refused_is_not_spent_on_the_capture() {
     });
     stage.play();
     let incident = stage.ask();
+    // Заказ дошёл до проигрывателя, а нарисованное до него выброшено: дальше каждый новый кадр приходит со снимком.
+    stage.bench.window.app().sync_playback_plan();
+    stage.wait_for_a_ready_frame();
     let deadline = Instant::now() + PATIENCE;
     let mut refused = 0;
-    // Снимки уже лежат на видеокарте, и таких кадров пришло больше, чем просили.
+    // Больше, чем просили снять, и ещё один, который мог прийти в окно до заказа.
     while refused < 4 {
         assert!(Instant::now() < deadline, "снятые кадры не пришли");
         thread::sleep(Duration::from_millis(5));
-        let is_fresh = stage.show(Output::Refuses);
-        let is_captured = stage.gpu.memory().used(gpu::Purpose::Capture) > 0;
-        refused += usize::from(is_fresh && is_captured);
+        refused += usize::from(stage.show(Output::Refuses));
     }
+    assert!(stage.gpu.memory().used(gpu::Purpose::Capture) > 0);
     let app = stage.bench.window.app();
     assert_eq!(app.black_box.captures().status().taking, 1);
     let witness = app.black_box.witness();
