@@ -161,11 +161,6 @@ impl Base {
         self.steps.len()
     }
 
-    /// Стоит ли за этой правкой приём: отменят её — сдвинется и начало.
-    fn leans_on(&self, edit: Lever) -> bool {
-        self.steps.iter().any(|step| step.lever == Some(edit))
-    }
-
     /// Можно ли брать работу из версии `at`: не раньше ли она того, что уже приняли.
     pub fn check_not_before(&self, at: Revision, is_from_child: bool) -> Result<(), Refusal> {
         let since = if is_from_child {
@@ -314,16 +309,14 @@ impl Branches {
 }
 
 impl Inside {
-    /// Дописать ли новую правку автора к той, что выпустила версию `since`. Последняя ли она и чья — знает ещё и сама история.
+    /// Дописать ли новую правку автора к той, что выпустила версию `since`.
     ///
     /// К правке, которой приняли работу ветки, не дописывают: начало ветки узнаёт её по версии, а у дописанной версия новая. Отмена вернула бы документ, но не
-    /// начало, и принятое больше никто бы не предложил. У дописанного тогда своя отмена.
+    /// начало, и принятое больше никто бы не предложил. Помнит об этом сама запись истории, а не ветка: ту могли и убрать.
     pub fn may_complete(&self, variant: VariantId, author: Author, since: Revision) -> bool {
-        let is_last = self.revision(variant).is_ok_and(|last| last == since);
-        let mut grown = self.branches.each_grown();
-        is_last
-            && !self.hands.contains_key(&author)
-            && !grown.any(|(_, grown)| grown.base.leans_on((variant, since)))
+        let branch = self.branches.get(variant);
+        let takes_more = branch.is_some_and(|own| own.editor.takes_more(author, named(since)));
+        takes_more && !self.hands.contains_key(&author)
     }
 
     /// Правки, вышедшие в `variant` версиями `published`, обращены версией `released`: начала веток идут за ними, а кто ветки
