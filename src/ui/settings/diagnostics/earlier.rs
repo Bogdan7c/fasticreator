@@ -4,6 +4,7 @@ use super::{CARD_PADDING, DiagnosticsAction, DiagnosticsView, words};
 use crate::{
     config::AppConfig,
     theme::shape::CONTROL_RADIUS,
+    ui::anchor::note_heading,
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
@@ -22,6 +23,7 @@ pub(super) fn show(
     let status = view.status.iter();
     let kept = status.flat_map(|status| &status.disk.kept_before);
     for own in kept {
+        note_heading(ui.ctx(), &own.name, ui.cursor().top());
         let frame = egui::Frame::new()
             .fill(theme.card_bg)
             .stroke(egui::Stroke::new(1.0, theme.panel_edge))

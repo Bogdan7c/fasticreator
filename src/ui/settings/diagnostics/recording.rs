@@ -5,7 +5,10 @@ use crate::{
     black_box::words::{level, subsystem},
     config::AppConfig,
     theme::fonts,
-    ui::settings::rows::{hint, row, wide},
+    ui::{
+        anchor::note_heading,
+        settings::rows::{hint, row, wide},
+    },
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
@@ -85,6 +88,7 @@ pub(super) fn show(
 
 /// Часть страницы, которую раскрывают щелчком.
 fn section(ui: &mut Ui, config: &AppConfig, title: &str, content: impl FnOnce(&mut Ui)) {
+    note_heading(ui.ctx(), title, ui.cursor().top());
     let title = RichText::new(title).color(config.theme.text_primary);
     ui.collapsing(title, content);
 }

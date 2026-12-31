@@ -2,6 +2,7 @@
 use crate::{
     config::AppConfig,
     state::variants::Tick,
+    ui::anchor::note_heading,
     widgets::{
         chrome::toggle_switch_with,
         control::{Availability, Selection},
@@ -19,6 +20,7 @@ const TICK_SIDE: f32 = 16.0;
 
 /// Строка с ручкой, которую рисует вызывающий.
 pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnce(&mut Ui)) {
+    note_heading(ui.ctx(), label, ui.cursor().top());
     let line = Layout::left_to_right(Align::Center);
     let size = Vec2::new(ui.available_width(), HEIGHT);
     ui.allocate_ui_with_layout(size, line, |row| {

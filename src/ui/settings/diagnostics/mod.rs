@@ -5,6 +5,7 @@ mod journey;
 mod problems;
 mod recording;
 mod report;
+mod still;
 pub(crate) mod words;
 
 pub use report::ReportView;
@@ -18,6 +19,7 @@ use crate::{
     black_box::{Broken, CaptureStatus, FragmentId, Incident, IncidentState, Opened, Status},
     config::AppConfig,
     theme::{fonts, shape::CONTROL_RADIUS},
+    ui::anchor::note_heading,
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
@@ -31,6 +33,7 @@ use std::{path::PathBuf, time::Duration};
 const SEGMENTS_WIDTH: f32 = 350.0;
 const CARD_PADDING: i8 = 10;
 const DOT: f32 = 8.0;
+const WENT_WRONG: &str = "What went wrong";
 
 /// Что страница знает о чёрном ящике в этом кадре.
 #[derive(Debug, Clone, Default)]
@@ -88,9 +91,10 @@ pub(super) fn show(
     view: &SettingsView<'_>,
     actions: &mut Vec<SettingsAction>,
 ) {
-    let Some(diagnostics) = view.diagnostics else {
+    let Some(fresh) = view.diagnostics else {
         return;
     };
+    let diagnostics = &*still::view_to_show(ui.ctx(), fresh);
     let settings = &view.settings.black_box;
     let mut wanted = settings.clone();
     let mut asked = Vec::new();
@@ -101,28 +105,19 @@ pub(super) fn show(
         ..Margin::ZERO
     };
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-        ui.colored_label(config.theme.text_secondary, words::ABOUT);
+        // Каждая часть — в своём ящике. Безымянные ручки egui узнаёт по счёту, а карточек бывает разное число: без ящиков ручка ниже
+        // становилась бы другой, и клавиши, которыми до неё дошли, доставались бы никому.
+        ui.push_id("now", |ui| {
+            recording_now(ui, config, diagnostics, &mut wanted);
+        });
         ui.add_space(8.0);
-        if let Some(reason) = &diagnostics.broken {
-            ui.colored_label(config.theme.accent, words::broken(reason));
-            ui.add_space(8.0);
-        }
-        memory_rows(ui, config, diagnostics, &mut wanted);
-        disk_rows(ui, config, diagnostics, &mut wanted);
-        if let Some(status) = &diagnostics.status {
-            ui.colored_label(config.theme.text_secondary, words::cost(status));
-            for note in words::notes(
-                status,
-                diagnostics.waits_for_restart,
-                diagnostics.was_corrected,
-            ) {
-                ui.colored_label(config.theme.text_secondary, note);
-            }
-        }
+        ui.push_id("troubles", |ui| {
+            trouble_list(ui, config, diagnostics, &mut wanted, &mut asked);
+        });
         ui.add_space(8.0);
-        trouble_list(ui, config, diagnostics, &mut wanted, &mut asked);
-        ui.add_space(8.0);
-        recording::show(ui, config, diagnostics, &mut wanted, &mut asked);
+        ui.push_id("settings", |ui| {
+            recording::show(ui, config, diagnostics, &mut wanted, &mut asked);
+        });
     });
     if let Some(touched) = Touched::between(settings.clone(), wanted) {
         // Настройка идёт тем же входом, что и остальные настройки окна.
@@ -130,6 +125,29 @@ pub(super) fn show(
         actions.push(SettingsAction::Workspace(change));
     }
     actions.extend(asked.into_iter().map(SettingsAction::Diagnostics));
+}
+
+/// Что пишется сейчас, куда и чего это стоит.
+fn recording_now(
+    ui: &mut Ui,
+    config: &AppConfig,
+    view: &DiagnosticsView,
+    wanted: &mut BlackBoxSettings,
+) {
+    ui.colored_label(config.theme.text_secondary, words::ABOUT);
+    ui.add_space(8.0);
+    if let Some(reason) = &view.broken {
+        ui.colored_label(config.theme.accent, words::broken(reason));
+        ui.add_space(8.0);
+    }
+    memory_rows(ui, config, view, wanted);
+    disk_rows(ui, config, view, wanted);
+    if let Some(status) = &view.status {
+        ui.colored_label(config.theme.text_secondary, words::cost(status));
+        for note in words::notes(status, view.waits_for_restart, view.was_corrected) {
+            ui.colored_label(config.theme.text_secondary, note);
+        }
+    }
 }
 
 fn memory_rows(
@@ -176,8 +194,9 @@ fn trouble_list(
     asked: &mut Vec<DiagnosticsAction>,
 ) {
     let theme = &config.theme;
+    note_heading(ui.ctx(), WENT_WRONG, ui.cursor().top());
     ui.horizontal(|line| {
-        line.label(fonts::strong("What went wrong", 14.0, theme.text_primary));
+        line.label(fonts::strong(WENT_WRONG, 14.0, theme.text_primary));
         line.with_layout(Layout::right_to_left(Align::Center), |end| {
             let availability = if view.is_recording() {
                 Availability::enabled()
@@ -197,6 +216,8 @@ fn trouble_list(
         ui.add_space(4.0);
     }
     for incident in &view.incidents {
+        let name = format!("incident {}", incident.id.0);
+        note_heading(ui.ctx(), &name, ui.cursor().top());
         // Кнопки одинаковы у всех строк: без номера строки egui спутал бы их.
         ui.push_id(incident.id.0, |ui| {
             card(ui, config, incident, view, asked);

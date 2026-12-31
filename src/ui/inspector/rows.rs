@@ -1,6 +1,5 @@
 //! Общие строки инспектора: заголовок секции и «название, ползунок, число».
 
-use super::anchor::note_heading;
 use super::columns::{label_width, slider_width};
 use super::effect_list::EffectListRequest;
 use super::effect_presets::PresetRequest;
@@ -19,6 +18,7 @@ use crate::model::time::{Time, TimeRange};
 use crate::state::effect_note::{EffectAction, EffectSubject};
 use crate::state::recording::RecordRequest;
 use crate::theme::fonts;
+use crate::ui::anchor::note_heading;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::chrome::{
     IconButtonSpec, SliderName, SliderScale, SliderTrack, icon_button_with, toggle_switch_with,

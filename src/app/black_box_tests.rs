@@ -5,6 +5,7 @@ mod captures;
 mod marks;
 mod page;
 mod reports;
+mod stillness;
 
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
