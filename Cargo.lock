@@ -1069,7 +1069,6 @@ dependencies = [
  "sheets",
  "sound",
  "toml 0.9.12+spec-1.1.0",
- "winapi-util",
 ]
 
 [[package]]
@@ -1608,6 +1607,8 @@ name = "free-place"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.4",
+ "serde",
+ "winapi-util",
 ]
 
 [[package]]

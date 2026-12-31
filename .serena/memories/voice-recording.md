@@ -9,28 +9,32 @@ Human-readable: `docs/editing.md` (Запись голоса), `docs/media-engin
 `voice.record`, `voice.stop`, reading `voice.recording`: wishes about the window (`mem:window-door`), not a kernel job: the microphone belongs to an open window with a countdown and a line saying who turned it on. `StartedBy::{Person, Program(ConnectorId)}` is kept in `VoiceRecording`; a program ends only its own. `voice.record` needs `Right::Microphone` and `EditDirectly`, `voice.stop` nothing, `voice.recording` `ReadProject`. `EditorApp::voice_end` = how the last one ended (`VoiceRecordingEnd`), forgotten with the project; `tell_voice` puts the state on the desk every frame, it is never news.
 
 ## Owners
-- `media-engine/src/recording`: `Recorder` (own thread, WAV f32 mono, never overwrites, header refreshed every second), `RecordingPhase`, `Take`.
-- `crates/engine/src/recorder.rs`: `VoiceInput`/`VoiceRun` traits, `SystemMicrophone`, `fake::FakeMicrophone`. `VoiceInput::start(folder)`: the folder is made and the file named by the recording thread (`recorder/folder.rs`: `folder_for`, `is_take`), never under a frame.
-- `src/app/voice_recording`: `VoiceRecording` state machine, `placement.rs` (pure math).
-- `src/state/voice.rs::VoiceView` in `UiState.voice` is all the panels see: `ui/preview/voice.rs` (button, countdown, badge), `ui/timeline/voice_take.rs` (live strip).
-- `crates/document/src/model/project/voice_takes.rs`: `place_for_voice` (track holding ONLY takes -> empty track -> new; never locked, muted or holding other sound), `insert_voice_take` (older takes are split and disabled under the new one, never deleted).
+- `media-engine/src/recording` (one rule: what was said is never lost, or it is known how much): `feed.rs` (card callback, gaps with exact place) -> `intake.rs` (microphone thread, light, wave) -> `stock.rs` (what waits for the disk; silence for what did not fit) -> `writer.rs` (disk thread) -> `draft.rs` (append only; header promises only what the drive confirmed) -> `shelf.rs` (names, final place, rescue from the open handle). `unfinished.rs`: find and restore what a dead program left. `Take { parts, lost, interrupted }`; several parts only after a disk refusal, neighbours overlap by up to 1 s. Limits come from the caller: `RecordingRules { stock, confirm_every }`.
+- `crates/free-place`: `FileIdentity` (which file is this, whatever its name); `document::file_identity` re-exports it.
+- `crates/engine/src/recorder.rs`: `VoiceInput`/`VoiceRun`/`VoiceOrder`, `SystemMicrophone`, `fake::FakeMicrophone` (`holds_on`, `lost`). `recorder/folder.rs`: `folders_for` (usual beside the project, rescued in program data), `is_take`.
+- `src/app/voice_recording`: `VoiceRecording` state machine, `placement.rs` (pure math, `places` for all parts). `src/app/voice_takes.rs` places what is ready at the seat recorded at the START (`VoiceStart`), or keeps it aside; `EditorApp::leaving_voices` = finished ones whose file the disk still holds, placed later.
+- `src/preferences/voice.rs::VoiceSettings` (`voice.countdown_seconds` owner only, `stock_seconds`, `confirm_seconds`).
+- `src/session/services/media/unfinished.rs`: `voice.find_unfinished`, `voice.restore`; the window asks with `src/app/unfinished_voices.rs`.
+- `UiState.voice` (`VoiceView`) and `UiState.microphone_is_open` are all the panels see. The light has one source: `VoiceRun::is_microphone_open`.
+- `crates/document/src/model/project/voice_takes.rs`: `place_for_voice` (track holding ONLY takes -> empty track -> new; never locked, muted or holding other sound), `insert_voice_take` (older takes are split and disabled under the new one, never deleted). The new clip is `done.change().placed_clips()`, never `created()`: cut pieces of older takes are created too.
 
 ## Invariants
 - Position of the file on the montage = heard position + (captured_at - measured_at). The anchor is taken only during the first second of playback, then frozen. Before playback is heard it falls back to the end of the countdown.
 - A pause means "stop recording" only after the montage has been heard (`has_played`), otherwise the engine is still starting.
 - After playback has ended the recording stops depending on it (`outlive_montage`): the engine turns `Ended` into `Paused` on any edit.
-- Undo/redo are refused while recording. Close, New/Open, sequence change and export call `keep_voice_take_now` first (waits up to 10 s for the file). Any other modal window finishes the recording on the next frame, because it takes the keys and covers the button.
-- Dropping a `Recorder` never waits for a microphone that is still opening.
+- Undo/redo are refused while recording. Close, New/Open, sequence change and export call `keep_voice_take_now` first (waits until `LastWork::voice_is_kept_until`, the common deadline of the goodbye, then lets it go to `leaving_voices`). The system ending the window does not cancel a countdown: `keep_voice_at_the_end`. Any other modal window finishes the recording on the next frame, because it takes the keys and covers the button.
+- Dropping a `Recorder` waits for nothing: the microphone closes, the file is written to the end by its thread. If the process dies first, the next start finds the file.
+- While somebody speaks, the checked range (`originals.rs`) neither stops nor repeats the playback.
 - A take joins solo when something is soloed. Takes on locked tracks and inside compounds are not disabled; `keeps_voice_takes_sounding` makes the notice mention them.
 - `has_stuttered`: playback left the frozen anchor by more than 60 ms; the user is told, the take is not split.
-- What was said is never lost: a file is removed only when the person cancelled during the countdown or stopped before anything was said. Trouble (disk full, unplugged, refused by the document) leaves the file in the folder and says so (`notices::voice_kept_aside`). A dropped window without `leave`/`finish` lets the thread finish the header by itself.
+- A file with sound is removed only when the person cancelled, and only if the name still leads to that very file. Everything else ends as a clip, a file in the usual or the rescued folder (`notices::voice_kept_aside` says where) or an unfinished file.
 - A real microphone is never opened by tests or tools (owner's rule): only `FakeMicrophone` or `docs/voice-loop.sh`.
 - Tests must set `app.data_folder` to a temp folder; `EditorApp::for_tests` has none, so nothing is written to the user's home.
 
 - The start of a take is the EARLIEST estimate over the first second of card callbacks (`Gauge::refine_start`): a callback can only be late.
 
 ## Checks
-`src/app/voice_recording/tests.rs`, `crates/document/src/model/project/voice_takes_tests.rs`, `media-engine recording`, pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
+`src/app/voice_recording/tests.rs`, `crates/document/src/model/project/voice_takes_tests.rs`, `src/app/voice_recording/tests/troubles.rs`, `media-engine recording` (`tests/losses.rs`: random troubles against a simple model, `VOICE_SEED=n` repeats one; `tests/killed.rs`: a real killed process), pictures `voice-countdown`, `voice-recording`. Real sync: `bash docs/voice-loop.sh` (isolated PipeWire, no real microphone; `ATTEMPTS=8` repeats it; measured error < 1 ms).
 
 ## Not done
 Microphone choice in the UI (the system default is used), prompter, choosing between takes from a list.

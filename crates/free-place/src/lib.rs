@@ -3,10 +3,15 @@
 //! Проверить место заранее мало: пока файл дописывали, туда могли положить своё облако, другая программа или рука человека, и обычное
 //! переименование молча стёрло бы чужое. Поэтому решает не проверка, а сама файловая система, одним движением. Занято — отказ
 //! [`AlreadyExists`](io::ErrorKind::AlreadyExists): чужое цело, а готовый черновик лежит под прежним именем.
+//!
+//! Здесь же — чем файл отличают от другого под тем же именем: [`FileIdentity`].
 use std::{io, path::Path};
 
+mod identity;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+
+pub use identity::FileIdentity;
 
 /// Готовое на своём месте.
 #[derive(Debug, Default)]
@@ -123,7 +128,7 @@ mod elsewhere {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         fs,
@@ -131,10 +136,10 @@ mod tests {
         sync::atomic::{AtomicU32, Ordering},
     };
 
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(PathBuf);
 
     impl Folder {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             static NUMBER: AtomicU32 = AtomicU32::new(0);
             let number = NUMBER.fetch_add(1, Ordering::Relaxed);
             let name = format!("fasticreator-free-place-{}-{number}", std::process::id());
@@ -143,7 +148,7 @@ mod tests {
             Self(path)
         }
 
-        fn at(&self, name: &str) -> PathBuf {
+        pub(crate) fn at(&self, name: &str) -> PathBuf {
             self.0.join(name)
         }
     }

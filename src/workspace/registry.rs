@@ -211,6 +211,7 @@ mod tests {
                 "project.autosave",
                 "project.autosave_seconds",
                 "speech.model",
+                "voice.countdown_seconds",
                 "tracking.model",
                 "tracking.surfaces",
                 "object_masks.model",

@@ -14,6 +14,7 @@ mod recording;
 pub mod scopes;
 pub mod touched;
 pub mod tree;
+mod voice;
 
 pub use detail::DetailSettings;
 pub use drawings::DrawingSettings;
@@ -21,6 +22,7 @@ pub use frame_formats::{FrameFormatSettings, KeepCare};
 pub use frame_snap::FrameSnapSettings;
 pub use pages::SettingsPage;
 pub use recording::RecordingSettings;
+pub use voice::VoiceSettings;
 
 /// Что владелец решил о файле.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

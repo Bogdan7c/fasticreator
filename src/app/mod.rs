@@ -194,6 +194,7 @@ mod tracking_repair;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
+mod voice_takes;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 pub(crate) mod cache_desk;
 mod edit_operations;
@@ -290,6 +291,10 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
+    leaving_voices: Vec<voice_recording::VoiceRecording>,
+    /// Сколько пропало в последней.
+    voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
     voice_end: Option<protocol::window::VoiceRecordingEnd>,
     /// Движение, которое сейчас ведут рукой.
@@ -753,6 +758,8 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            leaving_voices: Vec::new(),
+            voice_lost: Default::default(),
             voice_end: None,
             hand: record_desk::Hand::default(),
             #[cfg(test)]
@@ -913,6 +920,7 @@ impl EditorApp {
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.voice_end = None;
+        self.voice_lost = Default::default();
         self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
