@@ -138,7 +138,7 @@ pub struct Memory {
     pub attention: Attention,
     /// Что найдено на картинке и как идут маски.
     pub objects: ObjectMemory,
-    pub(super) afresh: Afresh,
+    pub afresh: Afresh,
 }
 
 impl Tools {
@@ -203,6 +203,11 @@ impl Afresh {
         let mut told = self.told();
         told.all += 1;
         told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Только посмотреть, чего не хватает теперь: прежнего ни одна не забывает. Нужно тому, кто сам решил, что дело стало другим.
+    pub fn look(&self) {
+        self.told().waker.iter().for_each(Waker::wake);
     }
 
     /// Одной, по имени её действия.
