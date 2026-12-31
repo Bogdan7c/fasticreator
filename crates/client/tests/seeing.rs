@@ -41,6 +41,7 @@ impl Actions for Saves {
             input: json!({ "type": "object" }),
             output: json!({ "type": "null" }),
             rights: vec![Right::SaveProject],
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::Whole,
             history: HistoryEffect::None,
             can_cancel: false,

@@ -180,6 +180,7 @@ fn action(
         output: json!({ "type": "null" }),
         rights: rights.to_vec(),
         // Файл у веток один, и открывают проект тоже целиком.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

@@ -162,6 +162,7 @@ pub fn capabilities() -> Vec<Capability> {
         input: language.inputs.standalone(&command.input),
         output: language.outputs.standalone(&language.receipt),
         rights: EDITING.to_vec(),
+        rights_by_input: language.rights_by_input(&command.input),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::OneStep,
         can_cancel: false,
@@ -174,6 +175,7 @@ pub fn capabilities() -> Vec<Capability> {
         input: language.inputs.standalone(&reading.input),
         output: language.outputs.standalone(&reading.output),
         rights: READING.to_vec(),
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -183,6 +185,29 @@ pub fn capabilities() -> Vec<Capability> {
 }
 
 impl Language {
+    /// Права, которых может потребовать вход команды сверх права на правку: по пометкам его схемы, тем же, что читает
+    /// [`access_of`]. Группа несёт чужие команды, поэтому ей может понадобиться всё, что нужно любой из них.
+    fn rights_by_input(&self, input: &Value) -> Vec<Right> {
+        let is_group = input.pointer("/properties/commands").is_some();
+        let of_all = self.commands.values().map(|command| &command.input);
+        let inputs: Vec<&Value> = if is_group {
+            of_all.collect()
+        } else {
+            vec![input]
+        };
+        let mut all = BTreeSet::new();
+        for input in inputs {
+            self.inputs.gather_marks(input, &mut |rules| {
+                if let Some(own) = rules.get("x-rights") {
+                    // Имена прав в пометках сверены тестом с их перечислением.
+                    let own = serde_json::from_value::<Vec<Right>>(own.clone());
+                    all.extend(own.unwrap_or_default());
+                }
+            });
+        }
+        all.into_iter().collect()
+    }
+
     /// Причины операции или чтения: её собственные и те, что несут типы её полей. Клип, которого нет, или незнакомую
     /// ручку могут прислать в любом поле такого типа, поэтому руками их не перечисляют.
     fn refusals(&self, own: &[&str], input: &Value, common: &[&str]) -> BTreeSet<String> {

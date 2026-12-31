@@ -127,6 +127,7 @@ fn action(id: &str, summary: &str, input: Value, refusals: &[&[&str]]) -> Capabi
         output: output_schema::<()>(),
         rights: vec![Right::ControlPlayback],
         // Окно у программы одно, и к одной ветке его не привязать.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,

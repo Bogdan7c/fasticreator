@@ -73,6 +73,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 input,
                 output,
                 rights: rights.to_vec(),
+                rights_by_input: Vec::new(),
                 acts_on: ActsOn::OneVariant,
                 history: HistoryEffect::None,
                 can_cancel: false,

@@ -384,6 +384,17 @@ fn file_right(setting: &Setting) -> Option<Right> {
     }
 }
 
+/// Права, которых может потребовать названная настройка: та, что меняет ход вычислений, и та, что называет место на диске.
+fn rights_of_values() -> Vec<Right> {
+    let settings = registry::settings().iter();
+    let engineering = settings
+        .clone()
+        .filter(|setting| setting.field.how.is_engineering)
+        .map(|_| Right::Engineering);
+    let all: BTreeSet<Right> = engineering.chain(settings.filter_map(file_right)).collect();
+    all.into_iter().collect()
+}
+
 /// Пути, которые лежат в значении: один, несколько или ни одного.
 fn paths_in(value: &Value) -> Vec<&str> {
     match value {
@@ -532,6 +543,7 @@ fn action(id: &str, summary: &str, properties: Value, required: &[&str]) -> Capa
         reasons::OUTSIDE_FOLDERS,
     ];
     Capability {
+        rights_by_input: rights_of_values(),
         refusals: refusals.map(str::to_owned).to_vec(),
         ..capability(id, summary, (properties, required), output)
     }
@@ -555,6 +567,7 @@ fn capability(
         }),
         output,
         rights: vec![Right::ChangeSettings],
+        rights_by_input: Vec::new(),
         // Настройки у программы одни на все ветки.
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,

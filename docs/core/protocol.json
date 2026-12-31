@@ -1160,6 +1160,11 @@
             "output": true,
             "refusals": {"description":"Постоянные имена причин отказа.","items":{"type":"string"},"type":"array"},
             "rights": {"items":{"$ref":"#/$defs/Right"},"type":"array"},
+            "rights_by_input": {
+              "description": "Права, которых сверх `rights` потребует то, что названо во входе: файл по пути, свой код, инженерная настройка. Какое из них\nпонадобится, решает сам вход, а отказ называет недостающее.",
+              "items": {"$ref":"#/$defs/Right"},
+              "type": "array"
+            },
             "summary": {"description":"Одна фраза для того, кто видит список впервые.","type":"string"}
           },
           "required": ["id","kind","summary","input","output","rights","acts_on","history","can_cancel"],

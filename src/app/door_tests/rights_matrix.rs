@@ -1,11 +1,12 @@
 //! Матрица «право × действие» по реестру живой программы: всё, что она объявляет, без своего права не начать. Новое действие без
-//! строки здесь и право, снятое с действия, делают проверку красной.
+//! строки здесь, право, снятое с действия, и право, названное входом без пробы, делают проверку красной. Дороги, которые
+//! у всех действий общие (отзыв, подписка, аренда, начатая работа), проверяет `crates/kernel/tests/roads.rs`.
 use super::*;
 use protocol::{
     Action, Capability, EventNumber, OperationId, Read, Refusal, Request, RequestId, Revision,
     Variant, VariantId,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Права всего, что не команда и не чтение языка: у тех право одно на всех. Строку сюда вписывают вместе с новым действием и
 /// решают при этом, каким правом оно закрыто.
@@ -83,8 +84,39 @@ const DECLARED: &[(&str, &[Right])] = &[
     ("window.notice", &[Right::ReadProject]),
 ];
 
+/// Права сверх объявленных, которых требует названное во входе. Команды называют их пометками своих схем, остальные — здесь.
+const BY_INPUT: &[(&str, &[Right])] = &[
+    (
+        "settings.set",
+        &[Right::ReadFiles, Right::WriteFiles, Right::Engineering],
+    ),
+    (
+        "settings.reset",
+        &[Right::ReadFiles, Right::WriteFiles, Right::Engineering],
+    ),
+    (
+        "shelf.put",
+        &[
+            Right::ReadProject,
+            Right::ReadContent,
+            Right::CompileShaders,
+        ],
+    ),
+    ("shelf.import", &[Right::ReadFiles, Right::CompileShaders]),
+    ("shelf.export", &[Right::WriteFiles, Right::ReadContent]),
+];
+
 /// Свою работу отменяет тот, кто её заказал: права на это не нужно, чужую отменяет только владелец.
 const WITHOUT_RIGHTS: &[&str] = &["job.cancel"];
+
+fn declared_by_input() -> BTreeMap<String, BTreeSet<Right>> {
+    let rows = BY_INPUT
+        .iter()
+        .map(|(id, rights)| ((*id).to_owned(), rights.iter().copied().collect()));
+    let language = operations::capabilities().into_iter();
+    let language = language.map(|own| (own.id, own.rights_by_input.into_iter().collect()));
+    language.chain(rows).collect()
+}
 
 fn host(bench: &mut Bench) -> Host {
     bench.window.app().controller.host().clone()
@@ -111,8 +143,13 @@ fn every_action_of_the_program_names_its_rights() {
     let session = host.session();
     let (all, _) = session.capabilities();
     let known = declared();
+    let by_input = declared_by_input();
     let mut wrong = Vec::new();
     for capability in all {
+        let named: BTreeSet<Right> = capability.rights_by_input.iter().copied().collect();
+        if by_input.get(&capability.id).cloned().unwrap_or_default() != named {
+            wrong.push(format!("{} по входу: {named:?}", capability.id));
+        }
         let id = capability.id.as_str();
         let is_open = WITHOUT_RIGHTS.contains(&id) && capability.rights.is_empty();
         let as_declared = known.get(id) == Some(&capability.rights);
@@ -287,4 +324,96 @@ fn without_its_right_nothing_starts() {
     }
     assert!(wrong.is_empty(), "начато без права:\n{}", wrong.join("\n"));
     assert!(checked > all.len() / 2, "проверено всего {checked}");
+}
+
+/// Чем назвать действию то, ради чего ему нужно это право. `None` — пробы нет.
+fn probe_input(id: &str, right: Right, folder: &str) -> Option<Value> {
+    let file = format!("{folder}/probe.bin");
+    let language: Value = serde_json::from_str(include_str!("../../../docs/core/language.json"))
+        .expect("описание языка");
+    let example = |command: &str| language["commands"]["operations"][command]["example"].clone();
+    let shelf = |name: &str| json!({ "shelf": name, "name": "probe" });
+    let added = || {
+        let mut added = example("media.add");
+        added["file"]["path"] = json!(file);
+        added
+    };
+    Some(match (id, right) {
+        ("settings.set", Right::Engineering) => json!({ "values": { "history.states": 50 } }),
+        ("settings.set", Right::ReadFiles) => json!({ "values": { "proxies.always": [file] } }),
+        ("settings.set", Right::WriteFiles) => json!({ "values": { "storage.folder": folder } }),
+        ("settings.reset", Right::Engineering) => json!({ "names": ["history.states"] }),
+        ("settings.reset", Right::ReadFiles) => json!({ "names": ["proxies.always"] }),
+        ("settings.reset", Right::WriteFiles) => json!({ "names": ["storage.folder"] }),
+        ("shelf.put", Right::CompileShaders) => shelf("effects"),
+        ("shelf.put", Right::ReadProject | Right::ReadContent) => {
+            json!({ "shelf": "templates", "name": "probe", "from": "clip:1" })
+        }
+        ("shelf.import", Right::ReadFiles) => json!({ "shelf": "curves", "path": file }),
+        ("shelf.import", Right::CompileShaders) => json!({ "shelf": "effects", "path": folder }),
+        ("shelf.export", _) => json!({ "shelf": "curves", "name": "probe", "path": folder }),
+        ("media.add", Right::ReadFiles) => added(),
+        ("effect.set_code", Right::CompileShaders) => example(id),
+        // Группа несёт чужие команды, и права у неё — их.
+        ("edit.group", Right::ReadFiles) => {
+            json!({ "commands": [{ "op": "media.add", "input": added() }] })
+        }
+        _ => return None,
+    })
+}
+
+/// Отняли право, которого требует только названное во входе, — отказ называет именно его. Команд много, а путь у них один:
+/// им хватает пробы на каждое право, всем прочим — на каждую пару.
+#[test]
+fn without_a_right_named_by_the_input_nothing_starts() {
+    let mut bench = Bench::new();
+    let host = host(&mut bench);
+    let session = host.session();
+    let (all, _) = session.capabilities();
+    let folder = bench.folder.path().display().to_string();
+    let (connector, link) = probe(&host, &folder);
+    let known = known(&host, link);
+    let mut wrong = Vec::new();
+    let mut of_commands = BTreeMap::new();
+    // Под одним ключом действие зовут один раз, а проб у него несколько.
+    let mut asked_times = 0;
+    for capability in all.iter() {
+        for right in capability.rights_by_input.iter().copied() {
+            let is_command = capability.kind == CapabilityKind::Command;
+            let probed = of_commands.entry(right).or_insert(false);
+            let Some(input) = probe_input(&capability.id, right, &folder) else {
+                if !is_command {
+                    wrong.push(format!("{} {right:?}: нет пробы", capability.id));
+                }
+                continue;
+            };
+            *probed |= is_command;
+            asked_times += 1;
+            host.set_rights(&connector, everything_but(&host, &folder, &[right]));
+            let asked = match request(capability, asked_times, known) {
+                Request::Act(action) => Request::Act(Action { input, ..action }),
+                Request::Edit(mut edit) => {
+                    edit.commands[0].input = input;
+                    Request::Edit(edit)
+                }
+                other => other,
+            };
+            let asked = refusal(&host, link, asked);
+            let named = asked.as_ref().and_then(|refusal| refusal.missing_right);
+            if named != Some(right) {
+                let told = asked.map(|refusal| format!("{:?} {:?}", refusal.code, refusal.reason));
+                wrong.push(format!("{} {right:?}: {told:?}", capability.id));
+            }
+        }
+    }
+    let commands_without = of_commands.iter().filter(|(_, probed)| !**probed);
+    for (right, _) in commands_without {
+        let is_of_command = all
+            .iter()
+            .any(|own| own.kind == CapabilityKind::Command && own.rights_by_input.contains(right));
+        if is_of_command {
+            wrong.push(format!("{right:?}: ни у одной команды нет пробы"));
+        }
+    }
+    assert!(wrong.is_empty(), "начато без права:\n{}", wrong.join("\n"));
 }

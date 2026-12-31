@@ -48,6 +48,7 @@ pub fn own_actions() -> Vec<Capability> {
         output: json!({"type": "null"}),
         rights: Vec::new(),
         // Работа принадлежит тому, кто её заказал, а не ветке.
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::Whole,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -543,6 +544,14 @@ impl Session {
         let id = action.action.as_str();
         let port = &self.0.ports.actions;
         let more = shielded(|| port.access(id, &action.input))??;
+        // Право, которого нет в описании, человек не видит, выдавая права, и матрица его не проверяет.
+        debug_assert!(
+            more.iter().all(|access| {
+                capability.rights.contains(&access.right)
+                    || capability.rights_by_input.contains(&access.right)
+            }),
+            "{id} спрашивает права, которых нет в его описании: {more:?}"
+        );
         let rights = capability.rights.iter();
         let mut demands =
             self.demands_of(ground, rights.map(|right| Access::from(*right)).chain(more))?;

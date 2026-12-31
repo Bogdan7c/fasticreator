@@ -329,6 +329,7 @@ impl Actions for ExportActions {
                 "required": ["job"],
             }),
             rights: vec![Right::Export, Right::WriteFiles],
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             can_cancel: true,
