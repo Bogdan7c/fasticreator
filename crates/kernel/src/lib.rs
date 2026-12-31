@@ -39,7 +39,7 @@ pub use events::{Batch, Cause, News};
 pub use hub::{Cleanup, Hub, Snapshot, Subscribed};
 pub use jobs::{
     Errand, JobOrder, JobRun, NotPublished, Outcome, Pulse, Report, ResultIs, Settled, StopFlag,
-    WhenClientLeaves,
+    Unawaited, WhenClientLeaves,
 };
 pub use leases::{Offer, Reserved};
 pub use limits::{
@@ -53,9 +53,9 @@ pub use rights::{
     Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
 };
 pub use session::{
-    Acted, Actions, AllowedFile, Asked, AutosaveStart, Finished, Frame, Frozen, Host, InputsNow,
-    JobEdit, JobEnd, Joined, Learned, LentBytes, LockCost, MayLose, Moment, NoEdits, NotMade,
-    NothingHere, Once, OnceKey, Opened, Package, Parting, Piece, Placing, Ports, Prepared,
+    Acted, Actions, AllowedFile, Asked, AutosaveStart, Everywhere, Finished, Frame, Frozen, Host,
+    InputsNow, JobEdit, JobEnd, Joined, Learned, LentBytes, LockCost, MayLose, Moment, NoEdits,
+    NotMade, NothingHere, Once, OnceKey, Opened, Package, Parting, Piece, Placing, Ports, Prepared,
     ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings, Refused, Resources, Session,
     Settings, Supply, View, Wanted, WeakHost, WhileInHand, Whole, WorkVersion, is_under_lock,
     own_actions,

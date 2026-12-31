@@ -10,6 +10,7 @@ mod run;
 
 pub use errand::Errand;
 pub use order::{JobOrder, ResultIs, WhenClientLeaves};
+pub use overdue::Unawaited;
 pub use publishing::NotPublished;
 pub use run::{JobRun, Pulse, StopFlag};
 
@@ -503,6 +504,11 @@ impl Jobs {
         }
         self.stop(id, JobState::Cancelled, now);
         Ok(())
+    }
+
+    /// Программа передумала о своей работе: спрашивать, можно ли её отменять, незачем.
+    pub fn recall(&mut self, id: JobId, now: Duration) {
+        self.stop(id, JobState::Cancelled, now);
     }
 
     /// Останавливает всё, что подошло под `which`. `then` — чем такая работа кончится.

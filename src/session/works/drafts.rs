@@ -7,7 +7,11 @@
 //! На случай, если программа упадёт, о каждом черновике и о каждом поставленном файле, которого ещё не приняли, есть пометка в [`DraftBook`]. Черновики
 //! при следующем запуске убирают. Поставленный файл не трогают: принять его могли в последний миг, и стереть нужное хуже, чем оставить лишнее. Но тот же
 //! заказ возьмёт его готовым ([`MadeBefore`]).
-use super::draft_book::{Claim, DraftBook, Mark, Noted, hex, remove};
+use super::{
+    draft_book::{Claim, DraftBook, Mark, Noted, hex, remove},
+    tools::FileLook,
+};
+use document::file_look::take_after;
 use kernel::{NotPublished, reasons};
 use protocol::{Refusal, RefusalCode};
 use sha2::{Digest as _, Sha256};
@@ -75,14 +79,16 @@ impl Drop for Placed {
 }
 
 /// Ставит готовое на место, когда разрешит `begin`. Не разрешили — черновики исчезают вместе с `drafts`. Не встал один — убирают и те, что встали
-/// раньше.
+/// раньше. О каждом вставшем говорят `placed_one`: зависшим переезд считают по одному файлу, а не по всем вместе.
 pub(super) fn publish(
     drafts: Vec<Box<dyn Draft>>,
     begin: impl FnOnce() -> Result<(), NotPublished>,
+    placed_one: impl Fn(),
 ) -> Result<Vec<Placed>, NotPublished> {
     begin()?;
     let drafts = drafts.into_iter();
-    let placed: Result<_, _> = drafts.map(Draft::publish).collect();
+    let placed = drafts.map(|draft| draft.publish().inspect(|_| placed_one()));
+    let placed: Result<_, _> = placed.collect();
     placed.map_err(NotPublished::Refused)
 }
 
@@ -93,12 +99,21 @@ pub enum Place {
     Exactly(PathBuf),
     /// В эту папку, под именем по содержимому. Такой там уже есть — второй ни к чему.
     ByContent { folder: PathBuf, extension: String },
+    /// Сюда, даже если занято: заказчик сам велел заменить. Заводит его [`over`](Self::over).
+    Over(FileLook),
 }
 
 impl Place {
+    /// Поверх того, что лежит там сейчас. Согласие заказчика — на этот самый файл: появится за время работы другой, и его не тронут. Прежнего уже не вернуть,
+    /// поэтому правке, которую могут не взять, такой файл не пара: только итогу, который целиком в ответе. Смотрит на диск.
+    pub fn over(place: PathBuf) -> Self {
+        Self::Over(FileLook::at(place))
+    }
+
     fn folder(&self) -> &Path {
         match self {
-            Self::Exactly(place) => place.parent().unwrap_or(Path::new(".")),
+            Self::Exactly(place) => folder_of(place),
+            Self::Over(look) => folder_of(look.path()),
             Self::ByContent { folder, .. } => folder,
         }
     }
@@ -106,9 +121,14 @@ impl Place {
     fn extension(&self) -> Option<OsString> {
         match self {
             Self::Exactly(place) => place.extension().map(ToOwned::to_owned),
+            Self::Over(look) => look.path().extension().map(ToOwned::to_owned),
             Self::ByContent { extension, .. } => Some(extension.into()),
         }
     }
+}
+
+fn folder_of(place: &Path) -> &Path {
+    place.parent().unwrap_or(Path::new("."))
 }
 
 /// Файл, который ещё пишут. Лежит в папке будущего места: переезд между дисками был бы уже копированием. Бросили — его нет.
@@ -152,9 +172,16 @@ impl DraftFile {
     pub fn seal(self) -> Result<ReadyFile, Refusal> {
         let not_sealed = |error: io::Error| not_written(&self.draft, &error);
         let file = File::open(&self.draft).map_err(not_sealed)?;
+        if let Place::Over(look) = &self.place
+            && let Ok(former) = fs::metadata(look.path())
+        {
+            // Права у файла остаются, какие были: заменить просили содержимое.
+            take_after(&file, &former);
+        }
         file.sync_all().map_err(not_sealed)?;
         let place = match &self.place {
             Place::Exactly(place) => place.clone(),
+            Place::Over(look) => look.path().to_owned(),
             Place::ByContent { folder, extension } => {
                 let name = name_by_content(file).map_err(not_sealed)?;
                 folder.join(format!("{name}.{extension}"))
@@ -184,6 +211,9 @@ impl Draft for ReadyFile {
 
     fn publish(self: Box<Self>) -> Result<Placed, Refusal> {
         let Self { place, draft } = *self;
+        if let Place::Over(look) = &draft.place {
+            return replace(&draft.draft, look);
+        }
         // Раньше переезда: упадёт программа между ними — пометка ни на что не укажет, и это безвредно.
         let mark = draft.book.mark(&draft.made_for, &draft.draft, &place)?;
         // Имя по содержимому и тот же размер — тот же файл, кто бы его ни положил.
@@ -212,6 +242,17 @@ impl Draft for ReadyFile {
         sync_folder(draft.place.folder()).map_err(|error| not_written(&place, &error))?;
         Ok(placed)
     }
+}
+
+/// Ставит черновик поверх файла, на замену которого согласились. Пометки о нём нет: убирать его некому, что бы ни случилось дальше.
+fn replace(draft: &Path, over: &FileLook) -> Result<Placed, Refusal> {
+    let place = over.path();
+    if !over.is_same() {
+        return Err(Refusal::new(RefusalCode::Conflict).because(reasons::PLACE_TAKEN));
+    }
+    let moved = fs::rename(draft, place).and_then(|()| sync_folder(folder_of(place)));
+    moved.map_err(|error| not_written(place, &error))?;
+    Ok(Placed::for_good())
 }
 
 /// Файл упавшего запуска: его поставили, а принять не успели. Делать второй раз не надо, осталось принять. Не дошло до приёма и в этот раз — и он, и

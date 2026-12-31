@@ -1,5 +1,5 @@
 //! Подставные исполнители служб: окно и служба без окна проверяются с ними без сети, без ожиданий и без настоящих моделей.
-use super::{DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention};
+use super::{Choices, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention};
 use crate::{
     engine::{
         models::fake::FakeModels,
@@ -149,6 +149,8 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
         heard: Default::default(),
         attention: Attention::new(exports.clone()),
         drafts: DraftBook::at("/nonexistent/drafts".into()),
+        settings: Choices::usual(),
+        afresh: Default::default(),
     }
 }
 

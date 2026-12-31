@@ -1,0 +1,288 @@
+//! Службы, которые берутся за дело сами: что им заказывают, что бросают и за что второй раз не берутся.
+use super::{stands::STOCK, *};
+use crate::{
+    model::{
+        media::MediaKind,
+        project::{ClipSpec, GapPolicy, LinkPolicy, Speed, TrackKind},
+        time::{TICKS_PER_SECOND, TimeRange},
+    },
+    test_support::DirectEdits as _,
+};
+
+/// Монтаж из стольких клипов подряд: «clip-0», «clip-1»…
+pub(super) fn film_of(clips: u32) -> Project {
+    let (mut project, media, _) = spoken_film();
+    let track = project.add_track(TrackKind::Audio, "A2");
+    for number in 0..clips {
+        let second = |number: u32| Time::from_ticks(TICKS_PER_SECOND * i64::from(number));
+        let range = TimeRange::new(second(number), second(number + 1)).unwrap();
+        let (name, kind) = (format!("clip-{number}"), MediaKind::Audio);
+        let clip = ClipSpec::media_stream(&name, media, kind, range, Time::ZERO, Speed::NORMAL);
+        project.add_clip(track, clip).unwrap();
+    }
+    project
+}
+
+impl Bench {
+    /// Стенд с таким монтажом. Служба за дело ещё не взялась.
+    fn stocking(clips: u32) -> Self {
+        let bench = Self::new();
+        bench.host.open(Opened::new(film_of(clips))).unwrap();
+        bench
+    }
+
+    fn stock(&self) -> &Stock {
+        &self.stock
+    }
+
+    fn opens_stock(&self) {
+        self.stock.is_open.store(true, Ordering::SeqCst);
+        self.edits_beside(0);
+    }
+
+    /// Правка, до которой заготовкам нет дела.
+    fn edits_beside(&self, number: u32) {
+        let volume = Volume::from_db(-1.0 - f64::from(number % 20));
+        let document = self.document();
+        let track = document.tracks()[0].id();
+        self.person(EditorCommand::SetTrackState {
+            track,
+            state: TrackState::Volume(volume),
+        });
+    }
+
+    fn until(&self, what: &str, is_so: impl Fn(&Stock) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so(&self.stock) {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Ждёт, пока службу спросят о нынешней версии.
+    fn is_asked_about_now(&self) {
+        let now = self.host.revision().0;
+        self.until("вопроса", |stock| {
+            stock.seen.load(Ordering::SeqCst) == now
+        });
+    }
+
+    fn begun(&self) -> Vec<String> {
+        self.stock.begun.lock().unwrap().clone()
+    }
+}
+
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
+}
+
+/// Никто не просил, а дело сделано, каждое по разу. Не вышло одно — за него берутся один раз, сколько бы потом ни правили; просят попробовать снова — ещё
+/// один. Очистили полки — заново делают всё.
+#[test]
+fn what_ended_is_not_begun_again_after_every_edit() {
+    let bench = Bench::stocking(2);
+    bench.stock().spoiled.lock().unwrap().push("clip-0");
+    let all = ["voice", "clip-0", "clip-1"];
+    bench.opens_stock();
+    bench.until("трёх дел", |stock| {
+        stock.begun.lock().unwrap().len() == 3
+    });
+    assert_eq!(bench.begun(), named(&all));
+    for number in 1..60 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert_eq!(bench.begun(), named(&all), "неудачу повторяют");
+
+    let afresh = &bench.engine.works.tools().afresh;
+    afresh.service("sound.listen");
+    bench.edits_beside(60);
+    bench.is_asked_about_now();
+    assert_eq!(bench.begun().len(), 3, "просили другую службу");
+    afresh.service(STOCK);
+    bench.until("второй попытки", |stock| {
+        stock.begun.lock().unwrap().len() == 6
+    });
+    afresh.all();
+    bench.until("третьей", |stock| {
+        stock.begun.lock().unwrap().len() == 9
+    });
+    bench.edits_beside(61);
+    bench.is_asked_about_now();
+    assert_eq!(bench.begun(), named(&all.repeat(3)));
+}
+
+/// Клипов сто, а работа одна: остальных нет даже в очереди. Кончилась — следующую выбирают заново, и человек к тому мигу мог смотреть уже на другое.
+#[test]
+fn a_hundred_things_are_not_a_hundred_orders() {
+    let bench = Bench::stocking(100);
+    bench.stock().holds.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    bench.until("первого", |stock| {
+        !stock.begun.lock().unwrap().is_empty()
+    });
+    for number in 1..10 {
+        bench.edits_beside(number);
+        bench.is_asked_about_now();
+    }
+    assert!(
+        bench.host.start_next_job(&[STOCK]).is_none(),
+        "в очереди стоит лишнее"
+    );
+    assert_eq!(bench.begun(), named(&["voice"]));
+    // Начатое, до которого больше нет дела, бросают, а за нужное берутся.
+    bench.stock().urgent.lock().unwrap().push("clip-42");
+    bench.edits_beside(10);
+    bench.until("другого", |stock| {
+        stock.begun.lock().unwrap().len() == 2
+    });
+    assert_eq!(bench.begun(), named(&["voice", "clip-42"]));
+    assert_eq!(*bench.stock().left.lock().unwrap(), named(&["voice"]));
+    // Брошенное сделанным не считают: дойдёт очередь — возьмутся снова.
+    bench.stock().urgent.lock().unwrap().clear();
+    bench.stock().holds.store(false, Ordering::SeqCst);
+    bench.until("всех", |stock| stock.begun.lock().unwrap().len() == 102);
+    let mut names = bench.begun().split_off(2);
+    assert_eq!(names[0], "voice");
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 100, "что-то сделали дважды");
+}
+
+/// Открыли другой проект: прежнее бросили, и то же имя в новом — другое дело. Клип убрали — убрали и работу о нём.
+#[test]
+fn another_project_begins_from_nothing() {
+    let bench = Bench::stocking(1);
+    bench.opens_stock();
+    bench.until("двух дел", |stock| {
+        stock.begun.lock().unwrap().len() == 2
+    });
+    bench.host.open(Opened::new(film_of(1))).unwrap();
+    bench.until("ещё двух", |stock| {
+        stock.begun.lock().unwrap().len() == 4
+    });
+
+    bench.stock().holds.store(true, Ordering::SeqCst);
+    bench.host.open(Opened::new(film_of(0))).unwrap();
+    bench.until("пятого", |stock| {
+        stock.begun.lock().unwrap().len() == 5
+    });
+    let document = bench.document();
+    let clip = document.tracks()[0].clips()[0].id();
+    bench.person(EditorCommand::DeleteClips {
+        clips: vec![clip],
+        gap: GapPolicy::Close,
+        links: LinkPolicy::IgnoreLinks,
+    });
+    bench.until("ухода", |stock| stock.left.lock().unwrap().len() == 1);
+    bench.edits_beside(1);
+    bench.is_asked_about_now();
+    assert_eq!(bench.begun().len(), 5);
+}
+
+/// Служба падает, решая, чего ей не хватает. Остальных это не касается, а её до следующего проекта не спрашивают: упала бы после каждой правки.
+#[test]
+fn a_service_that_cannot_decide_is_left_alone() {
+    let bench = Bench::stocking(1);
+    bench.stock().is_cursed.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    bench.until("вопроса", |stock| {
+        stock.asked.load(Ordering::SeqCst) == 1
+    });
+    for number in 1..20 {
+        bench.edits_beside(number);
+    }
+    let usual = bench.relink(fake::voice().to_str().unwrap());
+    let usual = bench.orders(bench.owner, relink::RELINK, usual);
+    assert!(matches!(bench.ended(usual), JobState::Done { .. }));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(bench.stock().asked.load(Ordering::SeqCst), 1);
+    bench.stock().is_cursed.store(false, Ordering::SeqCst);
+    bench.host.open(Opened::new(film_of(1))).unwrap();
+    bench.until("двух дел", |stock| {
+        stock.begun.lock().unwrap().len() == 2
+    });
+}
+
+/// Рук не было, и заказ не взяли. Вернулись — о деле вспоминают без новой правки, и неудачей оно не считается.
+#[test]
+fn a_thing_nobody_could_do_is_not_forgotten() {
+    let bench = Bench::stocking(0);
+    bench.host.turn_away_jobs(&[STOCK], &row::without_hands());
+    bench.opens_stock();
+    bench.is_asked_about_now();
+    bench.edits_beside(1);
+    bench.is_asked_about_now();
+    assert!(bench.begun().is_empty());
+    bench.host.take_jobs_again(&[STOCK]);
+    bench.until("дела", |stock| stock.begun.lock().unwrap().len() == 1);
+}
+
+/// Тянут ползунок, и правки идут одна за другой. Спрашивают не о каждой: накопившееся за круг — один вопрос.
+#[test]
+fn a_stream_of_edits_is_one_question() {
+    let bench = Bench::stocking(500);
+    bench.stock().holds.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    bench.is_asked_about_now();
+    let before = bench.stock().asked.load(Ordering::SeqCst);
+    for number in 1..=400 {
+        bench.edits_beside(number);
+    }
+    bench.is_asked_about_now();
+    let asked = bench.stock().asked.load(Ordering::SeqCst) - before;
+    assert!(asked < 200, "{asked} вопросов на 400 правок");
+}
+
+/// Круг идёт после каждой правки, и на трёх тысячах клипов человек не должен его замечать. Предел здесь сторожит от случайного квадрата, а настоящие числа
+/// печатаются: `cargo test a_round_over_three_thousand_clips -- --nocapture`.
+#[test]
+fn a_round_over_three_thousand_clips_is_cheap() {
+    let clips = 3_000;
+    let bench = Bench::stocking(clips);
+    let stock = Arc::<Stock>::default();
+    stock.is_open.store(true, Ordering::SeqCst);
+    let staff = ClientSettings::default().staff();
+    let service = Arc::new(Of(Stocking(Arc::clone(&stock))));
+    let mut follower = standing::Follower::of(service, &staff);
+    // Делать нечего — самый дорогой круг: пройти надо по всем.
+    let names = (0..clips).map(|number| format!("clip-{number}"));
+    follower.has_done(names.chain(["voice".to_owned()]));
+    let tools = bench.engine.works.tools();
+    let mut rounds: Vec<Duration> = Vec::new();
+    for number in 0..40 {
+        bench.edits_beside(number);
+        let began = Instant::now();
+        let open = bench.host.everywhere();
+        let now = standing::Situation {
+            open: &open,
+            settings: &tools.settings.now(),
+            tools,
+        };
+        follower.ask(&bench.host, &now, &staff.silence);
+        rounds.push(began.elapsed());
+    }
+    rounds.sort();
+    let usual = rounds[rounds.len() / 2];
+    eprintln!(
+        "круг по {clips} клипам: {usual:?}, самый долгий {:?}",
+        rounds[rounds.len() - 1]
+    );
+    assert!(stock.begun.lock().unwrap().is_empty());
+    assert!(usual < Duration::from_millis(100), "{usual:?}");
+}
+
+/// Закрываясь, программа не заводит нового и службу, занятую впрок, не ждёт.
+#[test]
+fn nothing_is_begun_at_the_end() {
+    let mut bench = Bench::stocking(3);
+    bench.stock().holds.store(true, Ordering::SeqCst);
+    bench.opens_stock();
+    bench.until("первого", |stock| {
+        !stock.begun.lock().unwrap().is_empty()
+    });
+    let began = Instant::now();
+    bench.engine.close();
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert_eq!(bench.begun().len(), 1);
+}

@@ -6,13 +6,15 @@ use crate::{
     engine::{automation::Hearing, ports::Workshop, provider::examine_until},
     media::{MediaPath, SourceReport},
     model::time::Time,
+    workspace::{SettingsHome, WorkspaceSettings},
 };
 use document::file_stamp::FileStamp;
-use kernel::ProjectTurn;
+use kernel::{ProjectTurn, Waker};
 use media_engine::error::EngineError;
 use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 /// Читает, что лежит в файле, пока ответа ждут. Зовут в потоке работ: файл бывает и на медленном диске. Шаги спрашивают на каждом куске: так чтение и
@@ -21,7 +23,7 @@ pub type Examine =
     Arc<dyn Fn(&MediaPath, Steps) -> Result<Examined, EngineError> + Send + Sync + 'static>;
 
 /// Каким файл застали, когда за него взялись.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileLook {
     path: PathBuf,
     /// `None` — такого файла нет.
@@ -29,11 +31,15 @@ pub struct FileLook {
 }
 
 impl FileLook {
-    fn at(path: PathBuf) -> Self {
+    pub(super) fn at(path: PathBuf) -> Self {
         Self {
             stamp: FileStamp::at(&path),
             path,
         }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Тот ли это ещё файл. Смотрит на диск, поэтому зовут из потока работ.
@@ -82,6 +88,80 @@ pub struct Tools {
     pub attention: Attention,
     /// Черновики файлов, которые службы пишут.
     pub drafts: DraftBook,
+    /// Настройки человека. Просьба называет числа сама, а отсюда берут то, чего она не назвала, и всё для работ, о которых никто не просил.
+    pub settings: Choices,
+    /// Велит службам взяться за дело заново.
+    pub afresh: Afresh,
+}
+
+/// Настройки программы, какими они стали к этому мигу. У окна и у службы без окна они одни и те же.
+#[derive(Clone)]
+pub struct Choices(Arc<dyn Fn() -> Arc<WorkspaceSettings> + Send + Sync>);
+
+impl Choices {
+    pub fn of(home: &SettingsHome) -> Self {
+        let home = home.clone();
+        Self(Arc::new(move || home.now()))
+    }
+
+    /// Те, с которых программа начинает.
+    pub fn usual() -> Self {
+        let usual = Arc::<WorkspaceSettings>::default();
+        Self(Arc::new(move || Arc::clone(&usual)))
+    }
+
+    pub fn now(&self) -> Arc<WorkspaceSettings> {
+        (self.0)()
+    }
+}
+
+/// Служба помнит, за что бралась сама и чем это кончилось. Здесь ей говорят забыть: кеш очистили, и готового больше нет, или человек просит попробовать снова.
+#[derive(Clone, Default)]
+pub struct Afresh(Arc<Mutex<Told>>);
+
+#[derive(Default)]
+struct Told {
+    all: u64,
+    each: HashMap<String, u64>,
+    waker: Option<Waker>,
+}
+
+impl Afresh {
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Всем службам: готовое пропало с диска.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn all(&self) {
+        let mut told = self.told();
+        told.all += 1;
+        told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Одной, по имени её действия.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn service(&self, action: &str) {
+        let mut told = self.told();
+        *told.each.entry(action.to_owned()).or_default() += 1;
+        told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Сколько раз это говорили такой службе.
+    pub(super) fn told_to(&self, action: &str) -> u64 {
+        let told = self.told();
+        told.all + told.each.get(action).copied().unwrap_or(0)
+    }
+
+    pub(super) fn wakes(&self, waker: Waker) {
+        self.told().waker = Some(waker);
+    }
 }
 
 /// Что программа уже услышала в файлах открытого проекта: слушать их второй раз долго. Делятся этим окно, которое слушает ради формы волны, и

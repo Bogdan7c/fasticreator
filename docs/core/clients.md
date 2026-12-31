@@ -574,7 +574,7 @@ allow_minutes = 60     # на сколько разрешает средняя �
 рассказывать о переменах окна и о самом ходе показа). Там же — сколько работ одного рода службы делают разом:
 `files_at_once = 1`, `downloads_at_once = 3`, `sounds_at_once = 1`, `networks_at_once = 1`, `helpers_at_once = 1`; сколько секунд такой работе можно
 молчать: `files_silent_seconds = 30`, `downloads_silent_seconds = 90`, `sounds_silent_seconds = 60`, `networks_silent_seconds = 120`,
-`helpers_silent_seconds = 60`, от 1 до 86400. Долгую работу это не обрывает: считают не время, а молчание. `stuck_seconds = 10` — сколько ждать
+`helpers_silent_seconds = 60`, `ahead_silent_seconds = 60` (то, что готовят впрок), от 1 до 86400. Долгую работу это не обрывает: считают не время, а молчание. `stuck_seconds = 10` — сколько ждать
 работу, которой велели остановиться, а `stuck_replaced = 4` — скольких зависших разом заменять новыми потоками. Новые числа действуют после
 перезапуска.
 

@@ -3,7 +3,7 @@
 use super::{
     ClientSettings,
     works::{
-        DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
+        Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
     },
 };
@@ -66,6 +66,8 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
+            settings: Choices::usual(),
+            afresh: Default::default(),
         };
         Ok(Self::new(tools, desk, &limits))
     }

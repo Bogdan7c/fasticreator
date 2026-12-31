@@ -122,6 +122,93 @@ fn a_mark_that_is_ahead_of_its_file_survives_a_sweep() {
     assert_eq!(marks(&place), 0, "мёртвая пометка ни о чём");
 }
 
+/// Пометку пишут в два приёма: рядом и на место. Недописанную не примет за готовую ни уборка, ни повтор того же заказа, своя она или соседская: у того, кто
+/// её пишет, пропал бы файл из-под рук. А после мёртвого запуска её убирают.
+#[test]
+fn a_mark_still_being_written_is_nobody_elses() {
+    let place = Place::new("half-mark");
+    let (book, neighbour) = (place.book(), place.book());
+    let draft = book.draft(by_content(&place), "soon").unwrap();
+    let mark = book.mark("soon", draft.path(), &place.piece(1)).unwrap();
+    let made = place.book_folder().join("made");
+    let whole = std::fs::read_dir(&made).unwrap().next().unwrap().unwrap();
+    let mut half = whole.path().into_os_string();
+    mark.erase();
+    half.push(format!(".{}.0.tmp", std::process::id()));
+    let half = std::path::PathBuf::from(half);
+    std::fs::write(&half, b"{\"place\":").unwrap();
+    for own in [&book, &neighbour] {
+        own.sweep();
+        assert!(own.made_before("soon").is_none());
+        assert!(half.exists(), "пометку увели из-под рук");
+    }
+    drop((draft, book));
+    neighbour.sweep();
+    assert!(!half.exists(), "от мёртвого осталась половина пометки");
+}
+
+/// Номера процессов повторяются, а черновики двух запусков в одной папке — никогда: иначе второй получил бы отказ, а уборка первого стёрла бы живое.
+#[test]
+fn drafts_of_two_runs_never_share_a_name() {
+    let place = Place::new("two-runs");
+    let books = [place.book(), place.book()];
+    let drafts = books.each_ref().map(|book| {
+        let draft = book.draft(drafts::Place::Exactly(place.piece(1)), "same");
+        draft.map_err(|refusal| refusal.reason).unwrap()
+    });
+    assert_ne!(drafts[0].path(), drafts[1].path());
+}
+
+/// Заменяют только с согласия, и согласие — на тот файл, который там лежал. Пока писали новый, прежний поправили или на пустое место положили другой — чужое цело, а
+/// черновика не остаётся. Права заменённого прежние.
+#[test]
+fn only_the_file_agreed_on_is_replaced() {
+    for (case, (was, becomes)) in [
+        (Some("old"), None),
+        (None, None),
+        (Some("old"), Some("edited by hand")),
+        (None, Some("somebody else's")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let place = Place::new(&format!("over-{case}"));
+        let book = place.book();
+        let target = place.piece(1);
+        if let Some(was) = was {
+            std::fs::write(&target, was).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let private = std::fs::Permissions::from_mode(0o600);
+                std::fs::set_permissions(&target, private).unwrap();
+            }
+        }
+        let draft = book.draft(drafts::Place::over(target.clone()), "over");
+        let draft = draft.unwrap();
+        std::fs::write(draft.path(), "new").unwrap();
+        if let Some(becomes) = becomes {
+            std::fs::write(&target, becomes).unwrap();
+        }
+        let placed = Box::new(draft.seal().unwrap()).publish();
+        let expected = becomes.unwrap_or("new");
+        assert_eq!(placed.is_ok(), becomes.is_none(), "случай {case}");
+        match placed {
+            // Даже брошенный остаётся: прежнего не вернуть, и убрать его значило бы оставить человека ни с чем.
+            Ok(placed) => drop(placed),
+            Err(refusal) => assert_eq!(reason(&refusal), reasons::PLACE_TAKEN),
+        }
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), expected);
+        #[cfg(unix)]
+        if was.is_some() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "права стали другими");
+        }
+        assert_eq!((place.files().len(), marks(&place)), (1, 0));
+    }
+}
+
 /// Две работы сделали одно и то же, и файл у них один. Он исчезает, только если не принят ни у одной, в каком бы порядке ни решали.
 #[test]
 fn a_file_two_works_wait_for_goes_only_when_both_are_refused() {
@@ -154,7 +241,7 @@ fn drafts_of_a_crashed_run_are_swept() {
     let crashed = book.join("1-1-0");
     std::fs::create_dir_all(&crashed).unwrap();
     std::fs::write(crashed.join("lock"), b"").unwrap();
-    let left = place.folder().join(".fasticreator-draft-1-0.dat");
+    let left = place.folder().join(".fasticreator-draft-1-1-0-0.dat");
     std::fs::write(&left, b"half").unwrap();
     std::fs::write(crashed.join("0"), left.to_str().unwrap()).unwrap();
     let film = place.folder().join("film.mp4");
@@ -163,6 +250,8 @@ fn drafts_of_a_crashed_run_are_swept() {
     let alive = place.book();
     let held = alive.draft(drafts::Place::Exactly(place.piece(7)), "alive");
     let held = held.unwrap();
+    // Номер процесса система отдала снова, и запись мёртвого указывает на живой черновик.
+    std::fs::write(crashed.join("2"), held.path().to_str().unwrap()).unwrap();
 
     let _bench = place.bench();
     let deadline = Instant::now() + PATIENCE;
@@ -191,7 +280,7 @@ fn half_of_the_files_is_not_left() {
     };
     let both = vec![ready(1), ready(2)];
     std::fs::write(place.piece(2), b"mine").unwrap();
-    let placed = drafts::publish(both, || Ok(()));
+    let placed = drafts::publish(both, || Ok(()), || ());
     let Err(kernel::NotPublished::Refused(refusal)) = placed else {
         panic!("место было занято");
     };

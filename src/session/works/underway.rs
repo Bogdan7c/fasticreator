@@ -11,11 +11,13 @@ use kernel::{
 };
 use protocol::{InputVersions, JobId, Refusal, RefusalCode, Revision, Right, VariantId};
 use std::{
+    collections::HashMap,
     process::Command,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    thread::{self, ThreadId},
     time::{Duration, Instant},
 };
 
@@ -63,8 +65,8 @@ pub struct Underway<'a> {
     inputs: &'a Inputs<'a>,
     looked: Mutex<Looked>,
     is_outdated: AtomicBool,
-    /// Слышит только об этой работе.
-    ear: Mutex<Ear>,
+    /// Слышат только об этой работе. У каждого её потока ухо своё: с общим спящий держал бы его под замком, и второй проспал бы «Стоп».
+    ears: Mutex<HashMap<ThreadId, Ear>>,
     pulse: Pulse,
 }
 
@@ -83,7 +85,7 @@ impl<'a> Underway<'a> {
         inputs: &'a Inputs<'a>,
     ) -> Self {
         Self {
-            ear: Mutex::new(run.ear()),
+            ears: Mutex::new(HashMap::from([(thread::current().id(), run.ear())])),
             pulse: run.pulse(),
             host,
             run,
@@ -175,7 +177,8 @@ impl<'a> Underway<'a> {
     /// пока оно вставало, — об этом скажет следующий вопрос.
     pub fn publish(&self, drafts: Vec<Box<dyn Draft>>) -> Result<(), Refusal> {
         own_files(self.host, self.run, &drafts);
-        let done = drafts::publish(drafts, || self.host.begin_publishing(self.run, self.inputs));
+        let begin = || self.host.begin_publishing(self.run, self.inputs);
+        let done = drafts::publish(drafts, begin, || self.run.placed_one());
         match done {
             Err(NotPublished::Outdated) => {
                 self.leave_outdated();
@@ -244,10 +247,24 @@ impl<'a> Underway<'a> {
         self.wait_for_news_within(ASLEEP);
     }
 
-    pub(super) fn wait_for_news_within(&self, at_most: Duration) {
-        if !self.should_stop() {
-            lock(&self.ear).wait_for_news(at_most);
-        }
+    /// То же, но не дольше. `false` — вышел срок, и никто не звонил.
+    pub(super) fn wait_for_news_within(&self, at_most: Duration) -> bool {
+        self.should_stop() || self.sleep(at_most)
+    }
+
+    fn sleep(&self, at_most: Duration) -> bool {
+        let here = thread::current().id();
+        let ear = lock(&self.ears).remove(&here);
+        let (ear, has_news) = match ear {
+            Some(mut ear) => {
+                let has_news = ear.wait_for_news(at_most);
+                (ear, has_news)
+            }
+            // Здесь этот поток ещё не спал, и звонил ли кто-нибудь до сих пор, ему не узнать: пусть сперва посмотрит на дело.
+            None => (self.run.ear(), true),
+        };
+        lock(&self.ears).insert(here, ear);
+        has_news
     }
 
     /// Спит, пока видеокарту не станет можно занять надолго: показ и экспорт кончились, а рука спокойна дольше `pause`. Работа тем временем
@@ -272,7 +289,7 @@ impl<'a> Underway<'a> {
                 return is_ours && !self.should_stop();
             };
             is_paused = is_paused || self.host.pause_job(self.run).is_ok();
-            lock(&self.ear).wait_for_news(asleep);
+            self.sleep(asleep);
         }
     }
 

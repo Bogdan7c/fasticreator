@@ -7,7 +7,8 @@ use common::{
     allow,
     cut::{Cut, desk_with_cuts},
     desk::{
-        Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, settings, turn,
+        Client, Desk, MAIN, capability, clips, everything, fade, film, mark, opened, package,
+        settings, turn,
     },
 };
 use document::{
@@ -127,6 +128,7 @@ fn finish_with(
         &JobEdit {
             place: Address::MAIN,
             while_in_hand,
+            completes: None,
             told: &|_| Map::from_iter([("share".to_owned(), json!(0.4))]),
             inputs: &|document: &Project, _: &Knowledge| opacity_of(document, clip),
             commands,
@@ -375,6 +377,92 @@ fn a_result_beside_the_gesture_survives_escape() {
     assert_eq!(opacity(&desk), DIMMED as f32);
 }
 
+/// Клип положили, а приглушили его потом: заказчик назвал версию, которой кончилась его правка, и одна отмена снимает обе. Но дописывают только свою и только
+/// последнюю в этой ветке. Поправил кто-то ещё, прежнюю уже отменили, версия оказалась чужой правкой или заказчик снова ведёт рукой — итог всё равно выходит,
+/// просто отмена у него своя.
+#[test]
+fn a_result_may_complete_the_edit_it_belongs_to() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Between {
+        Nothing,
+        ElsewhereInAnotherBranch,
+        SomebodyEdited,
+        EditedByTheCustomer,
+        TakenBack,
+        InHand,
+        NamedAnEditOfAnother,
+    }
+    use Between::*;
+    for between in [
+        Nothing,
+        ElsewhereInAnotherBranch,
+        SomebodyEdited,
+        EditedByTheCustomer,
+        TakenBack,
+        InHand,
+        NamedAnEditOfAnother,
+    ] {
+        let (desk, _) = desk();
+        let (ann, bob) = (desk.editor("ann"), desk.editor("bob"));
+        let clip = clips(&desk.document())[0].clone();
+        let branch = (between == ElsewhereInAnotherBranch).then(|| ann.branch("beside"));
+        let (before, branched) = (desk.document(), desk.revision());
+        ann.send("drop", vec![mark(1.0)]).unwrap();
+        let own = desk.revision();
+        order(&ann, "dim", json!({}));
+        let run = start(&desk);
+        match between {
+            Nothing => {}
+            ElsewhereInAnotherBranch => {
+                let edit = package("beside", branched, vec![mark(2.0)]);
+                let place = protocol::Place::root(branch.unwrap());
+                bob.edit(Edit { place, ..edit }).unwrap();
+            }
+            SomebodyEdited | NamedAnEditOfAnother => {
+                bob.send("beside", vec![mark(2.0)]).unwrap();
+            }
+            EditedByTheCustomer => {
+                ann.send("next", vec![mark(2.0)]).unwrap();
+            }
+            TakenBack => {
+                ann.undo("back", own).unwrap();
+            }
+            InHand => {
+                ann.begin(1).unwrap();
+                ann.show(1, 1, vec![turn(&clip, 5.0)]).unwrap();
+            }
+        }
+        let named = if between == NamedAnEditOfAnother {
+            desk.revision()
+        } else {
+            own
+        };
+        let last = desk.document();
+        let dim = first_clip(&last);
+        let finished = desk.host.finish_job_editing(
+            run,
+            &JobEdit {
+                place: Address::MAIN,
+                while_in_hand: WhileInHand::GoesBeside,
+                completes: Some(named),
+                told: &|_| Map::new(),
+                inputs: &|document: &Project, _: &Knowledge| opacity_of(document, dim),
+                commands: &|batch: &mut Batch| Ok(batch.take(dimmed(dim)).map(drop)?),
+            },
+        );
+        assert_eq!(settled(finished), Settled::Accepted, "{between:?}");
+        assert_eq!(opacity(&desk), DIMMED as f32, "{between:?}");
+        if between == InHand {
+            let gesture = GestureId(1);
+            ann.ask(Request::Gesture(GestureStep::Cancel { gesture }));
+        }
+        ann.undo("undo", desk.revision()).unwrap();
+        let is_joined = matches!(between, Nothing | ElsewhereInAnotherBranch);
+        let expected = if is_joined { &before } else { &last };
+        assert_eq!(desk.document(), *expected, "{between:?}");
+    }
+}
+
 /// Программа заканчивает или человек расстаётся с проектом: готовое не выходит, но и не пропадает. Остались — выйдет.
 #[test]
 fn nothing_comes_out_behind_the_last_save() {
@@ -527,6 +615,7 @@ fn answers_between_the_two_locks_are_an_input_too() {
             &JobEdit {
                 place: Address::MAIN,
                 while_in_hand: WhileInHand::Waits,
+                completes: None,
                 told: &|_| Map::new(),
                 inputs: &inputs,
                 commands: &|batch: &mut Batch| Ok(batch.take(dimmed(clip)).map(drop)?),

@@ -124,6 +124,7 @@ fn hand_in(desk: &Desk, run: JobRun, path: &str) -> Settled {
         &JobEdit {
             place: Address::MAIN,
             while_in_hand: WhileInHand::GoesBeside,
+            completes: None,
             told: &|document| Map::from_iter([("path".to_owned(), json!(path_of(document)))]),
             inputs: &inputs,
             commands: &|batch: &mut Batch| {

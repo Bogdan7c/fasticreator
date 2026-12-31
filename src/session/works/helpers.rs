@@ -107,24 +107,39 @@ impl Leader {
 
 /// Помощники одной работы. Держит их служба, а ряд знает, кого убить.
 #[derive(Default)]
-pub(super) struct Helpers(Mutex<Vec<Weak<Group>>>);
+pub(super) struct Helpers(Mutex<Known>);
+
+#[derive(Default)]
+struct Known {
+    groups: Vec<Weak<Group>>,
+    /// Работа кончена, и новых ей не заводят: поток мог не услышать этого и просить следующего.
+    is_over: bool,
+}
 
 impl Helpers {
-    fn known(&self) -> MutexGuard<'_, Vec<Weak<Group>>> {
+    fn known(&self) -> MutexGuard<'_, Known> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn start(&self, command: &mut Command) -> io::Result<Helper> {
-        let helper = Helper::start(command)?;
+        // Под замком: иначе помощник родился бы сразу после того, как всех убили.
         let mut known = self.known();
-        known.retain(|own| own.strong_count() > 0);
-        known.push(Arc::downgrade(&helper.group));
+        if known.is_over {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let helper = Helper::start(command)?;
+        known.groups.retain(|own| own.strong_count() > 0);
+        known.groups.push(Arc::downgrade(&helper.group));
         Ok(helper)
     }
 
-    /// Убивает всех, кто ещё работает. `false` — никого и не было.
+    /// Убивает всех, кто ещё работает, и больше не заводит. `false` — никого и не было.
     pub fn kill_all(&self) -> bool {
-        let known: Vec<_> = self.known().drain(..).collect();
+        let known: Vec<_> = {
+            let mut known = self.known();
+            known.is_over = true;
+            known.groups.drain(..).collect()
+        };
         let alive = known.iter().filter_map(Weak::upgrade);
         alive.map(|group| group.kill()).count() > 0
     }

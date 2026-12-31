@@ -15,7 +15,10 @@ use crate::{
     bell::Ear,
     events::News,
     hub::Hub,
-    jobs::{JobOrder, JobRun, NotPublished, Outcome, PROJECT_INPUT, Report, ResultIs, Settled},
+    jobs::{
+        JobOrder, JobRun, NotPublished, Outcome, PROJECT_INPUT, Report, ResultIs, Settled,
+        Unawaited,
+    },
     limits::{HubLimits, SessionLimits},
     reasons, record,
     rights::{RealPath, Rights},
@@ -43,7 +46,7 @@ use std::{
 
 /// Полная власть над сессией. Есть она только у программы, которая сессию завела.
 #[derive(Clone)]
-pub struct Host(Session);
+pub struct Host(pub(super) Session);
 
 /// Почему чужих правок сейчас не берут.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,6 +184,7 @@ impl Inside {
         let former = main.editor.open(opening);
         self.spent.leave(former);
         self.enter_world(project, planted, now);
+        self.hub.ring_for_followers();
         record::opened(self.branches.main().revision());
     }
 
@@ -204,6 +208,7 @@ impl Inside {
             self.spent.leave(former);
         }
         self.spent.leave(knowledge);
+        self.hub.ring_for_followers();
     }
 }
 
@@ -603,9 +608,9 @@ impl Host {
 
     /// Исполнитель, которому велено остановиться, не отвечает: чтение зависло вместе с диском. Работа кончается без него, а то, что он
     /// принесёт позже, никому уже не нужно. С работой, которой останавливаться не велели, ничего не делает.
-    pub fn stop_waiting_for_job(&self, job: JobId) {
+    pub fn stop_waiting_for_job(&self, job: JobId) -> Unawaited {
         self.0
-            .within(|inside, now| inside.hub.stop_waiting_for_job(job, now));
+            .within(|inside, now| inside.hub.stop_waiting_for_job(job, now))
     }
 
     /// Упало ли ядро под замком: править такой проект нельзя, пока его не откроют заново.

@@ -277,6 +277,41 @@ fn a_publication_that_hangs_does_not_hold_the_row() {
     bench.moves.open();
 }
 
+/// Файлов много, и едут они дольше, чем ждут зависшего. Но зависает файл, а не переезд: пока они встают один за другим, работу не бросают.
+#[test]
+fn a_long_move_of_many_files_is_not_a_hang() {
+    let place = Place::new("many");
+    let bench = place.bench_of(impatient);
+    bench.ready.open();
+    let mut input = place.input(&["together"]);
+    input["pieces"] = json!(6);
+    input["takes"] = json!(350);
+    let job = bench.orders(bench.owner, "file.write", input);
+    let state = bench.ended(job);
+    assert!(matches!(state, JobState::Done { .. }), "{state:?}");
+    assert_eq!(place.files().len(), 6);
+}
+
+/// Программа заканчивает: один поток завис, и ожидание его съело всё время на прощание. Готовое, которое не приняли, всё равно убрано раньше, чем программа
+/// ушла: другого случая убрать его не будет.
+#[test]
+fn what_was_not_accepted_is_removed_before_the_exit() {
+    let place = Place::new("at-exit");
+    let mut bench = place.bench();
+    bench.host.refuse_edits(NoEdits::Parting);
+    bench.ready.open();
+    let mut input = place.input(&["together", "relinks"]);
+    input["pieces"] = json!(300);
+    let held = bench.orders(bench.owner, "file.write", input);
+    bench.orders(bench.owner, "sound.ignore", json!({}));
+    bench.ignores.wait_for_work();
+    assert!(is_running(&bench.job(held).state));
+    assert_eq!(place.files().len(), 300);
+    bench.engine.close();
+    assert_eq!(place.files(), Vec::<String>::new());
+    bench.ignores.open();
+}
+
 /// Папку для файла не завести: работа кончается причиной, и путей в ней нет.
 #[test]
 fn a_file_that_can_not_be_written_is_an_honest_refusal() {

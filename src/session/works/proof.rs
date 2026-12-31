@@ -5,10 +5,13 @@
 //! назвала. Списка полей здесь нет: их называет сам формат файла.
 //!
 //! Служба даёт только монтаж и просьбу ([`Trial`]), а зовут проверку у каждой из [`super::all`] сами.
+//!
+//! У той, что берётся за дело сама, сверяют и ключи: вход у дела прежний, а ключ стал другим — после каждой правки его заказывали бы заново, и неудачное тоже.
 use super::{
     craft::{About, Asking, Craft, End, Inputs, Made},
     fake::{self, NoCard},
     helpers::Helpers,
+    standing::Situation,
     tools::Tools,
     underway::{Desk, Underway},
 };
@@ -24,10 +27,10 @@ use document::{
     editor::{Basis, Batch, Rehearsal},
     project_file::{Variation, variations},
 };
-use kernel::{Asked, Frozen, Host, JobOrder, NotMade, Opened};
-use protocol::{InputVersions, OperationId, Priority, Refusal, Value, VariantId};
+use kernel::{Asked, Everywhere, Frozen, Host, JobOrder, NotMade, Opened, ProjectTurn};
+use protocol::{InputVersions, OperationId, Priority, Refusal, Revision, Value, VariantId};
 use serde_json::Map;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 /// На чём проверять службу.
 pub enum Trial {
@@ -73,6 +76,7 @@ pub fn prove<Own: Craft>(service: &Own) {
     assert_eq!(own.about, About::Project, "{}", own.id);
     let lab = Lab::of(&stage);
     let known = Knowledge::default();
+    prove_keys(service, &stage);
     let (original, others) = variations(&stage.film).unwrap();
     assert!(others.len() > 10, "{}: менять в монтаже нечего", own.id);
     let read = |variation: &Variation| variation.document().unwrap();
@@ -105,6 +109,63 @@ pub fn prove<Own: Craft>(service: &Own) {
         "{} читает это, а входом не называет:\n{}",
         own.id,
         forgotten.join("\n")
+    );
+}
+
+/// Падает, если ключ дела стал другим, а входы у него прежние.
+pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
+    let known = Knowledge::default();
+    let (original, others) = variations(&stage.film).unwrap();
+    let open = |document: Project, revision| Everywhere {
+        project: ProjectTurn::FIRST,
+        shown: VariantId::MAIN,
+        documents: vec![Frozen {
+            document,
+            knowledge: known.clone(),
+            variant: VariantId::MAIN,
+            revision: Revision(revision),
+            project: ProjectTurn::FIRST,
+        }],
+        awaited: Vec::new(),
+    };
+    let settings = stage.tools.settings.now();
+    let first = open(original.document().unwrap(), 1);
+    let now = Situation {
+        open: &first,
+        settings: &settings,
+        tools: &stage.tools,
+    };
+    let inputs = |errand: &Own::Errand, document: &Project| {
+        Inputs::versions(service.inputs(errand, document, &known))
+    };
+    let wanted = service.wanted(&now).into_iter();
+    let wanted = wanted.map(|own| {
+        let errand = (own.order)().errand;
+        let inputs = inputs(&errand, &first.documents[0].document);
+        (own.key, errand, inputs)
+    });
+    let wanted: Vec<_> = wanted.collect();
+    let mut fickle = Vec::new();
+    for variation in &others {
+        let varied = open(variation.document().unwrap(), 2);
+        let now = Situation {
+            open: &varied,
+            ..now
+        };
+        let keys = service.wanted(&now).into_iter();
+        let keys: HashSet<String> = keys.map(|own| own.key).collect();
+        let document = &varied.documents[0].document;
+        let same = wanted.iter();
+        let mut same = same.filter(|(_, errand, before)| inputs(errand, document) == *before);
+        if same.any(|(key, ..)| !keys.contains(key)) {
+            fickle.push(variation.field.as_str());
+        }
+    }
+    assert!(
+        fickle.is_empty(),
+        "{}: ключ меняется от того, что входом не названо:\n{}",
+        service.described().id,
+        fickle.join("\n")
     );
 }
 

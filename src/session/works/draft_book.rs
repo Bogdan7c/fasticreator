@@ -26,7 +26,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// С этого начинается имя всякого черновика. Уборка трогает только такие, что бы ни говорила пометка.
+/// С этого начинается имя всякого черновика, а дальше в нём страница его запуска и номер. Номер процесса система раздаёт снова, а страница не повторяется
+/// никогда. Уборка трогает только черновики своей страницы, что бы ни говорила пометка.
 const DRAFT: &str = ".fasticreator-draft-";
 /// Файл, замок на котором держит живая программа.
 const LOCK: &str = "lock";
@@ -182,8 +183,9 @@ impl DraftBook {
         folder: &Path,
         extension: Option<OsString>,
     ) -> Result<(PathBuf, Noted), Refusal> {
+        let page = self.page().map_err(|error| not_written(folder, &error))?;
         let number = self.next();
-        let mut name = OsString::from(format!("{DRAFT}{}-{number}", std::process::id()));
+        let mut name = OsString::from(format!("{}{number}", drafts_of(&page)));
         if let Some(extension) = extension {
             // Чем писать, многие узнают по расширению.
             name.push(".");
@@ -191,16 +193,10 @@ impl DraftBook {
         }
         let draft = folder.join(name);
         let noted = fs::create_dir_all(folder)
-            .and_then(|()| self.note(number, &draft))
+            .and_then(|()| note(&page.join(number.to_string()), &draft))
             .and_then(|noted| File::create_new(&draft).map(|_| noted));
         let noted = noted.map_err(|error| not_written(&draft, &error))?;
         Ok((draft, noted))
-    }
-
-    fn note(&self, number: u64, draft: &Path) -> io::Result<Noted> {
-        let noted = self.page()?.join(number.to_string());
-        fs::write(&noted, draft.as_os_str().as_encoded_bytes())?;
-        Ok(Noted(noted))
     }
 
     /// Папка страницы этого запуска.
@@ -266,7 +262,7 @@ impl DraftBook {
         for mark in marks.flatten() {
             let name = mark.file_name().to_str().and_then(MarkName::read);
             let Some(mark) = name
-                .filter(|name| name.order == order)
+                .filter(|name| name.order == order && !name.is_unfinished)
                 .and_then(|name| self.take_over(&mark.path(), &name))
             else {
                 continue;
@@ -298,16 +294,19 @@ impl DraftBook {
         Some(own)
     }
 
+    /// Эту ли страницу ведёт сам этот запуск.
+    fn is_own(&self, run: &str) -> bool {
+        let folder = self.0.folder.join(run);
+        let page = lock(&self.0.page);
+        page.as_ref().is_some_and(|page| page.folder == folder)
+    }
+
     /// Жива ли другая программа, которая вела эту страницу. Своя жива всегда, но за брошенное своими работами в ней уже никто не отвечает.
     fn is_alive_elsewhere(&self, run: &str) -> bool {
-        let folder = self.0.folder.join(run);
-        let is_own = lock(&self.0.page)
-            .as_ref()
-            .is_some_and(|page| page.folder == folder);
-        if is_own {
+        if self.is_own(run) {
             return false;
         }
-        match File::open(folder.join(LOCK)) {
+        match File::open(self.0.folder.join(run).join(LOCK)) {
             // Замков здесь не бывает — чья пометка, не узнать, и её не трогают.
             Ok(held) => held.try_lock().is_err(),
             Err(error) => error.kind() != io::ErrorKind::NotFound,
@@ -330,14 +329,22 @@ impl DraftBook {
     }
 
     /// Файла по пометке уже нет — нет смысла и в ней. Сам файл не трогают, каким бы лишним он ни казался. Пометку живого запуска тоже: файл, может быть,
-    /// как раз встаёт.
+    /// как раз встаёт. А ту, которую ещё пишут, — и свою.
     fn sweep_made(&self, folder: &Path) {
         let marks = fs::read_dir(folder).into_iter().flatten().flatten();
         for mark in marks {
             let path = mark.path();
-            let name = mark.file_name().to_str().and_then(MarkName::read);
+            let Some(name) = mark.file_name().to_str().and_then(MarkName::read) else {
+                // Имя не наше, и файл не наш.
+                continue;
+            };
             let is_held = lock(&self.0.held).contains(&path);
-            if is_held || name.is_some_and(|name| self.is_alive_elsewhere(&name.run)) {
+            let is_being_written = name.is_unfinished && self.is_own(&name.run);
+            if is_held || is_being_written || self.is_alive_elsewhere(&name.run) {
+                continue;
+            }
+            if name.is_unfinished {
+                remove(&path);
                 continue;
             }
             let made = fs::read(&path).ok();
@@ -349,20 +356,25 @@ impl DraftBook {
     }
 }
 
-/// Имя пометки о поставленном: `<заказ>-<запуск>-<номер>`.
+/// Имя пометки о поставленном: `<заказ>-<запуск>-<номер>`. Пишет её [`atomic_file::replace`], и пока та не дописана, за номером стоит ещё и окончание
+/// временного файла.
 struct MarkName {
     order: String,
     /// Имя страницы того запуска.
     run: String,
+    is_unfinished: bool,
 }
 
 impl MarkName {
     fn read(name: &str) -> Option<Self> {
         let (order, rest) = name.split_once('-')?;
-        let (run, _) = rest.rsplit_once('-')?;
+        let (run, last) = rest.rsplit_once('-')?;
+        let (number, ending) = last.split_once('.').unwrap_or((last, ""));
+        number.parse::<u64>().ok()?;
         Some(Self {
             order: order.to_owned(),
             run: run.to_owned(),
+            is_unfinished: !ending.is_empty(),
         })
     }
 }
@@ -398,7 +410,7 @@ fn sweep_page(folder: &Path) {
     }
     let marks = fs::read_dir(folder).into_iter().flatten().flatten();
     for mark in marks.filter(|mark| mark.file_name() != LOCK) {
-        if let Some(draft) = draft_named_in(&mark.path()) {
+        if let Some(draft) = draft_named_in(&mark.path(), &drafts_of(folder)) {
             remove(&draft);
         }
         remove(&mark.path());
@@ -407,12 +419,24 @@ fn sweep_page(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
-/// Черновик, о котором говорит пометка. Имя у него наше, иначе это не черновик, а испорченная пометка.
-fn draft_named_in(mark: &Path) -> Option<PathBuf> {
+/// С чего начинаются имена черновиков этой страницы.
+fn drafts_of(page: &Path) -> String {
+    let run = page.file_name().unwrap_or_default().to_string_lossy();
+    format!("{DRAFT}{run}-")
+}
+
+/// Записывает на странице, где лежит черновик.
+fn note(place: &Path, draft: &Path) -> io::Result<Noted> {
+    fs::write(place, draft.as_os_str().as_encoded_bytes())?;
+    Ok(Noted(place.to_owned()))
+}
+
+/// Черновик, о котором говорит пометка. Имя у него этой же страницы, иначе это не её черновик, а испорченная пометка.
+fn draft_named_in(mark: &Path, own: &str) -> Option<PathBuf> {
     let known = fs::read(mark).ok()?;
     let draft = PathBuf::from(String::from_utf8(known).ok()?);
     let name = draft.file_name()?.to_str()?;
-    name.starts_with(DRAFT).then_some(draft)
+    name.starts_with(own).then_some(draft)
 }
 
 fn order_of(made_for: &str) -> String {

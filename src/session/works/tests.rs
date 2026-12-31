@@ -7,6 +7,7 @@ mod files;
 mod hands;
 mod orders;
 mod reads;
+mod self_ordered;
 mod silence;
 mod sound;
 mod stands;
@@ -40,10 +41,11 @@ use protocol::{
 };
 use serde_json::json;
 use stands::{
-    Deaf, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stumbling, Surveying, Teaching,
+    Deaf, Doubling, Drawing, Filing, Helping, Lingering, Listening, Pondering, Stock, Stocking,
+    Stumbling, Surveying, Teaching,
 };
 use std::{
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -83,6 +85,8 @@ struct Bench {
     written: Arc<AtomicUsize>,
     /// Процессы, которые завела [`Helping`].
     processes: Arc<Mutex<Vec<u32>>>,
+    /// Чем занята [`Stocking`].
+    stock: Arc<Stock>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -105,6 +109,7 @@ impl Bench {
         let mut engine = EnginePorts::new(tools.clone(), desk, &limits);
         let mut services = all();
         services.push(Arc::new(Of(Listening)));
+        services.push(Arc::new(Of(Doubling)));
         services.push(Arc::new(Of(Stumbling::default())));
         let (thinks, draws, ignores) = (Gate::default(), Gate::default(), Gate::default());
         let drawn = Arc::<AtomicUsize>::default();
@@ -130,6 +135,8 @@ impl Bench {
         services.push(Arc::new(Of(Helping {
             processes: Arc::clone(&processes),
         })));
+        let stock = Arc::<Stock>::default();
+        services.push(Arc::new(Of(Stocking(Arc::clone(&stock)))));
         services.push(Arc::new(Of(Surveying)));
         services.push(Arc::new(Of(Teaching {
             gate: ready.clone(),
@@ -170,6 +177,7 @@ impl Bench {
             _keeper: keeper,
             written,
             processes,
+            stock,
             asked: Default::default(),
         }
     }

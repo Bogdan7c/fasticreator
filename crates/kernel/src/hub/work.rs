@@ -5,13 +5,13 @@ use crate::{
     events::{Cause, News},
     jobs::{
         Customer, Expected, Inputs, JobOrder, JobRun, NotPublished, Outcome, Report, Settled,
-        StopFlag,
+        StopFlag, Unawaited,
     },
     reasons, record,
     rights::{Need, Permit},
     time::Now,
 };
-use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
+use protocol::{ClientId, EventBody, InputVersions, Job, JobId, JobState, Refusal, RefusalCode};
 use std::path::PathBuf;
 
 impl Hub {
@@ -91,6 +91,24 @@ impl Hub {
         let id = self.jobs.add(ordered, None, None, waits_for, now.running);
         self.settle_up();
         Ok(id)
+    }
+
+    /// Своя работа ядру больше не нужна. Клиентскую здесь не трогают.
+    pub(crate) fn recall_own_job(&mut self, job: JobId, now: Now) {
+        let now = self.advance(now);
+        let own = self.jobs.find(job, now.running);
+        if own.is_ok_and(|own| own.job.owner.is_none() && !own.job.state.is_over()) {
+            // Отмену запрещают только клиентам.
+            self.jobs.recall(job, now.running);
+        }
+        self.settle_up();
+    }
+
+    pub(crate) fn job_state(&mut self, job: JobId, now: Now) -> Option<JobState> {
+        let now = self.advance(now);
+        self.settle_up();
+        let found = self.jobs.find(job, now.running).ok()?;
+        Some(found.job.state)
     }
 
     /// Следующая работа для исполнителя, который умеет `kinds`. `None` — готовых нет:
@@ -264,6 +282,7 @@ impl Hub {
     /// Исполнители этих видов вернулись.
     pub(crate) fn take_jobs_again(&mut self, kinds: &[&str]) {
         self.jobs.take_again(kinds);
+        self.ring_for_followers();
     }
 
     /// Ждут ли ещё результата этой работы. Отобрали право, по которому её заказали, или вышел его срок — уже нет: такую останавливают
@@ -282,10 +301,11 @@ impl Hub {
     }
 
     /// Исполнитель, которому велено остановиться, не отвечает: работу заканчивают без него.
-    pub fn stop_waiting_for_job(&mut self, job: JobId, now: Now) {
+    pub fn stop_waiting_for_job(&mut self, job: JobId, now: Now) -> Unawaited {
         let now = self.advance(now);
-        self.jobs.stop_waiting_for(job, now.running);
+        let ended = self.jobs.stop_waiting_for(job, now.running);
         self.settle_up();
+        ended
     }
 
     /// Отменяет свою работу, владелец — любую. Идущая работа остановится, когда это подтвердит исполнитель.

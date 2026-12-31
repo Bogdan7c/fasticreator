@@ -165,6 +165,88 @@ fn a_result_nobody_can_hand_in_ends_honestly() {
     bench.lingers.open();
 }
 
+/// Терпение к переезду вышло, а он кончился ровно между взглядом смотрителя и ядром. Работа идёт дальше, и поток остаётся при ней и под присмотром: брошенный
+/// зависал бы потом сколько угодно. Завис на следующем файле — тогда его не ждут.
+#[test]
+fn a_move_that_ended_just_in_time_is_not_abandoned() {
+    let bench = Bench::new();
+    let order = kernel::JobOrder::new("test.nobody", Priority::Interactive);
+    let job = bench.host.order_job(order).unwrap();
+    let run = bench.host.start_job(job).unwrap();
+    let staff = ClientSettings::default().staff();
+    let files = craft::Occupation::Files;
+    let crew = Crew::new(&staff, [files]);
+    let hand = crew.join(Post::Does(files));
+    crew.begin(hand, &run);
+    let nothing = |_: &Project, _: &Knowledge| Default::default();
+    let stuck_after = |since: Instant| {
+        bench.host.begin_publishing(&run, &nothing).unwrap();
+        assert!(crew.look(since).stuck.is_empty());
+        let late = since + staff.patience.wait;
+        let stuck = crew.look(late).stuck;
+        assert_eq!(stuck.len(), 1);
+        (stuck[0], late)
+    };
+    let (stuck, late) = stuck_after(Instant::now());
+    bench.host.end_publishing(&run);
+    assert!(!crew.give_up_on(&bench.host, stuck));
+    assert!(!crew.is_left(hand), "поток бросили, а работа идёт");
+    let state = bench.job(job).state;
+    assert!(is_running(&state), "{state:?}");
+    // Посреди переезда встал один файл: на следующий терпение своё.
+    bench.host.begin_publishing(&run, &nothing).unwrap();
+    assert!(crew.look(late).stuck.is_empty());
+    run.placed_one();
+    assert!(crew.look(late + staff.patience.wait).stuck.is_empty());
+    bench.host.end_publishing(&run);
+
+    let (stuck, _) = stuck_after(late + staff.patience.wait * 2);
+    assert!(crew.give_up_on(&bench.host, stuck));
+    assert!(!crew.end(hand), "его место уже чужое");
+    assert!(bench.job(job).state.is_over());
+}
+
+/// Потоки зависают и отзываются один за другим. Помнят только тех, кто есть: за долгую жизнь программы их сменилось бы без счёта.
+#[test]
+fn threads_that_left_are_forgotten() {
+    let files = ["one.wav", "two.wav", "three.wav"];
+    let disk = DeadDisk::with(&files);
+    let bench = Bench::impatient_with(1, |tools| tools.examine = disk.examine());
+    let session = bench.host.session();
+    for file in files {
+        let stuck = bench.relink(&format!("/found/{file}"));
+        let stuck = JobId(bench.taken_at_last(relink::RELINK, &stuck).0);
+        disk.wait_for_reader(file);
+        session.cancel_job(bench.owner, stuck).unwrap();
+        assert_eq!(bench.ended(stuck), JobState::Cancelled);
+        disk.wakes(file);
+    }
+    let row = bench.engine.works.row.as_ref().unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while row.heard() != row.crew().awaited().len() {
+        let (heard, here) = (row.heard(), row.crew().awaited().len());
+        assert!(Instant::now() < deadline, "помнят {heard}, а есть {here}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Одну работу делают два потока, и оба ждут новостей. «Стоп» слышат оба.
+#[test]
+fn both_threads_of_a_work_hear_the_stop() {
+    let bench = Bench::new();
+    for _ in 0..20 {
+        let double = bench.orders(bench.owner, "sound.double", json!({}));
+        bench.wait(double, "начала", is_running);
+        // Пусть оба заснут.
+        std::thread::sleep(Duration::from_millis(5));
+        let session = bench.host.session();
+        session.cancel_job(bench.owner, double).unwrap();
+        assert_eq!(bench.ended(double), JobState::Cancelled);
+        let row = bench.engine.works.row.as_ref().unwrap();
+        assert_eq!(row.crew().awaited().len(), row.crew().posts().len() + 2);
+    }
+}
+
 /// Служба упала — её работа кончилась отказом, а следующую сделает тот же поток.
 #[test]
 fn a_crashed_service_ends_only_its_own_work() {

@@ -4,12 +4,22 @@ use crate::reasons;
 use protocol::{JobId, JobState, Refusal, RefusalCode};
 use std::time::Duration;
 
+/// Согласно ли ядро кончить работу без исполнителя.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "работа, которая идёт дальше, исполнителю ещё нужна"]
+pub enum Unawaited {
+    /// Работа кончена, сейчас или раньше: исполнитель ей больше ни к чему.
+    Over,
+    /// Она идёт дальше: переезд кончился, пока на него смотрели, и останавливать её никто не велел.
+    GoesOn,
+}
+
 impl Jobs {
     /// Исполнителю велено остановиться, а он не отвечает: диск завис и держит чтение. Больше его не ждут, и работа кончается тем, чем
     /// должна была. Отзовётся позже — сдавать ему уже нечего, и флаг скажет, что дальше делать незачем.
-    pub fn stop_waiting_for(&mut self, id: JobId, now: Duration) {
+    pub fn stop_waiting_for(&mut self, id: JobId, now: Duration) -> Unawaited {
         let Some(entry) = self.active.get(&id) else {
-            return;
+            return Unawaited::Over;
         };
         let state = match &entry.stage {
             Stage::Stopping { then } => then.clone(),
@@ -20,10 +30,11 @@ impl Jobs {
             },
             // Расчёт остановил сам исполнитель: увидел, что вход устарел.
             _ if entry.signal.is_stopped() => JobState::Outdated,
-            _ => return,
+            _ => return Unawaited::GoesOn,
         };
         entry.signal.stop();
         self.settle(id, state, now);
+        Unawaited::Over
     }
 
     /// Останавливает просрочивших и замолчавших, закрывает брошенные и говорит о доле тех, о ком промолчали.

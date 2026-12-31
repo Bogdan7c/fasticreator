@@ -160,6 +160,7 @@ impl Craft for Balance {
             while_in_hand: WhileInHand::Waits,
             told: Box::new(move |_| Map::from_iter([(LOUDNESS.to_owned(), json!(loudness))])),
             // Файлы расчёт только слушал: в правке их нет.
+            completes: None,
             last_look: Box::new(|| Ok(())),
             commands: Box::new(move |batch| {
                 // Пока считали, в монтаже могли сменить то, чего не слышно: настройки ложатся на то, что есть теперь.

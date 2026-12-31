@@ -162,6 +162,7 @@ impl Craft for Relink {
                 ])
             }),
             // Проверили один файл, а поставить могли бы другой с тем же именем.
+            completes: None,
             last_look: Box::new(move || {
                 let is_same = look.is_same();
                 is_same

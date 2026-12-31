@@ -82,12 +82,31 @@ pub struct JobEdit<'a> {
     /// Монтаж, вид и формат, где команды исполняют.
     pub place: Place,
     pub while_in_hand: WhileInHand,
+    /// Версия, которой кончилась правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Правка всё ещё последняя в своей
+    /// ветке и сделал её тот же заказчик — отменяются они вместе. Иначе у итога своя отмена: отказа здесь не бывает.
+    pub completes: Option<Revision>,
     /// Что ответить заказчику вместе с итогом. Рассказывают о документе, каким он выйдет. Версию, `revision`, ядро допишет само.
     pub told: &'a dyn Fn(&Project) -> Map<String, Value>,
     /// Нынешние версии всего, что служба назвала входами. Разошлись с заказанными — считали не о том.
     pub inputs: &'a InputsNow<'a>,
     /// Собирает пакет. Зовут не один раз, поэтому собирать его надо по документу, который лежит в пакете.
     pub commands: &'a dyn Fn(&mut Batch) -> Result<(), NotMade>,
+}
+
+impl JobEdit<'_> {
+    const fn manner(&self) -> Manner {
+        Manner {
+            while_in_hand: self.while_in_hand,
+            completes: self.completes,
+        }
+    }
+}
+
+/// Как правка ложится рядом с остальными.
+#[derive(Clone, Copy)]
+struct Manner {
+    while_in_hand: WhileInHand,
+    completes: Option<Revision>,
 }
 
 /// Чем кончилась попытка сдать работу.
@@ -208,11 +227,11 @@ impl Inside {
         &mut self,
         run: &mut Option<JobRun>,
         begun: &Begun,
-        (release, while_in_hand): (Release, WhileInHand),
+        (release, manner): (Release, Manner),
         now: Now,
     ) -> Result<Step, Halt> {
         let same = match run {
-            Some(run) => self.admit_result(run, while_in_hand, now).map(drop),
+            Some(run) => self.admit_result(run, manner.while_in_hand, now).map(drop),
             None => Err(Halt::Stopped),
         };
         let Admitted {
@@ -238,7 +257,15 @@ impl Inside {
             return Ok(Step::Again);
         }
         let before = self.revision(variant)?;
-        let Ok(outcome) = self.editor(variant)?.release(ready, &signature) else {
+        // Чья запись последняя и не отменена ли она, знает сама история.
+        let completes = manner.completes == Some(before) && !self.hands.contains_key(&author);
+        let editor = self.editor(variant)?;
+        let released = if completes {
+            editor.release_completing(ready, &signature)
+        } else {
+            editor.release(ready, &signature)
+        };
+        let Ok(outcome) = released else {
             self.spent.leave((touched, told));
             return Ok(Step::Again);
         };
@@ -339,7 +366,7 @@ impl Session {
             *left -= 1;
             let release = self.prepare_result(&begun, edit)?;
             let step = self.within(|inside, now| {
-                inside.release_result(run, &begun, (release, edit.while_in_hand), now)
+                inside.release_result(run, &begun, (release, edit.manner()), now)
             })?;
             match step {
                 Step::Released => {

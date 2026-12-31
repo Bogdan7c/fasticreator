@@ -29,6 +29,8 @@ enum Manner {
     Status(&'static str),
     /// Отдаёт понемногу, чтобы успеть отменить.
     Slow,
+    /// Отвечает не сразу.
+    Thinks,
 }
 
 /// Сервер, который помнит, с какого места у него просили.
@@ -87,6 +89,9 @@ fn answer(
             "200 OK"
         }
     };
+    if manner == Manner::Thinks {
+        thread::sleep(Duration::from_millis(500));
+    }
     let body = &content[from..];
     let length = body.len();
     write!(
@@ -100,7 +105,7 @@ fn answer(
             thread::sleep(Duration::from_millis(20));
             stream.write_all(chunk)
         }),
-        Manner::Honest | Manner::ForgetsRange => stream.write_all(body),
+        Manner::Honest | Manner::ForgetsRange | Manner::Thinks => stream.write_all(body),
     }
 }
 
@@ -271,6 +276,26 @@ fn every_attempt_is_heard_even_without_a_byte() {
             "молчала попытка {attempt}: {heard:?}"
         );
     }
+}
+
+/// Сервер думает, и ни байта нет. О том, что ждут сети, скачивание говорит само: зависшим его не сочтут, сколько бы терпения ни осталось. Кончило — уже не
+/// ждёт.
+#[test]
+fn a_download_says_that_it_waits_for_the_network() {
+    let server = Server::new(content(), vec![Manner::Thinks]);
+    let model = model(&server);
+    let folder = Folder::new("thinks");
+    let store = Store::new(folder.0.clone());
+    let download = store.download(&model, || ()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !download.awaits_network() {
+        assert!(Instant::now() < deadline, "не сказало");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(download.progress().0, 0);
+    let fetched = fetched(&download).unwrap();
+    assert!(!download.awaits_network());
+    fetched.publish().unwrap();
 }
 
 /// Поток скачивания упал посреди дела. Тот, кто ждёт, узнаёт об этом, а скачанное остаётся на диске.

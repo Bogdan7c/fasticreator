@@ -2,7 +2,7 @@
 //!
 //! Всё общее — номера, очередь, отмена, доля, падения, приём правки — делает ряд ([`super::row`]). Служба говорит только о своём:
 //! что у неё просят ([`Craft::order`]), от чего зависит результат ([`Craft::inputs`]) и как его получить ([`Craft::make`]).
-use super::{drafts::Draft, underway::Underway};
+use super::{drafts::Draft, standing::Situation, underway::Underway};
 use crate::model::{
     knowledge::Knowledge,
     project::{Place, Project},
@@ -11,7 +11,8 @@ use document::editor::Batch;
 use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
-    ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Right, Value, VariantId,
+    ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
+    VariantId,
 };
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -29,20 +30,20 @@ pub enum Occupation {
     Sound,
     /// Нейросети. Сами сети считаются по очереди, одной на программу ([`Kit::neural`](crate::engine::ports::Kit::neural)), а здесь — сколько
     /// работ кормят её разом.
+    #[expect(dead_code, reason = "первой понадобится слежению")]
     Networks,
     /// Помощник в отдельном процессе: его ждут и слушают.
     Helpers,
+    /// Дело, которое готовят впрок, под своим именем: «masks». Рука у каждого такого своя и одна. Пока идёт показ, она спит и держит только себя, а не ту работу,
+    /// которой ждёт человек; и пишет в свои плёнки всегда кто-то один.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    Ahead(&'static str),
 }
 
 impl Occupation {
-    pub const ALL: [Self; 5] = [
-        Self::Files,
-        Self::Downloads,
-        Self::Sound,
-        Self::Networks,
-        Self::Helpers,
-    ];
-
     /// Имя потока.
     pub const fn name(self) -> &'static str {
         match self {
@@ -51,6 +52,7 @@ impl Occupation {
             Self::Sound => "works-sound",
             Self::Networks => "works-networks",
             Self::Helpers => "works-helpers",
+            Self::Ahead(_) => "works-ahead",
         }
     }
 }
@@ -154,6 +156,40 @@ impl<Errand> Ordered<Errand> {
             priority: Priority::Interactive,
         }
     }
+
+    /// То же, когда никто не ждёт: готовят впрок.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn ahead(frozen: Frozen, errand: Errand) -> Self {
+        Self {
+            priority: Priority::Background,
+            ..Self::about(frozen, errand)
+        }
+    }
+}
+
+/// Дело, за которое служба взялась бы сама.
+pub struct Wanted<'a, Errand> {
+    /// Из чего и как это делают, словами, которые не меняются зря: отпечаток, рецепт, номер куска. По ключу помнят, чем кончилось, и второй раз ни готового,
+    /// ни неудачного не заказывают. Ревизии документа здесь не место: одна неудача стала бы заказом после каждой правки.
+    pub key: String,
+    /// Составляет просьбу. Зовут, только когда до дела дошла очередь.
+    pub order: Box<dyn FnOnce() -> Ordered<Errand> + 'a>,
+}
+
+impl<'a, Errand> Wanted<'a, Errand> {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
+    )]
+    pub fn new(key: impl Into<String>, order: impl FnOnce() -> Ordered<Errand> + 'a) -> Self {
+        Self {
+            key: key.into(),
+            order: Box::new(order),
+        }
+    }
 }
 
 /// Собирает пакет готовой правки. Зовут её не один раз, поэтому собирать надо по документу из самого пакета.
@@ -169,6 +205,9 @@ pub type LastLook = Box<dyn Fn() -> Result<(), Refusal> + Send>;
 pub struct Edit {
     pub place: Place,
     pub while_in_hand: WhileInHand,
+    /// Правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Здесь версия, которой та кончилась, и отменятся они вместе, если
+    /// в этой ветке с тех пор никто не правил. Иначе у итога своя отмена, а не отказ.
+    pub completes: Option<Revision>,
     /// Что ответить вместе с итогом. Версию ядро допишет само.
     pub told: Told,
     /// То ли ещё на диске, что проверяли. Зовут перед каждой попыткой сдать: заказчик мог долго вести рукой.
@@ -279,6 +318,16 @@ pub trait Craft: Send + Sync + 'static {
         input: Self::Input,
         asking: &Asking<'_>,
     ) -> Result<Ordered<Self::Errand>, Refusal>;
+
+    /// Чего не хватает прямо сейчас, от нужного к менее нужному, для службы, которую никто не просит. Чего здесь не назвали, то бросают, даже если уже
+    /// считают; что назвали, а ещё не заказывали, заказывают, но не больше, чем у службы рук. Обгоняет одно дело другое — называют только его.
+    ///
+    /// Зовут после каждой перемены, в общем на всех потоке: ни диска, ни видеокарты, ни плана монтажа заново. Лежит ли готовое на полке, узнаёт
+    /// [`make`](Self::make) и сразу кончает.
+    fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, Self::Errand>> {
+        let _ = now;
+        Vec::new()
+    }
 
     /// Всё, от чего зависит результат: и в документе, и среди ответов других служб (`knowledge`). Зовут при заказе, по ходу дела и ещё раз
     /// перед приёмом. Хоть один вход стал другим, пропал или прибавился — работа кончается `outdated`, и не применяется ничего. Чего здесь

@@ -9,6 +9,7 @@
 //! | [`service`] | Служба глазами ряда: заказ и приём, одинаковые у всех |
 //! | [`underway`] | Работа, которую делают прямо сейчас, глазами службы |
 //! | [`row`], [`crew`] | Потоки, падения, зависшие, конец программы |
+//! | [`standing`] | Службы, которые берутся за дело сами |
 //! | [`clerk`] | Просьбы окна: их составляют не в его потоке |
 //! | [`tools`] | Чем службы работают |
 //! | [`drafts`] | Готовые файлы, которые ждут своего места |
@@ -49,6 +50,7 @@ mod proof;
 pub mod relink;
 mod row;
 mod service;
+mod standing;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -62,18 +64,19 @@ pub use known_models::{KnownModels, ModelShelf};
 pub use row::{AtOnce, Silence, Staff};
 #[cfg(test)]
 pub use tools::Examined;
-pub use tools::{Examine, Heard, Tools, examine_files};
+pub use tools::{Choices, Examine, Heard, Tools, examine_files};
 
+use craft::About;
 use craft::Asking;
 #[cfg(test)]
 use craft::Occupation;
-use craft::{About, SignsOfLife};
 use crew::{Crew, Post};
 use kernel::{Acted, Actions, Asked, Host, Reading, ReadingAsked, Readings, reasons};
 use known_models::Lookout;
 use protocol::{Capability, Refusal, RefusalCode, Value, VariantId};
 use row::{Row, without_hands};
-use service::{Of, Service};
+use service::{Of, Service, limited};
+use standing::Standing;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Все службы. Новая — модуль рядом и строка здесь.
@@ -155,11 +158,8 @@ impl Actions for WorksPort {
     fn perform(&self, asked: &Asked, action: &str, input: &Value) -> Result<Acted, Refusal> {
         let asking = Asking::new(asked, self.tools.models.known().catalogue());
         let service = self.service(action)?;
-        let mut order = service.order(input, &asking)?;
-        if service.signs() == SignsOfLife::Given {
-            let silent = self.silence.of(service.occupation());
-            order.limits.silent_ms = u64::try_from(silent.as_millis()).ok();
-        }
+        let order = service.order(input, &asking)?;
+        let order = limited(service, &self.silence, order);
         Ok(Acted::Ordered(Box::new(order)))
     }
 }
@@ -180,6 +180,8 @@ impl Readings for WorksPort {
 /// Службы программы: порт для ядра и ряд, который работает.
 pub struct Works {
     pub(super) port: Arc<WorksPort>,
+    /// Уходит раньше ряда: заказывать тому больше нечего.
+    standing: Option<Standing>,
     row: Option<Row>,
     /// Кто смотрит, какие модели скачаны.
     lookout: Option<Lookout>,
@@ -200,6 +202,7 @@ impl Works {
                 silence,
                 shift: Mutex::new(Shift::NotStarted),
             }),
+            standing: None,
             row: None,
         }
     }
@@ -211,11 +214,13 @@ impl Works {
     /// Начинает работать.
     pub fn start(&mut self, host: &Host, staff: &Staff) -> std::io::Result<()> {
         let services = self.port.services.iter();
-        let services = services.map(|(_, own)| Arc::clone(own)).collect();
+        let services: Vec<_> = services.map(|(_, own)| Arc::clone(own)).collect();
         self.sweep();
-        let row = Row::start(host, services, self.tools().clone(), staff)?;
+        let row = Row::start(host, services.clone(), self.tools().clone(), staff)?;
         self.port.turn(Shift::Working(Arc::clone(row.crew())));
         self.row = Some(row);
+        let standing = Standing::start(host, services, self.tools().clone(), staff)?;
+        self.standing = Some(standing);
         Ok(())
     }
 
@@ -249,6 +254,7 @@ impl Works {
     /// Программа закрывается. Новых работ не берут, начатым велят остановиться, а недописанное каждая убирает сама.
     pub fn close(&mut self) {
         self.port.turn(Shift::Over);
+        self.standing = None;
         self.row = None;
         self.lookout = None;
     }

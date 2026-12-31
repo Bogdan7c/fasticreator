@@ -218,7 +218,7 @@ use crate::session::{
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     window::WindowPort,
-    works::{ModelShelf, Tools, attention::Attention},
+    works::{Choices, ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
@@ -581,6 +581,8 @@ impl EditorApp {
             models: ModelShelf::new(services.models),
             examine: services.examine,
             drafts: services.drafts,
+            settings: Choices::of(workspace.home()),
+            afresh: Default::default(),
             heard: Default::default(),
             attention: {
                 let attention = Attention::new(exports.clone());
