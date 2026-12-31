@@ -196,6 +196,17 @@ fn one_drag_signs_settings_with_one_operation() {
     window.harness.hover_at(to);
     window.harness.step();
     assert_eq!(signed(&mut window), pressed, "то же движение");
+    // Вторая кнопка посреди протяжки: нажали и отпустили, а первую всё держат.
+    for is_pressed in [true, false] {
+        window.harness.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Secondary,
+            pressed: is_pressed,
+            modifiers: Modifiers::NONE,
+        });
+        window.harness.step();
+        assert_eq!(signed(&mut window), pressed, "вторая кнопка: {is_pressed}");
+    }
     // Только отпускание: `drop_at` проверок тут же уводит и курсор, отдельным кадром.
     window.harness.event(egui::Event::PointerButton {
         pos: to,

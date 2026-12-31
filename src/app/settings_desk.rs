@@ -199,20 +199,14 @@ impl EditorApp {
 
     /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.
     fn settings_signature(&mut self) -> Cause {
-        let hand = &mut self.settings_hand;
-        hand.get_or_insert_with(|| self.controller.sign()).clone()
+        let cause = &mut self.settings_hand.cause;
+        cause.get_or_insert_with(|| self.controller.sign()).clone()
     }
 
-    /// Движение кончилось, когда кнопку мыши отпустили; новое нажатие начинает новое. Клавиша — каждый раз своё.
+    /// Движение держится за кнопку, которой начато: кончается, когда отпустили её, и новое её нажатие начинает новое. Другие
+    /// кнопки посреди протяжки его не рвут. Без кнопки, от клавиши, каждый кадр — своё.
     pub(super) fn follow_settings_hand(&mut self, context: &egui::Context) {
-        let goes_on = context.input(|input| {
-            let pointer = &input.pointer;
-            // В кадре, где кнопку отпустили, приходит последнее значение того же движения.
-            !pointer.any_pressed() && (pointer.any_down() || pointer.any_released())
-        });
-        if !goes_on {
-            self.settings_hand = None;
-        }
+        context.input(|input| self.settings_hand.follow(&input.pointer));
     }
 
     /// С этого мига настройки сами доходят до файла и до других программ, рисует окно кадры или нет.

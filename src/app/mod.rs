@@ -174,6 +174,7 @@ mod preview;
 #[cfg(test)]
 mod ripple_tests;
 mod settings_desk;
+mod settings_hand;
 mod shelf_desk;
 mod steadiness;
 mod surface_desk;
@@ -415,7 +416,7 @@ pub struct EditorApp {
     /// Пишет настройки на диск и замечает чужие правки. В проверках его нет, пока проверка не заведёт сама.
     settings_keeper: Option<SettingsKeeper>,
     /// Подпись настроек, которую держит начатое движение руки.
-    settings_hand: Option<kernel::Cause>,
+    settings_hand: settings_hand::SettingsHand,
     /// Какая палитра уже отдана egui.
     applied_theme: Option<ThemeMode>,
     /// Команды файла, нажатые во время набора: выполняются, когда поле отдало значение.
@@ -793,7 +794,7 @@ impl EditorApp {
             // Настройки рабочего пространства прочитаны из файла.
             workspace,
             settings_keeper: None,
-            settings_hand: None,
+            settings_hand: Default::default(),
             // Тема ещё не отдана контексту: это случится в первом кадре.
             applied_theme: None,
             actions_after_typing: Vec::new(),
