@@ -78,6 +78,16 @@ impl FakePlayback {
         self.0.lock().unwrap()
     }
 
+    /// Измеренное только что считается измеренным сейчас. Часы проверки идут своим шагом, и на медленной машине отстают от настоящих,
+    /// а программа по ту сторону двери досчитывает место плейхеда по настоящим: показ для неё кончился бы раньше времени.
+    pub fn is_measured_now(&self) {
+        let mut state = self.state();
+        let passed = Duration::from_secs_f64(state.now);
+        if let Some(epoch) = Instant::now().checked_sub(passed) {
+            state.epoch = epoch;
+        }
+    }
+
     /// Двигает часы к моменту `now` в секундах.
     pub fn advance_to(&self, now: f64) {
         let mut state = self.state();

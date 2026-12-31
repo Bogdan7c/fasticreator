@@ -485,7 +485,9 @@ impl EditorApp {
         if self.controller.gesture_active() {
             return;
         }
-        let Some(picked) = self.state.mask_tool.search.take_picked() else {
+        let search = &mut self.state.mask_tool.search;
+        let asked = search.asked_on();
+        let Some(picked) = search.take_picked() else {
             return;
         };
         let object = match (picked, &self.objects.asked) {
@@ -527,7 +529,9 @@ impl EditorApp {
         self.objects.asked = None;
         let clip = target.clip;
         let command = EditorCommand::EditClipMask { clip, edit };
-        self.apply_actions(vec![EditorAction::Command(command)]);
+        self.answering(asked, |app| {
+            app.apply_actions(vec![EditorAction::Command(command)]);
+        });
     }
 }
 

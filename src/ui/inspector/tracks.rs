@@ -15,7 +15,10 @@ use crate::{
         project::{Project, TrackFor, TrackingEdit},
         tracking::TrackedObject,
     },
-    state::track_tool::{Search, TrackTool},
+    state::{
+        last_choice::LastChoice,
+        track_tool::{Search, TrackTool},
+    },
     ui::notices,
     widgets::{control::Availability, icons::IconKind},
 };
@@ -122,6 +125,7 @@ fn object_row(
         });
     });
     if is_open {
+        edits.in_sight.push(LastChoice::Tracked(object.id()));
         name_row(ui, config, object, availability, edits);
     }
 }

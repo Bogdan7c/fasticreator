@@ -288,6 +288,16 @@ pub fn select_with_links(
     state.set_selection(&clips, false);
 }
 
+/// Взялись за сам клип: за его линию или меню. Невыделенный выделяется, а у выделенных всё остаётся, но последним выбраны снова
+/// они, а не ключ или карточка.
+pub fn hold_clip(state: &mut UiState, project: &Project, clip: ClipId, linked: bool) {
+    if state.is_clip_selected(clip) {
+        state.return_to_clips();
+    } else {
+        select_with_links(state, project, clip, linked);
+    }
+}
+
 /// Что щелчок делает с прежним выделением.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipChoice {
@@ -315,7 +325,7 @@ pub fn choose_clip(
     // Клип под курсором встаёт последним: он становится главным.
     clips.push(clip);
     if state.is_clip_selected(clip) {
-        state.retain_selection(|selected| !clips.contains(&selected));
+        state.deselect_clips(&clips);
     } else {
         state.set_selection(&clips, true);
     }

@@ -12,7 +12,6 @@ use crate::model::fixtures::{Fixture, FixtureId};
 use crate::model::time::Time;
 // Импортируем единое действие транспорта: app применяет его как настоящая preview-панель.
 use super::editor_actions::EditorActionRequest;
-use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 // Импортируем egui-типы, нужные headless-кадру и проверке клика.
 use egui::{
@@ -1108,9 +1107,6 @@ fn delete_shortcut_matches_the_shared_editor_action_route() {
     let direct_context = Context::default();
     routed.invoke_editor_action(EditorActionRequest::DeleteSelection, &direct_context);
 
-    shortcut
-        .state
-        .activate_input_zone(EditorInputZone::Timeline);
     let shortcut_context = Context::default();
     let _ = run_frame(
         &shortcut_context,
@@ -1139,9 +1135,6 @@ fn split_shortcut_matches_the_shared_editor_action_route() {
     let direct_context = Context::default();
     routed.invoke_editor_action(EditorActionRequest::SplitAtPlayhead, &direct_context);
 
-    shortcut
-        .state
-        .activate_input_zone(EditorInputZone::Timeline);
     let shortcut_context = Context::default();
     let _ = run_frame(
         &shortcut_context,

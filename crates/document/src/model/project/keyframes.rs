@@ -41,6 +41,37 @@ impl Clip {
         Time::from_ticks((self.start().ticks() + local.ticks()).clamp(0, last))
     }
 
+    /// Те же ли ключи стоят на этих местах, что стояли у клипа `was`. Ключ зовут по времени от начала клипа, и после обрезки начала или
+    /// смены скорости на том же времени может оказаться его сосед. Дорожку каждой ручки сравнивают один раз, сколько бы ключей на ней
+    /// ни назвали.
+    pub fn keeps_keys(&self, was: &Self, keys: &[(KeyframeParameter, Time)]) -> bool {
+        let is_as_long = self.duration() == was.duration();
+        let mut known: Vec<(KeyframeParameter, [TrackRef<'_>; 2], bool)> = Vec::new();
+        keys.iter().all(|(parameter, at)| {
+            let place = known.iter().position(|(own, ..)| own == parameter);
+            let place = place.or_else(|| {
+                let now = self.keyframe_track(*parameter)?;
+                let then = was.keyframe_track(*parameter)?;
+                // Время ни у кого не поменялось: меняли значение или плавность. Иначе ключи добавили, убрали или сдвинули.
+                known.push((*parameter, [now, then], now.stands_as(then)));
+                Some(known.len() - 1)
+            });
+            place.is_some_and(|place| {
+                let (_, [now, then], is_untouched) = known[place];
+                let is_same = is_untouched || is_as_long && now.shares_key(then, *at);
+                now.key_at(*at).is_some() && is_same
+            })
+        })
+    }
+
+    /// Стоит ли в миг `at` такой же ключ, что у клипа `other`: с тем же значением и плавностью.
+    pub fn shares_key(&self, other: &Self, parameter: KeyframeParameter, at: Time) -> bool {
+        let others = other.keyframe_track(parameter);
+        let own = self.keyframe_track(parameter);
+        own.zip(others)
+            .is_some_and(|(own, others)| own.shares_key(others, at))
+    }
+
     /// Ключи ручки. `None` — она не анимирована.
     pub fn keyframe_track(&self, parameter: KeyframeParameter) -> Option<TrackRef<'_>> {
         match parameter {

@@ -77,7 +77,7 @@ pub struct KeyDesk {
 }
 
 impl KeyDesk {
-    pub fn toggle(&mut self) {
+    pub(super) fn toggle(&mut self) {
         self.is_open = !self.is_open;
     }
 
@@ -102,17 +102,17 @@ impl KeyDesk {
         self.selected.contains(&key)
     }
 
-    pub fn select(&mut self, key: KeyframeSelection) {
+    pub(super) fn select(&mut self, key: KeyframeSelection) {
         self.selected = vec![key];
     }
 
     /// Выделяет ровно эти ключи.
-    pub fn select_all(&mut self, keys: Vec<KeyframeSelection>) {
+    pub(super) fn select_all(&mut self, keys: Vec<KeyframeSelection>) {
         self.selected = keys;
     }
 
     /// Добавляет ключ к выделенным или убирает. Ключ другого клипа начинает выделение заново.
-    pub fn toggle_selected(&mut self, key: KeyframeSelection) {
+    pub(super) fn toggle_selected(&mut self, key: KeyframeSelection) {
         if self.selected.iter().any(|one| one.clip != key.clip) {
             self.selected.clear();
         }
@@ -124,7 +124,7 @@ impl KeyDesk {
         }
     }
 
-    pub fn clear_selection(&mut self) {
+    pub(super) fn clear_selection(&mut self) {
         self.selected.clear();
     }
 
@@ -141,7 +141,7 @@ impl KeyDesk {
 
     /// Берёт ключ в руку. Выделенный едет вместе с остальными выделенными, чужой — один.
     /// `false` — рука уже занята.
-    pub fn begin_drag(&mut self, grabbed: KeyframeSelection, pressed_at: Time) -> bool {
+    pub(super) fn begin_drag(&mut self, grabbed: KeyframeSelection, pressed_at: Time) -> bool {
         if self.drag.is_some() {
             return false;
         }

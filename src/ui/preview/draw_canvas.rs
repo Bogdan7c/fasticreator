@@ -23,6 +23,7 @@ use crate::{
         UiState,
         canvas::CanvasMode,
         draw_tool::{DrawStart, DrawTool, shape_clip},
+        last_choice::LastChoice,
     },
     theme::shape::SMALL_RADIUS,
     widgets::shape_art,
@@ -101,10 +102,8 @@ pub(super) fn show(
             document,
             at,
         };
-        let drawn = stage.show(ui, &response, (hand, &found), &mut state.draw_tool);
-        if drawn.is_some() {
-            state.activate_player();
-        }
+        let drawn = stage.show(ui, &response, (hand, &found), state);
+        state.see(LastChoice::PenPath);
         return Some(drawn.into_iter().collect());
     }
     let hand = hand.plus(found.by);
@@ -126,7 +125,6 @@ pub(super) fn show(
             place.plus(found.unwrap_or_default().by)
         });
         state.draw_tool.begin(DrawStart { place: press, at });
-        state.activate_player();
         actions.push(EditorAction::BeginGesture);
     }
     let Some(start) = state.draw_tool.start() else {

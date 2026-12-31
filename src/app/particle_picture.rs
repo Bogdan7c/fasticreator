@@ -1,7 +1,7 @@
 //! Картинка частиц прямо с диска: файл ввозится в проект и сразу становится частицей.
 //!
 //! Разбор файла идёт в фоне, поэтому выбранное ждёт, пока он не станет источником проекта.
-use super::{EditorApp, row_desk::media_at};
+use super::{EditorApp, file_requests::UseOf, row_desk::media_at};
 use crate::{
     drawings::is_drawing,
     editor::{EditorCommand, ParticlesEdit},
@@ -26,12 +26,12 @@ impl EditorApp {
     pub(super) fn import_particle_picture(&mut self, clip: ClipId, file: &Path) {
         // Рисунок становится графикой, а графику частицы берут с таймлайна.
         if is_drawing(file) {
-            self.import_files(&[file.to_owned()]);
+            self.bring_files(&[file.to_owned()], UseOf::AnotherThing);
             self.state.notify(notices::DRAWING_FOR_PARTICLES);
             return;
         }
         if media_at(self.controller.document(), file).is_none() {
-            self.import_files(&[file.to_owned()]);
+            self.bring_files(&[file.to_owned()], UseOf::AnotherThing);
         }
         self.awaited_picture = Some(AwaitedPicture {
             clip,

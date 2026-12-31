@@ -22,6 +22,7 @@ use crate::model::ids::EffectId;
 use crate::model::mask::MaskOwner;
 use crate::state::effect_choice::{ChosenEffect, EffectChoice, is_correction};
 use crate::state::effect_note::{EffectAction, EffectNote, EffectSubject};
+use crate::state::last_choice::LastChoice;
 use crate::ui::effect_menu;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::chrome::{IconButtonSpec, icon_button_with};
@@ -82,6 +83,10 @@ pub(super) fn show_effect_stack(
     let Some(chosen) = chosen else {
         return;
     };
+    edits.in_sight.push(LastChoice::Effect {
+        clip: clip.id(),
+        effect: chosen,
+    });
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(2.0);

@@ -11,6 +11,7 @@ use crate::{
     spoken::{TranscriptLine, WordKey},
     state::{
         UiState, format_timecode_compact,
+        last_choice::LastChoice,
         speech_selection::{WordSpan, piece_of},
     },
     theme::shape::SMALL_RADIUS,
@@ -131,7 +132,9 @@ fn extend_selection(
     state: &UiState,
     actions: &mut Vec<LibraryAction>,
 ) {
-    let span = state.speech_selection.span();
+    // Выбирали с тех пор другое — выделение начинается заново, как у ключей.
+    let is_last = state.last_choice() == LastChoice::Words;
+    let span = state.speech_selection.span().filter(|_| is_last);
     let anchor = span.map_or(head, |span| span.anchor);
     let is_here = |key: WordKey| {
         let mut words = state.transcript.lines[row].words.iter();

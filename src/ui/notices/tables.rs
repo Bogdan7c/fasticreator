@@ -9,6 +9,7 @@ pub(crate) const NUMBERS_TWO_WAYS: &str =
     "The numbers of this table can be read two ways. Choose which one is right.";
 pub(crate) const CHART_HAS_SAMPLE: &str =
     "The chart shows a sample table. Open it in the inspector to type your own numbers.";
+pub(crate) const TABLE_IS_READY: &str = "The table is in the Media library.";
 pub(crate) const TABLE_IS_OPEN: &str =
     "The table is in the Media library. Click a cell to edit it.";
 pub(crate) const TABLE_FOLLOWS_FILE: &str =

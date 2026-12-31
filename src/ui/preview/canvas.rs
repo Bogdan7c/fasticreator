@@ -31,6 +31,7 @@ use crate::model::tracking::projected;
 use crate::state::canvas::{CanvasGesture, CanvasMode, CanvasOperation, ProjectPoint};
 // Импортируем корневое состояние: selection, playhead и canvas-state живут в одном UI owner.
 use crate::state::UiState;
+use crate::state::last_choice::LastChoice;
 use crate::workspace::FrameSnapSettings;
 
 use super::{
@@ -417,6 +418,7 @@ pub(super) fn show(
         },
     };
     // Сначала рисуем контур, затем handles: handles остаются самыми читаемыми.
+    state.see(LastChoice::Clips);
     draw_overlay(
         &painter,
         frame_area,
@@ -486,8 +488,8 @@ pub(super) fn show(
             pointer,
         )
     {
-        // Рука взяла сам клип: дальше Delete относится к нему, а не к точке пути.
-        state.timeline.keys.clear_selection();
+        // Рука взяла сам клип, а не точку его пути.
+        state.return_to_clips();
         let gesture = CanvasGesture {
             clip: target.clip.id(),
             operation,

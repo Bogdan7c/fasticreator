@@ -11,7 +11,7 @@
 
 // Импортируем устойчивый идентификатор клипа: адресация идёт значениями, а не позициями.
 use crate::model::ids::{ClipId, TransitionId};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 // Набор выделенных клипов.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct ClipSelection {
     // Клипы в порядке выделения: последний элемент — главный клип.
     /// За указателем: клипов бывают тысячи, и тот, кто помнит прежнее выделение, сравнивает его мигом.
     clips: Arc<Vec<ClipId>>,
+    /// Те же клипы множеством: о каждом клипе на дорожках спрашивают каждый кадр.
+    known: Arc<HashSet<ClipId>>,
     /// Выделенный переход. Выделено всегда что-то одно — клипы или переход, — иначе Delete
     /// удалял бы не то, что подсвечено последним.
     transition: Option<TransitionId>,
@@ -52,7 +54,7 @@ impl ClipSelection {
     // Проверяем, выделен ли конкретный клип.
     pub fn contains(&self, clip: ClipId) -> bool {
         // Ищем идентификатор в наборе, а не сравниваем с одним значением.
-        self.clips.contains(&clip)
+        self.known.contains(&clip)
     }
 }
 
@@ -62,12 +64,13 @@ impl ClipSelection {
     pub fn clear(&mut self) {
         // Пустой набор — это и есть «ничего не выделено».
         self.clips = Arc::default();
+        self.known = Arc::default();
         self.transition = None;
     }
 
     /// Выделяет переход вместо клипов.
     pub fn select_transition(&mut self, transition: TransitionId) {
-        self.clips = Arc::default();
+        self.clear();
         self.transition = Some(transition);
     }
 
@@ -81,7 +84,7 @@ impl ClipSelection {
         // Заменяем набор одним клипом: он же становится главным.
         self.clear();
         // Новый клип встаёт в конец, то есть становится главным.
-        Arc::make_mut(&mut self.clips).push(clip);
+        self.add(clip);
     }
 
     // Добавляем клип к выделению.
@@ -94,6 +97,7 @@ impl ClipSelection {
         // Добавленный клип становится главным: пользователь только что указал на него.
         self.transition = None;
         Arc::make_mut(&mut self.clips).push(clip);
+        Arc::make_mut(&mut self.known).insert(clip);
     }
 
     // Убираем клип из выделения.
@@ -114,7 +118,8 @@ impl ClipSelection {
         }
     }
 
-    // Ставим выделение из готового набора: так работает рамка выделения.
+    /// Ставит выделение из готового набора: так работает рамка. Отвечает, поменялось ли оно: рамка спрашивает каждый кадр, а новых клипов
+    /// касается редко.
     pub fn set_all(
         // Собственный набор выделения.
         &mut self,
@@ -122,17 +127,27 @@ impl ClipSelection {
         clips: &[ClipId],
         // Добавить к текущему выделению или заменить его.
         additive: bool,
-    ) {
+    ) -> bool {
         // Без модификатора рамка заменяет выделение целиком.
-        if !additive {
-            // Начинаем набор заново, сохраняя порядок пришедших клипов.
-            self.clear();
+        let kept: &[ClipId] = if additive { &self.clips } else { &[] };
+        let mut known = HashSet::with_capacity(kept.len() + clips.len());
+        // Порядок пришедших клипов сохраняется: главным станет последний добавленный. Уже выделенные пропускаются.
+        let chosen: Vec<ClipId> = kept
+            .iter()
+            .chain(clips)
+            .copied()
+            .filter(|clip| known.insert(*clip))
+            .collect();
+        let is_same = chosen == *self.clips;
+        // Клипы вытесняют переход, а пустая добавка его не касается.
+        let drops_transition = self.transition.is_some() && !(additive && is_same);
+        if is_same && !drops_transition {
+            return false;
         }
-        // Добавляем каждый клип рамки, пропуская уже выделенные.
-        for clip in clips {
-            // Порядок пришедших клипов сохраняется: главным станет последний добавленный.
-            self.add(*clip);
-        }
+        self.transition = None;
+        self.clips = Arc::new(chosen);
+        self.known = Arc::new(known);
+        true
     }
 
     // Оставляем в выделении только те клипы, которые прошли проверку.
@@ -140,6 +155,7 @@ impl ClipSelection {
         // Проверку задаёт вызывающий код: он знает, что сейчас есть в документе.
         if self.clips.iter().any(|clip| !keep(*clip)) {
             Arc::make_mut(&mut self.clips).retain(|clip| keep(*clip));
+            self.known = Arc::new(self.clips.iter().copied().collect());
         }
     }
 }
@@ -203,7 +219,10 @@ mod tests {
         // Главный клип — последний добавленный.
         assert_eq!(selection.primary(), Some(first));
         // Повторное добавление уже выделенного клипа ничего не меняет.
-        selection.set_all(&[first], true);
+        let before = selection.shared_clips();
+        assert!(!selection.set_all(&[first], true));
+        assert!(!selection.set_all(&[second, third, first], false));
+        assert!(Arc::ptr_eq(&before, &selection.shared_clips()));
         assert_eq!(selection.clips(), &[second, third, first]);
     }
 

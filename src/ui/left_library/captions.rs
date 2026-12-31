@@ -11,6 +11,7 @@ mod selected;
 
 use super::{LibraryAction, TranscriptAction, creative, labelled_icon_button};
 use crate::config::AppConfig;
+use crate::spoken::TranscriptLine;
 use crate::state::UiState;
 use crate::state::transcript::{SpeechClips, SpeechModelView, TranscriptStage, TranscriptView};
 use crate::theme::shape::BUTTON_HEIGHT;
@@ -51,10 +52,8 @@ pub(super) fn show(
         .auto_shrink([false, false])
         .show(ui, |list| {
             let transcript = &state.transcript;
-            let mut lines = transcript.lines.iter().enumerate().filter(|(_, line)| {
-                // Пустой запрос подходит каждой строке, и сравнивать буквы незачем.
-                search.is_empty() || line.text.to_lowercase().contains(&search)
-            });
+            let lines = transcript.lines.iter().enumerate();
+            let mut lines = lines.filter(|(_, line)| is_found(line, &search));
             if !search.is_empty() {
                 // Ищут готовое: кнопки распознавания только мешали бы.
                 let first = lines.next();
@@ -77,6 +76,19 @@ pub(super) fn show(
     } else if let Some(words) = selected {
         selected::show(ui, &words, state, config, actions);
     }
+}
+
+/// Все ли выбранные слова на экране. Поиск оставляет только найденные фразы.
+pub(super) fn shows_chosen_words(state: &UiState) -> bool {
+    let lines = &state.transcript.lines;
+    let search = state.library.query.search.trim().to_lowercase();
+    let words = state.speech_selection.words(lines);
+    words.is_some_and(|words| words.lines().iter().all(|line| is_found(line, &search)))
+}
+
+fn is_found(line: &TranscriptLine, search: &str) -> bool {
+    // Пустой запрос подходит каждой строке, и сравнивать буквы незачем.
+    search.is_empty() || line.text.to_lowercase().contains(search)
 }
 
 /// Кнопка субтитра слева, выбор модели речи справа.

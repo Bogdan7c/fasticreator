@@ -157,6 +157,33 @@ fn an_import_is_undone() {
     );
 }
 
+/// Рисунок попросил человек, и готовый он выбран. А выбрали что угодно, пока файл читался, — рисунок цели не отнимает.
+#[test]
+fn a_drawing_takes_delete_only_if_nothing_was_chosen_since() {
+    for chooses in [false, true] {
+        let mut studio = Studio::new();
+        studio.write("#ffffff", "");
+        let clip = studio.window.video(0);
+        studio.window.app().state.select_clip(clip);
+        let file = studio.file();
+        studio.window.app().import_files(&[file]);
+        if chooses {
+            studio.window.app().state.select_clip(clip);
+        }
+        let drawings = |window: &Window| window.harness.state().document().drawings().count();
+        studio.wait("рисунок в библиотеке", |window| {
+            drawings(window) == 1
+        });
+        studio
+            .window
+            .press(egui::Modifiers::NONE, egui::Key::Delete);
+        let is_there = studio.window.app().document().clip(clip).is_some();
+        let left = (drawings(&studio.window), is_there);
+        let expected = if chooses { (1, false) } else { (0, true) };
+        assert_eq!(left, expected, "выбрали клип: {chooses}");
+    }
+}
+
 /// Плитка Draw рисует графику по частям; «Lines only» и «Together» — это два щелчка.
 #[test]
 fn draw_is_offered_and_its_choices_work() {

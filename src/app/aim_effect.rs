@@ -63,8 +63,11 @@ impl EditorApp {
     /// Брошенный эффект встал на клип: открывает его ручки и ждёт, чем его ограничить.
     pub(super) fn follow_dropped(&mut self, effect: EffectId, dropped: DroppedTable) {
         let DroppedTable { clip, hand, moment } = dropped;
-        // Ручки брошенного — сразу в инспекторе.
-        self.state.select_clip(clip);
+        // Ручки брошенного — сразу в инспекторе, и Delete о нём. Пока таблицу читали, могли выбрать другое.
+        if !self.answers_late() {
+            self.state.select_clip(clip);
+            self.state.reveal_effect(clip, effect);
+        }
         if hand.aim != Aim::Nothing {
             self.wait_for_target(Pending {
                 dropped: Dropped::Effect { clip, effect },
@@ -72,6 +75,7 @@ impl EditorApp {
                 moment,
                 since: self.controller.revision(),
                 seat: self.controller.seat(),
+                asked: self.turn_of_request(),
             });
         }
     }
@@ -91,7 +95,7 @@ impl EditorApp {
         }
         if let Some(face) = aim.face_at(pending.hand.at).copied() {
             self.aim.pending = None;
-            self.limit_to_face(clip, owner, &face, pending, spot);
+            self.limit_to_face(clip, effect, &face, pending, spot);
             return;
         }
         let search = &mut aim.objects;
@@ -121,13 +125,15 @@ impl EditorApp {
         });
         let edit = MaskEdit::Add { owner, template };
         let command = EditorCommand::EditClipMask { clip, edit };
-        self.complete_command(pending.since, pending.seat, command);
+        self.answering(pending.asked, |app| {
+            app.complete_command(pending.since, pending.seat, command)
+        });
     }
 
     fn limit_to_face(
         &mut self,
         clip: ClipId,
-        owner: MaskOwner,
+        effect: EffectId,
         face: &FoundFace,
         pending: &Pending,
         spot: &PictureSpot,
@@ -139,12 +145,19 @@ impl EditorApp {
             HiddenFace::Fade => WhenHidden::Fade,
         };
         let template = oval_over(face, spot, settings.cover(), settings.feather());
+        let owner = MaskOwner::Effect(effect);
         let edit = MaskEdit::Add { owner, template };
         let edit = EditorCommand::EditClipMask { clip, edit };
-        let Completed { outcome, since } = self.complete(pending.since, pending.seat, edit);
-        // Ручки маски поверх лица мешали бы смотреть, а поправлять тут обычно нечего.
-        self.state.mask_tool.close();
-        self.state.pin_tool.close();
+        let is_awaited = self.state.choice_turn() == pending.asked;
+        let Completed { outcome, since } = self.answering(pending.asked, |app| {
+            app.complete(pending.since, pending.seat, edit)
+        });
+        if is_awaited {
+            // Ручки маски поверх лица мешали бы смотреть, а поправлять тут обычно нечего. Выбран по-прежнему сам эффект.
+            self.state.mask_tool.close();
+            self.state.pin_tool.close();
+            self.state.reveal_effect(clip, effect);
+        }
         // Маска не встала: о причине уже сказано.
         let Some(&DocumentChange::MaskAdded { mask, .. }) = outcome.as_ref().map(|it| it.change())
         else {

@@ -228,7 +228,7 @@ impl EditorApp {
         self.state.recording.show_take(None);
         self.state.recording.release_knob();
         match self.controller.cancel_gesture() {
-            Ok(GestureOutcome::Cancelled) => self.resync_selection(),
+            Ok(GestureOutcome::Cancelled) => self.lose_gesture(),
             Ok(_) => {}
             Err(refusal) => self.lose_hand(&refusal),
         }

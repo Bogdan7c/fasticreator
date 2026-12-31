@@ -9,10 +9,12 @@ use crate::{
     model::{
         clip_style::ClipStyle,
         ids::ClipId,
+        keyframe::StyleParameter,
         project::{Clip, ClipSpec, FrameEdit, TrackKind},
         settings::FrameAspectPreset,
         time::{Time, TimeRange},
     },
+    state::{key_desk::KeyframeSelection, last_choice::LastChoice},
     test_support::TempDir,
 };
 use egui_kittest::kittest::Queryable as _;
@@ -58,6 +60,43 @@ fn a_new_format_is_shown_and_keeps_its_own_place() {
     window.click("Reset");
     assert!(!shows(&window, "Different in “9:16”"));
     assert!(window.app().document().clip(title).unwrap().enabled());
+}
+
+/// Ключи места у формата свои. Ключ выбрали в основном кадре и открыли 9:16: на том же времени стоит другой, и Delete его не стирает.
+#[test]
+fn a_key_chosen_in_one_format_is_not_chosen_in_another() {
+    let (mut window, title) = window_with_title();
+    let (parameter, at) = (StyleParameter::Rotation.into(), seconds(1.0));
+    let set = |window: &mut Window, value: f32| {
+        let value = value.into();
+        window.app().apply_command(EditorCommand::SetClipKeyframe {
+            clip: title,
+            parameter,
+            at,
+            value,
+        });
+        window.settle();
+    };
+    set(&mut window, 10.0);
+    window.click("New format");
+    window.click("9:16  ·  1080×1920");
+    set(&mut window, 50.0);
+    window.click_control("16:9");
+    window.app().state.toggle_key_panel();
+    window.app().state.select_clip(title);
+    let key = KeyframeSelection {
+        clip: title,
+        parameter,
+        at,
+    };
+    window.app().state.choose_keys(vec![key]);
+    window.settle();
+    assert_eq!(window.app().state.last_choice(), LastChoice::Keys);
+    window.click_control("9:16");
+    window.press(egui::Modifiers::NONE, egui::Key::Delete);
+    let clip = window.app().document().clip(title).unwrap();
+    let track = clip.keyframe_track(parameter).unwrap();
+    assert!(track.key_at(at).is_some(), "стёрт ключ другого формата");
 }
 
 /// Громкость крутят, глядя на вертикальный кадр: картинка основного от этого не сдвигается и не растёт.

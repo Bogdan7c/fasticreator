@@ -39,11 +39,11 @@ impl PinTool {
         self.chosen
     }
 
-    pub fn choose(&mut self, pin: Option<PinNumber>) {
+    pub(super) fn choose(&mut self, pin: Option<PinNumber>) {
         self.chosen = pin;
     }
 
-    pub fn hold(&mut self, grip: PinGrip) {
+    pub(super) fn hold(&mut self, grip: PinGrip) {
         self.chosen = Some(grip.pin);
         self.grip = Some(grip);
     }

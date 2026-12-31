@@ -13,6 +13,7 @@ use crate::model::{
     shape::{LineEnd, ShapeKind, ShapeKnob},
     time::Time,
 };
+use crate::state::last_choice::LastChoice;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use property::KnobValue;
@@ -496,6 +497,116 @@ fn a_path_is_bent_by_whiskers_and_stretched_by_its_frame() {
     assert_eq!(shape(&window, clip).style().scale_x(), 100.0);
 }
 
+/// Точка пути, по которой щёлкнули, и есть выбранное: Delete убирает её, а не всю фигуру. Без двух точек пути нет, и
+/// последние две не стираются.
+#[test]
+fn delete_takes_the_clicked_point_and_not_the_shape() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [
+        (-200.0, -100.0),
+        (0.0, 100.0),
+        (200.0, -100.0),
+        (300.0, 50.0),
+    ];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let count = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        path.points().len()
+    };
+    window.click_at(places[1], PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 3);
+    // Место убранной точки заняла следующая, но её не выбирали.
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 3);
+    window.click_at(places[3], PRIMARY, Modifiers::NONE);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(count(&window), 2);
+    window.click_at(places[0], PRIMARY, Modifiers::NONE);
+    window.app().state.last_notice = None;
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!((count(&window), shapes(&window).len()), (2, 1));
+    assert!(window.app().state.last_notice.is_some(), "промолчали");
+}
+
+/// Точку убрали Alt+щелчком. На её номере теперь соседняя, но её не выбирали: Delete её не стирает.
+#[test]
+fn delete_does_not_take_the_neighbour_of_a_removed_point() {
+    let places = [
+        (-200.0, -100.0),
+        (0.0, 100.0),
+        (200.0, -100.0),
+        (300.0, 50.0),
+    ];
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let count = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        path.points().len()
+    };
+    let slow: fn(&mut Window, Pos2) = |window, at| window.click_at(at, PRIMARY, Modifiers::ALT);
+    // Нажал и отпустил за один кадр: выбрали и убрали одновременно.
+    let quick: fn(&mut Window, Pos2) = |window, at| {
+        window.harness.event(Event::PointerMoved(at));
+        window.harness.run_steps(12);
+        let events = [true, false].map(|pressed| Event::PointerButton {
+            pos: at,
+            button: PRIMARY,
+            pressed,
+            modifiers: Modifiers::ALT,
+        });
+        // Через `event` каждое событие получило бы свой кадр.
+        window.harness.input_mut().events.extend(events);
+        window.settle();
+    };
+    for (left, chosen, removed, click) in [(3, 1, 1, slow), (2, 2, 0, quick)] {
+        window.click_at(places[chosen], PRIMARY, Modifiers::NONE);
+        click(&mut window, places[removed]);
+        assert_eq!(count(&window), left, "Alt+щелчок не убрал точку");
+        assert_eq!(window.app().state.last_choice(), LastChoice::Nothing);
+        window.app().state.last_notice = None;
+        window.press(Modifiers::NONE, Key::Delete);
+        assert_eq!((count(&window), shapes(&window).len()), (left, 1));
+        assert!(window.app().state.last_notice.is_some(), "промолчали");
+    }
+}
+
+/// Двойной щелчок по самой точке делает из угла изгиб, а из изгиба угол.
+#[test]
+fn a_double_click_on_a_point_bends_and_unbends_it() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let corners = |window: &Window| {
+        let path = shape(window, clip).shape().unwrap().path().unwrap();
+        let points = path.points().iter();
+        points.map(ContourPoint::is_corner).collect::<Vec<_>>()
+    };
+    assert_eq!(corners(&window), [true; 3]);
+    double_click(&mut window, places[1]);
+    assert_eq!(corners(&window), [true, false, true]);
+    double_click(&mut window, places[1]);
+    assert_eq!(corners(&window), [true; 3]);
+}
+
 /// Двойной щелчок по линии ставит на неё точку, а сам путь остаётся на месте.
 #[test]
 fn a_new_point_leaves_the_path_where_it_was() {
@@ -585,4 +696,88 @@ fn a_circle_becomes_a_star_by_two_clicks() {
     let (still, middle) = (&Default::default(), super::editing_tests::seconds(1.0));
     let form = own.form_at(middle, MaskVector::ZERO, still);
     assert!(matches!(form.figure, figures::Figure::Between(_)));
+}
+
+/// Точку только что поставили на линию: она и выбрана, и Delete убирает её, а не всю фигуру.
+#[test]
+fn a_point_just_placed_is_the_one_delete_takes() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    let drawn = |window: &Window| shape(window, clip).shape().unwrap().path().unwrap();
+    double_click(&mut window, places[1].lerp(places[2], 0.5));
+    let placed = drawn(&window);
+    assert_eq!(placed.points().len(), 4);
+    let last = window.app().state.last_choice();
+    assert_eq!(last, LastChoice::Knot { clip, index: 2 });
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(Some(drawn(&window)), placed.without_point(2));
+}
+
+/// Поверх кадра открыта справка. Нажатие в ней приходится на точку пути под ней, но достаётся справке: выбран по-прежнему клип.
+#[test]
+fn a_press_in_a_window_above_does_not_choose_the_point_below() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    // Справка стоит посередине окна: одна из точек под ней.
+    let middle = Pos2::new(850.0, 550.0);
+    let first = on_screen(&window, -300.0, -200.0);
+    for place in [first, middle] {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    let clip = shapes(&window)[0].id();
+    assert_eq!(window.app().state.last_choice(), LastChoice::Clips);
+    window.app().state.set_shortcuts_open(true);
+    window.settle();
+    let above = window.harness.ctx.layer_id_at(middle).unwrap();
+    assert_ne!(
+        above.order,
+        egui::Order::Background,
+        "справки над точкой нет"
+    );
+    window.click_at(middle, PRIMARY, Modifiers::NONE);
+    assert_eq!(window.app().state.last_choice(), LastChoice::Clips);
+    window.app().state.set_shortcuts_open(false);
+    window.settle();
+    window.click_at(middle, PRIMARY, Modifiers::NONE);
+    let last = window.app().state.last_choice();
+    assert_eq!(last, LastChoice::Knot { clip, index: 1 }, "без справки");
+}
+
+/// Усов у угловой точки нет, но выбранную всё равно видно: она нарисована не так, как соседние.
+#[test]
+fn a_chosen_corner_is_painted_apart() {
+    let mut window = open();
+    window.click("Draw: Pen");
+    let places = [(-200.0, -100.0), (0.0, 100.0), (200.0, -100.0)];
+    let places = places.map(|(x, y)| on_screen(&window, x, y));
+    for place in places {
+        window.click_at(place, PRIMARY, Modifiers::NONE);
+    }
+    window.press(Modifiers::NONE, Key::Enter);
+    window.click_at(places[1], PRIMARY, Modifiers::NONE);
+    // Рука ушла: под ней точка светилась бы и невыбранной.
+    window
+        .harness
+        .event(Event::PointerMoved(Pos2::new(5.0, 5.0)));
+    window.settle();
+    let inks = |window: &Window, at: Pos2| {
+        let shapes = window.harness.output().shapes.iter();
+        let inks = shapes.filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Circle(circle) if circle.center.distance(at) < 1.0 => Some(circle.fill),
+            _ => None,
+        });
+        inks.collect::<Vec<_>>()
+    };
+    let [first, chosen, last] = places.map(|at| inks(&window, at));
+    assert_eq!(first, last);
+    assert_eq!(first.len(), chosen.len());
+    assert_ne!(first, chosen, "выбранную не отличить");
 }

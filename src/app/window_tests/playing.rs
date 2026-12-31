@@ -10,6 +10,7 @@ use crate::{
         project::MaskEdit,
         time::TimeRange,
     },
+    state::last_choice::LastChoice,
     ui::left_library::GapsAction,
     ui::settings::SettingsAction,
     workspace::{PanelId, WorkspaceAction},
@@ -69,6 +70,16 @@ fn a_slow_answer_does_not_run_the_film_to_its_end() {
     assert!(app.state.player.is_playing());
     let at = app.state.player.playhead();
     assert!(at < seconds(1.0), "{at:?}");
+}
+
+/// Проверка шла дольше самого монтажа, а показ только что пустили: программа видит, что он идёт.
+#[test]
+fn a_slow_machine_does_not_end_the_film_for_the_program() {
+    let mut desk = Desk::new();
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(20));
+    desk.app().fake_playback().state().epoch = long_ago.unwrap();
+    desk.done("player.play", json!({}));
+    assert!(desk.state().player.is_playing);
 }
 
 /// Кусок играют один раз и встают на его конце, в обе стороны.
@@ -267,7 +278,7 @@ fn playing_changes_nothing_but_time() {
     desk.run(EditorCommand::EditClipMask { clip: first, edit });
     assert!(desk.app().state.mask_tool.is_open());
     let card = desk.app().document().media_sources()[0].id();
-    desk.app().state.library.select_card(CardKey::Source(card));
+    desk.app().state.choose_card(CardKey::Source(card));
     desk.window().settle();
     // Прежнее сообщение гаснет само, по времени.
     desk.app().state.last_notice = None;
@@ -295,9 +306,9 @@ fn playing_changes_nothing_but_time() {
     check(&mut desk);
     // Отрезок, маркер и клип в другом монтаже — то же самое.
     desk.app().state.mask_tool.close();
-    desk.app().state.set_selection(&[first, second], false);
     let range = TimeRange::assume(seconds(1.0), seconds(3.0));
-    desk.app().state.timeline.range.set(range);
+    desk.app().state.select_range(range);
+    desk.app().state.set_selection(&[first, second], false);
     desk.window().settle();
     check(&mut desk);
 }
@@ -311,7 +322,7 @@ fn words_are_found_where_they_stand() {
     let other = desk.app().controller.make_variant("Try").unwrap();
     assert!(desk.app().show_variant(other));
     let whole = TimeRange::assume(seconds(0.0), seconds(60.0));
-    desk.app().state.timeline.range.set(whole);
+    desk.app().state.select_range(whole);
     desk.window().press(Modifiers::NONE, Key::Delete);
     assert_eq!(desk.app().document().clip_count(), 0);
     desk.app().state.timeline.range.clear();
@@ -328,7 +339,7 @@ fn words_cut_meanwhile_are_not_chosen() {
     let words = json!({ "words": { "from": "5s", "to": "7s" } });
     desk.point(words, "listen");
     let cut = TimeRange::assume(seconds(4.5), seconds(7.5));
-    desk.app().state.timeline.range.set(cut);
+    desk.app().state.select_range(cut);
     desk.window().press(Modifiers::NONE, Key::Delete);
     desk.app().state.timeline.range.clear();
     desk.app().state.last_notice = None;
@@ -363,7 +374,7 @@ fn words_are_pointed_at_by_time_and_told_by_right() {
     assert!(app.workspace.memory().panel_visible(PanelId::Library));
     assert_eq!(app.state.library.tab, LibraryTab::Subtitles);
     // Delete теперь о словах: он вырезает их, а не клип.
-    assert!(desk.app().selected_speech().is_some());
+    assert_eq!(desk.app().state.last_choice(), LastChoice::Words);
     let chosen = desk.state().chosen.words.unwrap();
     assert_eq!(chosen.text.as_deref(), Some("раз два три пять"));
     assert_eq!((chosen.from.as_str(), chosen.to.as_str()), ("1s", "7s"));

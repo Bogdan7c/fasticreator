@@ -111,7 +111,7 @@ impl LibraryState {
     }
 
     // Выбрать карточку по её адресу.
-    pub fn select_card(&mut self, key: CardKey) {
+    pub(super) fn select_card(&mut self, key: CardKey) {
         // Запоминаем адрес, а не место в списке.
         self.selected = Some(key);
     }
@@ -119,10 +119,6 @@ impl LibraryState {
     /// Материал выбранной карточки; у незавершённого импорта его ещё нет.
     pub fn selected_material(&self) -> Option<Material> {
         self.selected?.material()
-    }
-
-    pub const fn selected_card(&self) -> Option<CardKey> {
-        self.selected
     }
 
     // Проверить, выбрана ли карточка с таким адресом.
