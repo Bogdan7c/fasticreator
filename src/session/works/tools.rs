@@ -11,7 +11,10 @@ use crate::{
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
-    session::services::objects::{ObjectChoices, ObjectMemory, Objects},
+    session::services::{
+        media::{ChosenForMedia, Media, MediaMemory},
+        objects::{ObjectChoices, ObjectMemory, Objects},
+    },
 };
 use document::file_stamp::FileStamp;
 use kernel::{ProjectTurn, Waker};
@@ -119,6 +122,8 @@ pub struct Tools {
     pub drafts: DraftBook,
     /// Велит службам взяться за дело заново.
     pub afresh: Afresh,
+    /// Файлы, звук и речь.
+    pub media: Media,
     /// Кто ищет предметы на картинке и вырезает их.
     pub objects: Objects,
 }
@@ -130,12 +135,10 @@ pub struct Tools {
 pub struct Memory {
     /// Какие модели бывают и какие уже здесь.
     pub models: KnownModels,
-    #[expect(
-        dead_code,
-        reason = "первой понадобится службе, которая слушает файлы сама"
-    )]
     pub heard: Heard,
     pub attention: Attention,
+    /// Службы о файлах, звуке и речи.
+    pub media: MediaMemory,
     /// Что найдено на картинке и как идут маски.
     pub objects: ObjectMemory,
     pub afresh: Afresh,
@@ -148,6 +151,7 @@ impl Tools {
             models: self.models.known().clone(),
             heard: self.heard.clone(),
             attention: self.attention.clone(),
+            media: self.media.memory.clone(),
             objects: self.objects.memory().clone(),
             afresh: self.afresh.clone(),
         }
@@ -164,6 +168,8 @@ pub struct Chosen {
     pub calm: Duration,
     /// Как улучшают кадры файлов.
     pub looks: FootageLooks,
+    /// Файлы, звук и речь.
+    pub media: ChosenForMedia,
     /// Как искать и вырезать предметы.
     pub objects: ObjectChoices,
 }
@@ -219,6 +225,11 @@ impl Afresh {
         let mut told = self.told();
         *told.each.entry(action.to_owned()).or_default() += 1;
         told.waker.iter().for_each(Waker::wake);
+    }
+
+    /// Спросить службы ещё раз, ничего не забывая: у них самих появились новости.
+    pub fn ask_again(&self) {
+        self.told().waker.iter().for_each(Waker::wake);
     }
 
     /// Сколько раз это говорили такой службе.

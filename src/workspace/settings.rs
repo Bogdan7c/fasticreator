@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     engine::{shelves::FootageLooks, smooth_frames::SmoothRecipe},
+    library::DEFAULT_TEXT_DURATION,
     model::{
         ear::{EarParameter, PitchBorders},
         motion::MotionParameter,
@@ -25,7 +26,13 @@ use crate::{
     },
     saving::Autosaving,
     session::{
-        ClientSettings, door::DoorSettings, services::objects::ObjectChoices, works::Chosen,
+        ClientSettings,
+        door::DoorSettings,
+        services::{
+            media::{ChosenForMedia, NewDrawing, cache::CacheRules},
+            objects::ObjectChoices,
+        },
+        works::Chosen,
     },
     spoken::gaps::GapRules,
     theme::ThemeChoice,
@@ -260,6 +267,9 @@ described! {
         /// Готовые форматы кадра и зоны площадок.
         #[setting(section::<FrameFormatSettings>())]
         pub frame_formats: FrameFormatSettings,
+        /// Как часто, в миллисекундах, смотреть, не сменились ли файлы рисунков и таблиц. Перемена видна через два взгляда.
+        #[setting(choice().named("files.check_milliseconds").within(Self::FILES_CHECKED))]
+        pub files_checked_milliseconds: u32,
         /// Ввоз рисунков SVG.
         #[setting(section::<DrawingSettings>())]
         pub drawings: DrawingSettings,
@@ -362,6 +372,7 @@ impl Default for WorkspaceSettings {
             matter_seconds: 10.0,
             frame_snap: FrameSnapSettings::default(),
             frame_formats: FrameFormatSettings::default(),
+            files_checked_milliseconds: 500,
             drawings: DrawingSettings::default(),
             tables: TableSettings::default(),
             charts: ChartSettings::default(),
@@ -396,6 +407,8 @@ impl WorkspaceSettings {
     pub const AUTOSAVE_SECONDS: RangeInclusive<u32> = 5..=600;
     /// Короче секунды вода не успеет долететь, а дольше десяти минут расчёта никто не ждёт.
     const MATTER_SECONDS: RangeInclusive<f32> = 1.0..=600.0;
+    /// Чаще обход мешал бы медленному диску, а реже минуты перемены ждать надоест.
+    const FILES_CHECKED: RangeInclusive<u32> = 20..=60_000;
 
     pub fn autosaving(&self) -> Autosaving {
         let limits = Self::AUTOSAVE_SECONDS;
@@ -411,12 +424,35 @@ impl WorkspaceSettings {
         Chosen {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
+            media: ChosenForMedia {
+                new_drawing: NewDrawing {
+                    share: self.drawings.share(),
+                    length: DEFAULT_TEXT_DURATION,
+                    follows_file: self.drawings.follows_file,
+                },
+                tables_follow_files: self.tables.follows_file,
+                files_checked_every: self.files_checked_every(),
+                cache: CacheRules {
+                    limit: self.storage.limit(),
+                    keep_outdated: self.storage.keep_outdated.period(),
+                    keep_unused: self.storage.keep_unused.period(),
+                },
+                speech_model: self.speech_model.as_deref().map(Into::into),
+                gaps: self.gaps.rules(),
+            },
             objects: ObjectChoices {
                 searching: self.tracking.searching(),
                 cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
                 shelf_limit: self.storage.limit(),
             },
         }
+    }
+
+    /// Как часто смотреть, не сменились ли файлы проекта. Нелепое число из файла прижато.
+    pub(crate) fn files_checked_every(&self) -> Duration {
+        let limits = Self::FILES_CHECKED;
+        let milliseconds = self.files_checked_milliseconds;
+        Duration::from_millis(milliseconds.clamp(*limits.start(), *limits.end()).into())
     }
 
     /// Как человек просил улучшать кадры файлов.

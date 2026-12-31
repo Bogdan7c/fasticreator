@@ -223,6 +223,8 @@ impl Craft for Cover {
             eprintln!("Накидка не вышла: {error}");
             failed(&error, errand.covering.source)
         })?);
+        // Плёнка весит много: пора посмотреть, умещается ли кеш в предел.
+        underway.tools().media.memory.cache.has_grown();
         let mut told = Map::new();
         told.insert("frames".to_owned(), json!(veil.frames.len()));
         Ok(Made::told(told))

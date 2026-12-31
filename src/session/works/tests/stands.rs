@@ -439,6 +439,9 @@ pub struct Teaching {
     pub gate: Gate,
 }
 
+/// Её имя.
+pub const TEACHING: &str = "sound.teach";
+
 pub struct TeachingErrand {
     track: TrackId,
     file: MediaContentKey,
@@ -451,8 +454,8 @@ impl craft::Craft for Teaching {
 
     fn described(&self) -> craft::Described {
         craft::Described {
-            id: "sound.hear",
-            summary: "Слушает файл.",
+            id: TEACHING,
+            summary: "Слышит в файле тишину.",
             ..Listening.described()
         }
     }

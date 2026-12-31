@@ -11,9 +11,9 @@
 ## Модули
 
 - `mod.rs` — границы модуля; реэкспорт того, чем пользуются приложение, библиотека и интерфейс. Подмодули `pub(crate)`.
-- `capability.rs` — `MediaFeature` (6 разделов: `SourceAnalysis`, `Thumbnails`, `Waveform`, `PreviewFrames`, `Transport`, `LongTasks`; `COUNT`, `index()`), `UnavailableReason::{EngineMissing, NotImplemented}`, `Capability::{Supported, Unsupported}`, `MediaCapabilities` (`all_supported`, `of`, `with`).
+- `capability.rs` — `MediaFeature` (`SourceAnalysis`, `Thumbnails`; `COUNT`, `index()`; волны слушает `sound.hear`, `mem:works`), `UnavailableReason::{EngineMissing, NotImplemented}`, `Capability::{Supported, Unsupported}`, `MediaCapabilities` (`all_supported`, `of`, `with`).
 - `request.rs` — `RequestId` (плюс `of_test` под `#[cfg(test)]`), `SessionGeneration`, `DocumentStamp`, `Actuality`, `TransportState`, **`MediaPath`** (непустой путь материала: `new`, `as_str`, `file_name`) с `MediaPathError::Empty`, `TaskWork`, `MediaIntent` (6 видов), `MediaRequest` (id + session + document + intent, конструктор `pub(super)`).
-- `event.rs` — `MediaEvent::{FrameReady, SourceAnalyzed, WaveformReady, TransportReady, Progress, TaskFinished, Failed, Cancelled}`, `MediaFailure`, `CancelReason`; `request()`, `is_final()`.
+- `event.rs` — `MediaEvent::{FrameReady, SourceAnalyzed, Failed, Cancelled}`, `MediaFailure`, `CancelReason`; `request()`, `is_final()`.
 - `frame.rs` — `FrameImage` (RGBA8 + размер). Никаких `egui::TextureId`.
 - `payload.rs` — `SourceReport` (builder `of(kind, duration)` + `with_video(size)` / `with_audio()`; `streams() -> MediaStreams` — мок у видео объявляет оба потока, у звука только волну), `Waveform`/`WaveformPeak`.
 - `provider.rs` — `MediaClock` и трейт `MediaProvider { capabilities, submit, drain, cancel }`; вызовы неблокирующие.
@@ -60,9 +60,9 @@
 ## Шаг 13: library media presentation
 
 - `FrameImage` несёт `FrameOrigin::{Decoded, Simulated}`. Preview и library thumbnail показывают `Simulated` явно; UI не гадает по пикселям.
-- `src/app/library_media.rs` владеет `LibraryMediaPresentation`: `RequestId → {Thumbnail, Waveform}(MediaId)`, bounded texture cache и waveform payload. `LayoutConfig::library_thumbnail_long_edge` задаёт верхнюю сторону request geometry; aspect source сохраняется.
+- `src/app/library_media.rs` владеет `LibraryMediaPresentation`: `RequestId → PictureKey` и bounded texture cache; волны читает из общего `Hearing`. `LayoutConfig::library_thumbnail_long_edge` задаёт верхнюю сторону request geometry; aspect source сохраняется.
 - `ResolvedMediaSource` — owned provider snapshot: `MediaId`, `Option<MediaPath>` and optional intrinsic video `FrameSize`; `with_asset_path(MediaPath)` makes an empty or whitespace-only path unrepresentable, while `with_video_frame_size(FrameSize)` never takes an untyped `Option`.
-- `EditorApp::sync_library_media` подаёт `Thumbnail { source, at: Time::ZERO }` только video source и `Waveform { source, range: 0..duration }` только audio source. `source` снимок строится из `MediaSource`, поэтому настоящий provider получит путь и intrinsic geometry без доступа к `Project`; любой pending library request поддерживает repaint независимо от preview.
+- `EditorApp::sync_library_media` подаёт `Thumbnail { source, at: Time::ZERO }` только video source; волны карточек и клипов называет `EditorApp::seek_sounds`, слушает `sound.hear`. `source` снимок строится из `MediaSource`, поэтому настоящий provider получит путь и intrinsic geometry без доступа к `Project`; любой pending library request поддерживает repaint независимо от preview.
 - `app::provider_route_tests::library_thumbnail_request_carries_resolved_source_metadata_to_provider` запускает UI `sync_library_media` с recording `MediaProvider`, захватывает переданный `MediaRequest` и проверяет `Thumbnail.source` path/geometry. Он вынесен из большого `media_tests.rs`, потому что provider boundary — самостоятельный invariant. `app::library_media::tests::{resolved_thumbnail_source_keeps_path_and_intrinsic_geometry, legacy_thumbnail_source_keeps_unknown_metadata_absent}` дополнительно закрепляют чистое преобразование для подтверждённой и отсутствующей metadata.
 - Terminal mismatch вида/payload, `Failed` и `Cancelled` закрывают request как unavailable; ответ source, удалённого до прихода события, только `discard_request` без unavailable. Поэтому Undo с тем же `MediaId` отправляет свежий request.
 - UI потребляет только `ui::left_library::{LibraryVisual, LibraryVisuals}`; cache adapter реализует этот narrow contract, а панель не зависит от `app` типа. Tests cover actual texture mesh, waveform line segments, portrait fitting, malformed terminal events and delete→response absent→Undo retry.

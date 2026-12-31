@@ -58,6 +58,8 @@ pub(super) struct CacheDesk {
     check: Option<(FilmRecipe, RecipeCheck)>,
     /// Играл ли монтаж в прошлом кадре окна.
     was_playing: bool,
+    /// Номер полок кеша, с которым стол помнит готовое.
+    eras: u64,
 }
 
 struct Running {
@@ -199,6 +201,7 @@ impl CacheDesk {
             trials,
             check: None,
             was_playing: false,
+            eras: 0,
         }
     }
 
@@ -213,6 +216,11 @@ impl CacheDesk {
             Some(Job::Check(recipe)) => self.checked(recipe, Err(Stop::Cancelled)),
             _ => {}
         }
+    }
+
+    /// Стирали ли готовое с прошлого раза. `eras` — нынешний номер полок.
+    pub(super) fn notices_clearing(&mut self, eras: u64) -> bool {
+        std::mem::replace(&mut self.eras, eras) != eras
     }
 
     /// Кеш очистили или сменился проект: неудачи тоже забываются.
@@ -606,33 +614,33 @@ impl EditorApp {
             Done::Edges(part) => self.playback.edges_arrived(&part),
             Done::Clean(part) => {
                 self.playback.shelves().clean.arrived(&part);
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::Detail(part, timing) => {
                 if let Some(timing) = timing {
                     self.learn_detail_pace(&part, timing);
                 }
                 self.playback.shelves().detail.arrived(&part);
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::Smooth(part) => {
                 self.playback.shelves().smooth.arrived(&part);
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::Frames(FramesShelf::Playback, print) => {
                 self.frames_ahead.shelf().arrived(print);
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::Frames(FramesShelf::Originals, print) => {
                 self.originals.shelf().arrived(print);
                 self.originals.review(self.frames_ahead.survey());
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::Weighed { parts, seen } => self.frames_ahead.weighed(&parts, seen),
             Done::FileWeighed(source) => self.proxies.weighed(&source),
             Done::Proxy(part) => {
                 self.proxies.arrived(&part);
-                self.tidy_cache_soon();
+                self.engine_ports.cache().has_grown();
             }
             Done::ProxyLost {
                 part,

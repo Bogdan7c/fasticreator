@@ -1,30 +1,27 @@
 //! Файлы, которые выбирает человек: материал, замена потерянного источника, таблица цвета
 //! и место для готового видео. Диалог отвечает не сразу, поэтому просьба и ответ разделены.
 use super::file_dialogs::FilePurpose;
-use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
 use crate::library::CardKey;
 use crate::model::project::Place;
 use crate::state::{client_view::Seat, last_choice::ChoiceTurn};
-use crate::template_shelf::is_template;
 use crate::ui::variants::{MAIN, name_of};
 use crate::ui::{confirm, notices};
 use protocol::VariantId;
+use sheets::{is_table, is_workbook};
 use std::path::{Path, PathBuf};
+use template_file::is_template;
 
 const DROP_HINT_INSET: f32 = 10.0;
 const DROP_HINT_RADIUS: f32 = 8.0;
 
-/// Где и ради чего просили прочитать файл. Пока его читают, могут открыть другую ветку, а номера вещей у веток общие: прочитанное
-/// достаётся той, где о нём просили.
+/// Где просили прочитать файл. Пока его читают, могут открыть другую ветку: прочитанное достаётся той, где о нём просили.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AskedIn<Thing> {
+pub(super) struct AskedIn {
     pub(super) variant: VariantId,
     /// На каком ходу выбора просили. `None` — прочитанное нужно другой вещи, и выбранным оно не станет.
     pub(super) turn: Option<ChoiceTurn>,
-    /// Что теперь берут из этого файла. `None` — он ляжет в проект новым.
-    pub(super) thing: Option<Thing>,
 }
 
 /// Куда человек ввозит файл.
@@ -38,11 +35,10 @@ pub(super) enum UseOf {
 
 impl EditorApp {
     /// Просьба из открытой ветки.
-    pub(super) fn asked_here<Thing>(&self, thing: Option<Thing>, use_of: UseOf) -> AskedIn<Thing> {
+    pub(super) fn asked_here(&self, use_of: UseOf) -> AskedIn {
         AskedIn {
             variant: self.controller.variant(),
             turn: (use_of == UseOf::Library).then(|| self.state.choice_turn()),
-            thing,
         }
     }
 
@@ -81,7 +77,7 @@ impl EditorApp {
         };
         match answer.purpose {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
-            FilePurpose::ImportDrawing => self.import_drawings(answer.files, UseOf::Library),
+            FilePurpose::ImportDrawing => self.import_files(&answer.files),
             FilePurpose::RelinkDrawing(compound) => self.relink_drawing(compound, first),
             FilePurpose::RelinkTable(table) => self.relink_table(table, first),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
@@ -92,10 +88,19 @@ impl EditorApp {
             FilePurpose::ExportVideo { .. } => self.take_export_file(first),
             FilePurpose::ExportFolder => self.export_ui.set_folder(first),
             FilePurpose::RowPicture { cell } => self.locate_row_picture(cell, first.clone()),
+            FilePurpose::ParticlePicture(_) if is_drawing(first) => {
+                // Рисунок становится графикой, а графику частицы берут с таймлайна.
+                self.bring_files(&answer.files, UseOf::AnotherThing);
+                self.state.notify(notices::DRAWING_FOR_PARTICLES);
+            }
             FilePurpose::ParticlePicture(clip) => self.import_particle_picture(clip, first),
             FilePurpose::ExportEffect { id, files } => self.export_effect(id, files, first),
-            FilePurpose::CacheFolder => self.choose_cache_folder(first),
-            FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first),
+            FilePurpose::CacheFolder => {
+                if let Some(corner) = answer.cache_corner {
+                    self.choose_cache_folder(corner);
+                }
+            }
+            FilePurpose::ExportSubtitles { .. } => self.save_subtitles(first, answer.lies),
             FilePurpose::DiagnosticsFolder => self.choose_diagnostics_folder(first),
             FilePurpose::DoorFolder(connector) => self.open_folder_to(&connector, first),
             FilePurpose::SaveReport { .. } => self.save_diagnostics_report(first),
@@ -120,15 +125,17 @@ impl EditorApp {
     }
 
     pub(super) fn bring_files(&mut self, files: &[PathBuf], use_of: UseOf) {
-        // Рисунок — это не видео и не картинка: он становится графикой.
-        let (drawings, files): (Vec<_>, Vec<_>) =
-            files.iter().cloned().partition(|file| is_drawing(file));
-        self.import_drawings(drawings, use_of);
-        let (tables, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| is_table(file));
-        self.import_tables(tables, use_of);
         let (templates, files): (Vec<_>, Vec<_>) =
-            files.into_iter().partition(|file| is_template(file));
+            files.iter().cloned().partition(|file| is_template(file));
         self.import_templates(templates);
+        // Совет о книге дают сразу: читать её незачем.
+        let (books, files): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|file| is_workbook(file));
+        // Рисунок становится графикой, а таблица — таблицей: карточек, которые ждут материала, у них не бывает.
+        let (pages, files): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|file| is_drawing(file) || is_table(file));
+        self.ask_to_import(pages, None, self.asked_here(use_of));
         let paths = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
@@ -142,6 +149,9 @@ impl EditorApp {
             self.state.choose_card(CardKey::Import(newest));
         }
         self.report_rejected_paths(rejected);
+        for book in books {
+            self.state.notify(notices::workbook(&book));
+        }
     }
 
     /// Подсказка поверх окна, пока над ним держат файлы: видно, что их примут и куда.

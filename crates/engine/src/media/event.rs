@@ -1,18 +1,14 @@
 //! События медиасервиса: готовый результат, промежуточный прогресс, отказ и отмена.
 //! Событие всегда называет запрос, к которому относится: применяет его служба, а не исполнитель.
 
-// Импортируем устойчивый идентификатор источника.
-use crate::model::ids::MediaId;
-// Импортируем точное время и диапазон источника.
+// Импортируем точное время.
 use crate::model::time::Time;
 // Импортируем кадр: он приходит как пиксели, а не как ресурс отображения.
 use super::frame::FramePicture;
 // Импортируем полезную нагрузку ответов, которая не является кадром.
-use super::payload::{SourceReport, Waveform};
+use super::payload::SourceReport;
 // Импортируем идентификатор запроса, путь материала и состояние транспорта.
 use super::request::{MediaPath, RequestId};
-use media_engine::analysis::SoundBands;
-use std::sync::Arc;
 
 // Причина отказа исполнителя: интерфейс объясняет отказ словами, а не общим «не получилось».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,21 +58,6 @@ pub enum MediaEvent {
         // Что сервис узнал о материале.
         report: SourceReport,
     },
-    // Готова форма волны.
-    WaveformReady {
-        // Запрос, на который отвечает форма волны.
-        request: RequestId,
-        // Источник, к которому относится форма волны.
-        media: MediaId,
-        // Размах амплитуды по диапазону источника.
-        waveform: Waveform,
-    },
-    /// Звук файла разложен по частотам.
-    BandsHeard {
-        request: RequestId,
-        media: MediaId,
-        bands: Arc<SoundBands>,
-    },
     // Запрос отклонён с причиной.
     Failed {
         // Запрос, который не удалось выполнить.
@@ -103,9 +84,6 @@ impl MediaEvent {
             Self::FrameReady { request, .. } => *request,
             // Разбор источника.
             Self::SourceAnalyzed { request, .. } => *request,
-            // Форма волны.
-            Self::WaveformReady { request, .. } => *request,
-            Self::BandsHeard { request, .. } => *request,
             // Отказ.
             Self::Failed { request, .. } => *request,
             // Отмена.

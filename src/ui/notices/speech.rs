@@ -1,7 +1,6 @@
 //! Тексты о распознавании речи и о моделях для него.
-use super::{engine_error_text, size_text};
+use super::size_text;
 use crate::model::time::Time;
-use media_engine::error::EngineError;
 use model_store::{Model, Terms};
 use std::path::Path;
 
@@ -71,18 +70,6 @@ pub(crate) fn subtitles_name_taken(file: &Path) -> String {
     format!("{name} already exists. Choose it again to replace it, or type another name.")
 }
 
-pub(crate) fn subtitles_not_saved(error: &std::io::Error) -> String {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => {
-            "The subtitles were not saved: this folder is read-only.".to_owned()
-        }
-        std::io::ErrorKind::StorageFull => {
-            "The subtitles were not saved: the disk is full.".to_owned()
-        }
-        _ => format!("The subtitles were not saved: {error}"),
-    }
-}
-
 /// Сколько слов выделено и сколько они звучат.
 pub(crate) fn selected_words(count: usize, length: Time) -> String {
     let words = if count == 1 { "word" } else { "words" };
@@ -106,13 +93,4 @@ pub(crate) fn gaps_shortened(count: usize, shorter: Time) -> String {
 
 pub(crate) fn downloaded_text(done: u64, total: u64) -> String {
     format!("{} of {}", size_text(done), size_text(total))
-}
-
-pub(crate) fn speech_error_text(error: &EngineError) -> String {
-    match error {
-        EngineError::Neural(_) => "The speech model could not run on the graphics card. \
-             Close other programs that use it, or choose a smaller model."
-            .to_owned(),
-        other => engine_error_text(other),
-    }
 }

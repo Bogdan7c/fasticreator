@@ -347,6 +347,8 @@ impl Craft for CutOut {
             eprintln!("Маска не вышла: {error}");
             failed(&error, errand.cut.source)
         })?);
+        // Плёнка весит много: пора посмотреть, умещается ли кеш в предел.
+        underway.tools().media.memory.cache.has_grown();
         let parts = shown.spans.iter().map(|span| {
             let [start, end] = [span.start, span.end].map(to_project_time);
             Part::write(TimeSpan::new(start, end))

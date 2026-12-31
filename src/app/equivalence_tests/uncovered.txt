@@ -1,3 +1,5 @@
+cache.clear	ещё не сделано
+cache.tidy	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
 chart.add	ещё не сделано
@@ -14,18 +16,15 @@ clip.paste_attributes	ещё не сделано
 clip.paste_effects	ещё не сделано
 clip.replace_look	ещё не сделано
 clip.set_blur	ещё не сделано
-clip.set_enabled	ещё не сделано
 clip.set_ends	ещё не сделано
 clip.set_fades	ещё не сделано
 clip.set_matte	ещё не сделано
 clip.set_parent	ещё не сделано
 clip.set_pivot	ещё не сделано
 clip.set_place_axes	ещё не сделано
-clip.set_reversed	ещё не сделано
 clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.set_steadiness	ещё не сделано
-clip.set_voice_care	ещё не сделано
 clip.stand_beside	ещё не сделано
 clip.trim	ещё не сделано
 clip.trim_to	ещё не сделано
@@ -102,7 +101,6 @@ look.add	ещё не сделано
 look.forget	ещё не сделано
 look.remove	ещё не сделано
 look.rename	ещё не сделано
-marker.add	ещё не сделано
 marker.delete	ещё не сделано
 marker.move	ещё не сделано
 marker.rename	ещё не сделано
@@ -120,7 +118,6 @@ media.fix_speech	ещё не сделано
 media.relink	ещё не сделано
 media.remove	ещё не сделано
 media.set_color	ещё не сделано
-media.source.relink	ещё не сделано
 models.fetch	ещё не сделано
 motion.add	ещё не сделано
 motion.change	ещё не сделано
@@ -181,6 +178,9 @@ shelf.export	ещё не сделано
 shelf.import	ещё не сделано
 shelf.remove	ещё не сделано
 shelf.rename	ещё не сделано
+sound.hear	нет пути в окне
+speech.stop	ещё не сделано
+speech.transcribe	ещё не сделано
 table.add	ещё не сделано
 table.add_column	та же дорога, что table.write_cell
 table.insert_row	та же дорога, что table.write_cell
@@ -224,7 +224,6 @@ track.set_ducking	ещё не сделано
 track.set_effect_enabled	ещё не сделано
 track.set_locked	та же дорога, что track.set_muted
 track.set_role	ещё не сделано
-track.set_solo	та же дорога, что track.set_muted
 track.set_visible	та же дорога, что track.set_muted
 track.set_volume	ещё не сделано
 tracking.add	ещё не сделано
@@ -243,3 +242,4 @@ variant.choose	ещё не сделано
 variant.remove	ещё не сделано
 variant.rename	ещё не сделано
 voice.add_take	ещё не сделано
+voice.clean	нет пути в окне

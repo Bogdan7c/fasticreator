@@ -93,11 +93,8 @@ impl Objects {
 
     /// То же, но ищет вот этот.
     #[cfg(test)]
-    pub(in crate::session) fn sought_by(seek: Seek) -> Self {
-        Self {
-            seek,
-            ..Self::default()
-        }
+    pub(in crate::session) fn sought_by(self, seek: Seek) -> Self {
+        Self { seek, ..self }
     }
 
     /// То же, но вырезают и накрывают вот эти.

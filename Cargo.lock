@@ -4006,6 +4006,7 @@ dependencies = [
  "chardetng",
  "csv",
  "encoding_rs",
+ "serde",
 ]
 
 [[package]]

@@ -1,12 +1,65 @@
 //! Субтитры в виде SRT: их понимают видеохостинги и проигрыватели.
 use crate::model::time::{TICKS_PER_SECOND, Time, TimeRange};
-use std::fmt::Write as _;
+use std::{
+    fmt::Write as _,
+    fs,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    io,
+    path::Path,
+};
+
+/// Файл SRT, который осталось записать.
+pub struct SrtFile {
+    text: String,
+    count: usize,
+}
+
+impl SrtFile {
+    pub fn of<'a>(subtitles: impl IntoIterator<Item = (TimeRange, &'a str)>) -> Self {
+        let subtitles = subtitles.into_iter();
+        let subtitles: Vec<_> = subtitles.filter(|(_, text)| is_shown(text)).collect();
+        Self {
+            count: subtitles.len(),
+            text: srt_text(subtitles),
+        }
+    }
+
+    /// Сколько в нём субтитров.
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Отпечаток всего, что в файле.
+    pub fn print(&self) -> u64 {
+        let mut print = DefaultHasher::new();
+        self.text.hash(&mut print);
+        print.finish()
+    }
+
+    /// Есть ли папка, куда его просят положить. Заводить её из-за опечатки в пути незачем.
+    pub fn has_folder(place: &Path) -> bool {
+        place.parent().is_some_and(Path::is_dir)
+    }
+
+    /// Пишет его в уже заведённый черновик. Место черновику даёт тот, кто его завёл.
+    pub fn write(&self, draft: &Path) -> io::Result<()> {
+        fs::write(draft, &self.text)
+    }
+}
+
+fn is_shown(text: &str) -> bool {
+    !text.trim().is_empty()
+}
 
 /// Текст файла. Подписи нумеруются по порядку показа; пустые пропускаются.
-pub fn srt_text<'a>(subtitles: impl IntoIterator<Item = (TimeRange, &'a str)>) -> String {
+fn srt_text<'a>(subtitles: impl IntoIterator<Item = (TimeRange, &'a str)>) -> String {
     let mut subtitles: Vec<_> = subtitles
         .into_iter()
-        .filter(|(_, text)| !text.trim().is_empty())
+        .filter(|(_, text)| is_shown(text))
         .collect();
     subtitles.sort_by_key(|(range, _)| (range.start(), range.end()));
     let mut file = String::new();

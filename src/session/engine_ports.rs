@@ -2,15 +2,23 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::objects::ObjectMemory,
+    services::{
+        media::{
+            Means, Media, cache::CacheShelf, clean_voices::CleanVoices, pages::followed::Followed,
+            speech::Speech, voice::by_network,
+        },
+        objects::ObjectMemory,
+    },
     works::{
-        Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
-        examine_files, tools::Afresh,
+        Afresh, Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works,
+        attention::Attention, examine_files,
     },
 };
 use crate::{
     black_box::BlackBox,
+    drawings::fonts_with,
     engine::{
+        cache_care::CacheCare,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
@@ -18,6 +26,7 @@ use crate::{
             exports::{ExportActions, ExportWorker, Finished},
         },
         shelves::Shelves,
+        speech::Hearing,
     },
     export::{ExportDesk, HelperProcess},
     model::time::Time,
@@ -59,6 +68,7 @@ impl EnginePorts {
         let limits = ClientSettings::default();
         let runner = HelperProcess::new(Arc::new(|| ()));
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+        let afresh = Afresh::default();
         let tools = Tools {
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
@@ -67,7 +77,16 @@ impl EnginePorts {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts: DraftBook::at("/nonexistent".into()),
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts: fonts_with(None),
+                    cache: CacheCare::of("/nonexistent".into()),
+                    cleaner: by_network(),
+                    ear: Arc::new(Hearing::default()),
+                },
+                &afresh,
+            ),
+            afresh,
             objects: Default::default(),
         };
         Ok(Self::new(tools, settings, desk, &limits))
@@ -82,6 +101,26 @@ impl EnginePorts {
     /// поток.
     pub fn heard(&self) -> &Heard {
         &self.works.tools().heard
+    }
+
+    /// Сколько занято в кеше и не пора ли его прибрать.
+    pub fn cache(&self) -> &CacheShelf {
+        &self.works.tools().media.memory.cache
+    }
+
+    /// Что расслышано в речи и чего ещё хотят.
+    pub fn speech(&self) -> &Speech {
+        &self.works.tools().media.memory.speech
+    }
+
+    /// Какие голоса клипов уже чистые.
+    pub fn voices(&self) -> &CleanVoices {
+        &self.works.tools().media.memory.voices
+    }
+
+    /// Почему не читаются файлы, за которыми идут вещи проекта.
+    pub fn pages(&self) -> &Followed {
+        &self.works.tools().media.memory.pages
     }
 
     /// Что нашли на картинке поиски, которые ещё идут, и как идут маски.

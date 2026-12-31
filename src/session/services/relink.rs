@@ -20,7 +20,7 @@ use crate::{
         project::{Place, Project},
     },
 };
-use kernel::{WhileInHand, reasons};
+use kernel::{RealPath, WhileInHand, reasons};
 use media_engine::error::EngineError;
 use operations::{
     reasons::{MEDIA_HAS_NO_PICTURE, MEDIA_NOT_FOUND, MEDIA_PATH_EMPTY, MEDIA_TOO_SHORT},
@@ -142,12 +142,7 @@ impl Craft for Relink {
     fn make(&self, errand: &RelinkErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let media = errand.media;
         let real = underway.enter(Right::ReadFiles, &errand.path)?;
-        // Путь, который не записать текстом, в документ не положить.
-        let path = real.as_path().to_str();
-        let path = path.and_then(|path| MediaPath::new(path).ok());
-        let path = path.ok_or_else(|| refused(MEDIA_PATH_EMPTY).in_field("path"))?;
-        let examined = (underway.tools().examine)(&path, underway.steps());
-        let Examined { report, look } = examined.map_err(|error| unreadable(&error))?;
+        let (path, Examined { report, look }) = examined(&real, underway)?;
         Ok(Made::edit(Edit {
             place: Place::MAIN,
             // Файл нашёлся сам по себе: жесту он не мешает, и `Escape` его не унесёт.
@@ -205,9 +200,22 @@ fn refused(reason: &str) -> Refusal {
     Refusal::new(RefusalCode::NotAllowedHere).because(reason)
 }
 
+/// Читает файл, на который пустили заказчика: каким он ляжет в документ и что в нём.
+pub(super) fn examined(
+    real: &RealPath,
+    underway: &Underway<'_>,
+) -> Result<(MediaPath, Examined), Refusal> {
+    // Путь, который не записать текстом, в документ не положить.
+    let path = real.as_path().to_str();
+    let path = path.and_then(|path| MediaPath::new(path).ok());
+    let path = path.ok_or_else(|| refused(MEDIA_PATH_EMPTY).in_field("path"))?;
+    let examined = (underway.tools().examine)(&path, underway.steps());
+    Ok((path, examined.map_err(|error| unreadable(&error))?))
+}
+
 /// Слова FFmpeg с путями остаются владельцу, а заказчику — вид беды.
 fn unreadable(error: &EngineError) -> Refusal {
-    eprintln!("Файл для замены не прочитан: {error}");
+    eprintln!("Файл не прочитан: {error}");
     refused(match error {
         EngineError::SourceMissing(_) => reasons::MEDIA_FILE_MISSING,
         _ => reasons::MEDIA_FILE_UNREADABLE,

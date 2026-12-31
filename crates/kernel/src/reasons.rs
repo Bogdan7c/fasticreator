@@ -165,6 +165,29 @@ operations::reasons! {
     MASKS_NOT_SHOWN = "masks.not_shown", "Эту маску сейчас ничто не показывает: клип или дорожка выключены либо силуэт никому не нужен. Вырезать её начнут, когда она понадобится.";
     MASKS_MODEL_ABSENT = "masks.model_absent", "Нейросетей, которые вырезают предметы, на этом компьютере нет. Скачать их — models.fetch со входом из fetch.";
 
+    // Службы: файлы и речь.
+    CAPTIONS_NONE = "captions.none", "В этом монтаже нет ни одного субтитра, который видит зритель: писать в файл нечего.";
+    CACHE_HELD = "cache.held", "На эти полки прямо сейчас пишут и не отпускают их: на них ничего не тронуто. Какие — held.";
+    CACHE_IN_EXPORT = "cache.in_export", "Идёт экспорт, и всё названное нужно ему: after_export. Что можно очистить и сейчас — now.";
+    CACHE_NOT_CLEARED = "cache.not_cleared", "Стереть удалось не всё: часть файлов кеша не отдаёт диск. Сколько стёрли — freed.";
+    MEDIA_FILE_CLOSED = "media.file_closed", "Открыть этот файл системе не разрешено.";
+    MEDIA_NOT_A_FILE = "media.not_a_file", "Под этим именем не файл, а папка, труба или устройство.";
+    MEDIA_FILE_TOO_LARGE = "media.file_too_large", "Файл слишком велик: такие читают целиком, и предел в байтах назван в most.";
+    MEDIA_FILE_RESTLESS = "media.file_restless", "Файл меняется чаще, чем на него смотрят, и прочесть его не выходит. Обновится он, когда успокоится.";
+    MEDIA_DISK_SILENT = "media.disk_silent", "Диск, на котором лежит файл, не отвечает.";
+    MEDIA_NO_FILE = "media.no_file", "Перечитывать нечего: эта вещь сделана в редакторе, а не взята из файла.";
+    MEDIA_IS_TEMPLATE = "media.is_template", "Это шаблон графики: в проект он не ложится. На полку его кладёт shelf.import, полка templates.";
+    MEDIA_ONE_PICTURE = "media.one_picture", "Картинка у частиц одна: с for называют один файл.";
+    MEDIA_NOT_A_PICTURE = "media.not_a_picture", "Картинкой частиц становится картинка или видео, а не рисунок SVG и не таблица.";
+    MEDIA_NOT_WANTED = "media.not_wanted", "Пока файл читали, того, для чего его просили, не стало.";
+    DRAWING_UNREADABLE = "drawing.unreadable", "Файл — не рисунок SVG, или нарисовать в нём нечего. Что с ним не так, сказано в why.";
+    TABLE_UNREADABLE = "table.unreadable", "Таблица не прочиталась. Что с ней не так, сказано в why.";
+    SPEECH_MODEL_MISSING = "speech.model_missing", "Слушать нечем: моделей на этом компьютере нет. Готовый вход для models.fetch — в fetch, сколько качать — в bytes.";
+    SPEECH_NOT_RUN = "speech.not_run", "Нейросеть не пошла на видеокарте: не хватило памяти или карты нет. Закройте то, что её занимает, или выберите модель поменьше.";
+    SPEECH_STOPPED = "speech.stopped", "Слушать велели перестать: speech.stop. Расслышанное осталось.";
+    VOICE_NOT_CLEANED = "voice.not_cleaned", "У этого клипа очистка голоса выключена или голоса из файла у него нет. Включает её clip.set_voice_care.";
+    TABLE_IS_WORKBOOK = "table.is_workbook", "Книги электронных таблиц не читаются. Сохраните её как CSV и ввезите этот файл.";
+
     // Чёрный ящик.
     RECORDING_OFF = "recording.off", "Чёрный ящик выключен, и рассказать ему нечего.";
     INCIDENT_GONE = "incident.gone", "Такого происшествия нет: не было или его уже вытеснили новые.";
@@ -224,7 +247,7 @@ operations::reasons! {
     PLAYER_NOT_LOADED = "player.not_loaded", "Монтаж в проигрыватель ещё не загружен. Повторить немного позже.";
     PLAYER_NOTHING_TO_PLAY = "player.nothing_to_play", "Играть нечего: монтаж пуст, или в эту сторону от названного места ничего нет.";
     PLAYER_SPEED = "player.no_such_speed", "Такой скорости у показа не бывает. Пределы — в least и most, назад играют с тем же числом и минусом.";
-    SPEECH_NOT_HEARD = "speech.not_heard", "Речь монтажа ещё не расслышана целиком: слов в ней не найти. Слушает её человек, кнопкой в окне.";
+    SPEECH_NOT_HEARD = "speech.not_heard", "Речь монтажа ещё не расслышана целиком: слов в ней не найти. Слушает её speech.transcribe или человек, кнопкой в окне.";
     SPEECH_NO_WORDS = "speech.no_words", "В этом отрезке никто не говорит.";
 
     // Работы.

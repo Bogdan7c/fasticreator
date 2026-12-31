@@ -34,6 +34,8 @@ mod seam;
 mod source_color;
 #[path = "tool_tests.rs"]
 mod tool;
+#[path = "voices_tests.rs"]
+mod voices;
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()

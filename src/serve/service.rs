@@ -6,10 +6,14 @@ use super::{
 use crate::{
     black_box::BlackBox,
     config::AppConfig,
+    drawings::fonts_with,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
+        cache_care::CacheCare,
+        cache_folder::cache_home,
         models::{ModelLibrary, StoredModels},
         ports::{OwnCard, exports::Finished},
+        speech::Hearing,
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -24,9 +28,14 @@ use crate::{
             SafePlaces, Scribe, StoreError, Told,
         },
         screen::NoScreen,
-        services::objects::Objects,
+        services::{
+            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            objects::Objects,
+        },
         window::NoWindow,
-        works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
+        works::{
+            Afresh, DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files,
+        },
     },
     shelves::{ShelfHands, ShelfPlaces, ShelvesHome, ShelvesPort, words::not_done},
     terminal::say,
@@ -92,6 +101,12 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
+    /// Кто чистит голоса клипов.
+    pub cleaner: Cleaner,
+    /// Кто слушает речь.
+    pub ear: Ear,
+    /// Кеш, на полки которого службы кладут готовое.
+    pub cache: CacheCare,
     /// Чем службы ищут предметы.
     pub objects: Objects,
 }
@@ -102,12 +117,16 @@ impl Service {
         settings: SettingsHome,
         black_box: BlackBox,
     ) -> anyhow::Result<Self> {
+        let cache = CacheCare::of(cache_home().clone());
         let hands = Hands {
             runner: Box::new(HelperProcess::new(Arc::new(|| ()))),
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
-            objects: Objects::default(),
+            cleaner: by_network(),
+            ear: Arc::new(Hearing::default()),
+            objects: Objects::beside(cache.gates()),
+            cache,
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -127,6 +146,9 @@ impl Service {
             models,
             examine,
             drafts,
+            cleaner,
+            ear,
+            cache,
             objects,
         } = hands;
         let settings = settings_home.now();
@@ -151,6 +173,8 @@ impl Service {
         let models = ModelShelf::new(models);
         let card = as_asked(&settings_home, models.known(), Arc::new(card));
         let card = Arc::new(card);
+        let afresh = Afresh::default();
+        let fonts = fonts_with(shelves_home.fonts_folder().map(std::path::Path::to_owned));
         let tools = Tools {
             workshop: card,
             models,
@@ -158,7 +182,16 @@ impl Service {
             heard: Default::default(),
             attention: Attention::new(desk.clone()),
             drafts,
-            afresh: Default::default(),
+            media: Media::new(
+                Means {
+                    fonts,
+                    cache,
+                    cleaner,
+                    ear,
+                },
+                &afresh,
+            ),
+            afresh,
             objects,
         };
         let chosen = chosen_in(&settings_home);

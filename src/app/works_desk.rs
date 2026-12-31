@@ -1,7 +1,13 @@
 //! Работы служб в кадре окна: что замечают, когда кончилась чья-нибудь работа, и чем делятся с фоном.
 use super::EditorApp;
 use crate::session::{
-    services::relink::RELINK,
+    services::{
+        media::{
+            hear::HEAR,
+            pages::{drawings, tables},
+        },
+        relink::RELINK,
+    },
     works::attention::{LookedAt, Sight},
 };
 use std::time::Duration;
@@ -16,11 +22,18 @@ impl EditorApp {
 
     /// Раз в кадр, сразу после новостей ядра. Работу мог заказать и не человек.
     pub(super) fn follow_ended_works(&mut self) {
+        // Раньше остальных: документ окна здесь догоняет работы, которых человек ждал.
+        self.follow_asked_works();
         for done in self.controller.take_done_works() {
-            if done.kind == RELINK {
-                self.follow_done_relink(&done);
+            match done.kind.as_str() {
+                RELINK => self.follow_done_relink(&done),
+                HEAR => self.follow_heard(&done),
+                drawings::REFRESH => self.follow_refreshed_drawing(&done),
+                tables::IMPORT | tables::REFRESH => self.follow_read_table(&done),
+                _ => {}
             }
         }
+        self.follow_hearing();
         self.follow_relinks();
         self.follow_sound_balance();
         self.follow_searches();

@@ -54,6 +54,20 @@ impl Window {
         Self::of(app, 8.0)
     }
 
+    /// То же окно, но кеш у него в этой папке.
+    pub(super) fn with_cache(home: std::path::PathBuf) -> Self {
+        let mut services = super::services::EngineServices::for_tests();
+        services.cache_care = crate::engine::cache_care::CacheCare::of(home);
+        let homes = (SettingsHome::in_memory(), ShelvesHome::in_memory());
+        let app = EditorApp::build(
+            AppConfig::default(),
+            Project::new(Default::default()),
+            homes,
+            services,
+        );
+        Self::of(app.unwrap(), 8.0)
+    }
+
     /// Начало двадцатисекундного файла заданной длины.
     fn with_first_seconds(length: f64) -> Self {
         Self::of(EditorApp::for_tests(AppConfig::default()), length)
@@ -93,6 +107,13 @@ impl Window {
         for _ in 0..3 {
             self.harness.step();
         }
+    }
+
+    /// Рисует кадры, пока все файлы, о которых просили, не лягут в проект или не кончатся отказом.
+    pub(super) fn wait_for_files(&mut self) {
+        self.wait_until("файлы прочитаны", |window| {
+            window.app().asked_works.is_empty()
+        });
     }
 
     /// Рисует кадры, пока не сбудется: работу делает другой поток, и когда он кончит, кадрам неизвестно.

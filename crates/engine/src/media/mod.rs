@@ -1,4 +1,4 @@
-//! Граница медиасервисов: сведения о файлах, миниатюры, форма волны и долгие задачи.
+//! Граница медиасервисов: сведения о файлах и миниатюры. Звук файлов слушает служба `sound.hear`.
 //!
 //! Модуль владеет языком общения с исполнителем: намерения, ответы, возможности и причины отказа.
 //! - Документом монтажа владеет `crate::editor::EditorController`, проигрыванием — `crate::engine`;
@@ -45,7 +45,7 @@ pub use request::{MediaIntent, MediaPath, RequestId, ResolvedMediaSource};
 #[expect(clippy::expect_used, reason = "это часть тестов")]
 pub mod mock;
 #[cfg(any(test, feature = "test-support"))]
-pub use mock::{MockMediaProvider, MockScenario, simulated_report};
+pub use mock::{MockMediaProvider, MockScenario, simulated_report, simulated_waveform};
 // Отдаём наружу службу и причины отказа принять запрос.
 pub use service::{MediaService, SubmitError};
 // Отдаём наружу отчёт о разборе источника: по нему библиотека собирает источник документа.

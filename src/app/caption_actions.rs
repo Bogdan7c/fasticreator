@@ -1,22 +1,45 @@
 //! Субтитры из речи: поставить на монтаж, сохранить файлом, менять вид всех сразу.
-use super::{EditorApp, file_dialogs::FilePurpose};
+use super::{
+    EditorApp,
+    asked_works::{AskedFor, Ending},
+    file_dialogs::FilePurpose,
+};
 use crate::{
-    atomic_file,
-    captions::{CaptionLength, CaptionStage, captions, srt_text},
+    captions::{CaptionLength, CaptionStage, captions},
     editor::{EditorAction, EditorCommand},
     model::{
         ids::ClipId,
         project::{CaptionDress, CaptionEdit, Clip, Project},
     },
-    state::{title_tool::CaptionScope, transcript::SubtitlesView},
+    session::{
+        services::media::captions::{CaptionsInput, EXPORT_CAPTIONS},
+        works::FileSeen,
+    },
+    state::{client_view::Seat, title_tool::CaptionScope, transcript::SubtitlesView},
     ui::notices,
 };
-use std::{
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use kernel::reasons;
+use protocol::JobState;
+use std::path::{Path, PathBuf};
 
 const SUBTITLE_EXTENSION: &str = "srt";
+
+/// Куда и откуда велели записать субтитры.
+#[derive(Debug)]
+pub(super) struct SubtitlesOrder {
+    file: PathBuf,
+    agreed: Option<FileSeen>,
+    seat: Seat,
+}
+
+/// Имя, выбранное в системном диалоге, и файл, который под ним лежит. Расширение дописывает окно, и о файле с полным именем человека никто не спрашивал:
+/// согласия на его замену нет. Ходит на диск, поэтому зовут в потоке диалога.
+pub(super) fn chosen_for_subtitles(chosen: &Path) -> (PathBuf, Option<FileSeen>) {
+    if chosen.extension().is_none() {
+        return (chosen.with_extension(SUBTITLE_EXTENSION), None);
+    }
+    (chosen.to_owned(), FileSeen::agreed_by_person(chosen))
+}
 
 impl EditorApp {
     pub(super) fn subtitles_view(&self) -> SubtitlesView {
@@ -60,32 +83,44 @@ impl EditorApp {
         self.ask_for_file(FilePurpose::ExportSubtitles { suggested });
     }
 
-    /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить.
-    ///
-    /// Диалог отдаёт имя таким, каким его набрали. Расширение дописывает окно, и о замене файла с полным именем человека ещё
-    /// никто не спрашивал: занятое не трогают, а спрашивают снова — уже полным именем.
-    pub(super) fn save_subtitles(&mut self, chosen: &Path) {
-        let is_completed = chosen.extension().is_none();
-        let file = match is_completed {
-            true => chosen.with_extension(SUBTITLE_EXTENSION),
-            false => chosen.to_owned(),
-        };
-        let text = srt_text(self.controller.document().visible_subtitles());
-        let written = match is_completed {
-            true => atomic_file::put_if_free(&file, text.as_bytes()),
-            false => atomic_file::replace(&file, text.as_bytes()),
-        };
-        match written {
-            Ok(_) => self.state.notify(notices::subtitles_saved(&file)),
-            Err(error) if is_completed && error.kind() == ErrorKind::AlreadyExists => {
-                self.state.notify(notices::subtitles_name_taken(&file));
-                self.ask_for_file(FilePurpose::ExportSubtitles { suggested: file });
+    /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить. `agreed` — файл, который лежал под этим именем, когда его
+    /// выбрали: заменить согласились его, а не любой другой.
+    pub(super) fn save_subtitles(&mut self, file: &Path, agreed: Option<FileSeen>) {
+        self.order_subtitles(SubtitlesOrder {
+            file: file.to_owned(),
+            agreed,
+            seat: self.controller.seat(),
+        });
+    }
+
+    fn order_subtitles(&mut self, order: SubtitlesOrder) {
+        let path = order.file.to_string_lossy().into_owned();
+        let from = (order.seat.variant, order.seat.place);
+        let input = CaptionsInput::of(path, order.agreed.clone(), from);
+        self.ask_work(EXPORT_CAPTIONS, &input, AskedFor::Subtitles(order));
+    }
+
+    pub(super) fn end_subtitles(&mut self, order: SubtitlesOrder, ending: Ending) {
+        let refusal = match ending.state {
+            JobState::Done { .. } => {
+                return self.state.notify(notices::subtitles_saved(&order.file));
             }
-            Err(error) => {
-                eprintln!("Субтитры не записаны в {}: {error}", file.display());
-                self.state.notify(notices::subtitles_not_saved(&error));
-            }
+            // Субтитры поправили, пока файл писался: записать надо нынешние.
+            JobState::Outdated if ending.is_same_project => return self.order_subtitles(order),
+            JobState::Failed { refusal } => refusal,
+            // Остановил сам человек.
+            _ => return,
+        };
+        if ending.is_same_project && refusal.reason.as_deref() == Some(reasons::PLACE_TAKEN) {
+            // Имя дописало окно, или файл появился позже: о такой замене человека ещё не спрашивали. Спрашивают теперь — уже полным именем.
+            self.state
+                .notify(notices::subtitles_name_taken(&order.file));
+            return self.ask_for_file(FilePurpose::ExportSubtitles {
+                suggested: order.file,
+            });
         }
+        self.state
+            .notify(notices::subtitles_not_saved_text(&refusal));
     }
 
     /// Правка вида одного субтитра из речи достаётся всем таким же, если не просили иначе.

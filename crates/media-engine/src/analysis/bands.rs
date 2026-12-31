@@ -2,17 +2,14 @@
 //!
 //! Полосы узкие и стоят ровно по слуху, поэтому «бас» — не отдельный замер, а сумма нужных полос:
 //! его границы меняют, не слушая файл заново.
-use super::{HEARING, LISTENING_BLOCK};
+use super::{HEARING, LISTENING_BLOCK, time_of};
 use crate::{
     decode::audio::{AudioReader, AudioShape},
     error::{EngineError, Result},
+    time::MediaTime,
     timeline::{AudioFormat, PlaybackSpeed},
 };
-use std::{
-    ops::Range,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{ops::Range, path::Path};
 
 /// Полос столько, чтобы соседние расходились примерно на треть октавы.
 const BANDS: usize = 24;
@@ -111,8 +108,8 @@ fn step_of(power: f32) -> u8 {
     ((decibels - SILENCE_DB) * STEPS_PER_DB).round() as u8
 }
 
-/// Слушает файл от начала до конца и раскладывает его по полосам.
-pub fn hear_bands(path: &Path, cancel: &AtomicBool) -> Result<SoundBands> {
+/// Слушает файл от начала до конца и раскладывает его по полосам. Что говорят `should_stop`, сказано у [`listen`](super::listen).
+pub fn hear_bands(path: &Path, should_stop: impl Fn(MediaTime) -> bool) -> Result<SoundBands> {
     let shape = AudioShape {
         format: HEARING,
         speed: PlaybackSpeed::NORMAL,
@@ -120,11 +117,13 @@ pub fn hear_bands(path: &Path, cancel: &AtomicBool) -> Result<SoundBands> {
     let mut reader = AudioReader::open(path, shape)?;
     let mut meter = BandMeter::new(HEARING);
     let mut block = vec![0.0; LISTENING_BLOCK];
+    let mut heard = 0;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if should_stop(time_of(heard)) {
             return Err(EngineError::Cancelled);
         }
         let read = reader.read(&mut block)?;
+        heard += read;
         for frame in block[..read].chunks_exact(usize::from(HEARING.channels)) {
             meter.push(frame);
         }
@@ -270,7 +269,7 @@ mod tests {
 
     fn heard(name: &str, source: &str) -> SoundBands {
         let path = media(name, &format!("-f lavfi -i {source}"));
-        hear_bands(&path, &AtomicBool::new(false)).unwrap()
+        hear_bands(&path, |_| false).unwrap()
     }
 
     fn mean(power: &[f32]) -> f32 {
@@ -315,7 +314,7 @@ mod tests {
     #[test]
     fn listening_can_be_cancelled() {
         let path = media("cancelled.wav", "-f lavfi -i sine=duration=1");
-        let stopped = hear_bands(&path, &AtomicBool::new(true));
+        let stopped = hear_bands(&path, |_| true);
         assert_eq!(stopped, Err(EngineError::Cancelled));
     }
 
@@ -336,7 +335,7 @@ mod tests {
     fn measure_listening_speed() {
         let path = media("long.wav", "-f lavfi -i anoisesrc=d=600:c=pink:r=48000");
         let started = std::time::Instant::now();
-        let bands = hear_bands(&path, &AtomicBool::new(false)).unwrap();
+        let bands = hear_bands(&path, |_| false).unwrap();
         let spent = started.elapsed().as_secs_f64();
         eprintln!(
             "10 минут звука: {spent:.2} с, {} замеров",

@@ -9,7 +9,10 @@ use super::{
     *,
 };
 use crate::editor::{DocumentOrigin, SaveState};
-use crate::session::works::fake::{self, card};
+use crate::session::works::{
+    DraftBook, Tools,
+    fake::{self, card},
+};
 use crate::widgets::words::OtherWords;
 use crate::workspace::{PanelId, WorkspaceAction};
 use crate::{
@@ -55,8 +58,13 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки.
-pub(super) const SETS_UP: [Right; 2] = [Right::ChangeSettings, Right::ChangeShelves];
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы. Папка не названа: человеку в окне открыта любая.
+pub(super) const SETS_UP: [Right; 4] = [
+    Right::ChangeSettings,
+    Right::ChangeShelves,
+    Right::ReadFiles,
+    Right::WriteFiles,
+];
 
 /// Как выглядит окно у исполнителя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,6 +466,8 @@ pub(super) struct Bare {
     engine: EnginePorts,
     /// Тот же сторож настроек, что у окна и службы.
     _keeper: SettingsKeeper,
+    /// Здесь службы записывают, какие черновики начали.
+    _drafts: TempDir,
 }
 
 impl Drop for Bare {
@@ -478,9 +488,14 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
-    let mut tools = fake::tools(workshop, &desk);
-    tools.objects = fake::prompt_objects();
-    tools.models = fake::models_for_masks();
+    let drafts = TempDir::new("stand-drafts");
+    let usual = fake::tools(workshop, &desk);
+    let tools = Tools {
+        drafts: DraftBook::at(drafts.file("drafts")),
+        objects: fake::prompt_objects(usual.media.cache.gates()),
+        models: fake::models_for_masks(),
+        ..usual
+    };
     // Настройки службам — те же, что меняет стенд, как у окна и настоящей службы.
     let chosen = crate::workspace::chosen_in(&settings);
     let mut engine = EnginePorts::new(tools, chosen, desk, &limits);
@@ -507,6 +522,7 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let bare = Bare {
         engine,
         _keeper: SettingsKeeper::start(settings).unwrap(),
+        _drafts: drafts,
     };
     (host, bare)
 }

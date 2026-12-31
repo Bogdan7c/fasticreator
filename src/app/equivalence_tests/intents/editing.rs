@@ -1,9 +1,9 @@
 //! Монтаж, клип и отказы.
 use super::*;
-use crate::app::equivalence_tests::start::id;
+use crate::app::equivalence_tests::start::{TONE, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&SPLIT, &DELETE, &DIM, &LOCKED];
+pub(super) const ALL: &[&Intent] = &[&SPLIT, &DELETE, &DIM, &LOCKED, &OFF, &BACKWARD, &MARKER];
 
 /// Монтаж: разрезать фигуру на второй секунде.
 const SPLIT: Intent = Intent {
@@ -54,6 +54,51 @@ pub(super) const DIM: Intent = Intent {
     ends: DONE,
 };
 
+/// Клип: выключить фигуру, не убирая её.
+const OFF: Intent = Intent {
+    name: "выключить клип",
+    covers: &["clip.set_enabled"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, "Rectangle");
+        window.press(Modifiers::NONE, Key::V);
+    },
+    program: |speaker, start| {
+        let input = json!({ "clips": [id(start.shape)], "enabled": false });
+        ask(speaker, "clip.set_enabled", input)
+    },
+    ends: DONE,
+};
+
+/// Клип: пустить звук задом наперёд.
+const BACKWARD: Intent = Intent {
+    name: "задом наперёд",
+    covers: &["clip.set_reversed"],
+    start: Start::plain,
+    hand: |window, _| {
+        click_chip(window, TONE);
+        window.press(Modifiers::CTRL, Key::R);
+    },
+    program: |speaker, start| {
+        let input = json!({ "clips": [id(start.tone)], "reversed": true });
+        ask(speaker, "clip.set_reversed", input)
+    },
+    ends: DONE,
+};
+
+/// Метка под плейхедом.
+const MARKER: Intent = Intent {
+    name: "метка",
+    covers: &["marker.add"],
+    start: Start::plain,
+    hand: |window, _| {
+        playhead_at_second(window, 1);
+        window.press(Modifiers::NONE, Key::M);
+    },
+    program: |speaker, _| ask(speaker, "marker.add", json!({ "at": "1s" })),
+    ends: DONE,
+};
+
 /// Отказ: фигура на запертой дорожке не удаляется.
 pub(super) const LOCKED: Intent = Intent {
     name: "удаление с запертой дорожки",
@@ -78,6 +123,11 @@ pub(super) const LOCKED: Intent = Intent {
 };
 
 #[test]
+fn a_marker_is_put_by_every_way() {
+    all_ways_agree(&MARKER);
+}
+
+#[test]
 fn a_split_is_the_same_by_every_way() {
     all_ways_agree(&SPLIT);
 }
@@ -90,6 +140,16 @@ fn a_removal_is_the_same_by_every_way() {
 #[test]
 fn an_opacity_is_the_same_by_every_way() {
     all_ways_agree(&DIM);
+}
+
+#[test]
+fn a_clip_is_switched_off_by_every_way() {
+    all_ways_agree(&OFF);
+}
+
+#[test]
+fn a_sound_goes_backward_by_every_way() {
+    all_ways_agree(&BACKWARD);
 }
 
 #[test]

@@ -1,5 +1,4 @@
-use super::{DrawingWatch, convert::ReadDrawing, fonts_with, is_drawing, start_watch};
-use crate::file_watch::{FileNews, Wanted};
+use super::{convert::ReadDrawing, fonts_with, is_drawing, skipped_name, skipped_named};
 use crate::model::{
     drawing::Drawing,
     settings::FrameSize,
@@ -7,11 +6,7 @@ use crate::model::{
     time::Time,
 };
 use property::KnobValue;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::path::Path;
 use svg_picture::Skipped;
 
 fn frame() -> FrameSize {
@@ -154,43 +149,14 @@ fn drawings_are_known_by_their_names() {
     }
 }
 
-fn wait(watch: &DrawingWatch<()>) -> FileNews<ReadDrawing, ()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(news) = watch.news() {
-            return news;
-        }
-        assert!(Instant::now() < deadline, "поток молчит");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// Файл перечитывают, когда он изменился, исчез и вернулся, а нетронутый — один раз.
+/// Программам о пропущенном говорят словом, и окно по этому слову узнаёт тот же вид.
 #[test]
-fn a_changed_file_is_read_again() {
-    let folder = crate::test_support::TempDir::new("drawings");
-    let path: PathBuf = folder.path().join("logo.svg");
-    let write = |side: u32| {
-        let file = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><rect width="{side}" height="9"/></svg>"##
-        );
-        std::fs::write(&path, file).unwrap();
-    };
-    write(5);
-    let mut watch =
-        start_watch(Duration::from_millis(5), fonts_with(None), Arc::new(|| {})).unwrap();
-    watch.watch(vec![path.clone()]);
-    let first = wait(&watch).content.unwrap().print();
-    std::thread::sleep(Duration::from_millis(40));
-    assert!(watch.news().is_none(), "ничего не менялось");
-    write(5000);
-    let second = wait(&watch);
-    assert_eq!((second.wanted, &second.path), (Wanted::Watched, &path));
-    assert_ne!(second.content.unwrap().print(), first);
-    std::fs::remove_file(&path).unwrap();
-    assert!(wait(&watch).content.is_err());
-    write(5);
-    assert_eq!(wait(&watch).content.unwrap().print(), first);
+fn what_was_skipped_has_a_name_of_its_own() {
+    for (skipped, name) in super::SKIPPED {
+        assert_eq!(skipped_name(skipped), name);
+        assert_eq!(skipped_named(name), Some(skipped));
+    }
+    assert_eq!(skipped_named("other"), None);
 }
 
 /// Графика из файла: контуры, цвета с ключами, прорисовка и память о самом файле.

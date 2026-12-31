@@ -37,8 +37,6 @@ use std::borrow::Cow;
 // Импортируем события медиасервиса и причины его отказа.
 use crate::media::{CancelReason, MediaEvent, MediaFailure};
 // Импортируем причину отказа принять запрос и причины недоступности раздела.
-use crate::media::capability::UnavailableReason;
-use crate::media::service::SubmitError;
 // Импортируем причины отказа при работе с настройками рабочего пространства.
 
 // Готовим подтверждение для изменения, которое нужно объявить словами.
@@ -368,32 +366,9 @@ pub fn media_event_text(event: &MediaEvent) -> Option<&'static str> {
     }
 }
 
-// Переводим причину недоступности раздела медиасервиса в короткий текст.
-pub fn media_unavailable_text(reason: UnavailableReason) -> &'static str {
-    // Разбираем причину: она объясняет, чего именно не хватает.
-    match reason {
-        // Настоящего медиадвижка пока нет: раздел оживёт вместе с ним.
-        UnavailableReason::EngineMissing => "Media analysis needs the media engine (soon).",
-        // Исполнитель не реализует этот раздел.
-        UnavailableReason::NotImplemented => "This media service does not analyze files.",
-    }
-}
-
-// Переводим отказ в подаче запроса медиасервису в короткий текст.
-pub fn media_submit_text(error: SubmitError) -> &'static str {
-    // Разбираем причину отказа: очередь службы и недоступный раздел требуют разных слов.
-    match error {
-        // Очередь службы заполнена: файл вернётся в неё следующим кадром.
-        SubmitError::QueueFull { .. } => "The media service is busy. The file waits in the queue.",
-        // Раздел разбора недоступен: причина названа исполнителем.
-        SubmitError::Unsupported(reason) => match reason {
-            // Настоящего движка ещё нет.
-            UnavailableReason::EngineMissing => "Media analysis needs the media engine (soon).",
-            // Исполнитель не реализует разбор.
-            UnavailableReason::NotImplemented => "This media service cannot analyze files.",
-        },
-    }
-}
+/// Читать файлы некому: каждый поток, который это делает, ждёт зависшего диска.
+pub const IMPORT_UNAVAILABLE: &str =
+    "The editor is still waiting for a disk that does not answer. Check it and try again.";
 
 // Переводим причину отказа медиасервиса в короткий текст.
 fn media_failure_text(error: MediaFailure) -> &'static str {

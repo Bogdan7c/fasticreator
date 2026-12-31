@@ -132,7 +132,9 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
                 shelves,
             })
         }
-        Ends::Done { .. } | Ends::Kept | Ends::Told { .. } | Ends::Refused(_) => None,
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Told { .. } | Ends::Refused(_) => {
+            None
+        }
     };
     let told = told(&mut stage, intent, start);
     let seen = Seen {
@@ -156,7 +158,7 @@ pub(super) fn run(way: Way, intent: &Intent, start: &Start, look: Look) -> (Seen
 fn told(stage: &mut Stage, intent: &Intent, start: &Start) -> Value {
     match intent.ends {
         Ends::Told { by, about, .. } => stage.reading(by, about(start)),
-        Ends::Done { .. } | Ends::Kept | Ends::Refused(_) => Value::Null,
+        Ends::Done { .. } | Ends::Kept | Ends::Outside | Ends::Refused(_) => Value::Null,
     }
 }
 
@@ -384,6 +386,10 @@ pub(super) fn all_ways_agree(intent: &Intent) {
                 "{}: рука ничего не сделала",
                 intent.name
             );
+        }
+        Ends::Outside => {
+            assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);
+            assert_eq!(hand.documents[0], before, "{}: тронут проект", intent.name);
         }
         Ends::Told { lacks, .. } => {
             assert_eq!(hand.refusal, None, "{}: рука получила отказ", intent.name);

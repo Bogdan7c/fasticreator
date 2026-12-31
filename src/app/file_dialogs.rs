@@ -6,15 +6,18 @@
 
 use crate::model::ids::ClipId;
 use protocol::ConnectorId;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use super::caption_actions::chosen_for_subtitles;
 use super::creative_actions::EffectDestination;
 use super::picker::{DrawingChoice, FilePicker};
 use crate::model::ids::{CompoundId, MediaId, TableId};
-use crate::session::project::ChosenFile;
+use crate::session::{project::ChosenFile, works::FileSeen};
 use crate::ui::inspector::FontTarget;
+use crate::workspace::storage::make_corner_in;
 use effect_catalog::EffectFiles;
 use property::Id;
 
@@ -74,12 +77,16 @@ pub enum FilePurpose {
 }
 
 /// Ответ человека. Пустой список — диалог закрыт без выбора.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct FileAnswer {
     pub purpose: FilePurpose,
     pub files: Vec<PathBuf>,
     /// Место для проекта, каким оно было в миг ответа. Есть только у ответа на [`FilePurpose::SaveProject`].
     pub place: Option<ChosenFile>,
+    /// Файл, который лежал под выбранным именем в миг ответа: заменить согласились его. Есть только у ответа на [`FilePurpose::ExportSubtitles`].
+    pub lies: Option<FileSeen>,
+    /// Место кеша в выбранной папке: заведено сразу, чтобы негодную папку не запомнили. Есть только у ответа на [`FilePurpose::CacheFolder`].
+    pub cache_corner: Option<io::Result<PathBuf>>,
 }
 
 struct OpenDialog {
@@ -92,16 +99,30 @@ struct OpenDialog {
 struct Picked {
     files: Vec<PathBuf>,
     place: Option<ChosenFile>,
+    lies: Option<FileSeen>,
+    cache_corner: Option<io::Result<PathBuf>>,
 }
 
 impl Picked {
     /// Зовут в потоке диалога сразу после ответа: до следующего кадра окна под тем же именем успело бы появиться чужое.
     fn at_once(picker: &dyn FilePicker, purpose: &FilePurpose) -> Self {
-        let files = show_dialog(picker, purpose);
+        let mut files = show_dialog(picker, purpose);
         let is_place = matches!(purpose, FilePurpose::SaveProject { .. });
         let place = files.first().filter(|_| is_place);
         let place = place.cloned().map(ChosenFile::of);
-        Self { files, place }
+        let mut lies = None;
+        if let (FilePurpose::ExportSubtitles { .. }, Some(file)) = (purpose, files.first_mut()) {
+            (*file, lies) = chosen_for_subtitles(file);
+        }
+        let is_cache = matches!(purpose, FilePurpose::CacheFolder);
+        let folder = files.first().filter(|_| is_cache);
+        let cache_corner = folder.map(|folder| make_corner_in(folder));
+        Self {
+            files,
+            place,
+            lies,
+            cache_corner,
+        }
     }
 }
 
@@ -156,11 +177,18 @@ impl FileDialogs {
             Err(TryRecvError::Empty) => return None,
         };
         let purpose = self.open.take()?.purpose;
-        let Picked { files, place } = picked;
+        let Picked {
+            files,
+            place,
+            lies,
+            cache_corner,
+        } = picked;
         Some(FileAnswer {
             purpose,
             files,
             place,
+            lies,
+            cache_corner,
         })
     }
 
@@ -273,7 +301,7 @@ mod tests {
     fn window_keeps_running_while_the_dialog_waits_for_a_human() {
         let (human, mut dialogs) = slow_dialogs();
         dialogs.ask(FilePurpose::ImportMedia);
-        assert_eq!(dialogs.take_answer(), None);
+        assert!(dialogs.take_answer().is_none());
         assert!(dialogs.is_open());
 
         // Второй вопрос поверх открытого диалога не подменяет первый.

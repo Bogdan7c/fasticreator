@@ -1,4 +1,6 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod caches;
+mod captions;
 mod card;
 mod completing;
 mod downloads;
@@ -6,10 +8,13 @@ mod drafts_kept;
 mod endings;
 mod files;
 mod hands;
+mod hearing;
+mod importing;
 mod masks;
 mod objects;
 mod orders;
 mod own_drafts;
+mod pages;
 mod readings;
 mod reads;
 mod replacing;
@@ -17,7 +22,9 @@ mod self_ordered;
 mod series;
 mod silence;
 mod sound;
+mod speech;
 mod stands;
+mod voices;
 
 use super::{
     fake::{Gate, NoCard, examine_by_name, spoken_film},
