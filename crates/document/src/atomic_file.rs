@@ -38,6 +38,10 @@ pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
     if name.len() <= most {
         return Cow::Borrowed(name);
     }
+    Cow::Owned(cut_name(name, most))
+}
+
+fn cut_name(name: &OsStr, most: usize) -> OsString {
     let mut print = String::from("~");
     for byte in &Sha256::digest(name.as_encoded_bytes())[..PRINT_BYTES] {
         print.push_str(&format!("{byte:02x}"));
@@ -50,14 +54,26 @@ pub fn fit_name(name: &OsStr, most: usize) -> Cow<'_, OsStr> {
         }
         kept.push(sign);
     }
-    Cow::Owned(format!("{kept}{print}").into())
+    format!("{kept}{print}").into()
 }
 
 /// Имя соседнего файла, укороченное до предела: `before`, имя, `after`. `before` и `after` — из латиницы.
+///
+/// Укорачивают имя в нижнем регистре, и отпечаток, и начало: на диске без различия регистра имя другими буквами — тот же
+/// файл, и замок у него должен быть тот же. Где регистр различают, два длинных файла, отличающиеся только заглавными,
+/// получат одного соседа: второй откажет «занят», данные не пострадают.
 pub fn sibling_name(name: &OsStr, before: &str, after: &str) -> OsString {
     let room = LONGEST_NAME.saturating_sub(before.len() + after.len());
     let mut sibling = OsString::from(before);
-    sibling.push(fit_name(name, room));
+    if name.len() <= room {
+        sibling.push(name);
+    } else {
+        // Не юникод регистра не имеет: такое имя берут как есть.
+        let folded = name
+            .to_str()
+            .map(|name| OsString::from(name.to_lowercase()));
+        sibling.push(cut_name(folded.as_deref().unwrap_or(name), room));
+    }
     sibling.push(after);
     sibling
 }

@@ -258,6 +258,21 @@ mod tests {
         assert!(folder.entries().is_empty(), "{:?}", folder.entries());
     }
 
+    /// На диске без различия регистра имя, набранное другими буквами, — тот же файл, и замок у него обязан быть тот же, даже
+    /// укороченный. Где регистр различают, два таких длинных файла делят один замок: лишнее «занято» это приемлемая цена.
+    #[test]
+    fn a_long_name_spelled_in_other_letters_has_the_same_lock() {
+        let folder = TempDir::new("file-lock-case");
+        let [one, other] = ["ф", "Ф"].map(|letter| {
+            let name = format!("{}.fcreator", letter.repeat(123));
+            folder.path().join(name)
+        });
+        let lock = FileLock::take(&one).unwrap();
+        assert!(is_taken(&other));
+        drop(lock);
+        assert!(folder.entries().is_empty(), "{:?}", folder.entries());
+    }
+
     #[test]
     fn only_one_holds_a_file_and_nothing_is_left_beside_it() {
         let folder = TempDir::new("file-lock");
