@@ -93,14 +93,16 @@ def compared(key, what, unit, comparison, limit=None, note="", known=MEASURED):
 
 
 def judge(comparison, allowed):
-    """Итог и что сказать о нём. Превышение доказывает и шумный замер, если оно больше шума; покой — только тихий."""
+    """Итог и что сказать о нём. В шуме доказывает лишь разница, которая больше самого шума, в любую сторону; покой — только тихий замер."""
     change = comparison.change
     if change is None:
         return UNPROVEN, f"мало прогонов: нужно не меньше {FEWEST_BLOCKS} четвёрок"
-    if change.low > allowed:
+    is_above_noise = abs(change.middle) > comparison.noise
+    if change.low > allowed and is_above_noise:
         return RED, "новая хуже"
     seen = "разницы нет" if not comparison.is_seen else "новая лучше" if change.middle < 0 else "новая хуже, но в пределе"
-    if change.high <= allowed and comparison.noise <= allowed:
+    is_better = change.middle < 0 and is_above_noise
+    if change.high <= allowed and (comparison.noise <= allowed or is_better):
         return FINE, seen
     if comparison.noise > allowed or change.doubt > allowed:
         return UNPROVEN, f"разброс больше предела: нужно около {blocks_needed(comparison, allowed)} четвёрок"

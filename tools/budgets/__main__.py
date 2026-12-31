@@ -179,7 +179,12 @@ def main(arguments):
     return UNFIT if red or unproven or report.troubles else 0
 
 
+def leave(*_):
+    """Просьба закончить — обычный выход: он останавливает запущенное и убирает папки. Повторная просьба уборки не обрывает."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(128 + signal.SIGTERM)
+
+
 if __name__ == "__main__":
-    # Просьба закончить — обычный выход: он останавливает запущенное и убирает папки.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    signal.signal(signal.SIGTERM, leave)
     sys.exit(main(sys.argv[1:]))

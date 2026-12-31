@@ -68,8 +68,12 @@ class Probe(unittest.TestCase):
             while not (place / "pid").exists() or not (place / "pid").read_text():
                 self.assertLess(time.monotonic(), until, "программу так и не запустили")
                 time.sleep(0.02)
-            own.terminate()
-            self.assertNotEqual(own.wait(20), 0)
+            # `timeout` просит дважды: саму программу и всю её группу. Вторая просьба не должна оборвать уборку.
+            while own.poll() is None:
+                self.assertLess(time.monotonic(), until, "замер не остановился")
+                own.terminate()
+                time.sleep(0.001)
+            self.assertNotEqual(own.returncode, 0)
             self.assertFalse(Path(f"/proc/{(place / 'pid').read_text()}").exists(), "программа осталась")
             self.assertEqual([*(place / "work").iterdir(), *place.glob("fb-*")], [], "остались папки")
 

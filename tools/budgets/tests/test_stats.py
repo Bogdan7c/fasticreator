@@ -2,8 +2,8 @@ import random
 import unittest
 
 from limits import FRAME
-from report import FINE, RED, UNPROVEN, compared
-from stats import FEWEST_BLOCKS, Block, blocks_needed, compare, interval
+from report import FINE, RED, UNPROVEN, compared, judge
+from stats import FEWEST_BLOCKS, Block, Comparison, Interval, blocks_needed, compare, interval
 
 
 def blocks(count, slower=1.0, noise=0.003, seed=1, warming=0.0):
@@ -50,6 +50,18 @@ class Stats(unittest.TestCase):
         self.assertLess(told.change.doubt, 0.1)
         self.assertGreater(told.noise, FRAME.percent)
         self.assertEqual(verdict(own), UNPROVEN)
+
+    def test_the_difference_must_outgrow_the_noise_both_ways(self):
+        """Числа из прогона на занятой машине: в сто раз быстрее — доказано, а «+41 %» при базе, которая гуляет на ±73 %, — нет."""
+        cases = (
+            ("правка", Interval(-99.56, -99.33, -99.21), 12.72, 1.2, FINE),
+            ("запись", Interval(1.29, 41.18, 74.40), 73.03, 1.1, UNPROVEN),
+            ("явная потеря", Interval(35.0, 40.0, 46.0), 9.0, 1.0, RED),
+            ("чуть лучше, но в шуме", Interval(-6.0, -3.0, 0.5), 8.0, 1.0, UNPROVEN),
+        )
+        for name, change, noise, allowed, expected in cases:
+            told = Comparison(base=10, new=10, change=change, noise=noise, blocks=6)
+            self.assertEqual(judge(told, allowed)[0], expected, name)
 
     def test_a_large_loss_is_red_even_in_noise(self):
         self.assertEqual(verdict(blocks(FEWEST_BLOCKS, slower=1.4, noise=0.04)), RED)
