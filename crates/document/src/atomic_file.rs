@@ -180,22 +180,60 @@ pub fn put_new(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
 
 /// Кладёт файл, только если место свободно: чужого не заменяют, занято — `AlreadyExists`.
 ///
-/// Бывают папки, где неделимо так не умеют: облачная, сетевая. Файл туда всё равно кладут, а место смотрят вплотную к переезду.
+/// Бывают диски и папки, где неделимо так не умеют: флешка, облачная или сетевая. Туда всё равно сохраняют: имя сначала
+/// занимают своим пустым файлом, и уже на его место переезжает черновик.
 pub fn put_if_free(path: &Path, bytes: &[u8]) -> std::io::Result<SystemTime> {
-    let taken = || std::io::Error::from(std::io::ErrorKind::AlreadyExists);
     match put_new(path, bytes) {
         Ok(written_at) => Ok(written_at),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-        // Причина другая — обычная запись назовёт её ещё раз.
-        Err(_) => {
-            // Ссылка в никуда тоже занимает имя.
-            let is_free = || path.symlink_metadata().is_err().then_some(()).ok_or(());
-            replace_if(path, bytes, is_free).map_err(|refused| match refused {
-                ReplaceError::Disk(error) => error,
-                ReplaceError::Refused(()) => taken(),
-            })
-        }
+        // Причина другая — запасной путь назовёт её ещё раз, если она не в переезде.
+        Err(_) => claim_and_fill(path, || write_draft(path, bytes, None)),
     }
+}
+
+/// Занимает имя пустым файлом и ставит на его место черновик, который пишет `draft`.
+///
+/// Свободно только то, что система сама дала занять: `create_new` отказывает на всём, что там лежит, включая ссылку в
+/// никуда, а всякая другая его ошибка — не «свободно». Не вышло — своё пустое убирают.
+fn claim_and_fill(
+    path: &Path,
+    draft: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<SystemTime> {
+    let claim = fs::File::create_new(path)?;
+    let ours = claim.metadata();
+    // Файл закрыт до переезда: открытый Windows заменить не даст.
+    drop(claim);
+    let ours = ours.inspect_err(|_| discard_temporary(path))?;
+    let moved = draft().and_then(|draft| {
+        // Пока писали черновик, наше пустое могли убрать и положить своё.
+        let replaced = match is_still_claimed(path, &ours) {
+            true => fs::rename(&draft, path),
+            false => Err(io::ErrorKind::AlreadyExists.into()),
+        };
+        replaced.inspect_err(|_| discard_temporary(&draft))
+    });
+    if moved.is_err() && is_still_claimed(path, &ours) {
+        discard_temporary(path);
+    }
+    moved.map(|()| SystemTime::now())
+}
+
+/// Лежит ли там всё тот же пустой файл, которым заняли имя.
+fn is_still_claimed(path: &Path, ours: &Metadata) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|now| now.is_file() && now.len() == 0 && is_same_file(&now, ours))
+}
+
+#[cfg(unix)]
+fn is_same_file(now: &Metadata, ours: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    (now.dev(), now.ino()) == (ours.dev(), ours.ino())
+}
+
+/// Номера файла здесь не спросить: судят по времени правки.
+#[cfg(not(unix))]
+fn is_same_file(now: &Metadata, ours: &Metadata) -> bool {
+    now.modified().ok() == ours.modified().ok()
 }
 
 /// `look` — файл, на который новый обязан быть похож.
@@ -287,6 +325,9 @@ fn write_draft(path: &Path, bytes: &[u8], look: Option<&Metadata>) -> io::Result
         }
     }
 }
+
+#[cfg(test)]
+mod claim_tests;
 
 // Тесты безопасной замены: файл заменяется целиком, а временных файлов не остаётся.
 #[cfg(test)]
