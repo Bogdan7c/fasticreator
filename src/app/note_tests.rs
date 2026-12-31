@@ -468,6 +468,37 @@ fn quick_clicks_land_on_their_own_rows() {
     }
 }
 
+/// Нажали у самой границы двух строк и повели, всё одним кадром: тащат ту ноту, на которой нажали, хотя уже первые три точки пути лежат над соседней.
+#[test]
+fn a_drag_takes_the_note_it_was_pressed_on() {
+    let mut window = window_with("Bell");
+    for row in [0, 1] {
+        let at = place(&window, 2.1, row);
+        window.click_at(at, PRIMARY, NONE);
+    }
+    let (low, high) = (place(&window, 2.25, 0), place(&window, 2.25, 1));
+    let from = Pos2::new(low.x, f32::midpoint(low.y, high.y) + 1.5);
+    let over_neighbour = Pos2::new(from.x, from.y - 3.0);
+    let to = Pos2::new(place(&window, 4.25, 0).x, from.y);
+    window.harness.hover_at(from);
+    window.settle();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: PRIMARY,
+        pressed,
+        modifiers: NONE,
+    };
+    window.harness.input_mut().events.extend([
+        button(from, true),
+        egui::Event::PointerMoved(over_neighbour),
+        egui::Event::PointerMoved(to),
+        button(to, false),
+    ]);
+    window.harness.step();
+    window.settle();
+    assert_eq!(score(&window), [(4.0, 4.5, 60.0), (2.0, 2.5, 63.0)]);
+}
+
 /// Ноты выбраны, а щёлкнули по карточке библиотеки: Delete — о ней, и ноты целы.
 #[test]
 fn a_click_on_a_card_takes_delete_from_the_notes() {

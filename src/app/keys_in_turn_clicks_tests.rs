@@ -118,6 +118,17 @@ fn a_shaking_hand_still_double_clicks() {
     assert_eq!(felt.frames, 1);
 }
 
+/// Дрожь между нажатием и отпусканием — всё ещё щелчок, и по кадрам его не разносят: долгий кадр между ними сделал бы из щелчка удержание.
+#[test]
+fn a_shaking_click_stays_in_one_frame() {
+    let shaken = LEFT + vec2(2.0, 1.0);
+    let mut events = vec![Event::PointerMoved(LEFT), button(LEFT, true)];
+    events.extend([Event::PointerMoved(shaken), button(shaken, false)]);
+    let felt = feel(events);
+    assert_eq!(felt.clicks, [1, 0]);
+    assert_eq!(felt.frames, 1);
+}
+
 #[test]
 fn a_drag_started_right_after_a_click_takes_its_own_area() {
     let away = RIGHT + vec2(15.0, 0.0);
