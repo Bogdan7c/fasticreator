@@ -1,5 +1,6 @@
 //! Файлы, которые пишут службы: чьи они, пока их не приняли, и что от них остаётся после падения.
 use super::{
+    draft_book::Disk,
     drafts::{self, FileSeen, Placed},
     endings::Place,
     *,
@@ -623,7 +624,7 @@ fn a_cleanup_that_hangs_holds_nobody() {
     let bench = Bench::with(move |tools| tools.drafts = own);
     let dead = Gate::default();
     let gate = dead.clone();
-    book.before_chores(move || gate.pass());
+    book.before_chores(move |_| gate.pass());
     bench.ready.open();
     bench.host.refuse_edits(NoEdits::Parting);
     let pieces = [1, 2].map(|number| {
@@ -693,7 +694,7 @@ fn a_dead_disk_does_not_breed_threads() {
     let begun = Arc::<AtomicUsize>::default();
     {
         let (gate, begun) = (dead.clone(), Arc::clone(&begun));
-        book.before_chores(move || {
+        book.before_chores(move |_| {
             begun.fetch_add(1, Ordering::SeqCst);
             gate.pass();
         });
@@ -702,7 +703,7 @@ fn a_dead_disk_does_not_breed_threads() {
     let all = 5_000;
     for _ in 0..all {
         let done = Arc::clone(&done);
-        book.aside(move || {
+        book.aside(Disk::OfTheBook, move || {
             done.fetch_add(1, Ordering::SeqCst);
         });
     }
@@ -713,6 +714,49 @@ fn a_dead_disk_does_not_breed_threads() {
     tidied(&book);
     let done = done.load(Ordering::SeqCst);
     assert!((1..all).contains(&done), "очередь без предела: {done}");
+}
+
+/// Завис один диск, а файлы ставят и на другие. Уборка соседей его не ждёт: отвергнутое на живом диске исчезает, а пометка о нём свободна.
+#[test]
+fn a_dead_disk_stops_only_its_own_cleanup() {
+    let place = Place::new("two-disks");
+    let book = place.book();
+    let dead = Gate::default();
+    let gate = dead.clone();
+    book.before_chores(move |disk| {
+        if *disk == Disk::Device(u64::MAX) {
+            gate.pass();
+        }
+    });
+    book.aside(Disk::Device(u64::MAX), || ());
+    dead.wait_for_work();
+    let refused = placed(&book, drafts::Place::Exactly(place.piece(1)), "same").unwrap();
+    drop(refused);
+    let deadline = Instant::now() + PATIENCE;
+    while !place.files().is_empty() || marks(&place) > 0 {
+        assert!(Instant::now() < deadline, "уборка ждёт чужого диска");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!book.is_tidy(), "зависшее ещё не сделано");
+    dead.open();
+    tidied(&book);
+}
+
+/// О том, где лежит файл, говорят его приметы, а не диск: спросить зависший значило бы зависнуть и самому.
+#[test]
+fn a_file_knows_its_disk() {
+    let place = Place::new("own-disk");
+    std::fs::create_dir_all(place.folder()).unwrap();
+    std::fs::write(place.piece(1), "x").unwrap();
+    let look = tools::FileLook::at(place.piece(1));
+    let gone = tools::FileLook::at(place.piece(2));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let device = std::fs::metadata(place.piece(1)).unwrap().dev();
+        assert_eq!(look.disk(), Disk::Device(device));
+    }
+    assert_eq!(gone.disk(), Disk::of_path(&place.piece(1)));
 }
 
 /// Программа ушла по-хорошему. На диск её книга при этом не ходит: зависни он, выход ждал бы его вечно. Страница остаётся без замка, и убирает её следующий запуск.

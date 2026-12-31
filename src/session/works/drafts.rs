@@ -12,7 +12,7 @@
 //! при следующем запуске убирают. Поставленный файл не трогают: принять его могли в последний миг, и стереть нужное хуже, чем оставить лишнее. Но тот же
 //! заказ возьмёт его готовым ([`MadeBefore`]).
 use super::{
-    draft_book::{DraftBook, Mark, Noted, remove, sum_of},
+    draft_book::{Disk, DraftBook, Mark, Noted, remove, sum_of},
     tools::FileLook,
     underway::{Steps, left},
 };
@@ -23,6 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs::{self, File},
     io,
@@ -123,8 +124,11 @@ impl Placed {
         settle_all(placed, Verdict::Refused);
     }
 
-    /// Что после этого надо сделать на диске и чья это книга.
-    fn chore(&mut self, verdict: Verdict) -> Option<(DraftBook, impl FnOnce() + Send + use<>)> {
+    /// Что после этого надо сделать, на каком диске и чья это книга.
+    fn chore(
+        &mut self,
+        verdict: Verdict,
+    ) -> Option<(DraftBook, Disk, impl FnOnce() + Send + use<>)> {
         let pending = std::mem::replace(&mut self.0, Pending::Nothing);
         let (look, mark) = match (pending, verdict) {
             // Имя обещает содержимое всем, и такой же файл мог здесь найти и принять кто угодно, в том числе другой запуск. Кто и как его ставил, неважно.
@@ -139,6 +143,7 @@ impl Placed {
             (Pending::Nothing | Pending::Kept(_), _) => return None,
         };
         let book = mark.book();
+        let disk = look.as_ref().map_or(Disk::OfTheBook, FileLook::disk);
         let spot = look.as_ref().map(|look| book.spot(look.path()));
         let chore = move || {
             if let (Some(look), Some(spot)) = (look, spot) {
@@ -149,7 +154,7 @@ impl Placed {
             }
             mark.erase();
         };
-        Some((book, chore))
+        Some((book, disk, chore))
     }
 }
 
@@ -160,19 +165,22 @@ fn is_named_by_content(place: &Path, sum: &str) -> bool {
     head.is_some_and(|head| head.eq_ignore_ascii_case(sum))
 }
 
-/// Одно дело с диском на всю работу, сколько бы файлов она ни поставила.
+/// Одно дело на диск, сколько бы файлов работа на него ни поставила.
 fn settle_all(mut placed: Vec<Placed>, verdict: Verdict) {
-    let chores = placed.iter_mut().filter_map(|own| own.chore(verdict));
-    let (books, chores): (Vec<_>, Vec<_>) = chores.unzip();
-    if let Some(book) = books.first() {
-        book.aside(move || chores.into_iter().for_each(|chore| chore()));
+    let mut by_disk = HashMap::new();
+    for (book, disk, chore) in placed.iter_mut().filter_map(|own| own.chore(verdict)) {
+        let (_, chores) = by_disk.entry(disk).or_insert_with(|| (book, Vec::new()));
+        chores.push(chore);
+    }
+    for (disk, (book, chores)) in by_disk {
+        book.aside(disk, move || chores.into_iter().for_each(|chore| chore()));
     }
 }
 
 impl Drop for Placed {
     fn drop(&mut self) {
-        if let Some((book, chore)) = self.chore(Verdict::Refused) {
-            book.aside(chore);
+        if let Some((book, disk, chore)) = self.chore(Verdict::Refused) {
+            book.aside(disk, chore);
         }
     }
 }

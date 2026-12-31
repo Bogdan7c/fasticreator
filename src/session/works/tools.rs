@@ -1,6 +1,9 @@
 //! Чем службы работают. У окна и у программы без окна инструменты свои, а сами службы одни и те же.
 use super::{
-    attention::Attention, draft_book::DraftBook, known_models::ModelShelf, underway::Steps,
+    attention::Attention,
+    draft_book::{Disk, DraftBook},
+    known_models::ModelShelf,
+    underway::Steps,
 };
 use crate::{
     engine::{
@@ -49,6 +52,12 @@ impl FileLook {
     pub(super) fn of(path: PathBuf, file: &File) -> Self {
         let stamp = file.metadata().ok().as_ref().map(FileStamp::of);
         Self { path, stamp }
+    }
+
+    /// Где он лежит. На диск за этим не ходят: приметы сняли раньше.
+    pub(super) fn disk(&self) -> Disk {
+        let device = self.stamp.as_ref().and_then(FileStamp::device);
+        device.map_or_else(|| Disk::of_path(&self.path), Disk::Device)
     }
 
     pub(super) const fn is_there(&self) -> bool {
