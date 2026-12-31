@@ -269,3 +269,16 @@ fn a_click_stays_where_it_was_made_when_the_pointer_moves_on() {
     let last = desk.app().state.last_choice();
     assert!(matches!(last, LastChoice::Marker(_)), "{last:?}");
 }
+
+/// Удержанный Ctrl+X присылает одно «вырезать» за другим. Они не копятся в очередь, и щелчок после них не ждёт каждого.
+#[test]
+fn a_held_cut_does_not_queue_up() {
+    let mut desk = Desk::new();
+    let second = click(desk.on_half[1]);
+    let events = std::iter::repeat_n(Event::Cut, 6).chain(second);
+    desk.window.harness.input_mut().events.extend(events);
+    desk.window.harness.step();
+    desk.window.harness.step();
+    assert_eq!(desk.standing(), [false, true], "не вырезан выбранный");
+    assert_eq!(desk.lit(), [false, true], "щелчок всё ещё ждёт");
+}

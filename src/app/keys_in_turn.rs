@@ -49,19 +49,22 @@ impl Turn {
         has_just_chosen: bool,
         click_reach: f32,
     ) -> Self {
-        let (mut chooses, mut erases) = (false, false);
-        // Место, где в этом кадре отпустили кнопку мыши.
+        let mut chooses = false;
+        // Стирающее нажатие этого кадра и место, где в нём отпустили кнопку мыши.
+        let mut erased: Option<&Event> = None;
         let mut released_at = None;
         for (length, event) in events.iter().enumerate() {
             if leaves_the_click(event, released_at, click_reach) {
                 return Self { length, chooses };
             }
             match weight(event, &mut held) {
-                Weight::Erases if has_just_chosen || chooses || erases => {
+                // Удерживаемое Ctrl+X оконная система присылает одним «вырезать» за другим, без клавиши. Следом идущее — повтор.
+                Weight::Erases if matches!((erased, event), (Some(Event::Cut), Event::Cut)) => {}
+                Weight::Erases if has_just_chosen || chooses || erased.is_some() => {
                     return Self { length, chooses };
                 }
-                Weight::Erases => erases = true,
-                Weight::Chooses if erases => return Self { length, chooses },
+                Weight::Erases => erased = Some(event),
+                Weight::Chooses if erased.is_some() => return Self { length, chooses },
                 Weight::Chooses => chooses = true,
                 Weight::Passes => {}
             }
