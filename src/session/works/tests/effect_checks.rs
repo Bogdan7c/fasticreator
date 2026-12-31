@@ -4,6 +4,7 @@ use crate::{
     effect_trial::{
         EffectStanding, HelperJudge, Judge, Outcome, Refusal as Trouble, fake::FakeJudge,
     },
+    engine::ahead::KnownProxies,
     model::{creative::EffectPlacement, ids::ClipId},
     session::{
         services::ahead::{
@@ -32,7 +33,7 @@ impl Bench {
             ..fake::makers()
         };
         let bench = Self::within(limits, |tools| {
-            tools.ahead = Ahead::new(makers, &tools.attention);
+            tools.ahead = Ahead::new(makers, KnownProxies::absent(), &tools.attention);
         });
         // По соседке видно, что служб уже спросили о новой версии. Самой ей здесь делать нечего.
         bench.stock.urgent.lock().unwrap().push("ничего");

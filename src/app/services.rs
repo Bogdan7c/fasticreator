@@ -1,15 +1,16 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
 use super::frame_desk::{FrameDesk, Surveying};
 use super::originals::OriginalsDesk;
-use super::proxy_desk::ProxyDesk;
 use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
 };
+use crate::engine::ahead::{CardNotes, KnownProxies, NotesOfCard};
 use crate::engine::detail_pace::DetailPace;
 use crate::engine::format_trials::FormatTrials;
+use crate::workspace::ProxySettings;
 use crate::{
     cache_making::{CacheMaker, FramesShelf, ProcessMaker},
     config::AppConfig,
@@ -75,7 +76,8 @@ pub(super) struct EngineServices {
     pub(super) detail_pace: DetailPace,
     pub(super) frames_ahead: FrameDesk,
     pub(super) originals: OriginalsDesk,
-    pub(super) proxies: ProxyDesk,
+    /// Каким файлам нужны лёгкие копии: это помнят и окно, и службы.
+    pub(super) proxies: KnownProxies,
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
@@ -196,7 +198,9 @@ impl EngineServices {
         let surveying = Surveying::Thread(surveyor);
         let frames_ahead = FrameDesk::new(surveying, shelf(FramesShelf::Playback), costs);
         let originals = OriginalsDesk::new(shelf(FramesShelf::Originals));
-        let proxies = ProxyDesk::of_card(&gpu.gpu.card());
+        let trials = format_trials.clone();
+        let notes: NotesOfCard = Arc::new(move || Some(CardNotes::beside(trials.clone())));
+        let proxies = KnownProxies::of_system(ProxySettings::default().scale(), notes);
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
@@ -326,13 +330,7 @@ impl EngineServices {
                 FrameCosts::within("/nonexistent".into(), "test card"),
             ),
             originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
-            proxies: ProxyDesk::new(
-                media_engine::proxies::ProxyShelf::open(
-                    "/nonexistent".into(),
-                    crate::workspace::ProxySettings::default().scale(),
-                ),
-                crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
-            ),
+            proxies: KnownProxies::absent(),
             cache_care: CacheCare::start("/nonexistent".into(), || {}).unwrap(),
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),

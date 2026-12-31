@@ -11,6 +11,7 @@ use super::{
 use crate::{
     black_box::BlackBox,
     engine::{
+        ahead::KnownProxies,
         models::StoredModels,
         ports::{
             MediaResources, Workshop,
@@ -64,7 +65,7 @@ impl EnginePorts {
         let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
         let attention = Attention::new(desk.clone());
         let tools = Tools {
-            ahead: Ahead::of_helpers(&attention),
+            ahead: Ahead::of_helpers(KnownProxies::absent(), &attention),
             workshop: Arc::new(NoEngine),
             // Каталог при себе, а моделей у такой программы нет: ни одна служба здесь не запускается.
             models: ModelShelf::new(Arc::new(StoredModels::new("/nonexistent".into())?)),

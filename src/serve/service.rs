@@ -9,8 +9,9 @@ use crate::{
     effect_trial::Sought,
     ending::{AtTheEnd, DISK_ANSWERS_WITHIN, Ending, Kept, LastSave, NotSafe, Stop, WhyAside},
     engine::{
+        ahead::{CardNotes, KnownProxies, NotesOfCard},
         models::{ModelLibrary, StoredModels},
-        ports::{OwnCard, exports::OwnerReads},
+        ports::{OwnCard, Workshop as _, exports::OwnerReads},
     },
     export::{ExportDesk, ExportRunner, HELPER_LEAVES_WITHIN, HelperProcess},
     model::{project::Project, settings::ProjectSettings},
@@ -153,7 +154,13 @@ impl Service {
             file.path()
         }));
         let attention = Attention::new(desk.clone());
-        let ahead = Ahead::new(makers, &attention);
+        let shop = Arc::clone(&card);
+        let notes: NotesOfCard = Arc::new(move || {
+            let own = shop.for_file().ok()?;
+            Some(CardNotes::beside(own.trials))
+        });
+        let proxies = KnownProxies::of_system(settings.proxies.scale(), notes);
+        let ahead = Ahead::new(makers, proxies, &attention);
         let effects = ahead.known.effects.clone();
         let tools = Tools {
             ahead,

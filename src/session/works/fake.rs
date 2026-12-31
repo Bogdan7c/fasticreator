@@ -6,6 +6,7 @@ use crate::{
     cache_making::fake::FakeMaker,
     effect_trial::{Judge, fake::FakeJudge},
     engine::{
+        ahead::KnownProxies,
         models::fake::FakeModels,
         ports::{Kit, Workshop},
         provider::examine_until,
@@ -180,7 +181,7 @@ pub fn titled_film() -> (Project, ClipId) {
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     let attention = Attention::new(exports.clone());
     Tools {
-        ahead: Ahead::new(makers(), &attention),
+        ahead: Ahead::new(makers(), KnownProxies::absent(), &attention),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),

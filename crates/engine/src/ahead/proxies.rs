@@ -85,6 +85,13 @@ pub enum ProxyJob {
     },
 }
 
+impl ProxyJob {
+    /// Замер ли это: рядом с другой работой он солгал бы.
+    pub const fn is_measuring(&self) -> bool {
+        matches!(self, Self::Weigh { .. })
+    }
+}
+
 /// Что известно об одном монтаже при одних настройках.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProxyPlan {
@@ -131,12 +138,31 @@ impl ProxyPlan {
 
     /// По чему сейчас идёт монтаж. `None` — то так, то этак: судить о скорости рано.
     pub const fn footage(&self) -> Option<Footage> {
-        let is_whole = self.missing.is_empty() && self.unknown.is_empty();
-        match (self.ready, is_whole) {
+        match (self.ready, !self.has_work()) {
             (0, _) => Some(Footage::Originals),
             (_, true) => Some(Footage::Proxies),
             (_, false) => None,
         }
+    }
+
+    /// Осталось ли хоть что-нибудь сделать.
+    pub const fn has_work(&self) -> bool {
+        !self.missing.is_empty() || !self.unknown.is_empty()
+    }
+
+    /// Каким файлам ещё не решили, нужна ли копия.
+    pub const fn unmeasured(&self) -> usize {
+        self.unknown.len()
+    }
+
+    /// Сколько кусков копий уже лежит на полке.
+    pub const fn ready(&self) -> usize {
+        self.ready
+    }
+
+    /// Сколько их ещё не написано.
+    pub const fn missing(&self) -> usize {
+        self.missing.len()
     }
 
     /// Сколько кусков готово и сколько их нужно. `None` — делать нечего.

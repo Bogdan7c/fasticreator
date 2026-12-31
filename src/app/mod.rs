@@ -620,7 +620,7 @@ impl EditorApp {
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let tools = Tools {
-            ahead: Ahead::new(services.makers, &attention),
+            ahead: Ahead::new(services.makers, services.proxies, &attention),
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
@@ -666,6 +666,9 @@ impl EditorApp {
         let films = engine_ports.ahead().films.clone();
         films.learn(&services.format_trials);
         films.calls(Arc::new(move || window.wake()));
+        let known_proxies = engine_ports.ahead().proxies.clone();
+        let window = controller.waker();
+        known_proxies.calls(Arc::new(move || window.wake()));
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -781,7 +784,7 @@ impl EditorApp {
             formats: format_desk::FormatDesk::default(),
             frames_ahead: services.frames_ahead,
             originals: services.originals,
-            proxies: services.proxies,
+            proxies: proxy_desk::ProxyDesk::new(known_proxies),
             clean: copy_desk::CleanDesk::default(),
             detail: copy_desk::DetailDesk::default(),
             detail_wait: cache_desk::detail_wait::DetailWait::new(services.detail_pace),

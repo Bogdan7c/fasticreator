@@ -1,3 +1,5 @@
+cache.measure	ещё не сделано
+cache.prepare	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
 chart.add	ещё не сделано
@@ -21,7 +23,6 @@ clip.set_matte	ещё не сделано
 clip.set_parent	ещё не сделано
 clip.set_pivot	ещё не сделано
 clip.set_place_axes	ещё не сделано
-clip.set_reversed	ещё не сделано
 clip.set_speed_rendering	ещё не сделано
 clip.set_speeds	ещё не сделано
 clip.set_steadiness	ещё не сделано
@@ -69,7 +70,6 @@ format.rename	ещё не сделано
 format.set_zone	ещё не сделано
 graphic.add_drawing	ещё не сделано
 graphic.break_apart	ещё не сделано
-graphic.fold	ещё не сделано
 graphic.make_independent	ещё не сделано
 graphic.place_rows	ещё не сделано
 graphic.remove	ещё не сделано

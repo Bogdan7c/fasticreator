@@ -153,10 +153,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Настройки, какими они были в миг просьбы. Сменили их, пока работа ждала очереди или шла, — это уже для следующей.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которой мало просьбы")
-    )]
     pub const fn settings(&self) -> &Chosen {
         self.order.settings
     }

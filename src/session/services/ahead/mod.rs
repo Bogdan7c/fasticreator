@@ -5,6 +5,8 @@
 //! | [`effects`] | `effect.check`: проба незнакомых эффектов, и чтение `effect.trials` |
 //! | [`measure`] | `cache.measure`: какие форматы даются видеокарте, и чтение `cache.formats` |
 //! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
+//! | [`prepare`] | `cache.prepare`: лёгкие копии впрок и по просьбе, и чтение `cache.progress` |
+//! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
 //! | [`films`] | Что известно о записи плёнок кеша |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
 //! | [`nurse`] | Помощник движка под присмотром ряда |
@@ -15,11 +17,14 @@ pub mod films;
 mod helper;
 pub mod measure;
 mod nurse;
+pub mod prepare;
 pub mod tries;
+pub mod turns;
 
 use crate::{
     cache_making::{self, CacheTask, Minder, Stop},
     effect_trial::{HelperJudge, Judge, KnownEffects},
+    engine::ahead::KnownProxies,
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use media_engine::playback::Wake;
@@ -27,10 +32,16 @@ use protocol::Refusal;
 use std::sync::Arc;
 
 pub(super) fn all() -> Vec<Served> {
+    let urgent = turns::Urgent::default();
     vec![
         Served::by(effects::Check::default()),
-        Served::by(measure::Measure),
-        Served::by(tries::Try),
+        Served::by(measure::Measure {
+            urgent: urgent.clone(),
+        }),
+        Served::by(tries::Try {
+            urgent: urgent.clone(),
+        }),
+        Served::by(prepare::Prepare { urgent }),
     ]
 }
 
@@ -42,12 +53,34 @@ pub type Making =
     Arc<dyn Fn(&CacheTask, &dyn Minder, &mut dyn FnMut(f32)) -> Result<(), Stop> + Send + Sync>;
 
 /// Память служб этой папки: ни диска, ни видеокарты в ней нет. Копия — о том же самом.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct KnownAhead {
     /// Что известно об эффектах, которых программа не знает сама.
     pub effects: KnownEffects,
     /// Что известно о записи плёнок кеша.
     pub films: films::KnownFilms,
+    /// Каким файлам монтажа нужны лёгкие копии и чего ещё нет.
+    pub proxies: KnownProxies,
+    /// За что помощник уже взялся и что ему мешает.
+    pub preparing: turns::Preparing,
+}
+
+impl KnownAhead {
+    fn new(proxies: KnownProxies) -> Self {
+        Self {
+            effects: KnownEffects::default(),
+            films: films::KnownFilms::default(),
+            proxies,
+            preparing: turns::Preparing::default(),
+        }
+    }
+
+    /// Кого звать, когда узнали новое.
+    pub fn calls(&self, wake: &Wake) {
+        self.effects.calls(Arc::clone(wake));
+        self.films.calls(Arc::clone(wake));
+        self.proxies.calls(Arc::clone(wake));
+    }
 }
 
 /// Чьими руками работают эти службы.
@@ -77,12 +110,11 @@ pub struct Ahead {
 
 impl Ahead {
     /// `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
-    pub fn new(makers: Makers, attention: &Attention) -> Self {
-        let known = KnownAhead::default();
+    pub fn new(makers: Makers, proxies: KnownProxies, attention: &Attention) -> Self {
+        let known = KnownAhead::new(proxies);
         let attention = attention.clone();
         let stir: Wake = Arc::new(move || attention.stir());
-        known.effects.calls(Arc::clone(&stir));
-        known.films.calls(stir);
+        known.calls(&stir);
         let Makers { judging, making } = makers;
         Self {
             judging,
@@ -92,8 +124,8 @@ impl Ahead {
     }
 
     /// С настоящими помощниками.
-    pub fn of_helpers(attention: &Attention) -> Self {
-        Self::new(Makers::of_helpers(), attention)
+    pub fn of_helpers(proxies: KnownProxies, attention: &Attention) -> Self {
+        Self::new(Makers::of_helpers(), proxies, attention)
     }
 }
 

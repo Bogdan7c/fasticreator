@@ -68,6 +68,11 @@ impl FormatTrials {
         }
     }
 
+    /// Чьи это записи: название видеокарты вместе с драйвером.
+    pub(crate) fn card(&self) -> &str {
+        &self.card
+    }
+
     fn known(&self) -> MutexGuard<'_, Verdicts> {
         // Запись одного ответа неделима.
         self.known.lock().unwrap_or_else(PoisonError::into_inner)

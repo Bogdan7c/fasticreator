@@ -183,10 +183,6 @@ impl<Errand> Ordered<Errand> {
     }
 
     /// То же, когда никто не ждёт: готовят впрок.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn ahead(frozen: Frozen, errand: Errand) -> Self {
         Self {
             priority: Priority::Background,
@@ -230,10 +226,6 @@ impl<'a, Errand> Wanted<'a, Errand> {
 
     /// Ждать, пока кончится начатое, этому делу нельзя: человек смотрит на него прямо сейчас. Начатое бросают, а когда дойдёт очередь — берутся за него снова, и посчитанного
     /// на полке уже не считают. Остальные дела служба называет по-прежнему: не выйдет это — возьмутся за них.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе, которая готовит впрок")
-    )]
     pub fn overtaking(self) -> Self {
         Self {
             overtakes: true,

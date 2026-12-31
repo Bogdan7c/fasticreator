@@ -12,7 +12,6 @@ use stopwatch::{Stopwatch, Timing};
 use super::{
     EditorApp,
     frame_desk::{Circumstances, FrameJob, Shown},
-    proxy_desk::ProxyJob,
 };
 use crate::{
     cache_making::{
@@ -33,9 +32,8 @@ use crate::{
 use media_engine::{
     denoise::CleanPart,
     detail::DetailPart,
-    films::{FilmCoder, FilmFormat, FilmRecipe, FilmStyle},
+    films::{FilmFormat, FilmStyle},
     playback::PaceNews,
-    proxies::ProxyPart,
     smooth::SmoothPart,
     stacks::StackPrint,
     steady::EdgePart,
@@ -80,7 +78,6 @@ enum Job {
     Detail(DetailPart, FilmStyle),
     Smooth(SmoothPart, FilmStyle),
     Frames(FrameJob),
-    Proxy(ProxyJob),
 }
 
 impl Job {
@@ -94,17 +91,13 @@ impl Job {
             Self::Frames(FrameJob::Render(_, order)) => {
                 Some((Film::Frames(order.print), order.style.format))
             }
-            // О неудачах копий помнит тот, кто их просил.
-            Self::Proxy(_) | Self::Frames(FrameJob::Weigh { .. }) => None,
+            Self::Frames(FrameJob::Weigh { .. }) => None,
         }
     }
 
     /// Замер скорости: пока видеокарта занята другим, он соврёт.
     const fn is_measuring(&self) -> bool {
-        matches!(
-            self,
-            Self::Proxy(ProxyJob::Weigh { .. }) | Self::Frames(FrameJob::Weigh { .. })
-        )
+        matches!(self, Self::Frames(FrameJob::Weigh { .. }))
     }
 
     /// Задание помощнику. Кадрам нужен весь монтаж, каким он сейчас открыт.
@@ -128,14 +121,6 @@ impl Job {
                 part: part.clone(),
                 style: *style,
             },
-            Self::Proxy(ProxyJob::Weigh { source, from }) => CacheTask::WeighFile {
-                source: source.clone(),
-                from: from.ticks(),
-            },
-            Self::Proxy(ProxyJob::Make { part, recipe }) => CacheTask::Proxy {
-                part: part.clone(),
-                recipe: recipe.clone(),
-            },
             Self::Frames(FrameJob::Render(shelf, order)) => {
                 let montage = OpenMontage::of(project, shelves)?;
                 CacheTask::Frames(FramesTask::new(montage, *shelf, order))
@@ -158,18 +143,7 @@ enum Done {
     Detail(DetailPart, Option<Timing>),
     Smooth(SmoothPart),
     Frames(FramesShelf, StackPrint),
-    Weighed {
-        parts: Vec<i64>,
-        seen: SeenAs,
-    },
-    /// Файл померили, удачно или нет.
-    FileWeighed(PathBuf),
-    Proxy(ProxyPart),
-    ProxyLost {
-        part: ProxyPart,
-        recipe: FilmRecipe,
-        reason: String,
-    },
+    Weighed { parts: Vec<i64>, seen: SeenAs },
 }
 
 impl CacheDesk {
@@ -232,10 +206,6 @@ impl CacheDesk {
         timing: Option<Timing>,
         outcome: Result<(), Stop>,
     ) -> Option<Done> {
-        let job = match job {
-            Job::Proxy(job) => return self.proxy_finished(job, outcome),
-            job => job,
-        };
         match outcome {
             Ok(()) => {}
             // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
@@ -251,7 +221,6 @@ impl CacheDesk {
             }
         }
         Some(match job {
-            Job::Proxy(_) => return None,
             Job::Edges(part, _) => Done::Edges(part),
             Job::Clean(part, _) => Done::Clean(part),
             Job::Detail(part, _) => Done::Detail(part, timing),
@@ -262,30 +231,6 @@ impl CacheDesk {
                 seen: shown.seen(),
             },
         })
-    }
-
-    fn proxy_finished(&mut self, job: ProxyJob, outcome: Result<(), Stop>) -> Option<Done> {
-        match (job, outcome) {
-            (_, Err(Stop::Cancelled | Stop::NotStarted(_))) => None,
-            (ProxyJob::Weigh { source, .. }, outcome) => {
-                if let Err(Stop::Failed(failure)) = outcome {
-                    let reason = notices::helper_failure_text(&failure);
-                    eprintln!("Файл {} не измерен: {reason}", source.display());
-                }
-                Some(Done::FileWeighed(source))
-            }
-            (ProxyJob::Make { part, .. }, Ok(())) => Some(Done::Proxy(part)),
-            (ProxyJob::Make { part, recipe }, Err(Stop::Failed(failure))) => {
-                if let FilmCoder::Card(format) = recipe.coder {
-                    self.films.suspect(format);
-                }
-                Some(Done::ProxyLost {
-                    part,
-                    recipe,
-                    reason: notices::helper_failure_text(&failure),
-                })
-            }
-        }
     }
 
     fn lost(&mut self, film: Film, format: FilmFormat, reason: &str) {
@@ -447,14 +392,12 @@ impl EditorApp {
         let calm_in = attention.calm_in(pause);
         self.drop_unwanted(&lacking, style);
         self.choose_work(&lacking, style, attention.heavy(pause));
+        self.tell_obstacles(self.needs_helper(&lacking, style), style);
         if let Some(running) = &mut self.cache_desk.running {
             // Кадры ждут и правок: рука на ползунке важнее. Проверку просили прямо сейчас.
             let gives_way = matches!(
                 &running.job,
-                Job::Proxy(_)
-                    | Job::Frames(
-                        FrameJob::Weigh { .. } | FrameJob::Render(FramesShelf::Playback, _)
-                    )
+                Job::Frames(FrameJob::Weigh { .. } | FrameJob::Render(FramesShelf::Playback, _))
             );
             let is_held = attention.eyes_wait() || gives_way && calm_in.is_some();
             running.watch.hold(is_held, Instant::now());
@@ -508,16 +451,6 @@ impl EditorApp {
                 self.tidy_cache_soon();
             }
             Done::Weighed { parts, seen } => self.frames_ahead.weighed(&parts, seen),
-            Done::FileWeighed(source) => self.proxies.weighed(&source),
-            Done::Proxy(part) => {
-                self.proxies.arrived(&part);
-                self.tidy_cache_soon();
-            }
-            Done::ProxyLost {
-                part,
-                recipe,
-                reason,
-            } => self.proxy_lost(part, recipe, &reason),
         }
     }
 
@@ -567,7 +500,6 @@ impl EditorApp {
         let is_urgent = || self.awaits_trials() || self.next_original(style).is_some();
         let settings = self.workspace.settings().render_cache;
         let is_wanted = match &running.job {
-            Job::Proxy(job) => !is_urgent() && self.proxies.still_wants(job),
             Job::Edges(part, _) => lacking.contains(part),
             Job::Clean(part, _) => self.clean.still_wants(part),
             Job::Detail(part, _) => self.detail.still_wants(part),
@@ -610,9 +542,8 @@ impl EditorApp {
             .flatten()
             .or_else(|| self.next_original(style).map(Job::Frames))
             .or_else(|| {
-                // Копии раньше кадров: с ними многие куски успевают и сами.
                 (permit == Heavy::Everything && !self.is_cache_full())
-                    .then(|| self.next_proxy().or_else(|| self.next_frames(style)))?
+                    .then(|| self.next_frames(style))?
             });
         // Ленты кадров и миниатюры рисует та же видеокарта. Их последний ответ разбудит окно.
         let job = job.filter(|job| self.media.is_idle() || !job.is_measuring());
@@ -636,13 +567,22 @@ impl EditorApp {
         }
     }
 
+    /// Занят ли помощник окном или вот-вот понадобится ему для того, что важнее копий.
+    fn needs_helper(&self, lacking: &[EdgePart], style: FilmStyle) -> bool {
+        let settings = self.workspace.settings().render_cache;
+        let is_first = settings.in_background || self.checks_originals();
+        !self.cache_desk.is_free()
+            || is_first
+                && (self.cache_desk.next_edges(lacking, style).is_some()
+                    || self.next_enhanced(style).is_some())
+    }
+
     /// Есть ли работа, которая ждёт только тишины.
     fn has_calm_work(&self, lacking: &[EdgePart], style: FilmStyle) -> bool {
         let settings = self.workspace.settings().render_cache;
         self.cache_desk.running.is_some()
             || settings.in_background && self.cache_desk.next_edges(lacking, style).is_some()
             || settings.in_background && self.next_enhanced(style).is_some()
-            || self.next_proxy().is_some()
             || self.next_frames(style).is_some()
     }
 
@@ -658,18 +598,13 @@ impl EditorApp {
             .or_else(|| Some(Job::Smooth(self.smooth.lacking()?.clone(), style)))
     }
 
-    fn next_proxy(&self) -> Option<Job> {
-        // Пока открыты настройки, запись копий ещё описывают: полслова в ключах кодера — не выбор.
-        let is_settled = !self.state.settings.is_open();
-        let job = is_settled.then(|| self.proxies.next(self.playback.position()));
-        job.flatten().map(Job::Proxy)
-    }
-
     fn next_frames(&self, style: FilmStyle) -> Option<Job> {
         let job = self.with_circumstances(style, |now| self.frames_ahead.next(now))??;
+        // Копии раньше кадров: с ними многие куски успевают и сами. А пока открыты настройки, копий не пишут, и ждать их нечего.
+        let are_copies_first = self.proxies.has_work() && !self.state.settings.is_open();
         // Пока ищут путь камеры, картинка ещё не окончательная.
         let is_settled = !self.playback.is_steadying(self.controller.document());
-        is_settled.then_some(Job::Frames(job))
+        (is_settled && !are_copies_first).then_some(Job::Frames(job))
     }
 
     /// `None` — документа сейчас нет на экране.

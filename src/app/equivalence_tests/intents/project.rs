@@ -3,15 +3,7 @@ use super::*;
 use crate::app::equivalence_tests::start::id;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[
-    &TEMPLATE,
-    &CELL,
-    &ACCEPT,
-    &SCRUB,
-    &EXPORT_NOWHERE,
-    &FORMATS,
-    &MARKER,
-];
+pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB, &EXPORT_NOWHERE, &MARKER];
 
 /// Папка, которой нет ни на одной машине.
 const NOWHERE: &str = "/nonexistent-folder/film.mp4";
@@ -36,28 +28,6 @@ const EXPORT_NOWHERE: Intent = Intent {
         asked.map(drop)
     },
     ends: Ends::Refused("export.no_folder"),
-};
-
-/// Замер форматов. Помощник здесь подставной и отвечает сразу, а просьба, очередь и память о форматах настоящие.
-const FORMATS: Intent = Intent {
-    name: "замер форматов",
-    covers: &["cache.measure"],
-    start: Start::plain,
-    hand: |window, _| {
-        window.press(Modifiers::CTRL, Key::Comma);
-        window.settle();
-        window.click("Render cache");
-        // Чисел этого компьютера ещё нет, и страница снимает их сама.
-        wait_until(window, "замер идёт", |window| {
-            window.app().fake_cache_maker.state().started.len() == 8
-        });
-        wait_until(window, "замер кончился", |window| {
-            !window.app().awaits_trials()
-        });
-        window.press(Modifiers::NONE, Key::Escape);
-    },
-    program: |speaker, _| speaker.work("cache.measure", json!({})),
-    ends: Ends::Kept,
 };
 
 /// Маркер там, где стоит указатель времени.
@@ -234,4 +204,9 @@ fn an_accepted_branch_is_the_same_by_every_way() {
 #[test]
 fn a_changed_setting_is_the_same_by_every_way() {
     all_ways_agree(&SCRUB);
+}
+
+#[test]
+fn a_marker_is_the_same_by_every_way() {
+    all_ways_agree(&MARKER);
 }

@@ -4,7 +4,8 @@
 //! лежат на диске и годятся до смены видеокарты или драйвера.
 use super::{
     films::{KnownFilms, Measuring},
-    helper,
+    helper::{self, Pace},
+    turns::{Urgent, Waits},
 };
 use crate::{
     cache_making::CacheTask,
@@ -45,9 +46,14 @@ pub struct MeasureInput {
 
 pub struct MeasureErrand {
     formats: Vec<FilmFormat>,
+    /// Пока её ждут, работа впрок уступает. `None` — за пробу взялись сами.
+    #[expect(dead_code, reason = "держит очередь, пока поручение живо")]
+    waits: Option<Waits>,
 }
 
-pub(super) struct Measure;
+pub(super) struct Measure {
+    pub urgent: Urgent,
+}
 
 impl Craft for Measure {
     type Input = MeasureInput;
@@ -92,7 +98,10 @@ impl Craft for Measure {
         if formats.is_empty() {
             formats = FilmFormat::ALL.into();
         }
-        let errand = MeasureErrand { formats };
+        let errand = MeasureErrand {
+            formats,
+            waits: Some(self.urgent.waits()),
+        };
         Ok(beside_projects(errand, Priority::Interactive))
     }
 
@@ -102,6 +111,7 @@ impl Craft for Measure {
             Wanted::new(format.key(), move || {
                 let errand = MeasureErrand {
                     formats: vec![format],
+                    waits: None,
                 };
                 beside_projects(errand, Priority::Background)
             })
@@ -126,7 +136,7 @@ impl Craft for Measure {
         for (place, format) in errand.formats.iter().enumerate() {
             let task = CacheTask::Trial { format: *format };
             shown.says(Some(*format), all - place);
-            match helper::make(underway, &task, &mut |_| ())? {
+            match helper::make(underway, &task, Pace::Asked, || (), &mut |_| ())? {
                 // Числа записал помощник.
                 Ok(()) => trials.refresh(*format),
                 Err(failure) => {

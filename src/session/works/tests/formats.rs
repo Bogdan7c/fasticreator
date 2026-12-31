@@ -1,15 +1,13 @@
 //! Пробы форматов и своей записи: одна рука, один кодер на всю программу, и показ с экспортом впереди них.
-use super::{card::still, *};
+use super::{
+    cache_lab::{Lab, until},
+    card::still,
+    *,
+};
 use crate::{
-    cache_making::{CacheEvent, CacheTask, Stop, fake::FakeMaker},
-    engine::{
-        format_trials::{FormatTrials, Verdict},
-        ports::{ForFile, Kit, Workshop},
-        shelves::Shelves,
-    },
-    export::ExportJobId,
+    cache_making::CacheTask,
+    engine::format_trials::Verdict,
     session::services::ahead::{
-        Ahead, Makers,
         films::Tried,
         measure::{FORMATS, MEASURE},
         tries::TRY,
@@ -17,7 +15,6 @@ use crate::{
     workspace::ProxySettings,
 };
 use media_engine::films::{FilmCoder, FilmFormat, FilmTrial};
-use protocol::Place;
 
 const TRIAL: FilmTrial = FilmTrial {
     frame_bytes: 170_000,
@@ -25,121 +22,12 @@ const TRIAL: FilmTrial = FilmTrial {
     read: Duration::from_millis(2),
 };
 
-/// Мастерская без видеокарты, но с её записями: помощник открывает карту сам.
-struct Notes(FormatTrials);
-
-impl Workshop for Notes {
-    fn kit(&self) -> Result<Kit, Refusal> {
-        fake::NoCard::default().kit()
-    }
-
-    fn shelves(&self) -> Result<Shelves, Refusal> {
-        Ok(Shelves::within("/nonexistent"))
-    }
-
-    fn for_file(&self) -> Result<ForFile, Refusal> {
-        Ok(ForFile {
-            shelves: self.shelves()?,
-            prepared: Default::default(),
-            trials: self.0.clone(),
-        })
-    }
-}
-
-struct Lab {
-    bench: Bench,
-    maker: FakeMaker,
-    attention: attention::Attention,
-    desk: ExportDesk,
-    exports: FakeRunner,
-    folder: TempDir,
-}
-
 impl Lab {
-    fn new() -> Self {
-        let folder = TempDir::new("formats");
-        let exports = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(exports.clone()), 1);
-        // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
-        let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
-        let maker = FakeMaker::default();
-        let trials = FormatTrials::within(folder.path().join("trials"), "test card");
-        let bench = Bench::with(|tools| {
-            tools.attention = attention.clone();
-            tools.workshop = Arc::new(Notes(trials));
-            let makers = Makers {
-                making: fake::making(&maker),
-                ..fake::makers()
-            };
-            tools.ahead = Ahead::new(makers, &attention);
-        });
-        Self {
-            bench,
-            maker,
-            attention,
-            desk,
-            exports,
-            folder,
-        }
-    }
-
-    fn started(&self) -> usize {
-        self.maker.state().started.len()
-    }
-
-    /// Ждёт, пока помощнику отдадут такое по счёту дело, и говорит какое.
-    fn waits_for(&self, number: usize) -> CacheTask {
-        until("дела помощнику", || self.started() >= number);
-        self.maker.state().started[number - 1].clone()
-    }
-
-    fn ends(&self, outcome: Result<(), Stop>) {
-        self.maker.state().events.push(CacheEvent::Ended(outcome));
-        until("помощник услышан", || {
-            self.maker.state().events.is_empty()
-        });
-    }
-
     /// Помощник записал числа и вышел.
     fn works(&self, format: FilmFormat) {
-        let own = FormatTrials::within(self.folder.path().join("trials"), "test card");
-        own.remember(format, Verdict::Works(TRIAL));
+        self.trials_of_helper()
+            .remember(format, Verdict::Works(TRIAL));
         self.ends(Ok(()));
-    }
-
-    fn fails(&self) {
-        self.ends(Err(Stop::from("No such encoder".to_owned())));
-    }
-
-    fn formats(&self) -> Vec<Value> {
-        let session = self.bench.host.session();
-        let read = Request::Read(protocol::Read {
-            query: FORMATS.to_owned(),
-            input: json!({}),
-            place: Place::root(VariantId::MAIN),
-            state: Default::default(),
-            at: None,
-            page: None,
-        });
-        match session.handle(self.bench.owner, RequestId(7), read) {
-            ServerMessage::Page { page, .. } => match page.items {
-                Value::Array(items) => items,
-                other => panic!("ждали список: {other:?}"),
-            },
-            other => panic!("ждали страницу: {other:?}"),
-        }
-    }
-
-    fn orders_a_video(&self) -> ExportJobId {
-        sleepers::order_a_video(&self.desk, &self.bench.document(), &self.folder)
-    }
-}
-
-fn until(what: &str, is_so: impl Fn() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !is_so() {
-        assert!(Instant::now() < deadline, "не дождались: {what}");
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -171,7 +59,7 @@ fn the_card_is_measured_format_by_format() {
     );
     assert_eq!(films.measuring(), None);
     assert_eq!(films.trials().unwrap().best(), FilmFormat::Av1);
-    let listed = lab.formats();
+    let listed = lab.reads(FORMATS);
     assert_eq!(listed.len(), FilmFormat::ALL.len());
     let best: Vec<_> = listed.iter().filter(|own| own["is_best"] == true).collect();
     assert_eq!(best[0]["format"], "av1");

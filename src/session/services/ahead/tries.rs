@@ -3,8 +3,9 @@
 //! Чем писать, служба берёт из настроек, а не из просьбы: ключи кодера умеют писать файлы, и называть их вправе только хозяин.
 use super::{
     films::Tried,
-    helper,
+    helper::{self, Pace},
     measure::{HAND, beside_projects, milliseconds},
+    turns::{Urgent, Waits},
 };
 use crate::{
     cache_making::CacheTask,
@@ -30,9 +31,13 @@ pub struct TryInput {}
 
 pub struct TryErrand {
     writing: ProxyWriting,
+    #[expect(dead_code, reason = "пока поручение живо, работа впрок ему уступает")]
+    waits: Waits,
 }
 
-pub(super) struct Try;
+pub(super) struct Try {
+    pub urgent: Urgent,
+}
 
 impl Craft for Try {
     type Input = TryInput;
@@ -62,6 +67,7 @@ impl Craft for Try {
     fn order(&self, _: TryInput, asking: &Asking<'_>) -> Result<Ordered<TryErrand>, Refusal> {
         let errand = TryErrand {
             writing: asking.settings.proxies.writing.clone(),
+            waits: self.urgent.waits(),
         };
         Ok(beside_projects(errand, Priority::Interactive))
     }
@@ -78,7 +84,7 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
-        let tried = match helper::make(underway, &task, &mut |_| ())? {
+        let tried = match helper::make(underway, &task, Pace::Asked, || (), &mut |_| ())? {
             Ok(()) => recipe_check::last(&recipe).map_or_else(
                 || Tried::Fails("The result was not saved".to_owned().into()),
                 Tried::Works,
@@ -111,7 +117,7 @@ fn name_of(coder: &FilmCoder) -> &str {
 }
 
 /// Слова FFmpeg остаются хозяину: в них бывают пути из его ключей. Программе — вид беды.
-fn not_written(failure: &HelperFailure) -> Refusal {
+pub(super) fn not_written(failure: &HelperFailure) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::PROXY_NOT_WRITTEN);
     match failure {
         HelperFailure::Engine(why) => refusal.with("why", why.name()),

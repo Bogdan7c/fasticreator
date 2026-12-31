@@ -1,6 +1,8 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod cache_lab;
 mod card;
 mod completing;
+mod copies;
 mod downloads;
 mod drafts_kept;
 mod effect_checks;

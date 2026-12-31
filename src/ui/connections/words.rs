@@ -159,6 +159,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "effect.check" => "Checked an effect".to_owned(),
         "cache.measure" => "Measured the video formats".to_owned(),
         "proxy.try" => "Tried the format of proxies".to_owned(),
+        "cache.prepare" => "Prepared the montage for playback".to_owned(),
         "settings.set" => "Changed the editor settings".to_owned(),
         "settings.reset" => "Reset some editor settings".to_owned(),
         "variant.make" => "Made a variant".to_owned(),
