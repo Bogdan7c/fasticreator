@@ -106,9 +106,10 @@ fn a_new_connection_does_not_escape_the_limit() {
     assert_eq!(refused(&mut hub, anew, &export()), reasons::CLIENT_LIMITED);
 }
 
-/// Ослабил владелец решение — потолок для новых пересчитывают по тем, кто урезан сейчас.
+/// Потолок новых меняют только ужесточение и явное снятие: ослабив одно подключение, владелец не открыл этим следующие,
+/// даже если другого урезанного уже нет.
 #[test]
-fn lifting_a_client_lifts_the_newcomers_too() {
+fn only_an_explicit_lift_opens_the_newcomers() {
     let mut hub = hub();
     let (owner, [first, second], _) = two_exporting(&mut hub);
     let maker = connector("maker");
@@ -116,17 +117,44 @@ fn lifting_a_client_lifts_the_newcomers_too() {
         hub.set_client_rule(owner, link.client(), Right::Export, rule, at(1))
             .unwrap();
     };
-    decide(&mut hub, first, ClientRule::Deny);
-    decide(&mut hub, second, ClientRule::Ask);
     let held = |hub: &Hub| {
         let rules = hub.newcomer_rules(owner, &maker).unwrap();
         rules.first().map(|one| one.rule)
     };
+    decide(&mut hub, first, ClientRule::Ask);
+    decide(&mut hub, second, ClientRule::Deny);
     assert_eq!(held(&hub), Some(ClientRule::Deny));
-    decide(&mut hub, first, ClientRule::AsConnector);
-    assert_eq!(held(&hub), Some(ClientRule::Ask));
     decide(&mut hub, second, ClientRule::AsConnector);
+    assert_eq!(held(&hub), Some(ClientRule::Deny));
+    decide(&mut hub, first, ClientRule::AllowWhileHere);
+    decide(&mut hub, first, ClientRule::AsConnector);
+    assert_eq!(held(&hub), Some(ClientRule::Deny));
+    hub.lift_newcomers(owner, &maker, at(2)).unwrap();
     assert_eq!(held(&hub), None);
+}
+
+/// Вернувшийся на своё место не выходит из-под потолка, который появился, пока его не было.
+#[test]
+fn a_client_that_comes_back_is_under_the_limit_of_newcomers() {
+    let mut hub = hub();
+    let (owner, [first, second], _) = two_exporting(&mut hub);
+    let session = hub.session().clone();
+    hub.disconnect(second, at(1));
+    hub.set_client_rule(
+        owner,
+        first.client(),
+        Right::Export,
+        ClientRule::Deny,
+        at(1),
+    )
+    .unwrap();
+    let returning = comes_back(arrival("maker", guest("maker")), &session, second.client());
+    let back = hub.connect(returning, at(2)).unwrap();
+    assert_eq!(back.welcomed, Welcomed::Back);
+    assert_eq!(
+        refused(&mut hub, back.link, &export()),
+        reasons::CLIENT_LIMITED
+    );
 }
 
 /// Разрешение «пока не отключится» открывает то, чего коннектору не давали, и кончается вместе со связью: начатое по

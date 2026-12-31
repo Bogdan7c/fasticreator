@@ -5,9 +5,7 @@ use crate::{
     events::{Cause, News},
     owner::Answer,
     reasons, record,
-    rights::{
-        Basis, Because, Cap, Closed, Effective, Found, Need, Permit, Rights, Verdict, forbidden,
-    },
+    rights::{Basis, Because, Closed, Effective, Found, Need, Permit, Rights, Verdict, forbidden},
     time::Now,
 };
 use protocol::{
@@ -202,33 +200,12 @@ impl Hub {
                 Refusal::new(RefusalCode::NotAllowedHere).because(reasons::CONNECTION_CLOSED)
             );
         }
-        let before = target.personal.cap(right);
         target.personal.set(right, rule);
-        let after = target.personal.cap(right);
-        self.cap_newcomers(&connector, right, before, after);
+        let cap = target.personal.cap(right);
+        self.accounts.tighten_newcomers(&connector, right, cap);
         self.apply_to(client, &Cause::client(by.client));
         self.settle_up();
         Ok(())
-    }
-
-    /// Новым подключениям достаётся самое строгое из решений о нынешних. Ослабил владелец одно — пересчитывают по тем,
-    /// кого ядро помнит; усилил — строгое от забытых не теряется.
-    fn cap_newcomers(&mut self, connector: &ConnectorId, right: Right, before: Cap, after: Cap) {
-        if after == before {
-            return;
-        }
-        let standing = Standing::Guest(connector.clone());
-        let held = self.accounts.of(&standing).newcomers.cap(right);
-        let cap = if after > before {
-            held.max(after)
-        } else {
-            let others = self.clients.iter().filter(|one| one.standing == standing);
-            others
-                .map(|one| one.personal.cap(right))
-                .max()
-                .unwrap_or(Cap::Open)
-        };
-        self.accounts.cap_newcomers(connector, right, cap);
     }
 
     /// Чем урезаны новые подключения коннектора.

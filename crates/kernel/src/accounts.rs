@@ -22,7 +22,8 @@ pub(crate) struct Accounts {
 pub(crate) struct Account {
     pub rights: Rights,
     pub spending: Spending,
-    /// Чем урезаны новые подключения коннектора: тем же, чем урезаны нынешние.
+    /// Чем урезаны новые и вернувшиеся подключения коннектора: самым строгим из того, чем владелец урезал хоть одно.
+    /// Мягче это делает только явное снятие.
     pub newcomers: Personal,
     /// На какое календарное время клиентам рассказан список их прав.
     told_at: u64,
@@ -79,10 +80,10 @@ impl Accounts {
         }
     }
 
-    pub fn cap_newcomers(&mut self, connector: &ConnectorId, right: Right, cap: Cap) {
+    pub fn tighten_newcomers(&mut self, connector: &ConnectorId, right: Right, cap: Cap) {
         let standing = Standing::Guest(connector.clone());
         let account = self.known.entry(standing).or_default();
-        account.newcomers.set_cap(right, cap);
+        account.newcomers.tighten(right, cap);
     }
 
     pub fn newcomer_rules(&self, connector: &ConnectorId) -> Vec<RuledRight> {

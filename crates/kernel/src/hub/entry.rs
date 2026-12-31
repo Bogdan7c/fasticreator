@@ -129,9 +129,12 @@ impl Hub {
     }
 
     fn seat_again(&mut self, id: ClientId, arrival: &Arrival, deliveries: &[Delivery]) {
+        // Пока его не было, соседа могли урезать: возвращаются под тем же потолком, что и новые.
+        let newcomers = &self.accounts.of(&arrival.standing).newcomers;
         let Some(client) = self.clients.get_mut(id) else {
             return;
         };
+        client.personal.tighten_to(newcomers);
         client.kind = arrival.kind;
         client.name = arrival.greeting.name.clone();
         client.presence = Presence::Here;

@@ -52,8 +52,18 @@ impl Personal {
         Cap::of(self.rule(right))
     }
 
-    pub fn set_cap(&mut self, right: Right, cap: Cap) {
-        self.set(right, cap.rule());
+    /// Урезает до `cap`, если решение об этом праве мягче. Ослабить этим нельзя.
+    pub fn tighten(&mut self, right: Right, cap: Cap) {
+        if cap > self.cap(right) {
+            self.set(right, cap.rule());
+        }
+    }
+
+    /// Накладывает всё, чем урезает `limit`: самое строгое из двух.
+    pub fn tighten_to(&mut self, limit: &Self) {
+        for right in limit.0.keys() {
+            self.tighten(*right, limit.cap(*right));
+        }
     }
 
     pub fn rules(&self) -> Vec<RuledRight> {
