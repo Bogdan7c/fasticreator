@@ -354,6 +354,18 @@ impl KeptCopy {
         self.held == Some(work.at)
     }
 
+    /// С неё проект открыли, а не она с него снята.
+    pub(super) fn is_rescued(&self) -> bool {
+        self.held.is_none()
+    }
+
+    /// Человеку есть что открыть и поновее: копия остаётся ему, а спрашивать о ней больше не станут.
+    pub(super) fn is_known(&self) {
+        if self.has_our_note() {
+            self.tell(true);
+        }
+    }
+
     /// Есть ли всё, что в копии, и в проекте, каким он был в миг `saved`: ни новой работы, ни нового выбора ветки в ней нет.
     pub(super) fn is_covered_by(&self, saved: Moment) -> bool {
         self.held.is_none_or(|held| saved.covers(held))
@@ -398,9 +410,7 @@ impl KeptCopy {
 
     /// С проектом расстались, а сама копия остаётся человеку. Спрашивать о ней больше не станут.
     pub fn leave(&self) {
-        if self.has_our_note() {
-            self.tell(true);
-        }
+        self.is_known();
         self.file.let_go();
     }
 

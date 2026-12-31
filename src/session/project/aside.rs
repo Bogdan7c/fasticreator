@@ -105,8 +105,7 @@ impl ProjectHome {
         for copy in work.copies().iter().filter(|copy| copy.holds(work)) {
             let (kept, places) = (copy.clone(), places.clone());
             // Убрать её могли и мимо нас.
-            let is_there =
-                move || places.lifetime_of(kept.path()) == wanted && kept.is_in_place();
+            let is_there = move || places.lifetime_of(kept.path()) == wanted && kept.is_in_place();
             match within(patience, is_there) {
                 Some(true) => return Ok(copy.clone()),
                 Some(false) => {}

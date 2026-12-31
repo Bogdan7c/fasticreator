@@ -4,6 +4,9 @@
 //! существующий файл или положил второй копией. Отказ, занятость, конец сеанса и «сохранять нечего» — не основание, а переписывать копию нельзя
 //! никому: новая работа ложится рядом. Уборка идёт отдельным шагом, уже после подтверждения.
 //!
+//! Копии при этом не копятся: легла и сверена новая — прежняя своя уходит. А спасённую, с которой проект открыли, вторая копия не заменяет: убирает
+//! её только запись в файл проекта.
+//!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
     KeptCopy, PutAside, Reached, Work,
@@ -25,21 +28,53 @@ pub(super) struct Confirmed {
     turn: ProjectTurn,
     saved: Moment,
     file: Arc<OwnFile>,
+    kind: Kind,
+}
+
+/// Чем это место приходится проекту.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Его собственный файл: сюда работу просили записать, и копии отслужили все.
+    OwnFile,
+    /// Ещё одна копия. Прежнюю свою она заменяет, а спасённую — нет: какой человек её открыл, такой она и лежит, пока он не сохранит проект.
+    Copy,
+}
+
+/// Что делать с копией, раз её работа есть и в другом месте.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Goes,
+    /// Остаётся, но спрашивать о ней при запуске незачем: новее неё есть другая.
+    StaysQuiet,
+    Stays,
 }
 
 impl Confirmed {
     pub fn in_file(turn: ProjectTurn, saved: Moment, file: &Arc<OwnFile>) -> Self {
-        let file = Arc::clone(file);
-        Self { turn, saved, file }
+        Self {
+            turn,
+            saved,
+            file: Arc::clone(file),
+            kind: Kind::OwnFile,
+        }
     }
 
     pub fn in_copy(work: &Work, copy: &KeptCopy) -> Self {
-        Self::in_file(work.turn, work.at, copy.file())
+        Self {
+            kind: Kind::Copy,
+            ..Self::in_file(work.turn, work.at, copy.file())
+        }
     }
 
-    /// Больше ли эта копия не нужна, если место и правда на месте.
-    fn has_all_of(&self, copy: &KeptCopy) -> bool {
-        copy.file().real() != self.file.real() && copy.is_covered_by(self.saved)
+    /// Что ждёт эту копию, если место и правда на месте.
+    fn fate_of(&self, copy: &KeptCopy) -> Fate {
+        if copy.file().real() == self.file.real() || !copy.is_covered_by(self.saved) {
+            Fate::Stays
+        } else if self.kind == Kind::Copy && copy.is_rescued() {
+            Fate::StaysQuiet
+        } else {
+            Fate::Goes
+        }
     }
 }
 
@@ -123,7 +158,7 @@ impl ProjectHome {
         }
     }
 
-    /// То же, а лежит она в копии `kept`: остаётся одна эта.
+    /// То же, а лежит она в копии `kept`: из своих остаётся одна эта.
     pub fn is_safe_in_copy(&self, work: &Work, kept: &KeptCopy) {
         self.tidy(&Confirmed::in_copy(work, kept));
     }
@@ -149,14 +184,20 @@ impl ProjectHome {
 
     /// Убирает лишние и отдаёт те, о которых помнить больше незачем. Диск не отдал — помнить надо: уберут со следующей записью.
     fn remove_spare(&self, copies: &[KeptCopy], confirmed: &Confirmed) -> Vec<KeptCopy> {
-        let spare = copies.iter().filter(|copy| confirmed.has_all_of(copy));
-        let spare: Vec<_> = spare.collect();
+        let spare = copies.iter().map(|copy| (copy, confirmed.fate_of(copy)));
+        let spare: Vec<_> = spare.filter(|(_, fate)| *fate != Fate::Stays).collect();
         // Место, где та же работа, читают и сверяют, только когда и правда есть что убирать.
         if spare.is_empty() || !confirmed.file.is_as_we_left() {
             return Vec::new();
         }
-        let gone = spare.into_iter().filter(|copy| self.remove(copy));
-        gone.cloned().collect()
+        let gone = spare.into_iter().filter(|(copy, fate)| {
+            if *fate == Fate::StaysQuiet {
+                copy.is_known();
+                return false;
+            }
+            self.remove(copy)
+        });
+        gone.map(|(copy, _)| copy.clone()).collect()
     }
 
     /// Очередь у файла одна и у того, кто его пишет, и у того, кто убирает. Что он — всё ещё копия, а не дом проекта, смотрят, уже заняв её: начали писать в него проект
@@ -170,7 +211,7 @@ impl ProjectHome {
     }
 
     /// Проект сменили. Его файл отпускают сразу, даже если его ещё допишут: ждать его могут уже сейчас. Копии остаются человеку, а легла работа в
-    /// сторону — остаётся одна последняя.
+    /// сторону — из своих остаётся одна последняя.
     pub(super) fn leave(&self, former: &Place, aside: Option<&PutAside>) {
         if let Some(own) = &former.own {
             own.file.let_go();

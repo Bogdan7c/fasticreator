@@ -237,8 +237,8 @@ use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{
-        Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
-        UnsavedChoice,
+        Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement, SafePlaces,
+        SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -890,11 +890,7 @@ impl EditorApp {
 
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
-    fn replace_project(
-        &mut self,
-        next: Next,
-        leaving: impl Into<Leaving>,
-    ) -> Result<(), Refusal> {
+    fn replace_project(&mut self, next: Next, leaving: impl Into<Leaving>) -> Result<(), Refusal> {
         let lost = match &next {
             Next::File(file) => file.lost.clone(),
             Next::New(_) => Vec::new(),

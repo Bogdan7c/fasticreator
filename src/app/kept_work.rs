@@ -129,7 +129,9 @@ impl EditorApp {
                 let folder = newest.path.parent().unwrap_or(&newest.path);
                 // Копии бывают и в других папках: их человек сейчас не увидит, и о них ещё спросят.
                 let copies = copies.iter().map(|copy| copy.path.clone());
-                let seen: Vec<_> = copies.filter(|copy| copy.parent() == Some(folder)).collect();
+                let seen: Vec<_> = copies
+                    .filter(|copy| copy.parent() == Some(folder))
+                    .collect();
                 let on_shown = Box::new(move || {
                     seen.iter().for_each(|copy| KeptCopy::is_told(copy));
                 });

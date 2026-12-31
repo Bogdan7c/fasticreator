@@ -250,6 +250,10 @@ impl Life {
             verdict = self.ledger.check_parted(&self.open, &disk);
             self.turn = turn;
             self.open = work_of(self.app.document());
+            let is_rescued = |found: &Found| found.is_copy && found.work == self.open;
+            if self.app.controller.home().rescued_from().is_some() && disk.iter().any(is_rescued) {
+                self.ledger.is_rescued(&self.open);
+            }
             self.aimed = None;
             self.is_saving_everything = false;
         } else if work_of(self.app.document()) != self.open {

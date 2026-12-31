@@ -553,7 +553,10 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
     let work = Work::of(&desk.host, &desk.home);
     let turn = work.turn;
     let copy = desk.home.safe_places().keep_calmly(work).unwrap();
-    let to = Destination::replacing(copy.path(), FilePrint::on_disk(copy.path()).unwrap().unwrap());
+    let to = Destination::replacing(
+        copy.path(),
+        FilePrint::on_disk(copy.path()).unwrap().unwrap(),
+    );
     write(
         &desk.host,
         &desk.home,

@@ -4,7 +4,8 @@ use super::{meanwhile::BusyOnce, *};
 use std::{fs, os::unix::fs::PermissionsExt as _};
 
 /// Спасённую копию открыли и часть монтажа убрали. Программа просит новый проект, отложив работу, а окно занято. Прежняя копия цела, и
-/// нынешняя работа лежит отдельно: какую из них оставить, ещё не решено. Попросили снова, проект сменился — осталась одна, последняя.
+/// нынешняя работа лежит отдельно. Попросили снова, проект сменился — своя копия осталась одна, последняя, и спросят об одной. А спасённая лежит,
+/// какой её открыли: убирать её не за что, проект так и не сохранили.
 #[test]
 fn a_refused_change_leaves_the_rescued_copy_whole() {
     let home = ProjectHome::default();
@@ -30,11 +31,80 @@ fn a_refused_change_leaves_the_rescued_copy_whole() {
     // О том, где её работа, программа узнаёт и из отказа.
     assert_eq!(refused.details.get("kept_copy"), Some(&json!(fresh[0])));
 
+    desk.mark(6.0);
     desk.act(NEW, keep).unwrap();
     let left = places.untold(&[]);
     assert_eq!(left.len(), 1, "{left:?}");
-    assert_eq!(markers_in(&left[0]), marks);
-    assert!(!copy.exists() || left[0] == copy, "лишнюю убрали");
+    assert_ne!(left[0], copy);
+    assert_eq!(markers_in(&left[0]), marks + 1);
+    assert_eq!(fs::read(&copy).unwrap(), whole);
+    assert_eq!(projects_in(copy.parent().unwrap()), 2);
+}
+
+fn projects_in(folder: &Path) -> usize {
+    let names = fs::read_dir(folder).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| !name.starts_with('.')).count()
+}
+
+/// Час работы без имени: автосохранению писать некуда, и диска оно не трогает. Система раз за разом просит закончить, а человек остаётся. Копия всё
+/// это время одна, последняя, и следующий запуск спросит об одной.
+#[test]
+fn copies_of_a_nameless_project_do_not_pile_up() {
+    let desk = Desk::of_service();
+    let places = SafePlaces::within(desk.folder.path());
+    desk.home.keep_copies_in(places.clone());
+    let own_file = crate::ending::AtTheEnd::AskAutosaving;
+    let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
+    let folder = desk.folder.file("Unsaved projects");
+    for minute in 1..=60 {
+        desk.mark(f64::from(minute));
+        let itself = desk
+            .home
+            .begin_autosave(&desk.host, AutosaveScope::Everything);
+        assert!(itself.is_none());
+        if minute < 10 {
+            assert!(!folder.exists(), "{minute}");
+            continue;
+        }
+        last.keep(PATIENCE, &|| false).unwrap();
+        assert_eq!(projects_in(&folder), 1, "{minute}");
+        let kept = places.untold(&[]);
+        assert_eq!(kept.len(), 1, "{minute}");
+        assert_eq!(markers_in(&kept[0]), desk.markers());
+    }
+}
+
+/// Места не стало: новая копия не легла. Прежняя цела, отказ называет причину, и открыт по-прежнему этот проект.
+#[test]
+fn a_full_disk_costs_no_copy() {
+    let desk = Desk::of_service();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    let own_file = crate::ending::AtTheEnd::SaveTheFile;
+    let mut last = crate::ending::LastSave::new(desk.host.clone(), desk.home.clone(), own_file);
+    desk.mark(1.0);
+    let Ok(crate::ending::Kept::Aside { copy, .. }) = last.keep(PATIENCE, &|| false) else {
+        panic!("первая копия не легла");
+    };
+    let former = fs::read(&copy).unwrap();
+    desk.mark(2.0);
+    let marks = desk.markers();
+    let folder = copy.parent().unwrap();
+    let allow = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    let lost = last.keep(PATIENCE, &|| false);
+    let refused = desk.act(NEW, json!({ "unsaved": "keep_copy" }));
+    allow(0o700);
+    assert!(
+        matches!(lost, Err(crate::ending::NotSafe::Nowhere(_))),
+        "{lost:?}"
+    );
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some(reasons::FILE_NOT_WRITTEN));
+    assert_eq!(fs::read(&copy).unwrap(), former);
+    assert_eq!(desk.markers(), marks);
+    assert_eq!(projects_in(folder), 1);
 }
 
 /// Диск, на котором, пока пишут проект, что-то происходит и с другими файлами.

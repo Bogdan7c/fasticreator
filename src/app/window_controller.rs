@@ -31,9 +31,7 @@ use crate::model::{
     readings::Readings,
     window_view::{PreviewQuality, WindowView},
 };
-use crate::session::project::{
-    Destination, Leaving, Look, Next, NotBegun, ProjectHome, Saving,
-};
+use crate::session::project::{Destination, Leaving, Look, Next, NotBegun, ProjectHome, Saving};
 use crate::session::works::{Clerk, PriorEdit};
 use crate::state::client_view::{ClientView, Seat};
 use kernel::{Cause, Ear, Host, Link, Package, Parting, Refused, Session, View, Waker};

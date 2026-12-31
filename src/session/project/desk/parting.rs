@@ -1,8 +1,8 @@
 //! Расставание с проектом: закрыть окно, открыть другой, начать новый. Спрашивают, только когда без ответа работа
 //! пропала бы. Если проект и так сохраняется сам, вопрос был бы лишним.
 use super::{
-    super::Wanted, InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice, Verdict,
-    has_nothing_to_lose, judge, writing::Purpose,
+    super::Wanted, InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice,
+    Verdict, has_nothing_to_lose, judge, writing::Purpose,
 };
 use crate::editor::SaveState;
 use kernel::{NoEdits, Parting};

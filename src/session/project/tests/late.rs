@@ -18,7 +18,8 @@ fn save_as(desk: &Desk, name: &str) {
     desk.act(SAVE_AS, json!({ "path": path })).unwrap();
 }
 
-/// Копию пишут один раз. Новая работа ложится рядом, а прежняя копия цела, пока вторая не легла и не сверена.
+/// Копию пишут один раз. Новая работа ложится рядом, а прежняя своя цела, пока новая не легла и не сверена. Спасённую, с которой проект открыли,
+/// новая копия не заменяет вовсе.
 #[test]
 fn a_copy_is_written_once() {
     let desk = Desk::of_service();
@@ -37,14 +38,25 @@ fn a_copy_is_written_once() {
     assert_eq!(markers_in(kept.path()), marks);
     // Лежит уже ровно эта работа: второй раз её не пишут.
     assert!(keep().is_same(&kept));
-    // Новую копию унесли мимо нас, и прежняя — последнее, что есть.
-    fs::remove_file(kept.path()).unwrap();
-    desk.home.is_safe_in_copy(&work, &kept);
+    desk.mark(3.0);
+    let work = Arc::new(Work::of(&desk.host, &desk.home));
+    let next = desk
+        .home
+        .put_somewhere(&work, Lifetime::Lasting, &|| PATIENCE);
+    let next = next.unwrap();
+    // Новую копию унесли мимо нас, и прежняя своя — последнее, что есть.
+    let aside = desk.file("carried away.fcreator");
+    fs::rename(next.path(), &aside).unwrap();
+    desk.home.is_safe_in_copy(&work, &next);
+    assert_eq!(markers_in(kept.path()), marks);
+    fs::rename(&aside, next.path()).unwrap();
+    desk.home.is_safe_in_copy(&work, &next);
+    assert!(!kept.path().exists());
+    assert_eq!(markers_in(next.path()), marks + 1);
     assert_eq!(fs::read(&path).unwrap(), before);
-    let again = keep();
-    assert_eq!(markers_in(again.path()), marks);
-    desk.home.is_safe_in_copy(&work, &again);
-    assert!(!path.exists() && again.path().exists());
+    // Проект лёг в свой файл — и копий не остаётся.
+    save_as(&desk, "film.fcreator");
+    assert!(!path.exists() && !next.path().exists());
 }
 
 /// Проснулся тот, кто собирался завести новую копию, а работа новее уже в своём файле. Старой копии рядом не появится.

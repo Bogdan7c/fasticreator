@@ -16,6 +16,7 @@ pub struct Work {
 /// Проект, найденный на диске.
 #[derive(Debug)]
 pub struct Found {
+    #[expect(dead_code, reason = "его читает человек, когда проверка упала")]
     pub path: PathBuf,
     pub work: Work,
     /// Лежит он там, куда кладут спасённое, а не там, куда просили записать.
@@ -32,6 +33,8 @@ pub struct Ledger {
     asked_to_save: HashSet<Work>,
     /// Работа, отложенная копией, когда с проектом и правда расстались.
     set_aside: HashSet<Work>,
+    /// Работа, с которой проект открыли из копии. Другая копия её не заменит: только запись в файл.
+    rescued: HashSet<Work>,
     /// Что разрешили потерять.
     given_up: HashSet<Work>,
     /// Работа, которую с диска убрали не мы. Открытой она остаётся сохранённой: узнать об этом редактору не от кого.
@@ -56,6 +59,10 @@ impl Ledger {
 
     pub fn is_set_aside(&mut self, work: &Work) {
         self.set_aside.insert(work.clone());
+    }
+
+    pub fn is_rescued(&mut self, work: &Work) {
+        self.rescued.insert(work.clone());
     }
 
     pub fn is_given_up(&mut self, work: &Work) {
@@ -87,11 +94,13 @@ impl Ledger {
         for former in &self.kept {
             let is_here = |found: &Found| found.work == *former;
             let took_its_place = |found: &Found| {
-                let agreed = match found.is_copy {
-                    true => &self.set_aside,
-                    false => &self.asked_to_save,
+                let is_agreed = match found.is_copy {
+                    true => {
+                        self.set_aside.contains(&found.work) && !self.rescued.contains(former)
+                    }
+                    false => self.asked_to_save.contains(&found.work),
                 };
-                agreed.contains(&found.work) && self.has_grown_into(former, &found.work)
+                is_agreed && self.has_grown_into(former, &found.work)
             };
             let is_safe = self.blank.contains(former)
                 || self.given_up.contains(former)
