@@ -163,6 +163,7 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "sound.hear" => "Listened to a sound".to_owned(),
         "cache.clear" => "Cleared part of the cache".to_owned(),
         "cache.tidy" => "Tidied the cache".to_owned(),
+        "cache.forget" => "Took back a request to prepare frames".to_owned(),
         "speech.transcribe" => "Transcribed the speech".to_owned(),
         "speech.stop" => "Stopped transcribing".to_owned(),
         "voice.clean" => "Cleaned a voice".to_owned(),
