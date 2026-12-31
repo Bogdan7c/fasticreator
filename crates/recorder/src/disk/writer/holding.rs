@@ -1,5 +1,5 @@
 //! Что в папке держит человек. Закрепления лежат рядом с журналом ([`pins`]), и перед удалением файла смотрят, не о закреплённом ли он.
-use super::{Writer, not_opened};
+use super::{Trouble, Writer, not_opened};
 use crate::{
     disk::{
         files::{Span, run_and_number, span_of},
@@ -7,8 +7,12 @@ use crate::{
     },
     entry::Period,
     fragments::Hold,
+    storage::StoredFile,
 };
-use std::io::{self, ErrorKind, Write as _};
+use std::{
+    io::{self, ErrorKind, Write as _},
+    time::Instant,
+};
 
 /// Насколько крепко держат файл.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,25 +65,42 @@ impl Writer {
         }
     }
 
-    /// Приводит свои закрепления на диске к тем, что держит человек. Пока в папке нет ничего нашего, записывать нечего.
+    /// Приводит свои закрепления на диске к тем, что держит человек. Просьба исполнена, только когда отметка лежит рядом с записью. До того
+    /// она ждёт: к ней возвращаются с каждой главой, даже не поместившейся, и по часам, если глав нет. Отказ в ответе говорит, что папку не
+    /// открыть.
     ///
     /// Место под отметку не ищут и в квоту её не считают: она в сотню раз меньше одной главы, а при полной квоте, где всё держит человек,
     /// места и не нашлось бы. Не записалась — запись идёт дальше, а момент назван в [`unmarked`](super::super::DiskStatus::unmarked).
-    pub(super) fn settle_pins(&mut self) {
+    pub(super) fn settle_pins(&mut self) -> Result<(), Trouble> {
         self.unmarked.clear();
-        if self.storage.is_none() {
-            return;
-        }
+        self.pins_retry_at = None;
         let run = self.run.name.clone();
         let kept = self.run.holds.kept();
+        if let Err(trouble) = self.reach_own_files() {
+            self.unmarked = kept.iter().map(|hold| hold.id).collect();
+            self.return_to_pins();
+            return Err(trouble);
+        }
+        if self.storage.is_none() {
+            return Ok(());
+        }
         let own = self.pins.iter().filter(|pin| pin.run() == &*run);
         let released = own.filter(|pin| !kept.iter().any(|hold| pin.is_of(&run, hold.id)));
         let released: Vec<String> = released.map(|pin| pin.name.clone()).collect();
         self.forget(&released);
         let mut has_failed = false;
         for hold in kept {
-            let is_written = self.pins.iter().any(|pin| pin.is_of(&run, hold.id));
-            if is_written || !self.may_tell_of(hold.period) {
+            if self.pins.iter().any(|pin| pin.is_of(&run, hold.id)) {
+                continue;
+            }
+            if !self.may_tell_of(hold.period) {
+                // Глава об этом времени либо ещё придёт, либо не поместилась, и тогда отмечать на диске нечего.
+                if self
+                    .missed
+                    .is_some_and(|missed| missed.overlaps(hold.period))
+                {
+                    self.unmarked.push(hold.id);
+                }
                 continue;
             }
             // Носитель, отказавший одной отметке, откажет и следующей: попробуют в другой раз.
@@ -90,9 +111,31 @@ impl Writer {
                     Err(error) => self.mark_failure = Some(error.kind().to_string()),
                 }
                 has_failed = true;
+                self.return_to_pins();
             }
             self.unmarked.push(hold.id);
         }
+        Ok(())
+    }
+
+    fn return_to_pins(&mut self) {
+        self.pins_retry_at = Some(Instant::now() + self.settings.retry_after);
+    }
+
+    /// Открывает папку, если этот запуск в ней уже писал: сделать это мог прежний приёмник, а нынешнему глав ещё не приносили. Папку, где
+    /// своих файлов нет, не занимают: отмечать в ней нечего.
+    fn reach_own_files(&mut self) -> Result<(), Trouble> {
+        if self.storage.is_some() || !self.run.has_files() {
+            return Ok(());
+        }
+        let files = self.run.storages.folder(&self.folder)?.files()?;
+        let is_own = |file: &StoredFile| {
+            run_and_number(&file.name).is_some_and(|(run, _)| *run == *self.run.name)
+        };
+        if files.iter().any(is_own) {
+            self.open_storage()?;
+        }
+        Ok(())
     }
 
     /// Кладёт рядом с журналом отметку об этом моменте.

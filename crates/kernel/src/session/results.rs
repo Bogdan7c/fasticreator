@@ -38,7 +38,7 @@ use document::{
 };
 use operations::{Access, Unborn, label_of};
 use protocol::{
-    EventBody, OperationId, Refusal, RefusalCode, Revision, Right, Touched, Value, VariantId,
+    EventBody, JobId, OperationId, Refusal, RefusalCode, Revision, Right, Touched, Value, VariantId,
 };
 use serde_json::Map;
 use std::{
@@ -119,6 +119,7 @@ impl From<Refusal> for Halt {
 
 /// Работа, результат которой ещё ждут, и от чьего имени он ляжет.
 struct Admitted {
+    job: JobId,
     expected: Expected,
     author: Author,
     variant: VariantId,
@@ -176,6 +177,7 @@ impl Inside {
         }
         self.branch(input.variant)?;
         Ok(Admitted {
+            job: run.id(),
             expected,
             author,
             variant: input.variant,
@@ -216,11 +218,12 @@ impl Inside {
             None => Err(Halt::Stopped),
         };
         let Admitted {
+            job,
             expected,
             author,
             variant,
         } = &begun.admitted;
-        let (author, variant) = (*author, *variant);
+        let (job, author, variant) = (*job, *author, *variant);
         let Release {
             ready,
             label,
@@ -252,7 +255,7 @@ impl Inside {
                 client,
                 operation: Some(operation),
             };
-            self.tell_result(cause, (variant, revision), (label, touched), now);
+            self.tell_result((job, cause), (variant, revision), (label, touched), now);
         }
         told.insert("revision".to_owned(), revision.0.into());
         if let Some(run) = run.take() {
@@ -267,14 +270,12 @@ impl Inside {
 
     fn tell_result(
         &mut self,
-        cause: Cause,
+        (job, cause): (JobId, Cause),
         (variant, revision): (VariantId, Revision),
         (label, touched): (String, Vec<Touched>),
         now: Now,
     ) {
-        if let (Some(client), Some(operation)) = (cause.client, &cause.operation) {
-            record::applied(client, operation, (variant, revision));
-        }
+        record::applied_by_job(job, &cause, (variant, revision));
         let body = EventBody::Edited {
             variant,
             revision,

@@ -2,10 +2,12 @@
 //!
 //! Проход никогда не ждёт диска и ничего не пишет в журнал сам: о своём состоянии рекордер рассказывает
 //! только через [`Status`].
+mod sinks;
+
 use crate::{
     captures::CaptureStore,
     chapter::ChapterWriter,
-    disk::{DiskSink, DiskState, DiskStatus, Parcel, Run, Sent, Watching},
+    disk::{DiskSink, DiskState, DiskStatus, FormerFolder, Parcel, Run, Sent, Watching},
     entry::{Clock, Kinds, Loss, LostRecords, Period, is_wanted},
     flight::locked,
     fragments::{FragmentId, Outcome, PinRefused, Shelf},
@@ -17,7 +19,6 @@ use crate::{
 use std::{
     any::Any,
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -43,8 +44,8 @@ pub(crate) struct Collector {
     pub shelf: Shelf,
     outbox: Outbox,
     disk: Option<DiskSink>,
-    /// Прежний приёмник и его папка: он может ещё дописывать.
-    previous_disk: Option<(PathBuf, Watching)>,
+    /// Папка прежнего приёмника: он может ещё дописывать, а сберегать могут и лежащее там.
+    former: Option<FormerFolder>,
     /// Почему диска нет, если его нет.
     without_disk: DiskStatus,
     disk_since: Moment,
@@ -98,7 +99,7 @@ impl Collector {
             shelf: Shelf::new(run.holds.clone()),
             outbox: Outbox::starting_at(now),
             disk: None,
-            previous_disk: None,
+            former: None,
             without_disk: DiskStatus::resting(DiskState::Off, &settings.disk),
             disk_since: now,
             displaced_from_disk: 0,
@@ -186,50 +187,6 @@ impl Collector {
             self.read_until = self.recorder.now();
         }
         is_watching
-    }
-
-    fn open_disk(&mut self) {
-        let Some(folder) = self.settings.disk.folder.clone() else {
-            self.without_disk = DiskStatus::resting(DiskState::NoFolder, &self.settings.disk);
-            return;
-        };
-        let previous = self.previous_disk.as_ref();
-        let predecessor = previous
-            .filter(|(place, _)| *place == folder)
-            .map(|(_, watching)| watching.clone());
-        match DiskSink::start(folder, &self.settings, self.run.clone(), predecessor) {
-            Ok(sink) => {
-                self.disk_since = self.recorder.now();
-                self.displaced_from_disk = 0;
-                self.disk = Some(sink);
-            }
-            Err(error) => {
-                self.without_disk = DiskStatus {
-                    last_failure: Some(error.kind().to_string()),
-                    ..DiskStatus::resting(DiskState::Failed, &self.settings.disk)
-                };
-            }
-        }
-    }
-
-    fn close_disk(&mut self, state: DiskState) {
-        if let Some(disk) = self.disk.take() {
-            // Последняя глава нужна и пустая: без неё тишина перед выключением сошла бы за пропуск.
-            if self.outbox.has_sent || !self.outbox.chapter.is_empty() {
-                self.outbox
-                    .send(&disk, &self.settings, &self.recorder, self.read_until);
-            }
-            disk.ask_to_close();
-            let folder = self.settings.disk.folder.clone();
-            self.previous_disk = folder.map(|folder| (folder, disk.watching()));
-            self.without_disk = DiskStatus {
-                state,
-                queued_bytes: 0,
-                ..disk.status()
-            };
-        } else {
-            self.without_disk = DiskStatus::resting(state, &self.settings.disk);
-        }
     }
 
     fn set_ring_levels(&mut self) {
@@ -386,19 +343,10 @@ impl Collector {
         is_kept
     }
 
-    /// Диск выключен — закрепление в папке остаётся: снимет его следующий приёмник этого запуска, а в следующем запуске оно
-    /// окажется среди сбережённых раньше.
     pub fn release(&mut self, id: FragmentId) -> bool {
         let is_released = self.shelf.release(id);
         self.pins_changed();
         is_released
-    }
-
-    /// Закреплённое лежит и рядом с журналом: приёмник на диске приводит его там к нынешнему.
-    fn pins_changed(&self) {
-        if let Some(disk) = &self.disk {
-            disk.pins_changed();
-        }
     }
 
     fn flush_if_due(&mut self) {
@@ -419,18 +367,6 @@ impl Collector {
         }
     }
 
-    fn stop_disk_if_due(&mut self) {
-        let is_over = self
-            .settings
-            .disk
-            .stop_after
-            .is_some_and(|length| self.recorder.now() >= self.disk_since + length);
-        if is_over && self.disk.is_some() {
-            self.close_disk(DiskState::Finished);
-            self.set_ring_levels();
-        }
-    }
-
     /// Отдаёт диску всё собранное, не дожидаясь срока.
     pub fn flush(&mut self, requests: &Requests) {
         self.turn(requests);
@@ -440,16 +376,6 @@ impl Collector {
     pub fn disk(&self) -> Option<&DiskSink> {
         self.disk.as_ref()
     }
-
-    /// Все, кто ещё может писать: прежний приёмник и нынешний.
-    pub fn writing(&self) -> Vec<Watching> {
-        let previous = self.previous_disk.iter();
-        let previous = previous.map(|(_, watching)| watching.clone());
-        previous
-            .chain(self.disk.iter().map(DiskSink::watching))
-            .collect()
-    }
-
     /// Последний проход: диск просят дописать и закрыться.
     pub fn close(&mut self, requests: &Requests) -> Vec<Watching> {
         self.flush(requests);
@@ -469,6 +395,7 @@ impl Collector {
             .map_or_else(|| self.without_disk.clone(), DiskSink::status);
         let disk = DiskStatus {
             displaced_records: self.displaced_from_disk,
+            unmarked: self.unmarked(),
             ..disk
         };
         let remembers = self.recorder.whole_since();

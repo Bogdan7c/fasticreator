@@ -5,8 +5,9 @@ mod service;
 
 use client::{
     Client, Error,
-    protocol::{Place, Value, VariantId},
+    protocol::{JobState, Place, Value, VariantId},
 };
+use document::project_file::load_document;
 use serde_json::json;
 use service::*;
 use std::{
@@ -135,6 +136,57 @@ fn a_chain_leads_from_an_edit_to_every_frame_it_changed() {
     assert_eq!(moment.len(), 1, "{moment:?}");
     let two = json!({ "about": "revision:1", "operation": "own", "seconds": 1 });
     assert!(read(&client, "diagnostics.chain", two).is_err());
+    assert!(service.stop().status.success());
+}
+
+/// Программа заказала перепривязку файла и спрашивает журнал по номеру работы: видна и её просьба, и версия, которой стала находка, и кадр,
+/// где она уже есть.
+#[test]
+fn a_chain_leads_from_a_job_to_the_frame_with_its_edit() {
+    let machine = Machine::new("serve-job-chain");
+    machine.write_settings(QUICK);
+    let film = machine.film_with_a_tone();
+    let folder = machine.0.file("found");
+    fs::create_dir(&folder).unwrap();
+    let allowed = [
+        "--level",
+        "edit",
+        "--diagnostics",
+        "--folder",
+        folder.to_str().unwrap(),
+    ];
+    let doctor = machine.connector(&allowed);
+    let document = load_document(&film).unwrap().document;
+    let source = &document.media_sources()[0];
+    let found = folder.join("found.wav");
+    fs::copy(source.asset_path().unwrap(), &found).unwrap();
+    let service = machine.serve_on_a_card(Some(&film));
+    let client = service.connect(&doctor).unwrap();
+    frame(&client);
+    let media = format!("media:{}", source.id().value());
+    let input = json!({ "media": media, "path": found });
+    let job = client.order("media.source.relink", input).unwrap().job;
+    let done = client.wait_for_job(job, |_| ()).unwrap();
+    let JobState::Done { result: Some(told) } = done.state else {
+        panic!("файл не встал на место: {done:?}");
+    };
+    frame(&client);
+
+    let input = json!({ "about": format!("job:{}", job.0), "seconds": 60 });
+    let chain = read(&client, "diagnostics.chain", input).unwrap();
+    let links = chain["links"].as_array().unwrap();
+    let revision = format!("revision:{}", told["revision"]);
+    let version = links.iter().find(|own| own["id"] == *revision);
+    let version = version.unwrap_or_else(|| panic!("нет {revision}: {chain}"));
+    assert_eq!(version["kin"], "consequence");
+    assert_eq!(version["said"], json!(["commands.applied"]));
+    let is_job = |cause: &Value| *cause == format!("job:{}", job.0);
+    let causes = version["causes"].as_array().unwrap();
+    assert!(causes.iter().any(is_job), "{version}");
+    // Первый кадр рисовали до находки, и к ней он не относится.
+    let arrivals = chain["arrivals"].as_array().unwrap();
+    let frames = arrivals.iter().filter(|own| own["by"] == "clients.frame");
+    assert_eq!(frames.count(), 1, "{chain}");
     assert!(service.stop().status.success());
 }
 

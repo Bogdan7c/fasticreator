@@ -1,11 +1,13 @@
 //! Приёмник на диске: своя очередь и свой поток. Собирающий поток только кладёт готовую главу в очередь;
 //! полна она — глава пропущена и посчитана. Диска не ждёт никто, кроме самого пишущего потока.
 mod files;
+mod former;
 mod pins;
 mod writer;
 
 use crate::{
     chapter::Opening,
+    coverage::FileNumber,
     entry::Period,
     forms::named_kinds,
     fragments::{FragmentId, Holds},
@@ -14,13 +16,17 @@ use crate::{
     trigger::DISK_WRITER,
 };
 pub(crate) use files::{is_journal_file, run_and_number, run_name};
+pub(crate) use former::FormerFolder;
 pub use pins::KeptBefore;
 use serde::Serialize;
 use std::{
     collections::VecDeque,
     fmt, io,
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicU64},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -88,8 +94,8 @@ pub struct DiskStatus {
     /// Моменты, сбережённые в прошлые запуски: их файлы в папке не стирают, пока не разрешат забыть. Пусто и до первой записи: папку
     /// ради одного этого не открывают.
     pub kept_before: Vec<KeptBefore>,
-    /// Моменты, которые человек сберёг, а отметить их рядом с записью не вышло: перезапуска они не переживут. Отметку пробуют поставить
-    /// снова со следующей главой.
+    /// Моменты, которые человек сберёг, а на диске это не отмечено: перезапуска они не переживут. Не вышло поставить отметку — её пробуют
+    /// снова, пока не встанет. Не поместилась сама запись — отмечать нечего.
     pub unmarked: Vec<FragmentId>,
 }
 
@@ -121,7 +127,8 @@ struct Line {
     bytes: usize,
     /// Просьба стереть прошлые файлы.
     is_clearing: bool,
-    /// Сколько раз человек менял закреплённое и сколько из этого уже видно на диске.
+    /// Сколько раз человек менял закреплённое и сколько из этого пишущий поток уже разобрал. Что отметить не вышло, названо в
+    /// [`unmarked`](DiskStatus::unmarked), и поток вернётся к этому сам.
     pin_changes: u64,
     pins_settled: u64,
     /// Закрепления прошлых запусков, которые разрешили забыть: имена их файлов.
@@ -159,6 +166,13 @@ pub(crate) struct Run {
     pub holds: Holds,
 }
 
+impl Run {
+    /// Завёл ли этот запуск хоть один файл, в какой бы то ни было папке.
+    fn has_files(&self) -> bool {
+        self.next_file.load(Ordering::Relaxed) > FileNumber::FIRST.0
+    }
+}
+
 pub(crate) struct DiskSink {
     desk: Arc<Desk>,
     queue_bytes: usize,
@@ -179,7 +193,8 @@ impl DiskSink {
                 parcels: VecDeque::new(),
                 bytes: 0,
                 is_clearing: false,
-                pin_changes: 0,
+                // Просьбу мог не исполнить прежний приёмник этой папки: новый начинает с неё.
+                pin_changes: 1,
                 pins_settled: 0,
                 forgotten: Vec::new(),
                 is_closing: false,

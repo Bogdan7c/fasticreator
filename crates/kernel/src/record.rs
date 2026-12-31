@@ -68,6 +68,11 @@ fn number(client: ClientId) -> Value {
     Value::count(client.0)
 }
 
+/// Заказчика может и не быть: тогда ноль, у клиентов такого номера нет.
+fn of_client(client: Option<ClientId>) -> Value {
+    Value::count(client.map_or(0, |client| client.0))
+}
+
 pub(crate) fn joined(client: ClientId, connection: u64) {
     trace::event(&JOINED)
         .value(number(client))
@@ -112,7 +117,7 @@ pub(crate) fn answer_ended(client: ClientId, question: QuestionId) {
 pub(crate) fn refused(cause: &Cause, refusal: &Refusal) {
     trace::event(&REFUSED)
         .caused_by(origin(cause.client, cause.operation.as_ref()))
-        .value(Value::count(cause.client.map_or(0, |client| client.0)))
+        .value(of_client(cause.client))
         .value(Value::code(refusal.code as i64))
         .send();
 }
@@ -157,24 +162,32 @@ pub(crate) fn received(client: ClientId, operation: &OperationId) {
 
 /// Вышла версия документа в этой ветке.
 pub(crate) fn applied(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
-    released(&APPLIED, client, operation, at);
+    released(&APPLIED, (Some(client), Some(operation)), None, at);
+}
+
+/// Версию принесла готовая работа. Просьба за ней та же, что и за самой работой, но между собой их связывает только этот номер. Работу могла
+/// завести и сама программа: тогда ни заказчика, ни просьбы у версии нет.
+pub(crate) fn applied_by_job(job: protocol::JobId, cause: &Cause, at: (VariantId, Revision)) {
+    let customer = (cause.client, cause.operation.as_ref());
+    released(&APPLIED, customer, Some(trace::JobId::new(job.0)), at);
 }
 
 pub(crate) fn undone(client: ClientId, operation: &OperationId, at: (VariantId, Revision)) {
-    released(&UNDONE, client, operation, at);
+    released(&UNDONE, (Some(client), Some(operation)), None, at);
 }
 
 fn released(
     label: &'static Label,
-    client: ClientId,
-    operation: &OperationId,
+    (client, operation): (Option<ClientId>, Option<&OperationId>),
+    job: Option<trace::JobId>,
     (variant, revision): (VariantId, Revision),
 ) {
     trace::event(label)
         .about(trace::RevisionId::new(revision.0))
         .about(trace::VariantId::new(variant.0))
-        .caused_by(operation_number(client, operation))
-        .value(number(client))
+        .caused_by(origin(client, operation))
+        .caused_by(job)
+        .value(of_client(client))
         .send();
 }
 

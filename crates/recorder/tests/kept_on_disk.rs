@@ -364,3 +364,142 @@ fn a_mark_that_was_not_written_is_told_about() {
     assert_eq!(stand.flight.status().disk.unmarked, []);
     assert_eq!(pins(&stand.storages), 1);
 }
+
+/// Квота полна, настройки диска поменяли, и до первой новой главы человек сберёг всё, что в ней лежит. Глава после этого не помещается, но
+/// просьба исполнена: перезапуск и уборка сбережённого не стирают.
+#[test]
+fn a_moment_kept_between_two_disk_settings_survives_a_restart() {
+    for is_memory_on in [false, true] {
+        let storages = FakeStorages::default();
+        let mut settings = small();
+        settings.memory.enabled = is_memory_on;
+        let first = stand_on(settings.clone(), storages.clone());
+        let written = pour(&first, 0, 60);
+        let session = first.flight.session().to_owned();
+        let kept = left_of(&storages, &session, written);
+        assert!(kept > 0 && kept < written, "квота полна");
+        settings.disk.flush_every = Duration::from_secs(59);
+        first.flight.apply(settings);
+        first.flight.pin(AROUND).unwrap();
+        // Отметке глава не нужна: программа может погибнуть в любой миг.
+        wait_until("отметка на диске", || pins(&storages) == 1);
+        pour(&first, written, 20);
+        let status = first.flight.status().disk;
+        assert_eq!(
+            (status.state, status.unmarked),
+            (DiskState::QuotaHeld, vec![])
+        );
+        first.flight.stop();
+
+        let second = stand_on(small(), storages.clone());
+        let newer = pour(&second, 0, 60);
+        assert!(second.flight.clear_disk());
+        pour(&second, newer, 1);
+        assert_eq!(
+            left_of(&storages, &session, written),
+            kept,
+            "память {is_memory_on}"
+        );
+        assert_eq!(second.flight.status().disk.kept_before.len(), 1);
+    }
+}
+
+/// Папку занял сосед или носитель пропал, и отметить сбережённое сейчас нельзя. Об этом сказано, а просьба ждёт: папка освободилась — отметка
+/// ложится сама, даже если записывать больше нечего.
+#[test]
+fn a_request_to_keep_waits_for_the_folder() {
+    for is_busy in [true, false] {
+        let storages = FakeStorages::default();
+        let mut settings = small();
+        let stand = stand_on(settings.clone(), storages.clone());
+        pour(&stand, 0, 1);
+        settings.disk.enabled = false;
+        stand.flight.apply(settings.clone());
+        stand.flight.flush(PATIENCE);
+        let neighbour = is_busy.then(|| {
+            let neighbour = stand_on(small(), storages.clone());
+            pour(&neighbour, 0, 1);
+            neighbour
+        });
+        storages.set_broken(!is_busy);
+        settings.disk.enabled = true;
+        stand.flight.apply(settings);
+        let id = stand.flight.pin(AROUND).unwrap();
+        wait_until("сказано, что не отмечено", || {
+            stand.flight.status().disk.unmarked == [id]
+        });
+        assert_eq!(pins(&storages), 0);
+        storages.set_broken(false);
+        if let Some(neighbour) = neighbour {
+            neighbour.flight.stop();
+        }
+        wait_until("отметка на диске", || pins(&storages) == 1);
+        wait_until("сказано, что отмечено", || {
+            stand.flight.status().disk.unmarked.is_empty()
+        });
+        // Папка снова своя, и следующая глава в неё ложится: отдых после отказа кончился вместе с ним.
+        pour(&stand, 1000, 1);
+        let status = stand.flight.status().disk;
+        assert_eq!(
+            (status.state, status.skipped_records),
+            (DiskState::Writing, 0)
+        );
+    }
+}
+
+/// Сберегли то, что на диск уже не поместилось. Отмечать там нечего, и человек об этом знает: перезапуска этот момент не переживёт.
+#[test]
+fn a_moment_that_never_reached_the_disk_is_told_about() {
+    let stand = stand(small());
+    let written = pour(&stand, 0, 60);
+    stand.flight.pin(AROUND).unwrap();
+    let written = pour(&stand, written, 20);
+    assert_eq!(stand.flight.status().disk.state, DiskState::QuotaHeld);
+    let now = Window {
+        before: Duration::from_millis(1),
+        after: Duration::ZERO,
+    };
+    std::thread::sleep(Duration::from_millis(5));
+    let lost = stand.flight.pin(now).unwrap();
+    pour(&stand, written, 1);
+    assert_eq!(stand.flight.status().disk.unmarked, [lost]);
+    assert_eq!(pins(&stand.storages), 1);
+}
+
+/// Запись на диск выключили, кончилось её время или выбрали другую папку, а человек сберегает то, что уже лежит в прежней. Отметка нужна там
+/// же, где файлы: иначе следующий запуск их сотрёт. Отпустили — уходит и она.
+#[test]
+fn a_moment_is_marked_where_its_files_are_after_the_recording_has_left() {
+    let changes: [fn(&mut Settings); 3] = [
+        |settings| settings.disk.enabled = false,
+        |settings| settings.disk.stop_after = Some(Duration::from_secs(1)),
+        |settings| settings.disk.folder = Some("another".into()),
+    ];
+    for change in changes {
+        let storages = FakeStorages::default();
+        let mut settings = small();
+        let first = stand_on(settings.clone(), storages.clone());
+        let marked = pour(&first, 0, 2);
+        change(&mut settings);
+        first.flight.apply(settings.clone());
+        if settings.disk.stop_after.is_some() {
+            wait_until("время записи вышло", || {
+                first.flight.collect_now();
+                first.flight.status().disk.state == DiskState::Finished
+            });
+        }
+        let forgotten = first.flight.pin(AROUND).unwrap();
+        first.flight.pin(AROUND).unwrap();
+        first.flight.flush(PATIENCE);
+        assert_eq!(pins(&storages), 2);
+        assert!(first.flight.release(forgotten));
+        first.flight.flush(PATIENCE);
+        assert_eq!(pins(&storages), 1);
+        let session = first.flight.session().to_owned();
+        first.flight.stop();
+
+        let second = stand_on(small(), storages.clone());
+        pour(&second, 0, 60);
+        assert_eq!(left_of(&storages, &session, marked), marked);
+    }
+}

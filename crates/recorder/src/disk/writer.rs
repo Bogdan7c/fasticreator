@@ -66,9 +66,11 @@ pub(super) struct Writer {
     kept: Vec<Kept>,
     /// Закрепления, которые лежат в папке: и свои, и прошлых запусков.
     pins: Vec<DiskPin>,
-    /// Что человек сберёг, а отметить не вышло, и вид отказа, о котором ещё не сказано.
+    /// Что человек сберёг, а на диске не отмечено, и вид отказа, о котором ещё не сказано.
     unmarked: Vec<FragmentId>,
     mark_failure: Option<String>,
+    /// Когда вернуться к отметкам, если поставить их не вышло. `None` — возвращаться не к чему.
+    pins_retry_at: Option<Instant>,
     current: Option<Current>,
     /// После отказа хранилища новых попыток до этого мига нет.
     rests_until: Option<Instant>,
@@ -76,6 +78,8 @@ pub(super) struct Writer {
     rests_because: LossReason,
     /// Потери, о которых ещё не сказано в файле.
     untold: Vec<Loss>,
+    /// Время глав, не дошедших до диска, от первой до последней.
+    missed: Option<Period>,
     removed_files: u64,
     /// Файлы, которые не удалось удалить.
     stuck: BTreeSet<String>,
@@ -113,10 +117,12 @@ impl Writer {
             pins: Vec::new(),
             unmarked: Vec::new(),
             mark_failure: None,
+            pins_retry_at: None,
             current: None,
             rests_until: None,
             rests_because: LossReason::StorageFailed,
             untold: Vec::new(),
+            missed: None,
             removed_files: 0,
             stuck: BTreeSet::new(),
             busy: Duration::ZERO,
@@ -138,9 +144,8 @@ impl Writer {
                 Errand::Pins(changes) => {
                     let forgotten = std::mem::take(&mut desk.line().forgotten);
                     self.forget(&forgotten);
-                    self.settle_pins();
-                    self.report(desk, None);
-                    // Не вышло — попробует следующая глава, а до неё об этом сказано в состоянии.
+                    let settled = self.settle_pins();
+                    self.report(desk, settled.err());
                     desk.line().pins_settled = changes;
                     desk.changed.notify_all();
                 }
@@ -149,12 +154,21 @@ impl Writer {
                         let closed = self.close_current();
                         self.report(desk, closed.err().map(Trouble::Storage));
                     }
+                    if self.pins_retry_at.is_some_and(|at| at <= Instant::now()) {
+                        let settled = self.settle_pins();
+                        self.report(desk, settled.err());
+                    }
                 }
                 Errand::Close => {
                     let told = self.tell_losses(desk);
                     let closed = self.close_current();
                     let closed = told.and_then(|()| closed.map_err(Trouble::Storage));
-                    self.report(desk, closed.err());
+                    // Последняя возможность: после закрытия к отметкам не вернётся никто.
+                    let settled = match self.pins_retry_at {
+                        Some(_) => self.settle_pins(),
+                        None => Ok(()),
+                    };
+                    self.report(desk, closed.and(settled).err());
                 }
             }
             self.busy += began.elapsed();
@@ -180,10 +194,7 @@ impl Writer {
             if line.is_closing {
                 return Errand::Close;
             }
-            // Просыпаться есть зачем, только пока открыт файл: у него есть срок.
-            line = if let Some(current) = &self.current {
-                let length = self.settings.segment_length;
-                let left = length.saturating_sub(current.opened.elapsed());
+            line = if let Some(left) = self.may_sleep() {
                 let waited = desk.changed.wait_timeout(line, left);
                 let (line, timeout) = waited.unwrap_or_else(PoisonError::into_inner);
                 if timeout.timed_out() {
@@ -197,9 +208,21 @@ impl Writer {
         }
     }
 
+    /// Сколько можно спать без новых просьб. Просыпаться самому есть зачем, пока открыт файл, у которого есть срок, и пока ждут отметки.
+    /// `None` — незачем.
+    fn may_sleep(&self) -> Option<Duration> {
+        let length = self.settings.segment_length;
+        let current = self.current.as_ref();
+        let of_file = current.map(|current| length.saturating_sub(current.opened.elapsed()));
+        let retry_at = self.pins_retry_at;
+        let of_pins = retry_at.map(|at| at.saturating_duration_since(Instant::now()));
+        of_file.into_iter().chain(of_pins).min()
+    }
+
     /// Пропущенное из-за полной очереди, о чём ещё не сказано в файле.
     fn take_skipped(&mut self, desk: &Desk) {
         if let Some((records, period)) = desk.line().skipped.take() {
+            self.miss(period);
             self.untold
                 .push(lost(LossReason::QueueFull, records, period));
         }
@@ -224,14 +247,18 @@ impl Writer {
         self.take_skipped(desk);
         let bytes = parcel.content.len();
         let (written, trouble) = if self.is_resting() {
+            self.miss(parcel.period);
             (Err(self.rests_because), None)
         } else {
-            match self.write(Some(&parcel)) {
-                // Закрепить можно и то, чего ещё не записали: файл о нём появился только что.
-                Ok(written) => {
-                    self.settle_pins();
-                    (Ok(written), None)
-                }
+            let written = self.write(Some(&parcel));
+            if written.is_err() {
+                self.miss(parcel.period);
+            }
+            // Закрепить можно и то, чего ещё не записали: файл о нём появился только что. А не поместилась глава — отметки
+            // нужны тому, что уже лежит: папку она могла и открыть.
+            let settled = self.settle_pins();
+            match written {
+                Ok(written) => (Ok(written), settled.err()),
                 Err(trouble) => {
                     let reason = match &trouble {
                         Trouble::QuotaHeld => LossReason::QuotaReached,
@@ -254,6 +281,11 @@ impl Writer {
         };
         self.tell(desk, trouble, Some(delivered));
         desk.changed.notify_all();
+    }
+
+    /// Глава об этом времени до диска не дошла.
+    fn miss(&mut self, period: Period) {
+        self.missed = Some(self.missed.map_or(period, |known| known.joined(period)));
     }
 
     /// Записывает потери, о которых ещё не сказано, и главу, если она есть. Говорит, сколько байт прибавилось.
@@ -386,6 +418,8 @@ impl Writer {
                 storage,
                 _claim: claim,
             });
+            // Папка открылась: отдыхать после прошлого отказа больше незачем.
+            self.rests_until = None;
             self.remove_idle_pins();
             self.remove_expired();
         }
@@ -609,6 +643,10 @@ impl Writer {
         let permille = self.busy.as_micros() * 1000 / lived;
         status.busy_permille = u32::try_from(permille).unwrap_or(u32::MAX);
         match trouble {
+            // Папка уже своя, хотя ни одной главы в неё с тех пор и не пришло.
+            None if status.state == DiskState::FolderBusy && self.storage.is_some() => {
+                status.state = DiskState::Writing;
+            }
             None => {}
             Some(Trouble::QuotaHeld) => status.state = DiskState::QuotaHeld,
             Some(Trouble::FolderBusy) => {

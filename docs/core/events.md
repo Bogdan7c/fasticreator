@@ -169,7 +169,7 @@
 | `clients.lease_ended` | telemetry | событие | resource: count, why: code | — | — | Он возвращён |
 | `clients.frame` | telemetry | отрезок | at: ticks | frame, job | revision | Кадр для чужой программы собирают и отдают видеокарте. Показа в окне у него нет |
 | `commands.received` | telemetry | событие | client: count | operation | — | Просьба дошла до ядра. Отсюда считают, сколько ждали ответа и картинки |
-| `commands.applied` | events | событие | client: count | revision, variant | operation | Правка клиента вышла новой версией документа |
+| `commands.applied` | events | событие | client: count | revision, variant | operation, job | Правка вышла новой версией документа. Принесла её работа — названа и она; завела работу сама программа — клиента и просьбы нет, `client` равен нулю |
 | `commands.undone` | events | событие | client: count | revision, variant | operation | Клиент отменил или вернул своё: это тоже новая версия |
 | `commands.crashed` | events | событие | — | — | — | Чужой код упал рядом с документом: подготовка правки, порт программы, расчёт службы |
 | `session.damaged` | events | событие | — | — | — | Само ядро упало под замком: править больше нельзя, читать и сохранять можно |
