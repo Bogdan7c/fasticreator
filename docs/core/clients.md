@@ -348,6 +348,20 @@ macOS отвечает «connection refused» и живому редактору
 
 В библиотеке `client` это `window`, `point_at`, `point`, `play`, `pause`, `seek`.
 
+### Что на экране сейчас
+
+Правку приняли, кадр посчитали, кадр показали — три разных мига. `preview.shown` (право `read_project`) различает их:
+
+- `accepted` — версия, которую показывает окно, и что именно: `document` — документ, `attempt` — пробу под рукой человека, `without_gaps` — монтаж
+  без пауз;
+- `drawn` — последний посчитанный кадр, `on_screen` — тот, что на экране, с версией, моментом монтажа и временем показа;
+- `is_current` — на экране ли уже принятое. Нет — `awaits` говорит, чего ждут;
+- `draft_because` — почему кадр черновой: облегчённые копии, меньший размер, чего ещё не досчитали, какие клипы не нарисовались. Пусто — кадр точный.
+
+Кадр ушёл на экран — так говорит окно, когда отдало его системе показа. Увидел ли его человек, не знает никто. `player.levels` (право `read_sound`) —
+то, что в этот миг показывают индикаторы: пики, приглушение, громкость, дорожки. `window.notice` — строка внизу окна. Опрашивать их можно часто:
+кадра окно ради этого не рисует. У службы без окна экрана нет, и ответ — `window.absent`.
+
 ### Кадр и звук
 
 Кадр (`project.frame`, право `read_frames`) и участок звука (`project.sound`, право `read_sound`) берут в аренду: в приветствии назовите способ
@@ -382,6 +396,52 @@ macOS отвечает «connection refused» и живому редактору
 - Звук просят отсчётами: `first_frame` и `frames`; приходят f32 от младшего байта, каналы вперемежку.
 - Срок аренды — в `expires_in_ms`. Кончился он или отозвали право — чтение отвечает причиной, а не пустотой.
 - В кадре только подтверждённое: того, что человек ещё ведёт рукой, там нет.
+
+### Числа вместо картинки и звука
+
+Всё, что рисуют приборы редактора, можно прочитать числами. Считает та же видеокарта теми же проходами, что рисуют панель, поэтому числа
+сходятся с тем, что видит человек, а к вам приходит короткий ответ, а не кадр.
+
+| Чтение | Что спросить | Право |
+| --- | --- | --- |
+| `color.path` | `at`, `clip`, `within`, `quality`, `if_lacking` | `read_frames` |
+| `color.scopes` | `at`, `look`, `place`, `levels`, `columns`, `within`, `quality`, `if_lacking` | `read_frames` |
+| `sound.measure` | `from`, `to`, `parts`, `if_lacking` | `read_sound` |
+| `sound.events` | `from`, `to`, `clip`, `most` | `read_sound` |
+| `sound.route` | `clip` | `read_sound` |
+| `motion.heard` | `clip`, `parts` | `read_project` |
+| `project.problems` | — | `read_project`; слова человека — ещё `read_content` |
+
+- **`color.path`** — путь цвета кадра по порядку: как прочитан файл, во что переведён, что с ним сделали коррекции, таблицы цвета и эффекты, чем он
+  стал на экране (`shown`) и чем — в файле (`written`). У каждой стадии назван вид цвета, который из неё вышел (`gives`: `light` — свет, `grade` — свет в
+  шкале глаза, `screen` — сигнал экрана), и причина словом-ключом: `no_tag_taken_as_bt709` — у файла нет пометки, приняли BT.709; `step_needs` —
+  следующая правка считает только в этом виде. Все слова описаны в схеме ответа. Правка, которая не собралась, стоит здесь же шагом `failed`.
+- **Картинка посреди пути.** У стадии, которую можно увидеть, есть `look`: назовите его ресурсу `project.frame` или чтению `color.scopes`. Это
+  `before_effect` и `after_effect` с клипом и правкой, `bare` — клип без правок, `finished` — кадр целиком. `capture` — имя точки глубокого захвата для той же
+  стадии.
+- **`color.scopes`** — гистограмма, вейвформа, вектороскоп и доли потерянного: `burnt` и `crushed` — те же, что подписаны под приборами. `place` считает
+  только то место, на которое действует клип или его правка.
+- **`sound.measure`** — пики, громкость в LUFS, спектр и огибающая названного отрезка. Каким отрезком это посчитано, сказано в `span`: первый
+  отсчёт, последний и частота.
+- **`sound.events`** — каждый удар и каждая нота с номером отсчёта, на котором они звучат в файле. Удар называет предмет, который ударился, нота — свой
+  клип и круг паттерна. Не уместилось — продолжайте с `next_from`: созвучие он не рвёт. Составные клипы со своим звуком названы в `not_told`.
+- **`sound.route`** — каким путём звук клипа идёт на самом деле: какой проход какие байты каких буферов читает и пишет и сколько раз звук
+  переходит границу между процессором и видеокартой.
+
+```json dialog with a card
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper"}
+← {"type":"welcome","client":"…"}
+→ {"type":"request","id":1,"do":"read","query":"color.path","input":{"at":"1s"},"place":{"variant":1}}
+← {"type":"page","id":1,"page":{"items":{"stages":[{"step":"drawn","what":"shape","gives":"screen"},{"step":"laid","blend":"normal","gives":"screen"},{"step":"shown","gives":"screen"},{"step":"written","matrix":"bt709","range":"limited"}]}}}
+→ {"type":"request","id":2,"do":"read","query":"sound.measure","input":{"from":"0.5s","to":"1.5s","parts":2},"place":{"variant":1}}
+← {"type":"page","id":2,"page":{"items":{"span":{"first_frame":24000,"end_frame":72000,"rate":48000,"frames_in_part":24000},"is_draft":false,"envelope":["…","…"]}}}
+```
+
+Приборам не нужна картинка, а движениям и бедам не нужна и видеокарта:
+
+- **`motion.heard`** — отклик движений клипа на звук и причина, если они молчат. **`project.problems`** — всё, о чём предупредило бы окно:
+  пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых в программе нет. Пустой ответ — всё в порядке.
 
 ### Видео в файл
 
@@ -487,6 +547,32 @@ macOS отвечает «connection refused» и живому редактору
 Чтения `diagnostics.status`, `diagnostics.incidents`, `engine.memory`, `engine.cache` и `engine.physics` открывает `read_telemetry`: оно есть у всех
 ступеней, кроме `none`. Записи чёрного ящика — `diagnostics.journal`, `diagnostics.report`, `diagnostics.explain` — открывает `read_deep`. В ступени его
 нет: коннектору его дают ключом `--diagnostics`. Читают их у корня и без `state`: они рассказывают о программе, а не о месте в монтаже.
+
+**Почему физику посчитали заново.** Сравнивают не правки, а то, что расчёт получает на вход: силуэты и записи шагов. Перекрасили препятствие — силуэт
+прежний, и всё посчитанное взято готовым. Стало другим само препятствие — падение считают с первого шага. `engine.physics` говорит это о том, что
+сейчас в окне: в `basis` — причина, до какого мига взято готовое, у кого изменился силуэт (`reshaped`) и кого правили (`edited`). В журнале это записи
+`physics.counted`, у окна и у службы:
+
+```json dialog with a fall
+→ {"type":"knock","connector":"my-helper-1a2b3c","secret":"fcreator_this-one-is-only-an-example"}
+→ {"type":"hello","version":{"major":0,"minor":7},"name":"My helper","deliveries":["raw"]}
+← {"type":"welcome","client":"…"}
+→ {"type":"request","id":1,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
+← {"type":"lease","id":1,"lease":{"revision":1,"is_draft":false}}
+→ {"type":"request","id":2,"do":"edit","operation":"paint-1","place":{"variant":1},"expected":1,"commands":[{"op":"shape.set","input":{"clip":"clip:4","values":{"fill_color":{"color":[1.0,0.0,0.0,1.0]}}}}]}
+← {"type":"receipt","id":2,"receipt":{"revision":2}}
+→ {"type":"request","id":3,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
+← {"type":"lease","id":3,"lease":{"revision":2,"is_draft":false}}
+→ {"type":"request","id":4,"do":"edit","operation":"narrow-1","place":{"variant":1},"expected":2,"commands":[{"op":"shape.set","input":{"clip":"clip:4","values":{"width":300.0}}}]}
+← {"type":"receipt","id":4,"receipt":{"revision":3}}
+→ {"type":"request","id":5,"do":"acquire","resource":"project.frame","input":{"at":"1.8s","within":{"width":160,"height":90}},"place":{"variant":1}}
+← {"type":"lease","id":5,"lease":{"revision":3,"is_draft":false}}
+→ {"type":"request","id":6,"do":"read","query":"diagnostics.journal","input":{"subsystems":["physics"]},"place":{"variant":1}}
+← {"type":"page","id":6,"page":{"items":{"rows":[{"entry":{"name":"physics.counted","values":[{"name":"because","whole":0},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.counted","values":[{"name":"because","whole":2},{"name":"kept_steps","whole":"…"},{"name":"steps","whole":"…"},{"name":"clip","whole":0}]}},{"entry":{"name":"physics.counted","values":[{"name":"because","whole":4},{"name":"kept_steps","whole":0},{"name":"steps","whole":"…"},{"name":"clip","whole":4}]}}]}}}
+```
+
+Здесь `clip:4` — пол. Первый расчёт — с нуля (`because` 0), после краски готовым взято всё (2), после сужения — ничего (4), и назван клип, чей силуэт
+изменился. Все коды описаны в [events.md](events.md#физика).
 
 ## 10. Если вы — веб-страница
 
