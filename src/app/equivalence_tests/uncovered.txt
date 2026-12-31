@@ -1,4 +1,6 @@
 cache.clear	ещё не сделано
+cache.measure	ещё не сделано
+cache.prepare	ещё не сделано
 cache.tidy	нет пути в окне
 captions.edit	ещё не сделано
 captions.place	ещё не сделано
@@ -40,6 +42,7 @@ diagnostics.save_report	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано
+effect.check	ещё не сделано
 effect.detach	ещё не сделано
 effect.move	ещё не сделано
 effect.remove	ещё не сделано
@@ -48,7 +51,6 @@ effect.rename	ещё не сделано
 effect.replace	ещё не сделано
 effect.set	ещё не сделано
 effect.set_code	ещё не сделано
-effect.set_enabled	ещё не сделано
 effect.set_lut_input	ещё не сделано
 effect.share	ещё не сделано
 effect.update_everywhere	ещё не сделано
@@ -59,7 +61,7 @@ effect_folder.remove	ещё не сделано
 effect_folder.rename	ещё не сделано
 effect_folder.set_enabled	ещё не сделано
 effect_folder.set_order	ещё не сделано
-export.video	ещё не сделано
+export.retry	ещё не сделано
 format.add	ещё не сделано
 format.fit	ещё не сделано
 format.forget	ещё не сделано
@@ -68,7 +70,6 @@ format.rename	ещё не сделано
 format.set_zone	ещё не сделано
 graphic.add_drawing	ещё не сделано
 graphic.break_apart	ещё не сделано
-graphic.fold	ещё не сделано
 graphic.make_independent	ещё не сделано
 graphic.place_rows	ещё не сделано
 graphic.remove	ещё не сделано
@@ -170,6 +171,7 @@ project.open	ещё не сделано
 project.save	ещё не сделано
 project.save_as	ещё не сделано
 project.set	ещё не сделано
+proxy.try	ещё не сделано
 settings.reset	ещё не сделано
 shape.become	ещё не сделано
 shape.reset	ещё не сделано

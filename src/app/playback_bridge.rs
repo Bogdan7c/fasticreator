@@ -20,7 +20,7 @@ use crate::workspace::SmoothSettings;
 use crate::{
     black_box::{self, Screen},
     editor::DocumentRevision,
-    effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
+    effect_trial::{KnownEffects, Sought, unfamiliar_effects},
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
@@ -55,7 +55,6 @@ use crate::{
     },
     ui::notices,
 };
-use effect_catalog::Effect;
 use kernel::reasons;
 use media_engine::steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress};
 use media_engine::{
@@ -214,8 +213,8 @@ pub(super) struct PlaybackBridge {
     solids: Option<SolidsWorks>,
     /// Растёт, когда на диске появляется или пропадает посчитанная физика.
     kept_physics: u64,
-    /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
-    trials: EffectTrials,
+    /// Что известно о незнакомых эффектах: до итога пробы эффекта в кадре нет. Пробует их служба.
+    effects: KnownEffects,
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
@@ -261,7 +260,7 @@ impl PlaybackBridge {
         masks: ReadyMasks,
         steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
-        trials: EffectTrials,
+        effects: KnownEffects,
     ) -> Self {
         Self {
             device: Some(device),
@@ -278,7 +277,7 @@ impl PlaybackBridge {
             shelves,
             solids: None,
             kept_physics: 0,
-            trials,
+            effects,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
@@ -467,6 +466,8 @@ impl PlaybackBridge {
         if self.trial().is_some_and(|trial| !trial.is_current(version)) {
             self.end_trial();
         }
+        // Итог пробы приходит из другого потока, а весь этот монтаж собирают по одним и тем же разрешениям.
+        let permits = self.effects.permits();
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
         let smooth = (self.shelves.smooth.clone(), self.shelves.smooth.edition());
         let clean = (self.shelves.clean.clone(), self.shelves.clean.edition());
@@ -483,7 +484,7 @@ impl PlaybackBridge {
             && let Some(loaded) = &self.loaded
             && loaded.version == version
             && loaded.offline == offline
-            && loaded.permits == *self.trials.permits()
+            && loaded.permits == permits
             && loaded.preview.as_ref() == preview
             && loaded.looks == looks
             && loaded.detail == detail
@@ -518,7 +519,7 @@ impl PlaybackBridge {
         let stock = || Stock {
             offline: offline.clone(),
             shelves: self.shelves.clone(),
-            permits: self.trials.permits().clone(),
+            permits: permits.clone(),
             purpose: crate::engine::plan::Purpose::Editing,
         };
         let revision_id = RevisionId::new(revision.value());
@@ -539,12 +540,14 @@ impl PlaybackBridge {
         let told = knowledge.with_bodies(project, bodies);
         // Окно смотрит из одного места, и другие миры держали бы видеопамять зря.
         let told = told.watching_only(&[project.place()]);
-        self.trials.want(unfamiliar_effects(project));
+        // Примеряют и то, чего в документе ещё нет.
+        self.effects
+            .seek(Sought::Shown, unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             version,
             revision,
             offline: offline.clone(),
-            permits: self.trials.permits().clone(),
+            permits: permits.clone(),
             masks: self.masks.grown(),
             recipe: self.shelves.recipe.clone(),
             smooth: smooth.clone(),
@@ -566,7 +569,7 @@ impl PlaybackBridge {
                 old.offline == offline
                     && old.looks == looks
                     && old.detail == detail
-                    && old.permits == *self.trials.permits()
+                    && old.permits == permits
                     && old.kept_physics == self.kept_physics
                     // Готовая маска меняет картинку того же монтажа.
                     && old.masks == self.masks.grown()
@@ -600,15 +603,14 @@ impl PlaybackBridge {
             &offline,
             sound.automation(),
             &self.shelves,
-            self.trials.permits(),
+            &permits,
         ));
         self.built = Some((timeline.clone(), output));
         let views = looks.into_iter().filter_map(|wanted| {
-            let permits = self.trials.permits();
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
             let timeline =
                 self.builder
-                    .build_look(wanted.look, permits, &offline, &self.shelves)?;
+                    .build_look(wanted.look, &permits, &offline, &self.shelves)?;
             let timeline = Arc::new(timeline);
             Some(SideView {
                 tag,
@@ -816,7 +818,7 @@ impl PlaybackBridge {
                 self.phase == PlaybackPhase::Buffering,
                 WindowAwaits::Playback,
             ),
-            (self.trials.is_checking(), WindowAwaits::EffectTrial),
+            (self.effects.is_picture_waiting(), WindowAwaits::EffectTrial),
             (self.awaits_steady, WindowAwaits::SteadyPath),
             (self.awaits_physics(), WindowAwaits::Physics),
         ]
@@ -859,6 +861,7 @@ impl PlaybackBridge {
         self.is_rough
     }
 
+    #[cfg(test)]
     pub(super) const fn position(&self) -> MediaTime {
         self.position
     }
@@ -878,35 +881,6 @@ impl PlaybackBridge {
             }
             self.sources = sources;
         }
-    }
-
-    /// Забирает итоги проб и отдаёт отказы. Разрешённые эффекты появятся в кадре при ближайшей
-    /// синхронизации.
-    pub(super) fn take_effect_news(&mut self) -> Vec<EffectNews> {
-        self.trials.poll()
-    }
-
-    /// Просит проверить эффекты, которых в монтаже ещё нет: в библиотеку они войдут после пробы.
-    pub(super) fn try_effects(&mut self, effects: Vec<Arc<Effect>>) {
-        self.trials.want(effects);
-    }
-
-    /// `None`: эффекту проба не нужна.
-    pub(super) fn effect_standing(&self, effect: &Effect) -> Option<&EffectStanding> {
-        self.trials.standing(effect)
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_checking_effects(&self) -> bool {
-        self.trials.is_checking()
-    }
-
-    pub(super) fn effect_permits(&self) -> &EffectPermits {
-        self.trials.permits()
-    }
-
-    pub(super) fn check_effect_again(&mut self, effect: Arc<Effect>) {
-        self.trials.try_again(effect);
     }
 
     /// Рядом с каким файлом проекта искать закреплённую физику.
@@ -948,7 +922,7 @@ impl PlaybackBridge {
         let stock = Stock {
             offline: offline.unwrap_or_default(),
             shelves: self.shelves.clone(),
-            permits: self.trials.permits().clone(),
+            permits: self.effects.permits(),
             purpose: crate::engine::plan::Purpose::Final,
         };
         let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)));

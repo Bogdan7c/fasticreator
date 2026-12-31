@@ -17,6 +17,7 @@ pub(crate) fn refusal_text(refusal: &Refusal) -> String {
         Refusal::NotStarted(reason) => {
             format!("This effect is not shown: it could not be checked ({reason}).")
         }
+        Refusal::Stopped => "This effect is not shown: its check was stopped.".to_owned(),
     }
 }
 
@@ -76,6 +77,7 @@ pub(crate) fn own_refusal_text(refusal: &Refusal) -> String {
             "It stopped the graphics card, or its check was cut short.".to_owned()
         }
         Refusal::NotStarted(reason) => format!("It could not be checked: {reason}."),
+        Refusal::Stopped => "Its check was stopped.".to_owned(),
     }
 }
 

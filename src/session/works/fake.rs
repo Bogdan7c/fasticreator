@@ -4,7 +4,10 @@ use super::{
     attention::Attention, tools::Memory,
 };
 use crate::{
+    cache_making::fake::FakeMaker,
+    effect_trial::{Judge, fake::FakeJudge},
     engine::{
+        ahead::{KnownFrames, KnownProxies},
         cache_care::CacheCare,
         cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
@@ -18,12 +21,13 @@ use crate::{
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{MediaId, TrackId},
+        ids::{ClipId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::services::{
+        ahead::{Ahead, Judging, Makers, Making},
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, Objects, Seeking,
@@ -33,6 +37,7 @@ use crate::{
     },
     spoken::gaps::GapRules,
     test_support::DirectEdits as _,
+    workspace::{ProxySettings, RenderCacheSettings},
 };
 use kernel::reasons;
 use media_engine::{
@@ -215,6 +220,36 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Плёнки кеша «пишет» этот исполнитель: события придумывает проверка.
+pub fn making(maker: &FakeMaker) -> Making {
+    let maker = maker.clone();
+    Arc::new(move |task, minder, say| maker.make(task, minder, say))
+}
+
+/// Подставные исполнители служб, которые готовят впрок: любой эффект исправен, а помощник кеша справляется сразу.
+pub fn makers() -> Makers {
+    Makers {
+        judging: judging(&FakeJudge::passing()),
+        making: making(&FakeMaker::obedient()),
+    }
+}
+
+/// Эффекты пробует этот судья.
+pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
+    let judge = judge.clone();
+    Arc::new(move |_| Ok(Box::new(judge.clone())))
+}
+
+/// То же, а поверх голоса титр: на звуковой клип эффекта картинки не положить.
+pub fn titled_film() -> (Project, ClipId) {
+    let (mut project, _, _) = spoken_film();
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND)).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    let clip = project.add_clip(track, title).unwrap();
+    (project, clip)
+}
+
 /// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
 /// больше не нужен.
 pub fn objects(tracker: &FakeObjectTracking) -> Objects {
@@ -384,20 +419,28 @@ pub fn models_for_masks() -> ModelShelf {
     shelf
 }
 
-/// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
+/// Инструменты служб над этой мастерской. Моделей здесь нет, файлы — какие назовут, а любой эффект исправен.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
+    let attention = Attention::new(exports.clone());
+    let cache = CacheCare::of("/nonexistent".into());
     let afresh = Afresh::default();
     Tools {
+        ahead: Ahead::new(
+            makers(),
+            (KnownProxies::absent(), KnownFrames::absent()),
+            cache.gates(),
+            &attention,
+        ),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
         heard: Default::default(),
-        attention: Attention::new(exports.clone()),
+        attention,
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         media: Media::new(
             Means {
                 fonts: crate::drawings::fonts_with(None),
-                cache: CacheCare::of("/nonexistent".into()),
+                cache,
                 cleaner: FakeVoices::default().cleaner(),
                 ear: Arc::new(FakeSpeech::default()),
             },
@@ -418,6 +461,8 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        proxies: ProxySettings::default().rules(),
+        ahead: RenderCacheSettings::default().rules(),
         media: ChosenForMedia {
             new_drawing: NewDrawing {
                 share: 0.5,

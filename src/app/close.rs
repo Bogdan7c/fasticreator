@@ -91,6 +91,7 @@ impl EditorApp {
     pub(super) fn shut_down(&mut self) {
         // Человек мог и отказаться сохранять: передумать за него автосохранение уже не должно.
         self.save.stop_saving_itself();
+        self.cancel_every_export();
         // Кадр для чужой программы рисуют на видеокарте окна: дождаться его надо раньше, чем её закроют.
         self.engine_ports.close();
         self.lent_card.take_back();

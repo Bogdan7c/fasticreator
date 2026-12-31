@@ -1,12 +1,18 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod cache_lab;
 mod caches;
 mod captions;
 mod card;
 mod completing;
+mod copies;
 mod downloads;
 mod drafts_kept;
+mod effect_checks;
 mod endings;
 mod files;
+mod footage;
+mod formats;
+mod frames;
 mod hands;
 mod hearing;
 mod importing;
@@ -21,6 +27,7 @@ mod replacing;
 mod self_ordered;
 mod series;
 mod silence;
+mod sleepers;
 mod sound;
 mod speech;
 mod stands;

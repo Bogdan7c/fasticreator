@@ -1,13 +1,20 @@
 //! Кнопка Original в настоящем окне: берёт нужный отрезок, ничего не портит и уходит сама.
 use super::*;
 use crate::{
-    app::{editing_tests::Window, frame_desk::tests::Bench},
-    cache_making::{CacheEvent, Stop},
+    app::{
+        cache_stand::{ends, until},
+        editing_tests::Window,
+        frames_desk::tests::Bench,
+    },
+    cache_making::Stop,
     model::time::Time,
 };
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
-use media_engine::playback::PlaybackPhase;
+use media_engine::{
+    films::FilmQuality,
+    playback::{PlaybackPhase, ReadyFrames},
+};
 
 fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -15,6 +22,12 @@ fn seconds(value: f64) -> Time {
 
 fn checked(window: &mut Window) -> Option<OriginalsCheck> {
     window.app().state.originals
+}
+
+fn says(window: &mut Window, words: &str) {
+    until(window, words, |window| {
+        window.harness.query_by_label(words).is_some()
+    });
 }
 
 fn device(window: &mut Window) -> crate::engine::fake::FakePlayback {
@@ -52,18 +65,17 @@ fn one_click_shows_the_range_at_full_size_and_plays_it_when_ready() {
     // Ждать, пока стихнут правки, незачем: попросили прямо сейчас.
     let task = bench.finish();
     assert_eq!((task.part, task.shelf), (1, FramesShelf::Originals));
-    assert_eq!(task.order().size.width, size.width());
+    let print = task
+        .print()
+        .expect("монтаж на экране, и отпечаток известен");
+    assert_eq!(task.order(print).size.width, size.width());
     assert_eq!(task.style.quality, FilmQuality::High);
-    bench
-        .window
-        .harness
-        .get_by_label("Original · rendering 50%");
+    says(&mut bench.window, "Original · rendering 50%");
     assert_eq!(device.state().phase, PlaybackPhase::Paused);
     assert_eq!(bench.finish().part, 2);
-    assert_eq!(
-        checked(&mut bench.window).unwrap().work,
-        OriginalsWork::Ready
-    );
+    until(&mut bench.window, "показа", |window| {
+        checked(window).is_some_and(|check| check.work == OriginalsWork::Ready)
+    });
     assert_eq!(device.state().phase, PlaybackPhase::Playing, "играет само");
 
     bench.window.click("Original");
@@ -73,11 +85,11 @@ fn one_click_shows_the_range_at_full_size_and_plays_it_when_ready() {
 
     // Монтаж поправили уже после проверки: её ролики устарели, и уборка об этом знает.
     let mark = |bench: &Bench, print| bench.film(FramesShelf::Originals, print).join("outdated");
-    let print = task.order().print;
     assert!(!mark(&bench, print).exists());
     bench.window.seek(4.0);
     bench.window.press(Modifiers::ALT, Key::CloseBracket);
-    assert!(mark(&bench, print).exists());
+    let mark = mark(&bench, print);
+    until(&mut bench.window, "пометки", |_| mark.exists());
 }
 
 #[test]
@@ -87,9 +99,13 @@ fn an_edit_returns_the_usual_picture() {
     bench.window.click("Original");
     bench.window.settle();
     assert!(checked(&mut bench.window).is_some());
+    bench.draws();
     bench.window.press(Modifiers::CTRL, Key::B);
     assert_eq!(checked(&mut bench.window), None);
-    assert_eq!(bench.maker().dropped, 1, "писать больше не для кого");
+    // Писать больше не для кого.
+    until(&mut bench.window, "помощник ушёл", |window| {
+        window.app().fake_cache_maker.state().dropped == 1
+    });
 }
 
 #[test]
@@ -122,13 +138,11 @@ fn a_failure_is_said_and_the_picture_stays_live() {
     bench.window.seek(0.0);
     bench.window.click("Original");
     bench.window.settle();
-    let failure = Stop::from("No space".to_owned());
-    bench.maker().events = vec![CacheEvent::Ended(Err(failure))];
-    bench.window.settle();
+    bench.draws();
+    ends(&mut bench.window, Err(Stop::from("No space".to_owned())));
     // Формат проверен и исправен: дело не в нём.
-    bench.maker().events = vec![CacheEvent::Ended(Ok(()))];
-    bench.window.settle();
-    bench.window.harness.get_by_label("Original · live");
+    ends(&mut bench.window, Ok(()));
+    says(&mut bench.window, "Original · live");
     let started = bench.maker().started.len();
     bench.wait();
     assert_eq!(

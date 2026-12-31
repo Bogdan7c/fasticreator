@@ -86,7 +86,7 @@ impl ExportUiState {
         self.replaces.iter().any(|known| known == file)
     }
 
-    /// Файл уже есть: просит подтвердить замену вторым нажатием.
+    /// Файл уже есть: просит подтвердить замену вторым нажатием. На прежние имена человек уже согласился, и второй раз о них не спрашивают.
     pub fn ask_to_replace(&mut self, files: Vec<PathBuf>) {
         let text = match files.as_slice() {
             [_] => "This file already exists. Export again to replace it.".to_owned(),
@@ -98,11 +98,36 @@ impl ExportUiState {
             }
         };
         self.refusal = Some(text);
-        self.replaces = files;
+        self.replaces.extend(files);
+    }
+
+    /// Эти файлы уже пишет другое видео. Называют все, а у набора — и строки таблицы: иначе искать пришлось бы самому.
+    pub fn refuse_same_files(&mut self, files: &[PathBuf]) {
+        let names = files.iter().map(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            match self.draft.row_of(file) {
+                Some(row) => format!("{name} (row {})", row + 1),
+                None => name.into_owned(),
+            }
+        });
+        let names: Vec<_> = names.collect();
+        self.refuse_because(match names.as_slice() {
+            [] => refusal_text(ExportValidationError::AlreadyExporting),
+            [name] => format!("{name} is already being exported. Choose another name."),
+            several => format!(
+                "These files are already being exported: {}. Choose other names or another folder.",
+                several.join(", ")
+            ),
+        });
     }
 
     pub fn refuse(&mut self, error: ExportValidationError) {
-        self.refusal = Some(refusal_text(error));
+        self.refuse_because(refusal_text(error));
+    }
+
+    /// Экспорт не начат по причине, которой форма не знает: её слова уже подобраны.
+    pub fn refuse_because(&mut self, text: String) {
+        self.refusal = Some(text);
     }
 
     /// Экспорт принят: разрешение на замену было одноразовым.

@@ -313,7 +313,7 @@ impl EditorApp {
                 are_luts_shown: self.state.library.tab == LibraryTab::Color,
             };
             self.effect_tiles
-                .follow(&shelf, self.playback.effect_permits());
+                .follow(&shelf, &self.engine_ports.ahead().effects.permits());
         }
         if self.effect_tiles.poll(context, &self.pictures) {
             self.state.effect_tiles = self.effect_tiles.shown();

@@ -1,6 +1,6 @@
 //! Плеер глазами пользователя: команды панелей, кадр в превью и подписи.
 use super::*;
-use crate::effect_trial::{EffectTrials, fake::FakeJudge};
+use crate::effect_trial::KnownEffects;
 use crate::engine::{fake::FakePlayback, mask_making::CutoutFrames, shelves::Shelves};
 use crate::test_support::DirectEdits;
 use crate::{
@@ -306,7 +306,7 @@ impl RealPlayback {
                 ReadyMasks::of(Objects::default().memory().masks(), CutoutFrames::default()),
                 Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
-                EffectTrials::start(Box::new(FakeJudge::default()), Arc::new(|| {})).unwrap(),
+                KnownEffects::default(),
             ),
             player: PlayerState::default(),
             project,

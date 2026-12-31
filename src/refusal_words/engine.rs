@@ -16,6 +16,11 @@ pub(crate) fn helper_failure_text(failure: &HelperFailure) -> String {
     }
 }
 
+/// Пропавшие исходники человеку называют поимённо и все сразу.
+pub(crate) fn missing_files_text(names: &[String]) -> String {
+    format!("Missing files: {}", names.join(", "))
+}
+
 pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
     let words = match refusal {
         EngineRefusal::FileMissing { file } => return format!("File not found: {file}"),
@@ -48,6 +53,9 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
         }
         EngineRefusal::SurfaceChanges => {
             "The surface itself changes here, so what passes in front of it cannot be told apart."
+        }
+        EngineRefusal::HelperSilent => {
+            "The exporter stopped answering and was closed. Check the disk and the graphics driver, then try again."
         }
         EngineRefusal::FilmBusy => {
             "This object is still being cut out by another copy of the editor. Wait for it to finish, then try again."

@@ -172,6 +172,13 @@ impl Jobs {
         active.chain(self.finished.iter().cloned())
     }
 
+    /// Незаконченные работы этих видов в том порядке, в каком их завели.
+    pub fn unfinished_of(&self, kinds: &[&str], now: Duration) -> impl Iterator<Item = Job> {
+        let own = self.active.values();
+        let own = own.filter(|job| kinds.contains(&job.order.kind.as_str()));
+        own.map(move |job| job.view(job.state(), now).job)
+    }
+
     pub fn is_active(&self, id: JobId) -> bool {
         self.active.contains_key(&id)
     }

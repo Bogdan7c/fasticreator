@@ -9,6 +9,7 @@ use crate::{
     ears::hear_for_motions,
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
+    helpers::Alone,
     model::{
         ear::HeardSounds,
         ids::{ClipId, MediaId},
@@ -128,7 +129,7 @@ impl WholeMontage {
             steadied,
             ..shelves
         };
-        let permits = permits_now(&HelperJudge::new(gpu), &project);
+        let permits = permits_now(&HelperJudge::new(gpu), &project, &Alone::until(cancel));
         let stock = Stock {
             offline: offline.clone(),
             shelves: shelves.clone(),

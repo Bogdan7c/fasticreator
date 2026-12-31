@@ -1,6 +1,12 @@
 //! Лёгкие копии тяжёлых файлов: раздел `[proxies]` файла настроек.
 use crate::preferences::described::described;
-use crate::{engine::format_trials::FormatTrials, preferences::ProxyWish};
+use crate::{
+    engine::{
+        ahead::proxies::{ProxyFiles, ProxyRules, ProxyWriting},
+        format_trials::FormatTrials,
+    },
+    preferences::ProxyWish,
+};
 use media_engine::{
     films::{FilmCoder, FilmQuality, FilmRate, FilmRecipe},
     playback::Stills,
@@ -126,6 +132,33 @@ impl ProxySettings {
         Stills::ExactAfter(Duration::from_millis(patience.into()))
     }
 
+    /// Те же настройки языком движка: числа за краем уже прижаты.
+    pub fn rules(&self) -> ProxyRules {
+        ProxyRules {
+            in_use: self.in_use,
+            files: match self.files {
+                ProxyChoice::Smart => ProxyFiles::Heavy,
+                ProxyChoice::Everything => ProxyFiles::Everything,
+                ProxyChoice::ByHand => ProxyFiles::Named,
+            },
+            footage_share: self.footage_share(),
+            scale: self.scale(),
+            writing: ProxyWriting {
+                coder: self.coder.clone(),
+                rate: match self.measure {
+                    ProxyMeasure::Quality => FilmRate::Quality(self.quality),
+                    ProxyMeasure::BitRate => {
+                        FilmRate::Megabits(within(self.megabits, &FilmRecipe::MEGABITS))
+                    }
+                },
+                key_every: within(self.key_every, &FilmRecipe::KEYS),
+                options: self.options.clone(),
+            },
+            always: self.always.clone(),
+            never: self.never.clone(),
+        }
+    }
+
     /// Какую долю времени кадра можно отдать файлам.
     pub fn footage_share(&self) -> f64 {
         f64::from(within(self.heavy_percent, &Self::HEAVY_PERCENTS)) / 100.0
@@ -133,22 +166,7 @@ impl ProxySettings {
 
     /// Чем писать следующую копию.
     pub fn recipe(&self, trials: &FormatTrials) -> FilmRecipe {
-        let coder = self.coder.clone();
-        FilmRecipe {
-            coder: coder.unwrap_or_else(|| FilmCoder::Card(trials.best())),
-            rate: match self.measure {
-                ProxyMeasure::Quality => FilmRate::Quality(self.quality),
-                ProxyMeasure::BitRate => {
-                    FilmRate::Megabits(within(self.megabits, &FilmRecipe::MEGABITS))
-                }
-            },
-            key_every: within(self.key_every, &FilmRecipe::KEYS),
-            // Ключи пишут для кодера процессора: формат видеокарты настроен сам.
-            options: match self.coder {
-                Some(FilmCoder::Processor(_)) => self.options.clone(),
-                _ => String::new(),
-            },
-        }
+        self.rules().writing.recipe(trials)
     }
 
     pub fn wish_of(&self, file: &Path) -> ProxyWish {
@@ -248,7 +266,7 @@ mod tests {
     #[test]
     fn every_choice_reaches_the_recipe() {
         let home = TempDir::new("proxy-recipe");
-        let mut trials = FormatTrials::within(home.path().to_owned(), "card");
+        let trials = FormatTrials::within(home.path().to_owned(), "card");
         let usual = ProxySettings::default();
         assert_eq!(usual.recipe(&trials), FilmRecipe::default());
         trials.remember(FilmFormat::Hevc, Verdict::Fails);

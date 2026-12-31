@@ -1,12 +1,19 @@
 //! Прибавление деталей в настоящем окне: включить, выбрать размер и качество, узнать время, дождаться и передумать.
-use super::super::{editing_tests::Window, smooth_desk::tests as smooth};
+use super::{
+    super::{
+        cache_stand::{calm, ends, until, working},
+        editing_tests::Window,
+    },
+    smooth_tests::{self as smooth, says},
+};
 use crate::{
-    cache_making::{CacheEvent, CacheTask, Stop},
+    cache_making::{CacheTask, Stop},
     model::{
         detail::{DetailCare, DetailQuality, DetailSize},
         ids::ClipId,
         settings::FrameSize,
     },
+    session::services::ahead::stopwatch::Timing,
     test_support::TempDir,
     workspace::DetailSettings,
 };
@@ -25,8 +32,8 @@ fn settled(folder: &TempDir, (mut window, clip): (Window, ClipId)) -> (Window, C
     playback.keep_detailed_footage_in(folder.path().join("detail"));
     window.settle();
     // Файл сначала взвешивают ради лёгких копий: проверка начинается, когда это позади.
-    smooth::wait(&mut window);
-    finish(&mut window, Ok(()));
+    calm(&mut window);
+    ends(&mut window, Ok(()));
     (window, clip)
 }
 
@@ -44,23 +51,18 @@ fn toggle(window: &mut Window, label: &str) {
     window.settle();
 }
 
-/// Последний кусок, которому попросили прибавить деталей.
-fn ordered(window: &mut Window) -> Option<DetailPart> {
-    let maker = window.app().fake_cache_maker.state();
-    maker.started.iter().rev().find_map(|task| match task {
+/// Ждёт, пока помощник возьмётся прибавлять детали.
+fn ordered(window: &mut Window) -> DetailPart {
+    working(window, "деталей", |task| match task {
         CacheTask::Detail { part, .. } => Some(part.clone()),
         _ => None,
     })
 }
 
-fn is_cleaning(window: &mut Window) -> bool {
+fn is_ordered(window: &mut Window) -> bool {
     let maker = window.app().fake_cache_maker.state();
-    matches!(maker.started.last(), Some(CacheTask::Clean { .. }))
-}
-
-fn finish(window: &mut Window, outcome: Result<(), Stop>) {
-    window.app().fake_cache_maker.state().events = vec![CacheEvent::Ended(outcome)];
-    window.settle();
+    let mut started = maker.started.iter();
+    started.any(|task| matches!(task, CacheTask::Detail { .. }))
 }
 
 fn care(window: &Window, clip: ClipId) -> DetailCare {
@@ -76,32 +78,33 @@ fn detail_waits_for_clean_footage_and_smooth_frames_wait_for_detail() {
     toggle(&mut window, "Restore detail");
     window.click("Smooth");
     assert_eq!(care(&window, clip).strength, 100);
-    smooth::wait(&mut window);
-    assert!(is_cleaning(&mut window), "сначала шум");
-    assert!(ordered(&mut window).is_none());
+    calm(&mut window);
+    // Сначала шум.
+    let part = working(&mut window, "чистки", |task| match task {
+        CacheTask::Clean { part, .. } => Some(part.clone()),
+        _ => None,
+    });
+    assert!(!is_ordered(&mut window));
 
-    let maker = window.app().fake_cache_maker.state();
-    let Some(CacheTask::Clean { part, .. }) = maker.started.last().cloned() else {
-        unreachable!("проверено строкой выше")
-    };
-    drop(maker);
     let clean = window.app().playback.shelves().clean.clone();
     clean.keep_unmade(&part).unwrap();
-    finish(&mut window, Ok(()));
-    smooth::wait(&mut window);
-    let part = ordered(&mut window).expect("чистое готово, пора прибавлять детали");
+    ends(&mut window, Ok(()));
+    calm(&mut window);
+    let part = ordered(&mut window);
     assert_eq!(part.look.clean.unwrap().percent, 100);
-    assert!(smooth::ordered(&mut window).is_none(), "рисуют последними");
+    assert!(!smooth::is_ordered(&mut window), "рисуют последними");
 
     // Все куски клипа на месте — и кадры рисуют уже по подробному.
     let shelf = window.app().playback.shelves().detail.clone();
-    let desk = &window.app().detail;
-    for part in desk.parts_of(clip).unwrap().to_vec() {
-        shelf.keep_unmade(&part).unwrap();
-    }
-    finish(&mut window, Ok(()));
-    smooth::wait(&mut window);
-    let drawn = smooth::ordered(&mut window).expect("теперь можно рисовать");
+    shelf.keep_unmade(&part).unwrap();
+    ends(&mut window, Ok(()));
+    calm(&mut window);
+    let other = ordered(&mut window);
+    assert_ne!(other, part);
+    shelf.keep_unmade(&other).unwrap();
+    ends(&mut window, Ok(()));
+    calm(&mut window);
+    let drawn = smooth::ordered(&mut window);
     assert!(drawn.retouch.detail.is_some() && drawn.retouch.clean.is_some());
 }
 
@@ -127,8 +130,8 @@ fn size_and_quality_of_the_clip_reach_the_maker() {
     assert_eq!(chosen.size, DetailSize::Quadruple);
     assert_eq!(chosen.quality, DetailQuality::Best);
     assert_eq!(chosen.strength, 60, "выбор размера силу не трогает");
-    smooth::wait(&mut window);
-    let look = ordered(&mut window).unwrap().look;
+    calm(&mut window);
+    let look = ordered(&mut window).look;
     assert_eq!(look.size, detail::DetailSize::Quadruple);
     assert_eq!(look.quality, detail::DetailQuality::Best);
     assert_eq!((look.calm, look.longest), (0, 1920));
@@ -149,12 +152,13 @@ fn the_wait_for_the_best_quality_is_told_before_it_is_chosen() {
         label.is_some()
     };
     assert!(!told(&window), "скорость карты ещё не мерили");
-    window
-        .app()
-        .detail_wait
-        .learn_for_test(1.0, Duration::from_secs(600));
-    window.settle();
-    assert!(told(&window));
+    let timing = Timing {
+        start: Duration::ZERO,
+        work: Duration::from_secs(600),
+    };
+    let known = window.app().engine_ports.ahead().detail_pace.clone();
+    known.guess(1.0, timing);
+    until(&mut window, "обещания", |window| told(window));
     window.click("Best");
     assert!(!told(&window), "уже выбрано");
 }
@@ -165,17 +169,13 @@ fn a_file_that_cannot_be_enlarged_says_so_and_does_not_stop_the_rest() {
     let (mut window, _) = opened(&folder);
     toggle(&mut window, "Restore detail");
     window.click("Smooth");
-    smooth::wait(&mut window);
-    assert!(ordered(&mut window).is_some());
-    finish(&mut window, Err(Stop::from("Broken".to_owned())));
-    window
-        .harness
-        .get_by_label("Detail cannot be restored in this file.");
+    calm(&mut window);
+    ordered(&mut window);
+    ends(&mut window, Err(Stop::from("Broken".to_owned())));
+    says(&mut window, "Detail cannot be restored in this file.");
     // После неудачи формат записи проверяют заново.
-    finish(&mut window, Ok(()));
-    smooth::wait(&mut window);
-    assert!(
-        smooth::ordered(&mut window).is_some(),
-        "плавность не ждёт вечно"
-    );
+    ends(&mut window, Ok(()));
+    calm(&mut window);
+    // Плавность не ждёт вечно.
+    smooth::ordered(&mut window);
 }

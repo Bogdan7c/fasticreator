@@ -32,7 +32,6 @@ use crate::black_box::BlackBox;
 use crate::config::{AppConfig, AppTheme};
 use crate::editor::CompoundEdit;
 use crate::engine::cache_folder::choose_cache_home;
-use crate::model::project::SequenceId;
 use crate::personal_home::usual_cache;
 use crate::state::effect_note::EffectSubject;
 use crate::theme::ThemeMode;
@@ -49,7 +48,7 @@ use crate::library::{CardKey, ImportQueue};
 // Импортируем команду монтажа: импорт и удаление источника идут через владельца документа.
 use crate::editor::EditorCommand;
 // Импортируем owner export snapshots и intents его модального UI.
-use crate::export::{ExportDesk, ExportJobId, ExportNews, ExportRequest, ExportValidationError};
+use crate::export::ExportDesk;
 // Импортируем описание источника, адрес его содержимого и политику удаления: импорт и библиотека.
 use crate::model::media::{MediaRemovalPolicy, PictureKey};
 use crate::model::project::TableEdit;
@@ -69,7 +68,7 @@ use crate::state::{
 #[cfg(test)]
 use crate::{editor::DocumentOrigin, model::window_view::WindowView};
 // Импортируем надписи: панели получают тексты отсюда, а не сочиняют их сами.
-use crate::ui::{export as export_ui, notices, timeline, top_bar};
+use crate::ui::{export::ExportUiState, notices, timeline, top_bar};
 // Импортируем доступность контролов: кнопки истории гаснут, когда отменять нечего.
 use crate::widgets::control::Availability;
 // Импортируем владельца настроек рабочего пространства: компоновка окна принадлежит ему.
@@ -92,15 +91,20 @@ mod asked_files;
 mod asked_works;
 mod balance_actions;
 mod black_box_desk;
-mod copy_desk;
 mod drawing_desk;
 mod effect_actions;
 mod effect_checks;
 mod effect_preview;
 mod effect_tiles;
+mod export_desk;
+mod footage_desk;
+mod format_desk;
+mod frames_desk;
 pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 #[cfg(test)]
 mod black_box_tests;
+#[cfg(test)]
+mod cache_stand;
 mod file_dialogs;
 mod file_requests;
 #[cfg(test)]
@@ -118,7 +122,6 @@ mod picker;
 mod proxy_desk;
 mod record_desk;
 mod relink;
-mod smooth_desk;
 mod table_desk;
 mod template_desk;
 // Подмодуль потока работы с файлом: путь, запись, чтение и вопросы пользователю.
@@ -226,24 +229,23 @@ use crate::gpu_textures::GpuSession;
 use crate::ui::project_settings::{self, ProjectSettingsWindow};
 use editor_actions::EditorActionRequest;
 pub(crate) use ending::Farewell;
-use export_ui::{ExportUiAction, ExportUiState};
 use services::EngineServices;
 pub(crate) use start::StartRequest;
 use window_controller::WindowController;
 
-use crate::engine::ports::{LentCard, exports::Finished};
+use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
     project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
     screen::ScreenPort,
+    services::ahead::Ahead,
     services::media::{Means, Media},
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
 use kernel::{Opened, Parting, Refused, reasons};
 use lettering::Fonts;
-use media_engine::export::IfTaken;
 use protocol::Refusal;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -314,8 +316,8 @@ pub struct EditorApp {
     preview: Option<crate::ui::inspector::LivePreview>,
     /// Личные полки: снимок, просьбы к их хозяину и ответы.
     shelves: shelf_desk::ShelfDesk,
-    /// Папка эффектов, какой её в последний раз взяла библиотека.
-    effects_seen: Arc<crate::effect_library::Snapshot>,
+    /// Пробы незнакомых эффектов: что о них уже сказали и о чём попросили снова.
+    effect_checks: effect_checks::EffectChecks,
     effect_tiles: effect_tiles::EffectTiles,
     tables: table_desk::TableDesk,
     /// Физика, посчитанная впрок и закреплённая за проектом.
@@ -368,22 +370,23 @@ pub struct EditorApp {
     card: Option<(media_engine::Gpu, media_engine::Neural)>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
+    /// С какими форматами видеокарта справилась. Таблица та же, что у служб.
+    format_trials: crate::engine::format_trials::FormatTrials,
+    formats: format_desk::FormatDesk,
     /// Готовые кадры монтажа.
-    frames_ahead: frame_desk::FrameDesk,
+    frames_desk: frames_desk::FramesDesk,
     /// Проверка отрезка по исходникам.
     originals: originals::OriginalsDesk,
     /// Лёгкие копии тяжёлых файлов.
     proxies: proxy_desk::ProxyDesk,
-    clean: copy_desk::CleanDesk,
-    detail: copy_desk::DetailDesk,
-    detail_wait: cache_desk::detail_wait::DetailWait,
-    smooth: smooth_desk::SmoothDesk,
     #[cfg(test)]
     fake_cache_maker: crate::cache_making::fake::FakeMaker,
     #[cfg(test)]
     fake_exports: crate::export::fake::FakeRunner,
     // Draft modal относится к окну, а не к документу и не к export job.
     export_ui: ExportUiState,
+    /// Просьба об экспорте, на которую ядро ещё не ответило.
+    asked_export: Option<export_desk::AskedExport>,
     project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
@@ -514,8 +517,7 @@ impl EditorApp {
             let wake = wake.clone();
             move || wake()
         });
-        app.engine_ports
-            .carry_exports(&host, Finished::StaysListed)?;
+        app.engine_ports.carry_exports(&host, OwnerReads::TheList)?;
         app.keeper = Some(Keeper::start(host, ear, move || wake())?);
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
@@ -614,10 +616,19 @@ impl EditorApp {
         let exports = ExportDesk::new(services.exports, clients.exports_kept());
         let lent_card = Arc::<LentCard>::default();
         let models = ModelShelf::new(services.models);
-        let asked = as_asked(workspace.home(), models.known(), lent_card.clone());
+        let (card, file) = (lent_card.clone(), home.clone());
+        let asked = as_asked(workspace.home(), models.known(), card, move || file.path());
+        let attention = Attention::new(exports.clone());
+        attention.listens_to(services.playback.sounding());
         let afresh = Afresh::default();
         let fonts = shelves_home.fonts_folder().map(std::path::Path::to_owned);
         let tools = Tools {
+            ahead: Ahead::new(
+                services.makers,
+                (services.proxies, services.frames),
+                services.cache_care.gates(),
+                &attention,
+            ),
             workshop: Arc::new(asked),
             models,
             examine: services.examine,
@@ -634,11 +645,7 @@ impl EditorApp {
             afresh,
             objects: services.object_tools,
             heard: Default::default(),
-            attention: {
-                let attention = Attention::new(exports.clone());
-                attention.listens_to(services.playback.sounding());
-                attention
-            },
+            attention,
         };
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
@@ -671,6 +678,24 @@ impl EditorApp {
         save.save_itself(workspace.settings().autosaving());
         let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
+        let window = controller.waker();
+        engine_ports
+            .ahead()
+            .effects
+            .tells(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        let films = engine_ports.ahead().films.clone();
+        films.learn(&services.format_trials);
+        films.calls(Arc::new(move || window.wake()));
+        let known_proxies = engine_ports.ahead().proxies.clone();
+        let window = controller.waker();
+        known_proxies.calls(Arc::new(move || window.wake()));
+        let known = engine_ports.ahead();
+        let window = controller.waker();
+        known.footage.calls(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        known.frames.calls(Arc::new(move || window.wake()));
+        known.detail_pace.begins_with(services.detail_pace);
         engine_ports.pages().tells(controller.waker());
         engine_ports.objects().tells(controller.waker());
         // Собираем приложение из конфига, состояния, контроллера и начинки.
@@ -697,7 +722,7 @@ impl EditorApp {
                 cutout_desk::ReadyMasks::of(engine_ports.objects().masks(), services.mask_frames),
                 services.steady,
                 services.shelves,
-                services.trials,
+                engine_ports.ahead().effects.clone(),
             )
             .with_physics(services.solids),
             sound: sound_keeper::SoundKeeper::default(),
@@ -750,7 +775,7 @@ impl EditorApp {
             fake_models: services.fake_models,
             preview: None,
             shelves: shelf_desk::ShelfDesk::new(shelves_home),
-            effects_seen: Default::default(),
+            effect_checks: Default::default(),
             hovered_tile: None,
             lut_reading: None,
             effect_tiles: services.effect_tiles,
@@ -781,20 +806,19 @@ impl EditorApp {
             last_refusal: None,
             known_past: None,
             card: services.card,
-            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
-            frames_ahead: services.frames_ahead,
-            originals: services.originals,
-            proxies: services.proxies,
-            clean: copy_desk::CleanDesk::default(),
-            detail: copy_desk::DetailDesk::default(),
-            detail_wait: cache_desk::detail_wait::DetailWait::new(services.detail_pace),
-            smooth: smooth_desk::SmoothDesk::default(),
+            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
+            format_trials: services.format_trials,
+            formats: format_desk::FormatDesk::default(),
+            frames_desk: Default::default(),
+            originals: Default::default(),
+            proxies: proxy_desk::ProxyDesk::new(known_proxies),
             #[cfg(test)]
             fake_cache_maker: services.fake_cache_maker,
             #[cfg(test)]
             fake_exports: services.fake_exports,
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
+            asked_export: None,
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
@@ -871,10 +895,8 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.clean.forget();
-        self.detail.forget();
-        self.smooth.forget();
-        self.frames_ahead.forget_project();
+        self.engine_ports.ahead().footage.forget_project();
+        self.engine_ports.ahead().frames.forget_project();
         self.originals.close();
         self.proxies.forget_project();
         self.sound.forget();
@@ -1053,8 +1075,8 @@ impl EditorApp {
         self.follow_dropped_files(ui);
         // Применяем ответы фоновой записи до панелей: подпись сохранения уже свежая.
         self.pump_save();
-        // Ход экспорта и сообщение о готовом файле.
-        self.pump_exports();
+        // Что вышло из просьбы об экспорте и о чём пора сказать. Двигает его не кадр.
+        self.follow_exports();
         self.follow_black_box(ui.ctx());
         self.follow_picked_files();
         // System close должен открыть modal в этом же кадре, а не после его отрисовки.
@@ -1141,10 +1163,6 @@ impl EditorApp {
             // Кадр мока приходит быстро, а реальный provider не требует постоянной перерисовки.
             ui.ctx()
                 .request_repaint_after(self.config.background.poll_interval);
-        }
-        if self.exports.queue().has_work() {
-            ui.ctx()
-                .request_repaint_after(self.config.background.export_check_interval);
         }
         // Поверх панелей показываем вопрос о несохранённых правках, если он есть.
         self.show_unsaved_question(ui);
@@ -1264,145 +1282,6 @@ impl EditorApp {
         self.flush_save_events();
     }
 
-    /// Открывает окно экспорта с настройками документа и выделенным отрезком.
-    fn open_export(&mut self) {
-        self.keep_voice_take_now();
-        // В файл уходит весь проект, а не содержимое составного клипа: длину и отрезок окно
-        // должно показать его же.
-        self.open_sequence(SequenceId::Root);
-        let folder = self
-            .save
-            .location()
-            .and_then(std::path::Path::parent)
-            .map(std::path::Path::to_owned)
-            .or_else(std::env::home_dir)
-            .unwrap_or_default();
-        self.export_ui.open(
-            self.controller.document(),
-            // Косая черта в названии проекта не должна превратиться в папку.
-            &folder.join(self.state.project_name.trim().replace('/', "-")),
-            self.selected_range(),
-        );
-    }
-
-    /// То же окно для набора видео: по файлу на строку таблицы.
-    fn open_export_of(&mut self, files: Vec<export_ui::RowFile>) {
-        self.open_export();
-        self.export_ui.take_rows(files);
-    }
-
-    /// Каждый запрос — свой файл. Начинаются либо все, либо ни один.
-    fn start_export(&mut self, mut requests: Vec<ExportRequest>) {
-        let known = requests.iter().map(|request| &request.output);
-        // Ссылка в никуда тоже занимает имя.
-        let taken = known.filter(|file| file.symlink_metadata().is_ok());
-        let taken: Vec<_> = taken.cloned().collect();
-        if taken.iter().any(|file| !self.export_ui.may_replace(file)) {
-            self.export_ui.ask_to_replace(taken);
-            return;
-        }
-        // Заменить можно только то, что человек видел и на что согласился. Появится файл позже — его не тронут.
-        for request in &mut requests {
-            request.publishing.if_taken = if taken.contains(&request.output) {
-                IfTaken::Replace
-            } else {
-                IfTaken::Refuse
-            };
-        }
-        // Отмена при открытом окне экспорта могла увести внутрь составного клипа.
-        let project = match self
-            .controller
-            .confirmed_document()
-            .opened_at(SequenceId::Root)
-        {
-            Ok(project) => project,
-            Err(error) => return self.state.notify(notices::compound_error_text(error)),
-        };
-        let render_cache = self.workspace.settings().render_cache;
-        let prepared = render_cache.style(self.cache_desk.trials());
-        for request in &requests {
-            let checked = self.exports.queue().check(request, &project);
-            if let Err(error) = checked {
-                return self.export_ui.refuse(error);
-            }
-        }
-        let shelves = self.playback.shelves();
-        for request in requests {
-            // Формат могли удалить, пока окно открыто: тогда выводится основной кадр.
-            let filled = match request
-                .row
-                .as_ref()
-                .map(|row| project.with_row(row, self.controller.knowledge()))
-            {
-                Some(Err(error)) => return self.state.notify(notices::clip_error_text(error)),
-                Some(Ok(filled)) => Some(filled),
-                None => None,
-            };
-            let project = filled.as_ref().unwrap_or(&project);
-            let framed = request
-                .frame
-                .and_then(|frame| project.in_format(frame, self.controller.knowledge()));
-            let project = framed.as_ref().unwrap_or(project);
-            let submitted = self
-                .exports
-                .queue()
-                .submit(request, project, prepared, shelves);
-            if let Err(error) = submitted {
-                return self.export_ui.refuse(error);
-            }
-        }
-        self.export_ui.accept();
-        self.state.notify("Export started.");
-        // Сразу, не дожидаясь следующего кадра: без событий окна его может и не быть.
-        self.pump_exports();
-    }
-
-    /// Отдельным вызовом: очередь отпускают раньше, чем разбирают ответ.
-    fn retry_export(&self, id: ExportJobId) -> Result<(), ExportValidationError> {
-        self.exports.queue().retry(id)
-    }
-
-    /// Двигает очередь экспорта и рассказывает, чем закончились задачи.
-    fn pump_exports(&mut self) {
-        let news = self.exports.queue().poll();
-        for news in news {
-            self.state.notify(match news {
-                ExportNews::Finished { file } => format!("Exported {file}"),
-                ExportNews::Failed { file, reason } => {
-                    self.black_box.note_failed_export();
-                    let reason = notices::helper_failure_text(&reason);
-                    format!("Export of {file} failed. {reason}")
-                }
-            });
-        }
-    }
-
-    // Рисуем export modal после всех обычных панелей и исполняем собранные typed intents.
-    fn show_export_dialog(&mut self, ui: &mut egui::Ui) {
-        // Разделяем владельцев: modal видит документ и очереди только на чтение, а draft меняет сам.
-        let actions = {
-            let Self {
-                export_ui,
-                config,
-                controller,
-                exports,
-                imports,
-                ..
-            } = self;
-            export_ui::show(
-                ui,
-                export_ui,
-                config,
-                export_ui::ExportUiView {
-                    project: controller.document(),
-                    exports: &exports.queue(),
-                    imports,
-                },
-            )
-        };
-        self.apply_export_actions(actions);
-    }
-
     fn open_project_settings(&mut self) {
         let settings = self.controller.document().project_settings();
         self.project_settings.open(settings);
@@ -1422,34 +1301,6 @@ impl EditorApp {
         }
         if crate::ui::shortcuts::show(ui, &self.config) {
             self.state.set_shortcuts_open(false);
-        }
-    }
-
-    // Исполняем действия modal: UI не получает mutable Project и не вызывает provider напрямую.
-    fn apply_export_actions(&mut self, actions: Vec<ExportUiAction>) {
-        for action in actions {
-            match action {
-                ExportUiAction::Start(request) => self.start_export(request),
-                ExportUiAction::ChooseFile { suggested } => {
-                    self.ask_for_file(FilePurpose::ExportVideo { suggested });
-                }
-                ExportUiAction::ChooseFolder => self.ask_for_file(FilePurpose::ExportFolder),
-                ExportUiAction::RetryExport(id) => match self.retry_export(id) {
-                    Ok(()) => {
-                        self.export_ui.accept();
-                        self.pump_exports();
-                    }
-                    Err(error) => self.export_ui.refuse(error),
-                },
-                ExportUiAction::CancelExport(id) => self.exports.queue().cancel(id),
-                // Import пользуется тем же task list, но его lifecycle остаётся владельцем ImportQueue.
-                ExportUiAction::CancelImport(import) => {
-                    self.apply_library_actions(vec![LibraryAction::CancelImport { import }]);
-                }
-                ExportUiAction::RetryImport(import) => {
-                    self.apply_library_actions(vec![LibraryAction::RetryImport { import }]);
-                }
-            }
         }
     }
 
@@ -2586,7 +2437,6 @@ mod motion_tests;
 #[cfg(test)]
 mod record_tests;
 // Библиотека и импорт шага 12: файлы становятся источниками через разбор.
-mod frame_desk;
 #[cfg(test)]
 mod frame_grid_tests;
 mod frame_looks;

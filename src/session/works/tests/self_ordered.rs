@@ -45,7 +45,7 @@ impl Bench {
     }
 
     /// Правка, до которой заготовкам нет дела.
-    fn edits_beside(&self, number: u32) {
+    pub(super) fn edits_beside(&self, number: u32) {
         let volume = Volume::from_db(-1.0 - f64::from(number % 20));
         let document = self.document();
         let track = document.tracks()[0].id();
