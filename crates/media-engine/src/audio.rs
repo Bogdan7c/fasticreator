@@ -147,6 +147,12 @@ impl AudioMixer {
         self.listener.urgency = urgency;
     }
 
+    /// Мерить дорожки только в этих отсчётах. Без границы в их пики попадает и прочитанное вперёд: плееру это не мешает, оно прозвучит
+    /// следующим куском, а тот, кто спросил об отрезке, услышал бы чужое.
+    pub fn measure_within(&mut self, places: Range<i64>) {
+        self.listener.metered = places;
+    }
+
     /// Проигрыватель пускается, пока ещё в тишине: первый кусок он ждёт дольше обычного. `speed` — сколько секунд
     /// монтажа прозвучит за секунду. Прыжок сведения посреди игры пуском не считается: звук в это время идёт, и ждать
     /// его некогда.
@@ -380,7 +386,8 @@ impl Stack {
             if track.is_none() && !scene.has_clips(height) {
                 strip.keep_gains(scene.format, start, &mut sound);
             }
-            strip.add(track, scene.format, start, &mut sound, target);
+            let metered = &scene.listener.metered;
+            strip.add(track, scene.format, (start, metered), &mut sound, target);
         }
     }
 
