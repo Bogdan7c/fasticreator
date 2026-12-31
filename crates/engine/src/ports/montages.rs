@@ -41,7 +41,7 @@ pub(super) struct Need {
 
 /// Всё, от чего зависит собранное. Прежний ключ — прежний и монтаж.
 #[derive(PartialEq)]
-struct Key {
+pub(super) struct MontageKey {
     project: ProjectTurn,
     variant: VariantId,
     revision: Revision,
@@ -66,6 +66,20 @@ struct Looks {
     kept_physics: Option<PathBuf>,
 }
 
+impl MontageKey {
+    pub fn of(need: &Need, kit: &Kit) -> Self {
+        Self {
+            project: need.frozen.project,
+            variant: need.frozen.variant,
+            revision: need.frozen.revision,
+            knowledge: need.frozen.knowledge.revision(),
+            place: need.place,
+            purpose: need.purpose,
+            looks: Looks::of(kit),
+        }
+    }
+}
+
 impl Looks {
     fn of(kit: &Kit) -> Self {
         let shelves = &kit.shelves;
@@ -85,7 +99,7 @@ impl Looks {
 #[derive(Default)]
 pub(super) struct Montages {
     solids: Option<SolidsWorks>,
-    last: Option<(Key, Views)>,
+    last: Option<(MontageKey, Views)>,
 }
 
 /// Виды одной версии: картинка с каким-то взглядом или звук.
@@ -99,15 +113,7 @@ impl Montages {
         stop: &AtomicBool,
     ) -> Result<Arc<WholeMontage>, Refusal> {
         go_on(stop)?;
-        let key = Key {
-            project: need.frozen.project,
-            variant: need.frozen.variant,
-            revision: need.frozen.revision,
-            knowledge: need.frozen.knowledge.revision(),
-            place: need.place,
-            purpose: need.purpose,
-            looks: Looks::of(kit),
-        };
+        let key = MontageKey::of(&need, kit);
         let views = match self.last.take() {
             Some((known, views)) if known == key => views,
             // Прежняя версия больше не нужна.
@@ -187,11 +193,18 @@ fn not_assembled(error: &AssemblyError) -> Refusal {
 
 /// Чего ещё нет кадру этого монтажа, именами из `lacking` ресурсов. Файлов и пути камеры здесь нет: их видно по документу, а не по
 /// готовому монтажу.
+///
+/// Самого недостающего здесь не ждут: спрашивают как раз о том, чего ждать. Пока идёт физика, слои кадра не обойти, не дождавшись её,
+/// поэтому названа она одна. На диск ответ заглядывает: кто спрашивает часто, пусть его помнит.
 pub fn awaited_by(montage: &Timeline, at: Time) -> Vec<String> {
     let start = montage.frame_rate.frame_index(to_media_time(at));
     let [start, end] = [start, start + 1].map(|frame| montage.frame_rate.frame_start(frame));
     let mut lacking = Lacking::default();
-    lacking.note_prepared(&FramePrint::of(montage, start).lacking);
+    if montage.is_known_until(end) {
+        lacking.note_prepared(&FramePrint::of(montage, start).lacking);
+    } else {
+        lacking.note(true, Lacking::PHYSICS);
+    }
     lacking.note(
         lacks_voices(montage, MediaRange::new(start, end)),
         Lacking::CLEAN_VOICE,
@@ -210,7 +223,7 @@ impl Lacking {
     pub const STEADY_PATH: &str = "steady_path";
     /// Минута голоса ещё не вычищена: она звучит с шумом.
     pub const CLEAN_VOICE: &str = "clean_voice";
-    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ.
+    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ. О кадре, который ещё ждут, — она ещё считается.
     pub const PHYSICS: &str = "physics";
     /// По той же причине нет ударов, на которые отвечает звук.
     pub const STRIKES: &str = "strikes";

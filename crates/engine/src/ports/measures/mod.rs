@@ -10,7 +10,7 @@ pub(super) mod sound;
 
 use super::{
     MediaResources,
-    frames::Drawn,
+    frames::FrameFacts,
     input,
     pictures::{PictureMade, PictureWork},
     sound_works::{SoundMade, SoundWork},
@@ -39,14 +39,13 @@ struct FrameTold {
 }
 
 impl FrameTold {
-    fn of(drawn: &Drawn) -> Self {
-        let size = drawn.frame.size;
+    fn of(facts: &FrameFacts) -> Self {
         Self {
-            at: moment_of(drawn.shown.start),
-            width: size.width,
-            height: size.height,
-            is_draft: drawn.is_draft,
-            lacking: drawn.lacking.names(),
+            at: moment_of(facts.shown.start),
+            width: facts.size.width,
+            height: facts.size.height,
+            is_draft: facts.is_draft,
+            lacking: facts.lacking.names(),
         }
     }
 }

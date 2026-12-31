@@ -194,7 +194,7 @@ impl Question {
         let numbers = pending.and_then(|pending| pending.wait());
         let numbers = numbers.map_err(|error| input::engine_failed(&error))?;
         told(&ScopesTold {
-            frame: FrameTold::of(&drawn),
+            frame: FrameTold::of(&drawn.facts),
             color: shown_color(),
             is_only_place: place.is_some(),
             points: numbers.points,

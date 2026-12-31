@@ -1,7 +1,7 @@
 //! Ресурс `project.frame`: кадр подтверждённого проекта.
 use super::{
     ServingLimits, input,
-    montages::{Lacking, Montages, Need},
+    montages::{Lacking, MontageKey, Montages, Need},
     studio::go_on,
     workshop::Kit,
 };
@@ -34,7 +34,7 @@ use serde::Deserialize;
 use std::{
     num::NonZeroU64,
     sync::{Arc, atomic::AtomicBool},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) const FRAME: &str = "project.frame";
@@ -63,7 +63,7 @@ pub(super) struct FrameInput {
 }
 
 /// Рамка в точках.
-#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Room {
     #[schemars(range(min = 1, max = 16_384))]
@@ -329,6 +329,34 @@ pub struct SharedFrame(pub RenderedFrame);
 pub(super) struct FrameCraft {
     montages: Montages,
     tools: Option<Tools>,
+    noted: Option<Noted>,
+}
+
+/// Чаще этого кадр, которому чего-то не хватило, ради пути цвета не перерисовывают. Не настройка: недостающее готовится секундами.
+const REDRAWS_EVERY: Duration = Duration::from_millis(250);
+
+/// Последний кадр, о пути цвета которого спрашивали. Спрашивают и по многу раз в секунду, а рисовать ради этого одно и то же незачем. Самой
+/// картинки здесь нет: видеопамять из-за вопроса не держат.
+struct Noted {
+    montage: MontageKey,
+    asked: (MediaTime, Option<Room>, Quality),
+    drawn: Instant,
+    told: Arc<ColourTold>,
+}
+
+/// Путь цвета и кадр, о котором он рассказывает.
+pub(super) struct ColourTold {
+    pub about: FrameFacts,
+    pub path: ColourPath,
+}
+
+/// Что известно о нарисованном кадре без самой картинки.
+pub(super) struct FrameFacts {
+    /// Кадр монтажа, в который попал момент.
+    pub shown: MediaRange,
+    pub size: PixelSize,
+    pub lacking: Lacking,
+    pub is_draft: bool,
 }
 
 struct Tools {
@@ -342,12 +370,9 @@ struct Tools {
 /// Нарисованный кадр и чего в нём не хватило.
 pub(super) struct Drawn {
     pub frame: RenderedFrame,
-    /// Кадр монтажа, в который попал момент.
-    pub shown: MediaRange,
+    pub facts: FrameFacts,
     /// Пуст, если его не просили.
     pub path: ColourPath,
-    pub lacking: Lacking,
-    pub is_draft: bool,
     print: FramePrint,
 }
 
@@ -363,6 +388,7 @@ impl FrameCraft {
         Self {
             montages: Montages::default(),
             tools: None,
+            noted: None,
         }
     }
 
@@ -371,6 +397,35 @@ impl FrameCraft {
         let tools = self.tools.get_or_insert_with(|| Tools::new(kit));
         let scopes = &mut tools.scopes;
         scopes.get_or_insert_with(|| ScopePainter::new(kit.gpu.clone()))
+    }
+
+    /// Путь цвета кадра. Тот же монтаж, миг и размер — тот же и путь: второй раз его не рисуют.
+    pub fn colour_path(
+        &mut self,
+        order: FrameOrder,
+        kit: &Kit,
+        stop: &AtomicBool,
+    ) -> Result<Arc<ColourTold>, Refusal> {
+        let montage = MontageKey::of(&order.need, kit);
+        let asked = (order.at, order.within, order.quality);
+        let known = self.noted.as_ref().filter(|own| {
+            let is_whole = own.told.about.lacking.is_empty();
+            let is_same = own.montage == montage && own.asked == asked;
+            is_same && (is_whole || own.drawn.elapsed() < REDRAWS_EVERY)
+        });
+        if let Some(known) = known {
+            order.if_lacking.check(&known.told.about.lacking)?;
+            return Ok(Arc::clone(&known.told));
+        }
+        let Drawn { facts, path, .. } = self.draw(order, ColourNotes::Write, kit, stop)?;
+        let told = Arc::new(ColourTold { about: facts, path });
+        self.noted = Some(Noted {
+            montage,
+            asked,
+            drawn: Instant::now(),
+            told: Arc::clone(&told),
+        });
+        Ok(told)
     }
 
     /// Рисует кадр, который просили. Дорога одна и та же, что бы с ним ни делали дальше.
@@ -419,11 +474,14 @@ impl FrameCraft {
         }
         order.if_lacking.check(&lacking)?;
         Ok(Drawn {
+            facts: FrameFacts {
+                shown,
+                size: frame.size,
+                is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
+                lacking,
+            },
             frame,
-            shown,
             path,
-            is_draft: order.quality == Quality::Draft || !lacking.is_empty(),
-            lacking,
             print,
         })
     }
@@ -439,12 +497,16 @@ impl FrameCraft {
         let (quality, handing) = (order.quality, order.handing);
         let Drawn {
             frame,
-            lacking,
-            is_draft,
+            facts,
             print,
             ..
         } = self.draw(order, ColourNotes::Skip, kit, stop)?;
-        let size = frame.size;
+        let FrameFacts {
+            size,
+            lacking,
+            is_draft,
+            ..
+        } = facts;
         let bytes = bytes_of(size);
         let offer = Offer {
             variant,
@@ -509,6 +571,7 @@ impl FrameCraft {
 
     pub fn put_away(&mut self) {
         self.tools = None;
+        self.noted = None;
         self.montages.rest();
     }
 }

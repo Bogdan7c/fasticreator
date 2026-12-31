@@ -6,9 +6,18 @@ use crate::model::{
     project::MotionEdit,
 };
 use crate::{
-    music_tests::{falling_named, opened},
-    ports::frames::SharedFrame,
+    model::{
+        knowledge::{Knowledge, Told},
+        physics::Bodies,
+        test_support_bodies::TellsRide,
+        time::Time,
+    },
+    music_tests::{falling, falling_named, opened},
+    plan::{PlaybackPlan, World, WorldMaker},
+    ports::{awaited_by, frames::SharedFrame},
+    shelves::{FootageLooks, Shelves},
     solids::on_purpose,
+    timeline::build_timeline,
     whole_montage::{Assembly, Show, WholeMontage},
 };
 use media_engine::{
@@ -328,4 +337,31 @@ fn a_frame_where_things_hang_in_the_air_is_a_draft() {
     assert_eq!(first.lacking, ["physics"]);
     let next = ask(&program, "1.5s", "refuse").unwrap();
     assert!(!next.is_draft, "{next:?}");
+}
+
+/// Физика ещё считается, а программа спросила, чего ждут. Ответ приходит сразу и называет её: дождаться расчёта самому значило бы встать на
+/// том, о чём спросили.
+#[test]
+fn asking_what_is_awaited_does_not_wait_for_the_physics() {
+    struct StillCounting;
+    impl WorldMaker for StillCounting {
+        fn bodies_of(&self, _: World) -> Arc<dyn Bodies> {
+            Arc::new(TellsRide(Told::NotReady))
+        }
+    }
+    let project = opened(falling());
+    let timeline = |worlds: Option<Arc<dyn WorldMaker>>| {
+        let plan = PlaybackPlan::snapshot_with(&project, &Knowledge::default(), worlds).unwrap();
+        build_timeline(
+            &plan,
+            &Default::default(),
+            &Default::default(),
+            &Shelves::of_system(FootageLooks::usual()),
+            &Default::default(),
+        )
+    };
+    let at = Time::try_from_secs_f64(1.0).unwrap();
+    let counting = timeline(Some(Arc::new(StillCounting)));
+    assert_eq!(awaited_by(&counting, at), ["physics"]);
+    assert_eq!(awaited_by(&timeline(None), at), [] as [&str; 0]);
 }

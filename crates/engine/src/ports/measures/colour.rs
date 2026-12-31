@@ -11,7 +11,7 @@ use crate::{
         project::{Place, Project},
     },
     ports::{
-        frames::{ColourNotes, FrameCraft, FrameInput, FrameOrder, Handing, IfLacking, Look},
+        frames::{FrameCraft, FrameInput, FrameOrder, Handing, IfLacking, Look},
         frames::{Quality, Room, frame_of, shown_color},
         input,
         workshop::Kit,
@@ -255,7 +255,7 @@ impl Question {
         kit: &Kit,
         stop: &AtomicBool,
     ) -> Result<Value, Refusal> {
-        let drawn = craft.draw(self.order, ColourNotes::Write, kit, stop)?;
+        let drawn = craft.colour_path(self.order, kit, stop)?;
         let is_asked = |stage: &&ColourStage| {
             let outer = stage.clip.first();
             // Холст, на котором сводят переход, общий: без него путь клипа был бы неполон.
@@ -279,7 +279,7 @@ impl Question {
             .collect();
         stages.extend(endings());
         told(&PathTold {
-            frame: FrameTold::of(&drawn),
+            frame: FrameTold::of(&drawn.about),
             stages,
         })
     }

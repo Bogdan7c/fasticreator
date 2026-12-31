@@ -5,11 +5,13 @@ use crate::{
         creative::{EffectKind, EffectPlacement},
         effects::BuiltInEffect,
         ids::{ClipId, EffectId},
+        project::Place as DocumentPlace,
     },
+    ports::frames::{FrameCraft, FrameInput, Handing, frame_of},
     test_support::knob,
 };
-use media_engine::test_support::media;
-use std::path::PathBuf;
+use media_engine::test_support::{media, own_gpu};
+use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 const EYES: [Right; 2] = [Right::ReadFrames, Right::ReadProject];
 
@@ -85,6 +87,41 @@ fn share(pixels: &[[u8; 3]], is_it: impl Fn(&[u8; 3]) -> bool) -> f64 {
 fn assert_near(told: &Value, expected: f64) {
     let told = told.as_f64().unwrap();
     assert!((told - expected).abs() < 1e-4, "{told} вместо {expected}");
+}
+
+/// Спрашивать о пути цвета можно хоть каждый кадр: тот же вопрос второй раз не рисуют, а процессору видеокарта не отдаёт ни байта, пока не
+/// попросили чисел. Другой миг и другая версия — уже другой вопрос.
+#[test]
+fn asking_for_the_path_again_draws_nothing() {
+    let (project, _, _) = striped_film(vec![brighter()]);
+    let bench = Bench::without_card(project);
+    let folder = TempDir::new("ports");
+    let gpu = own_gpu();
+    let kit = Kit {
+        gpu: gpu.clone(),
+        ..kit_in(&folder)
+    };
+    let mut craft = FrameCraft::new();
+    let mut path = |at: &str| {
+        let turn = bench.host.project_turn();
+        let frozen = bench.host.frozen(turn, VariantId(1)).unwrap();
+        let input = json!({ "at": at, "within": within() });
+        let input: FrameInput = serde_json::from_value(input).unwrap();
+        let order = frame_of(input, (&frozen, DocumentPlace::MAIN), Handing::Texture);
+        let (_, order) = order.unwrap();
+        craft
+            .colour_path(order, &kit, &AtomicBool::new(false))
+            .unwrap()
+    };
+    let first = path("1s");
+    assert!(first.about.lacking.is_empty() && !first.path.0.is_empty());
+    assert!(Arc::ptr_eq(&first, &path("1s")));
+    assert!(!Arc::ptr_eq(&first, &path("1.5s")));
+    let again = path("1s");
+    let editor = bench.program("editor", &[Right::ReadProject, Right::EditDirectly]);
+    editor.edit("mark", "marker.add", json!({ "at": "2s" }));
+    assert!(!Arc::ptr_eq(&again, &path("1s")), "версия уже другая");
+    assert_eq!(gpu.told_processor(), 0);
 }
 
 /// Файл без пометок, две правки. Причина названа у каждого свойства, стадии идут по порядку, а картинка после названной правки та же,
