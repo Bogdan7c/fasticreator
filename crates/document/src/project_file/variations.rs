@@ -383,7 +383,7 @@ impl<'de> VariantAccess<'de> for Spy<'de> {
 mod tests {
     use super::*;
     use crate::model::{
-        media::{MediaKind, MediaSource, MediaSourceSpec, MediaStreams},
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::TrackKind,
         time::Time,
     };

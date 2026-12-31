@@ -147,6 +147,7 @@ fn every_answer_survives_the_wire() {
         limits: JobLimits {
             run_ms: Some(60_000),
             memory_bytes: None,
+            silent_ms: Some(30_000),
         },
         cost: JobCost {
             run_ms: 1_200,
