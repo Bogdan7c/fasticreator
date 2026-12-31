@@ -338,6 +338,7 @@ impl<'a> Lab<'a> {
             }],
             remembered: None,
             files: Vec::new(),
+            jobs_at_most: 1,
         };
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();
         let models = self.stage.tools.models.known().catalogue();

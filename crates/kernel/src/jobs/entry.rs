@@ -20,6 +20,8 @@ pub(super) struct Entry {
     pub stage: Stage,
     /// Работы, которых она ещё ждёт.
     pub waits_for: BTreeSet<JobId>,
+    /// Работы, которые ждут её. Кончилась — идут прямо к ним, а не перебирают всю очередь.
+    pub awaited_by: Vec<JobId>,
     /// Сколько раз вперёд прошла срочная.
     pub passed_over: u32,
     pub signal: Arc<Signal>,
@@ -109,6 +111,7 @@ impl Entry {
             permit,
             stage: Stage::Queued,
             waits_for,
+            awaited_by: Vec::new(),
             passed_over: 0,
             ran: Duration::ZERO,
             running_since: None,
@@ -280,7 +283,7 @@ impl Entry {
             owner: self.owner(),
             operation: order.operation.clone(),
             input: order.input,
-            versions: order.versions.clone(),
+            versions: order.inputs_told(),
             after: order.after.clone(),
             priority: order.priority,
             can_cancel: order.can_cancel,

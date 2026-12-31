@@ -2,7 +2,7 @@
 use super::Hub;
 use crate::{
     events::{Cause, News},
-    jobs::{PROJECT_INPUT, ResultIs},
+    jobs::ResultIs,
     leases::LeaseEnd,
     reasons,
     time::Now,
@@ -27,9 +27,8 @@ impl Hub {
         }
         self.leases.end_all(LeaseEnd::OtherProject);
         self.jobs.stop_where(now.running, |job| {
-            let is_for_it =
-                job.result == ResultIs::ForItsProject && job.versions.contains_key(PROJECT_INPUT);
-            is_for_it.then_some(JobState::Outdated)
+            // Работа, которой до проекта нет дела, идёт дальше.
+            job.project.map(|_| JobState::Outdated)
         });
         let (number, former) = self.stream.replace_project(project.clone());
         self.spent.leave(former);

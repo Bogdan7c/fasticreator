@@ -76,6 +76,7 @@ impl Desk {
             project: self.host.project_turn(),
             variant: VariantId::MAIN,
             files: Vec::new(),
+            jobs_at_most: 1,
         }
     }
 

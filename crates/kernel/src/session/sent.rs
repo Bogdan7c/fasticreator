@@ -241,10 +241,7 @@ impl Session {
     ) -> Result<Value, Refusal> {
         let (case, seen) = self.case_of(link, action, fingerprint)?;
         let done = self.concluded(&case, self.act(&case, action, seen));
-        match done {
-            Ok(output) | Err(Reply::Done(output)) => Ok(Arc::unwrap_or_clone(output)),
-            Err(reply) => Err(refusal_in(reply)),
-        }
+        answer_in(done).map(Arc::unwrap_or_clone)
     }
 
     /// Чьё это действие и что его заказчик видел последним. Второго нет у того, чему до проекта нет дела.
@@ -322,8 +319,16 @@ fn receipt_of(reply: Reply) -> Result<Receipt, Refusal> {
     }
 }
 
+/// Чем кончилось действие. Повтору достаётся прежний ответ, и это такой же ответ, какой бы дорогой ни просили.
+pub(super) fn answer_in(done: Result<Arc<Value>, Reply>) -> Result<Arc<Value>, Refusal> {
+    match done {
+        Ok(output) | Err(Reply::Done(output)) => Ok(output),
+        Err(reply) => Err(refusal_in(reply)),
+    }
+}
+
 /// Отказ, который лежит под этим ключом.
-pub(super) fn refusal_in(reply: Reply) -> Refusal {
+fn refusal_in(reply: Reply) -> Refusal {
     match reply {
         Reply::Refused(refusal) => Arc::unwrap_or_clone(refusal),
         Reply::Done(_) | Reply::Receipt(_) => mismatch(),

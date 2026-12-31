@@ -14,7 +14,7 @@ use super::{
     state::Inside,
 };
 use crate::{
-    jobs::{Inputs, JobRun, NotPublished, Outcome, PROJECT_INPUT, Settled},
+    jobs::{Inputs, JobRun, NotPublished, Outcome, Settled},
     time::Now,
 };
 use document::model::{knowledge::Knowledge, project::Project};
@@ -46,9 +46,15 @@ enum Checked {
 impl Checked {
     const fn inputs<'a>(&'a self, nothing: &'a InputVersions) -> Inputs<'a> {
         match self {
-            Self::Beside => Inputs::Now(nothing),
+            Self::Beside => Inputs::Now {
+                versions: nothing,
+                project: None,
+            },
             Self::Gone => Inputs::Gone,
-            Self::Seen { versions, .. } => Inputs::Now(versions),
+            Self::Seen { versions, frozen } => Inputs::Now {
+                versions,
+                project: Some(frozen.project),
+            },
         }
     }
 
@@ -97,8 +103,7 @@ impl Session {
         let Ok(frozen) = frozen else {
             return Ok(Checked::Gone);
         };
-        let mut versions = shielded(|| inputs(&frozen.document, &frozen.knowledge))?;
-        versions.insert(PROJECT_INPUT.to_owned(), about.0);
+        let versions = shielded(|| inputs(&frozen.document, &frozen.knowledge))?;
         Ok(Checked::Seen {
             frozen: Box::new(frozen),
             versions,
@@ -106,7 +111,7 @@ impl Session {
     }
 
     pub(super) fn finish_with(&self, run: JobRun, end: &JobEnd<'_>) -> Settled {
-        let about = project_of(&run).or(end.learned.map(|learned| learned.about));
+        let about = run.project().or(end.learned.map(|learned| learned.about));
         let nothing = InputVersions::new();
         let mut finishing = Some(run);
         let mut left = self.within(|inside, _| inside.limits.attempts.get());
@@ -168,7 +173,7 @@ impl Session {
         let nothing = InputVersions::new();
         let attempts = self.within(|inside, _| inside.limits.attempts.get());
         for _ in 0..attempts {
-            let checked = self.look_at_inputs(run, project_of(run), inputs);
+            let checked = self.look_at_inputs(run, run.project(), inputs);
             let checked = checked.map_err(NotPublished::Refused)?;
             let begun = self.within(|inside, now: Now| {
                 let is_same = inside.is_as_seen(&checked);
@@ -184,9 +189,4 @@ impl Session {
         }
         Err(NotPublished::Refused(moves_on(attempts)))
     }
-}
-
-/// Проект, для которого работа считает. `None` — ни для какого.
-fn project_of(run: &JobRun) -> Option<ProjectTurn> {
-    run.versions().get(PROJECT_INPUT).copied().map(ProjectTurn)
 }
