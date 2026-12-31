@@ -18,7 +18,7 @@ use crate::{
         time::TimeSpan,
     },
     session::{
-        services::objects::footage::Part,
+        services::{models::absent, objects::footage::Part},
         works::{
             craft::{
                 About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife,
@@ -342,13 +342,14 @@ fn with_folders(shown: &ShownTakes, underway: &Underway<'_>) -> Result<ShownTake
     let models = &underway.tools().models;
     let cutting = &underway.settings().objects.cutting;
     let networks = cutting.networks(models.known().catalogue());
-    let absent = networks
-        .iter()
-        .find(|model| models.look_at(model) != Presence::Ready);
-    if let Some(absent) = absent {
-        let refusal = Refusal::new(RefusalCode::NotAllowedHere);
-        let refusal = refusal.because(reasons::MASKS_MODEL_ABSENT);
-        return Err(refusal.with("model", absent.id.as_str()));
+    // Взгляд нужен на обе: недостающие называют разом.
+    let looked = networks
+        .each_ref()
+        .map(|model| (model, models.look_at(model)));
+    let missing = looked.iter().find(|(_, now)| *now != Presence::Ready);
+    if let Some((model, _)) = missing {
+        let refusal = absent(reasons::MASKS_MODEL_ABSENT, &networks, models.known());
+        return Err(refusal.with("model", model.id.as_str()));
     }
     let [holder, edge] = networks.map(|model| models.known().folder(&model));
     Ok(ShownTakes {

@@ -1,5 +1,8 @@
 //! Нейросети, которые помогают искать предмет.
-use crate::{engine::models::chosen, session::works::tools::Tools};
+use crate::{
+    engine::models::chosen,
+    session::{services::models::absent, works::tools::Tools},
+};
 use kernel::reasons;
 use media_engine::tracking::{LookPace, Recognition};
 use model_store::{Catalogue, Model, Presence};
@@ -93,8 +96,8 @@ impl Called {
             }));
         }
         if self.is_named {
-            let absent = Refusal::new(RefusalCode::NotAllowedHere);
-            let absent = absent.because(reasons::TRACKING_MODEL_ABSENT);
+            let reason = reasons::TRACKING_MODEL_ABSENT;
+            let absent = absent(reason, [&self.model], tools.models.known());
             return Err(absent
                 .in_field("network.model")
                 .with("model", self.model.id.as_str()));

@@ -452,6 +452,10 @@ fn without_networks_nothing_begins() {
     };
     assert_eq!(reason(&refusal), "masks.model_absent");
     assert_eq!(refusal.details["model"], HOLDER);
+    // Просьба о недостающем готова: её остаётся послать.
+    let networks = ["edgetam", "vitmatte-small-composition-1k"];
+    assert_eq!(refusal.details["fetch"], json!({ "models": networks }));
+    assert!(refusal.details["bytes"].as_u64().unwrap() > 0);
     assert!(making.state().begun.is_empty());
 }
 
