@@ -58,6 +58,11 @@ mod drawings;
 mod music;
 mod speed;
 mod steadiness;
+/// Документы, которые отличаются одним полем: для проверок.
+#[cfg(any(test, feature = "test-support"))]
+mod variations;
+#[cfg(any(test, feature = "test-support"))]
+pub use variations::{Variation, variations};
 mod tables;
 pub(crate) mod text;
 mod tracking;

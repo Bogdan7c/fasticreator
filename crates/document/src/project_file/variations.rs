@@ -1,0 +1,439 @@
+//! Документы, которые отличаются от данного одним полем.
+//!
+//! Нужны проверкам служб: служба обязана назвать всё, от чего зависит её ответ, и забытое видно только так — сменить что-то одно и сравнить ответы.
+//! Списка полей здесь нет и быть не должно: забытое в нём поле молчало бы так же, как забытый вход. Имена спрашивают у самого формата, у serde: файл не
+//! хранит того, что стоит по умолчанию, но читатель называет и такие поля.
+//!
+//! Чего так не увидеть: предмет, которого в документе нет вовсе (ни одного эффекта, ни одной маски), и пропущенные поля внутри записей, у которых вид
+//! назван полем (`kind`). Такое кладут в проверяемый документ заранее.
+use super::{
+    read::decode,
+    schema::FileEnvelope,
+    write::{ProjectRecord, encode},
+};
+use crate::model::{ids::MediaId, project::Project};
+use serde::{
+    Deserialize as _, Deserializer,
+    de::{
+        DeserializeSeed, EnumAccess, IntoDeserializer as _, MapAccess, SeqAccess, VariantAccess,
+        Visitor,
+    },
+    forward_to_deserialize_any,
+};
+use serde_json::{Error, Value, json};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+
+/// Документ, записанный как в файл проекта. Читают его каждый раз заново: копии одного документа делят счётчики, и правка первой меняла бы номера у второй.
+#[derive(Debug, Clone)]
+pub struct Variation {
+    /// Какое поле и на что сменили: `/project/tracks/0/solo = true`. Пусто — ничего не меняли.
+    pub field: String,
+    record: Value,
+    /// Где файлы источников лежали до перемены.
+    former: Arc<BTreeMap<MediaId, String>>,
+}
+
+impl Variation {
+    pub fn document(&self) -> Result<Project, String> {
+        let mut document = read(&self.record)?;
+        renew_bindings(&mut document, &self.former);
+        Ok(document)
+    }
+}
+
+/// Чем пробуют заполнить поле, которого в записи нет. Подходит то, что прочитает сам формат.
+fn guesses() -> [Value; 9] {
+    [
+        json!(true),
+        json!(false),
+        json!(1),
+        json!(0.5),
+        json!(-6.0),
+        json!(40.0),
+        json!("1"),
+        json!("other"),
+        json!([]),
+    ]
+}
+
+/// Документ, каким его прочтут из файла, и все, которые отличаются от него одним полем и читаются. Ошибка — документ, который не записать или не
+/// прочесть.
+pub fn variations(document: &Project) -> Result<(Variation, Vec<Variation>), String> {
+    let record = encode(ProjectRecord::excerpt(document));
+    let record = record.map_err(|error| format!("{error:?}"))?;
+    let record = serde_json::from_slice::<Value>(&record).map_err(|error| error.to_string())?;
+    let before = read(&record)?;
+    let paths = before.media_sources().iter();
+    let paths = paths.filter_map(|own| Some((own.id(), own.asset_path()?.to_owned())));
+    let original = Variation {
+        field: String::new(),
+        record: record.clone(),
+        former: Arc::new(paths.collect()),
+    };
+    let mut found = Vec::new();
+    let mut try_out = |place: &str, value: Value| -> Option<String> {
+        let mut changed = record.clone();
+        put(&mut changed, place, value.clone())?;
+        match read(&changed) {
+            Ok(document) => {
+                if document != before {
+                    found.push(Variation {
+                        field: format!("{place} = {value}"),
+                        record: changed,
+                        former: Arc::clone(&original.former),
+                    });
+                }
+                None
+            }
+            Err(why) => Some(why),
+        }
+    };
+    for place in places_of(&record) {
+        let guesses = match record.pointer(&place) {
+            Some(value) => others(value),
+            None => guesses().to_vec(),
+        };
+        for guess in guesses {
+            // Не подошло слово — формат сам назвал те, которые подошли бы.
+            let why = try_out(&place, guess);
+            for name in why.iter().flat_map(|why| names_in(why)) {
+                try_out(&place, json!(name));
+            }
+        }
+    }
+    Ok((original, found))
+}
+
+/// Источник с другим файлом получил бы от правки новую ревизию, а чтение раздаёт их заново и одинаково. Ею службы и узнают, что файл другой.
+fn renew_bindings(document: &mut Project, former: &BTreeMap<MediaId, String>) {
+    let sources = document.media_sources().iter();
+    let paths = sources.filter_map(|source| {
+        let former = former.get(&source.id())?;
+        let path = source.asset_path().filter(|path| path != former)?;
+        Some((source.id(), former.clone(), path.to_owned()))
+    });
+    for (media, former, path) in paths.collect::<Vec<_>>() {
+        for path in [former, path] {
+            let relinked = document.relink_media_source(media, &path);
+            debug_assert!(relinked.is_ok(), "{relinked:?}");
+        }
+    }
+}
+
+fn read(record: &Value) -> Result<Project, String> {
+    // Слова отказа нужны целиком: среди них имена, которые подошли бы.
+    FileEnvelope::deserialize(record).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
+    decode(&bytes).map_err(|error| format!("{error:?}"))
+}
+
+/// Другие значения того же рода.
+fn others(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Bool(is_on) => vec![json!(!is_on)],
+        Value::Number(number) => {
+            let number = number.as_f64().unwrap_or_default();
+            let whole = number.fract() == 0.0;
+            let near = [number + 1.0, number - 1.0, number / 2.0, -number];
+            // Целое и дробное формат различает.
+            let near = near.map(|near| match whole && near.fract() == 0.0 {
+                true => json!(near as i64),
+                false => json!(near),
+            });
+            near.to_vec()
+        }
+        Value::String(text) => {
+            let number = text.parse::<i64>().ok();
+            let near = number.map(|number| json!((number + 1).to_string()));
+            near.into_iter()
+                .chain([json!(format!("{text} other"))])
+                .collect()
+        }
+        // У списка меняют число предметов: последнего нет.
+        Value::Array(items) if !items.is_empty() => vec![json!(items[..items.len() - 1])],
+        Value::Null | Value::Array(_) | Value::Object(_) => Vec::new(),
+    }
+}
+
+/// Слова, которые формат назвал, отказываясь от незнакомого: «expected one of `voice`, `music`».
+fn names_in(why: &str) -> Vec<String> {
+    let known = why.split_once("expected").map(|(_, known)| known);
+    let quoted = known.into_iter().flat_map(|known| known.split('`'));
+    let names = quoted.skip(1).step_by(2);
+    names.map(str::to_owned).collect()
+}
+
+fn put(record: &mut Value, place: &str, value: Value) -> Option<()> {
+    let (owner, name) = place.rsplit_once('/')?;
+    match record.pointer_mut(owner)? {
+        Value::Object(fields) => {
+            fields.insert(name.to_owned(), value);
+        }
+        Value::Array(items) => *items.get_mut(name.parse::<usize>().ok()?)? = value,
+        _ => return None,
+    }
+    Some(())
+}
+
+/// Все поля записи: и те, что в ней есть, и те, что читатель знает, а записи они ни к чему.
+fn places_of(record: &Value) -> Vec<String> {
+    let known = RefCell::default();
+    let spy = Spy {
+        value: record,
+        place: String::new(),
+        known: &known,
+    };
+    // Запись только что читалась: здесь нужны одни имена.
+    let read = FileEnvelope::deserialize(spy);
+    debug_assert!(read.is_ok(), "{read:?}");
+    let mut places = known.into_inner();
+    add_written(record, "", &mut places);
+    places.retain(|place| place.starts_with("/project/"));
+    places.sort_unstable();
+    places.dedup();
+    places
+}
+
+fn add_written(value: &Value, place: &str, places: &mut Vec<String>) {
+    places.push(place.to_owned());
+    match value {
+        Value::Object(fields) => {
+            let inner = fields.iter();
+            inner.for_each(|(name, value)| add_written(value, &format!("{place}/{name}"), places));
+        }
+        Value::Array(items) => {
+            let inner = items.iter().enumerate();
+            inner.for_each(|(index, value)| {
+                add_written(value, &format!("{place}/{index}"), places);
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Читает запись и запоминает, какие поля у неё спросили.
+struct Spy<'a> {
+    value: &'a Value,
+    place: String,
+    known: &'a RefCell<Vec<String>>,
+}
+
+impl<'a> Spy<'a> {
+    fn inside(&self, name: &str, value: &'a Value) -> Self {
+        Self {
+            value,
+            place: format!("{}/{name}", self.place),
+            known: self.known,
+        }
+    }
+}
+
+impl<'de> Deserializer<'de> for Spy<'de> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self.value {
+            Value::Object(fields) => visitor.visit_map(Fields {
+                left: fields.iter(),
+                next: None,
+                owner: self,
+            }),
+            Value::Array(items) => visitor.visit_seq(Items {
+                left: items.iter().enumerate(),
+                owner: self,
+            }),
+            scalar => scalar.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        let places = fields.iter().map(|name| format!("{}/{name}", self.place));
+        self.known.borrow_mut().extend(places);
+        self.deserialize_any(visitor)
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self.value {
+            Value::Null => visitor.visit_none(),
+            _ => visitor.visit_some(self),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        _: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        match self.value {
+            Value::Object(fields) if fields.len() == 1 => {
+                let (name, value) = fields.iter().next().unwrap_or_else(|| unreachable!());
+                let inside = self.inside(name, value);
+                visitor.visit_enum(Choice { name, inside })
+            }
+            other => other.deserialize_enum("", &[], visitor),
+        }
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map
+        identifier ignored_any
+    }
+}
+
+struct Fields<'a> {
+    left: serde_json::map::Iter<'a>,
+    next: Option<(&'a str, &'a Value)>,
+    owner: Spy<'a>,
+}
+
+impl<'de> MapAccess<'de> for Fields<'de> {
+    type Error = Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Error> {
+        let Some((name, value)) = self.left.next() else {
+            return Ok(None);
+        };
+        self.next = Some((name, value));
+        seed.deserialize(name.as_str().into_deserializer())
+            .map(Some)
+    }
+
+    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Error> {
+        let (name, value) = self.next.take().unwrap_or(("", &Value::Null));
+        seed.deserialize(self.owner.inside(name, value))
+    }
+}
+
+struct Items<'a> {
+    left: std::iter::Enumerate<std::slice::Iter<'a, Value>>,
+    owner: Spy<'a>,
+}
+
+impl<'de> SeqAccess<'de> for Items<'de> {
+    type Error = Error;
+
+    fn next_element_seed<S: DeserializeSeed<'de>>(
+        &mut self,
+        seed: S,
+    ) -> Result<Option<S::Value>, Error> {
+        let next = self.left.next();
+        let next = next.map(|(index, value)| self.owner.inside(&index.to_string(), value));
+        next.map(|item| seed.deserialize(item)).transpose()
+    }
+}
+
+/// Один из видов, у которого есть что-то внутри.
+struct Choice<'a> {
+    name: &'a str,
+    inside: Spy<'a>,
+}
+
+impl<'de> EnumAccess<'de> for Choice<'de> {
+    type Error = Error;
+    type Variant = Spy<'de>;
+
+    fn variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<(S::Value, Spy<'de>), Error> {
+        let name = seed.deserialize(self.name.into_deserializer())?;
+        Ok((name, self.inside))
+    }
+}
+
+impl<'de> VariantAccess<'de> for Spy<'de> {
+    type Error = Error;
+
+    fn unit_variant(self) -> Result<(), Error> {
+        serde::Deserialize::deserialize(self)
+    }
+
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<S::Value, Error> {
+        seed.deserialize(self)
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value, Error> {
+        self.deserialize_any(visitor)
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        self.deserialize_struct("", fields, visitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{
+        media::{MediaKind, MediaSource, MediaSourceSpec, MediaStreams},
+        project::TrackKind,
+        time::Time,
+    };
+
+    /// Меняют и то, что записано, и то, чего в файле нет, потому что стоит как обычно. Каждый раз — что-то одно.
+    #[test]
+    fn a_field_nobody_wrote_is_varied_too() {
+        let mut project = Project::new(Default::default());
+        project.add_track(TrackKind::Audio, "A1");
+        let (before, found) = variations(&project).unwrap();
+        let fields: Vec<&str> = found.iter().map(|own| own.field.as_str()).collect();
+        for expected in [
+            "/project/tracks/0/name = \"A1 other\"",
+            "/project/tracks/0/locked = true",
+            "/project/tracks/0/solo = true",
+            "/project/tracks/0/volume_db = -6.0",
+            "/project/tracks/0/role = \"music\"",
+        ] {
+            assert!(fields.contains(&expected), "{expected}: {fields:#?}");
+        }
+        let before = before.document().unwrap();
+        for own in &found {
+            assert_ne!(own.document().unwrap(), before, "{}", own.field);
+        }
+    }
+
+    /// Файл у источника другой — и ревизия другая, как после настоящей правки. Остальные поля её не трогают.
+    #[test]
+    fn a_source_with_another_file_has_another_revision() {
+        let mut project = Project::new(Default::default());
+        let streams = MediaStreams::only(MediaKind::Audio);
+        let spec = MediaSourceSpec::new("voice", streams, Time::from_ticks(1));
+        project.add_source(spec.with_path("/voice.wav")).unwrap();
+        let (before, found) = variations(&project).unwrap();
+        let revision = |project: &Project| {
+            let source = project.media_sources().first();
+            source.map(|source| source.content_key().revision())
+        };
+        let before = revision(&before.document().unwrap());
+        let mut renewed = 0;
+        for own in &found {
+            let document = own.document().unwrap();
+            let Some(source) = document.media_sources().first() else {
+                continue;
+            };
+            let is_same_file = source.asset_path() == Some("/voice.wav");
+            let is_same = revision(&document) == before;
+            assert_eq!(is_same, is_same_file, "{}", own.field);
+            renewed += usize::from(!is_same_file);
+        }
+        assert!(renewed > 0);
+    }
+}
