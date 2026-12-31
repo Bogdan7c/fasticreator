@@ -45,6 +45,12 @@ secret: fcreator_…
 Так же отдельно дают право менять личные полки (**Change your presets**, ключ `--change-shelves`) и право приносить код
 своих эффектов (**Bring its own effects**, ключ `--own-effects`). Видны полки вместе с содержимым проекта.
 
+В окне под **All rights…** то же самое лежит по одному праву: видеть, менять, инженерные и внешние действия, у каждого запрет, спросить или
+разрешить, причина («by you», «by role …») и предел, если он есть. Там же владелец заводит **роль** — набор прав на несколько программ сразу — и
+урезает одно подключение отдельно от соседей или разрешает ему что-то, пока оно не отключится. Программе всё это видно одинаково: отказ
+называет недостающее право (`missing_right`), а о перемене прав приходит `rights_changed`. Если владелец урезал именно ваше подключение, причина
+отказа — `right.client_limited`: переподключаться незачем, новые подключения получают тот же потолок.
+
 ## 2. Выбрать канал
 
 **Локальный канал** — сокет Unix `editor-<номер процесса>.sock` в папке `$XDG_RUNTIME_DIR/fasticreator` (где её нет — `$TMPDIR/fasticreator`). Папка
@@ -269,6 +275,10 @@ macOS отвечает «connection refused» и живому редактору
 Настройкам редактора и личным полкам не хватает никакой ступени доступа: им нужны отдельные права, `change_settings` и
 `change_shelves`, и владелец даёт их коннектору особо (раздел 1).
 
+Настройки хода вычислений — те, что меняют, как и сколько программа считает (скорость, память, запас), но не то, что получится в ролике:
+расчёт впрок, лёгкие копии, память отмен, блоки и запасы звука, порядок вырезания предметов. Менять их нужно ещё и с правом `engineering`
+(ключ `--engineering`), читать — как все. `settings.list` помечает такую настройку `"engineering": true`.
+
 | Действие | Вход | Права |
 | --- | --- | --- |
 | `project.save` | — | `save_project` |
@@ -276,7 +286,7 @@ macOS отвечает «connection refused» и живому редактору
 | `project.open` | `path`, `unsaved`: `refuse` или `discard`, `work` | `edit_directly`, `read_files` |
 | `project.new` | `unsaved`, `work` | `edit_directly` |
 | `job.cancel` | `job` | своя работа |
-| `settings.set` | `values`, `expected` | `change_settings`; для папок и файлов — ещё право на это место |
+| `settings.set` | `values`, `expected` | `change_settings`; для папок и файлов — ещё право на это место; для настроек хода вычислений — ещё `engineering` |
 | `settings.reset` | `names`, `expected` | то же |
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
@@ -287,7 +297,7 @@ macOS отвечает «connection refused» и живому редактору
 | `shelf.import` | `shelf`, `path`, `if_exists`, `expected` | `change_shelves`, `read_files`; эффекту и шаблону — ещё `compile_shaders` |
 | `shelf.export` | `shelf`, `name` или `from` с `variant`, `path` | `change_shelves`, `read_content`, `write_files` |
 | `export.video` | `path`, `if_exists`, `variant`, `range`, `frame`, `size`, `frame_rate`, `codec`, `quality`, `sound`, `if_shape_differs`, `if_client_leaves` | `export`, `write_files` |
-| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep` |
+| `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep`, `engineering` |
 | `diagnostics.save_report` | `incident`, `path` | `read_deep`, `write_files` |
 
 `path` — полный путь к файлу `.fcreator`. В живом окне другой проект открывает само окно: пока человек занят диалогом или ведёт что-то рукой, ответ —
@@ -624,8 +634,9 @@ macOS отвечает «connection refused» и живому редактору
 | `diagnostics.report` | Что известно о происшествии |
 | `diagnostics.contents` | Из чего составился бы отчёт, чего в нём нет и чего по нему не сказать |
 
-- `diagnostics.capture` снимает ближайшие кадры и звук изнутри и отвечает номером происшествия. `diagnostics.save_report` пишет отчёт в новую
-  папку.
+- `diagnostics.capture` снимает ближайшие кадры и звук изнутри и отвечает номером происшествия. Ему нужны оба права, `read_deep` и
+  `engineering` (ключ `--engineering`): съёмка вмешивается в ход вычислений. Уже снятое читают с одним правом на чтение.
+  `diagnostics.save_report` пишет отчёт в новую папку.
 - Байты снятого открывает право на их содержимое: картинку — `read_frames`, звук — `read_sound`, числа физики — `read_deep`.
 - Просьба снимет не больше, чем человек разрешил в настройках: точки, кадры, размер. Кадры до просьбы есть, только если захват держали
   наготове.

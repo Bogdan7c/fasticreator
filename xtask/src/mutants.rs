@@ -88,6 +88,19 @@ const MUTANTS: &[Mutant] = &[
             name: "editor::tests::locked_track_rejects_property_edits",
         },
     },
+    Mutant {
+        title: "право сняли с действия",
+        change: Change::Rename(
+            "crates/kernel/src/session/variants/mod.rs",
+            "&[Right::Merge, Right::ReadProject],",
+            "&[Right::ReadProject],",
+        ),
+        caught: Caught::Test {
+            package: "kernel",
+            target: &["--test", "matrix"],
+            name: "every_action_of_the_kernel_names_its_rights",
+        },
+    },
 ];
 
 /// Где собирать копию: рядом с обычной сборкой, чтобы зависимости не компилировались каждый раз заново.

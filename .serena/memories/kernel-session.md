@@ -13,6 +13,7 @@ One montage opened for many clients. `Host` belongs to the program, `Session` (C
 - Opening another project stops jobs that counted for the former one (`outdated`); `ResultIs::OnItsOwn` goes on.
 - A crash of a port or of preparing leaves the document intact (`kernel.crashed`); a crash under the lock forbids edits (`session.damaged`), reading and saving still work.
 - Protocol description: `docs/core/protocol.json` and `language.json`, checked and written by `cargo xtask language [--write]`. Every kernel refusal reason is in `kernel::reasons::ALL` with words.
+- **Rights of one connection** (`rights/personal.rs`): `Effective` = connector rights plus the owner's word on this client; every check goes through it. Caps live in `Account::newcomers` too. A new action or resource declares its rights in `Capability.rights`: the matrix tests (`tests/matrix.rs`, `src/app/door_tests/rights_matrix.rs`) are red until it is listed there.
 - **Branches**: every branch has its own document and history; `Where::{Named, Chosen}` is resolved under the lock. Rights, bases, accepting, reverting: `mem:variants`.
 - Tick: `host.tick()` then `ear_for_tick().wait_for_news(..)`.
 

@@ -15,6 +15,7 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 5. In doubt choose the more closed audience: what opens access, writes or erases by itself, watches the person, or needs a warning is `owner_only`.
 
 ## Invariants
+- A setting that changes how or how much the program computes (speed, memory, spare), not what comes out, gets `.engineering()` (on the field or the whole section): changing it from outside also needs `Right::Engineering`; test `only_the_course_of_computation_asks_for_the_engineering_right` in `registry.rs`.
 - Settings are not the project: no history, no undo, no document revision. Own version, counted from the start of the program, grows only from changes of open settings.
 - Nothing speaks about closed settings or about paths the client may not see: answers, events, refusals, journal. Refusals name the setting, never a value.
 - Owner's silly number goes to the edge; a client gets `settings.out_of_range`. All or nothing.
