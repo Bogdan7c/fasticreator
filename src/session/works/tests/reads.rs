@@ -182,19 +182,25 @@ fn a_file_named_as_a_file_is_told_from_another() {
 /// Ключ дела держится на том, что названо входом. Ревизия в нём значила бы новый заказ после каждой правки, и неудачного тоже.
 #[test]
 fn a_key_does_not_change_for_nothing() {
-    prove_stocking(false);
+    prove_stocking(|_| ());
+}
+
+/// Клип замолчал, и заготовка ему больше ни к чему. Дело пропало из списка, а не сменило имя.
+#[test]
+fn a_deed_nobody_needs_any_more_is_not_a_new_key() {
+    prove_stocking(|stock| stock.is_for_audible.store(true, Ordering::SeqCst));
 }
 
 #[test]
 #[should_panic(expected = "ключ меняется от того, что входом не названо")]
 fn a_key_with_a_revision_is_found() {
-    prove_stocking(true);
+    prove_stocking(|stock| stock.is_fickle.store(true, Ordering::SeqCst));
 }
 
-fn prove_stocking(is_fickle: bool) {
+fn prove_stocking(change: impl FnOnce(&Stock)) {
     let stock = Arc::<Stock>::default();
     stock.is_open.store(true, Ordering::SeqCst);
-    stock.is_fickle.store(is_fickle, Ordering::SeqCst);
+    change(&stock);
     let proof::Trial::On(stage) = proof::Stage::of(self_ordered::film_of(2), json!({})) else {
         unreachable!("это монтаж");
     };

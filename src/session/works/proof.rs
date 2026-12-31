@@ -170,7 +170,8 @@ fn prove_words<Own: Craft>(
     }
 }
 
-/// Падает, если ключ дела стал другим, а входы у него прежние.
+/// Падает, если ключ дела стал другим, а входы у него прежние. Дело, которое просто стало никому не нужно, — не новый ключ: видно это по тому, что под новым именем его
+/// никто не назвал.
 pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
     let known = Knowledge::default();
     let (original, others) = variations(&stage.film).unwrap();
@@ -202,6 +203,7 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
         (own.key, errand, inputs)
     });
     let wanted: Vec<_> = wanted.collect();
+    let former: HashSet<&String> = wanted.iter().map(|(key, ..)| key).collect();
     let mut fickle = Vec::new();
     for variation in &others {
         let varied = open(variation.document().unwrap(), 2);
@@ -209,12 +211,20 @@ pub fn prove_keys<Own: Craft>(service: &Own, stage: &Stage) {
             open: &varied,
             ..now
         };
-        let keys = service.wanted(&now).into_iter();
-        let keys: HashSet<String> = keys.map(|own| own.key).collect();
         let document = &varied.documents[0].document;
-        let same = wanted.iter();
-        let mut same = same.filter(|(_, errand, before)| inputs(errand, document) == *before);
-        if same.any(|(key, ..)| !keys.contains(key)) {
+        let named = service.wanted(&now).into_iter();
+        let named = named.map(|own| {
+            let errand = (own.order)().errand;
+            (own.key, inputs(&errand, document))
+        });
+        let named: Vec<(String, InputVersions)> = named.collect();
+        let is_renamed = |(key, errand, before): &(String, Own::Errand, InputVersions)| {
+            let is_named = named.iter().any(|(now, _)| now == key);
+            let is_same = inputs(errand, document) == *before;
+            let mut newcomers = named.iter().filter(|(now, _)| !former.contains(now));
+            !is_named && is_same && newcomers.any(|(_, after)| after == before)
+        };
+        if wanted.iter().any(is_renamed) {
             fickle.push(variation.field.as_str());
         }
     }

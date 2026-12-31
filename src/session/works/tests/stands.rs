@@ -683,6 +683,8 @@ pub struct Stock {
     pub is_cursed: AtomicBool,
     /// Кладёт в ключ ревизию: так делать нельзя.
     pub is_fickle: AtomicBool,
+    /// Заготавливает только для дорожек, которые слышно, хотя входом этого не называет: на заготовку это не влияет.
+    pub is_for_audible: AtomicBool,
     /// Другая служба того же рода.
     pub is_second: AtomicBool,
     pub asked: AtomicUsize,
@@ -746,7 +748,10 @@ impl craft::Craft for Stocking {
         assert!(!stock.is_cursed.load(Ordering::SeqCst), "так падает служба");
         let urgent = stock.urgent.lock().unwrap().clone();
         let overtaking = stock.overtaking.lock().unwrap().clone();
-        let clips = film.document.tracks().iter().flat_map(|own| own.clips());
+        let is_for_audible = stock.is_for_audible.load(Ordering::SeqCst);
+        let tracks = film.document.tracks().iter();
+        let tracks = tracks.filter(|own| !is_for_audible || !own.muted());
+        let clips = tracks.flat_map(|own| own.clips());
         let clips = clips.filter(|clip| urgent.is_empty() || urgent.contains(&clip.name()));
         let wanted = clips.map(|clip| {
             let mut key = clip.name().to_owned();
