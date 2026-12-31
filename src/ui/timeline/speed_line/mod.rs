@@ -21,6 +21,7 @@ use crate::model::{
     time::Time,
 };
 use crate::state::{UiState, speed_line::SpeedDrag};
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::clip::clip_body;
 use egui::{CursorIcon, Id, Pos2, Rangef, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 
@@ -286,7 +287,7 @@ impl SpeedLineView<'_> {
         self.follow_drag(ui, state, grip, response, actions);
         match grip {
             SpeedGrip::Section(section) => {
-                if response.double_clicked()
+                if response.was_double_clicked()
                     && let Some(pointer) = response.interact_pointer_pos()
                 {
                     self.add_point(pointer.x, actions);

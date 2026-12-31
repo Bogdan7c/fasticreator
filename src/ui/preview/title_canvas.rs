@@ -10,6 +10,7 @@ use super::{
     title_keys::{self, Intent},
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::hand::hand_modifiers;
 use crate::widgets::keyboard::take_keyboard;
 use crate::{
@@ -377,9 +378,9 @@ impl Session<'_> {
         let picked = if pressed && !is_over {
             self.goes_on = false;
             return true;
-        } else if response.triple_clicked() {
+        } else if response.was_triple_clicked() {
             set.pick(point.x, point.y, Pick::Line)
-        } else if response.double_clicked() {
+        } else if response.was_double_clicked() {
             set.pick(point.x, point.y, Pick::Word)
         } else if pressed && !extends {
             set.pick(point.x, point.y, Pick::Place)

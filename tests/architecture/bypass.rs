@@ -2,7 +2,8 @@
 //!
 //! Документ открытого проекта меняет только сессия ядра, поэтому вне её запрещено даже имя его владельца. У настроек дорога
 //! тоже одна, и окно ходит по ней из одного места: там же лежит правило, что делать движку, когда настройка сменилась. У полок
-//! так же: файлы и папки открывает их хозяин, а окно просит его из одного места.
+//! так же: файлы и папки открывает их хозяин, а окно просит его из одного места. Сюда же — щелчки: двойной и тройной спрашивают
+//! у своего счёта, а не у egui.
 //!
 //! Ловится имя: переименованная в локальную переменную ссылка ускользнёт.
 
@@ -70,6 +71,18 @@ const SETTINGS: OnlyHere = OnlyHere {
     calls: &["change_as_owner"],
     holders: &["src/workspace/", "src/app/settings_desk.rs"],
 };
+
+/// egui считает двойной и тройной щелчок, не сверяя места и кнопки каждого: щелчок в одном месте и двойной в другом для него тройной. Спрашивают поэтому свой счёт, а эти
+/// имена зовёт только он. Пропажи вызовов здесь не ждут: большинству из них в коде делать нечего.
+const EGUI_CLICK_COUNTS: &[&str] = &[
+    "double_clicked",
+    "double_clicked_by",
+    "triple_clicked",
+    "triple_clicked_by",
+    "button_double_clicked",
+    "button_triple_clicked",
+];
+const CLICK_COUNT: &str = "src/widgets/clicks.rs";
 
 /// Методы, которые зовут только в названных местах.
 struct OnlyHere {
@@ -154,6 +167,11 @@ fn scan(file: &str, trees: &[Tree], findings: &mut Vec<Finding>) {
         let is_out_of_place =
             |own: &OnlyHere| own.calls.contains(&name.as_str()) && !is_within(file, own.holders);
         if is_call && ONLY_HERE.iter().any(is_out_of_place) {
+            note(name);
+        }
+        // Метод зовут и путём типа: `Response::double_clicked`.
+        let is_method = is_call || at > 0 && trees[at - 1].is_punct("::");
+        if is_method && EGUI_CLICK_COUNTS.contains(&name.as_str()) && file != CLICK_COUNT {
             note(name);
         }
     }

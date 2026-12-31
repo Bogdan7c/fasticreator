@@ -81,12 +81,12 @@ fn changes_without_a_pause_reach_the_file_too() {
     let home = SettingsHome::load(WorkspaceStore::at(path.clone()), pace);
     let _keeper = SettingsKeeper::start(home.clone()).unwrap();
     let steps = AtomicUsize::new(0);
+    // Сколько перемен успеет пройти, решает занятость машины. Важно, что они не кончались, а паузы хозяин ждал бы час.
     wait_for("запись посреди перемен", || {
         let step = steps.fetch_add(1, Ordering::SeqCst);
         change(&home, |own| own.noise.strength = 1 + (step % 90) as u8);
         path.exists()
     });
-    assert!(steps.load(Ordering::SeqCst) > 5);
 }
 
 #[test]

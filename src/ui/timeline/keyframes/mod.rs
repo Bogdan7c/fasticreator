@@ -22,6 +22,7 @@ mod marks;
 mod plot;
 mod strokes;
 
+use crate::widgets::clicks::Clicks as _;
 pub(super) use header::paint_disclosure;
 pub(super) use marks::paint_marks;
 
@@ -200,7 +201,7 @@ fn grip(ui: &Ui, body: Rect, state: &mut UiState, config: &AppConfig) {
     ui.painter()
         .hline(body.x_range(), body.bottom() - 1.0, line);
     let desk = &mut state.timeline.keys;
-    if response.double_clicked() {
+    if response.was_double_clicked() {
         desk.curves_height = None;
     } else if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()

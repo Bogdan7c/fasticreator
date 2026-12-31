@@ -1,6 +1,7 @@
 //! Две отметки: где кончается появление и где начинается уход. Их тянут у ключей клипа и у открытой
 //! графики.
 use super::TimelineAction;
+use crate::widgets::clicks::Clicks as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -112,7 +113,7 @@ impl EndMarks<'_> {
             if response.drag_stopped() {
                 actions.push(EditorAction::CommitGesture.into());
             }
-            if response.double_clicked() {
+            if response.was_double_clicked() {
                 actions.push(EditorAction::Command(command(None)).into());
             }
             response

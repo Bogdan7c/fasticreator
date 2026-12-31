@@ -25,6 +25,7 @@ use crate::state::{
     UiState,
     sound_drag::{SoundDrag, UndecidedGrip, VolumeLineDrag},
 };
+use crate::widgets::clicks::Clicks as _;
 use crate::widgets::clip::clip_body;
 use crate::widgets::menu::{MENU_WIDTH, menu_header, menu_row};
 use egui::{CursorIcon, Id, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, WidgetType};
@@ -298,7 +299,7 @@ impl VolumeLineView<'_> {
         match grip {
             VolumeGrip::Point(point) => self.show_point_menu(point, response, actions),
             VolumeGrip::Section(_) => {
-                if response.double_clicked()
+                if response.was_double_clicked()
                     && let Some(pointer) = response.interact_pointer_pos()
                 {
                     self.add_point(pointer.x, actions);

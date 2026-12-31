@@ -154,6 +154,17 @@ const CASES: &[Case] = &[
         expected: &[],
     },
     Case {
+        title: "двойной щелчок спрашивают у egui мимо своего счёта",
+        changes: &[Change::Append(
+            "src/app/preview.rs",
+            "\nfn probe(tile: &egui::Response) -> bool {\n    tile.double_clicked() || egui::Response::triple_clicked(tile)\n}\n",
+        )],
+        expected: &[
+            "новое нарушение: bypass | src/app/preview.rs | double_clicked",
+            "новое нарушение: bypass | src/app/preview.rs | triple_clicked",
+        ],
+    },
+    Case {
         title: "настройки и полки меняют мимо их столов",
         changes: &[Change::Append(
             "src/app/preview.rs",
