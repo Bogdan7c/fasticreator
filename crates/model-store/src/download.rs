@@ -321,6 +321,8 @@ impl<F: Fn()> Worker<F> {
             StatusCode::PARTIAL_CONTENT => {}
             // Сервер не умеет продолжать и прислал всё сначала.
             StatusCode::OK => {
+                // Пока он думал, скачивать могли и передумать. Скачанное раньше ещё пригодится.
+                self.check_cancelled()?;
                 self.shared.done.fetch_sub(part.bytes, Ordering::Relaxed);
                 part.restart()?;
             }
