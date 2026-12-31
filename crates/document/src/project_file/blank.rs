@@ -1,8 +1,14 @@
-//! Строение проекта без слов человека: та же запись, что в файле, но имена, тексты, пути, свой код и таблицы заменены
-//! заглушками той же длины. По ней видно, из чего собран монтаж и какие числа в нём стоят, а чей он и о чём — нет.
+//! Строение проекта без работы человека: та же запись, что в файле, но слова, пути, свой код и таблицы заменены заглушками той же длины, а
+//! нарисованное, снятое и сыгранное — условным. По ней видно, из чего собран монтаж и какие ручки в нём повёрнуты, а чей он, о чём и что в
+//! нём показано — нет.
 //!
-//! Скрывают по умолчанию: строка остаётся, только если это слово самой программы. Слова перечислений узнаёт serde, а имена
-//! ручек, эффектов и меток видов перечислены в [`OWN_WORDS`]. Новое текстовое поле, о котором здесь забыли, будет скрыто.
+//! Проходит только названное ([`fields`]): нового поля в строении не будет, пока о нём не решили. Строка и в разрешённом поле скрыта, если
+//! это не слово самой программы: слова перечислений узнаёт serde, остальные перечислены там же.
+mod fields;
+mod stand_ins;
+#[cfg(test)]
+mod tests;
+
 use super::{
     error::WriteError,
     schema::{FORMAT_NAME, FORMAT_VERSION, FileEnvelope},
@@ -13,64 +19,20 @@ use serde::ser::{self, Error as _, Serialize};
 use serde_json::{Map, Value};
 use std::{cell::RefCell, fmt};
 
-/// Поля, где строка — слово программы: ключ каталога, ручка, метка вида. Запись и поле.
-const OWN_WORDS: &[(&str, &str)] = &[
-    ("FileEnvelope", "format"),
-    ("AnimatedParameterFile", "parameter"),
-    ("ClipContentFile", "kind"),
-    ("ClipContentFile", "shape"),
-    ("TextDesignFile", "layers"),
-    ("KnobValueFile", "form"),
-    ("FormFile", "from"),
-    ("FormFile", "to"),
-    ("FormatFile", "id"),
-    ("OwnPlaceFile", "format"),
-    ("LookFile", "id"),
-    ("OutsideKnobFile", "id"),
-    ("TextKindFile", "kind"),
-    ("EffectKindFile", "kind"),
-    ("EffectKindFile", "effect"),
-    ("EffectKindFile", "copy"),
-    ("EffectKindFile", "input"),
-    ("EffectKindFile", "table"),
-    ("EffectCopyFile", "id"),
-    ("LutFile", "id"),
-    ("MotionKindFile", "kind"),
-    ("LeadSourceFile", "from"),
-    ("KnobFile", "owner"),
-    ("KnobFile", "knob"),
-    ("SteadyModeFile", "kind"),
-    ("ParticlesFile", "preset"),
-    ("SourceFile", "color_profile"),
-    ("StyleFile", "blend_mode"),
-    ("InstrumentFile", "provider"),
-    ("InstrumentFile", "kind"),
-    // У записи, вложенной прямо в другую (`flatten`), serde имени не называет.
-    ("", "kind"),
-    ("", "owner"),
-    ("", "knob"),
-    ("", "from"),
-    ("", "input"),
-    ("", "table"),
-];
-/// Таблицы ручек: ключи и выбранные слова в них — имена из описания эффекта, а не текст человека.
-const KNOB_TABLES: &[&str] = &["values", "colors"];
-/// Таблицы копий графики: ключи в них раздаёт программа, а значения — слова человека.
-const KEYS_KEPT: &[&str] = &["words", "pictures"];
 /// Числа, записанные буквами: их место занимают нули, чтобы запись по-прежнему читалась.
 const NUMBERS_IN_LETTERS: &[(&str, &str)] =
     &[("LutStageFile", "colors"), ("InstrumentFile", "state")];
-
-/// Ряды чисел строкой. Слов длиннее одной буквы в них нет: буквой отмечено, насколько числу верят.
-const NUMBERS_IN_A_ROW: &[(&str, &str)] = &[("TrackedObjectFile", "path")];
-/// Имена колонок: диаграмма ищет колонку по имени, поэтому одинаковые остаются одинаковыми, а разные — разными.
-const COLUMNS: &[(&str, &str)] = &[
-    ("TableEntryFile", "columns"),
-    ("ChartFile", "names"),
-    ("ChartFile", "values"),
+/// Имена, по которым одна запись находит другую. Каждое получает новое, со своим номером: одинаковые остаются одинаковыми, а разные —
+/// разными. Таблица цвета и копия эффекта названы отпечатком своего содержимого, а он узнаёт его не хуже имени.
+const NAMED_ANEW: &[(&str, &str, &str)] = &[
+    ("TableEntryFile", "columns", "column"),
+    ("ChartFile", "names", "column"),
+    ("ChartFile", "values", "column"),
+    ("LutFile", "id", "table"),
+    ("EffectKindFile", "table", "table"),
+    ("EffectCopyFile", "id", "copy"),
+    ("EffectKindFile", "copy", "copy"),
 ];
-/// Вырезанные силуэты — это картинка: их здесь нет вовсе.
-const LEFT_OUT: &[(&str, &str)] = &[("", "fixes"), ("MaskFile", "fixes")];
 
 /// Что встаёт на место буквы. Байт у замены столько же: части текста и слова помнят своё место в байтах.
 fn hidden(letter: char) -> char {
@@ -152,16 +114,13 @@ fn is_a_key(text: &str) -> bool {
     text.len() <= 64 && text.chars().all(is_plain)
 }
 
-fn is_a_row_of_numbers(text: &str) -> bool {
-    let mut parts = text.split([' ', ';']);
-    parts.all(|part| part.len() == 1 || part.parse::<f64>().is_ok())
-}
+/// Встреченные имена и слово, которым их зовут теперь: место среди таких же и есть новый номер.
+type Renamed = RefCell<Vec<(&'static str, String)>>;
 
 /// Собирает запись деревом и по дороге скрывает строки. Помнит, в каком поле какой записи стоит.
 #[derive(Clone, Copy)]
 struct Blanking<'a> {
-    /// Встреченные имена колонок: место в списке и есть новое имя.
-    columns: &'a RefCell<Vec<String>>,
+    renamed: &'a Renamed,
     record: &'static str,
     field: &'static str,
     /// Внутри таблицы ручек.
@@ -170,31 +129,35 @@ struct Blanking<'a> {
 
 impl<'a> Blanking<'a> {
     fn told(self, text: &str) -> String {
-        let place = (self.record, self.field);
-        if (self.is_among_knobs || OWN_WORDS.contains(&place)) && is_a_key(text) {
+        let (record, field) = (self.record, self.field);
+        let is_ours = self.is_among_knobs || fields::is_own_word(record, field);
+        if (is_ours && is_a_key(text)) || stand_ins::reads_the_text(record, field) {
             return text.to_owned();
         }
-        if COLUMNS.contains(&place) && !text.is_empty() {
-            let mut columns = self.columns.borrow_mut();
-            let known = columns.iter().position(|column| column == text);
-            let number = known.unwrap_or_else(|| {
-                columns.push(text.to_owned());
-                columns.len() - 1
-            });
-            return format!("column {}", number + 1);
+        let mut anew = NAMED_ANEW.iter();
+        let anew = anew.find(|(known, name, _)| (*known, *name) == (record, field));
+        if let Some((_, _, word)) = anew.filter(|_| !text.is_empty()) {
+            return self.renamed(word, text);
         }
-        if NUMBERS_IN_A_ROW.contains(&place) && is_a_row_of_numbers(text) {
-            return text.to_owned();
-        }
-        if NUMBERS_IN_LETTERS.contains(&place) {
+        if NUMBERS_IN_LETTERS.contains(&(record, field)) {
             return "A".repeat(text.len());
         }
         text.chars().map(hidden).collect()
     }
 
-    fn of(columns: &'a RefCell<Vec<String>>, record: &'static str) -> Self {
+    fn renamed(self, word: &'static str, text: &str) -> String {
+        let mut renamed = self.renamed.borrow_mut();
+        if !renamed.iter().any(|own| own.0 == word && own.1 == text) {
+            renamed.push((word, text.to_owned()));
+        }
+        let mut alike = renamed.iter().filter(|own| own.0 == word);
+        let place = alike.position(|own| own.1 == text).unwrap_or_default();
+        format!("{word} {}", place + 1)
+    }
+
+    fn of(renamed: &'a Renamed, record: &'static str) -> Self {
         Self {
-            columns,
+            renamed,
             record,
             field: "",
             is_among_knobs: false,
@@ -211,13 +174,13 @@ impl<'a> Blanking<'a> {
 
     /// Таблица, ключи которой — не поля записи.
     fn table(self) -> Table<'a> {
-        let is_among_knobs = self.is_among_knobs || KNOB_TABLES.contains(&self.field);
+        let is_among_knobs = self.is_among_knobs || fields::is_knob_table(self.field);
         let inside = Self {
             is_among_knobs,
             ..self
         };
         Table {
-            are_keys_ours: is_among_knobs || KEYS_KEPT.contains(&self.field),
+            are_keys_ours: is_among_knobs || fields::keeps_keys(self.field),
             ..Table::of(inside, Keys::Given)
         }
     }
@@ -298,7 +261,7 @@ impl<'a> Table<'a> {
     }
 
     fn of_record(record: &'static str, around: Blanking<'a>) -> Self {
-        Self::of(Blanking::of(around.columns, record), Keys::Fields)
+        Self::of(Blanking::of(around.renamed, record), Keys::Fields)
     }
 
     fn put_field(
@@ -306,15 +269,16 @@ impl<'a> Table<'a> {
         field: &'static str,
         value: &(impl Serialize + ?Sized),
     ) -> Result<(), Unwritable> {
-        if LEFT_OUT.contains(&(self.inside.record, field)) {
+        let record = self.inside.record;
+        if fields::shown(record, field).is_none() {
             return Ok(());
         }
         let inside = Blanking {
             field,
             ..self.inside
         };
-        self.items
-            .insert(field.to_owned(), value.serialize(inside)?);
+        let value = stand_ins::replaced(record, field, value.serialize(inside)?);
+        self.items.insert(field.to_owned(), value);
         Ok(())
     }
 
@@ -441,7 +405,7 @@ impl<'a> ser::Serializer for Blanking<'a> {
     fn serialize_map(self, length: Option<usize>) -> Result<Table<'a>, Unwritable> {
         Ok(match length {
             Some(_) => self.table(),
-            None => Table::of_record("", self),
+            None => Table::of_record(fields::flattened(self.record, self.field), self),
         })
     }
 
@@ -537,12 +501,13 @@ impl ser::SerializeMap for Table<'_> {
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Unwritable> {
         let key = std::mem::take(&mut self.key);
         if self.keys == Keys::Fields {
-            let known = OWN_WORDS.iter().chain(LEFT_OUT);
-            let mut known = known
-                .map(|(_, field)| *field)
-                .chain(KNOB_TABLES.iter().copied());
-            if let Some(field) = known.find(|field| *field == key) {
+            let record = self.inside.record;
+            if let Some(field) = fields::shown(record, &key) {
                 return self.put_field(field, value);
+            }
+            // Среди полей этой записи стоят и ручки. Слов среди них не бывает: встретится — будет скрыто.
+            if record != fields::WITH_KNOBS_INSIDE || !is_a_key(&key) {
+                return Ok(());
             }
         }
         self.items.insert(key, value.serialize(self.inside)?);
