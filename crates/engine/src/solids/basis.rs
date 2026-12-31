@@ -4,7 +4,7 @@
 //! чтения `engine.physics` и для журнала.
 use super::{
     actor::moment_of,
-    cast::Cast,
+    cast::{Cast, CastBody, Strip},
     limp::Owner,
     rig::Layout,
     track::{Course, Reusable},
@@ -31,27 +31,46 @@ static SAME_WORLD: Label = Label::new(Subsystem::Physics, Level::Events, "physic
 
 /// Силуэт каждого клипа, каким его получил расчёт. Препятствия тоже здесь: лента о них ничего не помнит, а толкают они всех.
 pub(super) fn silhouettes(cast: &Cast) -> BTreeMap<ClipId, u64> {
-    let print_of = |form: usize| cast.forms.get(form).map(Form::print);
-    let mut silhouettes = BTreeMap::new();
-    for (number, actor) in cast.actors.iter().enumerate() {
-        let mut hasher = DefaultHasher::new();
-        for body in cast.bodies.iter().filter(|body| body.actor == number) {
-            (body.part, print_of(body.form)).hash(&mut hasher);
-            if let Some(living) = &body.living {
-                living.first.hash(&mut hasher);
-                let forms = living.forms.iter();
-                forms.for_each(|form| form.and_then(print_of).hash(&mut hasher));
-            }
+    let (bodies, strips) = (cast.bodies.iter(), cast.strips.iter());
+    let prints = prints_of(&cast.forms, cast.actors.len(), bodies, strips);
+    let actors = cast.actors.iter().zip(prints);
+    actors
+        .flat_map(|(actor, print)| actor.ids().map(move |clip| (clip, print)))
+        .collect()
+}
+
+/// Отпечатки предметов по их номерам. Тел бывают тысячи, поэтому каждое смотрят один раз: оно само знает, чьё оно.
+pub(super) fn prints_of<'a>(
+    forms: &[Form],
+    owners: usize,
+    bodies: impl Iterator<Item = &'a CastBody>,
+    strips: impl Iterator<Item = &'a Strip>,
+) -> Vec<u64> {
+    let forms: Vec<u64> = forms.iter().map(Form::print).collect();
+    let print_of = |form: usize| forms.get(form).copied();
+    let mut prints = vec![DefaultHasher::new(); owners];
+    for body in bodies {
+        let Some(print) = prints.get_mut(body.actor) else {
+            continue;
+        };
+        (body.part, print_of(body.form)).hash(print);
+        if let Some(living) = &body.living {
+            living.first.hash(print);
+            let forms = living.forms.iter();
+            forms.for_each(|form| form.and_then(print_of).hash(print));
         }
-        let own = Owner::Actor(number);
-        for strip in cast.strips.iter().filter(|strip| strip.owner == own) {
-            let spots = strip.knots.iter().flat_map(|knot| knot.spot);
-            spots.for_each(|number| number.to_bits().hash(&mut hasher));
-        }
-        let print = hasher.finish();
-        silhouettes.extend(actor.ids().map(|clip| (clip, print)));
     }
-    silhouettes
+    for strip in strips {
+        // Верёвки, вещество и рябь силуэта не имеют.
+        let Owner::Actor(number) = strip.owner else {
+            continue;
+        };
+        if let Some(print) = prints.get_mut(number) {
+            let spots = strip.knots.iter().flat_map(|knot| knot.spot);
+            spots.for_each(|number| number.to_bits().hash(print));
+        }
+    }
+    prints.iter().map(Hasher::finish).collect()
 }
 
 /// Сравнивает мир с прежним, оставляет итог при расчёте и пишет его в журнал. `ready` — то, что взято готовым.

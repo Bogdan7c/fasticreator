@@ -1,6 +1,8 @@
 //! Почему физику посчитали заново: сравнивают силуэты и шаги, а не правки документа.
 #![allow(clippy::unwrap_used)]
 use super::{
+    basis::{prints_of, silhouettes},
+    cast::{Films, Troupe},
     stage_of,
     tests::{Stage, range, seconds},
     works::SolidsWorks,
@@ -8,16 +10,22 @@ use super::{
 use crate::{
     model::{
         ids::ClipId,
-        physics::{Basis, PhysicsRole, Recount},
+        knowledge::{Knowledge, Told},
+        physics::{Basis, Bodies, Physics, PhysicsRole, Recount},
+        project::{ClipSpec, Project, TrackKind},
+        shape::{Shape, ShapeKind},
+        test_support_bodies::TellsRide,
         time::Time,
     },
     music_tests::{after, wire},
+    plan::{PlaybackPlan, World, WorldMaker},
+    test_support::DirectEdits as _,
 };
 use media_engine::test_support::gpu;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -152,4 +160,53 @@ fn a_new_motion_keeps_what_was_before_it() {
         (moved.reshaped, moved.edited),
         (Vec::new(), vec![falling.floor])
     );
+}
+
+/// Запоминает мир, который просили посчитать, и ничего не считает.
+#[derive(Default)]
+struct Asked(Mutex<Option<World>>);
+
+impl WorldMaker for Asked {
+    fn bodies_of(&self, world: World) -> Arc<dyn Bodies> {
+        *self.0.lock().unwrap() = Some(world);
+        Arc::new(TellsRide(Told::NotReady))
+    }
+}
+
+/// Тысячи предметов: каждое тело смотрят один раз. Прежде каждый предмет перебирал все тела мира, и на трёх тысячах это были девять
+/// миллионов взглядов. Отпечатки при этом те же, что у перебора.
+#[test]
+fn thousands_of_bodies_are_looked_at_once() {
+    const CROWD: usize = 3_000;
+    let mut project = Project::new(Default::default());
+    let track = project.add_track(TrackKind::Text, "T");
+    for number in 0..CROWD {
+        // Вплотную стоящие куски сошли бы за один разрезанный предмет.
+        let start = number as f64 * 0.2;
+        let shape = Shape::new(ShapeKind::Rectangle);
+        let body = ClipSpec::shape(shape, range(start, start + 0.1));
+        let body = body.with_physics(Physics::new(PhysicsRole::Solid));
+        project.add_clip(track, body).unwrap();
+    }
+    let asked = Arc::new(Asked::default());
+    PlaybackPlan::snapshot_with(&project, &Knowledge::default(), Some(asked.clone())).unwrap();
+    let world = asked.0.lock().unwrap().take().unwrap();
+    let cast = Troupe::of(&world).unwrap().into_cast(&Films::new());
+    assert_eq!(cast.actors.len(), CROWD);
+
+    let looks = Cell::new(0);
+    let look = || looks.set(looks.get() + 1);
+    let prints = prints_of(
+        &cast.forms,
+        CROWD,
+        cast.bodies.iter().inspect(|_| look()),
+        cast.strips.iter().inspect(|_| look()),
+    );
+    assert_eq!(looks.get(), cast.bodies.len() + cast.strips.len());
+    for number in [0, CROWD / 2, CROWD - 1] {
+        let own = cast.bodies.iter().filter(|body| body.actor == number);
+        let alone = prints_of(&cast.forms, CROWD, own, std::iter::empty());
+        assert_eq!(prints[number], alone[number]);
+    }
+    assert_eq!(silhouettes(&cast).len(), CROWD);
 }
