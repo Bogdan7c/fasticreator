@@ -9,7 +9,7 @@ use super::{
 use crate::{
     error::{EngineError, Result},
     timeline::{PixelSize, Veil, VeilSight},
-    veils::{OpenVeil, SIDE, whole_view},
+    veils::{Laid, SIDE, laid_on, whole_view},
 };
 use gpu::{Format, Graph, Image, Load, Purpose, Size, Texture};
 use projection::{Projection, Quad};
@@ -20,7 +20,8 @@ const FRAMES_BETWEEN_LOOKS: u32 = 15;
 
 struct Known {
     veil: Arc<Veil>,
-    open: Option<OpenVeil>,
+    /// `None` — её ещё не посчитали.
+    laid: Option<Laid>,
     /// Сколько кадров назад её искали.
     looked: u32,
     /// Последний показанный кадр. Внутренний `None` — на нём не закрыто ничего.
@@ -35,9 +36,20 @@ pub(super) struct VeilCache {
     known: HashMap<u64, Known>,
     /// Накидка, которую не прочесть, и клип под нею.
     trouble: Option<(u64, EngineError)>,
+    /// Кадр идёт в готовый файл, и клип без своей накидки в нём — ошибка.
+    is_strict: bool,
 }
 
 impl VeilCache {
+    /// Дальше накидки обязаны быть готовы на каждом кадре.
+    pub(super) const fn demand_ready(&mut self) {
+        self.is_strict = true;
+    }
+
+    pub(super) const fn is_strict(&self) -> bool {
+        self.is_strict
+    }
+
     pub(super) fn clear(&mut self) {
         self.known.clear();
     }
@@ -47,11 +59,11 @@ impl VeilCache {
         self.trouble.take()
     }
 
-    /// Ждут ли накидку этого клипа: её искали и не нашли.
+    /// Ждут ли накидку этого клипа: её искали и не нашли. Если закрытое на его поверхности узнать не по чему, ждать нечего.
     pub(super) fn awaits(&self, clip: u64) -> bool {
         self.known
             .get(&clip)
-            .is_some_and(|known| known.open.is_none())
+            .is_some_and(|known| known.laid.is_none())
     }
 
     /// Маска клипа вместе с тем, что его закрывает. Нечему закрывать — маска прежняя.
@@ -103,7 +115,7 @@ impl VeilCache {
         let Some((known, frame)) = self.known_at(clip, veil, sight) else {
             return Ok(layer);
         };
-        let Some(open) = &known.open else {
+        let Some(Laid::Ready(open)) = &known.laid else {
             return Ok(layer);
         };
         let light = match &known.lit {
@@ -126,7 +138,7 @@ impl VeilCache {
         settling.apply(passes, graph, layer, output)
     }
 
-    /// Открытая накидка клипа и номер её кадра. `None` — её ещё не посчитали.
+    /// Открытая накидка клипа и номер её кадра. `None` — её ещё не посчитали или не будет вовсе.
     fn known_at(
         &mut self,
         clip: u64,
@@ -143,17 +155,20 @@ impl VeilCache {
                 *known = Known::new(veil);
             }
         }
-        if known.open.is_none() {
+        if known.laid.is_none() {
             known.looked += 1;
             if known.looked >= FRAMES_BETWEEN_LOOKS {
                 known.looked = 0;
-                known.open = OpenVeil::open(veil).unwrap_or_else(|error| {
+                known.laid = laid_on(veil).unwrap_or_else(|error| {
                     self.trouble = Some((clip, error));
                     None
                 });
             }
         }
-        let frame = known.open.as_ref()?.frame_at(sight.moment)?;
+        let Some(Laid::Ready(open)) = &known.laid else {
+            return None;
+        };
+        let frame = open.frame_at(sight.moment)?;
         Some((known, frame))
     }
 
@@ -177,7 +192,10 @@ impl VeilCache {
             height: SIDE as u32,
         };
         let gpu = passes.gpu();
-        let cover = known.open.as_ref().and_then(|open| open.cover(frame));
+        let cover = match &known.laid {
+            Some(Laid::Ready(open)) => open.cover(frame),
+            _ => None,
+        };
         let texture = cover
             .map(|cover| gpu.upload_texture(Purpose::Table, size, Format::R8, &cover, SIDE))
             .transpose()?;
@@ -190,7 +208,7 @@ impl Known {
     fn new(veil: &Arc<Veil>) -> Self {
         Self {
             veil: veil.clone(),
-            open: None,
+            laid: None,
             looked: FRAMES_BETWEEN_LOOKS,
             shown: None,
             lit: None,

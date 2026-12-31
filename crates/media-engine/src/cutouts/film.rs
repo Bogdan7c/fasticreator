@@ -12,9 +12,10 @@ use std::{
     collections::BTreeMap,
     fs::{File, TryLockError},
     io::{self, Seek, SeekFrom, Write},
+    ops::Bound,
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Сколько ждать того, кто пишет в плёнку сейчас. Не настройка: свои отпускают её между двумя кадрами, и дольше всего при этом загружается сеть. Не отпустили
@@ -23,11 +24,14 @@ const LETS_GO_WITHIN: Duration = Duration::from_secs(60);
 /// Как часто смотреть, не отпустили ли. О чужом замке никто не звонит.
 const LOOKS_EVERY: Duration = Duration::from_millis(20);
 
-pub(super) const MARK: [u8; 8] = *b"FCCUT001";
+/// Кто так не начинается, для того плёнки нет: её пишут заново.
+pub(super) const MARK: [u8; 8] = *b"FCCUT002";
 const TILE: usize = 8;
 const TILE_POINTS: usize = TILE * TILE;
-/// Перед кадром: начало и конец, стороны, длина и сумма для проверки.
+/// Перед кадром: начало и конец, стороны, длина, сумма сложенных точек и сумма всего этого.
 pub(super) const HEADER: usize = 32;
+/// Где в заголовке его собственная сумма: под нею всё, что перед ней.
+const HEADER_SUM_AT: usize = 28;
 /// Больше стороны у кадра не бывает: испорченный заголовок не должен занять всю память.
 const LONGEST_SIDE: u32 = 16_384;
 
@@ -197,12 +201,23 @@ struct Index {
     entries: BTreeMap<i64, Entry>,
     /// Докуда файл прочитан.
     end: u64,
+    /// Дальше `end` файл не разобрать: заголовок кадра испорчен, а с ним потеряно и место следующего. Всё, что за ним, посчитают заново.
+    is_broken: bool,
+    /// Каким был файл, когда его дочитывали.
+    read_at: Option<(u64, SystemTime)>,
 }
 
 impl Index {
     /// Дочитывает заголовки новых кадров. Недописанный кадр в конце не считается.
     fn catch_up(&mut self, file: &File) -> io::Result<()> {
-        let whole = file.metadata()?.len();
+        let about = file.metadata()?;
+        let whole = about.len();
+        if whole < self.end {
+            // Плёнку обрезали или начали заново: прежние места в ней уже чужие.
+            *self = Self::default();
+        }
+        self.read_at = Some((whole, about.modified()?));
+        self.is_broken = false;
         if self.end == 0 {
             let mut mark = [0; MARK.len()];
             if whole < MARK.len() as u64 {
@@ -217,8 +232,10 @@ impl Index {
         while self.end + HEADER as u64 <= whole {
             let mut header = [0; HEADER];
             file.read_exact_at(&mut header, self.end)?;
-            let (from, entry) =
-                Entry::read(&header, self.end + HEADER as u64).ok_or(io::ErrorKind::InvalidData)?;
+            let Some((from, entry)) = Entry::read(&header, self.end + HEADER as u64) else {
+                self.is_broken = true;
+                break;
+            };
             let next = entry.start + u64::from(entry.length);
             if next > whole {
                 break;
@@ -229,9 +246,25 @@ impl Index {
         Ok(())
     }
 
-    fn at(&self, moment: MediaTime) -> Option<(MediaTime, &Entry)> {
+    /// Перечитывает всё с начала, если файл с прошлого раза менялся: после починки прежние места кадров могут быть уже чужими. `false` — он всё тот же.
+    fn read_again(&mut self, file: &File) -> io::Result<bool> {
+        let about = file.metadata()?;
+        if self.read_at == Some((about.len(), about.modified()?)) {
+            return Ok(false);
+        }
+        *self = Self::default();
+        self.catch_up(file)?;
+        Ok(true)
+    }
+
+    /// Кадр, который стоит на экране в этот момент, и когда он там стоит. Два кадра разом не видны: следующий сменяет прежний, как бы долго тот ни просился.
+    fn at(&self, moment: MediaTime) -> Option<(MediaRange, &Entry)> {
         let (from, entry) = self.entries.range(..=moment.ticks()).next_back()?;
-        (moment < entry.until).then_some((MediaTime::from_ticks(*from), entry))
+        let later = (Bound::Excluded(*from), Bound::Unbounded);
+        let next = self.entries.range(later).next();
+        let next = next.map_or(AFTER_ALL, |(next, _)| MediaTime::from_ticks(*next));
+        let seen = MediaRange::new(MediaTime::from_ticks(*from), entry.until.min(next));
+        (moment < seen.end).then_some((seen, entry))
     }
 
     /// Забывает кадры отрезка, которые не прочесть, и отвечает, какие. На диске они остаются: новый с тем же началом допишут в конец, и виден будет он.
@@ -275,7 +308,7 @@ impl Index {
         let mut moment = span.start;
         while moment < span.end {
             match self.at(moment) {
-                Some((_, entry)) => moment = entry.until,
+                Some((seen, _)) => moment = seen.end,
                 None => return Some(moment),
             }
         }
@@ -284,7 +317,12 @@ impl Index {
 }
 
 impl Entry {
+    /// `None` — заголовок испорчен.
     fn read(header: &[u8; HEADER], start: u64) -> Option<(MediaTime, Self)> {
+        let (own, last) = header.split_at(HEADER_SUM_AT);
+        if *last != sum(own).to_le_bytes() {
+            return None;
+        }
         let long = |at: usize| Some(i64::from_le_bytes(*header[at..].first_chunk::<8>()?));
         let short = |at: usize| Some(u32::from_le_bytes(*header[at..].first_chunk::<4>()?));
         let half = |at: usize| Some(u16::from_le_bytes(*header[at..].first_chunk::<2>()?));
@@ -326,7 +364,7 @@ impl Entry {
     }
 }
 
-/// Сумма для проверки: ловит кадр, который записался не до конца.
+/// Сумма для проверки: ловит то, что записалось не до конца или испортилось на диске.
 fn sum(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5, |sum: u32, byte| {
         (sum ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
@@ -366,15 +404,27 @@ impl OpenFilm {
         }
     }
 
-    /// Когда виден кадр, который стоит на экране в этот момент файла.
-    pub(crate) fn seen_at(&self, moment: MediaTime) -> Option<MediaRange> {
-        let (from, entry) = self.index.at(moment)?;
-        Some(MediaRange::new(from, entry.until))
+    /// После неудачи: не переписали ли плёнку с прошлого раза. `true` — переписали, и спросить стоит ещё раз.
+    pub(crate) fn look_again(&mut self) -> bool {
+        let looked = self.index.read_again(&self.file);
+        looked.unwrap_or_else(|error| {
+            self.tell(&error);
+            false
+        })
     }
 
-    /// Маска кадра, который виден в этот момент файла. `None` — её ещё нет, а [`EngineError::FilmDamaged`] — есть, но не прочесть.
+    /// Когда виден кадр, который стоит на экране в этот момент файла.
+    pub(crate) fn seen_at(&self, moment: MediaTime) -> Option<MediaRange> {
+        self.index.at(moment).map(|(seen, _)| seen)
+    }
+
+    /// Маска кадра, который виден в этот момент файла. `None` — её ещё нет, а [`EngineError::FilmDamaged`] — была, но не прочесть.
     pub(crate) fn cover_at(&self, moment: MediaTime) -> Result<Option<Cover>> {
         let entry = self.index.at(moment).map(|(_, entry)| entry);
+        if entry.is_none() && self.index.is_broken {
+            // Кадр мог стоять за испорченным заголовком, и сам он оттуда уже не появится.
+            return Err(EngineError::FilmDamaged(self.path.clone()));
+        }
         let cover = entry.map(|entry| entry.load(&self.file)).transpose();
         cover.map_err(|error| {
             self.tell(&error);
@@ -451,17 +501,17 @@ impl FilmWriter {
         Ok(writer)
     }
 
-    /// Убирает недописанный хвост, а испорченную плёнку начинает заново.
+    /// Убирает недописанный хвост и всё, что стоит за испорченным заголовком. Файл, который начинается не так, пишет с нуля.
     fn restore(&mut self) -> io::Result<()> {
         if let Err(error) = self.index.catch_up(&self.file) {
             if error.kind() != io::ErrorKind::InvalidData {
                 return Err(error);
             }
-            eprintln!(
-                "Плёнка маски {} начата заново: {error}",
-                self.path.display()
-            );
             self.index = Index::default();
+        }
+        if self.index.is_broken {
+            let (path, end) = (self.path.display(), self.index.end);
+            eprintln!("Плёнка маски {path} испорчена с байта {end}: дальше считают заново");
         }
         self.file.set_len(self.index.end)?;
         self.file.seek(SeekFrom::End(0))?;
@@ -505,9 +555,10 @@ impl FilmWriter {
 
     /// Растягивает готовый кадр до края времени: дальше в файле кадров нет.
     pub(super) fn stretch(&mut self, moment: MediaTime, to: MediaTime) -> Result<()> {
-        let Some((from, entry)) = self.index.at(moment).map(|(from, entry)| (from, *entry)) else {
+        let Some((from, entry)) = self.index.at(moment) else {
             return Ok(());
         };
+        let (from, entry) = (from.start, *entry);
         let seen = if to < from {
             MediaRange::new(to, from)
         } else {
@@ -533,7 +584,9 @@ impl FilmWriter {
         let length = u32::try_from(packed.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
         record.extend(length.to_le_bytes());
         record.extend(sum(packed).to_le_bytes());
-        record.resize(HEADER, 0);
+        // Время кадра — под суммой, как и точки: с чужим концом одна маска стояла бы весь ролик.
+        record.extend(sum(&record).to_le_bytes());
+        debug_assert_eq!(record.len(), HEADER);
         record.extend(packed);
         self.file.write_all(&record)?;
         self.index.catch_up(&self.file)
@@ -548,185 +601,5 @@ fn output_error(path: &Path, error: &io::Error) -> EngineError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::range;
-    use std::cell::{Cell, RefCell};
-
-    fn path(name: &str) -> PathBuf {
-        let own = format!("fasticreator-cutout-{name}-{}", std::process::id());
-        let path = std::env::temp_dir().join(own);
-        let _ = std::fs::remove_file(&path);
-        path
-    }
-
-    /// Круг с мягким краем; размер на восемь не делится.
-    fn circle(middle: f64) -> Cover {
-        let (width, height) = (45, 27);
-        let points = (0..width * height).map(|place| {
-            let (x, y) = (f64::from(place % width), f64::from(place / width));
-            let far = (x - middle).hypot(y - 13.0);
-            ((9.0 - far) * 80.0).clamp(0.0, 255.0) as u8
-        });
-        Cover {
-            width,
-            height,
-            points: points.collect(),
-        }
-    }
-
-    #[test]
-    fn a_cover_survives_packing_to_the_last_point() {
-        for cover in [circle(4.0), circle(22.0), circle(44.0), circle(500.0)] {
-            let packed = cover.pack();
-            assert_eq!(Cover::unpack(45, 27, &packed), Some(cover));
-        }
-        let packed = circle(22.0).pack();
-        assert!(packed.len() < 45 * 27);
-        assert_eq!(Cover::unpack(45, 27, &packed[..packed.len() - 1]), None);
-        assert_eq!(Cover::unpack(45, 27, &[]), None);
-    }
-
-    #[test]
-    fn frames_are_seen_while_the_film_is_still_written() {
-        let path = path("live");
-        assert!(OpenFilm::open(&path).is_none());
-        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
-        let mut film = OpenFilm::open(&path).unwrap();
-        let moment = |seconds| range(seconds, 9.0).start;
-        assert_eq!(film.cover_at(moment(1.0)), Ok(None));
-        // Кадры приходят от середины в обе стороны.
-        writer.add(range(1.0, 1.5), &circle(10.0)).unwrap();
-        writer.add(range(0.5, 1.0), &circle(5.0)).unwrap();
-        assert!(film.catch_up());
-        assert_eq!(film.cover_at(moment(1.2)), Ok(Some(circle(10.0))));
-        assert_eq!(film.seen_at(moment(0.7)), Some(range(0.5, 1.0)));
-        // Дырка — это «ещё не готово», а не соседний кадр.
-        assert_eq!(film.cover_at(moment(1.5)), Ok(None));
-        assert_eq!(film.cover_at(moment(0.2)), Ok(None));
-        assert!(film.covers(range(0.6, 1.5)) && !film.covers(range(0.6, 1.6)));
-        // Второй раз тот же кадр: виден новый.
-        writer.add(range(1.0, 1.5), &circle(30.0)).unwrap();
-        assert!(film.catch_up());
-        assert_eq!(film.cover_at(moment(1.0)), Ok(Some(circle(30.0))));
-        // Файл кончился с обеих сторон.
-        writer.stretch(moment(1.0), AFTER_ALL).unwrap();
-        writer.stretch(moment(0.5), BEFORE_ALL).unwrap();
-        assert!(film.catch_up());
-        assert!(film.covers(range(0.0, 1000.0)));
-        assert_eq!(film.cover_at(moment(0.0)), Ok(Some(circle(5.0))));
-        assert_eq!(film.cover_at(moment(0.6)), Ok(Some(circle(5.0))));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// Пишет кто-то один, и остальные его ждут: отпустил — берутся сами. Не отпускает — ждут не вечно, а кому плёнка больше не нужна, уходит сразу.
-    #[test]
-    fn a_film_is_waited_for_but_not_forever() {
-        let path = path("busy");
-        let busy = || Some(EngineError::FilmBusy(path.clone()));
-        let within = |patience, is_wanted: IsWanted<'_>| {
-            FilmWriter::open_within(&path, is_wanted, Duration::from_millis(patience))
-        };
-        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
-        writer.add(range(0.0, 1.0), &circle(10.0)).unwrap();
-        assert_eq!(within(0, &|| true).err(), busy());
-        assert_eq!(within(50, &|| true).err(), busy());
-        let left = within(60_000, &|| false).err();
-        assert_eq!(left, Some(EngineError::Cancelled));
-        // Работу отложили надолго, а срок у того, кто держит, свой: паузу в него не считают.
-        let asked = Cell::new(0);
-        let slow = || {
-            asked.set(asked.get() + 1);
-            std::thread::sleep(Duration::from_millis(60));
-            true
-        };
-        assert_eq!(within(50, &slow).err(), busy());
-        assert!(asked.get() > 1, "пауза съела весь срок");
-
-        let mut held = Some(writer);
-        let asked = Cell::new(0);
-        let lets_go = || {
-            asked.set(asked.get() + 1);
-            if asked.get() == 3 {
-                held.take();
-            }
-            true
-        };
-        let lets_go = RefCell::new(lets_go);
-        let next = within(60_000, &|| (lets_go.borrow_mut())()).unwrap();
-        assert!(next.covers(range(0.0, 1.0)), "готовое осталось");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    /// Испортился один кадр: читателю он ошибка, а не дырка, соседние целы, и файл никто не трогает. Кто сверил плёнку, тот о нём забыл, а переписанный снова виден.
-    #[test]
-    fn a_spoiled_frame_is_told_from_a_missing_one_and_written_again() {
-        let path = path("spoiled");
-        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
-        for second in 0..3 {
-            let seen = range(f64::from(second), f64::from(second + 1));
-            writer.add(seen, &circle(10.0)).unwrap();
-        }
-        let length = circle(10.0).pack().len() + HEADER;
-        let spoiled = MARK.len() + length + HEADER + 5;
-        writer.file.write_all_at(&[77, 78], spoiled as u64).unwrap();
-        let moment = |second: f64| range(second, 9.0).start;
-        let mut film = OpenFilm::open(&path).unwrap();
-        let damaged = Err(EngineError::FilmDamaged(path.clone()));
-        assert_eq!(film.cover_at(moment(1.5)), damaged);
-        assert_eq!(film.cover_at(moment(0.5)), Ok(Some(circle(10.0))));
-        assert!(path.exists());
-        // Оглавлению порча не видна.
-        assert!(film.covers(range(0.0, 3.0)));
-        let left = film.forget_damaged(range(0.0, 3.0), &|| false).err();
-        assert_eq!(left, Some(EngineError::Cancelled));
-        assert_eq!(
-            film.forget_damaged(range(2.1, 3.0), &|| true)
-                .unwrap()
-                .len(),
-            0
-        );
-        let found = film.forget_damaged(range(0.0, 3.0), &|| true).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(film.cover_at(moment(1.5)), Ok(None));
-        assert!(!film.covers(range(0.0, 3.0)) && film.covers(range(2.0, 3.0)));
-
-        writer.forget(&found);
-        assert!(!writer.has(moment(1.5)));
-        writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
-        writer.forget(&found);
-        assert!(writer.has(moment(1.5)), "переписанный — уже другой");
-        assert!(film.catch_up());
-        assert_eq!(film.cover_at(moment(1.5)), Ok(Some(circle(20.0))));
-        let mut fresh = OpenFilm::open(&path).unwrap();
-        let found = fresh.forget_damaged(range(0.0, 3.0), &|| true).unwrap();
-        assert!(found.is_empty(), "прежний больше не виден");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn work_goes_on_after_a_crash_in_the_middle_of_a_frame() {
-        let path = path("crash");
-        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
-        writer.add(range(0.0, 1.0), &circle(10.0)).unwrap();
-        writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
-        drop(writer);
-        let whole = std::fs::metadata(&path).unwrap().len();
-        let file = File::options().write(true).open(&path).unwrap();
-        file.set_len(whole - 5).unwrap();
-        let film = OpenFilm::open(&path).unwrap();
-        assert!(film.covers(range(0.0, 1.0)) && !film.covers(range(0.0, 1.1)));
-        let mut writer = FilmWriter::open(&path, &|| true).unwrap();
-        assert!(writer.has(range(0.5, 1.0).start) && !writer.has(range(1.5, 2.0).start));
-        writer.add(range(1.0, 2.0), &circle(20.0)).unwrap();
-        assert!(writer.covers(range(0.0, 2.0)));
-        drop(writer);
-        // Чужой или испорченный файл: читать нечего, писать начинаем заново.
-        std::fs::write(&path, b"something else entirely").unwrap();
-        assert!(OpenFilm::open(&path).is_none());
-        assert!(path.exists(), "убирает её только тот, кто пишет");
-        let writer = FilmWriter::open(&path, &|| true).unwrap();
-        assert!(!writer.has(range(0.5, 1.0).start));
-        std::fs::remove_file(path).unwrap();
-    }
-}
+#[path = "film_tests.rs"]
+mod tests;

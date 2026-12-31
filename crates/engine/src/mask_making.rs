@@ -21,10 +21,12 @@ use media_engine::{
     cutouts::{self, SeenShape},
     denoise::NoiseLook,
     detail::DetailLook,
+    error::EngineError,
     smooth::SmoothLook,
-    time::MediaTime,
-    timeline::{Cutout, ShownTakes, Takes, VeilNeed},
+    time::{FrameRate, MediaRange, MediaTime},
+    timeline::{Cutout, ShownTakes, Takes, Timeline, VeilNeed},
 };
+use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 
 /// Предметы вырезают из исходных кадров: как те чистят и сглаживают, на маски не влияет, и подойдёт любой ответ.
@@ -73,26 +75,91 @@ pub fn masks_shown(
     offline: &HashSet<MediaId>,
     recipe: &CutoutRecipe,
 ) -> Result<ShownMasks, String> {
-    let plan = PlaybackPlan::snapshot_with(project, knowledge, None)
-        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-    let shelves = shelves_for(recipe);
-    // Ни звук, ни проверка эффектов на накидки не влияют, а маска непроверенного эффекта досчитается зря, но верно.
-    let (automation, permits) = (SoundAutomation::default(), EffectPermits::default());
-    let timeline = build_timeline(&plan, offline, &automation, &shelves, &permits);
+    let timeline = montage_of_masks(project, knowledge, offline, recipe)?;
     Ok(ShownMasks {
         cutouts: timeline.takes_to_make(),
         veils: timeline.veils_to_make(),
     })
 }
 
-/// Отказ готовому файлу: на клипе с этим номером предмет вырезан не весь. Клип называют по имени, в каком бы монтаже он ни лежал.
-pub fn not_cut_out(project: &Project, number: u64) -> EngineRefusal {
-    let mut clips = project.sequences().flat_map(|(_, montage)| montage.clips());
-    let clip = clips.find(|clip| clip.id().value() == number);
-    let name = clip.map_or_else(|| format!("clip {number}"), |clip| clip.name().to_owned());
-    EngineRefusal::NotCutOut {
-        clip: name,
-        number: Some(number),
+/// Часть монтажа, которая ляжет в файл.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilmPart {
+    start_ticks: i64,
+    end_ticks: i64,
+    /// Кадров в секунду у файла, дробью: у него бывает своя частота.
+    frame_rate: [u32; 2],
+}
+
+impl FilmPart {
+    pub const fn new(range: MediaRange, frame_rate: FrameRate) -> Self {
+        Self {
+            start_ticks: range.start.ticks(),
+            end_ticks: range.end.ticks(),
+            frame_rate: [frame_rate.numerator, frame_rate.denominator],
+        }
+    }
+}
+
+/// То же, но только ради части, которая ляжет в файл.
+pub fn masks_shown_in(
+    part: FilmPart,
+    project: &Project,
+    knowledge: &Knowledge,
+    offline: &HashSet<MediaId>,
+    recipe: &CutoutRecipe,
+) -> Result<ShownMasks, String> {
+    let timeline = montage_of_masks(project, knowledge, offline, recipe)?;
+    let [numerator, denominator] = part.frame_rate;
+    let rate = FrameRate {
+        numerator,
+        denominator,
+    };
+    let [start, end] = [part.start_ticks, part.end_ticks].map(MediaTime::from_ticks);
+    let range = MediaRange::new(start, end);
+    Ok(ShownMasks {
+        cutouts: timeline.takes_within(range, rate),
+        veils: timeline.veils_within(range, rate),
+    })
+}
+
+fn montage_of_masks(
+    project: &Project,
+    knowledge: &Knowledge,
+    offline: &HashSet<MediaId>,
+    recipe: &CutoutRecipe,
+) -> Result<Timeline, String> {
+    let plan = PlaybackPlan::snapshot_with(project, knowledge, None)
+        .map_err(|error| format!("The project cannot be read: {error:?}"))?;
+    let shelves = shelves_for(recipe);
+    // Ни звук, ни проверка эффектов на накидки не влияют, а маска непроверенного эффекта досчитается зря, но верно.
+    let (automation, permits) = (SoundAutomation::default(), EffectPermits::default());
+    Ok(build_timeline(
+        &plan,
+        offline,
+        &automation,
+        &shelves,
+        &permits,
+    ))
+}
+
+/// Отказ готовому файлу словами человека: клип, из-за которого он не вышел, зовут по имени, в каком бы монтаже он ни лежал.
+pub fn refusal_in(project: &Project, error: &EngineError) -> EngineRefusal {
+    let named = |number: u64| {
+        let mut clips = project.sequences().flat_map(|(_, montage)| montage.clips());
+        let clip = clips.find(|clip| clip.id().value() == number);
+        clip.map_or_else(|| format!("clip {number}"), |clip| clip.name().to_owned())
+    };
+    match error {
+        EngineError::NotCutOut { clip } => EngineRefusal::NotCutOut {
+            clip: named(*clip),
+            number: Some(*clip),
+        },
+        EngineError::NotCovered { clip } => EngineRefusal::NotCovered {
+            clip: named(*clip),
+            number: Some(*clip),
+        },
+        other => other.into(),
     }
 }
 
@@ -167,7 +234,6 @@ pub mod fake {
     use super::*;
     use media_engine::{
         cutouts::Manner,
-        error::EngineError,
         timeline::{CutoutNeed, Veil},
     };
     use std::sync::{Mutex, MutexGuard};

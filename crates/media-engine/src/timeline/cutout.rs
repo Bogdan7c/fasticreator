@@ -348,7 +348,12 @@ pub struct ShownTakes {
 }
 
 impl ShownTakes {
-    fn note(found: &mut Vec<Self>, takes: Takes, span: MediaRange, frame_rate: FrameRate) {
+    pub(super) fn note(
+        found: &mut Vec<Self>,
+        takes: Takes,
+        span: MediaRange,
+        frame_rate: FrameRate,
+    ) {
         let mut known = found.iter_mut();
         let known = known.find(|own| own.takes == takes && own.frame_rate == frame_rate);
         match known {
@@ -438,16 +443,23 @@ impl Timeline {
     ) -> MediaRange {
         let seen = track.seen_range(clip);
         let spare = spare_around(self.frame_rate);
-        let moment = |at: MediaTime| segment.source_time(at.saturating_sub(clip.range.start));
+        let shown = MediaRange::new(
+            seen.start.saturating_sub(spare),
+            seen.end.saturating_add(spare),
+        );
+        segment.part_shown(clip.range.start, shown)
+    }
+}
+
+impl MediaSegment {
+    /// Какую часть файла показывает клип с началом `start`, пока идёт отрезок монтажа `shown`.
+    pub(super) fn part_shown(&self, start: MediaTime, shown: MediaRange) -> MediaRange {
         // Скорость клипа меняется, но идёт он всегда в одну сторону.
-        let ends = [
-            moment(seen.start.saturating_sub(spare)),
-            moment(seen.end.saturating_add(spare)),
-        ];
-        let start = ends[0].min(ends[1]).max(MediaTime::ZERO);
+        let ends = [shown.start, shown.end].map(|at| self.source_time(at.saturating_sub(start)));
+        let first = ends[0].min(ends[1]).max(MediaTime::ZERO);
         // У стоп-кадра отрезок пуст, а кадр в нём есть.
-        let least = start.saturating_add(MediaTime::from_ticks(1));
-        MediaRange::new(start, ends[0].max(ends[1]).max(least))
+        let least = first.saturating_add(MediaTime::from_ticks(1));
+        MediaRange::new(first, ends[0].max(ends[1]).max(least))
     }
 }
 

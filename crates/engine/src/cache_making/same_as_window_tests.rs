@@ -7,6 +7,7 @@ use crate::{
     automation::SoundAutomation,
     cutouts::CutoutRecipe,
     effect_permits::EffectPermits,
+    mask_making::{FilmPart, ShownMasks, masks_shown, masks_shown_in},
     model::{
         detail::DetailCare,
         mask::{ClueSide, MaskObject, MaskOwner, MaskTemplate, ObjectClue, ObjectEdge},
@@ -24,7 +25,8 @@ use crate::{
 };
 use media_engine::{
     stacks::Survey,
-    timeline::{CutoutNeed, Timeline},
+    time::{MediaRange, MediaTime},
+    timeline::{CutoutNeed, ShownTakes, Timeline},
 };
 use std::sync::Arc;
 
@@ -74,6 +76,41 @@ pub(crate) fn every_choice_reaches_the_helper(
         // Закреплённая физика и настройки звука на этом монтаже не видны. Словами сверяются все полки, в том числе будущие.
         assert_eq!(format!("{shelves:?}"), format!("{window:?}"), "{choice}");
     }
+}
+
+/// Файл короче монтажа ждёт и сверяет только свой кусок маски, а целому файлу нужно ровно то же, что окну.
+#[test]
+fn a_short_film_asks_only_for_its_own_part_of_a_mask() {
+    let folder = TempDir::new("short-film-masks");
+    let project = improved_everywhere(&folder);
+    let (knowledge, recipe) = (Knowledge::default(), CutoutRecipe::default());
+    let offline = std::collections::HashSet::new();
+    let span = |shown: ShownMasks| {
+        let needs: Vec<_> = shown.cutouts.iter().flat_map(ShownTakes::needs).collect();
+        let [need] = &needs[..] else {
+            panic!("предмет один");
+        };
+        need.span
+    };
+    let film = |from: f64, to: f64| {
+        let [from, to] = [from, to].map(MediaTime::from_secs_f64);
+        let rate = media_engine::time::FrameRate {
+            numerator: 30,
+            denominator: 1,
+        };
+        let part = FilmPart::new(MediaRange::new(from, to), rate);
+        span(masks_shown_in(part, &project, &knowledge, &offline, &recipe).unwrap())
+    };
+    let window = span(masks_shown(&project, &knowledge, &offline, &recipe).unwrap());
+    assert_eq!(film(0.0, 2.0), window);
+    // Клип замедлен вдвое: секунда монтажа — полсекунды файла, а запас по краям — четыре кадра монтажа.
+    let part = film(1.0, 1.5);
+    let near = |at: MediaTime, wanted: f64| (at.as_secs_f64() - wanted).abs() < 1e-3;
+    let spare = 4.0 / 30.0 / 2.0;
+    assert!(
+        near(part.start, 0.5 - spare) && near(part.end, 0.75 + spare),
+        "{part:?}"
+    );
 }
 
 /// Замедленный клип с вырезанным предметом, которому убирают шум и прибавляют детали.

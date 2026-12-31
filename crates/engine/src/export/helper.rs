@@ -6,7 +6,7 @@ use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
 use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
-use crate::mask_making::not_cut_out;
+use crate::mask_making::{FilmPart, refusal_in};
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
 use crate::model::project::Project;
@@ -269,9 +269,9 @@ fn write_down(
     }
     written.map_err(|error| match error {
         // Номер клипа человеку ничего не говорит.
-        EngineError::NotCutOut { clip } => {
+        EngineError::NotCutOut { .. } | EngineError::NotCovered { .. } => {
             eprintln!("export: {error}");
-            Stop::Failed(HelperFailure::Engine(not_cut_out(project, clip)))
+            Stop::Failed(refusal_in(project, &error).into())
         }
         error => error.into(),
     })
@@ -372,13 +372,18 @@ fn prepare(
     };
     let mut spent = 0.0;
     let (ready, _) = known();
+    let ExportSettings {
+        range, frame_rate, ..
+    } = settings(task);
+    let part = FilmPart::new(range, frame_rate);
     let montage = CacheTask::Montage {
         project: task.project.clone(),
+        part,
         recipe: task.recipe.clone(),
     };
     let lacks = |ready| {
         let is_wanted = || !control.cancel.load(Ordering::Relaxed);
-        let lacks = lacks_masks(project, ready, &task.recipe, &is_wanted)?;
+        let lacks = lacks_masks(part, project, ready, &task.recipe, &is_wanted)?;
         lacks.ok_or(Stop::Cancelled)
     };
     if ready.len() < needs.len() || lacks(ready)? {

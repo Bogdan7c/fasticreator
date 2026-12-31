@@ -13,7 +13,7 @@ use crate::{
     file_paces::{FileNote, FilePaces},
     format_trials::{FormatTrials, Verdict},
     helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line},
-    mask_making::{clip_cut_by, not_cut_out},
+    mask_making::{FilmPart, clip_cut_by, refusal_in},
     model::project::Project,
     project_file, recipe_check,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
@@ -31,7 +31,7 @@ use media_engine::{
     steady::{make_edges, steady_now},
     time::MediaTime,
     timeline::RetouchShelves,
-    veils::make_now,
+    veils::{self, make_now},
 };
 use std::{
     cell::RefCell,
@@ -201,10 +201,14 @@ fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
             let cancel = &orders.is_cancelled;
             make_proxy(&gpu, &shelf, part, recipe, cancel, &mut report).map_err(recipe_failure)
         }
-        CacheTask::Montage { project, recipe } => {
+        CacheTask::Montage {
+            project,
+            part,
+            recipe,
+        } => {
             let project = project_file::decode(project.as_bytes())
                 .map_err(|error| format!("The project cannot be read: {error:?}"))?;
-            prepare(&gpu, project, recipe, orders, &mut report)
+            prepare(&gpu, (project, *part), recipe, orders, &mut report)
         }
     }
 }
@@ -307,7 +311,7 @@ fn weigh_file(gpu: &Gpu, source: &Path, from: MediaTime, orders: &Orders) -> Res
 /// Замеры движения камеры и накидки: всё, для чего экспорту пришлось бы декодировать заранее.
 fn prepare(
     gpu: &Gpu,
-    project: Project,
+    (project, part): (Project, FilmPart),
     recipe: &CutoutRecipe,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
@@ -325,7 +329,7 @@ fn prepare(
     let ready = ready.map(|(order, path)| (order, settled(path)));
     let ready: ReadyPaths = ready.collect();
     let is_wanted = || !cancel.load(Ordering::Relaxed);
-    let needs = masks_to_make(&project, ready, recipe, &is_wanted)?;
+    let needs = masks_to_make(part, &project, ready, recipe, &is_wanted)?;
     let needs = needs.ok_or(Failure::Cancelled)?;
     // Вырезать предмет дольше всего остального вместе взятого.
     let motion = if needs.cutouts.is_empty() {
@@ -338,8 +342,16 @@ fn prepare(
     } else {
         motion
     };
-    make_now(gpu, &needs.veils, cancel, &mut |done| {
+    let covered = make_now(gpu, &needs.veils, cancel, &mut |done| {
         report(motion + share * done);
+    });
+    covered.map_err(|veils::NotMade { need, error }| match error {
+        EngineError::Cancelled => error.into(),
+        error => {
+            eprintln!("cache: накидка не вышла: {error}");
+            let clip = needs.veils[need].clip;
+            named_in(&project, &EngineError::NotCovered { clip })
+        }
     })?;
     if needs.cutouts.is_empty() {
         return Ok(());
@@ -356,13 +368,17 @@ fn prepare(
         error => {
             eprintln!("cache: маска не вышла: {error}");
             let clip = clip_cut_by(&project, &needs.cutouts[need].cutout, recipe);
-            let clip = clip.map(|clip| not_cut_out(&project, clip));
             clip.map_or_else(
                 || error.into(),
-                |refusal| Failure::Broken(HelperFailure::Engine(refusal)),
+                |clip| named_in(&project, &EngineError::NotCutOut { clip }),
             )
         }
     })
+}
+
+/// Отказ, который называет клип по имени.
+fn named_in(project: &Project, error: &EngineError) -> Failure {
+    Failure::Broken(HelperFailure::Engine(refusal_in(project, error)))
 }
 
 fn send(message: &HelperMessage) -> Result<(), String> {

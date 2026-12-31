@@ -622,10 +622,16 @@ fn not_written(reason: &HelperFailure) -> Refusal {
             };
             match other {
                 // Имени клипа чужой программе не называют, а по номеру она его найдёт.
-                HelperFailure::Engine(EngineRefusal::NotCutOut {
-                    number: Some(number),
-                    ..
-                }) => failed.with("clip", ClipId::from_value(*number).name()),
+                HelperFailure::Engine(
+                    EngineRefusal::NotCutOut {
+                        number: Some(number),
+                        ..
+                    }
+                    | EngineRefusal::NotCovered {
+                        number: Some(number),
+                        ..
+                    },
+                ) => failed.with("clip", ClipId::from_value(*number).name()),
                 _ => failed,
             }
         }

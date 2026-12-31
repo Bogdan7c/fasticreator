@@ -277,21 +277,30 @@ impl Known {
     }
 }
 
-/// Плёнка, на которой есть этот момент. Её, возможно, ещё пишут.
-fn opened<'a>(
+/// Плёнка, дочитанная до этого момента, если он на ней уже есть. Её, возможно, ещё пишут.
+fn caught_up<'a>(
     film: &'a mut Option<OpenFilm>,
     path: &Path,
     moment: MediaTime,
-) -> Option<&'a OpenFilm> {
+) -> Option<&'a mut OpenFilm> {
     if film.is_none() {
         *film = OpenFilm::open(path);
     }
     let open = film.as_mut()?;
     if open.seen_at(moment).is_none() && !open.catch_up() {
         *film = None;
-        return None;
     }
-    film.as_ref().filter(|film| film.seen_at(moment).is_some())
+    film.as_mut()
+}
+
+/// Плёнка, на которой есть этот момент.
+fn opened<'a>(
+    film: &'a mut Option<OpenFilm>,
+    path: &Path,
+    moment: MediaTime,
+) -> Option<&'a OpenFilm> {
+    let film = caught_up(film, path, moment)?;
+    film.seen_at(moment).is_some().then_some(film)
 }
 
 /// Кадр с плёнки. Испорченный — всё равно что неготовый, но сам он уже не появится, и о нём говорят через `damaged`.
@@ -301,11 +310,10 @@ fn read(
     moment: MediaTime,
     damaged: &mut Option<PathBuf>,
 ) -> Option<(MediaRange, Cover)> {
-    opened(film, path, moment)?;
-    let open = film.as_mut()?;
+    let open = caught_up(film, path, moment)?;
     let found = match open.cover_at(moment) {
-        // Его могли уже посчитать заново: новый дописан в конец.
-        Err(_) if open.catch_up() => open.cover_at(moment),
+        // Его могли уже посчитать заново.
+        Err(_) if open.look_again() => open.cover_at(moment),
         found => found,
     };
     match found {

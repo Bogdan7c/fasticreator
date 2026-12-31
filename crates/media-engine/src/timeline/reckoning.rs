@@ -217,7 +217,7 @@ impl Timeline {
     }
 
     /// Какое время этого монтажа видно снаружи, пока клип `outer` показывает его в отрезке `seen`. `None` — монтаж там уже кончился.
-    fn shown_through(
+    pub(super) fn shown_through(
         &self,
         (outer, segment): (&VisualClip, &MediaSegment),
         seen: MediaRange,
