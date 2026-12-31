@@ -1,12 +1,12 @@
 //! Глубокий захват: снимки кадров и звука вокруг происшествия, рядом с его записями.
 //!
 //! ```text
-//! заказ ─► рисовальщик снимает в том же кадре ─► кадр показан ─► снимки ждут на видеокарте ─► поток съёмки читает их фоновой
+//! заказ ─► рисовальщик снимает в том же кадре ─► кадр показан ─► снимки ждут на видеокарте ─► поток снимков читает их фоновой
 //!          полосой ─► рекордер держит рядом с происшествием ─► отчёт, если человек попросит
 //! ```
 //!
 //! Включается только явно: рукой, просьбой программы с правом `read_deep` или бедой, на которую человек это разрешил. Пока
-//! никто не просил, заказа нет, рисовальщик ничего не снимает, а потока съёмки не существует.
+//! никто не просил, заказа нет, рисовальщик ничего не снимает, а потоков съёмки не существует.
 //!
 //! Кадр, звук и документ захвата не ждут. Не успели или не поместилось — снимка нет, и это посчитано и записано.
 //!
@@ -15,6 +15,7 @@
 //! | `desk` | Кого снимают и что держат наготове: решения без потоков и видеокарты |
 //! | `front` | Что из этих решений нужно окну на каждом кадре: лежит отдельно, чтобы показ не ждал |
 //! | `tape` | Когда нужна лента звука и кто за ней идёт |
+//! | `lane` | Кто читает снятое: у снимков и у звука потоки свои |
 //! | `guarded` | Замок, взятия которого проверки считают |
 //! | `describe` | Как прочесть снимок без программы |
 //! | `journal` | Что об этом говорит журнал |
@@ -23,6 +24,7 @@ mod desk;
 mod front;
 mod guarded;
 mod journal;
+mod lane;
 mod tape;
 #[cfg(test)]
 mod tests;
@@ -30,9 +32,10 @@ mod tests;
 pub use desk::{CaptureWish, FrameClient, Screen, Shows, Whose};
 pub use journal::{REFUSED, TAKEN};
 
-use desk::{Desk, Errand, Shown, Wanted};
+use desk::{Desk, Shown, Wanted};
 use front::Front;
 use guarded::Guarded;
+use lane::{Errand, Lane};
 use media_engine::snaps::{FrameSnaps, HeardSound, SnapOrder, SnapRefusal, Stretch};
 use recorder::{
     CapturePoint, CaptureRefused, Captured, Captures as Settings, FlightRecorder, FragmentId,
@@ -118,12 +121,19 @@ struct Shared {
     journal: Recorder,
     /// Что случится, пока заводят или удлиняют ленту звука: здесь проверка показывает кадры.
     #[cfg(test)]
-    while_making: Guarded<Option<Box<dyn FnOnce() + Send>>>,
+    while_making: Guarded<Interruption>,
+    /// Что случится посреди чтения снимка: здесь проверка изображает занятую видеокарту.
+    #[cfg(test)]
+    while_reading: Guarded<Interruption>,
 }
+
+#[cfg(test)]
+type Interruption = Option<Box<dyn FnOnce() + Send>>;
 
 #[derive(Default)]
 struct State {
-    is_working: bool,
+    /// Какие потоки съёмки сейчас есть.
+    working: BTreeSet<Lane>,
     is_closing: bool,
     wake: Option<Wake>,
 }
@@ -143,6 +153,8 @@ impl Captures {
             journal,
             #[cfg(test)]
             while_making: Guarded::default(),
+            #[cfg(test)]
+            while_reading: Guarded::default(),
         });
         // Стол мог решить что-то уже по одним настройкам.
         shared.change(|_, _| {});
@@ -294,8 +306,8 @@ impl WeakCaptures {
 struct Decided<Answer> {
     answer: Answer,
     is_order_new: bool,
-    /// Есть ли дело потоку съёмки.
-    has_work: bool,
+    /// Каким потокам съёмки есть что делать.
+    work: [Option<Lane>; Lane::ALL.len()],
 }
 
 /// Что потоку съёмки делать дальше.
@@ -309,7 +321,7 @@ impl Shared {
         self.change(|desk, now| desk.begin(fragment, fired, now, wish));
     }
 
-    /// Меняет стол, а потом зовёт тех, кому после этого есть что делать: поток съёмки и окно, которое на паузе спит и нового заказа
+    /// Меняет стол, а потом зовёт тех, кому после этого есть что делать: потоки съёмки и окно, которое на паузе спит и нового заказа
     /// само не увидит.
     fn change(self: &Arc<Self>, change: impl FnOnce(&mut Desk, Moment)) {
         let now = self.journal.now();
@@ -326,7 +338,7 @@ impl Shared {
         // Пока ходили за одной лентой, её могли попросить ещё длиннее.
         while let Some(wanted) = decided.answer.take() {
             #[cfg(test)]
-            self.act_while_making();
+            interrupt(&self.while_making);
             let made = wanted.make();
             decided = self.decide(|desk| {
                 desk.give_tape(made);
@@ -334,8 +346,8 @@ impl Shared {
             });
             is_order_new |= decided.is_order_new;
         }
-        if decided.has_work {
-            self.work();
+        for lane in decided.work.into_iter().flatten() {
+            self.work(lane);
         }
         if is_order_new {
             self.wake();
@@ -347,22 +359,14 @@ impl Shared {
         let mut desk = self.desk.lock();
         let answer = decide(&mut desk);
         let published = self.front.publish(&desk);
-        let has_work = desk.has_work();
+        let work = Lane::ALL.map(|lane| desk.has_work(lane).then_some(lane));
         let spent = desk.take_spent();
         drop(desk);
         drop((spent, published.former));
         Decided {
             answer,
             is_order_new: published.is_order_new,
-            has_work,
-        }
-    }
-
-    #[cfg(test)]
-    fn act_while_making(&self) {
-        let act = self.while_making.lock().take();
-        if let Some(act) = act {
-            act();
+            work,
         }
     }
 
@@ -374,18 +378,20 @@ impl Shared {
     }
 
     /// Зовёт поток съёмки, а если его ещё нет — заводит.
-    fn work(self: &Arc<Self>) {
+    fn work(self: &Arc<Self>, lane: Lane) {
         let mut state = self.state.lock();
         if state.is_closing {
             return;
         }
-        if !state.is_working {
+        if !state.working.contains(&lane) {
             let own = Arc::clone(self);
             let started = thread::Builder::new()
-                .name("black-box-captures".into())
-                .spawn(move || own.serve());
+                .name(lane.thread_name().into())
+                .spawn(move || own.serve(lane));
             match started {
-                Ok(_) => state.is_working = true,
+                Ok(_) => {
+                    state.working.insert(lane);
+                }
                 Err(error) => eprintln!("black box: съёмка не началась: {error}"),
             }
         }
@@ -393,22 +399,23 @@ impl Shared {
         self.moved.notify_all();
     }
 
-    /// Читает снимки и отдаёт их рекордеру. Поток уходит, когда снимать больше нечего. Упав, он бросает начатое, но не себя: иначе
+    /// Читает снятое и отдаёт его рекордеру. Поток уходит, когда читать больше нечего. Упав, он бросает начатое, но не себя: иначе
     /// съёмок не было бы до перезапуска программы, а окно писало бы, что они идут.
-    fn serve(&self) {
+    fn serve(&self, lane: Lane) {
         loop {
-            match catch_unwind(AssertUnwindSafe(|| self.do_next())) {
+            match catch_unwind(AssertUnwindSafe(|| self.do_next(lane))) {
                 Ok(ServeNext::GoOn) => {}
                 Ok(ServeNext::Leave) => return,
                 Err(_) => {
                     eprintln!("black box: съёмка упала, начатое брошено");
-                    self.decide(Desk::abandon);
+                    let now = self.journal.now();
+                    self.decide(|desk| desk.abandon(lane, now));
                 }
             }
         }
     }
 
-    fn do_next(&self) -> ServeNext {
+    fn do_next(&self, lane: Lane) -> ServeNext {
         let mut desk = self.desk.lock();
         desk.settle(self.journal.now());
         let published = self.front.publish(&desk);
@@ -418,17 +425,20 @@ impl Shared {
             drop((spent, published));
             return ServeNext::GoOn;
         }
-        if let Some(errand) = desk.errands.pop_front() {
+        if let Some(errand) = desk.next_errand(lane) {
             let window = desk.sound_window();
-            desk.is_reading = true;
+            let are_frames = lane == Lane::Frames;
+            desk.is_reading |= are_frames;
             drop(desk);
             self.fulfil(errand, window);
-            self.desk.lock().is_reading = false;
+            if are_frames {
+                self.desk.lock().is_reading = false;
+            }
             return ServeNext::GoOn;
         }
-        let Some(deadline) = desk.next_deadline() else {
+        let Some(deadline) = desk.next_deadline(lane) else {
             // Знак «потока нет» подаётся под тем же замком, под которым кладут работу: потерять её нельзя.
-            self.state.lock().is_working = false;
+            self.state.lock().working.remove(&lane);
             return ServeNext::Leave;
         };
         let left = deadline.since(self.journal.now()).unwrap_or_default();
@@ -461,6 +471,8 @@ impl Shared {
 
     fn keep_frame(&self, shown: &Shown, of: &[Wanted]) {
         let snaps = &shown.snaps;
+        #[cfg(test)]
+        interrupt(&self.while_reading);
         let read = match snaps.read() {
             Ok(read) => read,
             Err(error) => {
@@ -489,6 +501,14 @@ impl Shared {
             Ok(()) => journal::taken(point, bytes, frame),
             Err(why) => self.desk.lock().refuse(point, why.into(), frame),
         }
+    }
+}
+
+#[cfg(test)]
+fn interrupt(with: &Guarded<Interruption>) {
+    let act = with.lock().take();
+    if let Some(act) = act {
+        act();
     }
 }
 
@@ -540,7 +560,7 @@ impl Captures {
                     let desk = shared.desk.lock();
                     desk.errands.is_empty() && desk.shots() == 0
                 };
-                is_idle && !shared.state.lock().is_working
+                is_idle && shared.state.lock().working.is_empty()
             });
             if is_done {
                 return true;

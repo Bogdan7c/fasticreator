@@ -1,6 +1,7 @@
 //! Звук вокруг беды: вырезан по времени, не склеен через паузу и прочитан не под чужим замком.
 use super::*;
 use media_engine::snaps::{SnapRoom, SoundTape, TapeFormat};
+use std::sync::mpsc;
 
 const RUN: u64 = 1;
 /// Сто отсчётов в секунду, один канал: число отсчёта — его номер.
@@ -105,7 +106,7 @@ fn sound_that_went_to_the_card_is_captured_with_the_trouble() {
     assert_eq!(captured[0].title, title);
 }
 
-/// Съёмку кончает поток окна, а копирует ленту поток съёмки: под замком стола остаётся только ссылка на неё.
+/// Съёмку кончает поток окна, а копирует ленту поток, который читает звук: под замком стола остаётся только ссылка на неё.
 #[test]
 fn the_window_does_not_copy_the_tape() {
     let bench = ready();
@@ -139,13 +140,7 @@ fn the_sound_does_not_wait_for_the_frames() {
         let order = captures.order().unwrap();
         let tape = order.sound.clone().unwrap();
         tape.hear(&vec![0.25; 9600], RUN, STEREO, Instant::now());
-        let witness = bench.black_box.witness();
-        let is_sound = |piece: &Captured| piece.note.point == CapturePoint::Sound;
-        let deadline = Instant::now() + PATIENCE;
-        while !witness.captured(asked).unwrap().iter().any(is_sound) {
-            assert!(Instant::now() < deadline, "звука нет");
-            thread::sleep(Duration::from_millis(2));
-        }
+        wait_for_sound(&bench, asked);
         assert_eq!(captures.status().taking, 1, "звук ждал кадров");
         assert!(Arc::ptr_eq(&captures.order().unwrap(), &order));
         // Лента пошла дальше и о беде уже не помнит.
@@ -160,28 +155,57 @@ fn the_sound_does_not_wait_for_the_frames() {
     }
 }
 
-/// Звук читают раньше кадров, которые уже ждут чтения: видеокарта держит их сколько угодно, а лента тем временем пишется дальше.
+/// Видеокарта занята, и чтение первого же снимка стоит дольше, чем помнит лента. Звук беды цел: читают его не там, где ждут видеокарту. А
+/// кадры, когда она освободилась, дочитали.
 #[test]
-fn the_sound_is_read_before_the_waiting_frames() {
+fn the_sound_does_not_wait_for_a_busy_card() {
     let mut bench = Bench::new(settings(|own| {
         own.captures.enabled = true;
         own.captures.points = BTreeSet::from([CapturePoint::Frame, CapturePoint::Sound]);
+        own.captures.sound_before = Duration::from_millis(500);
+        own.captures.sound_after = Duration::from_millis(100);
     }));
+    let captures = bench.captures();
+    (0..2).for_each(|_| bench.show());
+    let tape = captures.order().unwrap().sound.clone().unwrap();
+    tape.hear(&vec![0.25; 9600], RUN, STEREO, Instant::now());
+    let (tell_begun, begun) = mpsc::channel();
+    let (free_the_card, is_card_free) = mpsc::channel::<()>();
+    *captures.0.as_ref().unwrap().while_reading.lock() = Some(Box::new(move || {
+        tell_begun.send(()).unwrap();
+        // Проверка упала — ждать больше некого.
+        let _ = is_card_free.recv();
+    }));
+    let asked = captures.ask(&CaptureWish::default()).unwrap();
+    begun.recv_timeout(PATIENCE).expect("снимок читают");
+    wait_for_sound(&bench, asked);
+    // За это время лента прошла много раз.
+    for _ in 0..100 {
+        tape.hear(&vec![0.75; 9600], RUN, STEREO, Instant::now());
+    }
     (0..3).for_each(|_| bench.show());
-    let shared = bench.captures().0.unwrap();
-    let mut desk = shared.desk.lock();
-    let now = shared.journal.now();
-    desk.begin(FragmentId(1), now, now, &CaptureWish::default());
-    desk.settle(now + RecorderSettings::default().captures.sound_after);
-    let left: Vec<_> = desk.errands.drain(..).collect();
-    assert!(
-        matches!(
-            left.as_slice(),
-            [Errand::Sound { .. }, Errand::Frame { .. }, ..]
-        ),
-        "поручений {}",
-        left.len()
-    );
+    let pictures = |captured: &[Captured]| captured.iter().filter(|piece| !is_sound(piece)).count();
+    let kept = bench.black_box.witness().captured(asked).unwrap();
+    assert_eq!(pictures(&kept), 0, "видеокарта ещё занята");
+    free_the_card.send(()).unwrap();
+    let captured = bench.captured(asked);
+    let sound: Vec<_> = captured.iter().filter(|piece| is_sound(piece)).collect();
+    assert_eq!((sound.len(), pictures(&captured)), (1, 5));
+    assert_eq!(sound[0].content[..4], 0.25_f32.to_le_bytes());
+}
+
+fn is_sound(piece: &Captured) -> bool {
+    piece.note.point == CapturePoint::Sound
+}
+
+/// Ждёт, пока звук этой беды окажется у рекордера, даже если сама съёмка ещё идёт.
+fn wait_for_sound(bench: &Bench, asked: FragmentId) {
+    let witness = bench.black_box.witness();
+    let deadline = Instant::now() + PATIENCE;
+    while !witness.captured(asked).unwrap().iter().any(is_sound) {
+        assert!(Instant::now() < deadline, "звука нет");
+        thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// Под ленту не хватило места: об этом сказано один раз, а кадры снимают и без звука.

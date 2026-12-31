@@ -10,6 +10,7 @@ use super::{
     describe::{point_of, snap_of},
     front::Seen,
     journal,
+    lane::{Errand, Lane},
     tape::{Hearing, Made, Tape, TapeOrder},
 };
 use media_engine::snaps::{FrameSnaps, SnapOrder, SnapRefusal, SnapRoom, SoundTape};
@@ -93,23 +94,6 @@ pub(super) struct Shown {
     pub snaps: Arc<FrameSnaps>,
     pub at: Moment,
     pub viewer: Viewer,
-}
-
-/// Что осталось сделать потоку съёмки.
-pub(super) enum Errand {
-    Frame {
-        shown: Shown,
-        of: Vec<Wanted>,
-    },
-    /// Ленту читает поток съёмки, а не тот, кто кончил съёмку: копировать её долго, а это бывает и поток окна.
-    Sound {
-        tape: Arc<SoundTape>,
-        of: FragmentId,
-        fired: Moment,
-    },
-    /// Поток съёмки падает: проверка смотрит, что будет дальше.
-    #[cfg(test)]
-    Crash,
 }
 
 /// Ради кого и что из кадра взять.
@@ -209,7 +193,7 @@ pub(super) struct Desk {
     tape: Tape,
     spent: Spent,
     pub errands: VecDeque<Errand>,
-    /// Поток съёмки читает взятое поручение: его снимки ещё занимают место.
+    /// Взятые снимки ещё читают: они занимают место.
     pub is_reading: bool,
     /// Сколько снимков не получилось и почему последний.
     pub refused: u64,
@@ -517,8 +501,7 @@ impl Desk {
             if shot.sound.is_due(now)
                 && let Some(tape) = self.tape.here()
             {
-                // Вперёд снимков: они на видеокарте подождут, а лента пишется дальше.
-                self.errands.push_front(Errand::Sound {
+                self.errands.push_back(Errand::Sound {
                     tape: Arc::clone(tape),
                     of: shot.wanted.fragment,
                     fired: shot.fired,
@@ -531,25 +514,48 @@ impl Desk {
         }
     }
 
-    /// Поток съёмки упал: начатое бросают. Продолжать с того же места нельзя, он упал бы снова.
-    pub fn abandon(&mut self) {
-        self.shots.clear();
-        self.spent.errands.append(&mut self.errands);
-        self.is_reading = false;
-        self.refuse(CapturePoint::Frame, Refusal::Crashed, FrameTrace::UNKNOWN);
+    /// Поток съёмки упал: начатое им бросают. Продолжать с того же места нельзя, он упал бы снова. Чужого это не касается.
+    pub fn abandon(&mut self, lane: Lane, now: Moment) {
+        for shot in &mut self.shots {
+            match lane {
+                Lane::Frames => shot.frames_left = 0,
+                Lane::Sound => shot.sound = Hearing::Taken,
+            }
+        }
+        while let Some(own) = self.next_errand(lane) {
+            self.spent.errands.push_back(own);
+        }
+        let point = match lane {
+            Lane::Frames => {
+                self.is_reading = false;
+                CapturePoint::Frame
+            }
+            Lane::Sound => CapturePoint::Sound,
+        };
+        self.refuse(point, Refusal::Crashed, FrameTrace::UNKNOWN);
+        self.settle(now);
         self.renew();
     }
 
-    /// Есть ли дело потоку съёмки: прочесть снятое или дождаться срока.
-    pub fn has_work(&self) -> bool {
-        !self.errands.is_empty() || self.next_deadline().is_some()
+    /// Что потоку прочесть сейчас.
+    pub fn next_errand(&mut self, lane: Lane) -> Option<Errand> {
+        let mut errands = self.errands.iter();
+        let place = errands.position(|errand| errand.lane() == lane)?;
+        self.errands.remove(place)
     }
 
-    /// Когда заглянуть снова, даже если кадров больше не будет.
-    pub fn next_deadline(&self) -> Option<Moment> {
-        let ends = self.shots.iter().map(|shot| {
-            let sound = shot.sound.deadline();
-            sound.map_or(shot.until, |until| until.min(shot.until))
+    /// Есть ли дело потоку съёмки: прочесть снятое или дождаться срока.
+    pub fn has_work(&self, lane: Lane) -> bool {
+        self.errands.iter().any(|errand| errand.lane() == lane)
+            || self.next_deadline(lane).is_some()
+    }
+
+    /// Когда потоку заглянуть снова, даже если за это время ничего не снимут.
+    pub fn next_deadline(&self, lane: Lane) -> Option<Moment> {
+        let shots = self.shots.iter();
+        let ends = shots.filter_map(|shot| match lane {
+            Lane::Frames => (shot.frames_left > 0).then_some(shot.until),
+            Lane::Sound => shot.sound.deadline(),
         });
         ends.min()
     }
