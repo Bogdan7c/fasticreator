@@ -69,7 +69,7 @@ use media_engine::{
     render::LayerIssue,
     smooth::SmoothShelf,
     snaps::FrameSnaps,
-    time::MediaTime,
+    time::{Frames, MediaTime},
     timeline::{PixelSize, Timeline},
 };
 use media_engine::{
@@ -846,19 +846,18 @@ impl PlaybackBridge {
         .collect()
     }
 
-    /// Досчитана ли физика до плейхеда. Сорвавшуюся не ждут: о ней говорит сам кадр.
+    /// Не хватает ли физики кадру под плейхедом. Сорвавшуюся не ждут: о ней говорит сам кадр. Спрашивают дважды за кадр окна, поэтому прошлое
+    /// монтажа здесь не обходят.
     fn awaits_physics(&self) -> bool {
         self.built.as_ref().is_some_and(|(montage, _)| {
-            let rate = montage.frame_rate;
-            let next = rate.frame_index(self.position) + 1;
-            !montage.is_known_until(rate.frame_start(next))
+            let shown = Frames::around(self.position, montage.frame_rate);
+            !montage.is_known_for(&shown)
         })
     }
 
     /// Кончился ли расчёт физики всего монтажа, чем бы он ни кончился.
     pub(super) fn is_physics_counted(&self) -> bool {
-        let montage = self.built.as_ref().map(|(montage, _)| montage);
-        montage.is_none_or(|own| own.is_known_until(own.duration))
+        self.physics().is_none_or(PhysicsWatch::is_counted)
     }
 
     /// Звучит ли под плейхедом голос, который ещё не вычистили. Спрашивают ту же очередь очистки, что и инспектор.
@@ -1106,13 +1105,14 @@ impl PlaybackBridge {
 
     /// Номера сбоев физики, из-за которых в этом монтаже стоят предметы.
     pub(super) fn physics_breaks(&self) -> impl Iterator<Item = u64> {
-        self.loaded.iter().flat_map(|loaded| {
-            let shown = self.built.iter();
-            shown.flat_map(|(timeline, _)| {
-                let watch = || PhysicsWatch::of_whole(timeline);
-                loaded.physics.get_or_init(watch).breaks()
-            })
-        })
+        self.physics().into_iter().flat_map(PhysicsWatch::breaks)
+    }
+
+    /// Расчёты, на которых стоит этот монтаж. Ради них его обходят один раз.
+    fn physics(&self) -> Option<&PhysicsWatch> {
+        let (loaded, (timeline, _)) = self.loaded.as_ref().zip(self.built.as_ref())?;
+        let watch = || PhysicsWatch::of_whole(timeline);
+        Some(loaded.physics.get_or_init(watch))
     }
 
     fn report(&mut self, error: EngineError) {

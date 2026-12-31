@@ -125,11 +125,10 @@ impl Found {
 }
 
 impl Timeline {
-    /// Известно ли всё, что рисуется до момента `at`.
-    pub fn is_known_until(&self, at: MediaTime) -> bool {
-        let shown = MediaRange::new(MediaTime::ZERO, at);
-        let frames = Frames::of_montage(shown, self.frame_rate);
-        self.picture_leans_on(&frames).iter().all(Leaning::is_done)
+    /// Хватит ли посчитанного, чтобы нарисовать эти кадры. О прошлом не спрашивают: кадру всё равно, что было до него, и ответ стоит
+    /// одинаково в любом месте монтажа.
+    pub fn is_known_for(&self, frames: &Frames) -> bool {
+        self.picture_leans_on(frames).iter().all(Leaning::is_done)
     }
 
     /// На какие расчёты опирается картинка этих кадров.

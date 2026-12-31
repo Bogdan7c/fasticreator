@@ -71,6 +71,11 @@ impl PhysicsWatch {
         Self::of_film(timeline, &frames, whole)
     }
 
+    /// Кончились ли все эти расчёты, чем бы они ни кончились.
+    pub fn is_counted(&self) -> bool {
+        self.0.iter().all(Leaning::is_done)
+    }
+
     /// Номера сбоев, из-за которых предметы стоят в то самое время, которое нужно. Отвечает сразу и сам расчёта не ждёт.
     pub fn breaks(&self) -> impl Iterator<Item = u64> {
         self.0.iter().filter_map(Leaning::broken)
