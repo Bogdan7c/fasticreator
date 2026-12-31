@@ -8,7 +8,7 @@ use crate::{
         project::{ClipSpec, GapPolicy, LinkPolicy, Place, Speed, TrackingEdit},
         settings::FrameSize,
         time::{TICKS_PER_SECOND, TimeRange},
-        tracking::Trust as SeenTrust,
+        tracking::{MotionPath, Trust as SeenTrust},
     },
     session::services::objects::{repair::REPAIR, search::SEARCH},
 };
@@ -594,7 +594,65 @@ fn a_repair_is_late_only_for_its_own_part() {
     assert_eq!(reason(&refused.unwrap_err()), "tracked_object.not_found");
 }
 
-/// Две починки одного предмета затёрли бы друг друга. Второй говорят, какая работа его уже чинит, а с нейросетей при этом хватает двух рук.
+/// Пока чинили, точки того же куска поправили рукой: границы у него прежние, рамка тоже, а путь уже другой. Рукой поставленное важнее найденного.
+#[test]
+fn points_put_by_hand_meanwhile_are_not_covered_by_a_repair() {
+    let (street, object) = Street::with_an_object();
+    let own = street.bench.document();
+    let own = own.tracked_objects().iter().next().unwrap();
+    let (id, path) = (own.id(), own.path().clone());
+    let job = street.repairs(put_back(&object));
+    let at = Time::try_from_secs_f64(7.5).unwrap();
+    let mut points = path.points().to_vec();
+    let by_hand = points.iter_mut().find(|point| point.from >= at).unwrap();
+    by_hand.pose.place.y = 0.3;
+    let mend = TrackingEdit::Mend {
+        object: id,
+        path: MotionPath::new(points).unwrap(),
+        checked: None,
+    };
+    street.bench.person(EditorCommand::EditTracking(mend));
+    street.mends();
+    assert_eq!(street.bench.ended(job), JobState::Outdated);
+    let after = street.bench.document();
+    let after = after.tracked_objects().get(id).unwrap().path().clone();
+    assert!((after.pose_at(at).place.y - 0.3).abs() < 1e-3);
+}
+
+/// Две починки одного предмета затёрли бы друг друга. Второй отказывают сразу, даже если первая ещё стоит в очереди, а кончилась первая — берутся снова.
+#[test]
+fn a_second_repair_of_the_same_object_is_refused_at_once() {
+    let (street, object) = Street::with_an_object();
+    let (owner, bench) = (street.bench.owner, &street.bench);
+    let refused = || {
+        let refusal = bench.acts(owner, REPAIR, put_back(&object)).unwrap_err();
+        assert_eq!(reason(&refusal), "tracking.repairing");
+        refusal
+    };
+    // Единственные руки заняты: починка ждёт очереди.
+    let search = street.searches(street.input());
+    let waiting = bench.orders(owner, REPAIR, put_back(&object));
+    refused();
+    let session = bench.host.session();
+    session.cancel_job(owner, waiting).unwrap();
+    bench.ended(waiting);
+    session.cancel_job(owner, search).unwrap();
+    bench.ended(search);
+    bench.quiet(SEARCH);
+
+    let job = street.repairs(put_back(&object));
+    assert_eq!(refused().details["job"], json!(job));
+    street.mends();
+    told(bench.ended(job));
+    let job = street.repairs(put_back(&object));
+    session.cancel_job(owner, job).unwrap();
+    bench.ended(job);
+    let job = street.repairs(put_back(&object));
+    street.mends();
+    told(bench.ended(job));
+}
+
+/// Две починки одного предмета затёрли бы друг друга. Рук хватило бы на обе, а чинит всё равно одна, и второй говорят какая.
 #[test]
 fn an_object_is_mended_by_one_work_at_a_time() {
     let tracker = FakeObjectTracking::default();
@@ -612,10 +670,8 @@ fn an_object_is_mended_by_one_work_at_a_time() {
     let first = street.repairs(put_back(object));
     let second = street
         .bench
-        .orders(street.bench.owner, REPAIR, put_back(object));
-    let JobState::Failed { refusal } = street.bench.ended(second) else {
-        panic!("вторую пустили");
-    };
+        .acts(street.bench.owner, REPAIR, put_back(object));
+    let refusal = second.unwrap_err();
     assert_eq!(reason(&refusal), "tracking.repairing");
     assert_eq!(refusal.details["job"], json!(first));
     street.mends();

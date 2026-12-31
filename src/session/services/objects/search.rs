@@ -324,7 +324,7 @@ impl Craft for Search {
             errand.profile,
             recognition.flatten(),
         );
-        let own_path = tools.objects.memory.paths.begin(underway.job(), sought);
+        let own_path = tools.objects.memory.paths.begin(underway.job());
         let seeking = Seeking {
             underway,
             path: &own_path,

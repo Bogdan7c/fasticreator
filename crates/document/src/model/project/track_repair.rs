@@ -4,8 +4,9 @@ use crate::model::{
     ids::{ClipId, MediaId, ObjectId},
     knowledge::Knowledge,
     time::{Time, TimeSpan},
-    tracking::{Beginning, MotionPath, Outline, Patch, Pose, Stretch, Trust},
+    tracking::{Beginning, MotionPath, Outline, Patch, PathPoint, Pose, Stretch, Trust},
 };
+use std::hash::{Hash, Hasher};
 
 /// Где чинят, словами файла: от монтажа здесь ничего уже нет.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,7 +37,40 @@ pub struct TrackRepair {
     pub is_placed: bool,
 }
 
+/// Что починка заменит: кадры пути вместе с соседними, по которым сходятся стыки, и какие из них человек уже проверил. Хеш — отпечаток до последнего бита.
+#[derive(Debug, PartialEq)]
+pub struct Replaced<'a> {
+    frames: &'a [PathPoint],
+    checked: Vec<Time>,
+}
+
+impl Hash for Replaced<'_> {
+    fn hash<Print: Hasher>(&self, print: &mut Print) {
+        for frame in self.frames {
+            frame.hash_exactly(print);
+        }
+        for moment in &self.checked {
+            moment.ticks().hash(print);
+        }
+    }
+}
+
 impl Project {
+    /// Прежний кусок пути на месте починки. Стал другим хоть один кадр — найденное ляжет уже не на то, что видел человек, когда просил. `None` — предмета нет.
+    pub fn replaced_by(&self, repair: &TrackRepair) -> Option<Replaced<'_>> {
+        let known = self.tracked_objects().get(repair.object)?;
+        let span = repair.stretch.span;
+        let checked = known.checked().iter().copied();
+        Some(Replaced {
+            frames: known
+                .path()
+                .points_within(known.path().with_neighbours(span)),
+            checked: checked
+                .filter(|at| span.start() <= *at && *at < span.end())
+                .collect(),
+        })
+    }
+
     /// Кадр файла в момент монтажа `at` и часть файла, которую клип показывает. `None` — предмета на клипе нет или клип в этот момент не на экране.
     fn watched_at(&self, clip: ClipId, object: ObjectId, at: Time) -> Option<(Time, TimeSpan)> {
         let clip = self.clip(clip).filter(|clip| self.is_trackable(clip))?;
@@ -176,11 +210,9 @@ mod tests {
     use crate::model::{
         keyframe::StyleParameter,
         mask::MaskVector,
-        tracking::{
-            PathPoint,
-            scene::{HIDDEN, OUTLINE, Scene, WIDTH, pose, seconds},
-        },
+        tracking::scene::{HIDDEN, OUTLINE, Scene, WIDTH, pose, seconds},
     };
+    use std::hash::DefaultHasher;
 
     /// Рамку предмета сцены поставили сюда, и место просят починить.
     fn repair_of(scene: &Scene, at: Time, moved: Pose) -> Option<TrackRepair> {
@@ -259,6 +291,41 @@ mod tests {
             .unwrap();
         assert!(scene.project.repaired_path(&repair, &found).is_none());
         assert!(repair_of(&scene, at, moved).is_none());
+    }
+
+    /// Заменяемое — это кадры самого куска и по одному с краёв. Правка любого из них меняет отпечаток, а кадры в стороне к починке не относятся.
+    #[test]
+    fn what_a_repair_replaces_is_known_to_a_frame() {
+        let scene = Scene::new();
+        let at = seconds(4.5);
+        let repair = repair_of(&scene, at, pose(4.5)).unwrap();
+        let print = |project: &Project| {
+            let mut print = DefaultHasher::new();
+            project.replaced_by(&repair).unwrap().hash(&mut print);
+            print.finish()
+        };
+        let before = print(&scene.project);
+        // Кадр `moved` сдвинули, кадр `checked` проверили.
+        let after = |moved: Option<f64>, checked: Option<f64>| {
+            let known = scene.project.tracked_objects().get(scene.object).unwrap();
+            let mut points = known.path().points().to_vec();
+            if let Some(moved) = moved {
+                let index = points.partition_point(|point| point.from < seconds(moved));
+                points[index].pose.place.y += 0.1;
+            }
+            let mend = super::super::TrackingEdit::Mend {
+                object: scene.object,
+                path: MotionPath::new(points).unwrap(),
+                checked: checked.map(seconds),
+            };
+            let mut project = scene.project.clone();
+            project.edit_tracking(mend, &Knowledge::default()).unwrap();
+            print(&project)
+        };
+        assert_eq!(after(Some(2.0), Some(2.0)), before, "в стороне");
+        assert_ne!(after(Some(4.5), None), before);
+        assert_ne!(after(Some(HIDDEN.end), None), before, "первый за куском");
+        assert_ne!(after(None, Some(4.5)), before, "кадр проверили");
     }
 
     #[test]

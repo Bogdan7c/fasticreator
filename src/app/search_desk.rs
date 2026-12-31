@@ -13,7 +13,7 @@ use crate::{
             DrawnBox, Follower, Place, Project, RepairSpot, TrackFor, TrackPlace, TrackRepair,
         },
         time::Time,
-        tracking::{Corners, MotionPath, Outline, WhenHidden},
+        tracking::{Corners, MotionPath, Outline, Pose, WhenHidden},
     },
     session::{
         services::objects::{
@@ -29,6 +29,7 @@ use protocol::{JobState, Value, VariantId};
 
 const NO_PICTURE: &str = "There is no video under the box. Draw it on the picture.";
 pub(super) const NO_FILE: &str = "The file of this clip is missing.";
+const CHANGED_MEANWHILE: &str = "This part of the path has changed meanwhile, so it was left alone. Press Track again to look for it anew.";
 const FOLLOWER_LEFT: &str = "The object is tracked, but there is nothing to attach to it anymore.";
 
 /// Что ищут и ради чего.
@@ -61,11 +62,11 @@ pub(super) enum Wish {
 }
 
 impl Wish {
-    /// По этой рамке служба помнит найденное.
-    fn sought(&self) -> Sought {
+    /// В какой ветке его ждут. Соседней до него дела нет, хотя предметы и клипы в ней под теми же номерами.
+    const fn variant(&self) -> VariantId {
         match self {
-            Self::Find(quest) => (&quest.place).into(),
-            Self::Mend(mending) => (&mending.repair).into(),
+            Self::Find(quest) => quest.seen_from.variant,
+            Self::Mend(mending) => mending.variant,
         }
     }
 
@@ -126,14 +127,14 @@ impl EditorApp {
             match self.controller.work_state(&awaited.work) {
                 JobState::Done { result } => match &awaited.wish {
                     Wish::Find(quest) => self.show_object_of(quest, result.as_ref()),
-                    Wish::Mend(_) => self.show_mended(),
+                    Wish::Mend(mending) => self.show_mended(mending),
                 },
                 JobState::Failed { refusal } => {
                     self.state.notify(self.controller.refusal_text(&refusal));
                 }
                 JobState::Outdated => match awaited.wish {
                     Wish::Find(quest) => self.search_again(awaited.number, quest),
-                    Wish::Mend(mending) => self.mend_again(awaited.number, &mending),
+                    Wish::Mend(mending) => self.leave_as_put(&mending),
                 },
                 // Остановил сам человек, отсюда или из общей полосы, либо убрали ветку: найденному лечь некуда.
                 JobState::Cancelled => {}
@@ -144,7 +145,7 @@ impl EditorApp {
                         awaited.share = progress.unwrap_or(awaited.share);
                     }
                     if has_news {
-                        awaited.path = self.path_seen(&awaited.wish).or(awaited.path);
+                        awaited.path = self.path_seen(&awaited).or(awaited.path);
                     }
                     self.searches.awaited.push(awaited);
                 }
@@ -154,23 +155,28 @@ impl EditorApp {
     }
 
     /// Что уже нашли. У починки это прежний путь, в который новый кусок уже вшит.
-    fn path_seen(&self, wish: &Wish) -> Option<MotionPath> {
-        let found = self.engine_ports.objects().paths().path(&wish.sought())?;
-        match wish {
+    fn path_seen(&self, awaited: &Awaited) -> Option<MotionPath> {
+        let paths = self.engine_ports.objects().paths();
+        let found = paths.path_of(awaited.work.job()?)?;
+        match &awaited.wish {
             Wish::Find(_) => Some(found),
-            Wish::Mend(mending) => {
+            // В соседней ветке путь у предмета свой. Пока смотрят её, показывать починку негде.
+            Wish::Mend(mending) if mending.variant == self.controller.variant() => {
                 let document = self.controller.document();
                 document.repaired_path(&mending.repair, &found)
             }
+            Wish::Mend(_) => None,
         }
     }
 
-    /// Что видят панели.
+    /// Что видят панели: только то, чего ждут в открытой ветке. Остальное видно в общей полосе работ.
     fn show_searches(&mut self) {
         let document = self.controller.document();
+        let variant = self.controller.variant();
         let mut names: Vec<String> = Vec::new();
         let mut searches = Vec::new();
-        for awaited in &self.searches.awaited {
+        let own = self.searches.awaited.iter();
+        for awaited in own.filter(|own| own.wish.variant() == variant) {
             let (number, share) = (awaited.number, awaited.share);
             let path = awaited.path.clone();
             searches.push(match &awaited.wish {
@@ -350,8 +356,8 @@ impl EditorApp {
 /// Починка пути, которую просит человек.
 #[derive(Debug, Clone)]
 pub(super) struct Mending {
-    /// Где чинят. По этому же просят и заново.
-    spot: RepairSpot,
+    /// Рамка, поставленная рукой: момент монтажа и место на его кадре.
+    moved: Option<(Time, Pose)>,
     /// Что для этого ищут: по нему найденное вшивают в прежний путь.
     repair: TrackRepair,
     variant: VariantId,
@@ -372,14 +378,8 @@ pub(super) struct AskedAt {
 
 impl EditorApp {
     /// Просит найти кусок пути заново. `false` — чинить нечего: предмета нет или рамка негодная.
-    pub(super) fn mend(&mut self, variant: VariantId, spot: RepairSpot, asked: AskedAt) -> bool {
-        let number = self.searches.next_number();
-        self.order_mending(number, variant, spot, asked)
-    }
-
-    fn order_mending(
+    pub(super) fn mend(
         &mut self,
-        number: u64,
         variant: VariantId,
         spot: RepairSpot,
         AskedAt { asked_by, host }: AskedAt,
@@ -397,7 +397,7 @@ impl EditorApp {
             return false;
         };
         let wish = Wish::Mend(Mending {
-            spot,
+            moved: self.state.track_tool.moved_anywhere(),
             repair,
             variant,
             name: known.name().to_owned(),
@@ -410,22 +410,36 @@ impl EditorApp {
         let work = self
             .controller
             .order(REPAIR, &RepairInput::of(variant, &spot));
+        let number = self.searches.next_number();
         self.await_search(number, work, wish, Some(path));
         true
     }
 
-    /// Пока чинили, сам кусок стал другим: его поправили иначе, отменили прежнюю правку или сменили файл. Просят о том же месте ещё раз, а предмета не стало — и чинить
-    /// нечего.
-    fn mend_again(&mut self, number: u64, mending: &Mending) {
-        let &Mending { asked_by, host, .. } = mending;
-        let asked = AskedAt { asked_by, host };
-        self.order_mending(number, mending.variant, mending.spot, asked);
+    /// Пока чинили, сам кусок стал другим: его поправили рукой, отменили прежнюю правку или сменили файл. Рукой сделанное починка не трогает и сама за неё не берётся:
+    /// решает человек, а рамка и кнопка остаются, где были. Предмета не стало — и говорить не о чем.
+    fn leave_as_put(&mut self, mending: &Mending) {
+        self.follow_others();
+        let seat = Seat {
+            variant: mending.variant,
+            place: Place::MAIN,
+        };
+        let document = self.controller.read_near(seat);
+        let object = mending.repair.object;
+        if document.is_ok_and(|document| document.tracked_objects().get(object).is_some()) {
+            self.state.notify(CHANGED_MEANWHILE);
+        }
     }
 
-    /// Новый кусок уже в пути: рамка, которую ставили рукой, своё отслужила.
-    fn show_mended(&mut self) {
+    /// Новый кусок уже в пути: рамка, которую ставили рукой, своё отслужила. Успели поставить другую, взяться за другой предмет или уйти в другую ветку — та рамка
+    /// починке не принадлежит.
+    fn show_mended(&mut self, mending: &Mending) {
         self.follow_others();
-        self.state.track_tool.forget_moved_box();
+        let tool = &mut self.state.track_tool;
+        let is_here = mending.variant == self.controller.variant()
+            && tool.fixed_object() == Some(mending.repair.object);
+        if is_here && tool.moved_anywhere() == mending.moved {
+            tool.forget_moved_box();
+        }
     }
 }
 

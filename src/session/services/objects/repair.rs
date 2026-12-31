@@ -3,9 +3,10 @@
 //! Говорят о файле, а не о монтаже: кадр, рамка на нём и часть файла, которую видно. Какой именно кусок пересчитать, решает документ
 //! ([`Project::track_repair`]): сомнительное место чинится само по себе, а уверенное, но неверное — до конца пути или до кадра, который человек уже проверил.
 //!
-//! Найденное вшивают в тот путь, какой есть в документе в миг сдачи. Поэтому правки пути в стороне починке не мешают, а сменился сам кусок — вопрос уже другой, и
-//! работа кончается `outdated`.
+//! Найденное вшивают в тот путь, какой есть в документе в миг сдачи. Поэтому правки пути в стороне починке не мешают, а стал другим хоть один кадр самого куска — рукой
+//! поставленное важнее найденного, и работа кончается `outdated`.
 use super::{
+    claims::{Claim, Claims},
     footage::{Footage, Part, out_of_range, print_of},
     known_paths::{OwnPath, Repaired},
     networks::{Called, NetworkInput},
@@ -44,7 +45,7 @@ use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 pub const REPAIR: &str = "tracking.object.repair";
 
@@ -83,15 +84,19 @@ impl RepairInput {
 }
 
 pub struct RepairErrand {
-    variant: VariantId,
     spot: RepairSpot,
     repair: TrackRepair,
     file: PathBuf,
     profile: Option<color::Profile>,
     network: Option<Called>,
+    /// Пока она жива, другую починку этого предмета не возьмут.
+    claim: Arc<Claim>,
 }
 
-pub(super) struct Repair;
+#[derive(Default)]
+pub(super) struct Repair {
+    claims: Claims,
+}
 
 impl Craft for Repair {
     type Input = RepairInput;
@@ -162,8 +167,17 @@ impl Craft for Repair {
             &asking.settings.objects.searching,
             asking.models,
         )?;
+        // Последним: просьбе, которую не приняли, предмет ни к чему.
+        let claim = self.claims.take((frozen.project, frozen.variant, object));
+        let claim = claim.map_err(|busy| {
+            let refusal = Refusal::new(RefusalCode::Busy).because(reasons::TRACKING_REPAIRING);
+            match busy {
+                Some(job) => refusal.with("job", job.0),
+                None => refusal,
+            }
+        })?;
         let errand = RepairErrand {
-            variant: frozen.variant,
+            claim,
             spot,
             repair,
             file: footage.file,
@@ -173,41 +187,47 @@ impl Craft for Repair {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Вход — не весь путь, а то, что по нему решили искать: какой кусок, от какой рамки и до каких кадров.
+    /// Вход — не весь путь: что по нему решили искать и каждый кадр, который найденное заменит.
     fn inputs(&self, errand: &RepairErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.repair.source;
         let repair = document.track_repair(&errand.spot);
         let repair = repair.map(|own| ("repair".to_owned(), print_of(&format!("{own:?}"))));
-        let own = Footage::input(document, source).into_iter().chain(repair);
+        let replaced = document.replaced_by(&errand.repair);
+        let replaced = replaced.map(|own| ("replaced".to_owned(), print_of(&own)));
+        let own = Footage::input(document, source).into_iter();
+        let own = own.chain(repair).chain(replaced);
         Inputs::of(own).with_files(document.media_source(source))
     }
 
     fn make(&self, errand: &RepairErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
+        errand.claim.begin(underway.job(), underway.stop_flag());
+        let made = errand.seek(underway);
+        if made.is_err() {
+            errand.claim.release();
+        }
+        made
+    }
+
+    #[cfg(test)]
+    fn trial(&self) -> crate::session::works::proof::Trial {
+        super::trials::repair()
+    }
+}
+
+impl RepairErrand {
+    fn seek(&self, underway: &Underway<'_>) -> Result<Made, Refusal> {
         let tools = underway.tools();
-        let sought = Sought::from(&errand.repair);
-        let repaired = Repaired {
-            variant: errand.variant,
-            object: errand.spot.object,
-            start: errand.repair.start,
-        };
-        let own_path = tools
-            .objects
-            .memory
-            .paths
-            .begin_repair(underway.job(), sought, repaired);
-        let own_path = own_path.map_err(|busy| {
-            // Две починки сразу затёрли бы друг друга.
-            let refusal = Refusal::new(RefusalCode::Busy).because(reasons::TRACKING_REPAIRING);
-            refusal.with("job", busy.0)
-        })?;
-        let called = errand.network.as_ref();
+        let sought = Sought::from(&self.repair);
+        let called = self.network.as_ref();
         let recognition = called.map(|own| own.recognition(tools)).transpose()?;
         let order = order_for(
             &sought,
-            errand.file.clone(),
-            errand.profile,
+            self.file.clone(),
+            self.profile,
             recognition.flatten(),
         );
+        let paths = &tools.objects.memory.paths;
+        let own_path = paths.begin_repair(underway.job(), Repaired(self.repair.start));
         let seeking = Seeking {
             underway,
             path: &own_path,
@@ -219,20 +239,13 @@ impl Craft for Repair {
         if own_path.path().is_none() {
             return Err(seeking.failed(&EngineError::NothingToTrack));
         }
-        own_path.settle();
-        Ok(Made::edit(errand.edit(own_path)))
+        Ok(Made::edit(self.edit(own_path)))
     }
 
-    #[cfg(test)]
-    fn trial(&self) -> crate::session::works::proof::Trial {
-        super::trials::repair()
-    }
-}
-
-impl RepairErrand {
     /// Новый кусок входит в путь одной правкой. Найденное отпускают вместе с нею: пока человек ведёт рукой, итог ждёт, а починенное должно быть видно.
     fn edit(&self, own_path: OwnPath) -> Edit {
         let repair = self.repair;
+        let claim = Arc::clone(&self.claim);
         let told = json!(repair.object.name());
         Edit {
             // Путь у предмета один на все монтажи ветки.
@@ -254,6 +267,8 @@ impl RepairErrand {
                     checked,
                 };
                 batch.take(EditorCommand::EditTracking(mend))?;
+                // Не примут её — у следующей починки вход будет ещё прежний, и опоздать успеет она.
+                claim.release();
                 Ok(())
             }),
         }

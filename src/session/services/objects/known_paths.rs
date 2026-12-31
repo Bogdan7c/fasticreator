@@ -2,15 +2,9 @@
 //!
 //! Доля говорит, сколько осталось, а человеку важно другое: туда ли поехала рамка. Поэтому найденное видно до конца поиска. Лежит оно в памяти: спросить о нём
 //! можно в каждом кадре, ни диска, ни замка ядра за этим нет. Путь держит сама работа, и кончилась она — помнить нечего.
-use crate::{
-    engine::object_tracking::Sought,
-    model::{
-        ids::ObjectId,
-        tracking::{MotionPath, PathPoint, Pose},
-    },
-};
+use crate::model::tracking::{MotionPath, PathPoint, Pose};
 use kernel::Waker;
-use protocol::{JobId, VariantId};
+use protocol::JobId;
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -36,22 +30,14 @@ struct Memory {
     window: OnceLock<Waker>,
 }
 
-/// Предмет проекта, чей путь чинят.
+/// Поправленная рамка относительно первой: от неё трекер и отсчитывает найденное починкой.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Repaired {
-    pub variant: VariantId,
-    pub object: ObjectId,
-    /// Поправленная рамка относительно первой: от неё трекер и отсчитывает найденное.
-    pub start: Pose,
-}
+pub(super) struct Repaired(pub Pose);
 
 struct Growing {
     job: JobId,
-    sought: Sought,
     /// `None` — ищут новый предмет, и его рамка — первая.
     repaired: Option<Repaired>,
-    /// Всё нашли, и осталось лечь в проект. Ждать этого можно долго: человек ведёт рукой.
-    is_settled: bool,
     /// Кадры от рамки до конца, по порядку времени.
     later: Vec<PathPoint>,
     /// Кадры до рамки: их ищут вторыми и от поздних к ранним.
@@ -102,10 +88,10 @@ impl KnownPaths {
         self.0.version.load(Ordering::Acquire)
     }
 
-    /// Что нашли по такой рамке. `None` — ещё ни одного кадра или такого не ищут. Ищут одно и то же двое — и найдут одно и то же.
-    pub fn path(&self, sought: &Sought) -> Option<MotionPath> {
+    /// Что уже нашла эта работа. `None` — ещё ни одного кадра или она ничего не ищет.
+    pub fn path_of(&self, job: JobId) -> Option<MotionPath> {
         let growing = self.growing();
-        growing.iter().find(|own| own.sought == *sought)?.path()
+        growing.iter().find(|own| own.job == job)?.path()
     }
 
     /// Что нашла эта работа, начиная с находки номер `from`, но не больше стольких. Место отсчитано от первой рамки предмета, как в готовом пути. `None` — она
@@ -115,9 +101,9 @@ impl KnownPaths {
         let own = growing.iter().find(|own| own.job == job)?;
         let points = own.in_order_found().skip(from).take(most);
         let counted = |point: &PathPoint| PathPoint {
-            pose: own
-                .repaired
-                .map_or(point.pose, |own| point.pose.counted_from(&own.start)),
+            pose: own.repaired.map_or(point.pose, |Repaired(start)| {
+                point.pose.counted_from(&start)
+            }),
             ..*point
         };
         Some(Found {
@@ -127,41 +113,19 @@ impl KnownPaths {
     }
 
     /// Работа берётся за поиск нового предмета.
-    pub(super) fn begin(&self, job: JobId, sought: Sought) -> OwnPath {
-        self.own(&mut self.growing(), job, sought, None)
+    pub(super) fn begin(&self, job: JobId) -> OwnPath {
+        self.own(&mut self.growing(), job, None)
     }
 
-    /// Работа берётся за починку. Ищут для одного предмета по очереди; ошибка — какая работа за него уже взялась. Найденное, которое ждёт своей правки, не мешает: ляжет оно на
-    /// тот же кусок — у второй станет другим вход.
-    pub(super) fn begin_repair(
-        &self,
-        job: JobId,
-        sought: Sought,
-        repaired: Repaired,
-    ) -> Result<OwnPath, JobId> {
-        let mut growing = self.growing();
-        let whose = (repaired.variant, repaired.object);
-        let is_same = |own: Repaired| (own.variant, own.object) == whose;
-        let is_busy = |own: &&Growing| !own.is_settled && own.repaired.is_some_and(is_same);
-        let busy = growing.iter().find(is_busy);
-        if let Some(busy) = busy {
-            return Err(busy.job);
-        }
-        Ok(self.own(&mut growing, job, sought, Some(repaired)))
+    /// Работа берётся за починку.
+    pub(super) fn begin_repair(&self, job: JobId, repaired: Repaired) -> OwnPath {
+        self.own(&mut self.growing(), job, Some(repaired))
     }
 
-    fn own(
-        &self,
-        growing: &mut Vec<Growing>,
-        job: JobId,
-        sought: Sought,
-        repaired: Option<Repaired>,
-    ) -> OwnPath {
+    fn own(&self, growing: &mut Vec<Growing>, job: JobId, repaired: Option<Repaired>) -> OwnPath {
         growing.push(Growing {
             job,
-            sought,
             repaired,
-            is_settled: false,
             later: Vec::new(),
             earlier: Vec::new(),
         });
@@ -239,13 +203,6 @@ impl OwnPath {
         }
     }
 
-    /// Искать больше нечего.
-    pub fn settle(&self) {
-        let mut growing = self.known.growing();
-        let own = growing.iter_mut().filter(|own| own.job == self.job);
-        own.for_each(|own| own.is_settled = true);
-    }
-
     /// Всё найденное, по порядку времени. `None` — ничего.
     pub fn path(&self) -> Option<MotionPath> {
         let growing = self.known.growing();
@@ -264,22 +221,16 @@ impl Drop for OwnPath {
 mod tests {
     use super::*;
     use crate::model::{
-        ids::MediaId,
         mask::MaskVector,
-        time::{Time, TimeSpan},
+        time::Time,
         tracking::{Outline, Pose, Trust},
     };
 
-    fn sought(at: i64) -> Sought {
-        Sought {
-            source: MediaId::from_value(1),
-            drawn_at: Time::from_ticks(at),
-            outline: Outline {
-                center: MaskVector::ZERO,
-                size: MaskVector::new(0.2, 0.1),
-                rotation: 0.0,
-            },
-            span: TimeSpan::new(Time::ZERO, Time::from_ticks(100)),
+    const fn outline() -> Outline {
+        Outline {
+            center: MaskVector::ZERO,
+            size: MaskVector::new(0.2, 0.1),
+            rotation: 0.0,
         }
     }
 
@@ -292,7 +243,7 @@ mod tests {
         PathPoint {
             from: Time::from_ticks(at),
             pose,
-            surface: sought(at).outline.corners_at(&pose),
+            surface: outline().corners_at(&pose),
             is_surface_sure: true,
             trust: Trust::Sure,
         }
@@ -308,9 +259,9 @@ mod tests {
     fn a_growing_path_is_read_whole_and_in_pieces() {
         let known = KnownPaths::default();
         let (job, neighbour) = (JobId(7), JobId(8));
-        let own = known.begin(job, sought(50));
-        let other = known.begin(neighbour, sought(0));
-        assert_eq!(known.path(&sought(50)), None, "ещё ни одного кадра");
+        let own = known.begin(job);
+        let other = known.begin(neighbour);
+        assert_eq!(known.path_of(job), None, "ещё ни одного кадра");
         [50, 60, 70].into_iter().for_each(|at| own.add(point(at)));
         other.add(point(0));
         let first = known.found_by(job, 0, 2).unwrap();
@@ -318,12 +269,12 @@ mod tests {
         [40, 30].into_iter().for_each(|at| own.add(point(at)));
         let rest = known.found_by(job, 2, 100).unwrap();
         assert_eq!((rest.count, moments(&rest.points)), (5, vec![70, 40, 30]));
-        let whole = known.path(&sought(50)).unwrap();
+        let whole = known.path_of(job).unwrap();
         assert_eq!(moments(whole.points()), [30, 40, 50, 60, 70]);
         assert_eq!(own.path(), Some(whole));
         assert!(known.found_by(job, 5, 100).unwrap().points.is_empty());
         drop(own);
-        assert_eq!(known.path(&sought(50)), None);
+        assert_eq!(known.path_of(job), None);
         assert_eq!(known.found_by(job, 0, 100), None);
         assert_eq!(known.found_by(neighbour, 0, 100).unwrap().count, 1);
     }
@@ -332,7 +283,7 @@ mod tests {
     #[test]
     fn news_are_told_now_and_then_but_never_lost() {
         let known = KnownPaths::default();
-        let own = known.begin(JobId(1), sought(0));
+        let own = known.begin(JobId(1));
         own.tell();
         assert_eq!(known.version(), 0, "рассказывать нечего");
         own.add(point(0));

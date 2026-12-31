@@ -219,7 +219,7 @@ pub use tables::{CellEdit, TableEdit, TableOutcome};
 pub use title_behind::TitleBehind;
 pub use track_cleanup::TrackCleanup;
 pub use track_effects::TrackEffectChange;
-pub use track_repair::{RepairSpot, TrackRepair};
+pub use track_repair::{RepairSpot, Replaced, TrackRepair};
 pub use trackable::{DrawnBox, ObjectOnClip, TrackFor, TrackPlace};
 pub use tracking::{Follower, TrackingEdit, TrackingOutcome};
 pub use voice_takes::TakePlace;

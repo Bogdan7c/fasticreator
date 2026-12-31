@@ -4,6 +4,7 @@
 //! | --- | --- |
 //! | [`search`] | `tracking.object.search`: находит обведённое на всех кадрах и заводит предмет |
 //! | [`repair`] | `tracking.object.repair`: ищет заново плохой кусок пути |
+//! | [`claims`] | Кого уже чинят: второй починки того же предмета не берут |
 //! | [`path`] | Чтение `tracking.path`: что уже нашли, пока поиск идёт |
 //! | [`masks`] | `masks.cut_out` и `tracking.surface.cover`: вырезанные предметы и то, что проходит перед поверхностью |
 //! | [`footage`] | Файл, в котором ищут, и какую его часть смотреть |
@@ -12,6 +13,7 @@
 //! | [`networks`] | Какие нейросети помогают и как часто |
 //!
 //! Кадры, вложения сетей и маски живут в видеопамяти. Сюда приходят только числа: рамка на каждом кадре.
+mod claims;
 mod footage;
 mod known_paths;
 pub mod masks;
@@ -34,7 +36,10 @@ use networks::Searching;
 
 /// Службы этой папки.
 pub(super) fn all() -> Vec<Served> {
-    let mut all = vec![Served::by(search::Search), Served::by(repair::Repair)];
+    let mut all = vec![
+        Served::by(search::Search),
+        Served::by(repair::Repair::default()),
+    ];
     all.extend(masks::all());
     all
 }

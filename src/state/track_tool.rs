@@ -301,6 +301,11 @@ impl TrackTool {
         }
     }
 
+    /// Рамка, поставленная рукой, и момент монтажа, в который её поставили.
+    pub fn moved_anywhere(&self) -> Option<(Time, Pose)> {
+        self.fixing.as_ref()?.moved
+    }
+
     /// Куда поставили рамку на кадре `at`.
     pub fn moved_box(&self, at: Time) -> Option<Pose> {
         let (moved_at, pose) = self.fixing.as_ref()?.moved?;
