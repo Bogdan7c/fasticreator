@@ -1,5 +1,6 @@
 # Все выключенные тесты репозитория: `файл::тест | причина`. Новый или пропавший `#[ignore]`
-# роняет проверку. Они не запускаются ни `cargo xtask check`, ни CI: часть вешает видеоблок.
+# роняет проверку. Обычный `cargo xtask check` и CI их не запускают: часть вешает видеоблок. Те, чья
+# причина — кодер или поверхности видеоблока, по одной запускает `cargo xtask check --card`.
 
 crates/document/src/model/project/compound/center_tests.rs::a_hundred_copies_are_measured | замер, а не проверка
 crates/document/src/model/project/ears_tests.rs::a_wave_under_sound_costs | замер, а не проверка

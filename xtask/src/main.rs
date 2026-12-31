@@ -1,5 +1,6 @@
 //! `cargo xtask` — задачи репозитория Fasticreator, см. `docs/core/checks.md`.
 
+mod card;
 mod check;
 mod language;
 mod mutants;
@@ -14,7 +15,12 @@ mod architecture;
 use anyhow::{Context, Result, bail};
 use check::{Profile, Request};
 use language::Purpose;
-use std::{num::NonZeroUsize, path::PathBuf, process::ExitCode};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 const USAGE: &str = "\
 cargo xtask check                                 всё, на этой машине с этой видеокартой
@@ -22,14 +28,17 @@ cargo xtask check --fast                          формат и правила
 cargo xtask check --profile ci-linux              всё на программной видеокарте (CI)
 cargo xtask check --profile portable              переносимые крейты этой системы
 cargo xtask check --profile mobile --target T     переносимые крейты под Android или iOS
+cargo xtask check --card                          проверки с настоящей картой и кодером, по одной (только Linux)
+cargo xtask check --card --list                   какие это проверки, не запуская их
 cargo xtask selftest                              намеренные поломки обязаны дать красное
-cargo xtask language                              описания языка и сообщений совпадают с программой
+cargo xtask language                              описания языка, сообщений и программы совпадают с ней
 cargo xtask language --write                      записать эти описания заново
 
+  --limit S       сколько секунд можно одной проверке с --card (по умолчанию 900)
   --jobs N        сколько тестовых процессов идут одновременно (по умолчанию 2)
   --app-parts N   на сколько процессов делить тесты приложения и движка (по умолчанию 4)
 
-Тесты с #[ignore] не запускаются никогда: часть из них вешает видеоблок.
+Без --card тесты с #[ignore] не запускаются: часть из них вешает видеоблок.
 Без сети всё работает, когда крейты скачаны; cargo запретить в сеть: CARGO_NET_OFFLINE=true.
 ";
 
@@ -100,6 +109,8 @@ fn parse(arguments: &[String]) -> Result<Task> {
     }
     let mut profile = None;
     let mut target = None;
+    let mut purpose = card::Purpose::Run;
+    let mut limit = None;
     let mut jobs = DEFAULT_JOBS;
     let mut app_parts = DEFAULT_APP_PARTS;
     while let Some(key) = arguments.next() {
@@ -110,6 +121,16 @@ fn parse(arguments: &[String]) -> Result<Task> {
         };
         let chosen = match key {
             "--fast" => Some("fast"),
+            "--card" => Some("card"),
+            "--list" => {
+                purpose = card::Purpose::Show;
+                None
+            }
+            "--limit" => {
+                let seconds: NonZeroU64 = value()?.parse().context("--limit: целое больше нуля")?;
+                limit = Some(Duration::from_secs(seconds.get()));
+                None
+            }
             "--profile" => Some(value()?),
             "--target" => {
                 target = Some(value()?.to_owned());
@@ -131,7 +152,15 @@ fn parse(arguments: &[String]) -> Result<Task> {
             bail!("профиль назван дважды");
         }
     }
-    let profile = match (profile.unwrap_or("full"), target) {
+    let profile = profile.unwrap_or("full");
+    if profile != "card" && (purpose == card::Purpose::Show || limit.is_some()) {
+        bail!("--list и --limit нужны только --card");
+    }
+    let profile = match (profile, target) {
+        ("card", None) => Profile::Card {
+            purpose,
+            limit: limit.unwrap_or(card::USUAL_LIMIT),
+        },
         ("full", None) => Profile::Full,
         ("fast", None) => Profile::Fast,
         ("ci-linux", None) => Profile::CiLinux,
