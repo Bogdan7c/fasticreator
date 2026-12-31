@@ -4,6 +4,7 @@
 //! и ход задач принадлежат [`ExportQueue`], а содержимое полей — [`draft`].
 mod draft;
 pub(super) mod form;
+mod unimproved;
 
 use crate::config::AppConfig;
 use crate::export::{ExportJobId, ExportPhase, ExportQueue, ExportRequest, ExportValidationError};
@@ -20,6 +21,7 @@ pub use draft::RowFile;
 use draft::{ExportDraft, refusal_text};
 use egui::{CornerRadius, Frame, Id, Margin, ProgressBar, Stroke, Ui};
 use std::path::{Path, PathBuf};
+pub(crate) use unimproved::unimproved_text;
 
 const DIALOG_WIDTH: f32 = 530.0;
 /// Список задач не должен вытолкнуть кнопки окна за край экрана.
@@ -292,7 +294,12 @@ fn show_export_tasks(
             request.format.label(),
             request.quality.label(),
         );
-        let (phase, progress) = export_phase(job.phase());
+        let (mut phase, progress) = export_phase(job.phase());
+        if *job.phase() == ExportPhase::Succeeded
+            && let Some(left) = unimproved_text(&job.unimproved())
+        {
+            phase = format!("{phase}. {left}");
+        }
         task_row(
             ui,
             config,

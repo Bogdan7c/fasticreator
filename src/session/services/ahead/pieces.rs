@@ -128,7 +128,7 @@ impl Piece {
     /// На какую полку это ляжет. `None` — дело ничего не пишет.
     pub const fn shelf(&self) -> Option<CacheKind> {
         match self {
-            Self::Footage(job, _) => Some(shelf_of(job.kind())),
+            Self::Footage(job, _) => Some(job.kind().shelf()),
             Self::Proxy(ProxyJob::Make { .. }) => Some(CacheKind::Proxies),
             Self::Frames(FrameJob::Render(shelf, _)) => Some(shelf.kind()),
             Self::UnseenFrames(own) => Some(own.shelf.kind()),
@@ -178,13 +178,5 @@ impl Piece {
     /// Мерят ли скорость кадра. Пока видеокарта занята другим, замер солжёт.
     pub const fn is_weighing_frames(&self) -> bool {
         matches!(self, Self::Frames(FrameJob::Weigh { .. }))
-    }
-}
-
-pub const fn shelf_of(kind: FootageKind) -> CacheKind {
-    match kind {
-        FootageKind::Clean => CacheKind::CleanFootage,
-        FootageKind::Detail => CacheKind::DetailedFootage,
-        FootageKind::Smooth => CacheKind::SmoothFrames,
     }
 }

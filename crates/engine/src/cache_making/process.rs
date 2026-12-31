@@ -249,8 +249,8 @@ fn follow(
                     deadline = Instant::now() + SILENCE_PATIENCE;
                 }
             }
-            // Временный файл есть только у экспорта.
-            Ok(HelperMessage::Draft(_)) => {}
+            // Так говорит только экспорт.
+            Ok(HelperMessage::Draft(_) | HelperMessage::Unimproved(_)) => {}
             Ok(HelperMessage::Finished) => return Ok(()),
             Ok(HelperMessage::Cancelled) => return Err(Stop::Cancelled),
             Ok(HelperMessage::Failed(reason)) => return Err(Stop::Failed(reason)),

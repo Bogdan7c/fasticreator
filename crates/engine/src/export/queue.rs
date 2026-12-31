@@ -8,14 +8,17 @@ use crate::{
     cutouts::CutoutRecipe, shelves::Shelves, smooth_frames::SmoothRecipe,
     sound_graphs::SoundChoices,
 };
-use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
+use crate::{
+    helper_channel::{HelperFailure, Unimproved},
+    refusal::EngineRefusal,
+};
 #[cfg(any(test, feature = "test-support"))]
 use media_engine::export::{IfTaken, Publishing};
 use media_engine::{denoise::NoiseLook, detail::DetailLook, export::FolderMark, films::FilmStyle};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -38,9 +41,21 @@ pub trait ExportRun: Send {
 pub enum RunEvent {
     /// Доля готового от 0 до 1.
     Progress(f32),
+    /// Эти клипы пойдут в файл без улучшения, о котором просили.
+    Unimproved(Vec<Unimproved>),
     Finished,
     Cancelled,
     Failed(HelperFailure),
+}
+
+impl RunEvent {
+    /// Кончилась ли на этом работа исполнителя.
+    const fn is_last(&self) -> bool {
+        match self {
+            Self::Progress(_) | Self::Unimproved(_) => false,
+            Self::Finished | Self::Cancelled | Self::Failed(_) => true,
+        }
+    }
 }
 
 /// Монтаж на момент нажатия Export: поздние правки в файл не попадут.
@@ -187,18 +202,34 @@ impl ExportPhase {
 /// Одна попытка записать файл. Итог у неё один и навсегда: повтор той же задачи — уже другая попытка, и чужой судьбы он не
 /// меняет.
 #[derive(Clone)]
-pub struct Attempt(Arc<Mutex<ExportPhase>>);
+pub struct Attempt(Arc<Mutex<Course>>);
+
+/// Как она идёт.
+struct Course {
+    phase: ExportPhase,
+    /// Клипы, которые пойдут в файл без улучшения.
+    unimproved: Vec<Unimproved>,
+}
 
 impl Attempt {
     fn begin() -> Self {
-        Self(Arc::new(Mutex::new(ExportPhase::Queued)))
+        Self(Arc::new(Mutex::new(Course {
+            phase: ExportPhase::Queued,
+            unimproved: Vec::new(),
+        })))
+    }
+
+    fn course(&self) -> MutexGuard<'_, Course> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn phase(&self) -> ExportPhase {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.course().phase.clone()
+    }
+
+    /// Какие клипы вышли в этот файл без улучшения, о котором просили.
+    pub fn unimproved(&self) -> Vec<Unimproved> {
+        self.course().unimproved.clone()
     }
 
     fn is(&self, other: &Self) -> bool {
@@ -256,21 +287,29 @@ impl ExportJob {
         &self.phase
     }
 
+    /// Какие клипы вышли в файл без улучшения, о котором просили.
+    pub fn unimproved(&self) -> Vec<Unimproved> {
+        self.attempt.unimproved()
+    }
+
     fn enter(&mut self, phase: ExportPhase) {
         self.phase.clone_from(&phase);
-        *self
-            .attempt
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = phase;
+        self.attempt.course().phase = phase;
     }
 }
 
 /// Чем закончилась задача: приложение говорит об этом пользователю.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportNews {
-    Finished { file: String },
-    Failed { file: String, reason: HelperFailure },
+    Finished {
+        file: String,
+        /// Клипы, которым не досталось улучшения, о котором просили.
+        unimproved: Vec<Unimproved>,
+    },
+    Failed {
+        file: String,
+        reason: HelperFailure,
+    },
 }
 
 /// Почему повтор не записали.
@@ -516,7 +555,7 @@ impl ExportQueue {
                 return;
             };
             let id = *id;
-            if !matches!(event, RunEvent::Progress(_)) {
+            if event.is_last() {
                 self.active = None;
             }
             self.follow(id, event);
@@ -556,7 +595,15 @@ impl ExportQueue {
             RunEvent::Progress(_) if job.phase == ExportPhase::Cancelling => return,
             RunEvent::Progress(progress) => (ExportPhase::Running { progress }, None),
             // Файл мог дописаться раньше, чем дошла отмена: тогда он готов, и это правда.
-            RunEvent::Finished => (ExportPhase::Succeeded, Some(ExportNews::Finished { file })),
+            RunEvent::Unimproved(clips) => {
+                job.attempt.course().unimproved = clips;
+                return;
+            }
+            RunEvent::Finished => {
+                let unimproved = job.unimproved();
+                let news = ExportNews::Finished { file, unimproved };
+                (ExportPhase::Succeeded, Some(news))
+            }
             RunEvent::Cancelled => (ExportPhase::Cancelled, None),
             RunEvent::Failed(reason) => (
                 ExportPhase::Failed(reason.clone()),

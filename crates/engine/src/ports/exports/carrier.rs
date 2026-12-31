@@ -8,12 +8,14 @@ use super::{
     refusals::{as_failure, failed, not_startable, not_written},
 };
 use crate::{
-    export::{Attempt, ExportDesk, ExportPhase},
+    export::{Attempt, ExportDesk, ExportPhase, Unimproved},
     helper_channel::HelperFailure,
+    model::ids::ClipId,
 };
 use kernel::{Errand, Host, JobRun, Outcome, Report, Waker, WeakHost};
+use operations::wire::ids::Numbered as _;
 use protocol::Revision;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     sync::{
         Arc,
@@ -29,6 +31,20 @@ use std::{
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
 /// Сколько ждать звонка ядра, когда экспортов нет. Новая работа будит раньше.
 const ASLEEP: Duration = Duration::from_secs(3_600);
+
+/// Под этим именем в итоге работы лежат клипы, которым не досталось улучшения. Нет таких — нет и имени.
+const UNIMPROVED: &str = "unimproved";
+
+/// Имени клипа чужой программе не называют, а по номеру она его найдёт.
+fn told_of(clips: &[Unimproved]) -> Value {
+    let told = clips.iter().map(|own| {
+        json!({
+            "clip": ClipId::from_value(own.clip).name(),
+            "lacks": own.lacks,
+        })
+    });
+    told.collect()
+}
 
 /// Где владелец узнаёт подробности провала: заказчику их не говорят.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +179,11 @@ impl Carrier {
                 None
             }
             ExportPhase::Succeeded => {
-                let output = json!({ "revision": carried.revision });
+                let mut output = json!({ "revision": carried.revision });
+                let left = carried.attempt.unimproved();
+                if !left.is_empty() {
+                    output[UNIMPROVED] = told_of(&left);
+                }
                 Some(Outcome::Done(Some(output)))
             }
             ExportPhase::Failed(reason) => {

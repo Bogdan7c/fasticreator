@@ -97,16 +97,6 @@ impl KnownFootage {
     }
 }
 
-impl FootageShelves {
-    fn of(shelves: &Shelves) -> Self {
-        Self {
-            clean: shelves.clean.clone(),
-            detail: shelves.detail.clone(),
-            smooth: shelves.smooth.clone(),
-        }
-    }
-}
-
 #[derive(Clone)]
 struct Question {
     montage: Arc<Timeline>,

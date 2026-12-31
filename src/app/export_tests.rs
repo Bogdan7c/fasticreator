@@ -3,8 +3,9 @@ use super::acceptance_tests::{Interaction, labels};
 use super::*;
 use super::{file_dialogs::FilePurpose, picker::FilePicker};
 use crate::config::AppConfig;
+use crate::engine::cache_kind::CacheKind;
 use crate::export::{
-    ExportAudio, ExportFormat, ExportPhase, ExportQuality, ExportRequest, RunEvent,
+    ExportAudio, ExportFormat, ExportPhase, ExportQuality, ExportRequest, RunEvent, Unimproved,
 };
 use crate::model::time::{Time, TimeRange};
 use crate::project_file::AtomicProjectWriter;
@@ -100,6 +101,26 @@ fn export_button_writes_the_montage_of_that_moment_and_reports_the_file() {
     assert_eq!(
         stage.app.state.last_notice.as_deref(),
         Some("Exported film.mp4")
+    );
+}
+
+/// Клип вышел в файл с шумом: человек видит это одной строкой у готового видео, а не узнаёт от зрителей.
+#[test]
+fn a_ready_video_names_the_clips_left_as_filmed() {
+    let mut stage = Stage::new();
+    stage.press("Export video");
+    stage.send(RunEvent::Unimproved(vec![Unimproved {
+        clip: 7,
+        name: "Beach".to_owned(),
+        lacks: vec![CacheKind::CleanFootage],
+    }]));
+    // Пока пишут, говорить о готовом рано.
+    assert!(!stage.sees("Noise was left in “Beach”."));
+    stage.send(RunEvent::Finished);
+    assert!(stage.sees("Exported. Noise was left in “Beach”."));
+    assert_eq!(
+        stage.app.state.last_notice.as_deref(),
+        Some("Exported film.mp4. Noise was left in “Beach”.")
     );
 }
 

@@ -1,5 +1,5 @@
 //! Что служба `cache.prepare` рассказывает клиентам о готовом: чтения `cache.progress`, `cache.clips` и `cache.frames`.
-use super::{pieces::shelf_of, turns::Preparing};
+use super::turns::Preparing;
 use crate::{
     engine::{
         ahead::{
@@ -41,7 +41,7 @@ pub(super) fn totals_of_footage(footage: &FootagePlan) -> Vec<Value> {
     let footage = KINDS.iter().map(|kind| {
         let totals = footage.totals(*kind);
         json!({
-            "what": shelf_of(*kind),
+            "what": kind.shelf(),
             "ready": totals.ready,
             "missing": totals.missing,
             "failed_clips": totals.hopeless_clips,
@@ -109,7 +109,7 @@ pub(super) fn clips_of(footage: &FootagePlan, preparing: &Preparing) -> Vec<Valu
         let is_ready = state.share >= 1.0;
         json!({
             "clip": format!("clip:{clip}"),
-            "what": shelf_of(kind),
+            "what": kind.shelf(),
             "ready": state.share,
             "state": if is_ready {
                 "ready"
@@ -127,7 +127,7 @@ pub(super) fn clips_of(footage: &FootagePlan, preparing: &Preparing) -> Vec<Valu
 
 fn kinds() -> Value {
     json!({
-        "enum": KINDS.map(shelf_of),
+        "enum": KINDS.map(FootageKind::shelf),
         "description": "clean-footage — файлы без шума, detailed-footage — с прибавленными деталями, smooth-frames — плавные кадры.",
     })
 }

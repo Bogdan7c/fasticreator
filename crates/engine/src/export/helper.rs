@@ -1,6 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
+use super::shortfall::unimproved;
 use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
@@ -221,6 +222,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
         report(before + done);
     })?;
+    // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
+    let left = unimproved(&project, (&timeline, settings.range), &shelves);
+    if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
+        cancel.store(true, Ordering::Relaxed);
+    }
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
         let before = prepared;
         clean_voices(&gpu, &timeline, cancel, &mut |done| {

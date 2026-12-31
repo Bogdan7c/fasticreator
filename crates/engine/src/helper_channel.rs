@@ -2,7 +2,10 @@
 //!
 //! Помощников два: один пишет ролик, другой считает кадры впрок. Задания у них свои, а рассказывают о работе
 //! они одинаково, поэтому ни один из них не знает о другом ради общего языка.
-use crate::refusal::{EngineRefusal, FILE_MISSING};
+use crate::{
+    cache_kind::CacheKind,
+    refusal::{EngineRefusal, FILE_MISSING},
+};
 use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -39,9 +42,22 @@ pub(crate) enum HelperMessage {
     Progress(f64),
     /// Заведён временный файл: упадёт помощник — убирать его редактору.
     Draft(DraftFile),
+    /// Эти клипы улучшить не вышло, и в файл они пойдут какими сняты. Говорит только экспорт, до того как начнёт писать.
+    Unimproved(Vec<Unimproved>),
     Finished,
     Cancelled,
     Failed(HelperFailure),
+}
+
+/// Клип, который пойдёт в файл без улучшения, о котором просили.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unimproved {
+    /// Номер клипа.
+    pub clip: u64,
+    /// Имя, под которым его знает человек. Чужой программе его не называют: клип она найдёт по номеру.
+    pub name: String,
+    /// Чего ему не хватило: по имени полки, на которую легло бы готовое.
+    pub lacks: Vec<CacheKind>,
 }
 
 /// Почему помощник не доделал работу.

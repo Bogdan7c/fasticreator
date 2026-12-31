@@ -119,7 +119,12 @@ impl EditorApp {
         let news = self.exports.queue().take_news();
         for news in news {
             self.state.notify(match news {
-                ExportNews::Finished { file } => format!("Exported {file}"),
+                ExportNews::Finished { file, unimproved } => {
+                    match export_ui::unimproved_text(&unimproved) {
+                        Some(left) => format!("Exported {file}. {left}"),
+                        None => format!("Exported {file}"),
+                    }
+                }
                 ExportNews::Failed { file, reason } => {
                     let reason = notices::helper_failure_text(&reason);
                     format!("Export of {file} failed. {reason}")

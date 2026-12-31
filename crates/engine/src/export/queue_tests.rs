@@ -52,7 +52,13 @@ fn exports_run_one_by_one_with_the_montage_of_their_own_moment() {
     );
     runner.send(RunEvent::Finished);
     let file = "a.mp4".to_owned();
-    assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
+    assert_eq!(
+        queue.poll(),
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new()
+        }]
+    );
     let started = &runner.script().started;
     assert_eq!(
         [started[0].project(), started[1].project()],
@@ -74,7 +80,13 @@ fn a_file_written_before_the_cancel_arrived_is_a_success() {
     assert_eq!(attempt.phase(), ExportPhase::Cancelling);
     runner.send(RunEvent::Finished);
     let file = "a.mp4".to_owned();
-    assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
+    assert_eq!(
+        queue.poll(),
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new()
+        }]
+    );
     assert_eq!(attempt.phase(), ExportPhase::Succeeded);
     queue.cancel(id);
     queue.cancel_attempt(&attempt);

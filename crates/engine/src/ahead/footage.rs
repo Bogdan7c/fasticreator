@@ -2,7 +2,7 @@
 //!
 //! Каждый шаг берёт готовое у прошлого: шум, детали, плавные кадры. Поэтому кусок следующего шага ждёт, пока на полке не окажется то, из чего его делают. А если с файлом не выходит,
 //! ждать его незачем: следующий шаг берёт исходный.
-use crate::model::project::Project;
+use crate::{cache_kind::CacheKind, model::project::Project, shelves::Shelves};
 use media_engine::{
     copies::{CopyLook, CopyNeed, CopyPart, CopyShelf, away_from},
     denoise::{CleanPart, CleanShelf, NoiseLook},
@@ -23,6 +23,17 @@ pub enum FootageKind {
     Clean,
     Detail,
     Smooth,
+}
+
+impl FootageKind {
+    /// На какую полку кеша ложится готовое. Именем полки это называют и чужим программам.
+    pub const fn shelf(self) -> CacheKind {
+        match self {
+            Self::Clean => CacheKind::CleanFootage,
+            Self::Detail => CacheKind::DetailedFootage,
+            Self::Smooth => CacheKind::SmoothFrames,
+        }
+    }
 }
 
 /// Что сделать.
@@ -82,6 +93,16 @@ pub(super) struct FootageShelves {
     pub clean: CleanShelf,
     pub detail: DetailShelf,
     pub smooth: SmoothShelf,
+}
+
+impl FootageShelves {
+    pub fn of(shelves: &Shelves) -> Self {
+        Self {
+            clean: shelves.clean.clone(),
+            detail: shelves.detail.clone(),
+            smooth: shelves.smooth.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,6 +363,33 @@ pub(super) fn plan(
     }
 }
 
+/// Каким клипам отрезка так и не досталось того, о чём они просили, и чего именно. Каждый назван один раз. Ходит на диск.
+pub(crate) fn left_unimproved(
+    (montage, within): (&Timeline, MediaRange),
+    shelves: &Shelves,
+) -> Vec<(u64, Vec<FootageKind>)> {
+    let shelves = FootageShelves::of(shelves);
+    // Чем писали бы недостающее, здесь не важно: смотрят только на то, что лежит.
+    let plan = plan(
+        (montage, within),
+        &shelves,
+        FilmFormat::default(),
+        &Hopeless::default(),
+    );
+    let mut left: Vec<(u64, Vec<FootageKind>)> = Vec::new();
+    for (kind, clip, state) in plan.clips() {
+        if state.share >= 1.0 {
+            continue;
+        }
+        match left.iter_mut().find(|(known, _)| *known == clip) {
+            Some((_, lacks)) if lacks.contains(&kind) => {}
+            Some((_, lacks)) => lacks.push(kind),
+            None => left.push((clip, vec![kind])),
+        }
+    }
+    left
+}
+
 fn copied<L: CopyLook>(
     need: CopyNeed<L>,
     shelf: &CopyShelf<L>,
@@ -419,7 +467,6 @@ mod tests {
             project::{ClipSpec, Speed, TrackKind},
             time::{Time, TimeRange},
         },
-        shelves::Shelves,
         test_support::{DirectEdits as _, TempDir},
     };
     use media_engine::time::TICKS_PER_SECOND;
@@ -468,11 +515,7 @@ mod tests {
         }
 
         fn plan(&self) -> FootagePlan {
-            let shelves = FootageShelves {
-                clean: self.shelves.clean.clone(),
-                detail: self.shelves.detail.clone(),
-                smooth: self.shelves.smooth.clone(),
-            };
+            let shelves = FootageShelves::of(&self.shelves);
             let montage = timeline_of(&self.film, &self.shelves).unwrap();
             let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
             plan((&montage, whole), &shelves, HEVC, &self.hopeless)
@@ -535,5 +578,37 @@ mod tests {
         // Другой формат ещё не подводил.
         bench.hopeless = Hopeless::default();
         assert_eq!(bench.order(0).len(), 3);
+    }
+
+    /// Готовому файлу важно только одно: лежит ли улучшенное. Половины клипу мало, и назван он один раз.
+    #[test]
+    fn a_clip_without_all_of_its_parts_is_left_unimproved() {
+        let bench = Bench::of("footage-left", &["a.mov", "b.mov"]);
+        let left = |bench: &Bench| {
+            let montage = timeline_of(&bench.film, &bench.shelves).unwrap();
+            let whole = MediaRange::new(MediaTime::ZERO, montage.duration);
+            left_unimproved((&montage, whole), &bench.shelves)
+        };
+        let clips: Vec<u64> = bench
+            .film
+            .clips_everywhere()
+            .map(|clip| clip.id().value())
+            .collect();
+        let noisy = |clip: u64| (clip, vec![FootageKind::Clean]);
+        assert_eq!(left(&bench), [noisy(clips[0]), noisy(clips[1])]);
+        for (number, job) in bench.plan().in_order(MediaTime::ZERO).iter().enumerate() {
+            let FootageJob::Clean(part) = job else {
+                panic!("ждали чистки");
+            };
+            bench.shelves.clean.keep_unmade(part).unwrap();
+            let expected = if number == 0 {
+                vec![noisy(clips[0]), noisy(clips[1])]
+            } else if number < 3 {
+                vec![noisy(clips[1])]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(left(&bench), expected);
+        }
     }
 }

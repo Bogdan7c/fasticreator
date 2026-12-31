@@ -213,6 +213,7 @@ impl Watch {
             match serde_json::from_str(&line) {
                 Ok(HelperMessage::Progress(done)) => self.report(RunEvent::Progress(done as f32)),
                 Ok(HelperMessage::Draft(told)) => draft = self.find(told),
+                Ok(HelperMessage::Unimproved(clips)) => self.report(RunEvent::Unimproved(clips)),
                 Ok(message) => {
                     last = Some(message);
                     break;
@@ -228,9 +229,10 @@ impl Watch {
             Some(HelperMessage::Failed(reason)) => RunEvent::Failed(reason),
             Some(HelperMessage::Cancelled) => RunEvent::Cancelled,
             // Итога не сказано: помощник упал, или его добили.
-            Some(HelperMessage::Progress(_) | HelperMessage::Draft(_)) | None => {
-                self.after_a_crash(draft.as_ref(), &status)
-            }
+            Some(
+                HelperMessage::Progress(_) | HelperMessage::Draft(_) | HelperMessage::Unimproved(_),
+            )
+            | None => self.after_a_crash(draft.as_ref(), &status),
         };
         story.is_over(match &event {
             RunEvent::Cancelled => HelperIs::Cancelled,
