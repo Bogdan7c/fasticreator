@@ -237,6 +237,7 @@ impl<'a> Lab<'a> {
                 revision: self.host.revision(),
                 project,
             }],
+            remembered: None,
             files: Vec::new(),
         };
         let input = serde_json::from_value(self.stage.input.clone()).unwrap();

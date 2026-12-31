@@ -227,6 +227,7 @@ fn a_request_of_the_former_project_does_nothing_in_the_next() {
     let parting = desk.host.parting_with_all();
     let asked = Asked {
         frozen: Vec::new(),
+        remembered: None,
         client: desk.guest.client(),
         operation: OperationId::new("late").unwrap(),
         project: parting.project,

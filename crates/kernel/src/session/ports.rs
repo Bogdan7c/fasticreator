@@ -28,6 +28,9 @@ pub struct Ports {
     pub readings: Arc<dyn Readings>,
 }
 
+/// Чужое ядру: что в нём, знает тот порт, который его снял.
+pub type Remembered = Arc<dyn Any + Send + Sync>;
+
 /// Кто просит, под каким ключом и до каких файлов его пустили.
 #[derive(Clone, Debug)]
 pub struct Asked {
@@ -42,6 +45,8 @@ pub struct Asked {
     /// начало. У просьбы об одной ветке здесь она одна, у просьбы обо всём проекте — все ветки, главная первой. Пусто, если просят не о работе
     /// или не о проекте.
     pub frozen: Vec<Frozen>,
+    /// То, что порт запомнил о миге просьбы сам: [`Actions::remembered`].
+    pub remembered: Option<Remembered>,
     pub files: Vec<AllowedFile>,
 }
 
@@ -98,6 +103,13 @@ pub trait Actions: Send + Sync {
     fn is_about_project(&self, action: &str, input: &Value) -> bool {
         let (_, _) = (action, input);
         true
+    }
+
+    /// Что ещё, кроме документа, надо запомнить о миге просьбы: заказ составляют позже, и настройки к тому времени могли стать другими. Зовут вместе со снимком документа, в том
+    /// числе из кадра окна, поэтому ничего небыстрого здесь быть не может. Вернётся оно в [`Asked::remembered`].
+    fn remembered(&self, action: &str) -> Option<Remembered> {
+        let _ = action;
+        None
     }
 
     /// Файлы и права, которых требует именно этот вход, сверх названных в описании действия.

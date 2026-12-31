@@ -63,7 +63,7 @@ pub use host::{Host, Learned, MayLose, NoEdits, Opened, Parting, ProjectTurn, Se
 pub use lock::{LockCost, is_under_lock};
 pub use ports::{
     Acted, Actions, Asked, LentBytes, NothingHere, Ports, Prepared, Reading, ReadingAsked,
-    Readings, Resources, Supply, Wanted,
+    Readings, Remembered, Resources, Supply, Wanted,
 };
 pub use reads::{Frozen, View};
 pub use results::{Finished, JobEdit, NotMade, WhileInHand};
