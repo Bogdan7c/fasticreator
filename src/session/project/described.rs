@@ -1,4 +1,5 @@
 //! Описание действий с файлом проекта: их имена, входы и права.
+use super::Unsaved;
 use crate::project_file::{LoadError, WriteError};
 use kernel::{WorkVersion, reasons};
 use protocol::{
@@ -13,13 +14,23 @@ pub(super) const SAVE_AS: &str = "project.save_as";
 pub(super) const OPEN: &str = "project.open";
 pub(super) const NEW: &str = "project.new";
 
-/// Что делать с работой, которой нет в файле.
+/// Что делать с работой, которой нет в файле, — словом из просьбы.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Unsaved {
+pub(super) enum UnsavedInput {
     #[default]
     Refuse,
     Discard,
+}
+
+impl UnsavedInput {
+    /// То же вместе с версией работы, которую видели, когда соглашались.
+    pub const fn with(self, work: Option<WorkVersion>) -> Unsaved {
+        match self {
+            Self::Refuse => Unsaved::Refuse,
+            Self::Discard => Unsaved::Discard(work),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -43,7 +54,7 @@ pub(super) struct SaveAsInput {
 pub(super) struct OpenInput {
     pub path: String,
     #[serde(default)]
-    pub unsaved: Unsaved,
+    pub unsaved: UnsavedInput,
     /// Версия работы, которую видели, соглашаясь её потерять.
     #[serde(default)]
     pub work: Option<WorkVersion>,
@@ -52,7 +63,7 @@ pub(super) struct OpenInput {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct NewInput {
-    pub unsaved: Unsaved,
+    pub unsaved: UnsavedInput,
     pub work: Option<WorkVersion>,
 }
 

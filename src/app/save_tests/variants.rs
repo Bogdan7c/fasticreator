@@ -183,7 +183,7 @@ fn closing_anyway_does_not_cover_the_next_edit_of_a_branch() {
             edit_by_another(&helper, made, 2.0).unwrap();
         }
         app.answer_homeless(HomelessAnswer::CloseAnyway);
-        assert_eq!(app.save.has_new_work(&app.controller), is_edited);
+        assert_eq!(app.save.has_new_work(), is_edited);
         let late = edit_by_another(&helper, made, 3.0).unwrap_err();
         let Refused::ByKernel(late) = late else {
             panic!("{late:?}");

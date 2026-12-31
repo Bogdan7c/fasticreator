@@ -1,0 +1,311 @@
+//! Стол, за которым ведут файл открытого проекта: сохранить, сохранить как, открыть, начать новый, закрыть.
+//!
+//! Решает стол, а не окно: есть ли что писать и куда, пора ли спросить о несохранённом, чего подождать и что делать с файлом, который изменили
+//! снаружи. Окно показывает его вопросы и передаёт ответы ([`Person`]). О несохранённом судит [`judge`] — тот же, кто отвечает чужой программе.
+//!
+//! Правила, которые здесь держат:
+//! - спрашивают, только когда без ответа работа пропала бы;
+//! - пишет файл писарь ([`Scribe`]), и он же считает срок автосохранения: кадров окна для этого не нужно;
+//! - проект меняется целиком: файл прочитан и проверен раньше, чем закрыт прежний;
+//! - расстаются ровно с той работой, с которой человек согласился: вышла ещё одна правка — о ней спросят снова.
+mod judge;
+mod parting;
+mod person;
+mod told;
+mod trouble;
+mod writing;
+
+pub use judge::Unsaved;
+pub(super) use judge::{InFile, Verdict, judge};
+pub use person::{Choice, Person};
+pub use told::{FileChoice, PendingIntent, SaveEvent, UnsavedChoice};
+pub use trouble::Urgency;
+
+use super::{ChosenFile, Next, ProjectHome, Scribe, Told, has_nothing_to_lose};
+use crate::{
+    model::{project::Project, settings::ProjectSettings},
+    project_file::ProjectWriter,
+    saving::Autosaving,
+};
+use kernel::{Host, NoEdits, Parting, reasons};
+pub use parting::Replacement;
+use parting::{Question, Waiting};
+use protocol::Refusal;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{Receiver, channel},
+};
+use trouble::Stuck;
+
+pub struct ProjectDesk {
+    host: Host,
+    home: ProjectHome,
+    /// Путь файла, каким окно видело его в последний раз. Хозяин места — [`ProjectHome`], и меняют его там и чужие программы.
+    location: Option<PathBuf>,
+    /// Место, которое человек выбрал ещё не записанному проекту, каким окно видело его в последний раз. Хозяин у него тот же.
+    chosen: Option<ChosenFile>,
+    /// Место выбрали, пока шла другая запись: эта начнётся сразу после неё.
+    late: Option<ChosenFile>,
+    /// Пишет файл и считает срок автосохранения.
+    scribe: Scribe,
+    /// Что писарь рассказал с прошлого кадра.
+    told: Receiver<Told>,
+    /// Вопрос о несохранённых правках.
+    question: Option<Question>,
+    /// Вопрос о файле, в который не записать.
+    stuck: Option<Stuck>,
+    /// Файл с чужой версией, который откроют, когда своя ляжет копией в сторону.
+    to_take: Option<PathBuf>,
+    /// Действие, которое ждёт конца записи.
+    after_write: Option<Waiting>,
+    /// Проект, который откроют, когда несохранённое будет в безопасности. `None` — файл спросят у человека.
+    to_open: Option<PathBuf>,
+    /// Разрешение закрыть окно: его забирает приложение.
+    close_approved: bool,
+    /// До какого места дошла работа, с которой человек согласился расстаться.
+    parted_at: Option<Parting>,
+    /// Человек отказался сохранять правки, но с проектом ещё не расстались. Появилась новая — вопрос о ней уже второй.
+    has_refused_to_save: bool,
+}
+
+impl ProjectDesk {
+    /// `writer` пишет файл по просьбе человека и по сроку.
+    pub fn new(
+        host: &Host,
+        home: &ProjectHome,
+        writer: Box<dyn ProjectWriter>,
+    ) -> std::io::Result<Self> {
+        let (tell, told) = channel();
+        // Окно закрылось — рассказывать некому.
+        let tell = move |news| drop(tell.send(news));
+        Ok(Self {
+            scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
+            host: host.clone(),
+            home: home.clone(),
+            location: None,
+            chosen: None,
+            late: None,
+            told,
+            question: None,
+            stuck: None,
+            to_take: None,
+            after_write: None,
+            to_open: None,
+            close_approved: false,
+            parted_at: None,
+            has_refused_to_save: false,
+        })
+    }
+
+    /// Где проект лежит или куда его собрались записать.
+    pub fn location(&self) -> Option<&Path> {
+        let chosen = self.chosen.as_ref().map(ChosenFile::path);
+        self.location.as_deref().or(chosen)
+    }
+
+    /// Есть ли куда сохранять самому: у нового проекта файла ещё нет.
+    pub fn has_file(&self) -> bool {
+        self.location().is_some()
+    }
+
+    pub fn autosave_enabled(&self) -> bool {
+        self.home.autosaving().is_on
+    }
+
+    /// Выбор человека: сохранять ли самому и как часто.
+    pub fn save_itself(&self, wanted: Autosaving) {
+        self.scribe.save_itself(wanted);
+    }
+
+    /// Больше ничего не пишет сам.
+    pub fn stop_saving_itself(&self) {
+        let wanted = self.home.autosaving();
+        self.scribe.save_itself(Autosaving {
+            is_on: false,
+            ..wanted
+        });
+    }
+
+    /// Срок автосохранения вышел: ждать настоящего проверкам некогда.
+    #[cfg(test)]
+    pub fn time_is_up(&self) {
+        self.scribe.time_is_up();
+    }
+
+    /// Пишут ли сейчас что-нибудь и рассказано ли, чем это кончилось.
+    pub fn is_writing(&self) -> bool {
+        self.scribe.is_busy()
+    }
+
+    /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
+    pub fn is_waiting(&self) -> bool {
+        self.after_write.is_some() || self.late.is_some() || self.is_writing()
+    }
+
+    /// Открывает проект, который человек выберет в диалоге.
+    pub fn open(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        self.to_open = None;
+        self.request(PendingIntent::OpenProject, person, events);
+    }
+
+    /// Открывает уже выбранный проект: из списка недавних, оставшуюся копию или файл из диалога, который успел ответить.
+    pub fn open_file(
+        &mut self,
+        path: PathBuf,
+        person: &mut dyn Person,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        self.to_open = Some(path);
+        self.request(PendingIntent::OpenProject, person, events);
+    }
+
+    pub fn start_new(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        self.request(PendingIntent::NewProject, person, events);
+    }
+
+    pub fn close(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        // Просьба повторилась, пока пишут перед закрытием: второй вопрос оставил бы после отказа скрытое дело.
+        let waiting = self.after_write.map(|waiting| waiting.intent);
+        if waiting == Some(PendingIntent::CloseWindow) {
+            return;
+        }
+        self.request(PendingIntent::CloseWindow, person, events);
+    }
+
+    /// Разрешение закрыть окно. Выдаётся один раз.
+    pub fn take_close_approval(&mut self) -> bool {
+        std::mem::take(&mut self.close_approved)
+    }
+
+    /// Двигает начатые дела. Зовут каждый кадр.
+    pub fn pump(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        // Спрашивают раньше, чем читают: у свободного писаря рассказано уже всё.
+        let is_writing = self.is_writing();
+        while let Ok(told) = self.told.try_recv() {
+            person.look();
+            self.chosen = self.home.chosen();
+            match told {
+                Told::Ended(ended) => self.follow_ended(ended, events),
+                Told::Stuck(trouble, reason) => self.is_stuck(trouble, reason),
+                Told::PutAside { parting, copy } => {
+                    self.follow_put_aside(parting, copy, person, events)
+                }
+            }
+        }
+        if !is_writing {
+            self.follow_home(events);
+            self.write_late(person, events);
+            self.follow_waiting(person, events);
+        }
+        self.drop_settled_question(person, events);
+        self.follow_stuck(person, events);
+        self.follow_choice(person, events);
+    }
+
+    /// Чужая программа записала проект в другой файл: дальше он живёт там, и человеку об этом говорят.
+    fn follow_home(&mut self, events: &mut Vec<SaveEvent>) {
+        let path = self.home.path();
+        if path == self.location {
+            return;
+        }
+        self.location.clone_from(&path);
+        events.extend(path.map(SaveEvent::saved_for_person));
+    }
+
+    /// Разбирает, какой файл человек выбрал, если он уже ответил.
+    fn follow_choice(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        match person.take_choice() {
+            None => {}
+            Some(Choice::Place(chosen)) => self.write_to_chosen(chosen, person, events),
+            // Отказ выбрать файл не равен согласию потерять правки.
+            Some(Choice::NoPlace) => self.return_to_question(),
+            Some(Choice::Project(path)) => {
+                self.host.refuse_edits(NoEdits::Parting);
+                if self.has_new_work() {
+                    self.open_file(path, person, events);
+                } else {
+                    self.read(path, person, events);
+                }
+            }
+            Some(Choice::NoProject) => self.has_refused_to_save = false,
+        }
+    }
+
+    fn pick_and_open(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+        if let Some(path) = self.to_open.take() {
+            self.read(path, person, events);
+            return;
+        }
+        // Файл человек выбирает сколько угодно.
+        self.host.accept_edits(NoEdits::Parting);
+        person.ask_what_to_open();
+        self.follow_choice(person, events);
+    }
+
+    /// Читает проект. Не прочитался — открыт по-прежнему нынешний.
+    pub fn read(&mut self, path: PathBuf, person: &dyn Person, events: &mut Vec<SaveEvent>) {
+        match self.home.read(path.clone()) {
+            Ok(file) => events.push(SaveEvent::ProjectOpened {
+                file: Box::new(file),
+                parting: self.agreed(person),
+            }),
+            Err(error) => {
+                self.has_refused_to_save = false;
+                events.push(SaveEvent::OpenFailed { path, error });
+            }
+        }
+    }
+
+    fn create_new(&self, person: &dyn Person, events: &mut Vec<SaveEvent>) {
+        events.push(SaveEvent::ProjectCreated {
+            document: Box::new(blank()),
+            parting: self.agreed(person),
+        });
+    }
+
+    /// Проект сменился: место нового известно, а всё, что относилось к прежнему, забыто.
+    pub fn is_settled(&mut self) {
+        self.location = self.home.path();
+        self.chosen = None;
+        self.late = None;
+        self.stuck = None;
+        self.to_take = None;
+        self.parted_at = None;
+        self.has_refused_to_save = false;
+    }
+
+    /// Проект не сменился. В нём появилась работа, о которой человек не знал, — её берегут, как любую другую, а выбранный файл помнят: искать его в
+    /// диалоге второй раз незачем. `false` — дело не в этом, и отказ надо показать.
+    pub fn is_refused(
+        &mut self,
+        wanted: Replacement,
+        refusal: &Refusal,
+        person: &mut dyn Person,
+        events: &mut Vec<SaveEvent>,
+    ) -> bool {
+        let was_not_asked = matches!(
+            refusal.reason.as_deref(),
+            Some(reasons::PROJECT_UNSAVED | reasons::PROJECT_REPLACED)
+        );
+        if was_not_asked {
+            match wanted {
+                Replacement::New => self.start_new(person, events),
+                Replacement::File(path) => self.open_file(path, person, events),
+            }
+        }
+        was_not_asked
+    }
+}
+
+/// Проект, с которого начинают новый.
+pub(super) fn blank() -> Project {
+    Project::new(ProjectSettings::default())
+}
+
+/// Проект, на который пора сменить нынешний. Сменится ли он, решит ядро: пока его читали, могла выйти правка.
+pub fn coming(next: Next, parting: Parting) -> SaveEvent {
+    match next {
+        Next::File(file) => SaveEvent::ProjectOpened { file, parting },
+        Next::New(document) => SaveEvent::ProjectCreated { document, parting },
+    }
+}

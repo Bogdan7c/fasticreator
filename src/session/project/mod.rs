@@ -8,6 +8,8 @@
 //! | --- | --- |
 //! | `home` | Документ и место его файла меняются вместе |
 //! | `saving` | Одна начатая запись |
+//! | `desk` | Стол, за которым дело с файлом ведут от просьбы до конца: человека о нужном спрашивает окно, а решают здесь |
+//! | `desk::judge` | Что делать с работой, которой нет в файле: один ответ человеку и чужой программе |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта |
 //! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
@@ -18,6 +20,7 @@
 //! | `described` | Имена, входы и права действий |
 mod copies;
 mod described;
+mod desk;
 mod errands;
 mod file;
 mod home;
@@ -31,7 +34,10 @@ mod scribe;
 mod tests;
 
 pub use copies::{KeptCopy, NotKept, Work};
-pub use described::Unsaved;
+pub use desk::{
+    Choice, FileChoice, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent, Unsaved,
+    UnsavedChoice, Urgency, coming,
+};
 pub use errands::{Asker, Errand, Errands, Wish};
 pub use file::ProjectFile;
 pub use home::{Destination, Look, Next, NotBegun, ProjectHome};
@@ -41,17 +47,13 @@ pub use places::{Lifetime, Lost, PLACE_ANSWERS_WITHIN, SafePlaces};
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
 
-use crate::{
-    model::{project::Project, settings::ProjectSettings},
-    project_file::{FilePrint, FileTrouble, WriteError},
-};
+use crate::project_file::{FilePrint, FileTrouble, WriteError};
 use described::{
     IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
     why_not_written,
 };
-use kernel::{
-    Acted, Actions, Asked, Cause, Host, Parting, ProjectTurn, WeakHost, WorkVersion, reasons,
-};
+use desk::{Verdict, blank, judge};
+use kernel::{Acted, Actions, Asked, Cause, Host, Parting, ProjectTurn, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -166,21 +168,19 @@ impl ProjectActions {
 
     fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
         let path = real(asked, &input.path)?;
-        self.check_unsaved(input.unsaved, input.work)?;
+        let parting = self.parting(asked, input.unsaved.with(input.work))?;
         let file = self.home.read(path.to_owned()).map_err(|error| {
             let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
             refusal.with("why", why_not_read(&error))
         })?;
         let next = Next::File(Box::new(file));
-        let parting = input.unsaved.parting(asked, input.work);
         self.replaces.replace(next, parting)?;
         self.opened_instead_of(asked.project)
     }
 
     fn start_new(&self, asked: &Asked, input: &NewInput) -> Result<Acted, Refusal> {
-        self.check_unsaved(input.unsaved, input.work)?;
-        let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
-        let parting = input.unsaved.parting(asked, input.work);
+        let parting = self.parting(asked, input.unsaved.with(input.work))?;
+        let next = Next::New(Box::new(blank()));
         self.replaces.replace(next, parting)?;
         self.opened_instead_of(asked.project)
     }
@@ -194,35 +194,26 @@ impl ProjectActions {
         output.map(Acted::Done).ok_or_else(unknown)
     }
 
-    /// Отказывает заранее, чтобы не читать файл зря. Последнее слово — у самой замены.
-    fn check_unsaved(&self, unsaved: Unsaved, seen: Option<WorkVersion>) -> Result<(), Refusal> {
+    /// С чем программа согласилась расстаться. Отказывает заранее, чтобы не читать файл зря, а последнее слово — у самой замены.
+    ///
+    /// Согласие — на работу той версии, которую программа видела и назвала: о следующей правке она ещё не знает, сколько бы раз
+    /// просьбу ни повторяли.
+    fn parting(&self, asked: &Asked, unsaved: Unsaved) -> Result<Parting, Refusal> {
         let host = self.host()?;
         let now = host.work_version();
-        match host.file_state() {
-            // Согласились потерять ровно то, что есть.
-            _ if unsaved == Unsaved::Discard && seen == Some(now) => Ok(()),
-            FileState::Saved | FileState::NeverSaved => Ok(()),
+        match judge(host.file_state().into(), now, unsaved) {
+            Verdict::NothingToLose => Ok(Parting::losing_nothing(asked.project)),
+            Verdict::Agreed => Ok(Parting::losing(asked.project, now)),
             // Мгновение, и терять будет нечего.
-            FileState::Saving => Err(busy()),
-            FileState::Unsaved | FileState::Failed => {
+            Verdict::Wait => Err(busy()),
+            Verdict::SaveFirst | Verdict::Ask => {
                 let field = match unsaved {
-                    Unsaved::Refuse => "unsaved",
-                    Unsaved::Discard => "work",
+                    Unsaved::Discard(_) => "work",
+                    Unsaved::Refuse | Unsaved::Save => "unsaved",
                 };
                 let refusal = not_here(reasons::PROJECT_UNSAVED).in_field(field);
                 Err(refusal.with("work", now.0))
             }
-        }
-    }
-}
-
-impl Unsaved {
-    /// То же словами ядра. Согласие — на работу той версии, которую программа видела и назвала: о следующей правке она ещё не
-    /// знает, сколько бы раз просьбу ни повторяли. Не назвала — терять не разрешено ничего.
-    const fn parting(self, asked: &Asked, seen: Option<WorkVersion>) -> Parting {
-        match (self, seen) {
-            (Self::Discard, Some(seen)) => Parting::losing(asked.project, seen),
-            (Self::Refuse, _) | (Self::Discard, None) => Parting::losing_nothing(asked.project),
         }
     }
 }

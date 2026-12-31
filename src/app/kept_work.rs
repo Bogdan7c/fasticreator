@@ -1,10 +1,9 @@
 //! Вопросы о работе, которой не место в своём файле: его изменила другая программа, он открыт ещё где-то, или после прошлого
 //! запуска осталась копия.
-use super::{EditorApp, save_flow::Urgency};
+use super::EditorApp;
 use crate::{
     project_file::FileTrouble,
-    saving::FileChoice,
-    session::project::{KeptCopy, Lost, SafePlaces, in_time},
+    session::project::{FileChoice, KeptCopy, Lost, SafePlaces, Urgency, in_time},
     ui::{
         confirm::{self, CopyAnswer, HomelessAnswer},
         notices,

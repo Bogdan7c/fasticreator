@@ -43,7 +43,7 @@ impl SlowFile {
 impl Desk {
     /// Человек расстаётся с нынешним проектом и начинает новый.
     pub(super) fn person_starts_anew(&self) {
-        let next = Next::New(Box::new(Project::new(ProjectSettings::default())));
+        let next = Next::New(Box::new(blank()));
         self.home
             .replace(&self.host, next, self.host.parting_with_all())
             .unwrap();

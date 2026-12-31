@@ -1,10 +1,11 @@
 //! В свой файл не записать: его изменила другая программа, или проект открыт ещё где-то. Чужая работа цела, своя в памяти, и что с
 //! ними делать, решает человек.
-use super::{Purpose, SaveFlow, Waiting, WindowController};
+use super::{
+    FileChoice, PendingIntent, Person, ProjectDesk, SaveEvent, parting::Waiting, writing::Purpose,
+};
 use crate::{
     project_file::FileTrouble,
-    refusal_words::not_kept_text,
-    saving::{FileChoice, PendingIntent, SaveEvent, SaveReason},
+    saving::SaveReason,
     session::project::{ChosenFile, KeptCopy, NotKept},
 };
 use kernel::Parting;
@@ -29,7 +30,7 @@ pub enum Urgency {
     WhenHandsAreFree,
 }
 
-impl SaveFlow {
+impl ProjectDesk {
     /// Что спросить у человека. `None` — всё в порядке.
     pub fn stuck(&self) -> Option<(FileTrouble, Urgency)> {
         self.stuck
@@ -75,25 +76,20 @@ impl SaveFlow {
     }
 
     /// Пока вопрос висел, беда прошла: другое окно закрыли, а чужую запись отменили. Спрашивать больше не о чем.
-    pub(super) fn follow_stuck(
-        &mut self,
-        controller: &mut WindowController,
-        events: &mut Vec<SaveEvent>,
-    ) {
+    pub(super) fn follow_stuck(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         let is_over = |stuck: &mut Stuck| {
             self.location.as_ref() == Some(&stuck.path) && self.home.trouble().is_none()
         };
         let settled = self.stuck.take_if(is_over);
         if let Some(intent) = settled.and_then(|stuck| stuck.intent) {
-            self.request(intent, controller, events);
+            self.request(intent, person, events);
         }
     }
 
-    pub fn answer_stuck(
+    pub fn answer_trouble(
         &mut self,
         choice: FileChoice,
-        project_name: &str,
-        controller: &mut WindowController,
+        person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
         let Some(stuck) = self.stuck.take() else {
@@ -106,26 +102,26 @@ impl SaveFlow {
             FileChoice::Later => {}
             FileChoice::SaveAs => {
                 self.after_write = waiting;
-                self.ask_where_to_save(project_name, controller, events);
+                self.ask_where_to_save(person, events);
             }
             FileChoice::Replace => {
                 self.after_write = waiting;
                 if let FileTrouble::ChangedOutside { found: seen } = stuck.trouble {
                     let path = stuck.path;
                     let chosen = ChosenFile::Agreed { path, seen };
-                    self.write_to_chosen(chosen, controller, events);
-                } else if !self.start_write(controller, events, Purpose::User) {
+                    self.write_to_chosen(chosen, person, events);
+                } else if !self.start_write(person, events, Purpose::User) {
                     self.return_to_question();
                 }
             }
-            FileChoice::OpenTheirs if self.home.has_work(controller.host()) => {
+            FileChoice::OpenTheirs if self.home.has_work(&self.host) => {
                 // Своя версия тоже чьи-то часы работы: сначала её кладут копией в сторону.
                 self.to_take = Some(stuck.path);
                 self.scribe.put_aside();
             }
             FileChoice::OpenTheirs => {
-                self.parted_at = Some(controller.known_work());
-                self.open_file(stuck.path, controller, events);
+                self.parted_at = Some(person.known_work());
+                self.read(stuck.path, person, events);
             }
         }
     }
@@ -140,7 +136,7 @@ impl SaveFlow {
         &mut self,
         parting: Parting,
         copy: Result<KeptCopy, NotKept>,
-        controller: &WindowController,
+        person: &dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
         let Some(path) = self.to_take.take() else {
@@ -150,14 +146,12 @@ impl SaveFlow {
             Ok(copy) => {
                 // Расстаются ровно с тем, что лежит в копии. Вышла за это время ещё одна правка — спросят о ней.
                 self.parted_at = Some(parting);
-                self.open_file(path, controller, events);
+                self.read(path, person, events);
                 events.push(SaveEvent::VersionKept {
                     copy: copy.path().to_owned(),
                 });
             }
-            Err(why) => events.push(SaveEvent::VersionNotKept {
-                why: not_kept_text(&why),
-            }),
+            Err(why) => events.push(SaveEvent::VersionNotKept { why }),
         }
     }
 }

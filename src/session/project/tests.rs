@@ -2,7 +2,10 @@
 use super::*;
 use crate::{
     editor::AutosaveScope,
-    model::settings::FrameSize,
+    model::{
+        project::Project,
+        settings::{FrameSize, ProjectSettings},
+    },
     project_file::{
         AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
     },

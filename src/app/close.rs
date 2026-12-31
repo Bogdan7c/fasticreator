@@ -73,7 +73,7 @@ impl EditorApp {
         self.last_work.stop_accepting();
         self.door.close();
         self.follow_others();
-        if self.save.has_new_work(&self.controller) {
+        if self.save.has_new_work() {
             // Окно остаётся, и дверь следующий кадр откроет снова.
             self.engine_ports.resume();
             self.last_work.accept_again();

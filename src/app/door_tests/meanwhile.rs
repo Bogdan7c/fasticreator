@@ -99,7 +99,7 @@ fn a_place_chosen_for_one_project_is_not_given_to_another() {
     app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::SaveAs);
     assert!(app.save.dialog_open());
     let parting = app.controller.host().parting_with_all();
-    let coming = app.save.coming(a_new_one(), parting);
+    let coming = crate::session::project::coming(a_new_one(), parting);
     app.apply_save_events(&mut vec![coming]);
     mark_by_hand(app, 2.0);
     choose.send(path.clone()).unwrap();
@@ -123,8 +123,8 @@ fn a_person_is_asked_again_about_a_project_that_came_since() {
     let app = window.app();
     mark_by_hand(app, 1.0);
     let agreed = app.controller.host().parting_with_all();
-    let late = app.save.coming(a_new_one(), agreed);
-    let coming = app.save.coming(a_new_one(), agreed);
+    let late = crate::session::project::coming(a_new_one(), agreed);
+    let coming = crate::session::project::coming(a_new_one(), agreed);
     app.apply_save_events(&mut vec![coming]);
     mark_by_hand(app, 2.0);
     app.apply_save_events(&mut vec![late]);

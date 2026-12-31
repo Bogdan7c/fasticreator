@@ -9,7 +9,7 @@ use egui::{Id, Ui};
 
 // Импортируем конфиг темы и размеров.
 use crate::config::AppConfig;
-use crate::saving::FileChoice;
+use crate::session::project::FileChoice;
 use crate::theme::fonts;
 use crate::widgets::button::{ButtonLook, labelled_button};
 use crate::widgets::control::Availability;

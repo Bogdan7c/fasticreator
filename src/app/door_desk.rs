@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Wish},
+        project::{Errand, Next, Wish, coming},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -307,7 +307,6 @@ impl EditorApp {
         if let Some(busy) = self.busy_with(context) {
             return Err(busy_with(busy));
         }
-        let coming = self.save.coming(next, parting);
-        self.apply_save_event(coming)
+        self.apply_save_event(coming(next, parting))
     }
 }

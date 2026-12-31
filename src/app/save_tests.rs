@@ -21,7 +21,8 @@ use super::*;
 // Импортируем подставной выбор файла: системный диалог в тестах не открывается.
 use crate::app::picker::FilePicker;
 // Импортируем решения потока работы с файлом.
-use crate::saving::{Autosaving, FileChoice, PendingIntent};
+use crate::saving::Autosaving;
+use crate::session::project::{FileChoice, PendingIntent};
 // Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
 use crate::editor::EditorCommand;
 // Импортируем состояние сохранности: тесты проверяют его словами пользователя.

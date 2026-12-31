@@ -13,8 +13,8 @@ use crate::{
     editor::{EditorAction, EditorCommand},
     model::time::Time,
     project_file::AtomicProjectWriter,
-    saving::{PendingIntent, UnsavedChoice},
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
+    session::project::{PendingIntent, UnsavedChoice},
     state::settings_window::SettingsPage,
     test_support::TempDir,
     ui::{
