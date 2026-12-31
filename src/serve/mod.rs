@@ -17,6 +17,8 @@ mod service;
 mod tests;
 
 pub use connectors::manage as manage_connectors;
+#[cfg(test)]
+pub(crate) use service::stand::Headless;
 
 use crate::{
     black_box::BlackBox,
@@ -46,6 +48,7 @@ the end of the input save the project and exit.
   --folder <folder>  where it may read and write files; can be repeated
   --export           it may export videos without asking
   --diagnostics      it may read the records of the black box
+  --network          it may download the models of neural networks
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
   --change-shelves   it may change your presets, curves, title styles, templates and fonts

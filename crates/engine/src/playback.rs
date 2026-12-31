@@ -65,7 +65,12 @@ pub trait PlaybackDevice {
     /// Где плейхед прямо сейчас; готовый кадр при этом не забирается.
     fn poll_position(&mut self) -> MediaTime;
     fn poll(&mut self) -> DeviceStatus;
+    /// Слышно ли показ прямо сейчас. Спросить можно и из чужого потока: свёрнутое окно о показе не расскажет, а звук в нём идёт.
+    fn sounding(&self) -> Sounding;
 }
+
+/// Ответ на [`PlaybackDevice::sounding`].
+pub type Sounding = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Пустому таймлайну кадр нужен только для размера чёрной картинки.
 const EMPTY_FRAME: PixelSize = PixelSize {
@@ -140,6 +145,10 @@ impl PlaybackDevice for EnginePlayback {
 
     fn poll_position(&mut self) -> MediaTime {
         self.0.position()
+    }
+
+    fn sounding(&self) -> Sounding {
+        self.0.sounding()
     }
 
     fn poll(&mut self) -> DeviceStatus {

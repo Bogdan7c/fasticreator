@@ -32,13 +32,14 @@ use crate::{
     },
     state::{
         UiState,
+        last_choice::LastChoice,
         mask_tool::{ContourDraft, MaskGesture, MaskGrip},
     },
     widgets::menu::{MENU_WIDTH, menu_row, menu_separator},
 };
 use egui::{
-    CursorIcon, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Color32, CursorIcon, Painter, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 
 const HANDLE_RADIUS: f32 = 5.0;
@@ -80,7 +81,7 @@ pub(super) fn show(
     let controls = placement.controls;
     let button = controls.with_min_x(controls.right() - CROP_BUTTON_WIDTH);
     if overlay_button(ui, button, label, name, !is_new, config).clicked() {
-        state.mask_tool.close();
+        state.leave_mask();
         return Some(Vec::new());
     }
     let mut stage = Stage {
@@ -103,6 +104,9 @@ pub(super) fn show(
     // Курсор ушёл с клипа: маски на экране нет, но инструмент ждёт возвращения.
     if clip_in_sight(document, clip.id(), at).is_some() {
         let moment = EditMoment::new(document, at);
+        if let Some(mask) = state.mask_tool.edited() {
+            state.see(LastChoice::Mask(mask));
+        }
         match state.mask_tool.edited() {
             Some(id) => match clip.mask(id) {
                 Some(mask) if mask.shape() == MaskShape::Color => {
@@ -116,13 +120,22 @@ pub(super) fn show(
                         frame: viewport.frame(),
                         visible: placement.stage,
                     };
-                    let tool = &mut state.mask_tool;
-                    let actions =
-                        color_mask_canvas::follow(ui, &stage.response, area, tool, &edited, config);
+                    let actions = color_mask_canvas::follow(
+                        ui,
+                        &stage.response,
+                        area,
+                        state,
+                        &edited,
+                        config,
+                    );
                     stage.actions.extend(actions);
                 }
                 Some(mask) if mask.shape() == MaskShape::Object => {
+                    if stage.pressed(ui) {
+                        state.return_to_mask();
+                    }
                     let (response, area) = (&stage.response, stage.area);
+                    let turn = state.choice_turn();
                     let tool = &mut state.mask_tool;
                     let brush = stage.brush();
                     match tool.fixing.tool() {
@@ -138,12 +151,16 @@ pub(super) fn show(
                                 tool_in_hand,
                             );
                         }
-                        None => object_canvas::refine(ui, response, &brush, area, &mut tool.search),
+                        None => {
+                            let search = (&mut tool.search, turn);
+                            object_canvas::refine(ui, response, &brush, area, search);
+                        }
                     }
                 }
                 Some(_) | None => stage.edit(ui, state, clip, id, moment),
             },
             None if state.mask_tool.showing().is_some() => {
+                let turn = state.choice_turn();
                 let network = &state.cutouts.network;
                 let search = &mut state.mask_tool.search;
                 object_canvas::point_out(
@@ -151,7 +168,7 @@ pub(super) fn show(
                     &stage.response,
                     &stage.brush(),
                     stage.area,
-                    search,
+                    (search, turn),
                     network,
                 );
             }
@@ -223,9 +240,17 @@ impl Stage<'_> {
             stage: self.area,
         };
         let hovered = self.response.hover_pos().and_then(|at| figure.hit(at));
+        let chosen = match state.last_choice() {
+            chosen @ LastChoice::MaskPoint { mask, index } if mask == id => {
+                state.see(chosen);
+                Some(index)
+            }
+            _ => None,
+        };
         self.paint_figure(
             &figure,
             hovered.filter(|_| state.mask_tool.gesture().is_none()),
+            chosen,
         );
         if let Some(hit) = hovered {
             ui.set_cursor_icon(cursor(hit));
@@ -256,11 +281,17 @@ impl Stage<'_> {
             return;
         };
         let mut start = figure.look.clone();
-        let grip = match figure.hit(pointer) {
-            None => return,
+        let start_pointer = figure.pointer_on_plane(pointer);
+        match figure.hit(pointer) {
+            None => {}
             Some(MaskHit::Grip(grip)) => {
                 self.actions.push(EditorAction::BeginGesture);
-                grip
+                state.hold_mask(MaskGesture {
+                    mask: id,
+                    grip,
+                    start_pointer,
+                    start,
+                });
             }
             Some(MaskHit::NewPoint(SidePlace { side, share, .. })) => {
                 // Новая точка сразу в руке: щелчок ставит её, протяжка тут же двигает.
@@ -271,15 +302,16 @@ impl Stage<'_> {
                 let edit = ContourEdit::Insert { side, share };
                 self.actions.push(EditorAction::BeginGesture);
                 self.edit_mask(clip, MaskEdit::Points { mask: id, edit });
-                MaskGrip::Point(side + 1)
+                let index = side + 1;
+                let gesture = MaskGesture {
+                    mask: id,
+                    grip: MaskGrip::Point(index),
+                    start_pointer,
+                    start,
+                };
+                state.hold_placed_point(gesture, index);
             }
-        };
-        state.mask_tool.begin(MaskGesture {
-            mask: id,
-            grip,
-            start_pointer: figure.pointer_on_plane(pointer),
-            start,
-        });
+        }
     }
 
     fn drag(&mut self, ui: &Ui, state: &mut UiState, clip: &Clip, id: MaskId, moment: EditMoment) {
@@ -380,7 +412,7 @@ impl Stage<'_> {
         let plane = MaskPlane::new(anchor, &clip.shown_style_at(moment.at(), &self.sights));
         let viewport = self.view_of(anchor, clip, moment);
         let screen = |place| to_screen(viewport, plane, place);
-        let Some(draft) = state.mask_tool.draft_mut() else {
+        let Some(draft) = state.mask_tool.draft() else {
             return;
         };
         let pointer = self.response.interact_pointer_pos();
@@ -395,8 +427,11 @@ impl Stage<'_> {
                 state.mask_tool.close();
                 return;
             }
-            draft.place(from_screen(viewport, plane, pointer));
+            state.place_contour_point(from_screen(viewport, plane, pointer));
         }
+        let Some(draft) = state.mask_tool.draft_mut() else {
+            return;
+        };
         if draft.is_bending() {
             if ui.input(|input| input.pointer.primary_down()) {
                 let last = draft.points().last().map(|point| screen(point.position));
@@ -409,6 +444,10 @@ impl Stage<'_> {
             }
         }
         ui.set_cursor_icon(CursorIcon::Crosshair);
+        state.see(LastChoice::Contour);
+        let Some(draft) = state.mask_tool.draft() else {
+            return;
+        };
         let ahead = self.response.hover_pos().filter(|_| !draft.is_bending());
         self.paint_draft(draft, ahead, plane);
     }
@@ -442,7 +481,13 @@ impl Stage<'_> {
         self.painter.circle(place, radius, theme.accent, shade);
     }
 
-    fn paint_figure(&self, figure: &MaskFigure<'_>, hovered: Option<MaskHit>) {
+    /// `chosen` — номер выбранной точки контура.
+    fn paint_figure(
+        &self,
+        figure: &MaskFigure<'_>,
+        hovered: Option<MaskHit>,
+        chosen: Option<usize>,
+    ) {
         let theme = &self.config.theme;
         let line = Stroke::new(1.5, theme.accent);
         let thin = Stroke::new(1.0, theme.accent);
@@ -497,7 +542,12 @@ impl Stage<'_> {
                 }
                 MaskGrip::Point(index) => {
                     let is_corner = points.get(index).is_some_and(ContourPoint::is_corner);
-                    self.paint_point(place, is_corner);
+                    let ink = if chosen == Some(index) {
+                        theme.accent
+                    } else {
+                        theme.overlay_text
+                    };
+                    self.paint_point(place, is_corner, ink);
                 }
                 MaskGrip::Side { .. } | MaskGrip::Scale => {
                     self.painter
@@ -513,17 +563,16 @@ impl Stage<'_> {
     }
 
     /// Угол — квадрат, плавная точка — кружок.
-    fn paint_point(&self, place: Pos2, is_corner: bool) {
+    fn paint_point(&self, place: Pos2, is_corner: bool, ink: Color32) {
         let theme = &self.config.theme;
         let edge = Stroke::new(1.0, theme.accent);
         if is_corner {
             let square = Rect::from_center_size(place, Vec2::splat(HANDLE_RADIUS * 1.8));
-            self.painter.rect_filled(square, 1.0, theme.overlay_text);
+            self.painter.rect_filled(square, 1.0, ink);
             let kind = egui::StrokeKind::Outside;
             self.painter.rect_stroke(square, 1.0, edge, kind);
         } else {
-            self.painter
-                .circle(place, HANDLE_RADIUS, theme.overlay_text, edge);
+            self.painter.circle(place, HANDLE_RADIUS, ink, edge);
         }
     }
 
@@ -554,7 +603,11 @@ impl Stage<'_> {
             }
         }
         for point in points {
-            self.paint_point(screen(point.position), point.is_corner());
+            self.paint_point(
+                screen(point.position),
+                point.is_corner(),
+                theme.overlay_text,
+            );
         }
         if closing && let Some(first) = points.first() {
             self.painter

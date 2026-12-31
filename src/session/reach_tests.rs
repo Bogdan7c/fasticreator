@@ -17,7 +17,7 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 29] = [
+const WHOLE: [&str; 31] = [
     "diagnostics.capture",
     "diagnostics.captured_numbers",
     "diagnostics.captured_picture",
@@ -34,6 +34,8 @@ const WHOLE: [&str; 29] = [
     "engine.cache",
     "engine.memory",
     "job.cancel",
+    "models.fetch",
+    "models.list",
     "project.new",
     "project.open",
     "project.save",
@@ -50,15 +52,17 @@ const WHOLE: [&str; 29] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 15] = [
+const ONE_VARIANT: [&str; 17] = [
     "engine.physics",
     "export.video",
     "history.list",
     "history.revert",
+    "media.source.relink",
     "project.frame",
     "project.sound",
     "shelf.export",
     "shelf.put",
+    "sound.balance",
     "variant.accept",
     "variant.choose",
     "variant.compare",
@@ -158,7 +162,7 @@ fn whole_program() -> Host {
         &ClientSettings::default(),
         HistoryLimits::default(),
         Arc::new(actions),
-        &EnginePorts::absent(),
+        &EnginePorts::absent().unwrap(),
         program,
     );
     let host = host.unwrap();

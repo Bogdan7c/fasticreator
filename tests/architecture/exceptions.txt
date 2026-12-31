@@ -7,3 +7,47 @@
 extern | src/drawings/mod.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/file_watch.rs | media_engine | 1 | CORE-02 | типы и разбор файлов берутся из движка: нужен порт ядра
 extern | src/scene/materials.rs | media_engine | 5 | CORE-02 | разбор материалов сценария идёт через порт ядра, а не движок
+
+# Службы, которыми ещё распоряжается окно (services.rs). Уходят, когда служба становится работой ядра: src/session/works.
+service | src/app/drawing_desk.rs | background.drawing_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
+service | src/app/effect_preview.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
+service | src/app/file_requests.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/file_requests.rs | symlink_metadata | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/mod.rs | background.export_check_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/mod.rs | background.poll_interval | 3 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/mod.rs | symlink_metadata | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/object_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/physics_desk.rs | background.poll_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/physics_desk.rs | fs | 8 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/physics_desk.rs | is_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/physics_desk.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/physics_desk.rs | read_dir | 2 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/physics_desk.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
+service | src/app/picker.rs | is_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/row_desk.rs | background.table_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
+service | src/app/row_desk.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/services.rs | dyn CacheMaker | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn CutoutMaking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn FaceFinding | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn MediaProvider | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn ObjectFinding | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn ObjectTracking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn SpeechListening | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn SteadyMaking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn SurfaceFinding | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn VeilMaking | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/services.rs | dyn VoiceCleaning | 1 | CORE-05 | исполнителем распоряжается окно: служба должна стать работой ядра
+service | src/app/settings_desk.rs | background.cache_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
+service | src/app/settings_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/steadiness.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/table_desk.rs | background.table_check_interval | 1 | CORE-05 | за папкой или файлом следят кадры окна: должно стать службой
+service | src/app/template_desk.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/tracking_desk.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/transcript.rs | background.cleaning_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/variant_comparer.rs | thread | 1 | CORE-05 | свой поток в окне: служба должна стать работой ядра
+service | src/app/veils.rs | background.tracking_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/voice_actions.rs | fs | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/voice_cleaning.rs | background.cleaning_interval | 1 | CORE-05 | службу опрашивают по таймеру кадра: должна стать работой ядра
+service | src/app/voice_recording/folder.rs | fs | 2 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/app/voice_recording/folder.rs | read_dir | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой
+service | src/ui/file_menu.rs | is_file | 1 | CORE-05 | диск под кадром окна: уйдёт вместе со своей службой

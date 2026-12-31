@@ -11,7 +11,10 @@ use crate::{
     state::{title_tool::CaptionScope, transcript::SubtitlesView},
     ui::notices,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 const SUBTITLE_EXTENSION: &str = "srt";
 
@@ -58,14 +61,26 @@ impl EditorApp {
     }
 
     /// Пишет субтитры такими, какие они сейчас: пока диалог был открыт, их могли поправить.
+    ///
+    /// Диалог отдаёт имя таким, каким его набрали. Расширение дописывает окно, и о замене файла с полным именем человека ещё
+    /// никто не спрашивал: занятое не трогают, а спрашивают снова — уже полным именем.
     pub(super) fn save_subtitles(&mut self, chosen: &Path) {
-        let mut file = chosen.to_owned();
-        if file.extension().is_none() {
-            file.set_extension(SUBTITLE_EXTENSION);
-        }
+        let is_completed = chosen.extension().is_none();
+        let file = match is_completed {
+            true => chosen.with_extension(SUBTITLE_EXTENSION),
+            false => chosen.to_owned(),
+        };
         let text = srt_text(self.controller.document().visible_subtitles());
-        match atomic_file::replace(&file, text.as_bytes()) {
+        let written = match is_completed {
+            true => atomic_file::put_if_free(&file, text.as_bytes()),
+            false => atomic_file::replace(&file, text.as_bytes()),
+        };
+        match written {
             Ok(_) => self.state.notify(notices::subtitles_saved(&file)),
+            Err(error) if is_completed && error.kind() == ErrorKind::AlreadyExists => {
+                self.state.notify(notices::subtitles_name_taken(&file));
+                self.ask_for_file(FilePurpose::ExportSubtitles { suggested: file });
+            }
             Err(error) => {
                 eprintln!("Субтитры не записаны в {}: {error}", file.display());
                 self.state.notify(notices::subtitles_not_saved(&error));

@@ -7,6 +7,7 @@ mod sound;
 mod speed;
 mod transcript;
 mod voice;
+mod works;
 
 use super::EditorApp;
 use crate::config::AppConfig;
@@ -252,7 +253,7 @@ fn state_gallery(mode: Evidence) {
     let video = selected_video(&mut ui);
     evidence(&mut ui, "selected-video", mode);
     animate(&mut ui, video);
-    ui.state_mut().state.timeline.keys.toggle();
+    ui.state_mut().state.toggle_key_panel();
     settle(&mut ui);
     evidence(&mut ui, "keyframes", mode);
     // Меню плавности открывает щелчок по ходу между ключами.
@@ -433,7 +434,7 @@ fn light_gallery(mode: Evidence) {
     selected_video(&mut ui);
     evidence(&mut ui, "light-selected-video", mode);
     ui.state_mut().state.library.select_tab(LibraryTab::Effects);
-    ui.state_mut().state.timeline.keys.toggle();
+    ui.state_mut().state.toggle_key_panel();
     settle(&mut ui);
     evidence(&mut ui, "light-effects-keyframes", mode);
 
@@ -463,12 +464,18 @@ fn editing_states_raster_regressions() {
 }
 
 #[test]
+fn awaited_works_raster_regressions() {
+    works::gallery(Evidence::Compare);
+}
+
+#[test]
 #[ignore = "Explicit candidate generator; inspect images before copying any accepted golden"]
 fn capture_visual_candidates() {
     size_matrix(Evidence::CaptureCandidates);
     state_gallery(Evidence::CaptureCandidates);
     interaction_gallery(Evidence::CaptureCandidates);
     light_gallery(Evidence::CaptureCandidates);
+    works::gallery(Evidence::CaptureCandidates);
 }
 
 struct ImportPicker;

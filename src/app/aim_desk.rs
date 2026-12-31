@@ -25,6 +25,7 @@ use crate::{
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
         client_view::Seat,
+        last_choice::ChoiceTurn,
         object_search::{ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
     },
@@ -70,6 +71,8 @@ pub(super) struct Pending {
     pub(super) since: DocumentRevision,
     /// Куда бросили: в какой ветке, монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
     pub(super) seat: Seat,
+    /// На каком ходу выбора бросили.
+    pub(super) asked: ChoiceTurn,
 }
 
 /// Предмет, путь которого пора искать.
@@ -218,7 +221,7 @@ impl EditorApp {
         };
         if !self.aim.knows_networks {
             // Модель могли скачать или положить в папку с прошлого раза. Каждый кадр смотреть на диск незачем.
-            self.tracking_network.look_at_disk();
+            self.tracking_network.ask_to_look();
             self.look_for_object_networks();
             self.aim.knows_networks = true;
         }
@@ -427,16 +430,18 @@ impl EditorApp {
             moment,
             since,
             seat,
+            asked: self.turn_of_request(),
         });
     }
 
     /// Бросок ждёт, пока о его точке всё узнают.
     pub(super) fn wait_for_target(&mut self, pending: Pending) {
         let aim = &mut self.state.aim;
-        aim.objects.pick(Pointing {
+        let hand = Pointing {
             at: pending.hand.at,
             side: ClueSide::Object,
-        });
+        };
+        aim.objects.pick(hand, pending.asked);
         aim.surfaces.pick(pending.hand.at);
         self.aim.pending = Some(pending);
     }
@@ -635,6 +640,7 @@ impl EditorApp {
             surface: quarry.surface,
             completes: Some(since),
             when_hidden: quarry.when_hidden,
+            asked: pending.asked,
         };
         self.tracking.start(order, Purpose::New(object));
     }

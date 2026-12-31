@@ -1,5 +1,4 @@
-//! Маска и клавиатура: Escape, Enter и Delete, пока инструмент маски открыт, и его открытие
-//! из инспектора.
+//! Маска и клавиатура: Escape и Enter, пока инструмент маски открыт, и его открытие из инспектора.
 use super::EditorApp;
 use crate::{
     editor::{EditorAction, EditorCommand},
@@ -19,8 +18,8 @@ impl EditorApp {
         self.state.pin_tool.close();
         match request {
             MaskRequest::ShowPlace(is_shown) => self.state.mask_tool.show_place(is_shown),
-            MaskRequest::Open(mask) => self.state.mask_tool.edit(mask),
-            MaskRequest::Close => self.state.mask_tool.close(),
+            MaskRequest::Open(mask) => self.state.edit_mask(mask),
+            MaskRequest::Close => self.state.leave_mask(),
             MaskRequest::Draw { clip, owner } => self.start_mask_drawing(clip, owner),
             MaskRequest::ShowObject { clip, owner } => self.start_showing_object(clip, owner),
             MaskRequest::CutOut => self.cut_out_now(),
@@ -39,7 +38,7 @@ impl EditorApp {
     fn start_mask_drawing(&mut self, clip: ClipId, owner: MaskOwner) {
         // Рисовать вслепую нельзя: контур ставят по картинке.
         match self.out_of_sight(clip, DRAWING_OUT_OF_SIGHT) {
-            None => self.state.mask_tool.draw(clip, owner),
+            None => self.state.draw_mask(clip, owner),
             Some(reason) => self.state.notify(reason),
         }
     }
@@ -53,8 +52,7 @@ impl EditorApp {
         }
     }
 
-    /// Клавиши открытого инструмента. Вызывается раньше сочетаний редактора: Backspace во
-    /// время рисования убирает точку, а не клип.
+    /// Escape и Enter открытого инструмента. Вызывается раньше сочетаний редактора.
     pub(super) fn follow_mask_keys(&mut self, ui: &egui::Ui) {
         if !self.state.mask_tool.is_open() {
             return;
@@ -66,33 +64,12 @@ impl EditorApp {
                 self.take_fix_tool(None);
                 return;
             }
-            self.state.mask_tool.close();
+            self.state.leave_mask();
             return;
         }
-        if self.state.mask_tool.draft().is_some() {
-            if pressed(Key::Enter) {
-                self.finish_mask_drawing();
-            } else if pressed(Key::Backspace) || pressed(Key::Delete) {
-                self.undo_draft_point();
-            }
-        } else if let Some(mask) = self.state.mask_tool.mask_to_delete()
-            && (pressed(Key::Backspace) || pressed(Key::Delete))
-        {
-            let clips = self.state.selection().clips();
-            let clip = self.controller.document().sole_subject(clips);
-            if let Some(clip) = clip.map(|clip| clip.id()) {
-                self.edit_clip_mask(clip, MaskEdit::Remove { mask });
-            }
+        if self.state.mask_tool.draft().is_some() && pressed(Key::Enter) {
+            self.finish_mask_drawing();
         }
-    }
-
-    /// Пока маску тянут, Delete молчит: дальше по цепочке он удалил бы клип.
-    pub(super) fn ignore_delete_under_the_hand(&self, ui: &egui::Ui) {
-        ui.input_mut(|input| {
-            for key in [Key::Backspace, Key::Delete] {
-                input.consume_key(Modifiers::NONE, key);
-            }
-        });
     }
 
     /// Отмена во время рисования убирает последнюю точку: контура в истории ещё нет.
@@ -103,7 +80,8 @@ impl EditorApp {
         undoes && (self.undo_draft_point() || self.state.draw_tool.undo_point())
     }
 
-    fn undo_draft_point(&mut self) -> bool {
+    /// `false` — контура не рисуют.
+    pub(super) fn undo_draft_point(&mut self) -> bool {
         let Some(draft) = self.state.mask_tool.draft_mut() else {
             return false;
         };

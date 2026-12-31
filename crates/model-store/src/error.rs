@@ -16,6 +16,9 @@ pub enum StoreError {
     /// Эту модель сейчас скачивает другое окно программы.
     #[error("модель уже скачивается")]
     Busy,
+    /// Ошибка в самой программе. Скачанное не пропало.
+    #[error("поток скачивания упал")]
+    Crashed,
     #[error("{path}: {source}")]
     Disk { path: PathBuf, source: io::Error },
 }

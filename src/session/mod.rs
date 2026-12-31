@@ -5,6 +5,7 @@
 //! | `settings` | Раздел `[clients]` файла настроек: сколько чего держать для окна и чужих клиентов |
 //! | `keeper` | Потоки, которые ждут новостей и сроков вместо окна |
 //! | `engine_ports` | Движок для клиентов: кадры, звук, экспорт и диагностика |
+//! | [`works`] | Службы: всё, что считают и готовят в стороне по просьбе человека или чужой программы |
 //! | [`project`] | Файл проекта для чужих программ: сохранить, открыть, начать новый |
 //! | [`window`] | Окно для чужих программ: что в нём выбрано и играет, и просьбы к нему |
 //! | [`door`] | Дверь: каналы, коннекторы, их права и секреты |
@@ -20,6 +21,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 pub mod window;
+pub mod works;
 
 pub use engine_ports::EnginePorts;
 pub use keeper::Keeper;
@@ -58,7 +60,7 @@ pub fn open(
 ) -> anyhow::Result<Host> {
     let errands = Arc::<project::Errands>::default();
     let actions = ProjectActions::new(ProjectHome::default(), errands);
-    let engine = EnginePorts::absent();
+    let engine = EnginePorts::absent()?;
     start(
         Opened::new(document),
         limits,
@@ -114,13 +116,15 @@ pub fn start(
     // Личность запуска: по ней вернувшийся клиент узнаёт, то ли это ядро, что помнит его просьбы.
     let run = SystemIdentities.fresh().to_string();
     let name = SessionId::new(run).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let works = Arc::clone(&engine.works.port);
     let mut all_actions: Vec<Arc<dyn Actions>> = vec![
         actions.clone(),
         engine.exports.clone(),
         engine.diagnostics.clone(),
+        works.clone(),
     ];
     all_actions.extend(program.actions);
-    let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone()];
+    let mut all_readings: Vec<Arc<dyn Readings>> = vec![engine.diagnostics.clone(), works];
     all_readings.extend(program.readings);
     let ports = Ports {
         clock: Arc::new(SystemClock::started_now()),
@@ -136,13 +140,13 @@ pub fn start(
     Ok(host)
 }
 
-/// Подключает окно владельца и просит рассказывать ему о переменах в документе.
+/// Подключает окно владельца и просит рассказывать ему о переменах в документе и о работах: ход той, что заказали из окна, оно рисует.
 pub fn connect_window(session: &Session) -> anyhow::Result<Joined> {
     connect_owner(
         session,
         WINDOW_NAME,
         ClientKind::Window,
-        vec![Topic::Document],
+        vec![Topic::Document, Topic::Jobs],
     )
 }
 

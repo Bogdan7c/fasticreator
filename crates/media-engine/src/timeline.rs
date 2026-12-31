@@ -160,6 +160,11 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    /// Есть ли чему звучать. Тише ли оно слышимого, здесь не спрашивают.
+    pub fn has_sound(&self) -> bool {
+        !self.audio_clips.is_empty()
+    }
+
     /// Момент этого монтажа, который показывает клип снаружи. `is_within` — идёт ли сейчас сам клип: переход
     /// заглядывает за его край, и там, как и у файла, стоит крайний кадр.
     pub(crate) fn shown_moment(&self, at: MediaTime, is_within: bool) -> MediaTime {

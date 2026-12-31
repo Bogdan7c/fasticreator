@@ -4,7 +4,6 @@ use super::*;
 use crate::engine::playback::DeviceFrame;
 use crate::media::FramePicture;
 use crate::painter::{Finish, Painter};
-use crate::state::EditorInputZone;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
 use gpu::{Format, Purpose};
@@ -199,10 +198,6 @@ fn the_small_scope_lives_while_a_knob_is_turned() {
     let mut window = window();
     let clip = window.video(0);
     window.app().state.select_clip(clip);
-    window
-        .app()
-        .state
-        .activate_input_zone(EditorInputZone::Timeline);
     window.settle();
     window.open_inspector_tab("Color");
     for (knob, kind) in [

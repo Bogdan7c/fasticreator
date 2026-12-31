@@ -13,9 +13,10 @@ use crate::{
         sound_nodes::{self, Wakes},
         time::{Time, TimeRange},
     },
+    state::last_choice::LastChoice,
     timeline::note_rows::step_from,
     ui::editor_request::{EditPoint, EditorActionRequest},
-    workspace::{NoteGrid, PanelId},
+    workspace::NoteGrid,
 };
 use property::Id;
 use sound::{Anchor, Beat, ProjectTime};
@@ -69,11 +70,8 @@ impl EditorApp {
 
     /// Ноты выбраны — и клавиши правки относятся к ним, а не к клипу под сеткой. `false` — эта клавиша не про них.
     pub(super) fn edit_selected_notes(&mut self, action: EditorActionRequest) -> bool {
-        // Сетка свёрнута или не поместилась, спрятан таймлайн, вместо него таблица — выбранных нот не видно, и клавиши не о них.
-        let is_seen = self.state.timeline.notes.is_drawn
-            && self.workspace.memory().panel_visible(PanelId::Timeline)
-            && self.state.tables.open_table().is_none();
-        if !is_seen {
+        // После нот выбрали что-то ещё: клавиши уже о нём. Сетка свёрнута, не поместилась или спрятана — нот не видно, и клавиши не о них.
+        if self.state.last_choice() != LastChoice::Notes || !self.state.is_choice_in_sight() {
             return false;
         }
         let selected = self.state.timeline.notes.selected();
@@ -101,7 +99,7 @@ impl EditorApp {
             }
             EditorActionRequest::SelectAllClips => {
                 let every = known.notes().map(|(_, id, _)| id).collect();
-                self.state.timeline.notes.select(every);
+                self.state.choose_notes(every);
                 return true;
             }
             EditorActionRequest::DuplicateSelection => self.repeated(&held),
@@ -123,7 +121,7 @@ impl EditorApp {
             done.as_ref().map(|done| done.change())
             && !added.is_empty()
         {
-            self.state.timeline.notes.select(added.clone());
+            self.state.choose_notes(added.clone());
         }
         true
     }

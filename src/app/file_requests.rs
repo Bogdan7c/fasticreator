@@ -4,8 +4,9 @@ use super::file_dialogs::FilePurpose;
 use super::table_desk::is_table;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
+use crate::library::CardKey;
 use crate::model::project::Place;
-use crate::state::client_view::Seat;
+use crate::state::{client_view::Seat, last_choice::ChoiceTurn};
 use crate::template_shelf::is_template;
 use crate::ui::variants::{MAIN, name_of};
 use crate::ui::{confirm, notices};
@@ -20,15 +21,27 @@ const DROP_HINT_RADIUS: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AskedIn<Thing> {
     pub(super) variant: VariantId,
+    /// На каком ходу выбора просили. `None` — прочитанное нужно другой вещи, и выбранным оно не станет.
+    pub(super) turn: Option<ChoiceTurn>,
     /// Что теперь берут из этого файла. `None` — он ляжет в проект новым.
     pub(super) thing: Option<Thing>,
 }
 
+/// Куда человек ввозит файл.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UseOf {
+    /// В библиотеку: дальше Delete о нём.
+    Library,
+    /// Внутрь другой вещи: картинка частиц, картинка строки таблицы. Выбрана по-прежнему она.
+    AnotherThing,
+}
+
 impl EditorApp {
     /// Просьба из открытой ветки.
-    pub(super) fn asked_here<Thing>(&self, thing: Option<Thing>) -> AskedIn<Thing> {
+    pub(super) fn asked_here<Thing>(&self, thing: Option<Thing>, use_of: UseOf) -> AskedIn<Thing> {
         AskedIn {
             variant: self.controller.variant(),
+            turn: (use_of == UseOf::Library).then(|| self.state.choice_turn()),
             thing,
         }
     }
@@ -68,7 +81,7 @@ impl EditorApp {
         };
         match answer.purpose {
             FilePurpose::ImportMedia => self.import_files(&answer.files),
-            FilePurpose::ImportDrawing => self.import_drawings(answer.files),
+            FilePurpose::ImportDrawing => self.import_drawings(answer.files, UseOf::Library),
             FilePurpose::RelinkDrawing(compound) => self.relink_drawing(compound, first),
             FilePurpose::RelinkTable(table) => self.relink_table(table, first),
             FilePurpose::RelinkMedia(media) => self.request_relink(media, first),
@@ -103,12 +116,16 @@ impl EditorApp {
     /// Ставит файлы в очередь импорта. Диалог и перетаскивание приходят сюда одним путём.
     /// Объяснение непригодных путей идёт последним: иначе его затёрла бы заметка об очереди.
     pub(super) fn import_files(&mut self, files: &[PathBuf]) {
+        self.bring_files(files, UseOf::Library);
+    }
+
+    pub(super) fn bring_files(&mut self, files: &[PathBuf], use_of: UseOf) {
         // Рисунок — это не видео и не картинка: он становится графикой.
         let (drawings, files): (Vec<_>, Vec<_>) =
             files.iter().cloned().partition(|file| is_drawing(file));
-        self.import_drawings(drawings);
+        self.import_drawings(drawings, use_of);
         let (tables, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| is_table(file));
-        self.import_tables(tables);
+        self.import_tables(tables, use_of);
         let (templates, files): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|file| is_template(file));
         self.import_templates(templates);
@@ -117,8 +134,12 @@ impl EditorApp {
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
         let (paths, rejected) = split_media_paths(paths);
-        if !paths.is_empty() {
-            self.enqueue_imports(&paths);
+        if !paths.is_empty()
+            && let Some(newest) = self.enqueue_imports(&paths)
+            && use_of == UseOf::Library
+        {
+            // Ввоз начал человек: дальше Delete — о новом файле, а не о том, что выбрали до него.
+            self.state.choose_card(CardKey::Import(newest));
         }
         self.report_rejected_paths(rejected);
     }

@@ -15,7 +15,7 @@ use crate::{
         time::Time,
     },
     project_file::{AtomicProjectWriter, load_document},
-    state::{EditorInputZone, canvas::CanvasMode},
+    state::canvas::CanvasMode,
     test_support::TempDir,
 };
 use egui::{Key, Modifiers};
@@ -247,8 +247,7 @@ fn delete_removes_the_chosen_table_without_a_clip() {
     let table = window.app().add_table(cities()).unwrap();
     let app = window.app();
     app.state.clear_selection();
-    app.state.library.select_card(CardKey::Table(table));
-    app.state.activate_input_zone(EditorInputZone::Library);
+    app.state.choose_card(CardKey::Table(table));
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(window.app().document().tables().iter().count(), 0);
 }

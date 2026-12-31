@@ -26,7 +26,7 @@ const BOX: Quad = Quad([[-0.3, -0.2], [0.3, -0.1], [0.3, 0.15], [-0.3, 0.25]]);
 fn ready() -> (Window, ClipId) {
     let (mut window, title) = titled();
     for model in ["edgetam", "da3-base"] {
-        window.app().fake_models.put(model, Presence::Ready);
+        window.app().puts_model(model, Presence::Ready);
     }
     window.app().fake_surfaces.will_find(&[LABEL, BOX], 0);
     (window, title)
@@ -213,7 +213,7 @@ fn the_wheel_chooses_a_larger_surface_and_a_drag_still_draws_a_box() {
 #[test]
 fn without_the_model_the_frame_is_left_alone_and_a_box_works() {
     let (mut window, _) = ready();
-    window.app().fake_models.put("da3-base", Presence::Absent);
+    window.app().puts_model("da3-base", Presence::Absent);
     choose(&mut window, NOTHING, "Track an object…");
     wait(&mut window);
     let middle = middle(&window);

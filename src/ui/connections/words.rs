@@ -21,6 +21,8 @@ pub const CHANGE_SHELVES: &str = "Change your presets";
 pub const OWN_EFFECTS: &str = "Bring its own effects";
 pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
      A removed preset, curve or style is gone for good.";
+pub const DOWNLOAD_MODELS: &str = "Download models";
+pub const ABOUT_MODELS: &str = "Neural networks from the editor’s own list. The editor goes online for them, and some take gigabytes of your disk.";
 pub const NOBODY: &str = "Nothing is connected yet.";
 
 /// Чего просят у владельца, после имени программы.
@@ -150,6 +152,9 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "diagnostics.capture" => "Looked inside the frame on screen".to_owned(),
         "diagnostics.save_report" => "Saved a diagnostics report".to_owned(),
         "job.cancel" => "Stopped its own work".to_owned(),
+        "sound.balance" => "Balanced the sound".to_owned(),
+        "media.source.relink" => "Located a missing file".to_owned(),
+        "models.fetch" => "Downloaded a model".to_owned(),
         "settings.set" => "Changed the editor settings".to_owned(),
         "settings.reset" => "Reset some editor settings".to_owned(),
         "variant.make" => "Made a variant".to_owned(),

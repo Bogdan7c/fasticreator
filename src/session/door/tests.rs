@@ -648,6 +648,11 @@ fn a_level_is_recognized_by_its_grants() {
             } else {
                 Allowed::No
             },
+            models: if settings == See {
+                Allowed::Yes
+            } else {
+                Allowed::No
+            },
             ..Access::usual(level)
         };
         let expected = if level == Level::NoAccess {

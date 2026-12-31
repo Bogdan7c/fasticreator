@@ -53,8 +53,24 @@ pub struct AudioInfo {
 
 /// Читает заголовок файла, не декодируя содержимое целиком.
 pub fn probe(path: &Path) -> Result<MediaInfo> {
+    probe_until(path, || false)
+}
+
+/// То же, пока `should_stop` не скажет «хватит»: тогда ответ — [`EngineError::Cancelled`]. FFmpeg спрашивает его перед каждым обращением к
+/// файлу, поэтому медленный диск разбор не держит. Чтение, которое зависло внутри системы, прервать нельзя никому: такой поток
+/// остаётся ждать.
+pub fn probe_until(
+    path: &Path,
+    should_stop: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<MediaInfo> {
     crate::ff::ensure_initialized()?;
-    let input = format::input(path).map_err(|error| EngineError::open(path, error))?;
+    let input = format::input_with_interrupt(path, should_stop.clone()).map_err(|error| {
+        if should_stop() {
+            EngineError::Cancelled
+        } else {
+            EngineError::open(path, error)
+        }
+    })?;
     let video = crate::decode::video_stream(&input)
         .map(|stream| read_video(path, &input, &stream))
         .transpose()?;
@@ -155,6 +171,15 @@ pub struct HeardFile {
 
 /// Слушает файл от начала до конца: для картинки волны и для автоматики громкости.
 pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result<HeardFile> {
+    listen_until(path, peaks_per_second, || cancel.load(Ordering::Relaxed))
+}
+
+/// То же, а не пора ли бросить, спрашивают у `should_stop` на каждом куске звука: по этим вопросам и видно, что дело идёт.
+pub fn listen_until(
+    path: &Path,
+    peaks_per_second: u32,
+    should_stop: impl Fn() -> bool,
+) -> Result<HeardFile> {
     let shape = AudioShape {
         format: HEARING,
         speed: PlaybackSpeed::NORMAL,
@@ -164,7 +189,7 @@ pub fn listen(path: &Path, peaks_per_second: u32, cancel: &AtomicBool) -> Result
     let mut loudness = ProfileMeter::new(HEARING);
     let mut block = vec![0.0; LISTENING_BLOCK];
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if should_stop() {
             return Err(EngineError::Cancelled);
         }
         let read = reader.read(&mut block)?;
@@ -335,6 +360,19 @@ mod tests {
             ))),
             Err(EngineError::Open { .. })
         ));
+    }
+
+    /// Диск отдаёт файл по капле. Ответа больше не ждут — разбор бросают посередине, а не дочитывают положенные мегабайты.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_of_a_slow_file_can_be_dropped() {
+        use std::time::{Duration, Instant};
+        let slow = SlowFile::new("probe");
+        let began = Instant::now();
+        let ripe = Duration::from_millis(100);
+        let probed = probe_until(&slow.path(), move || began.elapsed() > ripe);
+        assert_eq!(probed, Err(EngineError::Cancelled));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

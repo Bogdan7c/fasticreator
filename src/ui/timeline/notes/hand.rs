@@ -111,7 +111,7 @@ fn frame_notes(
     // Нота, которую паттерн повторяет по кругу, на сетке стоит не раз.
     touched.sort_unstable();
     touched.dedup();
-    desk.select(touched);
+    state.choose_notes(touched);
     let accent = score.config.theme.accent;
     let edge = Stroke::new(1.0, accent);
     let painter = ui.painter();
@@ -123,7 +123,7 @@ fn frame_notes(
         StrokeKind::Inside,
     );
     if !empty.dragged() {
-        desk.framed_from = None;
+        state.timeline.notes.framed_from = None;
     }
     true
 }
@@ -153,18 +153,22 @@ fn take_note(
         let modifiers = hand_modifiers(input);
         modifiers.shift || modifiers.command
     });
-    let desk = &mut state.timeline.notes;
     if body.clicked() || end.clicked() {
         if adds {
-            desk.toggle_selected(played.note);
+            state.toggle_note(played.note);
         } else {
-            desk.select(vec![played.note]);
+            state.choose_notes(vec![played.note]);
         }
     }
     let is_taken = body.drag_started() || end.drag_started();
-    if (body.secondary_clicked() || is_taken) && !desk.is_selected(played.note) {
-        desk.select(vec![played.note]);
+    if body.secondary_clicked() || is_taken {
+        if state.timeline.notes.is_selected(played.note) {
+            state.return_to_notes();
+        } else {
+            state.choose_notes(vec![played.note]);
+        }
     }
+    let desk = &mut state.timeline.notes;
     if is_taken
         && !score.is_locked
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
@@ -198,7 +202,6 @@ fn take_note(
         };
         if menu_row(menu, label, config).clicked() {
             actions.push(command(score.edit(removing(state))));
-            state.timeline.notes.clear_selection();
         }
     });
 }
@@ -237,22 +240,21 @@ fn draw(
             note,
         }])
     };
-    let desk = &mut state.timeline.notes;
     if empty.clicked()
         && let Some(at) = empty.interact_pointer_pos()
     {
-        // Первый щелчок мимо выбранных нот только снимает выбор: иначе он оставлял бы лишнюю.
-        if desk.selected().is_empty() {
+        // Первый щелчок мимо выбранных нот только снимает выбор: иначе он оставлял бы лишнюю. А за поставленной ставят следующую.
+        if state.timeline.notes.places_by_click() {
             actions.extend(note_at(at).map(|(_, note)| command(score.edit(add(note)))));
         }
-        desk.clear_selection();
+        state.leave_notes();
     }
     if empty.drag_started()
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
         && let Some((round, note)) = note_at(pressed)
     {
-        desk.clear_selection();
-        desk.hand = Some(NoteHand::Drawing { note, round });
+        state.leave_notes();
+        state.timeline.notes.hand = Some(NoteHand::Drawing { note, round });
         actions.push(EditorAction::BeginGesture.into());
     }
 }

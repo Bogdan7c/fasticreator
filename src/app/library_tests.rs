@@ -789,7 +789,6 @@ fn track_kind(material: MediaKind) -> TrackKind {
 #[test]
 fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
     use crate::app::editor_actions::EditorActionRequest as Do;
-    use crate::state::EditorInputZone;
     let mut app = EditorApp::for_tests(AppConfig::default());
     let context = egui::Context::default();
     let clip = app.document().tracks()[2].clips()[0].id();
@@ -809,8 +808,7 @@ fn delete_after_a_click_in_the_library_removes_the_card_and_not_the_clip() {
         links: crate::model::project::LinkPolicy::IgnoreLinks,
     })]);
     app.state.select_clip(clip);
-    app.state.library.select_card(CardKey::Source(unused));
-    app.state.activate_input_zone(EditorInputZone::Library);
+    app.state.choose_card(CardKey::Source(unused));
     app.invoke_editor_action(Do::DeleteSelection, &context);
     assert!(app.document().media_source(unused).is_none());
     assert!(app.document().clip(clip).is_some());
@@ -842,8 +840,10 @@ fn a_located_file_replaces_the_missing_one_after_analysis() {
     };
     let before = path(&app);
     app.request_relink(video, std::path::Path::new("/found/voice.wav"));
-    for step in 0..12 {
-        let _ = super::tests::run_frame(&context, &mut app, Vec::new(), f64::from(step) * 0.1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !app.relinks.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "замену не проверили");
+        let _ = super::tests::run_frame(&context, &mut app, Vec::new(), 0.0);
     }
     assert_eq!(path(&app), before, "звук не заменяет видео");
     let notice = app.state.last_notice.clone().unwrap();

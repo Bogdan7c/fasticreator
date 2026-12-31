@@ -110,11 +110,7 @@ fn wanted<'a>(resource: &'a str, input: &'a Value, frozen: Frozen) -> Wanted<'a>
 }
 
 fn kit() -> Kit {
-    Kit {
-        gpu: media_engine::test_support::gpu(),
-        shelves: crate::shelves::Shelves::within("/nonexistent"),
-        prepared: FilmStyle::default(),
-    }
+    Kit::of_tests("/nonexistent".as_ref())
 }
 
 fn closing(made: Result<kernel::Supply, Refusal>) -> bool {

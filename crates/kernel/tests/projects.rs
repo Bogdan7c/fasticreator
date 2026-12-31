@@ -564,10 +564,16 @@ fn a_job_of_the_former_project_is_outdated() {
     desk.host.order_job(order()).unwrap();
     let run = desk.host.start_next_job(&kinds).unwrap();
     desk.host.open(opened(scene.project)).unwrap();
-    let done = || Outcome::Done(None);
-    let settled = desk
-        .host
-        .finish_job_learning(run, done(), &versions, &view.learned(learned));
+    let inputs = |_: &_, _: &_| versions.clone();
+    let teach = |run, learned: &Learned| {
+        let end = JobEnd {
+            told: None,
+            inputs: &inputs,
+            learned: Some(learned),
+        };
+        desk.host.finish_job_with(run, &end)
+    };
+    let settled = teach(run, &view.learned(learned));
     assert_eq!(settled, Settled::Outdated);
 
     let view = desk.session.view(desk.window).unwrap();
@@ -575,9 +581,7 @@ fn a_job_of_the_former_project_is_outdated() {
     desk.host.order_job(order()).unwrap();
     let run = desk.host.start_next_job(&kinds).unwrap();
     let learned = Falling::fell_by(&view.knowledge, &view.confirmed, 100.0);
-    let settled = desk
-        .host
-        .finish_job_learning(run, done(), &versions, &view.learned(learned));
+    let settled = teach(run, &view.learned(learned));
     assert_eq!(settled, Settled::Accepted);
     let view = desk.session.view(desk.window).unwrap();
     assert!(view.knowledge.bodies_of(&view.confirmed).is_some());

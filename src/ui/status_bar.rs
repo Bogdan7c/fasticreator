@@ -2,7 +2,7 @@
 
 use egui::{Align, CursorIcon, Id, Label, Layout, RichText, Sense, Ui, UiBuilder};
 
-use super::program_notes;
+use super::{program_notes, works_strip};
 use crate::config::AppConfig;
 use crate::model::project::Project;
 use crate::state::{UiState, pointing::NoteWish, proxies::ProxyProgress};
@@ -21,6 +21,8 @@ pub enum StatusWish {
     Diagnostics,
     /// Ответ на подпись чужой программы.
     Note(NoteWish),
+    /// Работа больше не нужна.
+    StopWork(u64),
 }
 
 /// Рисует полосу. `waits_for` — что человеку закончить, прежде чем смотреть, на что указала программа.
@@ -73,6 +75,8 @@ pub fn show(
                 wish = Some(StatusWish::Diagnostics);
             }
         }
+        let stopped = works_strip::show(row, &state.works, config);
+        wish = stopped.map(StatusWish::StopWork).or(wish);
         // Имя у этой части своё: слева надписи приходят и гаснут, и от их числа кнопка меняла бы имя, теряя начатый щелчок. А с новой
         // подсветкой имя обязано смениться: щелчок, начатый на прежней, к ней не относится.
         let note = state.pointing.shown().map(|note| note.number);

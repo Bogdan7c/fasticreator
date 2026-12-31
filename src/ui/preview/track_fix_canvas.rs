@@ -75,6 +75,7 @@ pub(super) fn show(
             pose,
         });
         state.track_tool.hold_box(grip);
+        state.return_to_tracked();
     }
     if !is_down {
         state.track_tool.hold_box(None);

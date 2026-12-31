@@ -79,11 +79,16 @@ fn a_new_copy_that_grew_old_while_it_was_written_is_withdrawn() {
         desk.mark(2.0);
         save_as(&desk, "film.fcreator");
         fs::set_permissions(&lock, fs::Permissions::from_mode(0o666)).unwrap();
-        // Кто ждал канала, дальше идёт с ним, а потом система видит, что замок подменили.
+        // Кто ждал канала, дальше идёт с ним, а потом система видит, что замок подменили. На занятой машине он успевает и раньше: тогда канала уже нет, и
+        // держать нечего.
+        let already_gone = |error: std::io::Error| {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        };
         let both = fs::File::options().read(true).write(true).open(&lock);
-        fs::remove_file(&lock).unwrap();
+        let both = both.map_err(already_gone);
+        fs::remove_file(&lock).unwrap_or_else(already_gone);
         let kept = keeping.join().unwrap();
-        drop(both.unwrap());
+        drop(both);
         kept
     });
     assert_eq!(kept.unwrap_err(), NotKept::Outdated);

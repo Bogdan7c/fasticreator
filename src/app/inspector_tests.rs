@@ -402,9 +402,9 @@ fn looking_at_a_fractional_value_changes_nothing() {
     assert_eq!(window.state().document(), &before);
 }
 
-/// Delete по выделенному ключу убирает ключ, а клип остаётся. Ключа не стало — удаляется клип.
+/// Delete по выделенному ключу убирает ключ, а клип остаётся и после второго нажатия: его последним не выбирали.
 #[test]
-fn delete_removes_the_selected_keyframe_before_the_clip() {
+fn delete_removes_the_selected_keyframe_and_spares_the_clip() {
     let mut project = fixture_project(FixtureId::Demo);
     let clip = project.tracks()[2].clips()[0].id();
     let parameter = StyleParameter::Scale.into();
@@ -413,16 +413,19 @@ fn delete_removes_the_selected_keyframe_before_the_clip() {
         .unwrap();
     let mut app = EditorApp::for_tests_with_project(AppConfig::default(), project);
     app.state.select_clip(clip);
-    app.state.timeline.keys.toggle();
-    app.state.timeline.keys.select(KeyframeSelection {
+    app.state.toggle_key_panel();
+    app.state.choose_keys(vec![KeyframeSelection {
         clip,
         parameter,
         at: Time::ZERO,
-    });
-    app.delete_selection(GapPolicy::Keep);
+    }]);
+    app.delete_chosen(GapPolicy::Keep);
     let left = app.document().clip(clip).expect("клип на месте");
     assert!(!left.keyframes().is_animated());
-    app.delete_selection(GapPolicy::Keep);
+    app.delete_chosen(GapPolicy::Keep);
+    assert!(app.document().clip(clip).is_some(), "стёрт клип");
+    app.state.select_clip(clip);
+    app.delete_chosen(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_none());
 }
 

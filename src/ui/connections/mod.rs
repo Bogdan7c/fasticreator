@@ -413,6 +413,10 @@ fn limits(
     if switch(ui, config, words::OWN_EFFECTS, access.own_effects.is_yes()) {
         access.own_effects = access.own_effects.reversed();
     }
+    if switch(ui, config, words::DOWNLOAD_MODELS, access.models.is_yes()) {
+        access.models = access.models.reversed();
+    }
+    hint(ui, config, words::ABOUT_MODELS);
     row(ui, config, "Files", |knob| {
         if button(knob, config, "Add folder…") {
             asked.push(ConnectionsAction::ChooseFolder(view.connector.id.clone()));

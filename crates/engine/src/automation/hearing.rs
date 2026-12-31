@@ -11,7 +11,7 @@ use media_engine::timeline::GainCurve;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Файл, который уже послушали, и выводы о нём: их просят при каждой правке монтажа.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +68,16 @@ impl Hearing {
         let heard = Arc::new(HeardSource::new(profile));
         self.sources.insert(content, heard);
         self.version += 1;
+    }
+
+    /// Добавляет то, что услышал другой: слушать эти файлы второй раз незачем.
+    pub fn join(&mut self, other: &Self) {
+        for (content, heard) in &other.sources {
+            if !self.knows(*content) {
+                self.sources.insert(*content, Arc::clone(heard));
+                self.version += 1;
+            }
+        }
     }
 
     /// Файлы, без которых автоматика этого монтажа неполна, в порядке дорожек.
@@ -132,16 +142,16 @@ pub fn listen_to(plan: &PlaybackPlan, cancel: &AtomicBool) -> Result<Hearing, En
     if !is_automated {
         return Ok(hearing);
     }
-    hear_out(&mut hearing, plan, cancel)?;
+    hear_out(&mut hearing, plan, || cancel.load(Ordering::Relaxed))?;
     Ok(hearing)
 }
 
 /// Дослушивает файлы монтажа, которых ещё нет в `hearing`. Недоступные и испорченные
-/// пропускаются: из-за одного файла не должна пропасть работа над остальными.
+/// пропускаются: из-за одного файла не должна пропасть работа над остальными. `should_stop` спрашивают то и дело, хоть бы файл и длился часами.
 pub fn hear_out(
     hearing: &mut Hearing,
     plan: &PlaybackPlan,
-    cancel: &AtomicBool,
+    should_stop: impl Fn() -> bool,
 ) -> Result<(), EngineError> {
     let wanted: HashSet<MediaContentKey> = hearing.unheard(plan).into_iter().collect();
     let sources = plan.sources().iter();
@@ -149,7 +159,7 @@ pub fn hear_out(
         let Some(path) = source.resolved().asset_path() else {
             continue;
         };
-        match analysis::listen(Path::new(path.as_str()), PEAKS_NOT_NEEDED, cancel) {
+        match analysis::listen_until(Path::new(path.as_str()), PEAKS_NOT_NEEDED, &should_stop) {
             Ok(heard) => hearing.learn(source.content_key(), &heard.loudness),
             Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
             Err(EngineError::SourceMissing(_)) => {}

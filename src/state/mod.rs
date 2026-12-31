@@ -8,8 +8,10 @@ use crate::model::settings::FrameRate;
 
 // Подмодуль корневого UI-состояния приложения.
 pub mod connections;
+pub mod in_sight;
 pub mod journal;
 pub mod key_desk;
+pub mod last_choice;
 pub mod motion_sound;
 pub mod note_desk;
 pub mod recording;
@@ -18,7 +20,7 @@ pub mod row_maker;
 pub(crate) mod typed_number;
 pub mod ui_state;
 // Реэкспорт корневого состояния для удобных путей `state::UiState`.
-pub use ui_state::{EditorInputZone, UiState};
+pub use ui_state::UiState;
 /// Пояснения к эффектам.
 pub mod effect_choice;
 pub mod effect_note;
@@ -62,6 +64,7 @@ pub mod surface_search;
 /// Выделенные буквы титра и набор прямо в просмотре.
 pub mod title_tool;
 pub mod track_tool;
+pub mod works;
 pub mod zone_desk;
 // Подмодуль выделения клипов: набор по идентификаторам и главный клип.
 /// Куда смотрит окно: место в документе и дорога к нему.

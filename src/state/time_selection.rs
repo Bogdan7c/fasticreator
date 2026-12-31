@@ -14,17 +14,17 @@ pub struct TimeSelection {
 
 impl TimeSelection {
     /// Конец, оказавшийся не правее нового начала, теряет смысл и снимается.
-    pub fn set_start(&mut self, at: Time) {
+    pub(super) fn set_start(&mut self, at: Time) {
         self.start = Some(at);
         self.end = self.end.filter(|end| *end > at);
     }
 
-    pub fn set_end(&mut self, at: Time) {
+    pub(super) fn set_end(&mut self, at: Time) {
         self.end = Some(at);
         self.start = self.start.filter(|start| *start < at);
     }
 
-    pub fn set(&mut self, range: TimeRange) {
+    pub(super) fn set(&mut self, range: TimeRange) {
         self.start = Some(range.start());
         self.end = Some(range.end());
     }
@@ -33,7 +33,7 @@ impl TimeSelection {
         *self = Self::default();
     }
 
-    pub fn begin_drag(&mut self, at: Time) {
+    pub(super) fn begin_drag(&mut self, at: Time) {
         self.clear();
         self.anchor = Some(at);
     }
@@ -53,9 +53,14 @@ impl TimeSelection {
         self.anchor.is_some()
     }
 
+    /// Поставлен хотя бы один край.
+    pub const fn is_marked(&self) -> bool {
+        self.start.is_some() || self.end.is_some()
+    }
+
     /// Отрезок внутри монтажа длиной `content`. Непоставленный край — это край монтажа.
     pub fn within(&self, content: Time) -> Option<TimeRange> {
-        if self.start.is_none() && self.end.is_none() {
+        if !self.is_marked() {
             return None;
         }
         let start = self.start.unwrap_or(Time::ZERO).max(Time::ZERO);

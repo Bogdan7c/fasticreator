@@ -36,7 +36,31 @@ impl Client {
     /// Убирает ветку вместе со всем, чего из неё не приняли. Вернуть её нельзя. `at` — версия, в которой ветку видели
     /// ([`Variant::revision`] из [`variants`](Self::variants)): появилось в ней с тех пор новое — она останется.
     pub fn remove_variant(&self, variant: VariantId, at: Revision) -> Result<(), Error> {
-        self.act_on("variant.remove", &RemoveVariant { variant, at })
+        let into_at = None;
+        self.act_on(
+            "variant.remove",
+            &RemoveVariant {
+                variant,
+                at,
+                into_at,
+            },
+        )
+    }
+
+    /// Убирает ветку, потому что нужное из неё уже принято в ту, из которой она выросла. `into_at` — версия той, в которой это
+    /// видели: принятое с тех пор отменили или она ушла дальше — ветка остаётся.
+    pub fn remove_taken_variant(
+        &self,
+        variant: VariantId,
+        at: Revision,
+        into_at: Revision,
+    ) -> Result<(), Error> {
+        let wanted = RemoveVariant {
+            variant,
+            at,
+            into_at: Some(into_at),
+        };
+        self.act_on("variant.remove", &wanted)
     }
 
     /// О какой ветке дальше рассказывает [`situation`](Self::situation). Правок это не касается: они называют ветку сами.

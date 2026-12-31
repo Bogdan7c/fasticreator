@@ -3,8 +3,8 @@
 //! Ведёт сохранение приложение, а объясняет его тот, кто показывает. Здесь только их общий язык.
 use crate::{
     model::identity::ProjectIdentity,
-    model::{ids::MediaId, project::Project, window_view::WindowView},
-    project_file::{LoadError, OwnFile, WriteError},
+    model::{project::Project, window_view::WindowView},
+    project_file::{LoadError, LostFile, OwnFile, WriteError},
 };
 use kernel::{Parting, Whole};
 use std::{
@@ -102,7 +102,7 @@ pub enum SaveEvent {
         // Время последней записи файла, если оно известно.
         written_at: Option<SystemTime>,
         // Источники, файлы которых недоступны: из документа они не выбрасываются.
-        unresolved: Vec<MediaId>,
+        lost: Vec<LostFile>,
         /// С каким проектом и с какой его работой согласились расстаться.
         parting: Parting,
     },

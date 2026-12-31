@@ -18,7 +18,6 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::test_support::media;
 use media_engine::time::MediaTime;
 use media_engine::timeline::AudioEffect;
-use std::time::{Duration, Instant};
 
 const LINE: &str = "Clip volume line";
 
@@ -631,16 +630,12 @@ fn the_line_does_not_get_in_the_way_of_the_clip() {
 fn start_balance(window: &mut Window) {
     window.click("Balance sound");
     window.click("Podcast");
-    assert!(window.app().state.balance_progress.is_some());
 }
 
 fn wait_for_balance(window: &mut Window) {
-    let patience = Instant::now() + Duration::from_secs(60);
-    while window.app().state.balance_progress.is_some() {
-        assert!(Instant::now() < patience, "расчёт не закончился");
-        std::thread::sleep(Duration::from_millis(5));
-        window.settle();
-    }
+    window.wait_until("расчёт кончился", |window| {
+        window.app().state.balance_progress.is_none()
+    });
 }
 
 /// Звук, который движок сведёт по-настоящему: мок зовёт диктором файл с «voice» в имени.
@@ -664,9 +659,9 @@ fn undo_during_the_balance_keeps_redo() {
     assert!(window.app().controller.can_redo());
 }
 
-/// Во время расчёта заглянули в составной клип: баланс дождался возвращения.
+/// Во время расчёта заглянули в составной клип: баланс ложится на весь монтаж, а человек остаётся там, где был.
 #[test]
-fn balance_waits_for_the_return_from_a_compound() {
+fn balance_is_ready_even_inside_a_compound() {
     let mut window = window();
     let track = add_real_voice(&mut window);
     let document = window.app().document();
@@ -686,14 +681,16 @@ fn balance_waits_for_the_return_from_a_compound() {
     let compound = compound.unwrap().id();
     start_balance(&mut window);
     window.app().open_compound_clip(compound);
-    for _ in 0..4 {
-        window.settle();
-    }
-    assert!(window.app().state.balance_progress.is_some());
-    window.app().close_compound();
+    let before = window.app().document().settings().audio().master();
     wait_for_balance(&mut window);
     let said = window.app().state.last_notice.clone().unwrap();
     assert!(said.starts_with("Sound balanced at -1"), "{said}");
+    let document = window.app().document();
+    assert_ne!(
+        document.open_sequence(),
+        crate::model::project::SequenceId::Root
+    );
+    assert_ne!(document.settings().audio().master(), before);
 }
 
 /// Escape посреди протяжки числа в меню возвращает прежнее значение и не закрывает меню.

@@ -39,7 +39,8 @@ use crate::{
     export::{ExportRunner, HelperProcess},
     gpu_textures::GpuSession,
     media::provider::MediaProvider,
-    model::time::Time,
+    personal_home::{drafts_home, models_home},
+    session::works::{DraftBook, Examine, examine_files},
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
@@ -47,14 +48,15 @@ use media_engine::{
     stacks::{StackShelf, Surveyor},
     timeline::PixelSize,
 };
+use std::sync::Arc;
 
 pub(super) struct EngineServices {
     pub(super) playback: Box<dyn PlaybackDevice>,
     pub(super) media: Box<dyn MediaProvider>,
     pub(super) pictures: PictureLoader,
     pub(super) exports: Box<dyn ExportRunner>,
-    /// Видеокарта окна для клиентов ядра. `None` — считать не на чем.
-    pub(super) card: Option<media_engine::Gpu>,
+    /// Видеокарта окна и очередь её нейросетей для клиентов ядра и служб. `None` — считать не на чем.
+    pub(super) card: Option<(media_engine::Gpu, media_engine::Neural)>,
     pub(super) microphone: Box<dyn VoiceInput>,
     pub(super) voices: Box<dyn VoiceCleaning>,
     pub(super) veils: Box<dyn VeilMaking>,
@@ -80,9 +82,12 @@ pub(super) struct EngineServices {
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
     pub(super) speech: Box<dyn SpeechListening>,
-    pub(super) speech_models: Box<dyn ModelLibrary>,
-    pub(super) tracking_models: Box<dyn ModelLibrary>,
-    pub(super) cutout_models: Box<dyn ModelLibrary>,
+    /// Каталог моделей. Он один на программу: им же работают службы.
+    pub(super) models: Arc<dyn ModelLibrary>,
+    /// Как читают файл, который просят у служб.
+    pub(super) examine: Examine,
+    /// Где помечают черновики файлов, которые пишут службы.
+    pub(super) drafts: DraftBook,
     #[cfg(test)]
     pub(super) fake_playback: Option<crate::engine::fake::FakePlayback>,
     #[cfg(test)]
@@ -128,12 +133,8 @@ impl EngineServices {
         looks: FootageLooks,
         sound: SoundChoices,
     ) -> Result<Self> {
-        let settings = ProviderSettings {
-            still_duration: Time::try_from_secs_f64(config.media.still_duration.as_secs_f64())
-                .map_err(|error| {
-                    anyhow::anyhow!("Недопустимая длительность картинки: {error:?}")
-                })?,
-        };
+        let still_duration = config.media.still_time()?;
+        let settings = ProviderSettings { still_duration };
         let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
@@ -149,11 +150,7 @@ impl EngineServices {
         let wake = gpu.wake.clone();
         let speech = GpuSpeech::new(neural.clone(), move || wake())
             .context("Не удалось запустить распознавание речи")?;
-        let wake = gpu.wake.clone();
-        // Без домашней папки программа тоже работает; модель тогда доживёт до перезагрузки.
-        let data_folder = crate::font_shelf::data_folder().unwrap_or_else(std::env::temp_dir);
-        let models = StoredModels::new(data_folder, move || wake())
-            .context("Не прочитан каталог моделей")?;
+        let models = StoredModels::new(models_home()).context("Не прочитан каталог моделей")?;
         let wake = gpu.wake.clone();
         let veils = GpuVeilMaking::new(gpu.gpu.clone(), cache_limit, move || wake())
             .context("Не удалось запустить счёт накидок")?;
@@ -175,7 +172,7 @@ impl EngineServices {
         .context("Не удалось запустить поиск лиц")?;
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
-        let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural)
+        let tracker = GpuObjectTracking::new(gpu.gpu.clone(), neural.clone())
             .context("Не удалось запустить слежение за предметами")?;
         let judge = Box::new(HelperJudge::new(&gpu.gpu));
         let trials = EffectTrials::start(judge, gpu.wake.clone())
@@ -207,7 +204,7 @@ impl EngineServices {
             .context("Не удалось запустить физику")?;
         let sounds = SoundGraphs::of_window(gpu.gpu.clone(), gpu.wake.clone(), sound);
         let made_sounds = MadeSounds::new(gpu.wake.clone());
-        let card = gpu.gpu.clone();
+        let card = (gpu.gpu.clone(), neural);
         let playback = EnginePlayback::new(gpu.gpu, gpu.wake)
             .context("Не удалось запустить потоки воспроизведения")?;
         Ok(Self {
@@ -243,9 +240,9 @@ impl EngineServices {
             scopes,
             samples,
             speech: Box::new(speech),
-            speech_models: Box::new(models.clone()),
-            cutout_models: Box::new(models.clone()),
-            tracking_models: Box::new(models),
+            models: Arc::new(models),
+            examine: examine_files(still_duration),
+            drafts: DraftBook::at(drafts_home()),
             #[cfg(test)]
             fake_playback: None,
             #[cfg(test)]
@@ -348,9 +345,9 @@ impl EngineServices {
             scopes: ScopeDesk::absent(),
             samples: SampleDesk::default(),
             speech: Box::new(speech.clone()),
-            speech_models: Box::new(models.clone()),
-            tracking_models: Box::new(models.clone()),
-            cutout_models: Box::new(models.clone()),
+            models: Arc::new(models.clone()),
+            examine: crate::session::works::fake::examine_by_name(),
+            drafts: DraftBook::at("/nonexistent/drafts".into()),
             fake_playback: Some(playback),
             fake_exports: exports,
             fake_microphone: microphone,

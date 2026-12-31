@@ -4,6 +4,7 @@ use crate::widgets::hand::hand_modifiers;
 use crate::{
     model::mask::ClueSide,
     state::{
+        last_choice::ChoiceTurn,
         object_search::{FoundObject, ObjectSearch, Pointing},
         surface_search::SurfacePhase,
         track_tool::NetworkView,
@@ -30,7 +31,7 @@ pub(super) fn point_out(
     response: &Response,
     brush: &Brush<'_>,
     stage: Rect,
-    search: &mut ObjectSearch,
+    (search, turn): (&mut ObjectSearch, ChoiceTurn),
     network: &NetworkView,
 ) {
     if *network != NetworkView::Settled {
@@ -74,12 +75,14 @@ pub(super) fn point_out(
     }
     search.corner = None;
     if is_box {
-        search.pick_box(brush.in_project(drawn.min), brush.in_project(drawn.max));
+        let (from, to) = (brush.in_project(drawn.min), brush.in_project(drawn.max));
+        search.pick_box(from, to, turn);
     } else {
-        search.pick(Pointing {
+        let hand = Pointing {
             at: corner,
             side: ClueSide::Object,
-        });
+        };
+        search.pick(hand, turn);
     }
 }
 
@@ -89,7 +92,7 @@ pub(super) fn refine(
     response: &Response,
     brush: &Brush<'_>,
     stage: Rect,
-    search: &mut ObjectSearch,
+    (search, turn): (&mut ObjectSearch, ChoiceTurn),
 ) {
     let modifiers = ui.input(hand_modifiers);
     let side = match (modifiers.shift, modifiers.alt) {
@@ -110,7 +113,7 @@ pub(super) fn refine(
     if response.clicked()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        search.pick(hand(pointer));
+        search.pick(hand(pointer), turn);
     }
     paint_found(brush, search);
     hint::paint(&brush.painter, stage, REFINE_HINT, brush.config);

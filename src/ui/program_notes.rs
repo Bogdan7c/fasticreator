@@ -1,18 +1,18 @@
 //! Подпись о том, что сделала чужая программа: на что указала или какое место открыла. Стоит в служебной полосе внизу окна: кадра
 //! и дорожек не закрывает и под руку не попадает.
+use super::strip_button::strip_button;
 use crate::{
     config::AppConfig,
     state::pointing::{Note, NoteWish, Pointed, PointingBoard},
-    theme::{fonts, shape::SMALL_RADIUS},
+    theme::fonts,
     widgets::{
-        chrome::{draw_focus_ring, icon_button, report_button_accessibility},
-        control::{Availability, ControlState, ControlStyle, Selection, allocate_control},
+        chrome::icon_button,
+        control::{Availability, ControlStyle, Selection},
         icons::IconKind,
     },
 };
-use egui::{Align2, FontId, Label, RichText, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
+use egui::{FontId, Label, RichText, Sense, TextFormat, Ui, Vec2, text::LayoutJob};
 
-const BUTTON_INSET: f32 = 9.0;
 const GAP: f32 = 8.0;
 const DOT: f32 = 3.5;
 
@@ -43,7 +43,8 @@ pub fn show(
         wish = Some(NoteWish::Close);
     }
     let ready = waits_for.map_or_else(Availability::enabled, Availability::disabled);
-    if button(row, "Show", ready, config) {
+    let show = ControlStyle::accent(theme);
+    if strip_button(row, ("Show", "Show"), show, ready, config).clicked() {
         wish = Some(NoteWish::Show);
     }
     if let Some(waits_for) = waits_for {
@@ -88,26 +89,4 @@ fn words(note: &Note, waiting: usize, config: &AppConfig) -> LayoutJob {
         line.append(&format!(" · {waiting} more"), 0.0, quiet);
     }
     line
-}
-
-/// Кнопка по росту полосы: обычная в неё не помещается.
-fn button(ui: &mut Ui, label: &str, ready: Availability, config: &AppConfig) -> bool {
-    let layout = &config.layout.pointing;
-    let theme = &config.theme;
-    let font = FontId::proportional(layout.button_text);
-    let painter = ui.painter();
-    let measured = painter.layout_no_wrap(label.to_owned(), font.clone(), theme.on_accent);
-    let size = Vec2::new(measured.size().x + 2.0 * BUTTON_INSET, layout.button);
-    let response = allocate_control(ui, size.ceil(), Sense::click(), ready);
-    let state = ControlState::of(&response, Selection::Normal, ready);
-    let style = ControlStyle::accent(theme);
-    let rect = response.rect;
-    ui.painter()
-        .rect_filled(rect, SMALL_RADIUS, style.fill(state));
-    let ink = style.text(state);
-    ui.painter()
-        .text(rect.center(), Align2::CENTER_CENTER, label, font, ink);
-    draw_focus_ring(ui, rect, SMALL_RADIUS, state, config);
-    report_button_accessibility(&response, ready, label);
-    response.clicked()
 }

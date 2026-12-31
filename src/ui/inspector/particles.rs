@@ -22,7 +22,7 @@ use crate::{
             ForceNumber, ForcePush, ParticleOrigin, ParticlePicture, ParticleShape, Simulation,
         },
     },
-    state::particle_desk::ParticleDesk,
+    state::{last_choice::LastChoice, particle_desk::ParticleDesk},
     widgets::{
         control::Availability,
         icons::IconKind,
@@ -237,6 +237,10 @@ fn show_forces(
     let Some(open) = desk.open_of(clip) else {
         return;
     };
+    edits.in_sight.push(LastChoice::Force {
+        clip: clip.id(),
+        force: open,
+    });
     let forces: Vec<ForceNumber> = simulation.forces().collect();
     if forces.len() > 1 {
         let chips = forces.iter().map(|force| NumberChip {

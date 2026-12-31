@@ -10,3 +10,4 @@ One vocabulary for every client: window journal, SDK, services, future MCP. Sche
 - Text of the person in answers is marked `x-content`; `hide_content` removes it for clients without the right.
 - Rule: a new clip accepts nothing that only a separate command can check (keys outside the clip, leads, outlines).
 - Tests: `crates/operations/tests/*`, demo project `tests/common/demo.json` (built by the language itself).
+- Название шага в истории и событии (`label_of`) — имена операций по порядку; группа (`edit.group`) называется по своим частям, чтобы шаг окна и шаг программы звались одинаково.

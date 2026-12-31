@@ -28,6 +28,7 @@ Options of add:
   --folder <folder>  where it may read and write files; can be repeated
   --export           it may export videos without asking
   --diagnostics      it may read the records of the black box
+  --network          it may download the models of neural networks
   --read-settings    it may read the settings of the editor
   --change-settings  it may read and change them
   --change-shelves   it may change your presets, curves, title styles, templates and fonts
@@ -162,7 +163,7 @@ impl Desk {
             &limits,
             Default::default(),
             Arc::new(actions),
-            &EnginePorts::absent(),
+            &EnginePorts::absent()?,
             ProgramPorts::default(),
         )?;
         let desk = DoorDesk::closed(&host, folder.as_deref(), OwnerIs::Away);

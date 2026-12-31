@@ -41,3 +41,5 @@ pub mod swatches;
 pub mod tick;
 pub mod tone_strip;
 pub mod wheel;
+#[cfg(test)]
+pub mod words;

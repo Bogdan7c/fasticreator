@@ -2,7 +2,7 @@
 use super::{VariantWish, changes, free_name, name_of};
 use crate::{
     config::AppConfig,
-    state::variants::{Naming, NamingOf, VariantsView},
+    state::variants::{Naming, NamingOf, Stood, VariantsView},
     theme::{fonts, shape::BUTTON_HEIGHT},
     ui::{
         confirm::{self, AskedAbout, RemovalAnswer},
@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use egui::{Align, Id, Key, Layout, TextEdit, Ui, Vec2, WidgetInfo, WidgetType};
-use protocol::{RemoveVariant, Variant};
+use protocol::{RemoveVariant, RenameVariant, Variant};
 
 const WIDTH: f32 = 340.0;
 const TITLE: f32 = 14.0;
@@ -60,7 +60,12 @@ fn ask_removal(
     };
     let known = view.ahead.get(&asked).filter(|own| own.is_current);
     let known = known.map(|own| own.count);
-    let is_changed = removing.has_changed(variant.revision, known);
+    let parent = variants.iter().find(|own| Some(own.id) == variant.parent);
+    let stood = Stood {
+        at: variant.revision,
+        into_at: parent.map(|own| own.revision),
+    };
+    let is_changed = removing.has_changed(stood, known);
     let title = format!("Remove “{}”?", name_of(variant));
     let lost = match known {
         Some(0) => "Everything in it is already taken.".to_owned(),
@@ -77,12 +82,14 @@ fn ask_removal(
     if is_changed {
         question = format!("{CHANGED_WHILE_ASKED} {question}");
     }
-    let about = AskedAbout(variant.revision.0);
+    let into = stood.into_at.map_or(0, |version| version.0);
+    let about = AskedAbout::versions(stood.at.0, into);
     let answer = confirm::show_removal(ui, config, &title, &question, about)?;
     view.removing = None;
     (answer == RemovalAnswer::Remove).then_some(VariantWish::Remove(RemoveVariant {
         variant: asked,
-        at: variant.revision,
+        at: stood.at,
+        into_at: stood.into_at,
     }))
 }
 
@@ -96,7 +103,7 @@ enum NameAnswer {
 fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -> NameAnswer {
     let (title, deed) = match naming.of {
         NamingOf::New => ("New variant", "Create"),
-        NamingOf::Known(_) => ("Rename the variant", "Rename"),
+        NamingOf::Known(..) => ("Rename the variant", "Rename"),
     };
     let mut is_done = false;
     let mut is_dropped = false;
@@ -144,7 +151,9 @@ fn ask_name(ui: &mut Ui, config: &AppConfig, naming: &mut Naming, usual: &str) -
         let name = naming.text.trim().to_owned();
         return NameAnswer::Given(match naming.of {
             NamingOf::New => VariantWish::Make((!name.is_empty()).then_some(name)),
-            NamingOf::Known(variant) => VariantWish::Rename(variant, name),
+            NamingOf::Known(variant, at) => {
+                VariantWish::Rename(RenameVariant { variant, name, at })
+            }
         });
     }
     if is_dropped || modal.should_close() {

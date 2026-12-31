@@ -568,3 +568,65 @@ fn transitions_reach_consumer_in_insertion_order_including_audio_boundaries() {
         Some(clips[1])
     );
 }
+
+/// Число звука меняет то, что слышно, и не меняет того, чего не слышно: по нему решают, годится ли посчитанная громкость.
+#[test]
+fn the_sound_print_follows_only_what_is_heard() {
+    let mut project = Project::new(ProjectSettings::default());
+    let source = |project: &mut Project, name: &str, kind| {
+        let spec = MediaSourceSpec::new(name, MediaStreams::only(kind), secs(5.0));
+        project
+            .add_source(spec.with_path(&format!("/{name}")))
+            .unwrap()
+    };
+    let song = source(&mut project, "song.wav", MediaKind::Audio);
+    let film = source(&mut project, "film.mp4", MediaKind::Video);
+    let sound = project.add_track(TrackKind::Audio, "A1");
+    let picture = project.add_track(TrackKind::Video, "V1");
+    for (track, name, media, kind) in [
+        (sound, "song", song, MediaKind::Audio),
+        (picture, "film", film, MediaKind::Video),
+    ] {
+        let range = interval(0.0, 4.0);
+        let clip = ClipSpec::media_stream(name, media, kind, range, Time::ZERO, Speed::NORMAL);
+        project.add_clip(track, clip).unwrap();
+    }
+    let print = |project: &Project| PlaybackPlan::snapshot(project).unwrap().sound_print();
+    let before = print(&project);
+    let after = |command: EditorCommand| {
+        let mut controller = EditorController::new(project.clone());
+        controller.apply(Place::MAIN, command).unwrap();
+        print(controller.document())
+    };
+    let relink = |media| EditorCommand::RelinkMediaSource {
+        media,
+        path: "/other.mp4".into(),
+    };
+    let volume = |track| EditorCommand::SetTrackState {
+        track,
+        state: TrackState::Volume(crate::model::sound_mix::Volume::from_db(-3.0)),
+    };
+    assert_eq!(print(&project.clone()), before, "то же самое звучит так же");
+    for unheard in [
+        EditorCommand::AddMarker { at: secs(1.0) },
+        relink(film),
+        EditorCommand::SetClipsEnabled {
+            clips: vec![project.tracks()[1].clips()[0].id()],
+            enabled: false,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
+        },
+    ] {
+        assert_eq!(after(unheard.clone()), before, "{unheard:?}");
+    }
+    for heard in [
+        volume(sound),
+        relink(song),
+        EditorCommand::SetClipsEnabled {
+            clips: vec![project.tracks()[0].clips()[0].id()],
+            enabled: false,
+            links: crate::model::project::LinkPolicy::PreserveLinks,
+        },
+    ] {
+        assert_ne!(after(heard.clone()), before, "{heard:?}");
+    }
+}

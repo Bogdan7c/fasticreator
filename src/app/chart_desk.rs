@@ -60,7 +60,7 @@ impl EditorApp {
         at: Time,
     ) -> Vec<ClipId> {
         // В открытом жесте (например, обрезке) шаг отмены уже свой: дописываемся к нему.
-        let is_own_step = self.controller.begin_gesture().is_ok();
+        let is_own_step = self.begin_gesture().is_ok();
         let done = self.place_chart(table, kind, at);
         if is_own_step {
             let closed = match done {

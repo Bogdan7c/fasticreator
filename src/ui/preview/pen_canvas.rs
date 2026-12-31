@@ -19,6 +19,7 @@ use crate::{
     state::{
         UiState,
         canvas::{ProjectPoint, ShapeGrip, ShapeHold},
+        last_choice::{LastChoice, Placed},
     },
 };
 use egui::{CursorIcon, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -43,7 +44,11 @@ pub(super) fn show(
     for (index, point) in points.iter().enumerate() {
         let center = screen(point.position);
         // Усы видны только у выбранной точки: иначе кадр утонул бы в ручках.
-        let is_chosen = state.canvas.chosen_knot(stage.clip.id()) == Some(index);
+        let own = LastChoice::Knot {
+            clip: stage.clip.id(),
+            index,
+        };
+        let is_chosen = state.last_choice() == own;
         for whisker in Whisker::BOTH.into_iter().filter(|_| is_chosen) {
             let reach = *whisker_of(point, whisker);
             if reach == MaskVector::ZERO {
@@ -66,30 +71,30 @@ pub(super) fn show(
     }
     for (index, point) in points.iter().enumerate() {
         let center = screen(point.position);
-        let clicked = point_clicks(ui, stage, center, index);
-        if let Some(click) = clicked {
-            let changed = match click {
-                PointClick::Remove => path.without_point(index),
-                PointClick::Toggle => path.with_changed_point(index, toggled(path, index, stage)),
-            };
-            let command = changed.and_then(|path| command(stage, stage.clip, &path));
-            actions.extend(command.map(EditorAction::Command));
-        }
         let hold = ShapeHold::Knot(index);
-        let is_pressed = ui.input(|input| input.pointer.primary_pressed());
-        let pointer = ui.input(|input| input.pointer.latest_pos());
-        let is_near = pointer.is_some_and(|at| at.distance(center) <= HANDLE_SIZE * 0.5);
-        if is_pressed && is_near {
-            state.canvas.choose_knot(stage.clip.id(), index);
-        }
         if show_handle(ui, stage, Spot::exact(center), hold, state, &mut actions) {
             drag(ui, stage, state, &mut actions);
         }
+        // Щелчки ловит то, что лежит сверху: под ручкой, которую только тянут, их не слышно. К тому же ручка сперва кончает жест,
+        // открытый нажатием, и правка щелчка ложится уже сама по себе.
+        let Some(click) = point_clicks(ui, stage, center, index) else {
+            continue;
+        };
+        state.hold_knot(stage.clip.id(), index);
+        let changed = match click {
+            PointClick::Choose => None,
+            PointClick::Remove => path.without_point(index),
+            PointClick::Toggle => path.with_changed_point(index, toggled(path, index, stage)),
+        };
+        let command = changed.and_then(|path| command(stage, stage.clip, &path));
+        actions.extend(command.map(EditorAction::Command));
     }
     actions
 }
 
 enum PointClick {
+    /// Точку взяли: дальше Delete о ней.
+    Choose,
     Remove,
     Toggle,
 }
@@ -104,7 +109,13 @@ fn point_clicks(ui: &Ui, stage: &Stage<'_>, center: Pos2, index: usize) -> Optio
         return Some(PointClick::Toggle);
     }
     let is_alt = ui.input(hand_modifiers).alt;
-    (response.clicked() && is_alt).then_some(PointClick::Remove)
+    if response.clicked() && is_alt {
+        return Some(PointClick::Remove);
+    }
+    // Нажатие считается, только если досталось самой точке: окно поверх кадра забирает его себе. Быстрый щелчок умещается в один кадр.
+    let is_taken =
+        response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed());
+    (is_taken || response.clicked()).then_some(PointClick::Choose)
 }
 
 /// Двойной щелчок по самой линии ставит на неё точку.
@@ -113,7 +124,7 @@ fn add_point(
     stage: &Stage<'_>,
     path: &PenPath,
     screen: &impl Fn(MaskVector) -> Pos2,
-    state: &UiState,
+    state: &mut UiState,
     actions: &mut Vec<EditorAction>,
 ) {
     let pointer = ui.input(|input| input.pointer.latest_pos());
@@ -134,9 +145,13 @@ fn add_point(
     }
     if response.on_hover_text(LINE_HINT).double_clicked()
         && let Some(path) = path.with_point_on_side(side, share)
+        && let Some(command) = command(stage, stage.clip, &path)
     {
-        let command = command(stage, stage.clip, &path);
-        actions.extend(command.map(EditorAction::Command));
+        actions.push(EditorAction::Command(command));
+        state.place(Placed::Knot {
+            clip: stage.clip.id(),
+            index: side + 1,
+        });
     }
 }
 

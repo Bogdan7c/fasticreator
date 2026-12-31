@@ -5,6 +5,7 @@ mod never_stops;
 mod settings;
 mod shelves;
 mod undoing;
+mod works;
 
 use super::{EditorApp, close::CloseState, editing_tests::Window, picker::FilePicker};
 use crate::preferences::touched::Touched;
@@ -43,6 +44,8 @@ use std::{
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Плашка, на которой программа просит о правке.
+const CHANGES: &str = "Helper wants to change the project";
 
 pub(super) struct Bench {
     folder: TempDir,
@@ -173,6 +176,7 @@ impl Bench {
                 assert!(Instant::now() < until, "просьба так и не исполнилась");
                 let now = window.harness.ctx.input(|input| input.time);
                 window.harness.input_mut().time = Some(now + NAP.as_secs_f64());
+                window.app().fake_playback().is_measured_now();
                 window.harness.step();
                 std::thread::sleep(NAP);
             }
@@ -184,8 +188,7 @@ impl Bench {
 
     /// Программа просит поставить метку и ждёт, а человек, увидев плашку, нажимает на ней `answer`.
     fn asks(&mut self, client: &Client, at: &str, answer: &str) -> Result<Receipt, Error> {
-        const CARD: &str = "Helper wants to change the project";
-        self.answers(CARD, answer, || mark(client, at))
+        self.answers(CHANGES, answer, || mark(client, at))
     }
 
     /// Программа просит о чём-то и ждёт, а человек, увидев плашку `card`, нажимает на ней `answer`.
@@ -416,7 +419,7 @@ fn the_card_of_the_window_serves_programs_until_it_is_really_closed() {
     };
     let refused = frame().unwrap_err();
     assert_eq!(refused.reason(), Some("engine.not_available_here"));
-    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.app().card = Some(crate::session::works::fake::card());
     bench.window.settle();
     assert_eq!(frame().unwrap().width, 64);
 
@@ -499,7 +502,7 @@ fn a_closing_window_refuses_frames_before_it_waits_for_programs() {
     let mut bench = Bench::new();
     let helper = bench.helper();
     bench.saves_as(&helper, "Film.fcreator");
-    bench.window.app().card = Some(media_engine::test_support::gpu());
+    bench.window.app().card = Some(crate::session::works::fake::card());
     bench.window.settle();
     let app = bench.window.app();
     let host = app.controller.host().clone();

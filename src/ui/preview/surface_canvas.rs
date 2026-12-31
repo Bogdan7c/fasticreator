@@ -158,6 +158,7 @@ pub(super) fn show(
             from: brush.in_project(pointer),
             corners,
         }));
+        state.return_to_tracked();
     }
     let mut seen = corners;
     if let (Some(grip), Some(pointer)) = (state.track_tool.held_surface(), pointer) {

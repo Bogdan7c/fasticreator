@@ -26,6 +26,10 @@ impl Speakers {
         self.dial.set_muted(muted);
     }
 
+    pub(in crate::playback) fn is_muted(&self) -> bool {
+        self.dial.is_muted()
+    }
+
     pub(super) fn set_soft_edge(&self, edge: SoftEdge) {
         self.dial.set_soft_edge(edge);
     }

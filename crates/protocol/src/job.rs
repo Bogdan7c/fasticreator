@@ -32,6 +32,12 @@ pub enum JobState {
     },
     /// Уступает место показу.
     Paused,
+    /// Ставит готовое на место. Остановить можно и теперь: то, что уже встаёт, останется, а остального не сделают.
+    Publishing {
+        /// Какой доля была перед этим.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<f32>,
+    },
     /// Велено остановиться, но исполнитель этого ещё не подтвердил: память и видеокарта пока заняты.
     Stopping,
     Done {
@@ -66,6 +72,9 @@ pub struct JobLimits {
     pub run_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+    /// Сколько ей можно молчать: ни доли, ни другого признака жизни. Долгой работе это не мешает, а зависшую останавливают.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_ms: Option<u64>,
 }
 
 /// Сколько работа уже заняла.

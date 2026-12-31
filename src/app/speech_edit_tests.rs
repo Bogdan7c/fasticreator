@@ -5,7 +5,12 @@ use crate::{
         sound_tests::add_sound,
         transcript_tests::{say, window},
     },
-    model::project::{ClipContent, TrackKind},
+    editor::EditorCommand,
+    model::{
+        project::{ClipContent, GapPolicy, TrackKind},
+        time::TimeRange,
+    },
+    workspace::PanelId,
 };
 use egui::{FontId, Key, Modifiers, Pos2};
 use egui_kittest::kittest::Queryable as _;
@@ -45,7 +50,7 @@ fn place_of(window: &Window, line: &str, word: &str) -> Pos2 {
     Pos2::new(row.left() + 58.0 + x, row.center().y)
 }
 
-fn click_word(window: &mut Window, line: &str, word: &str, modifiers: Modifiers) {
+pub(super) fn click_word(window: &mut Window, line: &str, word: &str, modifiers: Modifiers) {
     let at = place_of(window, line, word);
     window.click_at(at, PRIMARY, modifiers);
     // Следующий щелчок не должен стать двойным.
@@ -160,7 +165,7 @@ fn a_blade_cut_is_crossed_out_and_can_be_restored() {
     window.app().state.select_clip(middle);
     window
         .app()
-        .delete_selection(crate::model::project::GapPolicy::Close);
+        .delete_chosen(crate::model::project::GapPolicy::Close);
     window.settle();
     assert_eq!(window.spans(TrackKind::Video), [(0.0, 1.5), (1.5, 7.0)]);
     click_word(&mut window, FIRST, "два", Modifiers::NONE);
@@ -179,6 +184,20 @@ fn delete_belongs_to_the_last_click() {
     window.click_at(clip, PRIMARY, Modifiers::NONE);
     window.press(Modifiers::NONE, Key::Delete);
     assert!(window.spans(TrackKind::Video).is_empty());
+}
+
+/// Выбирали слово, потом клип, потом с Shift другое слово: выбрано оно одно, а не всё между ними.
+#[test]
+fn shift_after_a_break_starts_new_words() {
+    let mut window = heard();
+    click_word(&mut window, FIRST, "раз", Modifiers::NONE);
+    let clip = window.point_at(4.0);
+    window.click_at(clip, PRIMARY, Modifiers::NONE);
+    click_word(&mut window, SECOND, "пять", Modifiers::SHIFT);
+    let span = window.app().state.speech_selection.span().unwrap();
+    assert_eq!(span.anchor, span.head);
+    window.press(Modifiers::NONE, Key::Delete);
+    assert_eq!(window.spans(TrackKind::Video), [(0.0, 5.0), (5.0, 7.0)]);
 }
 
 /// Исправленное слово меняется в тексте и в готовых субтитрах одной правкой и переживает
@@ -284,4 +303,41 @@ fn a_blade_beside_the_edge_leaves_no_sliver() {
     window.seek(2.0);
     window.press(Modifiers::CTRL, Key::B);
     assert_eq!(window.clips(TrackKind::Video).len(), 3);
+}
+
+/// Слово выбрали, а потом начало монтажа укоротили. Режут там, где слово звучит теперь, — или не режут вовсе: библиотеку спрятали, и
+/// выбранного на экране больше нет.
+#[test]
+fn a_word_is_never_cut_where_it_used_to_be() {
+    for hides in [false, true] {
+        // Речь расслышали раньше: пока на вкладку не смотрят, её текст не обновляют.
+        let (mut window, speech, _) = window(Presence::Ready);
+        say(&speech, &[(FIRST, 1.0), (SECOND, 5.0)]);
+        window.settle();
+        click_word(&mut window, FIRST, "три", Modifiers::NONE);
+        if hides {
+            window.app().workspace.toggle_panel(PanelId::Library);
+            window.settle();
+        }
+        let ranges = vec![TimeRange::assume(seconds(0.0), seconds(0.5))];
+        let command = EditorCommand::RemoveRanges {
+            ranges,
+            gap: GapPolicy::Close,
+            spared: Vec::new(),
+        };
+        // Delete приходит в том же кадре, что и чужая правка: текст на экране ещё прежний.
+        window.app().controller.apply(command).unwrap();
+        window.app().sync_playback_plan();
+        let before = window.app().document().clone();
+        window.app().state.last_notice = None;
+        window.press_at_once(Key::Delete);
+        assert!(*window.app().document() == before, "вырезано чужое место");
+        assert!(window.app().state.last_notice.is_some(), "промолчали");
+        if hides {
+            window.app().workspace.toggle_panel(PanelId::Library);
+            window.settle();
+            window.press(Modifiers::NONE, Key::Delete);
+            assert!(*window.app().document() == before, "цель вернулась сама");
+        }
+    }
 }

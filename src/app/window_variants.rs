@@ -82,28 +82,38 @@ impl WindowController {
         made.map(|made| made.id)
     }
 
-    pub fn rename_variant(&mut self, variant: VariantId, name: &str) -> Result<(), Refusal> {
-        let wanted = RenameVariant {
-            variant,
-            name: name.to_owned(),
-            at: self.seen_revision(variant),
-        };
+    pub fn rename_variant(&mut self, wanted: RenameVariant) -> Result<(), Refusal> {
         let done = self.session.rename_variant(self.link, &wanted);
         self.look_at_variants();
         done
     }
 
     /// Версия, в которой окно сейчас знает ветку. Незнакомой ветки нет ни в какой версии, и ядро откажет.
+    #[cfg(test)]
     fn seen_revision(&self, variant: VariantId) -> protocol::Revision {
         let found = self.variants.iter().find(|own| own.id == variant);
         found.map_or(protocol::Revision(0), |own| own.revision)
+    }
+
+    /// Просьба назвать ветку, какой её сейчас знает окно, по-новому.
+    #[cfg(test)]
+    pub fn renaming_of(&self, variant: VariantId, name: &str) -> RenameVariant {
+        RenameVariant {
+            variant,
+            name: name.to_owned(),
+            at: self.seen_revision(variant),
+        }
     }
 
     /// Просьба убрать ветку такой, какой её сейчас знает окно.
     #[cfg(test)]
     pub fn removal_of(&self, variant: VariantId) -> RemoveVariant {
         let at = self.seen_revision(variant);
-        RemoveVariant { variant, at }
+        RemoveVariant {
+            variant,
+            at,
+            into_at: None,
+        }
     }
 
     /// Убирает ветку вместе с тем, чего из неё не приняли. Вернуть её нечем, поэтому спрашивают об этом раньше. Показывали

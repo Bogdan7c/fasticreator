@@ -13,7 +13,6 @@ use crate::model::project::{
 };
 use crate::model::time::{Time, TimeRange, TimeSpan};
 use crate::shelves::ShelvesHome;
-use crate::state::EditorInputZone;
 use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
 use crate::test_support::DirectEdits;
@@ -23,6 +22,10 @@ use egui_kittest::{
     Harness, Node,
     kittest::{NodeT as _, Queryable as _},
 };
+use std::time::{Duration, Instant};
+
+/// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) fn seconds(value: f64) -> Time {
     Time::try_from_secs_f64(value).unwrap()
@@ -73,7 +76,6 @@ impl Window {
             .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
-        app.state.activate_input_zone(EditorInputZone::Timeline);
         // Настоящее окно читает настройки кадра при запуске.
         app.follow_path_settings();
         let harness = Harness::builder()
@@ -93,8 +95,33 @@ impl Window {
         }
     }
 
+    /// Рисует кадры, пока не сбудется: работу делает другой поток, и когда он кончит, кадрам неизвестно.
+    pub(super) fn wait_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        self.settle();
+        while !is_so(self) {
+            assert!(Instant::now() < deadline, "так и не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(2));
+            self.settle();
+        }
+    }
+
     pub(super) fn app(&mut self) -> &mut EditorApp {
         self.harness.state_mut()
+    }
+
+    /// Клавиша в самом ближайшем кадре: [`press`](Self::press) сперва рисует ещё один.
+    pub(super) fn press_at_once(&mut self, key: Key) {
+        // Неотпущенную клавишу egui в другой раз принял бы за автоповтор.
+        let events = [true, false].map(|pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.input_mut().events.extend(events);
+        self.settle();
     }
 
     pub(super) fn press(&mut self, modifiers: Modifiers, key: Key) {
@@ -462,11 +489,7 @@ fn library_material_is_placed_by_keys_and_the_playhead_follows() {
         "отказ без причины"
     );
 
-    window
-        .app()
-        .state
-        .library
-        .select_card(CardKey::Source(media));
+    window.app().state.choose_card(CardKey::Source(media));
     window.press(Modifiers::NONE, Key::E);
     window.assert_pairs(&[(0.0, 8.0), (8.0, 28.0)]);
     assert_eq!(window.app().state.player.playhead(), seconds(28.0));

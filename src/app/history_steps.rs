@@ -32,7 +32,7 @@ impl EditorApp {
                 .filter(|clip| returned.contains(&DocumentObject::Clip(*clip)))
                 .collect();
             if !returned.is_empty() {
-                self.state.set_selection(&returned, false);
+                self.state.select_returned(&returned);
             }
         }
         self.state.notify(notice(&outcome));

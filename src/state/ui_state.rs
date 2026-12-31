@@ -25,9 +25,11 @@ use crate::state::color_eye::ColorEye;
 use crate::state::color_hand::ColorHand;
 use crate::state::compare::CompareView;
 use crate::state::draw_tool::DrawTool;
-use crate::state::effect_choice::{ChosenEffect, EffectChoice};
+use crate::state::effect_choice::EffectChoice;
 use crate::state::effect_tile::{EffectTile, TileKey};
+use crate::state::in_sight::InSight;
 use crate::state::key_desk::KeyframeSelection;
+use crate::state::last_choice::{ChoiceTurn, LastChoice, Placed};
 use crate::state::motion_sound::MotionSound;
 use crate::state::pointing::PointingBoard;
 use crate::state::recording::RecordingDesk;
@@ -45,16 +47,6 @@ use crate::model::ids::{ClipId, EffectId, MarkerId};
 /// Сколько секунд видно сообщение внизу окна. Дольше оно вводит в заблуждение: старая ошибка
 /// читается как свежая.
 const NOTICE_SECONDS: f64 = 12.0;
-
-/// К чему относится Delete: к монтажу или к материалу. Решает место последнего щелчка,
-/// остальные клавиши работают одинаково по всему окну. Таблица, открытая вместо таймлайна, — тот же
-/// низ окна: материал в библиотеке после щелчка по ней уже ни при чём.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EditorInputZone {
-    #[default]
-    Timeline,
-    Library,
-}
 
 // Корневое состояние интерфейса.
 #[derive(Debug, Clone, Default)]
@@ -103,7 +95,7 @@ pub struct UiState {
     pub effects: EffectLibrary,
     // Выделенные клипы: порядок выделения и главный клип для инспектора.
     // Поле закрыто: набор меняют только методы этого типа, иначе порядок и главный клип разъедутся.
-    selection: ClipSelection,
+    pub(super) selection: ClipSelection,
     // Выбранный маркер линейки и активное перетаскивание маркера.
     pub marker: MarkerState,
     // Название проекта из верхнего бара.
@@ -133,6 +125,8 @@ pub struct UiState {
     /// Проверка по исходникам. `None` — показ обычный.
     pub originals: Option<crate::state::originals::OriginalsCheck>,
     pub proxies: crate::state::proxies::ProxiesView,
+    /// Работы, которых ждёт человек.
+    pub works: Vec<crate::state::works::AwaitedWork>,
     /// Сколько кадров пропало за последнее проигрывание.
     pub dropped_frames: u64,
     /// Что из монтажа готово впрок.
@@ -174,9 +168,15 @@ pub struct UiState {
     /// Время кадра, в котором сообщение появилось на экране.
     notice_since: Option<f64>,
     /// Только что добавленный эффект: инспектор открывает его вкладку и прокручивает к нему.
-    added_effect: Option<EffectId>,
-    // Последняя зона, в которой пользователь работал с документом указателем.
-    input_zone: EditorInputZone,
+    pub(super) added_effect: Option<EffectId>,
+    /// Что выбрали последним. Меняют и читают его методы из `last_choice`.
+    pub(super) last_choice: LastChoice,
+    /// Который это выбор по счёту.
+    pub(super) choice_turn: ChoiceTurn,
+    /// Что щелчок ставит в этом кадре.
+    pub(super) placed: Option<Placed>,
+    /// Что из выбранного нарисовано. Пишут и читают его методы из `in_sight`.
+    pub(super) in_sight: InSight,
     /// На что указали и что открыли чужие программы. Выбранного человеком это не касается.
     pub pointing: PointingBoard,
     // Открыта ли справка горячих клавиш: это временное окно, не часть проекта.
@@ -189,13 +189,6 @@ impl UiState {
     pub fn set_project_name(&mut self, name: impl Into<String>) {
         // Сохраняем готовую строку имени проекта.
         self.project_name = name.into();
-    }
-
-    /// Открыть в инспекторе только что добавленный эффект.
-    pub fn reveal_effect(&mut self, clip: ClipId, effect: EffectId) {
-        self.effect_choice
-            .choose(clip, ChosenEffect::Placed(effect));
-        self.added_effect = Some(effect);
     }
 
     /// Глаз инструмента, который сейчас берёт цвет с кадра: маски или руки.
@@ -221,32 +214,10 @@ impl UiState {
         self.added_effect
     }
 
-    // Пометить рабочую зону после прямого действия указателем.
-    pub fn activate_input_zone(&mut self, zone: EditorInputZone) {
-        self.input_zone = zone;
-        // Щелчок по таймлайну или библиотеке: Delete снова относится к ним.
-        self.mask_tool.release_delete();
-        // В таймлайне ноты выбирают сами дорожки, а в библиотеке их нет.
-        if zone == EditorInputZone::Library {
-            self.leave_parts();
-        }
-    }
-
-    /// Выбрали что-то целиком: нота и булавка внутри прежнего больше не цель Delete. Инструмент булавок остаётся открытым.
-    pub fn leave_parts(&mut self) {
+    /// Выбрали что-то целиком: нота и булавка внутри прежнего больше не подсвечены. Инструмент булавок остаётся открытым.
+    pub(super) fn leave_parts(&mut self) {
         self.timeline.notes.clear_selection();
         self.pin_tool.choose(None);
-    }
-
-    /// Нажали в плеере: сочетания остаются за таймлайном, но Delete — за показанной маской.
-    pub fn activate_player(&mut self) {
-        self.activate_input_zone(EditorInputZone::Timeline);
-        self.mask_tool.claim_delete();
-    }
-
-    // Отдать активную зону маршрутизатору клавиатуры без доступа к внутреннему полю.
-    pub const fn input_zone(&self) -> EditorInputZone {
-        self.input_zone
     }
 
     // Открыть или закрыть справку shortcut-ов через явный API состояния окна.
@@ -293,8 +264,13 @@ impl UiState {
             compare,
             voice,
             added_effect,
-            input_zone,
+            last_choice,
+            // Счёт идёт дальше: номер выбора не повторяется.
+            choice_turn: _,
+            placed,
             pointing,
+            // Нарисованное в прежнем проекте забудется со следующим кадром, а выбранного уже нет.
+            in_sight: _,
             // Полки человека и его настройки: проекту они не принадлежат.
             title_styles: _,
             effects: _,
@@ -321,6 +297,7 @@ impl UiState {
             smooth_frames: _,
             originals: _,
             proxies: _,
+            works: _,
             dropped_frames: _,
             ready_strip: _,
             effect_notes: _,
@@ -359,8 +336,8 @@ impl UiState {
         *compare = Default::default();
         *voice = None;
         *added_effect = None;
-        // Таблица прежнего проекта закрыта: клавиши снова у таймлайна.
-        *input_zone = EditorInputZone::default();
+        *last_choice = LastChoice::Nothing;
+        *placed = None;
         *pointing = Default::default();
     }
 
@@ -375,19 +352,19 @@ impl UiState {
     }
     // Выделить клип по устойчивому идентификатору документа: одиночное выделение.
     pub fn select_clip(&mut self, clip_id: ClipId) {
-        self.activate_input_zone(EditorInputZone::Timeline);
         self.leave_parts();
         // Одиночное выделение заменяет прежний набор и делает клип главным.
         self.selection.select_only(clip_id);
+        self.record(LastChoice::Clips);
     }
     /// Выделить переход: клавиши и инспектор относятся к нему, а не к его клипам.
     pub fn select_transition(&mut self, transition: crate::model::ids::TransitionId) {
-        self.activate_input_zone(EditorInputZone::Timeline);
         self.selection.select_transition(transition);
+        self.record(LastChoice::Transition(transition));
     }
     /// Выделить маркер: клипы при этом выделенными быть перестают, иначе Delete удалял бы их.
     pub fn select_marker(&mut self, marker: MarkerId) {
-        self.marker.select(marker);
+        self.choose_new_marker(marker);
         self.selection.clear();
     }
 
@@ -395,19 +372,20 @@ impl UiState {
     pub fn select_keys(&mut self, clip: ClipId, keys: Vec<KeyframeSelection>) {
         self.select_clip(clip);
         self.timeline.keys.open();
-        self.timeline.keys.select_all(keys);
+        self.choose_keys(keys);
     }
 
-    /// Выделить отрезок времени. Delete относится к тому, что выделено последним: клипы и маркер ему уступают.
+    /// Выделить отрезок времени: клипы и маркер ему уступают.
     pub fn select_range(&mut self, range: TimeRange) {
         self.timeline.range.set(range);
         self.focus_range();
     }
 
-    /// Отрезок ставят по краям или тянут рукой: клипы и маркер уже уступили ему Delete.
-    pub fn focus_range(&mut self) {
+    /// Отрезок ставят по краям или тянут рукой: клипы и маркер ему уже уступили.
+    pub(super) fn focus_range(&mut self) {
         self.selection.clear();
         self.marker.clear();
+        self.record(LastChoice::Range);
     }
 
     /// Не выделено ничего.
@@ -416,6 +394,7 @@ impl UiState {
         self.marker.clear();
         self.timeline.keys.clear_selection();
         self.speech_selection.clear();
+        self.forget_choice();
     }
 
     /// Забыть выделенный переход, если его больше нет в документе.
@@ -426,6 +405,10 @@ impl UiState {
     pub fn clear_selection(&mut self) {
         // Пустой набор означает «ничего не выделено».
         self.selection.clear();
+        // Ключ, маска или эффект клипа уходят с экрана вместе с его выделением. Маркера, отрезка и карточки это не касается.
+        if self.last_choice.is_inside_clip() {
+            self.forget_choice();
+        }
     }
     // Проверить, выделен ли конкретный клип.
     pub fn is_clip_selected(&self, clip_id: ClipId) -> bool {
@@ -445,15 +428,26 @@ impl UiState {
     }
     // Переключить выделение клипа: выделен — снять, не выделен — добавить.
     pub fn toggle_clip_selection(&mut self, clip_id: ClipId) {
+        self.leave_parts();
         // Переключение сохраняет порядок остальных клипов.
         self.selection.toggle(clip_id);
+        self.record(LastChoice::Clips);
+    }
+    /// Убирает из выделения эти клипы: щелчок с Shift по выделенной паре.
+    pub fn deselect_clips(&mut self, clips: &[ClipId]) {
+        self.leave_parts();
+        self.selection.retain(|selected| !clips.contains(&selected));
+        self.record(LastChoice::Clips);
     }
     // Заменить или дополнить выделение набором клипов: так работает рамка выделения.
     pub fn set_selection(&mut self, clips: &[ClipId], additive: bool) {
-        self.activate_input_zone(EditorInputZone::Timeline);
         self.leave_parts();
         // Режим добавления приходит от модификатора клавиатуры.
-        self.selection.set_all(clips, additive);
+        let is_new = self.selection.set_all(clips, additive);
+        // Рамка ставит набор каждый кадр. Прежний набор — это прежний выбор.
+        if is_new || self.last_choice != LastChoice::Clips {
+            self.record(LastChoice::Clips);
+        }
     }
     // Оставить в выделении только клипы, которые ещё есть в документе.
     pub fn retain_selection(&mut self, keep: impl Fn(ClipId) -> bool) {

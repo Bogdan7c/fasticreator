@@ -14,6 +14,7 @@ use crate::{
     state::{
         UiState,
         canvas::ProjectPoint,
+        last_choice::LastChoice,
         zone_desk::{ZoneGrip, ZoneHold},
     },
 };
@@ -39,6 +40,10 @@ pub(super) fn show(ui: &mut Ui, stage: &Stage<'_>, state: &mut UiState) -> Vec<E
     let open = state.zones.open_of(clip);
     if let Some(zone) = zones.iter().find(|zone| Some(zone.number) == open) {
         outline(stage, zone);
+        state.see(LastChoice::Zone {
+            clip: clip.id(),
+            zone: zone.number,
+        });
         for hold in [ZoneHold::Edge, ZoneHold::Soft] {
             handle(ui, stage, state, (zone, hold), &mut actions);
         }
@@ -160,13 +165,13 @@ fn handle(
         });
     }
     if response.clicked() {
-        state.zones.choose(stage.clip.id(), zone.number);
+        state.choose_zone(stage.clip.id(), zone.number);
     }
     if response.drag_started_by(PointerButton::Primary)
         && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
     {
         let shown = stage.clip.shown_style_at(stage.at, stage.sights);
-        state.zones.hold(ZoneGrip {
+        state.hold_zone(ZoneGrip {
             clip: stage.clip.clone(),
             zone: zone.number,
             hold,

@@ -8,6 +8,7 @@ mod engine;
 mod files;
 mod montage;
 mod variants;
+mod works;
 
 pub(crate) use self::core::{core_refusal_text, refused_text};
 pub(crate) use engine::{engine_error_text, helper_failure_text};
@@ -20,3 +21,4 @@ pub(crate) use montage::{
     reason = "эти слова нужны панели веток: рисуют её следующим шагом"
 )]
 pub(crate) use variants::{not_reverted_text, not_taken_text};
+pub(crate) use works::{not_relinked_text, relinked_meanwhile_text, size_text, work_refusal_text};

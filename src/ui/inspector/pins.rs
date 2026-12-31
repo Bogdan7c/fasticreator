@@ -14,7 +14,7 @@ use crate::{
         pins::{PinKnob, PinNumber, Pins},
         project::Clip,
     },
-    state::pin_tool::PinTool,
+    state::{last_choice::LastChoice, pin_tool::PinTool},
     widgets::{control::Availability, icons::IconKind},
 };
 use egui::{Align, Button, Layout, RichText, Ui, Vec2};
@@ -50,6 +50,8 @@ pub(super) fn show(
     numbers(ui, clip, pins, chosen, edits);
     if let Some(pin) = chosen.filter(|chosen| pins.numbers().any(|pin| pin == *chosen)) {
         let shown = (pin, pins.pin_name(pin));
+        let owner = clip.id();
+        edits.in_sight.push(LastChoice::Pin { clip: owner, pin });
         pin_header(ui, config, clip, shown, availability, edits);
         let knobs = PinKnob::of(pin).map(|knob| named(knob, knob.knob().name()));
         rows(ui, config, selection, clip, &knobs, availability, edits);

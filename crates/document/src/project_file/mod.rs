@@ -60,6 +60,11 @@ mod drawings;
 mod music;
 mod speed;
 mod steadiness;
+/// Документы, которые отличаются одним полем: для проверок.
+#[cfg(any(test, feature = "test-support"))]
+mod variations;
+#[cfg(any(test, feature = "test-support"))]
+pub use variations::{Variation, variations};
 mod tables;
 pub(crate) mod text;
 mod tracking;
@@ -80,7 +85,7 @@ pub use error::{LoadError, WriteError};
 pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, real_place};
 pub use print::FilePrint;
 // Отдаём наружу чтение проекта с диска.
-pub use read::{LoadedProject, load_document, unresolved_sources};
+pub use read::{LoadedProject, LostFile, load_document, unresolved_sources};
 // Отдаём наружу имя файла по умолчанию и расширение файла проекта.
 pub use schema::{DEFAULT_FILE_NAME, FILE_EXTENSION, FORMER_FILE_EXTENSIONS};
 // Экспорт передаёт монтаж своему процессу в том же формате, что и файл проекта.

@@ -68,6 +68,7 @@ crates/trace/tests/cost.rs::cost_of_one_record | замер, а не прове�
 src/app/black_box_tests/page.rs::diagnostics_gallery | пишет картинки в FASTICREATOR_GALLERY
 src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист значков в target/icon-sheet: его смотрит человек
 src/app/load_tests.rs::long_project_frame_cost | замер, а не проверка
+src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICREATOR_GALLERY
 src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     clients::Link,
+    jobs::JobRun,
     reasons,
     rights::{Need, Permit, RealPath},
     time::Now,
@@ -227,6 +228,34 @@ impl Session {
         }
         demands.needs.dedup();
         Ok(demands)
+    }
+
+    /// Файл, до которого дошла работа: куда ведёт путь и пускают ли туда заказчика. Работа держится теперь и на этом праве.
+    pub(super) fn enter_file(
+        &self,
+        run: &JobRun,
+        right: Right,
+        path: &str,
+    ) -> Result<RealPath, Refusal> {
+        let access = Access {
+            right,
+            path: Some(path.to_owned()),
+        };
+        let demands = self.demands_of(Ground::Whole, [access])?;
+        self.within(|inside, now| {
+            let expected = inside.hub.expected(run, now);
+            let expected = expected.ok_or_else(|| Refusal::new(RefusalCode::Cancelled))?;
+            // Работу самой программы никто ни в чём не ограничивал.
+            if let Some(customer) = expected.customer {
+                let link = inside.hub.link_of(customer.client)?;
+                let permits = inside.permit(link, &demands, None, EditMode::Apply, now)?;
+                inside.hub.add_permits(run, permits);
+            }
+            Ok::<_, Barred>(())
+        })?;
+        let file = demands.files.into_iter().next();
+        let file = file.ok_or_else(|| Refusal::new(RefusalCode::Failed))?;
+        Ok(file.real)
     }
 
     /// Права правки: на неё саму и на всё, чего требуют команды.

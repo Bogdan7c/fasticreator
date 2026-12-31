@@ -1,5 +1,7 @@
 //! «По одному на строку»: проверка строк, показ строки в плеере и сами клипы или видео.
-use super::{EditorApp, file_dialogs::FilePurpose, window_controller::SeenVersion};
+use super::{
+    EditorApp, file_dialogs::FilePurpose, file_requests::UseOf, window_controller::SeenVersion,
+};
 use crate::model::knowledge::KnownProject;
 use crate::{
     editor::EditorCommand,
@@ -139,7 +141,7 @@ impl EditorApp {
     pub(super) fn apply_row_actions(&mut self, actions: Vec<RowAction>) {
         for action in actions {
             match action {
-                RowAction::Import(files) => self.import_files(&files),
+                RowAction::Import(files) => self.bring_files(&files, UseOf::AnotherThing),
                 RowAction::Locate(cell) => self.ask_for_file(FilePurpose::RowPicture { cell }),
                 RowAction::MakeClips => self.place_rows(),
                 RowAction::MakeVideos => self.open_rows_export(),
@@ -152,7 +154,7 @@ impl EditorApp {
         self.state.rows.located.insert(cell, file.clone());
         let is_known = media_at(self.controller.document(), &file).is_some();
         if !is_known {
-            self.import_files(&[file]);
+            self.bring_files(&[file], UseOf::AnotherThing);
         }
     }
 
