@@ -188,6 +188,8 @@ pub fn acted(action: &str, shelf: Option<ShelfName>) -> Option<String> {
         "history.revert" => "Took back an earlier edit".to_owned(),
         "window.point_at" => "Pointed at something".to_owned(),
         "player.play" => "Started playback".to_owned(),
+        "voice.record" => "Started a voice recording".to_owned(),
+        "voice.stop" => "Stopped the voice recording".to_owned(),
         "player.pause" => "Stopped playback".to_owned(),
         "player.seek" => "Moved the playhead".to_owned(),
         "shelf.put" => format!("Saved {thing}"),

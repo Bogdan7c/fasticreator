@@ -43,15 +43,21 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::Pause);
                 Ok(())
             }
+            WindowWish::Record(_) => self.record_wanted(by, context),
+            WindowWish::StopRecording => self.stop_recording_wanted(by),
         }
     }
 
     /// Свободен ли человек и есть ли чем играть.
     fn take_player(&mut self, context: &Context) -> Result<(), Refusal> {
-        match self.busy_with(context) {
-            Some(busy) => Err(busy_with(busy)),
-            None => self.look_at_player(),
-        }
+        self.wait_for_person(context)?;
+        self.look_at_player()
+    }
+
+    /// Не занят ли человек.
+    pub(super) fn wait_for_person(&self, context: &Context) -> Result<(), Refusal> {
+        let busy = self.busy_with(context);
+        busy.map_or(Ok(()), |busy| Err(busy_with(busy)))
     }
 
     /// Там ли человек, где его видела программа: время отсчитывают от начала открытого монтажа.

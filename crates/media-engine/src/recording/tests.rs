@@ -6,6 +6,12 @@ use std::{path::Path, sync::atomic::AtomicU32, thread::sleep};
 const RATE: u32 = 48_000;
 
 /// Новый путь: запись не перезаписывает готовые файлы.
+/// Место известно заранее.
+fn at(path: &Path) -> impl FnOnce() -> Result<PathBuf> + Send + 'static {
+    let path = path.to_owned();
+    move || Ok(path)
+}
+
 fn new_path(name: &str) -> PathBuf {
     static NUMBER: AtomicU32 = AtomicU32::new(0);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
@@ -65,7 +71,7 @@ fn read_back(path: &Path) -> analysis::HeardFile {
 fn a_take_is_a_file_the_engine_plays() {
     let captured = Instant::now();
     let path = new_path("whole");
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), steady(2.0, captured));
+    let recorder = Recorder::start_with(at(&path), silent_wake(), steady(2.0, captured));
     wait_for(&recorder, |_| recorder.peaks_after(0).len() == 100);
     assert!(recorder.peaks_after(0).iter().all(|peak| *peak == 0.5));
     assert_eq!(recorder.peaks_after(98).len(), 2);
@@ -86,7 +92,7 @@ fn a_take_is_a_file_the_engine_plays() {
 #[test]
 fn a_file_is_readable_while_it_is_still_being_written() {
     let path = new_path("crash");
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), steady(3.5, Instant::now()));
+    let recorder = Recorder::start_with(at(&path), silent_wake(), steady(3.5, Instant::now()));
     wait_for(&recorder, |_| recorder.peaks_after(0).len() == 175);
     // Так файл выглядел бы, если бы редактор исчез прямо сейчас.
     let copy = new_path("copy");
@@ -107,7 +113,7 @@ fn an_abandoned_recording_cleans_up_without_making_anyone_wait() {
     };
     for drop_silently in [false, true] {
         let path = new_path("slow");
-        let recorder = Recorder::start_with(path.clone(), silent_wake(), slow);
+        let recorder = Recorder::start_with(at(&path), silent_wake(), slow);
         let asked = Instant::now();
         if drop_silently {
             drop(recorder);
@@ -120,7 +126,7 @@ fn an_abandoned_recording_cleans_up_without_making_anyone_wait() {
     }
     // Уже пошла запись: файл исчезает вместе с ней.
     let path = new_path("abandoned");
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), steady(1.0, Instant::now()));
+    let recorder = Recorder::start_with(at(&path), silent_wake(), steady(1.0, Instant::now()));
     wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
     assert!(path.exists());
     recorder.abandon();
@@ -131,18 +137,95 @@ fn an_abandoned_recording_cleans_up_without_making_anyone_wait() {
     }
 }
 
+/// Дубль уже дописан, а он не нужен. Файл исчезает и тогда, и ждать этого никого не просят.
+#[test]
+fn abandoning_a_finished_take_removes_its_file() {
+    let path = new_path("unwanted");
+    let recorder = Recorder::start_with(at(&path), silent_wake(), steady(1.0, Instant::now()));
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    recorder.finish();
+    assert!(matches!(
+        wait_for(&recorder, is_over),
+        RecordingPhase::Finished(_)
+    ));
+    assert!(path.exists());
+    recorder.abandon();
+    let patience = Instant::now() + Duration::from_secs(5);
+    while path.exists() {
+        assert!(Instant::now() < patience, "файл остался");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+/// Запись не отпускает: карта или диск задумались. Ждать её перестали, а сказанное всё равно дописано до конца.
+#[test]
+fn a_recording_left_alone_still_saves_what_was_said() {
+    struct Slow(#[expect(dead_code, reason = "держит источник включённым")] Feed);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            sleep(Duration::from_secs(1));
+        }
+    }
+    let path = new_path("left");
+    let open = |maker: FeedMaker| {
+        let (feed, rate) = steady(1.0, Instant::now())(maker)?;
+        Ok((Slow(feed), rate))
+    };
+    let recorder = Recorder::start_with(at(&path), silent_wake(), open);
+    wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
+    let shared = recorder.shared.clone();
+    let asked = Instant::now();
+    recorder.leave();
+    assert!(asked.elapsed() < Duration::from_millis(500), "её ждали");
+    let patience = Instant::now() + Duration::from_secs(10);
+    let take = loop {
+        let phase = shared.lock().phase.clone();
+        match phase {
+            RecordingPhase::Finished(take) => break take,
+            RecordingPhase::Failed(error) => panic!("запись пропала: {error}"),
+            _ => assert!(Instant::now() < patience, "файл не дописан"),
+        }
+        sleep(Duration::from_millis(5));
+    };
+    assert_eq!(take.length, test_support::seconds(1.0));
+    assert!(path.exists());
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// Папку ищет поток записи: сколько бы диск ни думал, просивший свободен. Негде писать — микрофон и не включали.
+#[test]
+fn the_place_is_found_aside_and_before_the_microphone() {
+    let (tell, told) = std::sync::mpsc::channel::<Result<PathBuf>>();
+    let place = move || told.recv().unwrap();
+    let opened = Arc::new(AtomicBool::new(false));
+    let own = Arc::clone(&opened);
+    let open = move |maker: FeedMaker| {
+        own.store(true, Ordering::Release);
+        steady(1.0, Instant::now())(maker)
+    };
+    let recorder = Recorder::start_with(place, silent_wake(), open);
+    assert_eq!(recorder.phase(), RecordingPhase::Opening);
+    let error = EngineError::Output {
+        path: "/nowhere".into(),
+        reason: "диск только для чтения".into(),
+    };
+    tell.send(Err(error.clone())).unwrap();
+    assert_eq!(wait_for(&recorder, is_over), RecordingPhase::Failed(error));
+    assert!(!opened.load(Ordering::Acquire), "микрофон включали зря");
+}
+
 #[test]
 fn failures_leave_no_empty_files_and_keep_what_was_said() {
     let refused =
         |_: FeedMaker| -> Result<(Feed, u32)> { Err(EngineError::Microphone("занят".into())) };
     let path = new_path("refused");
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), refused);
+    let recorder = Recorder::start_with(at(&path), silent_wake(), refused);
     let failed = RecordingPhase::Failed(EngineError::Microphone("занят".into()));
     assert_eq!(wait_for(&recorder, is_over), failed);
     assert!(!path.exists());
 
     let silent = |maker: FeedMaker| Ok((maker.feed(RATE, 1), RATE));
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), silent);
+    let recorder = Recorder::start_with(at(&path), silent_wake(), silent);
     wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
     recorder.finish();
     assert!(matches!(
@@ -162,7 +245,7 @@ fn failures_leave_no_empty_files_and_keep_what_was_said() {
             .note_failure(EngineError::Microphone("отключён".into()));
         opened
     };
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), unplugged);
+    let recorder = Recorder::start_with(at(&path), silent_wake(), unplugged);
     let RecordingPhase::Finished(take) = wait_for(&recorder, is_over) else {
         panic!("записанное должно остаться");
     };
@@ -171,7 +254,7 @@ fn failures_leave_no_empty_files_and_keep_what_was_said() {
 
     // Прошлый дубль под тем же именем не перезаписывается.
     let before = std::fs::read(&path).unwrap();
-    let recorder = Recorder::start_with(path.clone(), silent_wake(), steady(0.5, Instant::now()));
+    let recorder = Recorder::start_with(at(&path), silent_wake(), steady(0.5, Instant::now()));
     assert!(matches!(
         wait_for(&recorder, is_over),
         RecordingPhase::Failed(EngineError::Output { .. })
@@ -260,7 +343,7 @@ fn a_recorded_click_lands_on_the_click_that_was_heard() {
     let player = Player::new(gpu(), Arc::new(montage), output, silent_wake()).unwrap();
 
     let path = new_path("loop");
-    let recorder = Recorder::start(path.clone(), silent_wake());
+    let recorder = Recorder::start(at(&path), silent_wake());
     wait_for(&recorder, |phase| *phase == RecordingPhase::Recording);
     player.play(1.0);
     let mut heard = None;
