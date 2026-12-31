@@ -18,7 +18,12 @@ pub const CHANGE_SETTINGS: &str = "Change the editor settings";
 pub const ABOUT_SETTINGS: &str =
     "Theme, playback, noise and the like. Connections, autosave and disk space stay yours.";
 pub const CHANGE_SHELVES: &str = "Change your presets";
+pub const EXPORT_VIDEO: &str = "Export video";
 pub const OWN_EFFECTS: &str = "Bring its own effects";
+pub const NO_RIGHTS_TO_NARROW: &str = "It has no rights to narrow.";
+pub const UNTIL_DISCONNECT: &str = "Until it disconnects";
+pub const DENIED_BUT_HERE: &str = "Denied for the program, but you allowed it until it disconnects";
+pub const NEW_CONNECTIONS_TOO: &str = "New connections of this program too";
 pub const ABOUT_SHELVES: &str = "Presets, curves, title styles, templates, LUTs and fonts are shared by all your projects. \
      A removed preset, curve or style is gone for good.";
 pub const DOWNLOAD_MODELS: &str = "Download models";
@@ -77,7 +82,7 @@ pub const GROUPS: [(&str, &[Right]); 4] = [
     ),
 ];
 
-/// Имя права в списке.
+/// Имя права в списке. У права, которое есть и на первом уровне, название то же самое: одно право — одно имя.
 pub const fn title(right: Right) -> &'static str {
     match right {
         Right::ReadProject => "Project structure",
@@ -85,22 +90,22 @@ pub const fn title(right: Right) -> &'static str {
         Right::ReadFrames => "Frames",
         Right::ReadSound => "Sound",
         Right::ReadSources => "Original files",
-        Right::ReadSettings => "Editor settings",
+        Right::ReadSettings => SEE_SETTINGS,
         Right::ReadTelemetry => "Speed counters",
-        Right::ReadDeep => "Deep insides",
+        Right::ReadDeep => "Inside the engine",
         Right::EditOwnVariant => "Its own variant",
         Right::EditDirectly => "Your variants",
         Right::Merge => "Merge variants",
         Right::SaveProject => "Save project",
-        Right::Export => "Video export",
+        Right::Export => EXPORT_VIDEO,
         Right::ControlPlayback => "Playback, pointing",
-        Right::ChangeSettings => "Change settings",
-        Right::ChangeShelves => "Presets, templates",
+        Right::ChangeSettings => CHANGE_SETTINGS,
+        Right::ChangeShelves => CHANGE_SHELVES,
         Right::Engineering => "Captures and speed",
-        Right::CompileShaders => "Its own shaders",
+        Right::CompileShaders => OWN_EFFECTS,
         Right::ReadFiles => "Read files",
         Right::WriteFiles => "Write files",
-        Right::Network => "Network",
+        Right::Network => DOWNLOAD_MODELS,
         Right::Microphone => "Microphone",
         Right::RunPrograms => "Run programs",
         _ => "Another right",
@@ -127,17 +132,31 @@ pub const fn reveals(right: Right) -> Option<&'static str> {
     })
 }
 
-/// Решение о праве и его причина.
-pub fn reason(standing: &RightStanding) -> String {
-    let done = match standing.decision {
-        Decision::Allow => "Allowed",
-        Decision::Ask => "Asks you",
-        Decision::Deny => "Denied",
-    };
-    match &standing.source {
-        Source::Own => format!("{done} by you"),
-        Source::Role(name) => format!("{done} by role “{name}”"),
-        Source::NotGiven => "Not given".to_owned(),
+/// Решение о праве и его причина полной фразой. `Ask` значит «каждый раз»: этого переключатель сам не говорит.
+pub fn reason(decision: Decision, source: &Source) -> String {
+    match (decision, source) {
+        (Decision::Ask, Source::Role(name)) => format!("Role “{name}” asks you each time"),
+        (Decision::Allow, Source::Role(name)) => format!("Allowed by role “{name}”"),
+        (Decision::Deny, Source::Role(name)) => format!("Denied by role “{name}”"),
+        (Decision::Ask, _) => "You are asked each time".to_owned(),
+        (_, Source::NotGiven) => "Not given".to_owned(),
+        (Decision::Allow, Source::Own) => "Allowed by you".to_owned(),
+        (Decision::Deny, Source::Own) => "Denied by you".to_owned(),
+    }
+}
+
+/// Причина под переключателем — только когда он сам её не показывает. `worn` — роль, которую носит программа:
+/// при ней переключатель может стоять на «Role» и ничего не говорить о том, что из роли выходит.
+pub fn shown_reason(standing: &RightStanding, worn: Option<&str>) -> Option<String> {
+    let told = || reason(standing.decision, &standing.source);
+    match (&standing.source, standing.decision, worn) {
+        (Source::Role(_), _, _) | (_, Decision::Ask, _) => Some(told()),
+        // Свой запрет поверх роли: роль могла это разрешать.
+        (Source::Own, Decision::Deny, Some(role)) => {
+            Some(format!("{}, over role “{role}”", told()))
+        }
+        (Source::NotGiven, _, Some(role)) => Some(format!("Role “{role}” does not give it")),
+        _ => None,
     }
 }
 
@@ -165,22 +184,16 @@ pub fn limits(grant: &Grant, now: u64) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// Объём крупнейшей целой мерой.
+/// Объём крупнейшей мерой, в которой он целый.
 pub fn size(bytes: u64) -> String {
     const STEPS: [(u64, &str); 3] = [(1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
-    let step = STEPS.iter().find(|(step, _)| bytes >= *step);
+    // Только целой мерой без остатка: свой предел в 1536 МБ не должен читаться как «1 GB».
+    let step = STEPS
+        .iter()
+        .find(|(step, _)| bytes >= *step && bytes % step == 0);
     match step {
         Some((step, unit)) => format!("{} {unit}", bytes / step),
         None => format!("{bytes} B"),
-    }
-}
-
-pub const fn rule(rule: ClientRule) -> &'static str {
-    match rule {
-        ClientRule::Ask => "Ask me",
-        ClientRule::Deny => "Deny",
-        ClientRule::AllowWhileHere => "Until it disconnects",
-        _ => "As the program",
     }
 }
 
@@ -426,6 +439,70 @@ pub fn refused(times: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Все сочетания «ответ × источник», без роли и с ролью: фраза целиком и то, что пишут под переключателем.
+    #[test]
+    fn every_answer_and_source_is_told_in_a_whole_phrase() {
+        use Decision::{Allow, Ask, Deny};
+        let role = || Source::Role("Colorist".to_owned());
+        let asked = "You are asked each time";
+        let role_asks = "Role “Colorist” asks you each time";
+        let role_allows = "Allowed by role “Colorist”";
+        let role_denies = "Denied by role “Colorist”";
+        let over_role = "Denied by you, over role “Colorist”";
+        let not_in_role = "Role “Colorist” does not give it";
+        // Ответ, источник, полная фраза, под переключателем без роли и при роли.
+        let table = [
+            (Allow, Source::Own, "Allowed by you", None, None),
+            (Ask, Source::Own, asked, Some(asked), Some(asked)),
+            (Deny, Source::Own, "Denied by you", None, Some(over_role)),
+            (
+                Allow,
+                role(),
+                role_allows,
+                Some(role_allows),
+                Some(role_allows),
+            ),
+            (Ask, role(), role_asks, Some(role_asks), Some(role_asks)),
+            (
+                Deny,
+                role(),
+                role_denies,
+                Some(role_denies),
+                Some(role_denies),
+            ),
+            (
+                Allow,
+                Source::NotGiven,
+                "Not given",
+                None,
+                Some(not_in_role),
+            ),
+            (Ask, Source::NotGiven, asked, Some(asked), Some(asked)),
+            (Deny, Source::NotGiven, "Not given", None, Some(not_in_role)),
+        ];
+        for (decision, source, whole, alone, worn) in table {
+            assert_eq!(reason(decision, &source), whole, "{decision:?} {source:?}");
+            let standing = RightStanding {
+                right: Right::Export,
+                decision,
+                source,
+                grant: None,
+            };
+            let told = shown_reason(&standing, None);
+            assert_eq!(told.as_deref(), alone, "{standing:?}");
+            let told = shown_reason(&standing, Some("Colorist"));
+            assert_eq!(told.as_deref(), worn, "{standing:?} при роли");
+        }
+    }
+
+    #[test]
+    fn a_size_is_told_without_losing_a_part_of_it() {
+        assert_eq!(size(1 << 30), "1 GB");
+        assert_eq!(size(1536 << 20), "1536 MB");
+        assert_eq!(size(100 << 20), "100 MB");
+        assert_eq!(size(1500), "1500 B");
+    }
 
     #[test]
     fn every_right_is_asked_for_in_its_own_words() {

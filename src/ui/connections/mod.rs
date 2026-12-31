@@ -199,12 +199,8 @@ fn card(
                 theme.accent
             };
             line.painter().circle_filled(dot.center(), DOT / 2.0, color);
-            line.label(fonts::strong(
-                &view.connector.name,
-                13.0,
-                theme.text_primary,
-            ));
-            line.with_layout(Layout::right_to_left(Align::Center), |end| {
+            let name = fonts::strong(&view.connector.name, 13.0, theme.text_primary);
+            titled_line(line, name, |end| {
                 if button(end, config, if is_open { "Close" } else { "Change…" }) {
                     page.open = (!is_open).then(|| id.clone());
                     page.name.clear();
@@ -246,7 +242,7 @@ fn engineering_line(
     id: &ConnectorId,
     asked: &mut Vec<ConnectionsAction>,
 ) {
-    line(ui, |line| {
+    ui.horizontal_wrapped(|line| {
         line.colored_label(config.theme.text_primary, words::ENGINEERING_NOW);
         for (label, answer) in [
             ("Allow it", EngineeringAnswer::Allow),
@@ -337,7 +333,7 @@ fn worn_role(
     asked: &mut Vec<ConnectionsAction>,
 ) {
     let mut is_taken_off = false;
-    row(ui, config, "It may", |line| {
+    wrapped_row(ui, config, "It may", |line| {
         is_taken_off = button(line, config, words::TAKE_OFF_ROLE);
         let color = config.theme.text_primary;
         line.colored_label(color, format!("What role “{role}” allows"));
@@ -441,6 +437,7 @@ fn limits(
         .unwrap_or_default()
         .as_secs();
     row(ui, config, "Works", |knob| {
+        aligned(knob);
         let chosen = access.until.map_or_else(
             || "Until I turn it off".to_owned(),
             |until| words::left(until, now),
@@ -498,7 +495,7 @@ fn limits(
     let mut dropped = None;
     for (number, folder) in access.folders.iter().enumerate() {
         ui.push_id(number, |ui| {
-            row(ui, config, "", |line| {
+            wrapped_row(ui, config, "", |line| {
                 if button(line, config, "Remove") {
                     dropped = Some(number);
                 }
@@ -550,7 +547,7 @@ fn pages(
     let mut dropped = None;
     for (number, address) in known.iter().enumerate() {
         ui.push_id(("page", number), |ui| {
-            row(ui, config, "", |line| {
+            wrapped_row(ui, config, "", |line| {
                 if button(line, config, "Remove") {
                     dropped = Some(number);
                 }
@@ -583,6 +580,29 @@ fn buttons(ui: &mut Ui, config: &AppConfig, id: &ConnectorId, asked: &mut Vec<Co
     });
 }
 
+/// Строка настроек, ручки которой переносятся ниже, когда рядом не помещаются: ширину страницы задаёт окно, а не они.
+fn wrapped_row(ui: &mut Ui, config: &AppConfig, label: &str, knobs: impl FnOnce(&mut Ui)) {
+    row(ui, config, label, |knob| {
+        aligned(knob);
+        knob.horizontal_wrapped(knobs);
+    });
+}
+
+/// Строка со списком или кнопками: без этого egui ставит список ниже подписи слева.
+fn aligned(knob: &mut Ui) {
+    knob.spacing_mut().interact_size.y = FIELD_HEIGHT;
+}
+
+/// Заголовок карточки: кнопки справа занимают своё место первыми, длинное имя обрезается в остатке.
+fn titled_line(line: &mut Ui, name: RichText, buttons: impl FnOnce(&mut Ui)) {
+    line.with_layout(Layout::right_to_left(Align::Center), |end| {
+        buttons(end);
+        end.with_layout(Layout::left_to_right(Align::Center), |rest| {
+            rest.add(Label::new(name).truncate());
+        });
+    });
+}
+
 fn text_field(ui: &mut Ui, text: &mut String, example: &str, label: &str) {
     let field = TextEdit::singleline(text)
         .hint_text(example)
@@ -610,6 +630,7 @@ fn adding(
     frame(config, config.theme.panel_edge).show(ui, |ui| {
         ui.set_width(ui.available_width());
         row(ui, config, "Who is it", |knob| {
+            aligned(knob);
             let list = ComboBox::from_id_salt("new_profile").selected_text(profile.title());
             list.width(FIELD_WIDTH).show_ui(knob, |list| {
                 for one in Profile::ALL {

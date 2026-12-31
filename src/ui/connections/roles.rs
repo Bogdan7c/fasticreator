@@ -1,5 +1,7 @@
 //! Роли: список под программами. Появляется, когда заведена первая; правка роли действует на всех, кто её носит.
-use super::{ConnectionsAction, button, frame, rights, text_field, words};
+use super::{
+    ConnectionsAction, aligned, button, frame, rights, text_field, titled_line, words, wrapped_row,
+};
 use crate::{
     config::AppConfig,
     session::door::{ConnectorView, DoorAction, DoorView, RoleView},
@@ -7,7 +9,7 @@ use crate::{
     theme::fonts,
     ui::settings::rows::{hint, line, row},
 };
-use egui::{Align, ComboBox, Layout, Ui};
+use egui::{ComboBox, Ui};
 
 const ROLE_WIDTH: f32 = 250.0;
 
@@ -45,8 +47,8 @@ fn card(
     frame(config, theme.panel_edge).show(ui, |ui| {
         ui.set_width(ui.available_width());
         line(ui, |line| {
-            line.label(fonts::strong(&view.role.name, 13.0, theme.text_primary));
-            line.with_layout(Layout::right_to_left(Align::Center), |end| {
+            let name = fonts::strong(&view.role.name, 13.0, theme.text_primary);
+            titled_line(line, name, |end| {
                 let label = if is_open {
                     "Close role"
                 } else {
@@ -65,7 +67,7 @@ fn card(
         if !is_open {
             return;
         }
-        row(ui, config, "Name", |line| {
+        wrapped_row(ui, config, "Name", |line| {
             text_field(
                 line,
                 &mut page.role_name,
@@ -96,10 +98,12 @@ pub(super) fn of_connector(
     let connector = &view.connector.id;
     if !roles.is_empty() {
         row(ui, config, "Role", |knob| {
+            aligned(knob);
             let chosen = view.role.as_deref().unwrap_or(words::NO_ROLE);
             let list = ComboBox::from_id_salt("its_role")
                 .selected_text(chosen)
-                .width(ROLE_WIDTH);
+                .width(ROLE_WIDTH)
+                .truncate();
             list.show_ui(knob, |list| {
                 let mut wanted = view.connector.role.clone();
                 list.selectable_value(&mut wanted, None, words::NO_ROLE);
@@ -116,7 +120,7 @@ pub(super) fn of_connector(
             });
         });
     }
-    row(ui, config, "New role", |line| {
+    wrapped_row(ui, config, "New role", |line| {
         text_field(
             line,
             &mut page.new_role,
