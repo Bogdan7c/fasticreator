@@ -5,7 +5,7 @@
 use super::{
     drafts::{Draft, Replacement},
     standing::Situation,
-    tools::Chosen,
+    tools::{Chosen, Tools},
     underway::Underway,
 };
 use crate::model::{
@@ -13,7 +13,7 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::Batch;
-use kernel::{Asked, Frozen, NotMade, WhileInHand, reasons};
+use kernel::{Asked, Frozen, NotMade, Reading, ReadingAsked, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -104,6 +104,20 @@ pub struct Described {
     /// Что приходит в ответе вместе с номером работы: схемы полей.
     pub answer: Map<String, Value>,
     /// Свои причины отказа. Общие для всех работ ряд допишет сам.
+    pub refusals: &'static [&'static str],
+}
+
+/// Чтение, на которое служба отвечает из своей памяти: ход ввоза, расслышанные слова.
+pub struct Telling {
+    /// Первое слово то же, что в имени службы: `models.list` у `models.fetch`. По нему видно, у кого спрашивать дальше, и два одинаковых имени не соберутся.
+    pub id: &'static str,
+    pub summary: &'static str,
+    /// Схемы входа и ответа.
+    pub input: Value,
+    pub output: Value,
+    /// Те же, что у чтения документа о таком же: слова человека — [`Right::ReadContent`], устройство программы — [`Right::ReadTelemetry`].
+    pub rights: &'static [Right],
+    pub acts_on: ActsOn,
     pub refusals: &'static [&'static str],
 }
 
@@ -372,6 +386,18 @@ pub trait Craft: Send + Sync + 'static {
     /// Сам расчёт, вместе с диском, видеокартой и планом монтажа. Зовут в потоке своего рода. Остановиться велят через [`Underway`], и что
     /// вернуть после этого, неважно.
     fn make(&self, errand: &Self::Errand, underway: &Underway<'_>) -> Result<Made, Refusal>;
+
+    /// О чём ещё спрашивают службу. Список не меняется.
+    fn readings(&self) -> Vec<Telling> {
+        Vec::new()
+    }
+
+    /// Отвечает на чтение из [`readings`](Self::readings). Права уже проверены, а замка ядра здесь нет. Спросить могут когда угодно и сколько угодно раз, поэтому
+    /// отвечают тем, что помнят: ни диска, ни видеокарты.
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        let _ = tools;
+        Err(Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))
+    }
 
     /// На чём проверить, что [`inputs`](Self::inputs) назвали всё прочитанное. Проверку зовут сами, у каждой службы из [`super::all`], а без этого
     /// метода служба не соберётся: забытый вход молча кладёт на монтаж посчитанное по прежнему.

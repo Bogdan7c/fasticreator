@@ -97,6 +97,8 @@ enum Shift {
 /// Порт, через который службы просят и спрашивают.
 pub(super) struct WorksPort {
     services: Vec<(Capability, Arc<dyn Service>)>,
+    /// Чтения служб: чьё каждое.
+    readings: Vec<(Capability, Arc<dyn Service>)>,
     tools: Tools,
     settings: Choices,
     staff: Staff,
@@ -171,15 +173,40 @@ impl Actions for WorksPort {
 
 impl Readings for WorksPort {
     fn list(&self) -> Vec<Capability> {
-        vec![models::listed()]
+        let readings = self.readings.iter();
+        readings.map(|(capability, _)| capability.clone()).collect()
     }
 
-    fn read(&self, _: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
-        Ok(Reading {
-            items: models::list(&self.tools.models),
-            next: None,
-        })
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        let mut readings = self.readings.iter();
+        let own = readings.find(|(capability, _)| capability.id == asked.query);
+        let (_, service) = own
+            .ok_or_else(|| Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))?;
+        service.read(asked, &self.tools)
     }
+}
+
+/// Все чтения служб. Имена написаны в коде, поэтому чужое или повторённое — ошибка того, кто его написал: с ней программа не соберёт ряд, а не ответит молча первым
+/// попавшимся.
+fn readings_of(services: &[Arc<dyn Service>]) -> Vec<(Capability, Arc<dyn Service>)> {
+    let family = |id: &str| id.split('.').next().map(str::to_owned);
+    let mut known: Vec<(Capability, Arc<dyn Service>)> = Vec::new();
+    for service in services {
+        let owner = service.capability().id;
+        for reading in service.readings() {
+            let id = &reading.id;
+            assert!(
+                family(id) == family(&owner),
+                "чтение {id} названо не по своей службе {owner}"
+            );
+            assert!(
+                known.iter().all(|(other, _)| other.id != *id),
+                "чтений с именем {id} два"
+            );
+            known.push((reading, Arc::clone(service)));
+        }
+    }
+    known
 }
 
 /// Службы программы: порт для ядра и ряд, который работает.
@@ -198,11 +225,13 @@ impl Works {
     }
 
     fn of(services: Vec<Arc<dyn Service>>, tools: Tools, settings: Choices, staff: Staff) -> Self {
+        let readings = readings_of(&services);
         let services = services.into_iter();
         Self {
             lookout: Some(Lookout::start(&tools.models)),
             port: Arc::new(WorksPort {
                 services: services.map(|own| (own.capability(), own)).collect(),
+                readings,
                 tools,
                 settings,
                 staff,

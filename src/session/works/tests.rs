@@ -8,6 +8,7 @@ mod files;
 mod hands;
 mod hearing;
 mod orders;
+mod readings;
 mod reads;
 mod self_ordered;
 mod series;
