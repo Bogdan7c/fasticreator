@@ -75,6 +75,7 @@ src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generato
 crates/engine/src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
 crates/engine/src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
 crates/engine/src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
+crates/engine/src/effect_trial/two_windows_tests.rs::the_second_window | вторая программа: её запускает соседняя проверка
 crates/engine/src/music_tests.rs::a_long_song_is_rebuilt | замер скорости: cargo test --release -p engine -- --ignored --nocapture a_long_song_is_rebuilt
 crates/engine/src/particles_tests.rs::a_crowd_costs | замер, а не проверка
 crates/engine/src/plan/wardrobe_tests.rs::hundred_copies_are_measured | замер времени, а не проверка
