@@ -1,6 +1,5 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    attention::LOOKS_EVERY,
     drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
@@ -410,8 +409,8 @@ impl<'a> Underway<'a> {
                 };
             };
             self.pause();
-            // О начале экспорта никто не звонит.
-            self.sleep(asleep.min(LOOKS_EVERY));
+            // Себя среди ждущих записали раньше, чем спросили: звонок об экспорте, который начался с тех пор, сну уже не помешает — он кончится сразу.
+            self.sleep(asleep);
         }
     }
 

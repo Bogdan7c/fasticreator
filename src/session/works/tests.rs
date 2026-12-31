@@ -13,6 +13,7 @@ mod reads;
 mod self_ordered;
 mod series;
 mod silence;
+mod sleepers;
 mod sound;
 mod stands;
 

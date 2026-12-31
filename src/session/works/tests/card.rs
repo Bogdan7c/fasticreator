@@ -16,7 +16,7 @@ use std::{
 use underway::Eyes;
 
 /// Окно, в котором ничего не происходит уже минуту.
-fn still() -> attention::Sight {
+pub(super) fn still() -> attention::Sight {
     attention::Sight {
         at: Duration::from_secs(60),
         version: 1,
@@ -169,13 +169,13 @@ fn the_kit_improves_frames_as_it_was_ordered() {
 }
 
 /// Служба, которая пишет плёнку и держит её под замком. Вторым в неё писать нельзя.
-struct Shooting {
-    film: PathBuf,
-    shot: Arc<AtomicU32>,
-    is_enough: Arc<AtomicBool>,
+pub(super) struct Shooting {
+    pub film: PathBuf,
+    pub shot: Arc<AtomicU32>,
+    pub is_enough: Arc<AtomicBool>,
 }
 
-fn opened(film: &Path) -> File {
+pub(super) fn opened(film: &Path) -> File {
     let options = File::options().create(true).append(true).open(film);
     options.unwrap()
 }
@@ -288,9 +288,7 @@ fn a_film_is_let_go_before_an_export_opens_it() {
             frame: None,
         };
         let shelves = Shelves::within("/nonexistent");
-        let submitted = desk
-            .queue()
-            .submit(request, &document, Default::default(), &shelves);
+        let submitted = desk.submit(request, &document, Default::default(), &shelves);
         submitted.unwrap();
         desk.queue().advance();
         // Так открывает плёнку помощник экспорта: ждёт, пока её отпустят.

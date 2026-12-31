@@ -12,7 +12,7 @@
 //! проигрыватель.
 //!
 //! Служба, которой нужна видеокарта, правил не читает, а спит, пока не станет можно: [`Underway::wait_until_free`]. Будит её
-//! [`Attention::watch`].
+//! [`Attention::watch`], а о заказе экспорта звонит сама его очередь — раньше, чем запустят помощника.
 //!
 //! [`Underway::wait_until_free`]: super::underway::Underway::wait_until_free
 use crate::{
@@ -28,8 +28,8 @@ use std::{
 /// Сколько верить тому, что рассказало окно. Не настройка: пока оно на экране и играет, ждёт кадра или его трогают, оно рассказывает о себе
 /// по многу раз в секунду. Замолчало дольше — его свернули.
 const TRUSTED_FOR: Duration = Duration::from_secs(2);
-/// Как часто смотреть на то, о чём никто не звонит: дописался ли файл и не доиграл ли свёрнутый показ.
-pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(500);
+/// Как часто смотреть самим. О доигравшем свёрнутом показе не звонит никто, а о конце экспорта звонят, и второй взгляд на него почти ничего не стоит.
+const LOOKS_EVERY: Duration = Duration::from_millis(500);
 
 /// Что из тяжёлого можно начинать.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,14 +150,22 @@ impl Attention {
 
     /// То же, но окну верят столько.
     pub(super) fn trusting(exports: ExportDesk, trusted_for: Duration) -> Self {
-        Self(Arc::new(Watched {
+        let watched = Arc::new(Watched {
             exports,
             trusted_for,
             seen: Mutex::default(),
             sounds: Mutex::default(),
             sounding: OnceLock::new(),
             waiting: Mutex::default(),
-        }))
+        });
+        // Очередь держит внимание, а не владеет им: иначе они держали бы друг друга.
+        let own = Arc::downgrade(&watched);
+        watched.exports.followed_by(move || {
+            if let Some(own) = own.upgrade() {
+                Self(own).stir();
+            }
+        });
+        Self(watched)
     }
 
     /// Чей показ слушать, пока окно молчит. Проигрыватель у программы один.
@@ -220,7 +228,8 @@ impl Attention {
         }
     }
 
-    /// Будит всех, кто ждёт видеокарту или решает, чего службам не хватает. Зовёт это и память службы, когда узнала то, чего нет в документе: спросят её заново.
+    /// Будит всех, кто ждёт видеокарту или решает, чего службам не хватает. Зовут это и очередь экспорта, и память службы, когда узнала то, чего нет в документе:
+    /// спросят её заново.
     pub fn stir(&self) {
         let waiting = self.waiting();
         waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
@@ -465,11 +474,8 @@ mod tests {
         }
     }
 
-    /// Пока пишется видео, второго кодера рядом нет — есть окно или нет.
-    #[test]
-    fn an_export_has_the_card_for_itself() {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
-        let attention = Attention::new(desk.clone());
+    /// Записывает в очередь настоящий заказ.
+    fn order_a_film(desk: &ExportDesk) {
         let (project, _, _) = spoken_film();
         let folder = TempDir::new("attention");
         let settings = project.settings();
@@ -487,10 +493,16 @@ mod tests {
             frame: None,
         };
         let shelves = Shelves::within("/nonexistent");
-        let submitted = desk
-            .queue()
-            .submit(request, &project, Default::default(), &shelves);
+        let submitted = desk.submit(request, &project, Default::default(), &shelves);
         submitted.unwrap();
+    }
+
+    /// Пока пишется видео, второго кодера рядом нет — есть окно или нет.
+    #[test]
+    fn an_export_has_the_card_for_itself() {
+        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let attention = Attention::new(desk.clone());
+        order_a_film(&desk);
         assert!(attention.is_exporting());
         assert_eq!(attention.heavy(PAUSE), Heavy::Nothing);
     }

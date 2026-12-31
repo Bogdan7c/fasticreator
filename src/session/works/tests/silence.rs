@@ -4,10 +4,10 @@ use super::*;
 /// Сколько секунд здесь можно молчать. Меньше нельзя: на занятой машине и честный поток, бывает, не дождётся своей очереди целую секунду.
 const LIMIT: u32 = 2;
 /// За это время молчащего уже заметили бы.
-const LONG_ENOUGH: Duration = Duration::from_millis(3_500);
+pub(super) const LONG_ENOUGH: Duration = Duration::from_millis(3_500);
 
 /// Замолчавшей не ждут дольше [`LIMIT`], а остановиться велят за секунду.
-fn soon_noticed() -> ClientSettings {
+pub(super) fn soon_noticed() -> ClientSettings {
     ClientSettings {
         files_silent_seconds: LIMIT,
         downloads_silent_seconds: LIMIT,
