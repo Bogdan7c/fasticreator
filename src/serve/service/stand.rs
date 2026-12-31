@@ -21,7 +21,7 @@ use crate::{
     workspace::SettingsHome,
 };
 use kernel::Host;
-use protocol::Right;
+use protocol::{Decision, Right};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -75,7 +75,17 @@ impl Headless {
         let Ok(DoorAnswer::Secret { connector, secret }) = added else {
             panic!("коннектор не заведён: {added:?}");
         };
-        let grants = Access::usual(Level::Edit).grants_with(more.iter().copied());
+        let usual = Access::usual(Level::Edit);
+        let access = Access {
+            // На обычной ступени о видео спрашивают владельца, а решает первая выдача этого права: добавленная следом ничего бы не дала.
+            export: if more.contains(&Right::Export) {
+                Decision::Allow
+            } else {
+                usual.export
+            },
+            ..usual
+        };
+        let grants = access.grants_with(more.iter().copied());
         let name = connector.as_str().to_owned();
         let set = DoorAction::SetGrants { connector, grants };
         lock(&service.desk).carry_out(set).unwrap();

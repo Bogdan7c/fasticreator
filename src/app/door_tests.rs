@@ -99,9 +99,17 @@ impl Bench {
         &mut self,
         more: impl IntoIterator<Item = Right>,
     ) -> (Client, ConnectorId) {
+        let more: Vec<Right> = more.into_iter().collect();
+        let usual = Access::usual(Level::Edit);
         let access = Access {
             folders: vec![self.folder.path().display().to_string()],
-            ..Access::usual(Level::Edit)
+            // Решает первая выдача права, а на обычной ступени о видео спрашивают владельца: добавленная следом ничего бы не дала.
+            export: if more.contains(&Right::Export) {
+                Decision::Allow
+            } else {
+                usual.export
+            },
+            ..usual
         };
         let (connector, secret) = self.connector("Helper", access.grants_with(more));
         let client = self.enter(&connector, &secret);

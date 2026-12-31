@@ -7,7 +7,12 @@ use model_store::Presence;
 use protocol::VariantId;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &LOST_CAR, &FORGOTTEN_CAR, &CUT_AGAIN];
+checked! {
+    a_forgotten_object_is_gone_for_everyone: FORGOTTEN_CAR,
+    an_object_is_cut_out_again_by_every_way: CUT_AGAIN,
+    a_lost_part_is_found_the_same_by_every_way: LOST_CAR,
+    a_title_lies_on_a_label_the_same_by_every_way: ON_LABEL,
+}
 
 /// Этикетка вокруг середины картинки. Числа — доли двойки: у руки и у программы они совпадают до бита.
 const LABEL: [[f64; 2]; 4] = [
@@ -141,23 +146,3 @@ const CUT_AGAIN: Intent = Intent {
         lacks: &["object_mask"],
     },
 };
-
-#[test]
-fn a_forgotten_object_is_gone_for_everyone() {
-    all_ways_agree(&FORGOTTEN_CAR);
-}
-
-#[test]
-fn an_object_is_cut_out_again_by_every_way() {
-    all_ways_agree(&CUT_AGAIN);
-}
-
-#[test]
-fn a_lost_part_is_found_the_same_by_every_way() {
-    all_ways_agree(&LOST_CAR);
-}
-
-#[test]
-fn a_title_lies_on_a_label_the_same_by_every_way() {
-    all_ways_agree(&ON_LABEL);
-}
