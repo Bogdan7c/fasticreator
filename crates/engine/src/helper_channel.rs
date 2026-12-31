@@ -2,7 +2,10 @@
 //!
 //! Помощников два: один пишет ролик, другой считает кадры впрок. Задания у них свои, а рассказывают о работе
 //! они одинаково, поэтому ни один из них не знает о другом ради общего языка.
-use crate::refusal::{EngineRefusal, FILE_MISSING};
+use crate::{
+    cache_kind::CacheKind,
+    refusal::{EngineRefusal, FILE_MISSING},
+};
 use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -31,7 +34,7 @@ pub(crate) fn end_now() -> ! {
     std::process::abort()
 }
 
-/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Cancelled` или `Failed`.
+/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Skipped`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HelperMessage {
@@ -39,9 +42,34 @@ pub(crate) enum HelperMessage {
     Progress(f64),
     /// Заведён временный файл: упадёт помощник — убирать его редактору.
     Draft(DraftFile),
+    /// Эти клипы улучшить не вышло, и в файл они пойдут какими сняты. Говорит только экспорт, до того как начнёт писать.
+    Unimproved(Vec<Unimproved>),
     Finished,
+    /// Дело кончилось, но ничего не записано: что писать нечего или рано, помощник увидел, только собрав монтаж. Говорит только тот, кто рисует кадры впрок.
+    Skipped(Skipped),
     Cancelled,
     Failed(HelperFailure),
+}
+
+/// Почему помощник ничего не записал, хотя ничего и не сломалось.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skipped {
+    /// В этом месте монтажа ничего не нарисовано.
+    Empty,
+    /// Не всё, что должно быть в кадре, посчитано: таким его показали бы и потом.
+    TooEarly,
+}
+
+/// Клип, который пойдёт в файл без улучшения, о котором просили.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unimproved {
+    /// Номер клипа.
+    pub clip: u64,
+    /// Имя, под которым его знает человек. Чужой программе его не называют: клип она найдёт по номеру.
+    pub name: String,
+    /// Чего ему не хватило: по имени полки, на которую легло бы готовое.
+    pub lacks: Vec<CacheKind>,
 }
 
 /// Почему помощник не доделал работу.

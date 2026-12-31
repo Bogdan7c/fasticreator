@@ -6,7 +6,11 @@ use crate::{
     cache_folder::cache_folder,
     cache_kind::CacheKind,
     frame_costs::{Footage, FrameCosts, Pace, SeenAs},
-    model::project::{Place, Project},
+    model::{
+        project::{Place, Project},
+        time::TimeRange,
+    },
+    timeline::to_project_time,
 };
 use media_engine::{
     films::{FilmFormat, FilmQuality, FilmStyle},
@@ -216,7 +220,11 @@ pub struct FramesPlan {
     about: Option<About>,
     /// По порядку.
     parts: Vec<PlannedPart>,
+    strip: Strip,
 }
+
+/// Полоса готового: места по порядку, без наложений. Соседние в одном состоянии слиты.
+pub type Strip = Arc<[(TimeRange, Readiness)]>;
 
 impl PartialEq for FramesPlan {
     fn eq(&self, other: &Self) -> bool {
@@ -301,8 +309,12 @@ impl FramesPlan {
 
     /// Куски, которые попали в отрезок хоть краем.
     pub fn within(&self, range: MediaRange) -> impl Iterator<Item = &PlannedPart> {
-        let parts = self.parts.iter();
-        parts.filter(move |part| part.range.start < range.end && range.start < part.range.end)
+        // Спрашивают об этом и под кадром окна, а кусков у длинного монтажа тысячи: до первого нужного их не обходят.
+        let first = self
+            .parts
+            .partition_point(|part| part.range.end <= range.start);
+        let parts = self.parts[first..].iter();
+        parts.take_while(move |part| part.range.start < range.end)
     }
 
     /// Кусок по его номеру. `None` — в нём ничего не нарисовано.
@@ -346,7 +358,30 @@ impl FramesPlan {
         self.about.as_ref().map(|about| &about.version)
     }
 
-    /// Что видно на полосе над линейкой, по порядку. `rendering` — что рисуют прямо сейчас и какая доля готова.
+    /// Что видно на полосе над линейкой, не считая того, что рисуют прямо сейчас: об этом скажет [`Self::place_of`]. Составлена она заранее, вместе с планом: окно спрашивает о ней в каждом
+    /// кадре.
+    pub const fn strip(&self) -> &Strip {
+        &self.strip
+    }
+
+    /// Где на полосе кусок, который рисуют прямо сейчас. `None` — там его не показывают: он уже готов, или рисуют не его, а то, что под ним.
+    pub fn place_of(&self, order: &StackOrder) -> Option<TimeRange> {
+        let is_shown = |about: &About| about.rules.which != WhichFrames::Nothing;
+        self.about.as_ref().filter(|about| is_shown(about))?;
+        let part = self.part(order.part)?;
+        let is_drawn = part.whole == order.print && part.verdict != Verdict::Ready;
+        is_drawn.then(|| project_range(part.range))
+    }
+
+    /// То же о проверке отрезка `range` по исходникам. `None` — рисуют не его.
+    pub fn checked_place_of(&self, order: &StackOrder, range: MediaRange) -> Option<TimeRange> {
+        let mut parts = self.within(range);
+        let part = parts.find(|part| part.number == order.part)?;
+        let is_drawn = part.whole == order.print && part.original != OriginalState::Ready;
+        is_drawn.then(|| project_range(part.range))
+    }
+
+    /// То же по кускам: так об этом рассказывают программам. `rendering` — что рисуют прямо сейчас и какая доля готова.
     pub fn readiness(&self, rendering: Option<(StackPrint, f32)>) -> Vec<(MediaRange, Readiness)> {
         let is_off = |about: &About| about.rules.which == WhichFrames::Nothing;
         if self.about.as_ref().is_none_or(is_off) {
@@ -354,13 +389,9 @@ impl FramesPlan {
         }
         let parts = self.parts.iter().filter_map(|part| {
             let current = rendering.filter(|(print, _)| *print == part.whole);
-            let readiness = match (part.verdict, current) {
-                (Verdict::Ready, _) => Readiness::Ready,
-                (_, Some((_, done))) => Readiness::Rendering(done),
-                (Verdict::Wanted, None) => Readiness::Waiting,
-                (Verdict::Unweighed | Verdict::Nothing, None) => return None,
-            };
-            Some((part.range, readiness))
+            let current = current.filter(|_| part.verdict != Verdict::Ready);
+            let readiness = current.map(|(_, done)| Readiness::Rendering(done));
+            Some((part.range, readiness.or_else(|| part.readiness())?))
         });
         parts.collect()
     }
@@ -389,6 +420,36 @@ impl FramesPlan {
         let parts = self.parts.iter();
         parts.filter(|part| part.verdict == verdict).count()
     }
+}
+
+impl PlannedPart {
+    /// Что о нём видно на полосе. `None` — ничего: играет и так.
+    const fn readiness(&self) -> Option<Readiness> {
+        match self.verdict {
+            Verdict::Ready => Some(Readiness::Ready),
+            Verdict::Wanted => Some(Readiness::Waiting),
+            Verdict::Unweighed | Verdict::Nothing => None,
+        }
+    }
+}
+
+fn project_range(range: MediaRange) -> TimeRange {
+    TimeRange::assume(to_project_time(range.start), to_project_time(range.end))
+}
+
+/// Сливает соседние места в одном состоянии: полоса не рябит стыками.
+pub fn merged(spans: impl IntoIterator<Item = (MediaRange, Readiness)>) -> Strip {
+    let mut strip: Vec<(TimeRange, Readiness)> = Vec::new();
+    for (range, readiness) in spans {
+        let range = project_range(range);
+        match strip.last_mut() {
+            Some((last, known)) if *known == readiness && last.end() == range.start() => {
+                *last = TimeRange::assume(last.start(), range.end());
+            }
+            _ => strip.push((range, readiness)),
+        }
+    }
+    strip.into()
 }
 
 impl About {
@@ -506,8 +567,13 @@ pub(super) fn plan(montage: &Montage<'_>, wish: &Wish, learned: &Learned<'_>) ->
             },
         })
     });
+    let parts: Vec<_> = parts.collect();
+    let is_off = wish.rules.which == WhichFrames::Nothing;
+    let shown = parts.iter().filter(|_| !is_off);
+    let shown = shown.filter_map(|part| Some((part.range, part.readiness()?)));
     FramesPlan {
-        parts: parts.collect(),
+        strip: merged(shown),
+        parts,
         about: Some(About {
             version: montage.version,
             document: Arc::clone(montage.document),
@@ -552,5 +618,30 @@ fn verdict_on(
             None if learned.unweighed.contains(&whole) => Verdict::Nothing,
             None => Verdict::Unweighed,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Полоса не рябит стыками: соседние места в одном состоянии — одно место. А через промежуток не сливаются и одинаковые.
+    #[test]
+    fn neighbours_in_the_same_state_become_one_span() {
+        let range =
+            |start, end| MediaRange::new(MediaTime::from_ticks(start), MediaTime::from_ticks(end));
+        let (ready, waiting) = (Readiness::Ready, Readiness::Waiting);
+        let strip = merged([
+            (range(0, 3), ready),
+            (range(3, 6), ready),
+            (range(6, 9), waiting),
+            (range(12, 15), waiting),
+        ]);
+        let expected = [
+            (project_range(range(0, 6)), ready),
+            (project_range(range(6, 9)), waiting),
+            (project_range(range(12, 15)), waiting),
+        ];
+        assert_eq!(strip[..], expected);
     }
 }

@@ -14,7 +14,7 @@ Human-readable: `docs/media-engine.md`, section "Экспорт".
 - `crates/engine/src/export/process.rs`: parent side. Closing the child's stdin = cancel (pipe and cancel flag share one lock, `Talk`); killed 8 s after an unanswered cancel; `poll()` must go on after a cancel or a hung helper is never killed (the service does it in `wait_for_helper`); a crash becomes `Failed` and the leftover draft is removed.
 - `crates/engine/src/export/helper.rs`: child side; same `PlaybackPlan` + `build_timeline` as the preview. `protocol.rs`: JSON lines, the project travels in the project-file format.
 - `src/ui/export.rs` modal and task list, `src/ui/export/draft.rs` form text -> request. Replacing an existing file needs a second press unless the system dialog already asked.
-- Closing during export: `EditorApp::request_close` (`src/app/close.rs`) is the only entry; it asks about the export first, then `SaveFlow` asks about unsaved changes. The export is dropped only by the real close.
+- Closing during export: `EditorApp::request_close` (`src/app/close.rs`) is the only entry; it asks about the export first, then `ProjectDesk` asks about unsaved changes. The export is dropped only by the real close.
 - AV1 is offered in MP4 and MKV only (FFmpeg refuses it in MOV).
 - `MediaService` no longer has `LongTask`/`Progress`.
 

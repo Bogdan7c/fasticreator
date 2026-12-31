@@ -55,9 +55,7 @@ impl EditorApp {
 
     /// Окно ждёт ответа, или открыта форма, которую заполняют.
     fn is_person_asked(&self) -> bool {
-        self.save.question().is_some()
-            || self.save.asks_now()
-            || self.save.dialog_open()
+        self.save.holds_the_window()
             || self.close != CloseState::Open
             || self.export_ui.is_open()
             || self.project_settings.is_open()

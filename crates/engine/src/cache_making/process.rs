@@ -2,7 +2,7 @@
 use super::{HELPER_FLAG, task::CacheTask};
 use crate::{
     cache_folder::share_cache_home,
-    helper_channel::{HelperFailure, HelperMessage, to_line},
+    helper_channel::{HelperFailure, HelperMessage, Skipped, to_line},
     helpers::{Alone, Nurse, Running},
     journal::{self, HelperIs},
 };
@@ -107,6 +107,8 @@ impl Minder for Control {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Cancelled,
+    /// Помощник справился, но писать было нечего.
+    Skipped(Skipped),
     /// Помощник не завёлся: о самом деле это ничего не говорит.
     NotStarted(String),
     Failed(HelperFailure),
@@ -138,7 +140,7 @@ fn make_with(
     let story = journal::helper(journal::Helper::CacheMaking);
     let made = run(program, arguments, task, minder, progress);
     story.is_over(match &made {
-        Ok(()) => HelperIs::Done,
+        Ok(()) | Err(Stop::Skipped(_)) => HelperIs::Done,
         Err(Stop::Cancelled) => HelperIs::Cancelled,
         Err(Stop::Failed(_) | Stop::NotStarted(_)) => HelperIs::Failed,
     });
@@ -249,9 +251,10 @@ fn follow(
                     deadline = Instant::now() + SILENCE_PATIENCE;
                 }
             }
-            // Временный файл есть только у экспорта.
-            Ok(HelperMessage::Draft(_)) => {}
+            // Так говорит только экспорт.
+            Ok(HelperMessage::Draft(_) | HelperMessage::Unimproved(_)) => {}
             Ok(HelperMessage::Finished) => return Ok(()),
+            Ok(HelperMessage::Skipped(why)) => return Err(Stop::Skipped(why)),
             Ok(HelperMessage::Cancelled) => return Err(Stop::Cancelled),
             Ok(HelperMessage::Failed(reason)) => return Err(Stop::Failed(reason)),
             Err(RecvTimeoutError::Disconnected) if input.is_none() => return Err(Stop::Cancelled),

@@ -1,6 +1,7 @@
 //! Процесс-помощник: читает задание, собирает тот же монтаж, что показывает превью, и пишет файл.
 use super::protocol::ExportTask;
 use super::request::{ExportCodec, ExportContainer};
+use super::shortfall::unimproved;
 use crate::black_box::{Errand, Settings};
 use crate::broken_physics::{PhysicsGuard, PhysicsWatch};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
@@ -92,6 +93,8 @@ impl From<cache_making::Stop> for Stop {
         match stop {
             cache_making::Stop::Cancelled => Self::Cancelled,
             cache_making::Stop::Failed(reason) => Self::Failed(reason),
+            // Так отвечают только о готовых кадрах, а их экспорт не просит.
+            cache_making::Stop::Skipped(_) => "The helper had nothing to do".to_owned().into(),
             cache_making::Stop::NotStarted(why) => format!("Cannot start: {why}").into(),
         }
     }
@@ -222,6 +225,11 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     prepared += draw_smooth(task, &timeline, &settings, &shelves, control, &mut |done| {
         report(before + done);
     })?;
+    // Всё, что могли, уже сделано. Чего не вышло, того в файле не будет, и узнать об этом надо не от зрителей.
+    let left = unimproved(&project, (&timeline, settings.range), &shelves);
+    if !left.is_empty() && send(&HelperMessage::Unimproved(left)).is_err() {
+        cancel.store(true, Ordering::Relaxed);
+    }
     if matches!(settings.sound, SoundTrack::Aac { .. }) {
         let before = prepared;
         clean_voices(&gpu, &timeline, cancel, &mut |done| {
@@ -627,7 +635,7 @@ mod tests {
     fn the_film_is_improved_the_way_the_window_shows_it() {
         let gpu = media_engine::test_support::gpu();
         every_choice_reaches_the_helper("export-looks", |project, window| {
-            let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
+            let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
             let request = request(project, "/tmp/movie.mp4");
             queue
                 .submit(request, project, FilmStyle::default(), window)

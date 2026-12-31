@@ -5,6 +5,7 @@ use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
+mod ahead;
 mod editing;
 mod files;
 mod objects;
@@ -24,6 +25,7 @@ pub(super) const CUT_WORD: &Intent = &sound::CUT_WORD;
 
 pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
     let areas = [
+        ahead::ALL,
         editing::ALL,
         objects::ALL,
         steady::ALL,

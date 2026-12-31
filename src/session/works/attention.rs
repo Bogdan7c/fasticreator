@@ -343,7 +343,7 @@ mod tests {
     const PAUSE: Duration = Duration::from_secs(2);
 
     fn attention() -> Attention {
-        Attention::new(ExportDesk::new(Box::new(FakeRunner::default()), 1))
+        Attention::new(ExportDesk::alone(Box::new(FakeRunner::default()), 1))
     }
 
     /// Окно, в котором ничего не происходит.
@@ -417,7 +417,7 @@ mod tests {
     #[test]
     fn a_silent_window_is_not_waited_for_long() {
         let trust = Duration::from_millis(60);
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         let attention = Attention::trusting(desk, trust);
         for (is_playing, awaits_frame, is_in_hand) in [
             (true, false, false),
@@ -442,7 +442,7 @@ mod tests {
     /// Показ в свёрнутом окне слышно: он идёт, и видеокарта занята им.
     #[test]
     fn a_show_that_is_heard_goes_on_without_frames() {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         let attention = Attention::trusting(desk, Duration::from_millis(1));
         let is_heard = Arc::new(AtomicBool::new(true));
         let sounding = Arc::clone(&is_heard);
@@ -498,7 +498,7 @@ mod tests {
     /// Пока пишется видео, второго кодера рядом нет — есть окно или нет.
     #[test]
     fn an_export_has_the_card_for_itself() {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         let attention = Attention::new(desk.clone());
         order_a_film(&desk);
         assert!(attention.is_exporting());

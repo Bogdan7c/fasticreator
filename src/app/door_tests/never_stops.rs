@@ -170,6 +170,7 @@ fn a_program_is_let_in_again_when_the_parting_is_over() {
         mark_somewhere();
         bench.window.settle();
         answer(bench.window.app(), UnsavedChoice::Discard);
+        bench.window.app().wait_for_opening();
         bench.window.settle();
         assert_eq!(bench.markers() == 0, is_new);
         mark_somewhere();

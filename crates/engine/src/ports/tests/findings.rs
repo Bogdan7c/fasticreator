@@ -256,7 +256,7 @@ fn a_motion_under_sound_tells_what_it_really_hears() {
             page: None,
             frozen,
         };
-        Findings.read(&asked).unwrap().items
+        Findings::default().read(&asked).unwrap().items
     };
     let asked = json!({ "clip": star, "parts": 4 });
     let ear = told(&heard, "motion.heard", asked.clone())["ears"][0].clone();
@@ -314,4 +314,43 @@ fn what_was_heard_for_a_frame_is_known_to_everyone() {
     assert_eq!(told["trouble"], Value::Null, "{told}");
     assert!(told["levels"][2].as_f64() > Some(0.1), "{told}");
     assert_eq!(bench.host.revision(), before);
+}
+
+/// Свой эффект не прошёл пробу: в кадре его нет, и об этом говорят вместе с причиной. Пока его пробуют и когда он прошёл, говорить не о чем.
+#[test]
+fn an_effect_that_failed_its_trial_is_a_problem() {
+    use crate::{
+        effect_trial::{KnownEffects, Outcome, Refusal as Trouble},
+        test_support::{DirectEdits as _, sample_effect},
+    };
+    let mut film = drawn_film();
+    let clip = film.clips_everywhere().next().unwrap().id();
+    let worn = sample_effect();
+    let own = Arc::clone(worn.settings().unwrap().effect());
+    film.add_clip_effect(clip, worn).unwrap();
+    let known = KnownEffects::default();
+    let bench = Bench::without_card(film);
+    let told = |content| {
+        let turn = bench.host.project_turn();
+        let asked = ReadingAsked {
+            client: ClientId(1),
+            query: "project.problems",
+            content,
+            input: &json!({}),
+            page: None,
+            frozen: bench.host.frozen(turn, VariantId(1)).unwrap(),
+        };
+        let findings = Findings::beside(known.clone());
+        findings.read(&asked).unwrap().items
+    };
+    assert_eq!(told(operations::Content::Shown), json!([]));
+    known.settle(&own, Outcome::Refused(Trouble::Interrupted));
+    let found = told(operations::Content::Shown);
+    assert_eq!(found[0]["problem"], "effect_failed", "{found}");
+    assert_eq!(found[0]["about"], format!("clip:{}", clip.value()));
+    assert_eq!(
+        (&found[0]["kind"], &found[0]["because"]),
+        (&json!(own.id().as_str()), &json!("interrupted"))
+    );
+    assert_eq!(told(operations::Content::Hidden)[0]["kind"], Value::Null);
 }

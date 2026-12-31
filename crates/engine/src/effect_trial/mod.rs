@@ -3,7 +3,7 @@
 //!
 //! - [`records`] — итоги на диске: проба повторяется только для нового кода, другой видеокарты
 //!   или другого драйвера. Там же метка «проба начата»: осталась без итога — эффект сорвал
-//!   работу, и сам он больше не запустится;
+//!   работу, и сам он больше не запустится. Решает об эффекте одно окно на все программы;
 //! - [`helper`] — сторона помощника: рисует и записывает итог;
 //! - [`process`] — сторона редактора: запускает помощника и ждёт его;
 //! - [`known`] — что об эффектах уже известно: память без диска, одна у пробующего и у окна.
@@ -13,6 +13,8 @@ mod helper;
 mod known;
 mod process;
 mod records;
+#[cfg(test)]
+mod two_windows_tests;
 
 pub use helper::run as run_helper;
 pub use known::{EffectNews, EffectStanding, KnownEffect, KnownEffects, Sought};
@@ -58,6 +60,16 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// Постоянное имя причины: его видят чужие программы.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Broken { .. } => "broken",
+            Self::Interrupted => "interrupted",
+            Self::NotStarted(_) => "not_started",
+            Self::Stopped => "stopped",
+        }
+    }
+
     /// Есть ли смысл пробовать снова. Тот же код на том же драйвере дал бы тот же ответ.
     pub const fn can_change(&self) -> bool {
         !matches!(self, Self::Broken { .. })

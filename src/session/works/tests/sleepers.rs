@@ -26,7 +26,7 @@ struct Studio {
 impl Studio {
     fn new(limits: ClientSettings) -> Self {
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        let desk = ExportDesk::alone(Box::new(runner.clone()), 1);
         // Словам окна верят дольше, чем длится проверка: другого срока у сна нет.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         let folder = TempDir::new("studio");

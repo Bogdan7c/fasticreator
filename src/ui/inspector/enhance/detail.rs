@@ -173,6 +173,9 @@ fn state_text(detail: PreparedView, left: Option<Duration>) -> Option<String> {
             "Background rendering is off, so detail is restored on export.".to_owned()
         }
         PreparedView::Failed => "Detail cannot be restored in this file.".to_owned(),
+        PreparedView::PartlyFailed => {
+            "Detail could not be restored in some parts of this file.".to_owned()
+        }
     })
 }
 

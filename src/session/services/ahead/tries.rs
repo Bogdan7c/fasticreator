@@ -4,12 +4,17 @@
 use super::{
     films::Tried,
     helper::{self, Pace},
-    measure::{HAND, beside_projects, milliseconds},
+    measure::{HAND, beside_projects, milliseconds, trial_broke},
     turns::{Drops, Urgent, Waits},
 };
 use crate::{
     cache_making::CacheTask,
-    engine::{ahead::proxies::ProxyWriting, helper_channel::HelperFailure, recipe_check},
+    engine::{
+        ahead::proxies::ProxyWriting,
+        helper_channel::HelperFailure,
+        recipe_check::{self, Answer},
+        refusal::EngineRefusal,
+    },
     model::{knowledge::Knowledge, project::Project},
     session::works::{
         craft::{About, Asking, Craft, Described, Inputs, Made, Ordered, SignsOfLife},
@@ -60,6 +65,7 @@ impl Craft for Try {
                 reasons::PROXY_NOT_WRITTEN,
                 reasons::CARD_NOT_OPENED,
                 reasons::HELPER_NOT_STARTED,
+                reasons::TRIAL_BROKE,
             ],
         }
     }
@@ -84,12 +90,16 @@ impl Craft for Try {
         let task = CacheTask::Check {
             recipe: recipe.clone(),
         };
-        let tried = match helper::make(underway, &task, Pace::ASKED, &(), &mut |_| ())? {
-            Ok(()) => recipe_check::last(&recipe).map_or_else(
-                || Tried::Fails("The result was not saved".to_owned().into()),
-                Tried::Works,
-            ),
-            Err(failure) => Tried::Fails(failure),
+        let mut say = |done| underway.report_in_loop(done);
+        let made = helper::make(underway, &task, Pace::ASKED, &(), &mut say)?;
+        // Сорвалась сама проба. О записи она не сказала ничего, и прежний ответ о ней остаётся.
+        made.map_err(|failure| trial_broke(&failure))?;
+        // Ответ лежит на диске: его оставил помощник.
+        let answer = recipe_check::last(&recipe)
+            .ok_or_else(|| trial_broke(&EngineRefusal::NotWritten.into()))?;
+        let tried = match answer {
+            Answer::Works(trial) => Tried::Works(trial),
+            Answer::Unfit(failure) => Tried::Fails(failure),
         };
         films.has_tried(&errand.writing, tried.clone());
         match tried {

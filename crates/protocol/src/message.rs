@@ -235,6 +235,9 @@ pub struct ProjectOpened {
     /// Событие самой смены. Годится в `seen` следующего действия: сменят проект ещё раз — с этим числом откажут.
     pub event: EventNumber,
     pub project: ProjectId,
+    /// Где лежит копия прежней работы, если её просили отложить (`unsaved = keep_copy`) и было что откладывать.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_copy: Option<String>,
 }
 
 /// Ответ на `project.save` и `project.save_as`: как теперь называется открытый проект. Записанный отдельной копией меняет

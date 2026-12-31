@@ -267,7 +267,10 @@ fn a_project_with_an_absent_font_names_it() {
 /// Строка сообщений одна: о пропавших видео она обязана сказать вместе со шрифтом.
 #[test]
 fn an_absent_font_does_not_hide_absent_files() {
-    use crate::{model::ids::MediaId, saving::SaveEvent};
+    use crate::{
+        model::ids::MediaId,
+        session::project::{ProjectFile, SaveEvent},
+    };
     let (mut window, clip) = window("Привет");
     let edit = crate::model::text::TextEdit::Font(crate::model::text::FontChange::Family(
         "Нет такого".to_owned(),
@@ -276,19 +279,21 @@ fn an_absent_font_does_not_hide_absent_files() {
     app.apply_actions(vec![EditorAction::Command(
         crate::editor::EditorCommand::EditClipText { clip, edit },
     )]);
-    let document = Box::new(app.document().clone().into());
+    let document = app.document().clone().into();
     let parting = app.controller.host().parting_with_all();
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
-        path: "film.fcreator".into(),
-        place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
-        document,
-        identity: None,
-        view: Default::default(),
-        written_at: None,
-        lost: vec![crate::project_file::LostFile {
-            media: MediaId::from_value(7),
-            path: None,
-        }],
+        file: Box::new(ProjectFile {
+            path: "film.fcreator".into(),
+            place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
+            document,
+            identity: None,
+            view: Default::default(),
+            written_at: None,
+            lost: vec![crate::project_file::LostFile {
+                media: MediaId::from_value(7),
+                path: None,
+            }],
+        }),
         parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();

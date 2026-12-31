@@ -74,7 +74,13 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
             );
         }
         Some(reasons::PROXY_NOT_WRITTEN) => "Proxies cannot be written this way.",
+        Some(reasons::TRIAL_BROKE) => {
+            return format!("The check did not finish{why}. Nothing is known yet: try again.");
+        }
         Some(reasons::PIECE_NOT_WRITTEN) => "These frames could not be prepared ahead.",
+        Some(reasons::NOTHING_WAITS) => {
+            "This request is no longer waiting: it is done or was taken back."
+        }
         Some(reasons::FRAMES_ARE_OFF) => {
             "Rendering ahead is off. Turn it on in Settings › Render cache."
         }
@@ -160,6 +166,7 @@ mod tests {
             reasons::RESULT_NOT_STORED,
             reasons::REPLACEMENT_UNCONFIRMED,
             reasons::JOB_FORGOTTEN,
+            reasons::TRIAL_BROKE,
         ] {
             texts.push(work_refusal_text(&told(reason), None));
         }

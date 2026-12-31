@@ -307,7 +307,7 @@ fn show_edges(ui: &mut Ui, config: &AppConfig, edges: PreparedView) {
         PreparedView::OnExport => {
             "Background rendering is off, so the edges are filled on export.".to_owned()
         }
-        PreparedView::Failed => {
+        PreparedView::Failed | PreparedView::PartlyFailed => {
             "The edges cannot be filled, so the picture is zoomed in.".to_owned()
         }
     };

@@ -96,6 +96,22 @@ impl Survey {
         Self::until(timeline, || false).unwrap_or_default()
     }
 
+    /// Разбирает заново куски, в которых не всё было посчитано: остальные от того, что досчитали, другими не стали. `None` — изменений нет.
+    pub fn again(&self, timeline: &Timeline) -> Option<Self> {
+        let mut printer = Printer::default();
+        let mut is_changed = false;
+        let parts = self.parts.iter().map(|part| {
+            if !part.is_waiting {
+                return part.clone();
+            }
+            let fresh = SurveyedPart::of(&mut printer, timeline, part.number);
+            is_changed |= fresh != *part;
+            fresh
+        });
+        let parts = parts.collect();
+        is_changed.then_some(Self { parts })
+    }
+
     /// Отпечатки всех кусков на всех высотах.
     pub fn prints(&self) -> impl Iterator<Item = StackPrint> {
         self.parts

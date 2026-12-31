@@ -8,7 +8,9 @@ use crate::{
             frames::{FrameShelves, SeenVersion, Shown, WhichFrames},
             timeline_of,
         },
+        cache_care::CacheCare,
         cache_gate::CacheGates,
+        cache_kind::CacheKind,
         file_paces::FilePaces,
         format_trials::FormatTrials,
         frame_costs::FrameCosts,
@@ -16,7 +18,10 @@ use crate::{
         shelves::Shelves,
     },
     export::ExportJobId,
-    session::services::ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
+    session::services::{
+        ahead::{Ahead, KnownAhead, Makers, turns::Obstacles},
+        media::cache::CacheShelf,
+    },
     workspace::ProxySettings,
 };
 use media_engine::{proxies::ProxyShelf, stacks::StackShelf};
@@ -65,7 +70,9 @@ impl Lab {
     pub fn new() -> Self {
         let folder = TempDir::new("cache-lab");
         let exports = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(exports.clone()), 1);
+        let care = CacheCare::of(folder.path().join("cache"));
+        let gates = care.gates().clone();
+        let desk = ExportDesk::new(Box::new(exports.clone()), 1, gates.clone());
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         let maker = FakeMaker::default();
@@ -84,19 +91,21 @@ impl Lab {
         };
         let shelves = Shelves::within(folder.path().join("shelves"));
         let frames = {
-            let open = |name: &str| StackShelf::open(folder.path().join(name));
+            let cache = folder.path().join("cache");
+            let open = |kind: CacheKind| StackShelf::open(cache.join(kind.folder()));
             let costs = folder.path().join("costs");
             let shelves = FrameShelves {
-                playback: open("frames"),
-                originals: open("originals"),
+                playback: open(CacheKind::Frames),
+                originals: open(CacheKind::Originals),
             };
             KnownFrames::new(
                 shelves,
                 Arc::new(move || Some(FrameCosts::within(costs.clone(), CARD))),
             )
         };
-        let gates = CacheGates::default();
         let bench = Bench::with(|tools| {
+            tools.media.memory.cache = CacheShelf::new(&care, tools.afresh.clone());
+            tools.media.cache = care;
             tools.attention = attention.clone();
             tools.workshop = Arc::new(Notes {
                 trials,
@@ -128,10 +137,14 @@ impl Lab {
         let montage = timeline_of(&self.bench.document(), &self.shelves);
         let montage = Arc::new(montage.unwrap());
         let known = self.known();
+        // Как и окно: сперва говорят, какой проект открыт, потом показывают монтаж.
+        known.opens(self.bench.host.everywhere().project);
         let rules = self.bench.chosen.lock().unwrap().proxies.clone();
         known.proxies.seek(Some(&montage), &rules);
         let format = self.trials_of_helper().best();
-        known.footage.seek(Some(&montage), &self.shelves, format);
+        let document = self.bench.document();
+        let seen = Some((&montage, &document));
+        known.footage.seek(seen, &self.shelves, format);
         let everywhere = self.bench.host.everywhere();
         let mut open = everywhere.documents.into_iter();
         let frozen = open.find(|own| own.variant == everywhere.shown).unwrap();
@@ -167,6 +180,21 @@ impl Lab {
     pub fn meets(&self, obstacles: Obstacles) {
         assert!(self.known().preparing.meets(obstacles));
         self.attention.stir();
+    }
+
+    /// Кеш заполняется под самый предел, и убрать из него нечего: файл свежий. Или предел поднимают, и место появляется.
+    pub fn fills_cache(&self, is_full: bool) {
+        let cutouts = self.folder.path().join("cache");
+        let cutouts = cutouts.join(CacheKind::Cutouts.folder());
+        std::fs::create_dir_all(&cutouts).unwrap();
+        std::fs::write(cutouts.join("00000000000000aa"), [0; 1_000]).unwrap();
+        let limit = if is_full { 1_000 } else { 1_000_000_000 };
+        self.bench.chosen.lock().unwrap().media.cache.limit = limit;
+        let cache = self.bench.engine.cache();
+        cache.has_grown();
+        until("предел услышан", || {
+            cache.usage().is_some() && self.known().preparing.is_cache_full(cache) == is_full
+        });
     }
 
     pub fn known(&self) -> &KnownAhead {

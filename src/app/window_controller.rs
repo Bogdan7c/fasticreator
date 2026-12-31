@@ -173,6 +173,11 @@ impl WindowController {
         &self.home
     }
 
+    /// Что окно видело, когда смотрело на проект в последний раз.
+    pub(super) const fn sight(&self) -> &kernel::View {
+        &self.sight
+    }
+
     /// Связь окна для потока, который сравнивает ветки: читает и примеряет он от того же лица, но кадра не держит.
     pub(super) fn line_for_reading(&self) -> (Session, Link) {
         (self.session.clone(), self.link)
@@ -278,10 +283,6 @@ impl WindowController {
 
     pub fn is_counting(&self) -> bool {
         self.sight.is_counting
-    }
-
-    pub fn has_unkept_numbers(&self) -> bool {
-        self.sight.has_unkept_numbers
     }
 
     pub fn saved_at(&self) -> Option<SystemTime> {
@@ -623,12 +624,6 @@ impl WindowController {
     pub(super) fn draw_in(&mut self, quality: PreviewQuality) {
         self.view.draw_in(quality);
         self.tell_the_look();
-    }
-
-    /// Смотрят не так, как записано в файле проекта. Сохранности проекта это не касается: разницу запишет следующее
-    /// сохранение, а если оно само по себе не понадобится — автосохранение.
-    pub(super) fn has_unkept_view(&self) -> bool {
-        self.home.has_unkept_view()
     }
 
     pub(super) fn begin_save(&mut self, to: Destination<'_>) -> Result<Saving, NotBegun> {

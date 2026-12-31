@@ -43,6 +43,8 @@ pub enum EngineRefusal {
     },
     /// На месте разрешённой папки теперь другая.
     FolderChanged,
+    /// Пока видео ждало или писалось, файл на его месте стал исходником открытого проекта.
+    OverSource,
     NotPlayable,
     NothingToTrack,
     SurfaceChanges,
@@ -92,6 +94,7 @@ impl EngineRefusal {
             Self::NotWritten => "not_written",
             Self::PlaceTaken { .. } => "place_taken",
             Self::FolderChanged => "folder_changed",
+            Self::OverSource => "over_source",
             Self::NotPlayable => "not_playable",
             Self::NothingToTrack => "nothing_to_track",
             Self::SurfaceChanges => "surface_changes",
@@ -127,6 +130,7 @@ impl EngineRefusal {
             "filter" => Self::Filter,
             "not_written" => Self::NotWritten,
             "folder_changed" => Self::FolderChanged,
+            "over_source" => Self::OverSource,
             "not_playable" => Self::NotPlayable,
             "nothing_to_track" => Self::NothingToTrack,
             "surface_changes" => Self::SurfaceChanges,
@@ -217,6 +221,7 @@ mod tests {
             EngineRefusal::NotWritten,
             EngineRefusal::PlaceTaken { file: file() },
             EngineRefusal::FolderChanged,
+            EngineRefusal::OverSource,
             EngineRefusal::NotPlayable,
             EngineRefusal::NothingToTrack,
             EngineRefusal::SurfaceChanges,

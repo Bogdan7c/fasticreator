@@ -1,5 +1,5 @@
 //! Папка, которую держат открытой: всё, что в ней делают, делают в ней самой, куда бы ни повело её имя.
-use super::place::{Identity, IfTaken, Links};
+use super::place::{FileMark, Identity, Landing, Links};
 use free_place::Settled;
 use rustix::{
     fd::{AsFd, AsRawFd, OwnedFd},
@@ -52,29 +52,36 @@ impl Folder {
         by_descriptor(file)
     }
 
-    pub fn has(&self, name: &OsStr) -> bool {
-        self.stat(name).is_ok()
+    /// Что лежит под этим именем. Ссылка — сама по себе.
+    pub fn mark(&self, name: &OsStr) -> Option<FileMark> {
+        let known = self.stat(name).ok()?;
+        Some(FileMark {
+            file: identity_of(&known),
+            bytes: known.st_size as u64,
+            modified: (known.st_mtime, known.st_mtime_nsec as i64),
+            changed: (known.st_ctime, known.st_ctime_nsec as i64),
+        })
     }
 
     /// Лежит ли под этим именем именно этот файл.
     pub fn holds(&self, name: &OsStr, file: Identity) -> bool {
-        self.stat(name).is_ok_and(|known| known == file)
+        self.stat(name)
+            .is_ok_and(|known| identity_of(&known) == file)
     }
 
-    fn stat(&self, name: &OsStr) -> io::Result<Identity> {
-        let known = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        Ok(identity_of(&known))
+    fn stat(&self, name: &OsStr) -> io::Result<fs::Stat> {
+        Ok(fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?)
     }
 
     pub fn remove(&self, name: &OsStr) -> io::Result<()> {
         Ok(fs::unlinkat(&self.0, name, AtFlags::empty())?)
     }
 
-    /// Даёт файлу другое имя одним движением. Где решает не замена, а свободное место, судит о нём сама файловая система.
-    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<Settled> {
-        match if_taken {
-            IfTaken::Replace => fs::renameat(&self.0, from, &self.0, to)?,
-            IfTaken::Refuse => return free_place::settle_within(&self.0, from, to),
+    /// Даёт файлу другое имя одним движением.
+    pub fn move_within(&self, from: &OsStr, to: &OsStr, landing: Landing) -> io::Result<Settled> {
+        match landing {
+            Landing::Over => fs::renameat(&self.0, from, &self.0, to)?,
+            Landing::Free => return free_place::settle_within(&self.0, from, to),
         }
         Ok(Settled::default())
     }

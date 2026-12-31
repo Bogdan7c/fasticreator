@@ -9,7 +9,7 @@ fn shelves() -> Shelves {
 
 fn queue() -> (ExportQueue, FakeRunner) {
     let runner = FakeRunner::default();
-    (ExportQueue::new(Box::new(runner.clone()), 100), runner)
+    (ExportQueue::alone(Box::new(runner.clone()), 100), runner)
 }
 
 /// Повтор, до которого очередь ядра уже дошла.
@@ -52,7 +52,13 @@ fn exports_run_one_by_one_with_the_montage_of_their_own_moment() {
     );
     runner.send(RunEvent::Finished);
     let file = "a.mp4".to_owned();
-    assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
+    assert_eq!(
+        queue.poll(),
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new()
+        }]
+    );
     let started = &runner.script().started;
     assert_eq!(
         [started[0].project(), started[1].project()],
@@ -74,7 +80,13 @@ fn a_file_written_before_the_cancel_arrived_is_a_success() {
     assert_eq!(attempt.phase(), ExportPhase::Cancelling);
     runner.send(RunEvent::Finished);
     let file = "a.mp4".to_owned();
-    assert_eq!(queue.poll(), [ExportNews::Finished { file }]);
+    assert_eq!(
+        queue.poll(),
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new()
+        }]
+    );
     assert_eq!(attempt.phase(), ExportPhase::Succeeded);
     queue.cancel(id);
     queue.cancel_attempt(&attempt);
@@ -178,7 +190,7 @@ fn refused_start_is_a_failure_and_the_next_job_still_runs() {
 #[test]
 fn finished_exports_do_not_keep_their_projects_forever() {
     let runner = FakeRunner::default();
-    let mut queue = ExportQueue::new(Box::new(runner.clone()), 2);
+    let mut queue = ExportQueue::alone(Box::new(runner.clone()), 2);
     let project = demo();
     for number in 0..6 {
         let request = request(&project, &format!("/tmp/{number}.mp4"));
@@ -196,8 +208,8 @@ fn finished_exports_do_not_keep_their_projects_forever() {
         .map(|job| file_label(job.snapshot().request()))
         .collect();
     assert_eq!(left, ["2.mp4", "3.mp4", "4.mp4", "5.mp4"]);
-    // Непрочитанных итогов тоже не больше.
-    assert_eq!(queue.poll().len(), 2);
+    // Итоги к этому пределу отношения не имеют: снимка в них нет, а о сорвавшемся видео человек узнаёт, даже если строки о нём уже не помнят.
+    assert_eq!(queue.poll().len(), 4);
 }
 
 /// Попытка провалилась, человек запустил задачу снова. Тот, кто заказал первую, узнаёт о провале, а не о чужом успехе, и
@@ -326,4 +338,80 @@ fn a_silent_helper_is_a_failure_and_not_a_cancel() {
         assert_eq!(attempt.phase(), ends);
     }
     assert_eq!(queue.take_news().len(), 1, "об отмене человек знает и сам");
+}
+
+fn put(queue: &mut ExportQueue, project: &Project, number: usize) -> ExportJobId {
+    let request = request(project, &format!("/tmp/{number}.mp4"));
+    let style = FilmStyle::default();
+    queue.submit(request, project, style, &shelves()).unwrap()
+}
+
+fn lack_of_memory() -> RunEvent {
+    RunEvent::Failed("no memory".to_owned().into())
+}
+
+fn listed(queue: &ExportQueue) -> Vec<ExportJobId> {
+    queue.jobs().iter().map(ExportJob::id).collect()
+}
+
+/// Сорвавшееся и отменённое из списка не пропадают, пока человек их не увидел: иначе о них не узнать и не повторить. Предел действует на увиденное, а готовое место уступает сразу.
+#[test]
+fn what_nobody_has_seen_stays_in_the_list() {
+    let runner = FakeRunner::default();
+    let mut queue = ExportQueue::alone(Box::new(runner.clone()), 1);
+    let project = demo();
+    let jobs: Vec<_> = (0..5).map(|own| put(&mut queue, &project, own)).collect();
+    queue.advance();
+    for event in [lack_of_memory(), RunEvent::Finished, RunEvent::Finished] {
+        runner.send(event);
+        queue.advance();
+    }
+    queue.cancel(jobs[3]);
+    runner.send(RunEvent::Cancelled);
+    queue.advance();
+    queue.cancel(jobs[4]);
+    runner.send(RunEvent::Cancelled);
+    queue.advance();
+    let unseen = [jobs[0], jobs[3], jobs[4]];
+    assert!(unseen.iter().all(|own| listed(&queue).contains(own)));
+    assert!(
+        queue.repeatable(jobs[3]).is_some(),
+        "отменённое не повторить"
+    );
+    // Увиденное держится, пока его не больше, чем велено.
+    queue.saw(jobs[3]);
+    assert_eq!(listed(&queue), unseen);
+    queue.saw(jobs[4]);
+    assert_eq!(listed(&queue), [jobs[0], jobs[4]]);
+}
+
+/// Человек не заглядывал в список целую вечность. Дальше предела неувиденное не копят, но сперва расстаются с увиденным, а о каждой забытой строке говорят.
+#[test]
+fn a_forgotten_row_is_not_forgotten_silently() {
+    let runner = FakeRunner::default();
+    let mut queue = ExportQueue::alone(Box::new(runner.clone()), 5);
+    let project = demo();
+    let fail = |queue: &mut ExportQueue, number| {
+        let job = put(queue, &project, number);
+        queue.advance();
+        runner.send(lack_of_memory());
+        queue.advance();
+        job
+    };
+    let seen = fail(&mut queue, 0);
+    queue.saw(seen);
+    let unseen: Vec<_> = (1..FINISHED_AT_MOST)
+        .map(|own| fail(&mut queue, own))
+        .collect();
+    assert!(listed(&queue).contains(&seen), "места ещё хватает");
+    let last = fail(&mut queue, FINISHED_AT_MOST);
+    assert!(!listed(&queue).contains(&seen), "увиденное уходит первым");
+    assert_eq!(listed(&queue).len(), FINISHED_AT_MOST);
+    queue.take_news();
+    let next = fail(&mut queue, FINISHED_AT_MOST + 1);
+    let left = listed(&queue);
+    assert!(!left.contains(&unseen[0]) && left.contains(&last) && left.contains(&next));
+    let told = queue.take_news();
+    assert_eq!(told[1], (unseen[0], ExportNews::Forgotten));
+    assert_eq!(told.len(), 2);
 }

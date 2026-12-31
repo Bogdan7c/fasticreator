@@ -27,11 +27,64 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IfTaken {
-    /// Заменить: человек согласился.
+    /// Заменить, что бы там ни лежало: так пишут своё, о котором спрашивать некого.
     #[default]
     Replace,
+    /// Заменить этот самый файл: согласились на него. Пропал он — место просто свободно, а лежит другой — отказать.
+    ReplaceThis(FileMark),
     /// Оставить чужой файл как есть и отказать.
     Refuse,
+}
+
+/// Чем готовый файл встаёт на своё место.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Landing {
+    /// Поверх того, что там лежит.
+    Over,
+    /// Только на свободное место: судит о нём сама файловая система.
+    Free,
+}
+
+impl IfTaken {
+    /// Как занять место, под именем которого лежит вот это. `None` — занимать его нельзя.
+    fn landing(self, lies: Option<FileMark>) -> Option<Landing> {
+        match (self, lies) {
+            (Self::Replace, _) => Some(Landing::Over),
+            (_, None) => Some(Landing::Free),
+            (Self::ReplaceThis(agreed), Some(lies)) => (agreed == lies).then_some(Landing::Over),
+            (Self::Refuse, Some(_)) => None,
+        }
+    }
+}
+
+/// Файл, каким он лежал в миг согласия на замену. Переписали его или положили на это место другой — согласие уже не о нём.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileMark {
+    pub(super) file: Identity,
+    pub(super) bytes: u64,
+    /// Когда меняли содержимое и когда — сам файл: секунды и наносекунды.
+    pub(super) modified: (i64, i64),
+    pub(super) changed: (i64, i64),
+}
+
+impl FileMark {
+    /// Что лежит под этим именем. Ссылка — сама по себе. `None` — место свободно или до него не дойти.
+    pub fn at(target: &Path) -> Option<Self> {
+        let folder = Folder::open(folder_of(target), Links::Follow).ok()?;
+        folder.mark(target.file_name()?)
+    }
+
+    /// То же строкой: по ней отличают один файл от другого, а читать её незачем.
+    pub fn written_out(&self) -> String {
+        let Self {
+            file,
+            bytes,
+            modified,
+            changed,
+        } = self;
+        let Identity { device, number } = file;
+        format!("{device}/{number}/{bytes}/{modified:?}/{changed:?}")
+    }
 }
 
 /// Идти ли в папку по ссылке.
@@ -70,6 +123,13 @@ pub struct Publishing {
     pub if_taken: IfTaken,
     /// `None` — папку выбрал сам человек, и сверять её не с чем.
     pub folder: Option<FolderMark>,
+}
+
+impl Publishing {
+    /// Можно ли занять это место прямо сейчас.
+    pub fn is_free(&self, target: &Path) -> bool {
+        self.if_taken.landing(FileMark::at(target)).is_some()
+    }
 }
 
 /// Временный файл: как его зовут и который это файл. Одного имени мало: под ним может оказаться и чужой.
@@ -129,7 +189,7 @@ impl UnfinishedFile {
         let name = name
             .ok_or_else(|| EngineError::InvalidRequest("в пути экспорта нет имени файла".into()))?;
         let folder = open_folder_of(target, terms)?;
-        if terms.if_taken == IfTaken::Refuse && folder.has(name) {
+        if terms.if_taken.landing(folder.mark(name)).is_none() {
             return Err(EngineError::PlaceTaken(target.to_owned()));
         }
         let draft = draft_name().map_err(failure)?;
@@ -166,17 +226,17 @@ impl UnfinishedFile {
             return Err(not_written(&self.target, &gone));
         }
         let place = self.target.file_name().unwrap_or_default();
-        // Вплотную к переезду: между ними нет ни одного обращения к диску.
+        let landing = self.terms.if_taken.landing(self.folder.mark(place));
+        let taken = || EngineError::PlaceTaken(self.target.clone());
+        let landing = landing.ok_or_else(taken)?;
+        // Вплотную к переезду: между ними нет ни одного обращения к диску. Чужую замену ровно в этот миг не заметить: переезда «только поверх того самого»
+        // система не умеет.
         if cancel.load(Ordering::Acquire) {
             return Err(EngineError::Cancelled);
         }
-        let moved = self
-            .folder
-            .move_within(self.draft.name(), place, self.terms.if_taken);
+        let moved = self.folder.move_within(self.draft.name(), place, landing);
         let settled = moved.map_err(|error| match error.kind() {
-            io::ErrorKind::AlreadyExists if self.terms.if_taken == IfTaken::Refuse => {
-                EngineError::PlaceTaken(self.target.clone())
-            }
+            io::ErrorKind::AlreadyExists if landing == Landing::Free => taken(),
             _ => not_written(&self.target, &error),
         })?;
         // Видео готово и на месте. Черновик рядом, если он остался, ещё раз попробует убрать `Drop`.
@@ -462,6 +522,42 @@ mod tests {
     }
 
     /// На месте разрешённой папки оказалась ссылка или другая папка: ни до начала, ни в конце туда не пишут.
+    /// Согласились заменить один файл. Он тот же — его заменяют. Пропал — место свободно. Лежит другой или переписанный — его не трогают, когда бы он ни появился.
+    #[test]
+    fn only_the_agreed_file_is_replaced() {
+        let folder = folder("agreed");
+        let target = folder.join("film.mp4");
+        std::fs::write(&target, "прежнее").unwrap();
+        let agreed = || Publishing {
+            if_taken: IfTaken::ReplaceThis(FileMark::at(&target).unwrap()),
+            folder: None,
+        };
+        let terms = agreed();
+        assert!(terms.is_free(&target));
+        written(&target, terms).unwrap().publish().unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "новое");
+
+        // Прежнего согласия на новый файл нет: ни до начала, ни когда всё уже записано.
+        assert!(!terms.is_free(&target));
+        assert!(written(&target, terms).is_err());
+        let terms = agreed();
+        let file = written(&target, terms).unwrap();
+        std::fs::write(&target, "чужое, и длиннее").unwrap();
+        let refused = file.publish().unwrap_err();
+        assert_eq!(refused, EngineError::PlaceTaken(target.clone()));
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "чужое, и длиннее"
+        );
+
+        let terms = agreed();
+        let file = written(&target, terms).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        file.publish().unwrap();
+        assert_eq!(left_in(&folder), ["film.mp4"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn a_folder_that_was_swapped_gets_nothing() {
         type Swap = fn(&Path, &Path);

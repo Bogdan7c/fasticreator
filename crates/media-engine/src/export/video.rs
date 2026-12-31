@@ -1,6 +1,6 @@
 //! Видеодорожка файла: кадр рисуется шейдером прямо в видеопамяти кодера.
 use super::{
-    Container, ExportSettings, PictureTrack, VideoCodec, encode_error,
+    Container, ExportSettings, PictureTrack, Step, VideoCodec, encode_error,
     muxer::{Muxer, drain},
 };
 use crate::{
@@ -230,19 +230,21 @@ impl VideoTrack {
         surface.set_color_primaries(color::Primaries::BT709);
         surface.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
         self.encoder.send_frame(&surface).map_err(encode_error)?;
-        self.drain(muxer)
+        self.drain(muxer, &mut || Ok(()))
     }
 
-    pub(crate) fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
+    /// Дописывает дорожку и после каждого кадра зовёт `step`.
+    pub(crate) fn finish_in_steps(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
         self.encoder.send_eof().map_err(encode_error)?;
-        self.drain(muxer)?;
+        self.drain(muxer, step)?;
         self.drained = true;
         Ok(())
     }
 
-    fn drain(&mut self, muxer: &mut Muxer) -> Result<()> {
+    fn drain(&mut self, muxer: &mut Muxer, step: Step<'_>) -> Result<()> {
         drain(&mut self.encoder, |packet| {
-            muxer.write_picture(packet, self.stream, self.time_base)
+            muxer.write_picture(packet, self.stream, self.time_base)?;
+            step()
         })
     }
 }
@@ -268,7 +270,7 @@ impl PictureTrack for VideoTrack {
     }
 
     fn finish(&mut self, muxer: &mut Muxer) -> Result<()> {
-        Self::finish(self, muxer)
+        self.finish_in_steps(muxer, &mut || Ok(()))
     }
 }
 
@@ -276,10 +278,15 @@ impl Drop for VideoTrack {
     /// После отмены или ошибки видеокарта ещё дописывает начатые кадры. Освободить их память
     /// раньше нельзя: видеоблок AMD зависает и сбрасывается. Поэтому дожидаемся всех.
     fn drop(&mut self) {
-        if self.drained || self.encoder.send_eof().is_err() {
+        if self.drained {
             return;
         }
-        // Готовые пакеты уже никому не нужны; цикл кончается на Eof или первой ошибке.
-        while self.encoder.receive_packet(&mut Packet::empty()).is_ok() {}
+        // Дважды, потому что с первого раза кодер может конца не принять: сорвалась запись пакета, и последний кадр ещё ждёт внутри. Заберут готовое — примет.
+        // А если о конце уже сказали, но дописать не дали, он откажет, и начатое всё равно допишет.
+        for _ in 0..2 {
+            let _ = self.encoder.send_eof();
+            // Готовые пакеты уже никому не нужны; цикл кончается на Eof или первой ошибке.
+            while self.encoder.receive_packet(&mut Packet::empty()).is_ok() {}
+        }
     }
 }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::{project::Project, settings::ProjectSettings},
-    session::project::Next,
+    session::project::{Next, SafePlaces, slow_file::SlowFile},
 };
 use client::Client;
 use std::sync::mpsc::{Receiver, channel};
@@ -99,7 +99,7 @@ fn a_place_chosen_for_one_project_is_not_given_to_another() {
     app.apply_file_choice(crate::ui::file_menu::FileMenuChoice::SaveAs);
     assert!(app.save.dialog_open());
     let parting = app.controller.host().parting_with_all();
-    let coming = app.save.coming(a_new_one(), parting);
+    let coming = crate::session::project::coming(a_new_one(), parting);
     app.apply_save_events(&mut vec![coming]);
     mark_by_hand(app, 2.0);
     choose.send(path.clone()).unwrap();
@@ -123,11 +123,74 @@ fn a_person_is_asked_again_about_a_project_that_came_since() {
     let app = window.app();
     mark_by_hand(app, 1.0);
     let agreed = app.controller.host().parting_with_all();
-    let late = app.save.coming(a_new_one(), agreed);
-    let coming = app.save.coming(a_new_one(), agreed);
+    let late = crate::session::project::coming(a_new_one(), agreed);
+    let coming = crate::session::project::coming(a_new_one(), agreed);
     app.apply_save_events(&mut vec![coming]);
     mark_by_hand(app, 2.0);
     app.apply_save_events(&mut vec![late]);
     assert_eq!(app.document().markers().len(), 1);
     assert_eq!(app.save.question(), Some(PendingIntent::NewProject));
+}
+
+/// Человек открывает проект с медленного диска. Правка чужой программы за это время пропала бы вместе с прежним проектом, поэтому её просят
+/// подождать, а сменить проект самой ей не дают. Человек передумал — и всё идёт как шло.
+#[test]
+fn a_program_waits_while_the_person_opens_a_project() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = SlowFile::at(bench.folder.file("Slow.fcreator"), Vec::new());
+    let app = bench.window.app();
+    let (controller, events) = (&mut app.controller, &mut app.save_events);
+    app.save
+        .request_open_file(film.path.clone(), controller, events);
+    film.while_it_is_read(|| {
+        bench.window.harness.step();
+        let busy = Some(reasons::WINDOW_BUSY);
+        assert_eq!(mark(&helper, "1s").unwrap_err().reason(), busy);
+        let anew = bench.act(&helper, "project.new", json!({}));
+        assert_eq!(anew.unwrap_err().reason(), busy);
+        bench.window.app().save.stop_opening();
+        bench.window.harness.step();
+        mark(&helper, "1s").unwrap();
+    });
+    bench.window.settle();
+    assert_eq!(bench.markers(), 1);
+}
+
+/// Программа открыла в живом окне другой проект, отложив работу человека копией. Сидящему за окном об этом говорят сразу, а спросят о копии при
+/// следующем запуске: его самого в это время могло и не быть.
+#[test]
+fn a_person_is_told_where_a_program_put_their_work() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    let places = SafePlaces::within(bench.folder.path());
+    bench.window.app().keep_copies_in(places.clone());
+    mark_by_hand(bench.window.app(), 1.0);
+    let marks = bench.markers();
+    let input = json!({ "path": film, "unsaved": "keep_copy" });
+    bench.act(&helper, "project.open", input).unwrap();
+    bench.window.settle();
+    assert_eq!(bench.markers(), marks - 1);
+    let notice = bench.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("kept as a copy"), "{notice}");
+    let copies = places.untold(&[]);
+    assert_eq!(copies.len(), 1);
+    let kept = crate::project_file::load_document(&copies[0]).unwrap();
+    assert_eq!(kept.document.markers().len(), marks);
+}
+
+/// То же с записью: программа пишет файл человека сама и только потом меняет проект.
+#[test]
+fn a_program_saves_the_persons_work_before_it_opens_another_project() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    mark_by_hand(bench.window.app(), 1.0);
+    let marks = bench.markers();
+    let input = json!({ "unsaved": "save" });
+    bench.act(&helper, "project.new", input).unwrap();
+    assert_eq!(bench.markers(), 0);
+    let saved = crate::project_file::load_document(&film).unwrap();
+    assert_eq!(saved.document.markers().len(), marks);
 }

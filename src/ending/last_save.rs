@@ -11,7 +11,8 @@ use crate::{
     refusal_words::not_kept_text,
     session::project::{
         Destination, KeptCopy, LOOKS_EVERY, Lifetime, Lost, NotKept, NotWritten,
-        PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces, Work, has_nothing_to_lose, in_time, within,
+        PLACE_ANSWERS_WITHIN, ProjectHome, PutIn, SafePlaces, Work, has_nothing_to_lose, in_time,
+        within,
     },
     terminal::say,
 };
@@ -251,47 +252,18 @@ impl LastSave {
         wanted: Lifetime,
         patience: &dyn Fn() -> Duration,
     ) -> Result<KeptCopy, NotKept> {
-        let kept = self.put_somewhere(work, wanted, patience)?;
+        let kept = match self.home.put_somewhere(work, wanted, patience)? {
+            PutIn::Former(copy) => copy,
+            PutIn::Fresh(copy) => {
+                self.home.is_kept_in(copy.clone(), work.turn);
+                copy
+            }
+        };
         if wanted == Lifetime::Lasting {
             // Записи, ждать которых перестали, узнают об этом, когда проснутся.
             work.is_safe();
         }
         Ok(kept)
-    }
-
-    /// Кладёт копию туда, где она проживёт `wanted`. Ошибка — первая: дальше пробовали уже запасные места.
-    fn put_somewhere(
-        &self,
-        work: &Arc<Work>,
-        wanted: Lifetime,
-        patience: &dyn Fn() -> Duration,
-    ) -> Result<KeptCopy, NotKept> {
-        let places = self.home.safe_places();
-        let mut first = None;
-        // Собирают копию раньше, чем начинают ждать диска. Лежит она уже готовой — и собирать нечего.
-        if !work.copies().iter().any(|copy| copy.holds(work)) {
-            work.prepare();
-        }
-        // Сначала туда, где эта работа уже лежит. Прежнюю копию за это время могли открыть, поправить или занять другим проектом: тогда её
-        // не трогают, а рядом встаёт новая.
-        for copy in work.copies() {
-            let (home, places) = (self.home.clone(), places.clone());
-            let (kept, work) = (copy.clone(), work.clone());
-            let take_in = move || {
-                let is_wanted = places.lifetime_of(kept.path()) == wanted;
-                is_wanted.then(|| home.take_in(&kept, &work)).flatten()
-            };
-            match within(patience, take_in).unwrap_or(Some(Err(NotKept::TooSlow))) {
-                Some(Ok(())) => return Ok(copy.clone()),
-                Some(Err(why)) => _ = first.get_or_insert(why),
-                None => {}
-            }
-        }
-        let copy = places
-            .keep(work, wanted, patience)
-            .map_err(|why| first.unwrap_or(why))?;
-        self.home.is_kept_in(copy.clone(), work.turn);
-        Ok(copy)
     }
 
     fn note_lost(&mut self, work: &Work, why: &NotSafe, patience: &dyn Fn() -> Duration) {

@@ -214,8 +214,7 @@ use picker::FilePicker;
 use picker::SystemFilePicker;
 // Импортируем поток работы с файлом и его события.
 use crate::project_file::FileTrouble;
-use crate::saving::{SaveEvent, UnsavedChoice};
-use save_flow::{Replacement, SaveFlow};
+use save_flow::SaveFlow;
 // Импортируем кодирование файла проекта: запись идёт через исполнителя.
 use crate::project_file::AtomicProjectWriter;
 #[cfg(test)]
@@ -237,7 +236,10 @@ use crate::engine::ports::{LentCard, exports::OwnerReads};
 use crate::session::{
     EnginePorts, Keeper, ProgramPorts,
     door::{DoorDesk, OwnerIs},
-    project::{Errands, KeptCopy, Next, ProjectActions, ProjectFile, ProjectHome, SafePlaces},
+    project::{
+        Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
+        UnsavedChoice,
+    },
     screen::ScreenPort,
     services::ahead::Ahead,
     services::media::{Means, Media},
@@ -245,7 +247,7 @@ use crate::session::{
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
-use kernel::{Opened, Parting, Refused, reasons};
+use kernel::{Opened, Parting, Refused};
 use lettering::Fonts;
 use protocol::Refusal;
 use std::{
@@ -258,7 +260,7 @@ pub struct EditorApp {
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
-    left_over: kept_work::LeftOver,
+    left_over: kept_work::AskedAboutLeftOver,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
     /// Версия всей работы, при которой об этом спросили впервые.
@@ -388,6 +390,8 @@ pub struct EditorApp {
     export_ui: ExportUiState,
     /// Просьба об экспорте, на которую ядро ещё не ответило.
     asked_export: Option<export_desk::AskedExport>,
+    /// Чем кончились видео, о которых человек ещё не узнал.
+    exports_report: crate::ui::export::ExportsReport,
     project_settings: ProjectSettingsWindow,
     // Адаптер представления: кадры сервиса становятся текстурами egui.
     frames: FramePresentation,
@@ -522,7 +526,7 @@ impl EditorApp {
         if let Some(path) = request.project_path {
             // Событие разберёт первый кадр окна — тем же путём, что и выбор в диалоге.
             app.save
-                .open_file(path, &app.controller, &mut app.save_events);
+                .open_at_start(path, &mut app.controller, &mut app.save_events);
         }
         Ok(app)
     }
@@ -613,7 +617,8 @@ impl EditorApp {
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
         let actions = Arc::new(ProjectActions::new(home.clone(), errands.clone()));
-        let exports = ExportDesk::new(services.exports, clients.exports_kept());
+        let gates = services.cache_care.gates().clone();
+        let exports = ExportDesk::new(services.exports, clients.exports_kept(), gates);
         let lent_card = Arc::<LentCard>::default();
         let models = ModelShelf::new(services.models);
         let (card, file) = (lent_card.clone(), home.clone());
@@ -818,6 +823,7 @@ impl EditorApp {
             // Диалог закрыт до явного нажатия Export.
             export_ui: ExportUiState::default(),
             asked_export: None,
+            exports_report: Default::default(),
             project_settings: ProjectSettingsWindow::default(),
             // Кадра пока нет: адаптер представления пуст.
             frames: FramePresentation::new(services.pictures.clone()),
@@ -864,7 +870,7 @@ impl EditorApp {
             DocumentOrigin::File {
                 written_at,
                 identity,
-            } => Next::File(Box::new(ProjectFile {
+            } => Next::File(Box::new(crate::session::project::ProjectFile {
                 // Записать сюда нельзя: такой папки нет.
                 path: "/no-such-folder/opened.fcreator".into(),
                 place: OwnFile::at("/no-such-folder/opened.fcreator".as_ref()).into(),
@@ -894,10 +900,10 @@ impl EditorApp {
         self.hand = Default::default();
         self.playback.replace_document();
         self.cache_desk.forget();
-        self.engine_ports.ahead().footage.forget_project();
-        self.engine_ports.ahead().frames.forget_project();
+        self.engine_ports
+            .ahead()
+            .opens(self.controller.project_turn());
         self.originals.close();
-        self.proxies.forget_project();
         self.sound.forget();
         self.transcript.forget_project();
         self.gaps.forget_project();
@@ -1178,6 +1184,7 @@ impl EditorApp {
         self.show_project_settings(ui);
         self.show_effect_source(ui);
         self.show_dialog_wait(ui);
+        self.show_opening(ui);
         self.show_door_question(ui);
         self.show_variant_questions(ui);
         self.show_drop_hint(ui);
@@ -1438,27 +1445,21 @@ impl EditorApp {
         // Разбираем события по одному.
         for event in events.drain(..) {
             let wanted = match &event {
-                SaveEvent::ProjectOpened { path, .. } => Replacement::File(path.clone()),
+                SaveEvent::ProjectOpened { file, .. } => Replacement::File(file.path.clone()),
                 _ => Replacement::New,
             };
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
-            // Согласия на то, что открыто сейчас, человек не давал: о нём и спросят.
-            let was_not_asked = matches!(
-                refusal.reason.as_deref(),
-                Some(reasons::PROJECT_UNSAVED | reasons::PROJECT_REPLACED)
-            );
-            if was_not_asked {
-                self.save
-                    .try_again(wanted, &mut self.controller, &mut later);
-            } else {
+            let controller = &mut self.controller;
+            // Согласия на то, что открыто сейчас, человек мог и не давать: тогда о нём спросят.
+            if !(self.save).is_refused(wanted, &refusal, controller, &mut later) {
                 self.state.notify(notices::core_refusal_text(&refusal));
             }
         }
         events.append(&mut later);
         if events.is_empty() {
-            self.save.follow_clients(&self.controller);
+            self.save.follow_clients();
         }
     }
 
@@ -1469,27 +1470,9 @@ impl EditorApp {
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
-            SaveEvent::ProjectOpened {
-                path,
-                place,
-                document,
-                identity,
-                view,
-                written_at,
-                lost,
-                parting,
-            } => {
-                let opened_from = path.clone();
-                let file = ProjectFile {
-                    path,
-                    place,
-                    document: *document,
-                    identity,
-                    view,
-                    written_at,
-                    lost,
-                };
-                self.replace_project(Next::File(Box::new(file)), parting)?;
+            SaveEvent::ProjectOpened { file, parting } => {
+                let opened_from = file.path.clone();
+                self.replace_project(Next::File(file), parting)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let name = picker::project_name_from_path(former.unwrap_or(&opened_from));

@@ -166,6 +166,11 @@ impl<'a> Underway<'a> {
         })
     }
 
+    /// Для какого проекта она. `None` — ни для какого.
+    pub fn project(&self) -> Option<ProjectTurn> {
+        self.about.map(|(project, _)| project)
+    }
+
     /// Номер этой работы.
     pub fn job(&self) -> JobId {
         self.run.id()

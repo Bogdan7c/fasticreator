@@ -3,18 +3,21 @@
 //! Двигает экспорт только он: окну и службе без окна остаётся смотреть. Поэтому свёрнутое окно, которому кадров никто не заказывает, видео не
 //! останавливает.
 use super::{
-    EXPORT, Underway, VideoErrand,
+    EXPORT, Underway, VideoErrand, is_in_use,
     listed::Origins,
     refusals::{as_failure, failed, not_startable, not_written},
 };
 use crate::{
-    export::{Attempt, ExportDesk, ExportPhase},
+    export::{Attempt, ExportDesk, ExportPhase, ExportValidationError, Unimproved},
     helper_channel::HelperFailure,
+    model::ids::ClipId,
 };
-use kernel::{Errand, Host, JobRun, Outcome, Report, Waker, WeakHost};
+use kernel::{Errand, Host, JobRun, Outcome, ProjectTurn, Report, Waker, WeakHost};
+use operations::wire::ids::Numbered as _;
 use protocol::Revision;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -29,6 +32,20 @@ use std::{
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
 /// Сколько ждать звонка ядра, когда экспортов нет. Новая работа будит раньше.
 const ASLEEP: Duration = Duration::from_secs(3_600);
+
+/// Под этим именем в итоге работы лежат клипы, которым не досталось улучшения. Нет таких — нет и имени.
+const UNIMPROVED: &str = "unimproved";
+
+/// Имени клипа чужой программе не называют, а по номеру она его найдёт.
+fn told_of(clips: &[Unimproved]) -> Value {
+    let told = clips.iter().map(|own| {
+        json!({
+            "clip": ClipId::from_value(own.clip).name(),
+            "lacks": own.lacks,
+        })
+    });
+    told.collect()
+}
 
 /// Где владелец узнаёт подробности провала: заказчику их не говорят.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +74,9 @@ impl ExportWorker {
         let mut ear = host.ear_for_executors(&[EXPORT]);
         let waker = ear.waker();
         let is_over = Arc::<AtomicBool>::default();
+        if owner == OwnerReads::TheTerminal {
+            desk.queue().is_never_watched();
+        }
         let mut carrier = Carrier {
             host: host.weak(),
             desk,
@@ -104,7 +124,11 @@ struct Carried {
     /// Именно та попытка, которую заказали: строку могут повторить снова.
     attempt: Attempt,
     revision: Revision,
+    /// Файл, который видео займёт.
+    output: PathBuf,
     heard: Heard,
+    /// Для какой версии открытого проекта сверено, что он не стоит на файле, который заменят.
+    guarded: Option<(ProjectTurn, Revision)>,
     _underway: Underway,
 }
 
@@ -134,6 +158,7 @@ impl Carrier {
             self.begin(&host, run);
             return Some(Duration::ZERO);
         };
+        self.guard_sources(&host, &mut carried);
         {
             let mut queue = self.desk.queue();
             if carried.run.should_stop() {
@@ -163,7 +188,11 @@ impl Carrier {
                 None
             }
             ExportPhase::Succeeded => {
-                let output = json!({ "revision": carried.revision });
+                let mut output = json!({ "revision": carried.revision });
+                let left = carried.attempt.unimproved();
+                if !left.is_empty() {
+                    output[UNIMPROVED] = told_of(&left);
+                }
                 Some(Outcome::Done(Some(output)))
             }
             ExportPhase::Failed(reason) => {
@@ -179,6 +208,19 @@ impl Carrier {
         end(&host, carried.run, outcome);
         self.desk.tell_if_empty();
         Some(Duration::ZERO)
+    }
+
+    /// Пока видео пишется, могли открыть проект, который стоит на заменяемом файле, или добавить этот файл в монтаж. Тогда видео останавливают: своё место оно займёт в самом конце.
+    fn guard_sources(&self, host: &Host, carried: &mut Carried) {
+        let now = (host.project_turn(), host.revision());
+        if carried.guarded.replace(now) == Some(now) {
+            return;
+        }
+        if is_in_use(host, &carried.output) {
+            let error = ExportValidationError::WouldReplaceSource;
+            let why = as_failure(error, &carried.output);
+            self.desk.queue().abandon(&carried.attempt, why);
+        }
     }
 
     /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. В чёрный ящик провал заносят отсюда: журнал
@@ -202,15 +244,27 @@ impl Carrier {
             enlisted,
             revision,
             underway,
+            ..
         } = &*errand;
         self.origins.is_begun(enlisted.id(), run.id());
         if run.should_stop() {
             // Право отозвали или работу отменили, пока её доставали из очереди.
             return end(host, run, Outcome::Stopped);
         }
+        if !enlisted.attempt().settle(&|| run.should_stop()) {
+            return end(host, run, Outcome::Stopped);
+        }
         // Пока работа ждала, папка могла исчезнуть. На диск ходят без замка очереди.
-        if let Err(error) = enlisted.snapshot().check_destination() {
-            let output = &enlisted.snapshot().request().output;
+        let output = &enlisted.snapshot().request().output;
+        let checked = enlisted.snapshot().check_destination();
+        let checked = checked.and_then(|()| {
+            // За это время могли открыть и другой проект.
+            let is_free = !is_in_use(host, output);
+            is_free
+                .then_some(())
+                .ok_or(ExportValidationError::WouldReplaceSource)
+        });
+        if let Err(error) = checked {
             let mut queue = self.desk.queue();
             queue.fail(enlisted.attempt(), as_failure(error, output));
             drop(queue);
@@ -226,6 +280,8 @@ impl Carrier {
             run,
             attempt: enlisted.attempt().clone(),
             revision: *revision,
+            output: enlisted.snapshot().request().output.clone(),
+            guarded: None,
             heard: Heard {
                 words: queue.heard(),
                 at: Instant::now(),

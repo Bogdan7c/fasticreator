@@ -15,6 +15,7 @@ use crate::{
     state::settings_window::{Measuring, RecipeCheck},
     ui::notices,
 };
+use kernel::reasons;
 use media_engine::films::FilmFormat;
 use protocol::JobState;
 
@@ -85,9 +86,12 @@ impl EditorApp {
         match self.controller.work_state(&asked.ticket) {
             JobState::Running { .. } => Some(RecipeCheck::Working),
             state if !state.is_over() => Some(RecipeCheck::Waiting),
-            // До самой пробы дело не дошло: о ней сказать нечего, а почему — человек должен узнать.
-            JobState::Failed { refusal } if known.is_none() => {
-                Some(RecipeCheck::Fails(self.controller.refusal_text(&refusal)))
+            // Проба не началась или сорвалась: о записи сказать нечего, а почему — человек должен узнать, даже если прежний ответ ещё помнят.
+            JobState::Failed { refusal }
+                if refusal.reason.as_deref() != Some(reasons::PROXY_NOT_WRITTEN) =>
+            {
+                let why = self.controller.refusal_text(&refusal);
+                Some(RecipeCheck::Unfinished(why))
             }
             _ => known,
         }

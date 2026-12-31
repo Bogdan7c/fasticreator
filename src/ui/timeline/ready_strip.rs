@@ -21,7 +21,7 @@ pub(super) fn show(
     strip: &ReadyStrip,
     config: &AppConfig,
 ) {
-    if strip.spans.is_empty() {
+    if strip.is_empty() {
         return;
     }
     let ruler = frame.ruler_clips();
@@ -30,7 +30,7 @@ pub(super) fn show(
     let painter = ui.painter().with_clip_rect(line);
     let stretch =
         |from: Time, to: Time| Rangef::new(frame.screen_x(view, from), frame.screen_x(view, to));
-    for (range, readiness) in &strip.spans {
+    for (range, readiness) in strip.spans() {
         let whole = stretch(range.start(), range.end());
         let paint = |place: Rangef, color| {
             painter.rect_filled(Rect::from_x_y_ranges(place, line.y_range()), 0.0, color);
@@ -47,7 +47,7 @@ pub(super) fn show(
     }
     explain(ui, line, strip, |at| {
         let is_under = |place: Rangef| place.contains(at);
-        let mut spans = strip.spans.iter();
+        let mut spans = strip.spans();
         let span = spans.find(|(range, _)| is_under(stretch(range.start(), range.end())))?;
         Some(span.1)
     });
@@ -62,10 +62,12 @@ fn explain(
 ) {
     let near = line.expand2(egui::Vec2::new(0.0, REACH));
     let response = ui.interact(near, ui.id().with("ready-strip"), Sense::hover());
-    let is_ready = |span: &&(_, Readiness)| span.1 == Readiness::Ready;
-    let ready = strip.spans.iter().filter(is_ready).count();
-    let label = format!("Rendered ahead: {ready} of {}", strip.spans.len());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
+    response.widget_info(|| {
+        let is_ready = |span: &(_, Readiness)| span.1 == Readiness::Ready;
+        let ready = strip.spans().filter(is_ready).count();
+        let label = format!("Rendered ahead: {ready} of {}", strip.spans().count());
+        WidgetInfo::labeled(WidgetType::Label, true, label)
+    });
     let Some(readiness) = response.hover_pos().and_then(|at| readiness_at(at.x)) else {
         return;
     };

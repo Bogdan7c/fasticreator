@@ -28,7 +28,7 @@ struct Desk {
 
 impl Desk {
     fn of(document: Project) -> Self {
-        let exports = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let exports = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         Self {
             open: Everywhere {
                 project: ProjectTurn::FIRST,

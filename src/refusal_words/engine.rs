@@ -47,6 +47,7 @@ pub(super) fn engine_refusal_text(refusal: &EngineRefusal) -> String {
             );
         }
         EngineRefusal::FolderChanged => "The folder for this file was moved or replaced.",
+        EngineRefusal::OverSource => "The open project uses this file, so it was not replaced.",
         EngineRefusal::NotPlayable => "This project cannot be played.",
         EngineRefusal::NothingToTrack => {
             "There is too little detail here to track. Draw a box around a more distinct part."
