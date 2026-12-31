@@ -2310,6 +2310,8 @@ mod track_drag_tests;
 // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
 mod provider_route_tests;
