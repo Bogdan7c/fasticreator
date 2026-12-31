@@ -272,9 +272,22 @@ pub enum End {
 ///
 /// Место файлам даёт образец, а не служба: под замком сверит входы и отмену, поставит и только тогда сдаст остальное. Файлы, которые нужны и без конца,
 /// ставят по дороге: [`Underway::publish`].
-pub struct Made {
-    pub files: Vec<Box<dyn Draft>>,
-    pub end: End,
+///
+/// Собирают его только способами отсюда, и поля закрыты нарочно: файл поверх прежнего назад не взять, и окажись рядом с ним правка, отказ ей стоил бы человеку
+/// прежнего файла.
+pub struct Made(Goods);
+
+/// Что внутри готового. Нужно это тому, кто ставит и сдаёт; обратно в [`Made`] отсюда не попасть.
+pub(super) enum Goods {
+    Usual {
+        files: Vec<Box<dyn Draft>>,
+        end: End,
+    },
+    /// Файл поверх прежнего, и больше ничего.
+    Replacing {
+        told: Map<String, Value>,
+        file: Replacement,
+    },
 }
 
 impl Made {
@@ -300,24 +313,36 @@ impl Made {
         expect(dead_code, reason = "первой понадобится службе, которая заменяет файл")
     )]
     pub fn replacing(told: Map<String, Value>, file: Replacement) -> Self {
-        Self {
-            files: vec![file.into_draft()],
-            end: End::Told(told),
-        }
+        Self(Goods::Replacing { told, file })
     }
 
     fn of(end: End) -> Self {
         let files = Vec::new();
-        Self { files, end }
+        Self(Goods::Usual { files, end })
     }
 
+    /// Файлы к этому концу. Рядом с заменой их не бывает: служба, которая так просит, падает здесь, пока на диске ещё ничего не тронуто.
     #[must_use]
     pub fn with_files(self, files: impl IntoIterator<Item = Box<dyn Draft>>) -> Self {
-        assert!(self.files.is_empty(), "рядом с заменой файлов не ставят");
-        Self {
-            files: files.into_iter().collect(),
-            ..self
-        }
+        let Goods::Usual {
+            files: mut all,
+            end,
+        } = self.0
+        else {
+            unreachable!("рядом с заменой файлов не ставят");
+        };
+        all.extend(files);
+        Self(Goods::Usual { files: all, end })
+    }
+
+    pub(super) fn open(self) -> Goods {
+        self.0
+    }
+
+    /// То же, не забирая: проверка сравнивает два готовых.
+    #[cfg(test)]
+    pub(super) const fn goods(&self) -> &Goods {
+        &self.0
     }
 }
 

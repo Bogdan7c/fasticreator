@@ -1,6 +1,6 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife},
+    craft::{About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, SignsOfLife},
     drafts::{self, Draft, Placed},
     row::Silence,
     standing::Situation,
@@ -12,8 +12,8 @@ use crate::{
     model::{knowledge::Knowledge, project::Project},
 };
 use kernel::{
-    Errand, Finished, Host, InputsNow, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished,
-    Outcome, ProjectTurn, ResultIs, Settled, reasons,
+    Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, Learned, NotPublished, Outcome,
+    ProjectTurn, ResultIs, Settled, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
@@ -229,8 +229,8 @@ impl<Own: Craft> Service for Of<Own> {
             finish_outdated(host, run);
             return None;
         }
-        let Made { files, end } = match made {
-            Ok(made) => made,
+        let goods = match made {
+            Ok(made) => made.open(),
             // Служба бросила дело, потому что велели: её отказ здесь ни при чём.
             Err(_) if run.should_stop() => {
                 finish_as(host, run, Outcome::Stopped);
@@ -241,7 +241,26 @@ impl<Own: Craft> Service for Of<Own> {
                 return None;
             }
         };
-        let (run, placed) = place((host, run), files, &inputs)?;
+        let begin = || host.begin_publishing(&run, &inputs);
+        let (placed, end) = match goods {
+            Goods::Replacing { told, file } => {
+                let placed = drafts::publish_over(file, begin);
+                (placed.map(|placed| vec![placed]), End::Told(told))
+            }
+            Goods::Usual { files, end } if files.is_empty() => (Ok(Vec::new()), end),
+            Goods::Usual { files, end } => {
+                own_files(host, &run, &files);
+                let placed = drafts::publish(files, begin, || host.begin_next_file(&run));
+                (placed, end)
+            }
+        };
+        let placed = match placed {
+            Ok(placed) => placed,
+            Err(why) => {
+                end_unplaced(host, run, why);
+                return None;
+            }
+        };
         let (told, learned) = match end {
             End::Edit(edit) => {
                 if !placed.is_empty() {
@@ -295,24 +314,13 @@ impl<Own: Craft> Service for Of<Own> {
     }
 }
 
-/// Ставит файлы работы на место. Не вышло — работа на этом кончена, и ответа нет.
-fn place(
-    (host, run): (&Host, JobRun),
-    files: Vec<Box<dyn Draft>>,
-    inputs: &InputsNow<'_>,
-) -> Option<(JobRun, Vec<Placed>)> {
-    if files.is_empty() {
-        return Some((run, Vec::new()));
+/// Готовое на место не встало, и работа на этом кончена.
+fn end_unplaced(host: &Host, run: JobRun, why: NotPublished) {
+    match why {
+        NotPublished::Stopped => finish_as(host, run, Outcome::Stopped),
+        NotPublished::Outdated => finish_outdated(host, run),
+        NotPublished::Refused(why) => finish_as(host, run, Outcome::Failed(why)),
     }
-    own_files(host, &run, &files);
-    let begin = || host.begin_publishing(&run, inputs);
-    match drafts::publish(files, begin, || host.begin_next_file(&run)) {
-        Ok(placed) => return Some((run, placed)),
-        Err(NotPublished::Stopped) => finish_as(host, run, Outcome::Stopped),
-        Err(NotPublished::Outdated) => finish_outdated(host, run),
-        Err(NotPublished::Refused(why)) => finish_as(host, run, Outcome::Failed(why)),
-    }
-    None
 }
 
 /// Правка вправе назвать то, что служба сделала сама.

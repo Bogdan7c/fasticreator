@@ -434,10 +434,21 @@ impl OverDraft {
 /// [`Made::replacing`](super::craft::Made::replacing).
 pub struct Replacement(ReadyFile);
 
+#[cfg(test)]
 impl Replacement {
-    pub(super) fn into_draft(self) -> Box<dyn Draft> {
-        Box::new(self.0)
+    /// Взглянуть на неё, но не поставить: проверка сверяет файлы двух работ.
+    pub(super) fn seen(&self) -> &dyn Draft {
+        &self.0
     }
+}
+
+/// Ставит замену на место, когда разрешит `begin`. В обычный [`Draft`] она не превращается ни здесь, ни где-либо ещё: оттуда ей была бы дорога и в набор файлов.
+pub(super) fn publish_over(
+    file: Replacement,
+    begin: impl FnOnce() -> Result<(), NotPublished>,
+) -> Result<Placed, NotPublished> {
+    begin()?;
+    Box::new(file.0).publish().map_err(NotPublished::Refused)
 }
 
 /// Ставит черновик поверх файла, на замену которого согласились. Пометки о нём нет: убирать его некому, что бы ни случилось дальше.

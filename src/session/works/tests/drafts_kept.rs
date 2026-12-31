@@ -221,13 +221,16 @@ fn only_the_file_agreed_on_is_replaced() {
             if !is_waiting {
                 change();
             }
-            match draft.seal().unwrap().into_draft().publish() {
+            match drafts::publish_over(draft.seal().unwrap(), || Ok(())) {
                 // Даже брошенный остаётся: прежнего не вернуть, и убрать его значило бы оставить человека ни с чем.
                 Ok(placed) => {
                     assert!(meanwhile.is_none(), "случай {case}");
                     decide(&book, placed, false);
                 }
-                Err(refusal) => {
+                Err(why) => {
+                    let kernel::NotPublished::Refused(refusal) = why else {
+                        panic!("случай {case}: {why:?}");
+                    };
                     assert!(meanwhile.is_some(), "случай {case}: {refusal:?}");
                     assert_eq!(reason(&refusal), reasons::PLACE_TAKEN);
                     // С этим видом можно согласиться и попросить снова.
@@ -250,7 +253,7 @@ fn only_the_file_agreed_on_is_replaced() {
     }
 }
 
-/// Служба, которая кладёт файл поверх лежащего: `place` — куда, `agreed` — вид, на который согласились.
+/// Служба, которая кладёт файл поверх лежащего: `place` — куда, `agreed` — вид, на который согласились, `greedy` — положить ли рядом ещё один.
 struct Replacing(Gate);
 
 impl craft::Craft for Replacing {
@@ -294,7 +297,13 @@ impl craft::Craft for Replacing {
         };
         let draft = underway.draft_over(place, agreed)?;
         std::fs::write(draft.path(), "new").unwrap();
-        Ok(craft::Made::replacing(told, draft.seal()?))
+        let made = craft::Made::replacing(told, draft.seal()?);
+        if !errand.greedy {
+            return Ok(made);
+        }
+        let beside = drafts::Place::Exactly(errand.place.with_extension("beside"));
+        let beside: Box<dyn drafts::Draft> = Box::new(underway.draft(beside, "beside")?.seal()?);
+        Ok(made.with_files([beside]))
     }
 
     fn trial(&self) -> proof::Trial {
@@ -308,6 +317,29 @@ struct ReplacingInput {
     place: std::path::PathBuf,
     #[serde(default)]
     agreed: Option<FileSeen>,
+    #[serde(default)]
+    greedy: bool,
+}
+
+/// Рядом с заменой служба просит положить ещё один файл. Не вышел бы он — прежнего было бы уже не вернуть, поэтому такая просьба кончается, пока на диске ничего не
+/// тронуто. Правку рядом с заменой не собрать вовсе: поля [`craft::Made`] закрыты.
+#[test]
+fn nothing_goes_beside_a_replacement() {
+    let place = Place::new("greedy");
+    let target = place.piece(1);
+    std::fs::write(&target, "former").unwrap();
+    let gate = Gate::default();
+    gate.open();
+    let bench = Bench::serving(Arc::new(Of(Replacing(gate))), |tools| {
+        tools.drafts = place.book();
+    });
+    let agreed = FileSeen::at(&target);
+    let input = json!({ "place": target, "agreed": agreed, "greedy": true });
+    let job = bench.orders(bench.owner, "file.replace", input);
+    assert_eq!(why(&bench.ended(job)), reasons::CRASHED);
+    bench.quiet("file.replace");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "former");
+    assert_eq!(place.files(), ["film.1.dat"]);
 }
 
 /// Вся дорога согласия. Просьба без него — отказ, а в нём вид лежащего. Согласились, а пока просьба стояла в очереди, файл стал другим — снова отказ, и чужое цело.
@@ -364,7 +396,7 @@ fn a_refused_work_never_removes_a_file_that_is_not_its_own() {
         let agreed = FileSeen::at(place).unwrap();
         let draft = book.draft_over(place.to_owned(), agreed, None).unwrap();
         std::fs::write(draft.path(), "other 3").unwrap();
-        drop(draft.seal().unwrap().into_draft().publish().unwrap());
+        drop(drafts::publish_over(draft.seal().unwrap(), || Ok(())).unwrap());
     };
     let cases = [by_hand, by_other_program, by_next_work];
     for (case, meanwhile) in (1..).zip(cases) {
