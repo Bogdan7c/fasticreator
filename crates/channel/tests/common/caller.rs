@@ -38,8 +38,16 @@ mod system {
     }
 
     pub fn wait_at_most(line: &Line, reading: Duration, writing: Duration) {
-        line.set_read_timeout(Some(reading)).unwrap();
-        line.set_write_timeout(Some(writing)).unwrap();
+        for set in [
+            line.set_read_timeout(Some(reading)),
+            line.set_write_timeout(Some(writing)),
+        ] {
+            // Дверь уже отказала и закрылась: macOS срок такому сокету не назначает, а ответ в нём лежит.
+            let is_gone = |error: &io::Error| {
+                cfg!(target_vendor = "apple") && error.kind() == ErrorKind::InvalidInput
+            };
+            assert!(set.as_ref().err().is_none_or(is_gone), "{set:?}");
+        }
     }
 
     pub fn die_at(path: &Path) {
