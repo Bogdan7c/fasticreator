@@ -17,6 +17,8 @@
 //! Взгляд на диск (`exists`, `metadata`, `is_file`) выглядит безобидно, а зависает так же. Просьбу и то, чего службе не хватает, решают в общем потоке, и встал бы он у
 //! всех. Поэтому смотреть на диск можно только внутри `fn make` ([`GLANCES`]).
 //!
+//! И чужими руками служба не пишет: `atomic_file` и остальное, что пишет на диск само, ей не по чину ([`writers`]). Файл на место ставит образец.
+//!
 //! Согласие заменить чужой файл даёт человек в системном окне. Поэтому вид файла для согласия снимают в `src/app`, и больше нигде ([`CONSENT`]): служба иначе выдала бы
 //! его себе сама.
 //!
@@ -26,11 +28,12 @@
 //! Нынешние нарушения в окне перечислены в `exceptions.txt`, и список только убывает. Чего здесь не поймать: чтения готового без таймера и без
 //! потока. Такая служба остановилась бы вместе с кадрами, и это видно сразу.
 
-use super::{lexer::Tree, ratchet::Finding, source::SourceFile};
+use super::{lexer::Tree, ratchet::Finding, source::SourceFile, writers};
 
 const WINDOW: &str = "src/app/";
 /// Образец служб и сами службы.
-const WORKS: &[&str] = &["src/session/works/", "src/session/services/"];
+const WORKS: &[&str] = &["src/session/works/", SERVICES];
+const SERVICES: &str = "src/session/services/";
 /// Согласие человека на замену файла. Заведено оно в черновиках, а зовёт его окно.
 const CONSENT: &str = "agreed_by_person";
 const CONSENT_IS_MADE: &str = "src/session/works/drafts.rs";
@@ -72,6 +75,7 @@ const TOOLS: &[&str] = &[
     "src/session/works/tools.rs",
     "src/session/works/drafts.rs",
     "src/session/works/draft_book.rs",
+    "src/session/works/own_draft.rs",
 ];
 /// Где службам заводят процессы.
 const HELPERS: &str = "src/session/works/helpers.rs";
@@ -107,7 +111,8 @@ fn is_named(list: &[(&str, &str)], name: &str) -> bool {
     list.iter().any(|(own, _)| *own == name)
 }
 
-pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
+pub fn check(code: &[SourceFile], document: &[SourceFile], findings: &mut Vec<Finding>) {
+    let writing = writers::modules(code.iter().chain(document));
     for file in code {
         let mut found = Vec::new();
         if file.path.starts_with(WINDOW) {
@@ -125,6 +130,9 @@ pub fn check(code: &[SourceFile], findings: &mut Vec<Finding>) {
             }
             if file.path != HELPERS {
                 scan_for_processes(&file.trees, &mut found);
+            }
+            if file.path.starts_with(SERVICES) {
+                writers::scan(&file.trees, &writing, &mut found);
             }
         }
         if !file.path.starts_with(WINDOW) && file.path != CONSENT_IS_MADE {

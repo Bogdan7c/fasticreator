@@ -2,7 +2,7 @@
 //! же, разница только в том, чья видеокарта.
 use super::{
     ClientSettings,
-    services::ahead::Ahead,
+    services::ahead::{Ahead, KnownAhead},
     works::{
         Choices, DraftBook, Heard, KnownModels, ModelShelf, Tools, Works, attention::Attention,
         examine_files,
@@ -89,8 +89,8 @@ impl EnginePorts {
     }
 
     /// Что помнят службы, которые готовят и проверяют заранее.
-    pub fn ahead(&self) -> &Ahead {
-        &self.works.tools().ahead
+    pub fn ahead(&self) -> &KnownAhead {
+        &self.works.tools().ahead.known
     }
 
     /// Чем занята такая работа и в одной ли очереди она с соседкой: это окно говорит человеку, пока он ждёт.

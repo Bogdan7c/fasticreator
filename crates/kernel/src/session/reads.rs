@@ -4,7 +4,7 @@ use super::{
     host::{Learned, ProjectTurn},
     lock::shielded,
     paging::{Paging, moved_if_forgotten},
-    ports::ReadingAsked,
+    ports::{Ports, ReadingAsked},
     saving::WorkVersion,
     state::{Ground, Inside, Released, Where, forgotten, named, told},
 };
@@ -22,7 +22,11 @@ use protocol::{
     ActsOn, Ask, Availability, Capability, CapabilityKind, DocumentState, EventNumber, OpenGesture,
     PageOf, PlaybackOf, Read, Refusal, RefusalCode, Revision, Right, Situation, VariantId,
 };
-use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::SystemTime,
+};
 
 /// Документ глазами своего кода: окна или помощника внутри программы. Всё снято разом, а стоит несколько указателей.
 #[derive(Clone, Debug)]
@@ -314,6 +318,24 @@ impl Inside {
         }
         Ok((view, hand.map(|hand| hand.draft)))
     }
+}
+
+/// Имя у чтения одно на весь словарь: язык документа, сама сессия и всё, на что отвечает программа. Повторись оно — отвечал бы тот, кого спросили первым, и молча: чтение
+/// документа пропало бы за чтением службы. Имена написаны в коде, поэтому с такой ошибкой сессия не открывается вовсе.
+pub(super) fn check_names(ports: &Ports) -> Result<(), Refusal> {
+    // Упавший список — не повтор: что с ним делать, решают там, где его показывают.
+    let of_program = shielded(|| ports.readings.list()).unwrap_or_default();
+    let document = operations::Query::LIST.iter().map(|own| own.name);
+    let mut known: HashSet<&str> = document.collect();
+    for reading in &of_program {
+        let name = reading.id.as_str();
+        if super::variants::is_own_query(name) || !known.insert(name) {
+            return Err(Refusal::new(RefusalCode::Failed)
+                .because(reasons::QUERY_NAMED_TWICE)
+                .with("query", name));
+        }
+    }
+    Ok(())
 }
 
 impl Session {

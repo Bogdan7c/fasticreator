@@ -7,7 +7,7 @@ use super::{
     lock::{Lock, LockCost},
     past::Past,
     ports::Ports,
-    reads::Frozen,
+    reads::{Frozen, check_names},
     results::{Finished, JobEdit},
     saving::WorkVersion,
     state::{FIRST_WORLD, Inside, Planted, named},
@@ -17,7 +17,7 @@ use crate::{
     events::News,
     hub::Hub,
     jobs::{
-        JobOrder, JobRun, NotPublished, Outcome, Overdue, PROJECT_INPUT, Report, ResultIs, Settled,
+        Inputs, JobOrder, JobRun, NotPublished, Outcome, Overdue, PROJECT_INPUT, Report, Settled,
         Unawaited,
     },
     limits::{HubLimits, SessionLimits},
@@ -149,6 +149,10 @@ impl ProjectTurn {
         job.versions.get(PROJECT_INPUT) == Some(&self.0)
     }
 
+    pub(crate) const fn number(self) -> u64 {
+        self.0
+    }
+
     /// С него сессия начинает.
     pub const FIRST: Self = Self(FIRST_WORLD);
 }
@@ -168,15 +172,6 @@ pub struct Learned {
     pub seen: Knowledge,
     /// Тот же набор вместе с её ответами.
     pub told: Knowledge,
-}
-
-/// Работа, которая назвала свой документ или версии входов, считает для него. Проект — тоже её вход: результат для прежнего в
-/// новый не ложится. `project` — каким по счёту он открыт.
-pub(super) fn name_inputs(order: &mut JobOrder, project: u64) {
-    let has_inputs = order.input.is_some() || !order.versions.is_empty();
-    if has_inputs && order.result == ResultIs::ForItsProject {
-        order.versions.insert(PROJECT_INPUT.to_owned(), project);
-    }
 }
 
 impl Inside {
@@ -231,6 +226,7 @@ impl Host {
             origin,
             variants,
         } = opened;
+        check_names(&ports)?;
         let identity = identity_of(&origin, &ports);
         let planted = planted(variants, &origin);
         let blank = Project::new(document.settings());
@@ -489,7 +485,7 @@ impl Host {
     /// Программа заводит работу сама.
     pub fn order_job(&self, mut order: JobOrder) -> Result<JobId, Refusal> {
         self.0.within(|inside, now| {
-            name_inputs(&mut order, inside.world.number);
+            order.belong_to(ProjectTurn(inside.world.number))?;
             inside.hub.order_own_job(order, now)
         })
     }
@@ -527,10 +523,12 @@ impl Host {
     /// Работа закончена. `current` — нынешние версии входов: разошлись с заказанными — результат уже не о том. Проект среди
     /// них сверяет сама сессия.
     pub fn finish_job(&self, run: JobRun, outcome: Outcome, current: &InputVersions) -> Settled {
-        let mut current = current.clone();
         self.0.within(|inside, now| {
-            current.insert(PROJECT_INPUT.to_owned(), inside.world.number);
-            inside.hub.finish_job(run, outcome, &current, now)
+            let current = Inputs::Now {
+                versions: current,
+                project: Some(ProjectTurn(inside.world.number)),
+            };
+            inside.hub.settle_job(run, outcome, current, now)
         })
     }
 

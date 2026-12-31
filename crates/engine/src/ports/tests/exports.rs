@@ -111,6 +111,7 @@ fn a_video_of_another_project_is_not_ordered_instead() {
         project: bench.host.project_turn(),
         variant: VariantId::MAIN,
         files: vec![sent],
+        jobs_at_most: 1,
     };
     let input = json!({ "path": path, "if_exists": "replace" });
     let export = || bench.exports.perform(&asked, "export.video", &input);

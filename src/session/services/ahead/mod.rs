@@ -5,7 +5,7 @@
 //! | [`effects`] | `effect.check`: проба незнакомых эффектов, и чтение `effect.trials` |
 //! | [`nurse`] | Помощник движка под присмотром ряда |
 //!
-//! Чем эти службы работают и что помнят, лежит в [`Ahead`]: одно поле общих инструментов. Окно спрашивает память отсюда же, без диска и без замка ядра.
+//! Чем эти службы работают, лежит в [`Ahead`], одном поле общих инструментов, а что помнят — в [`KnownAhead`]. Окно спрашивает память отсюда же, без диска и без замка ядра.
 pub mod effects;
 mod nurse;
 
@@ -23,21 +23,27 @@ pub(super) fn all() -> Vec<Served> {
 /// Кто пробует эффекты. Судью заводят на работу: итог зависит от видеокарты, а она бывает и своя, и окна.
 pub type Judging = Arc<dyn Fn(&Underway<'_>) -> Result<Box<dyn Judge>, Refusal> + Send + Sync>;
 
-/// Исполнители и память служб этой папки.
+/// Память служб этой папки: ни диска, ни видеокарты в ней нет. Копия — о том же самом.
+#[derive(Clone, Default)]
+pub struct KnownAhead {
+    /// Что известно об эффектах, которых программа не знает сама.
+    pub effects: KnownEffects,
+}
+
+/// Исполнители служб этой папки и то, что они помнят.
 #[derive(Clone)]
 pub struct Ahead {
     pub(super) judging: Judging,
-    /// Что известно об эффектах, которых программа не знает сама.
-    pub effects: KnownEffects,
+    pub known: KnownAhead,
 }
 
 impl Ahead {
     /// `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
     pub fn new(judging: Judging, attention: &Attention) -> Self {
-        let effects = KnownEffects::default();
+        let known = KnownAhead::default();
         let attention = attention.clone();
-        effects.calls(Arc::new(move || attention.stir()));
-        Self { judging, effects }
+        known.effects.calls(Arc::new(move || attention.stir()));
+        Self { judging, known }
     }
 
     /// С настоящими помощниками.

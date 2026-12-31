@@ -10,9 +10,12 @@ use common::{
 use kernel::*;
 use protocol::*;
 use serde_json::json;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU32, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 const IMPORT: &str = "files.import";
@@ -28,7 +31,8 @@ impl Drop for Baggage {
     }
 }
 
-/// Программа, которая берёт столько работ, сколько просят. Во входе: `count` — сколько, `after` — кто за кем стоит, `kinds` — каким видом заменить последнюю.
+/// Программа, которая берёт столько работ, сколько просят. Во входе: `count` — сколько, `after` — кто за кем стоит, `last` — каким видом заменить последнюю, `input` — как
+/// зовут её вход.
 #[derive(Default)]
 struct Importer {
     freed: Arc<AtomicU32>,
@@ -60,6 +64,10 @@ impl Actions for Importer {
         let mut series = JobSeries::of((0..count).map(|_| self.order(IMPORT)));
         for (own, after) in input["after"].as_array().into_iter().flatten().enumerate() {
             series.jobs[own].after = serde_json::from_value(after.clone()).unwrap();
+        }
+        if let Some(name) = input["input"].as_str() {
+            let last = &mut series.jobs.last_mut().unwrap().order;
+            last.versions.insert(name.to_owned(), 7);
         }
         if let Some(kind) = input["last"].as_str() {
             series.jobs.last_mut().unwrap().order.kind = kind.to_owned();
@@ -176,6 +184,10 @@ fn a_series_is_taken_whole_or_not_at_all() {
         (
             json!({ "count": 5 }),
             (RefusalCode::OutOfRange, reasons::JOB_SERIES_TOO_LONG),
+        ),
+        (
+            json!({ "count": 3, "input": "project" }),
+            (RefusalCode::Malformed, reasons::JOB_INPUT_RESERVED),
         ),
         (
             json!({ "count": 3, "after": [[], [2]] }),
@@ -313,8 +325,36 @@ fn three_hundred_files_take_one_place() {
     assert_eq!(bench.freed(), 303);
 }
 
+/// Именем «project» ядро зовёт сам проект: и клиенту, и себе. Вход службы под ним никто бы не сверил, и устаревший результат лёг бы в монтаж. Отказывают такой работе, какой
+/// бы дорогой её ни заказали, а клиент видит проект среди входов по-прежнему.
+#[test]
+fn the_name_of_the_project_is_not_for_an_input() {
+    let bench = Bench::new();
+    let host = &bench.desk.host;
+    let named = |name: &str| {
+        let mut order = JobOrder::new("films.count", Priority::Idle);
+        order.versions.insert(name.to_owned(), 7);
+        order
+    };
+    let refused = (RefusalCode::Malformed, reasons::JOB_INPUT_RESERVED.into());
+    assert_eq!(code(host.order_job(named("project"))), refused);
+    let turn = host.project_turn();
+    let ahead = host.order_job_about(turn, named("project"));
+    assert_eq!(code(ahead.map(|_| ())), refused);
+    let job = host.order_job(named("film")).unwrap();
+    let job = bench.desk.session.job(bench.desk.window, job).unwrap();
+    assert!(turn.is_of(&job));
+    let names: Vec<&str> = job.versions.keys().map(String::as_str).collect();
+    assert_eq!(names, ["film", "project"]);
+}
+
 /// Просьба окна к службам: из неё вышло несколько работ.
 fn placed(bench: &Bench, key: &str, input: Value, stop: &StopFlag) -> PlacedOrder {
+    begun(bench, key, input, stop).place().unwrap()
+}
+
+/// То же, но её ещё составляют.
+fn begun(bench: &Bench, key: &str, input: Value, stop: &StopFlag) -> Placing {
     let action = Action {
         operation: operation(key),
         seen: Some(EventNumber(0)),
@@ -323,7 +363,74 @@ fn placed(bench: &Bench, key: &str, input: Value, stop: &StopFlag) -> PlacedOrde
     };
     let session = &bench.desk.session;
     let placing = session.begin_order(bench.desk.window, action, stop.clone());
-    placing.unwrap().place().unwrap()
+    placing.unwrap()
+}
+
+/// Та же просьба ещё раз, теперь из окна: ответ у неё прежний, как и у чужой программы. Повторить её могли и тогда, когда первую ещё составляли.
+#[test]
+fn a_repeated_order_of_the_window_is_the_same_order() {
+    let bench = Bench::new();
+    let input = json!({ "count": 3 });
+    let stop = StopFlag::default();
+    let early = begun(&bench, "again", input.clone(), &stop);
+    let first = placed(&bench, "again", input.clone(), &stop);
+    assert_eq!(early.place().unwrap(), first);
+    assert_eq!(placed(&bench, "again", input, &stop), first);
+    assert_eq!(bench.importer.asked.load(Ordering::SeqCst), 1);
+    // А другая просьба под тем же именем — ошибка, как и прежде.
+    let session = &bench.desk.session;
+    let other = Action {
+        operation: operation("again"),
+        seen: Some(EventNumber(0)),
+        action: IMPORT.to_owned(),
+        input: json!({ "count": 4 }),
+    };
+    let refused = session.begin_order(bench.desk.window, other, stop);
+    let refused = code(refused.and_then(Placing::place));
+    assert_eq!(refused.0, RefusalCode::OperationMismatch);
+}
+
+/// Ряд закрывают, или исполнителей не стало, а в очереди цепочка. Каждая работа в ней кончается этим же: отменена — отменена, а не «сорвалась соседка».
+#[test]
+fn a_chain_stopped_with_everybody_ends_like_everybody() {
+    let chain = json!({ "count": 3, "after": [[], [0], [1]] });
+    let lost = Refusal::new(RefusalCode::Unavailable).because(reasons::EXECUTORS_STUCK);
+    for is_closing in [true, false] {
+        let bench = Bench::new();
+        let ann = bench.desk.editor("ann");
+        let jobs = numbers(&ann.act("chain", IMPORT, chain.clone()).unwrap());
+        let expected = if is_closing {
+            bench.desk.host.close_jobs(&[IMPORT]);
+            JobState::Cancelled
+        } else {
+            bench.desk.host.turn_away_jobs(&[IMPORT], &lost);
+            JobState::Failed {
+                refusal: lost.clone(),
+            }
+        };
+        for job in jobs {
+            assert_eq!(state(&ann, job), expected);
+        }
+    }
+}
+
+/// Программу закрывают, а в очереди двадцать тысяч работ, и каждая ждёт предыдущей. Кончаются они все разом, под одним замком, и остальные этого не замечают: перебирай
+/// каждая всю очередь — вышло бы двести миллионов шагов.
+#[test]
+fn a_long_queue_is_closed_at_once() {
+    const JOBS: usize = 20_000;
+    let bench = Bench::with(|jobs| jobs.jobs_in_series = JOBS);
+    let after: Vec<Vec<usize>> = (0..JOBS)
+        .map(|own| own.checked_sub(1).into_iter().collect())
+        .collect();
+    let input = json!({ "count": JOBS, "after": after });
+    placed(&bench, "many", input, &StopFlag::default());
+    let began = Instant::now();
+    bench.desk.host.close_jobs(&[IMPORT]);
+    let took = began.elapsed();
+    assert!(bench.desk.host.start_next_job(&[IMPORT]).is_none());
+    assert_eq!(bench.freed(), u32::try_from(JOBS).unwrap());
+    assert!(took < Duration::from_secs(2), "закрывали {took:?}");
 }
 
 /// Человек передумал обо всём заказе разом: и о том, который ещё составляют, и о начатом. Соседей, которые ждали, останавливают, а не винят в неудаче.

@@ -17,7 +17,7 @@ use crate::{
             Telling, Wanted,
         },
         standing::Situation,
-        tools::Tools,
+        tools::Memory,
         turns::Turns,
         underway::{Underway, left},
     },
@@ -122,7 +122,7 @@ impl Craft for Check {
 
     /// Всё, чему нужна проба, вместе с уже проверенным: сделанное помнит тот, кто заказывает.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<Wanted<'a, CheckErrand>> {
-        let known = &now.tools.ahead.effects;
+        let known = &now.memory.ahead.effects;
         let (shown, hidden): (Vec<_>, Vec<_>) = now
             .open
             .documents
@@ -144,7 +144,7 @@ impl Craft for Check {
     }
 
     fn make(&self, errand: &CheckErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        let known = &underway.tools().ahead.effects;
+        let known = &underway.tools().ahead.known.effects;
         let (effects, is_again) = match errand {
             CheckErrand::Needed(effect) => (vec![Arc::clone(effect)], false),
             CheckErrand::Again { id, print } => (named(known, id, *print)?, true),
@@ -175,8 +175,8 @@ impl Craft for Check {
         vec![listed()]
     }
 
-    fn read(&self, _: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
-        let all = tools.ahead.effects.all();
+    fn read(&self, _: &ReadingAsked<'_>, memory: &Memory) -> Result<Reading, Refusal> {
+        let all = memory.ahead.effects.all();
         Ok(Reading {
             items: all.iter().map(told_of).collect(),
             next: None,
@@ -197,7 +197,7 @@ impl Check {
         underway: &Underway<'_>,
     ) -> Result<Outcome, Refusal> {
         let ahead = &underway.tools().ahead;
-        let known = &ahead.effects;
+        let known = &ahead.known.effects;
         let before = known.edition();
         let _turn = self.turns.wait_for(CARD, underway, |_| ())?;
         // Пока ждали очереди, его мог проверить сосед: этот ответ свежее любой просьбы.

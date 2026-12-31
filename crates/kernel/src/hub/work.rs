@@ -227,7 +227,12 @@ impl Hub {
         current: &InputVersions,
         now: Now,
     ) -> Settled {
-        self.settle_job(run, outcome, Inputs::Now(current), now)
+        // Проект сверяет сессия: здесь о нём не знают.
+        let current = Inputs::Now {
+            versions: current,
+            project: run.project(),
+        };
+        self.settle_job(run, outcome, current, now)
     }
 
     /// То же, когда документа, для которого считали, больше нет: результат уже ни о чём.
@@ -360,6 +365,11 @@ impl Hub {
         self.advance(now);
         self.settle_up();
         self.jobs.expected(run)
+    }
+
+    /// Сколько работ возьмут из одной просьбы.
+    pub(crate) const fn jobs_in_series(&self) -> usize {
+        self.limits.jobs.jobs_in_series
     }
 
     /// Исполнять работы этих видов больше некому: начатым велено остановиться, стоящие в очереди кончились, а новых не берут.

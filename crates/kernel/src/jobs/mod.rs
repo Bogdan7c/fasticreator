@@ -23,6 +23,7 @@ pub(crate) use order::{Inputs, PROJECT_INPUT};
 pub(crate) use publishing::Expected;
 
 use crate::{
+    ProjectTurn,
     bell::{Bell, Ear},
     clients::Standing,
     limits::QueueLimits,
@@ -33,9 +34,7 @@ use calls::Calls;
 use customer::Load;
 use entry::{Entry, Stage, WrongStep};
 use overdue::over_limit;
-use protocol::{
-    ClientId, InputVersions, Job, JobId, JobInput, JobState, Priority, Refusal, RefusalCode, Value,
-};
+use protocol::{ClientId, Job, JobId, JobInput, JobState, Priority, Refusal, RefusalCode, Value};
 use series::OrderNumber;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -234,7 +233,7 @@ impl Jobs {
             let known = self.unserved.entry((*kind).to_owned());
             known.or_insert_with(|| Unserved::ForNow(why.clone()));
         }
-        let waiting = self.active.values().filter(|job| job.is_queued());
+        let waiting = self.active.values().rev().filter(|job| job.is_queued());
         let waiting = waiting.filter(|job| kinds.contains(&job.order.kind.as_str()));
         let waiting: Vec<JobId> = waiting.map(|job| job.id).collect();
         for id in waiting {
@@ -333,6 +332,11 @@ impl Jobs {
             self.loads.entry(customer.client).or_default().unfinished += 1;
         }
         self.changes.push(entry.view(entry.state(), now));
+        for base in &entry.waits_for {
+            if let Some(base) = self.active.get_mut(base) {
+                base.awaited_by.push(id);
+            }
+        }
         let is_recalled = entry.signal.is_stopped();
         if !is_recalled && entry.is_ready() {
             self.executors.ring(&entry.order.kind);
@@ -457,6 +461,7 @@ impl Jobs {
             kind: entry.order.kind.clone(),
             input: entry.order.input,
             versions: entry.order.versions.clone(),
+            project: entry.order.project,
             limits: entry.order.limits,
             errand: entry.order.errand.take(),
             signal: Arc::clone(&entry.signal),
@@ -549,7 +554,8 @@ impl Jobs {
         self.stop(id, JobState::Cancelled, now);
     }
 
-    /// Останавливает всё, что подошло под `which`. `then` — чем такая работа кончится.
+    /// Останавливает всё, что подошло под `which`, от последней к первой: сначала тех, кто ждёт, иначе они кончились бы не этим, а неудачей соседа. Ответ `which` — чем
+    /// такая работа кончится.
     pub fn stop_where(
         &mut self,
         now: Duration,
@@ -562,12 +568,13 @@ impl Jobs {
                 when_client_leaves: entry.order.when_client_leaves,
                 permit: entry.permit.as_ref(),
                 input: entry.order.input,
-                versions: &entry.order.versions,
+                project: entry.order.project,
                 result: entry.order.result,
             };
             which(&stoppable).map(|then| (entry.id, then))
         };
-        let stopped: Vec<(JobId, JobState)> = self.active.values().filter_map(ending).collect();
+        let active = self.active.values().rev();
+        let stopped: Vec<(JobId, JobState)> = active.filter_map(ending).collect();
         for (id, then) in stopped {
             self.stop(id, then, now);
         }
@@ -607,7 +614,7 @@ impl Jobs {
         let Some(entry) = self.entry_of(&run) else {
             return Settled::Stopped;
         };
-        let is_current = current.are_still(&entry.order.versions);
+        let is_current = current.are_still(&entry.order);
         let still_permitted = entry.permit.as_ref().map_or(Ok(()), permitted);
         let is_fact = entry.order.result == ResultIs::OnItsOwn;
         let (state, settled) = match (&entry.stage, outcome, still_permitted) {
@@ -668,10 +675,12 @@ impl Jobs {
             if entry.series.is_some() && !self.is_going(order) {
                 self.series_served.remove(&order);
             }
-            for waiting in self.active.values_mut() {
-                if !waiting.waits_for.remove(&id) {
+            for waiting in std::mem::take(&mut entry.awaited_by) {
+                // Ждавшей могли уже и сами велеть остановиться.
+                let Some(waiting) = self.active.get_mut(&waiting) else {
                     continue;
-                }
+                };
+                waiting.waits_for.remove(&id);
                 if !is_done {
                     let refusal = dependency_failed(id);
                     ended.push((waiting.id, JobState::Failed { refusal }));
@@ -682,10 +691,10 @@ impl Jobs {
         }
     }
 
-    /// Есть ли у этого заказа незаконченные работы.
+    /// Есть ли у этого заказа незаконченные работы. Номера у них идут подряд, с номера самого заказа, поэтому хватает первой, какая осталась.
     fn is_going(&self, order: OrderNumber) -> bool {
-        let mut active = self.active.range(order.0..).map(|(_, job)| job);
-        active.any(|job| job.order_number() == order)
+        let next = self.active.range(order.0..).next();
+        next.is_some_and(|(_, job)| job.order_number() == order)
     }
 
     pub fn forget_client(&mut self, client: ClientId) {
@@ -710,7 +719,8 @@ pub(crate) struct Stoppable<'a> {
     pub permit: Option<&'a Permit>,
     /// Документ, для которого она считает.
     pub input: Option<JobInput>,
-    pub versions: &'a InputVersions,
+    /// Проект, для которого она считает.
+    pub project: Option<ProjectTurn>,
     pub result: ResultIs,
 }
 

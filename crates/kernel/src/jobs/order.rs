@@ -1,12 +1,13 @@
 //! Заказ работы: что считать, для какой версии документа и что делать с готовым.
 use super::Errand;
-use crate::reasons;
+use crate::{ProjectTurn, reasons};
 use protocol::{
     InputVersions, JobId, JobInput, JobLimits, OperationId, Priority, Refusal, RefusalCode, Value,
 };
 use serde_json::Map;
 
-/// Имя, под которым среди версий входа работы лежит номер проекта. Есть оно только у той, что считает для документа.
+/// Под этим именем клиенты видят среди входов работы номер проекта, для которого она считает. Сам номер лежит отдельно ([`JobOrder::project`]), а имя занято: вход
+/// заказчика, названный так же, никто не сверил бы.
 pub(crate) const PROJECT_INPUT: &str = "project";
 
 /// Что делать с работой, когда заказчик отключился.
@@ -21,26 +22,24 @@ pub enum WhenClientLeaves {
 /// Входы работы к её концу.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Inputs<'a> {
-    Now(&'a InputVersions),
+    Now {
+        versions: &'a InputVersions,
+        /// Какой проект открыт. `None` — никакого: годится только работе, которой до проекта нет дела.
+        project: Option<ProjectTurn>,
+    },
     /// Документа, для которого считали, больше нет.
     Gone,
 }
 
 impl Inputs<'_> {
-    pub fn are_still(self, ordered: &InputVersions) -> bool {
-        let Self::Now(current) = self else {
+    /// Те ли это входы, что при заказе. Появился такой, которого тогда не было, — это тоже перемена: считали без него.
+    pub fn are_still(self, order: &JobOrder) -> bool {
+        let Self::Now { versions, project } = self else {
             return false;
         };
-        let project = ordered.get(PROJECT_INPUT);
-        let is_same_project = project.is_none_or(|own| current.get(PROJECT_INPUT) == Some(own));
-        is_same_project && are_same_inputs(ordered, current)
+        let is_same_project = order.project.is_none_or(|own| project == Some(own));
+        is_same_project && *versions == order.versions
     }
-}
-
-/// Те ли это входы, проект не в счёт. Появился такой, которого при заказе не было, — это тоже перемена: считали без него.
-pub(super) fn are_same_inputs(ordered: &InputVersions, current: &InputVersions) -> bool {
-    let own = |(name, _): &(&String, &u64)| name.as_str() != PROJECT_INPUT;
-    ordered.iter().filter(own).eq(current.iter().filter(own))
 }
 
 /// Чьим остаётся результат, когда проект меняют на другой.
@@ -63,6 +62,8 @@ pub struct JobOrder {
     pub input: Option<JobInput>,
     /// Всё, от чего зависит результат. К концу работы хоть что-то стало другим, пропало или прибавилось — результат не принимается.
     pub versions: InputVersions,
+    /// Для какого по счёту проекта считают. Вписывает это ядро, что бы ни назвал заказчик. `None` — до проекта работе дела нет.
+    pub project: Option<ProjectTurn>,
     /// Без чего эту работу не начинать.
     pub after: Vec<JobId>,
     pub limits: JobLimits,
@@ -84,6 +85,7 @@ impl JobOrder {
             priority,
             input: None,
             versions: InputVersions::new(),
+            project: None,
             after: Vec::new(),
             limits: JobLimits::default(),
             can_cancel: true,
@@ -93,6 +95,30 @@ impl JobOrder {
             errand: None,
             answer: Map::new(),
         }
+    }
+
+    /// Вписывает проект, для которого считают. Работа, которая назвала свой документ или версии входов, считает для него: проект — тоже её вход, и результат для
+    /// прежнего в новый не ложится.
+    pub(crate) fn belong_to(&mut self, project: ProjectTurn) -> Result<(), Refusal> {
+        if self.versions.contains_key(PROJECT_INPUT) {
+            return Err(Refusal::new(RefusalCode::Malformed)
+                .because(reasons::JOB_INPUT_RESERVED)
+                .with("input", PROJECT_INPUT));
+        }
+        let has_inputs = self.input.is_some() || !self.versions.is_empty();
+        let is_for_it = has_inputs && self.result == ResultIs::ForItsProject;
+        self.project = is_for_it.then_some(project);
+        Ok(())
+    }
+
+    /// Все входы глазами клиента: и те, что назвал заказчик, и проект.
+    pub(super) fn inputs_told(&self) -> InputVersions {
+        let mut told = self.versions.clone();
+        told.extend(
+            self.project
+                .map(|project| (PROJECT_INPUT.to_owned(), project.number())),
+        );
+        told
     }
 }
 
@@ -126,14 +152,20 @@ impl JobSeries {
         }
     }
 
+    /// Не слишком ли много работ в одном заказе.
+    pub(crate) fn check_length(jobs: usize, most: usize) -> Result<(), Refusal> {
+        if jobs <= most {
+            return Ok(());
+        }
+        Err(Refusal::new(RefusalCode::OutOfRange)
+            .because(reasons::JOB_SERIES_TOO_LONG)
+            .with("most", most)
+            .with("got", jobs))
+    }
+
     /// Годится ли заказ сам по себе, что бы ни стояло в очереди.
     pub(crate) fn check(&self, most: usize) -> Result<(), Refusal> {
-        if self.jobs.len() > most {
-            return Err(Refusal::new(RefusalCode::OutOfRange)
-                .because(reasons::JOB_SERIES_TOO_LONG)
-                .with("most", most)
-                .with("got", self.jobs.len()));
-        }
+        Self::check_length(self.jobs.len(), most)?;
         let mut jobs = self.jobs.iter().enumerate();
         let is_backward = jobs.all(|(own, job)| job.after.iter().all(|earlier| *earlier < own));
         if is_backward {

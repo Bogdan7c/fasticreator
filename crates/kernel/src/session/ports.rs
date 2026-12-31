@@ -48,9 +48,16 @@ pub struct Asked {
     /// То, что порт запомнил о миге просьбы сам: [`Actions::remembered`].
     pub remembered: Option<Remembered>,
     pub files: Vec<AllowedFile>,
+    /// Сколько работ ядро возьмёт из одной просьбы: [`Self::admits_jobs`].
+    pub jobs_at_most: usize,
 }
 
 impl Asked {
+    /// Возьмут ли из этой просьбы столько работ. Спрашивают раньше, чем их составлять: отказ на сотне тысяч готовых заказов стоил бы их всех.
+    pub fn admits_jobs(&self, jobs: usize) -> Result<(), Refusal> {
+        JobSeries::check_length(jobs, self.jobs_at_most)
+    }
+
     /// Куда на самом деле ведёт путь, который назвал клиент. Открывать и писать надо сюда: ссылку за это время могли
     /// перевести на другой файл. `None` — о таком файле действие в [`Actions::access`] не предупредило, и права на него нет.
     pub fn real(&self, sent: &str) -> Option<&RealPath> {

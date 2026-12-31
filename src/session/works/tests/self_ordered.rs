@@ -364,7 +364,7 @@ fn a_round_over_three_thousand_clips_is_cheap() {
     // Делать нечего — самый дорогой круг: пройти надо по всем.
     let names = (0..clips).map(|number| format!("clip-{number}"));
     follower.has_done(names.chain(["voice".to_owned()]));
-    let tools = bench.engine.works.tools();
+    let memory = bench.engine.works.tools().memory();
     let settings = fake::settings().now();
     let mut rounds: Vec<Duration> = Vec::new();
     for number in 0..40 {
@@ -374,7 +374,7 @@ fn a_round_over_three_thousand_clips_is_cheap() {
         let now = standing::Situation {
             open: &open,
             settings: &settings,
-            tools,
+            memory: &memory,
         };
         let orders = standing::Orders {
             host: &bench.host,

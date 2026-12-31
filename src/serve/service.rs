@@ -154,7 +154,7 @@ impl Service {
         }));
         let attention = Attention::new(desk.clone());
         let ahead = Ahead::new(judging, &attention);
-        let effects = ahead.effects.clone();
+        let effects = ahead.known.effects.clone();
         let tools = Tools {
             ahead,
             workshop: card,
