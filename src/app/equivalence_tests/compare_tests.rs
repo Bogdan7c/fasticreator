@@ -9,7 +9,9 @@ use super::{
     start::{Start, id},
     *,
 };
+use crate::test_support::TempDir;
 use serde_json::{Value, json};
+use template_file::{AttachedFile, AttachedFont, Attachment, Folder, Manifest, print_of, write};
 
 /// Увиденное, какое могло бы быть: по одной ветке, записи, событию, кадру и куску звука.
 fn seen() -> Seen {
@@ -147,6 +149,36 @@ fn numbers_are_translated_and_not_thrown_away() {
     };
     assert_eq!(told("a-1", "a-2", "a-1"), told("b-5", "b-8", "b-5"));
     assert_ne!(told("a-1", "a-2", "a-1"), told("b-5", "b-8", "b-8"));
+}
+
+/// Шаблон с вынутым приложением или другим семейством шрифта — другая вещь на полке.
+#[test]
+fn a_template_is_compared_by_what_is_inside_it() {
+    let picture = b"picture".to_vec();
+    let file = AttachedFile::new(print_of(&picture[..]).unwrap(), "png");
+    let read = |family: &str, is_attached: bool| {
+        let mut manifest = Manifest::new("5".to_owned(), "9".to_owned());
+        manifest.media.push(file.clone());
+        manifest.fonts.push(AttachedFont {
+            family: family.to_owned(),
+            files: Vec::new(),
+        });
+        let attached = is_attached.then(|| {
+            Ok(Attachment {
+                folder: Folder::Media,
+                file: file.clone(),
+                content: Box::new(&picture[..]),
+            })
+        });
+        let folder = TempDir::new("stand-template");
+        let target = std::fs::File::create(folder.file("card.fctemplate")).unwrap();
+        write(target, &manifest, b"{}", attached.into_iter()).unwrap();
+        Shelved::read(folder.path())
+    };
+    let whole = read("Inter", true);
+    assert_eq!(whole, read("Inter", true));
+    assert_ne!(whole, read("Inter", false), "приложение вынуто");
+    assert_ne!(whole, read("Lora", true), "другое семейство");
 }
 
 #[test]
