@@ -182,8 +182,9 @@ impl State {
                 let wanted: Vec<Topic> = topics
                     .filter(|topic| self.listening.wants(*topic))
                     .collect();
-                // Разрыв в том, о чём просила только сама библиотека, программе ни к чему.
-                if gap.project.is_some() || !wanted.is_empty() {
+                // Разрыв в том, о чём просила только сама библиотека, программе ни к чему. Но личность проекта касается любой
+                // подписки.
+                if gap.project.is_some() || gap.renamed.is_some() || !wanted.is_empty() {
                     self.news.push(News::Gap(protocol::Gap {
                         topics: wanted,
                         ..gap

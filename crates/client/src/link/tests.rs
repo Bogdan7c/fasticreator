@@ -1,13 +1,13 @@
 //! Связь против собеседника, который записывает, что ему прислали: так видно порядок подписок, которого настоящее ядро не
 //! покажет.
 #![allow(clippy::unwrap_used)]
-use super::Link;
+use super::{Link, state::State};
 use crate::{
-    Entrance, Settings,
+    Entrance, News, Settings,
     line::{Dial, Hangup, Incoming, Line, NotSent, Outgoing},
 };
 use protocol::{
-    ClientId, ClientMessage, EventNumber, JobId, Limits, ProjectId, Request, ServerMessage,
+    ClientId, ClientMessage, EventNumber, Gap, JobId, Limits, ProjectId, Request, ServerMessage,
     SessionId, Topic, VERSION, Welcome,
 };
 use std::{
@@ -157,4 +157,25 @@ fn the_last_subscription_to_leave_is_the_fullest() {
     let subscriptions = heard.subscriptions();
     let last = subscriptions.last().unwrap();
     assert!(last.contains(&Topic::Jobs), "{subscriptions:?}");
+}
+
+/// Очередь ядра переполнилась, и в разрыве остались темы, которых программа не просила, и новая личность проекта. О ней
+/// молчать нельзя: она касается любой подписки.
+#[test]
+fn a_gap_that_carries_only_a_new_name_is_still_told() {
+    let mut state = State::new(8);
+    state.listening.set_wanted(&[Topic::Document], None);
+    let renamed = ProjectId::new("copy").unwrap();
+    state.take(ServerMessage::Gap(Gap {
+        lost: None,
+        topics: vec![Topic::Jobs],
+        resume_after: EventNumber(5),
+        project: None,
+        renamed: Some(renamed.clone()),
+        renamings: Vec::new(),
+    }));
+    let Some(News::Gap(gap)) = state.news.pop() else {
+        panic!("о новой личности не рассказали");
+    };
+    assert_eq!(gap.renamed, Some(renamed));
 }
