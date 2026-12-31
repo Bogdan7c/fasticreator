@@ -38,6 +38,13 @@ impl PlaybackLevels {
         }
     }
 
+    /// Дорожки, о которых есть что сказать, по порядку номеров.
+    pub fn tracks(&self) -> Vec<(TrackId, StereoPeaks)> {
+        let mut tracks: Vec<_> = self.tracks.iter().map(|(id, own)| (*id, *own)).collect();
+        tracks.sort_unstable_by_key(|(id, _)| id.value());
+        tracks
+    }
+
     /// Дорожка, о которой ничего не сказано, молчит.
     pub fn track(&self, track: TrackId) -> StereoPeaks {
         self.tracks.get(&track).copied().unwrap_or_default()

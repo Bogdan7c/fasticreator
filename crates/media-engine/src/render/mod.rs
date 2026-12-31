@@ -4,6 +4,7 @@ mod catalog;
 mod clean_color;
 mod color_mask;
 mod colour;
+mod colour_path;
 mod copies;
 mod dust;
 mod effects;
@@ -59,6 +60,8 @@ mod catalog_tests;
 #[cfg(test)]
 mod color_mask_tests;
 #[cfg(test)]
+mod colour_path_tests;
+#[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
 mod correction_tests;
@@ -112,6 +115,10 @@ use crate::{
     },
 };
 use colour::Picture;
+pub use colour_path::{
+    ColourDomain, ColourGround, ColourPath, ColourStage, ColourStep, Conversion, Development,
+    Known, SourceColour, WrittenColour,
+};
 use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
@@ -664,7 +671,15 @@ impl FrameRenderer {
         }
         for clip in track.clips.iter().filter(|clip| clip.range.contains(at)) {
             if matches!(clip.content, VisualContent::Adjustment) {
-                canvas = self.adjust(assembly, canvas, clip)?;
+                if let Some(notes) = &mut self.passes.notes {
+                    notes.enter(assembly.path_to(clip.id));
+                }
+                let adjusted = self.adjust(assembly, canvas, clip);
+                if let Some(notes) = &mut self.passes.notes {
+                    // Слой не ложится на холст, а правит его.
+                    notes.leave(None);
+                }
+                canvas = adjusted?;
             } else {
                 let blending = Blending::One(clip.blend);
                 canvas = self.draw_clip(assembly, canvas, clip, blending);
@@ -722,7 +737,13 @@ impl FrameRenderer {
         if let Some((_, inside)) = &laying {
             self.work_for(*inside);
         }
+        if let Some(notes) = &mut self.passes.notes {
+            notes.enter(assembly.path_to(clip.id));
+        }
         let drawn = self.try_draw_clip(assembly, canvas, clip, blending);
+        if let Some(notes) = &mut self.passes.notes {
+            notes.leave(drawn.is_ok().then_some(blending));
+        }
         if let Some((span, _)) = laying {
             span.end();
             self.work_for(outer);
@@ -780,11 +801,12 @@ impl FrameRenderer {
             _ => self.exposure(&assembly.scene, clip, &source, extent),
         };
         let moments = source.moments();
+        self.passes.note_drawn(&source);
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 self.snap_source(assembly, clip.id, &source);
                 let size = placement.picture_size;
-                let rim = self.rim_picture(assembly, clip, source.from(), false);
+                let rim = self.unnoted(|own| own.rim_picture(assembly, clip, source.from(), false));
                 let chain = match &clip.steady {
                     Some(steadied) => {
                         let graph = &mut assembly.graph;
@@ -820,7 +842,7 @@ impl FrameRenderer {
                 let size = placement.picture_size;
                 let moments = pictures.iter().map(|(picture, _)| picture.from());
                 let rims: Vec<_> = moments
-                    .map(|from| self.rim_picture(assembly, clip, from, true))
+                    .map(|from| self.unnoted(|own| own.rim_picture(assembly, clip, from, true)))
                     .collect();
                 let Some(mixed) = exposure::develop(
                     &mut self.passes,
@@ -906,6 +928,12 @@ impl FrameRenderer {
             let graph = &mut assembly.graph;
             let size = placement.picture_size;
             let clean = clean_color::clean(&mut self.passes, graph, picture, &cleaning, size)?;
+            self.passes.note(|| ColourStep::Worked {
+                label: "Clean edge".to_owned(),
+                effect: None,
+                takes: picture.space.into(),
+                gives: clean.space.into(),
+            });
             chain.start_over(graph, clean);
         }
         let ground = effects::Ground {

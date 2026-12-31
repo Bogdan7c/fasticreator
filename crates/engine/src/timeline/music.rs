@@ -460,9 +460,17 @@ impl Played {
     }
 }
 
+/// Сколько бит места отдано номеру круга.
+const ROUNDS: u32 = 20;
+
 /// Место звучания: у каждого клипа и каждого круга своё. Кругов у клипа меньше, чем помещается в отведённые биты: столько
 /// нот он не играет.
 const fn place_of(clip: ClipId, round: i64) -> u64 {
-    const ROUNDS: u32 = 20;
     clip.value() << ROUNDS | (round as u64 & ((1 << ROUNDS) - 1))
+}
+
+/// Из какого клипа звучит нота и какой это круг паттерна в нём.
+pub(crate) const fn origin_of(place: u64) -> (ClipId, u64) {
+    let clip = ClipId::from_value(place >> ROUNDS);
+    (clip, place & ((1 << ROUNDS) - 1))
 }

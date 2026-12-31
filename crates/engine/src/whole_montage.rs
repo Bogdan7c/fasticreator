@@ -5,6 +5,7 @@
 //! в картинке пока нет.
 use crate::{
     automation::{SoundAutomation, listen_to},
+    broken_physics::PhysicsWatch,
     ears::hear_for_motions,
     effect_trial::{HelperJudge, permits_now},
     frame_look::FrameLook,
@@ -22,7 +23,8 @@ use crate::{
     timeline::{build_timeline, build_timeline_in},
 };
 use media_engine::{Gpu, error::EngineError, steady::steady_known, timeline::Timeline};
-use std::{collections::HashSet, sync::atomic::AtomicBool};
+use std::{collections::HashSet, ops::Range, sync::atomic::AtomicBool};
+use trace::Causes;
 
 /// Что собрать.
 pub(crate) struct Assembly<'a> {
@@ -35,6 +37,8 @@ pub(crate) struct Assembly<'a> {
     pub purpose: Purpose,
     pub show: Show,
     pub cancel: &'a AtomicBool,
+    /// Из-за чего его собирают: журналу, чтобы пересчёт физики было с чем связать.
+    pub because: Causes,
 }
 
 /// Ради чего собирают.
@@ -96,6 +100,7 @@ impl WholeMontage {
             purpose,
             show,
             cancel,
+            because,
         } = assembly;
         let (wanted, needs): (Vec<_>, Vec<_>) = needs_of(&project).into_iter().unzip();
         // За пределом полки следит тот, кто на неё кладёт.
@@ -119,7 +124,7 @@ impl WholeMontage {
             permits: permits.clone(),
             purpose,
         };
-        let worlds = Some(solids.maker(stock));
+        let worlds = Some(solids.maker_because(stock, because));
         let plan = PlaybackPlan::snapshot_with(&project, &knowledge, worlds)?;
         let side = show.side();
         let timeline = match show {
@@ -148,6 +153,23 @@ impl WholeMontage {
         self.side != Side::Sound && self.uses(within, &self.unsteady)
     }
 
+    /// На чью физику опирается отрезок.
+    pub fn physics_over(&self, within: Range<Time>) -> PhysicsWatch {
+        PhysicsWatch::over(&self.plan, within)
+    }
+
+    /// Сорвалась ли физика хоть где-нибудь в монтаже.
+    pub fn has_broken_physics(&self) -> bool {
+        self.physics_over(Time::ZERO..self.plan.duration())
+            .has_broken()
+    }
+
+    /// Не хватает ли звуку до момента `until` ударов: видеокарта отказала, и физику бросили на полдороге. Звук, который о предметах не
+    /// знает, об этом и не спрашивает.
+    pub fn lacks_strikes(&self, until: Time) -> bool {
+        lacks_strikes(&self.plan, until)
+    }
+
     fn uses(&self, within: TimeRange, sources: &HashSet<MediaId>) -> bool {
         let mut is_used = false;
         if !sources.is_empty() {
@@ -158,6 +180,16 @@ impl WholeMontage {
         }
         is_used
     }
+}
+
+/// Падать начинают раньше любого отрезка, и удар в нём зависит от всего, что было прежде.
+fn lacks_strikes(plan: &PlaybackPlan, until: Time) -> bool {
+    let mut clips = plan.every_montage().flat_map(MontagePlan::clips);
+    let hears = clips.any(|clip| {
+        let knocks = clip.physics().is_some_and(|own| own.sound().is_some());
+        knocks || clip.performance().is_some_and(|own| own.hits().is_some())
+    });
+    hears && PhysicsWatch::over(plan, Time::ZERO..until).has_broken()
 }
 
 /// Называет каждый материал отрезка, от которого зависит эта сторона монтажа, спускаясь и в составные клипы. Внутри
@@ -258,9 +290,48 @@ mod tests {
         physics::Physics,
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed},
     };
-    use crate::music_tests::{after, clip_named, falling, opened};
+    use crate::music_tests::{after, clip_named, falling, falling_named, opened};
+    use crate::solids::on_purpose;
     use crate::test_support::DirectEdits;
     use serde_json::json;
+    use std::sync::Arc;
+
+    /// Барабан ждёт ударов, а расчёт сорвался по-настоящему: о пропаже сказано, но не раньше, чем он сорвался. Без барабана и пропадать
+    /// нечему.
+    #[test]
+    fn strikes_that_were_never_counted_are_missed_only_by_those_who_answer_them() {
+        let lacks = |project: &Project, until: f64| {
+            // Физика у каждого своя: досчитанное у соседа подошло бы и этому, и срываться было бы нечему.
+            let gpu = media_engine::test_support::gpu();
+            let works = SolidsWorks::new(gpu, Arc::new(|| {})).unwrap();
+            let stock = Stock {
+                offline: HashSet::new(),
+                shelves: Shelves::of_system(crate::shelves::FootageLooks::usual()),
+                permits: Default::default(),
+                purpose: Purpose::Final,
+            };
+            let knowledge = Knowledge::default();
+            let worlds = Some(works.maker(stock));
+            let plan = PlaybackPlan::snapshot_with(project, &knowledge, worlds).unwrap();
+            let whole = TimeRange::new(Time::ZERO, plan.duration()).unwrap();
+            let bodies = plan.bodies().unwrap();
+            // Удары ждут весь расчёт, чем бы он ни кончился.
+            bodies.strikes_of(project.clips_everywhere().next().unwrap().id(), whole);
+            lacks_strikes(&plan, Time::try_from_secs_f64(until).unwrap())
+        };
+        assert!(!lacks(&opened(falling()), 6.0), "расчёт удался");
+        // Шестьдесят шагов — одна секунда.
+        let broken = opened(falling_named(&on_purpose::named(60)));
+        assert!(lacks(&broken, 6.0));
+        assert!(!lacks(&broken, 0.5), "до сбоя всё посчитано");
+        let players =
+            ["Барабан", "Капель"].map(|name| crate::music_tests::wire(clip_named(&broken, name)));
+        let quiet = after(
+            &broken,
+            json!([{"op": "clip.delete", "input": {"clips": players}}]),
+        );
+        assert!(!lacks(&quiet, 6.0));
+    }
 
     /// Ящик падает, барабан отвечает на удар, а рядом лежат два потерянных ролика. Звуку важен только тот, с которым ящик
     /// может столкнуться.

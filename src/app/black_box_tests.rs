@@ -14,8 +14,8 @@ use crate::preferences::touched::Touched;
 use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
     editor::{DocumentOrigin, EditorCommand},
-    engine::helper_channel::HelperFailure,
     engine::playback::EnginePlayback,
+    engine::{helper_channel::HelperFailure, refusal::EngineRefusal},
     export::RunEvent,
     model::{
         project::{ClipSpec, Project},
@@ -661,7 +661,8 @@ fn a_failed_export_appears_in_the_list() {
     let output = home.path().join("film.mp4");
     window.app().export_ui.set_output(&output);
     window.click_control("Export video");
-    let failure = RunEvent::Failed(HelperFailure::Told("The encoder broke.".to_owned()));
+    // Физика не посчиталась: ролика, где предметы повисли в воздухе, человек не получает и знает почему.
+    let failure = RunEvent::Failed(HelperFailure::Engine(EngineRefusal::Physics));
     window.app().fake_exports.send(failure);
     wait(&mut window, "провал в списке", |window| {
         let listed = incidents(window.app());
@@ -669,4 +670,7 @@ fn a_failed_export_appears_in_the_list() {
             .iter()
             .any(|one| one.happening == Happening::ExportFailed)
     });
+    let told = window.app().state.last_notice.clone().unwrap();
+    let words = "Export of film.mp4 failed. The physics could not be calculated";
+    assert!(told.starts_with(words), "{told}");
 }

@@ -1,4 +1,5 @@
 //! Картинка, которую исполнитель отдаёт интерфейсу.
+use media_engine::timeline::PixelSize;
 
 /// Готовая картинка. Движок отдаёт только текстуры: пиксели через процессор не проходят.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +19,15 @@ impl FramePicture {
             #[cfg(any(test, feature = "test-support"))]
             Self::Pixels(_) => None,
         }
+    }
+
+    pub fn size(&self) -> PixelSize {
+        let (width, height) = match self {
+            Self::Gpu(texture) => (texture.width(), texture.height()),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Pixels(image) => (image.width, image.height),
+        };
+        PixelSize { width, height }
     }
 
     /// Пиксели управляемого исполнителя.

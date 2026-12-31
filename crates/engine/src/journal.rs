@@ -16,7 +16,9 @@ pub static COUNTED: Label = Label::new(Subsystem::Physics, Level::Telemetry, "ph
 pub static BROUGHT_BACK: Label =
     Label::new(Subsystem::Physics, Level::Telemetry, "physics.brought_back")
         .with_values(&["steps"]);
-pub static PHYSICS_FAILED: Label = Label::new(Subsystem::Physics, Level::Events, "physics.failed");
+/// Мир не посчитался: дальше `done_steps` предметы стоят. Пишет её сам расчёт (`solids/failure.rs`), вместе с причиной.
+pub static PHYSICS_FAILED: Label = Label::new(Subsystem::Physics, Level::Events, "physics.failed")
+    .with_values(&["because", "done_steps", "steps"]);
 /// Помощник — отдельный процесс — отработал.
 pub static HELPER: Label =
     Label::new(Subsystem::Tools, Level::Telemetry, "tools.helper").with_values(&["kind", "result"]);
@@ -130,9 +132,6 @@ impl Counting {
         self.span.value(Value::duration(self.waited));
         self.span.value(Value::code(result as i64));
         self.span.end();
-        if result == WorldIs::Failed {
-            trace::event(&PHYSICS_FAILED).send();
-        }
     }
 }
 

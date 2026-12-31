@@ -4,9 +4,11 @@
 //! функция времени: просмотр и экспорт получают одно и то же число.
 mod levels;
 mod sounds;
+mod trouble;
 
 pub use levels::Levels;
 pub use sounds::{HeardSounds, SoundKey, SoundSpectrum};
+pub use trouble::EarTrouble;
 
 use super::{
     ids::TrackId,

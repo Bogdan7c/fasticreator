@@ -18,6 +18,7 @@
 //! ([`cache_folder::choose_cache_home`]).
 pub mod automation;
 pub mod black_box;
+pub mod broken_physics;
 pub mod cache_care;
 pub mod cache_folder;
 pub mod cache_making;

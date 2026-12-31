@@ -10,7 +10,7 @@ use crate::{
     node::{NotePort, ReachFrom, SLIDE},
     wave::Phase,
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 /// Нота внутри блока. Места отсчитываются от его начала.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,7 +112,8 @@ impl SoundingNote {
 
 /// Собственные числа ноты.
 #[derive(Clone, Debug, PartialEq)]
-struct Shape {
+pub(super) struct Shape {
+    id: NoteId,
     let_go: i64,
     pitch: f32,
     course: PitchCourse,
@@ -120,6 +121,20 @@ struct Shape {
     enters: Option<Edge>,
     /// С какого отсчёта она стихает: в новой версии партитуры её нет или она другая.
     leaves: Option<Edge>,
+}
+
+impl Shape {
+    pub(super) const fn id(&self) -> NoteId {
+        self.id
+    }
+
+    pub(super) const fn pitch(&self) -> Pitch {
+        Pitch(self.pitch)
+    }
+
+    pub(super) const fn let_go(&self) -> i64 {
+        self.let_go
+    }
 }
 
 /// Партитура нот узла.
@@ -168,6 +183,7 @@ impl NotePart {
                 strength: note.strength,
                 carried: carrier.words(&port.carried, frame, |id| note.expressed(id)),
                 own: Shape {
+                    id: note.id,
                     let_go,
                     pitch: note.pitch.0,
                     course,
@@ -181,6 +197,11 @@ impl NotePart {
             voices: seat(voices.collect(), most, carrier.frames(port.fade)),
             most,
         }
+    }
+
+    /// Ноты, которые начинаются на этих отсчётах.
+    pub(super) fn began(&self, within: &Range<i64>) -> impl Iterator<Item = &Voice<Shape>> {
+        self.voices.began(within)
     }
 
     /// Сколько нот слышно на этих отсчётах.

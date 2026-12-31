@@ -1,6 +1,9 @@
 //! Экспорт работой ядра: закреплённая версия, ход, отмена, итог и общая с окном очередь.
 use super::*;
-use crate::export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent};
+use crate::{
+    export::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, RunEvent},
+    helper_channel::HelperFailure,
+};
 use media_engine::{
     error::EngineError,
     export::{IfTaken, Publishing},
@@ -245,7 +248,7 @@ fn a_failed_export_says_why() {
     let input = json!({ "path": target(&bench, "film.mp4") });
     let job = job_of(&program.act("one", "export.video", input).unwrap());
     wait_for_start(&bench, 1);
-    let why = "Missing files: /home/anna/secret.mov".to_owned();
+    let why = "Cannot make /home/anna/secret.mp4".to_owned();
     bench.runner.send(RunEvent::Failed(why.into()));
     // Слова помощника — владельцу: в них пути и имена, а заказчику хватает причины.
     let refusal = refusal_of(&program, job);
@@ -263,6 +266,30 @@ fn a_failed_export_says_why() {
     let refusal = refusal_of(&program, job);
     assert_eq!(refusal.details["why"], "cannot_decode");
     assert!(!format!("{refusal:?}").contains("secret"));
+
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = job_of(&program.act("three", "export.video", input).unwrap());
+    wait_for_start(&bench, 3);
+    let physics = crate::refusal::EngineRefusal::Physics;
+    bench.runner.send(RunEvent::Failed(physics.into()));
+    let refusal = refusal_of(&program, job);
+    assert_eq!(reason(&refusal), reasons::EXPORT_FAILED);
+    assert_eq!(refusal.details["why"], "physics");
+
+    // Пропавший исходник зовётся одинаково, заметил его помощник до работы или движок посреди неё. Имени файла здесь нет.
+    let lost = HelperFailure::MissingFiles(vec!["secret.mov".to_owned()]);
+    let gone = EngineError::SourceMissing("/home/anna/secret.mov".into());
+    for (number, failure) in [lost, (&gone).into()].into_iter().enumerate() {
+        let input = json!({ "path": target(&bench, "film.mp4") });
+        let action = program.act(&format!("lost {number}"), "export.video", input);
+        let job = job_of(&action.unwrap());
+        wait_for_start(&bench, 4 + number);
+        bench.runner.send(RunEvent::Failed(failure));
+        let refusal = refusal_of(&program, job);
+        assert_eq!(reason(&refusal), reasons::EXPORT_FAILED);
+        assert_eq!(refusal.details["why"], "file_missing");
+        assert!(!format!("{refusal:?}").contains("secret"));
+    }
 }
 
 /// Чем сорвалась работа.

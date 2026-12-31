@@ -11,7 +11,7 @@ pub trait Reckoning: Debug + Send + Sync {
 impl Timeline {
     /// Известно ли всё, что рисуется до момента `at`. Вложенный монтаж нужен весь: каким его куском покажут клип,
     /// решают скорость и обрезка.
-    pub(crate) fn is_known_until(&self, at: MediaTime) -> bool {
+    pub fn is_known_until(&self, at: MediaTime) -> bool {
         let own = self.reckoning.as_ref();
         if own.is_some_and(|own| !own.is_done_until(at)) {
             return false;

@@ -1,7 +1,9 @@
 //! Поток расчёта: берёт миры, считает их порциями и помнит недавние, чтобы правка не начинала всё с начала.
 use super::{
     answers::answer_all,
+    basis,
     cast::{Cast, Films, Troupe},
+    failure::{self, WorkError},
     films::{Shooting, Stock, Studio},
     keeping::Keeping,
     kept::{KeepPlace, KeepReport, KeptShelf, KeptStanding, KeptTape},
@@ -15,7 +17,7 @@ use crate::{
     model::{ids::ClipId, physics::Bodies},
     plan::{World, WorldMaker, track::PlaybackClip},
 };
-use media_engine::{Gpu, error::EngineError, playback::Wake, render::Glance};
+use media_engine::{Gpu, playback::Wake, render::Glance};
 use physics::{PhysicsError, Programs, Reel, Setup, Solver, Step};
 use std::{
     collections::{HashSet, VecDeque},
@@ -23,6 +25,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+use trace::Causes;
 
 /// Столько миров помнят, даже если их уже никто не показывает: отмена правки берёт готовое. Число ограничивает только
 /// память.
@@ -73,6 +76,7 @@ struct Order {
     kept: Option<Arc<KeptTape>>,
     /// Где искать похожий, если точного нет.
     shelf: KeptShelf,
+    causes: Causes,
 }
 
 impl SolidsWorks {
@@ -129,9 +133,15 @@ impl SolidsWorks {
 
     /// Тот же расчёт для снимка монтажа.
     pub fn maker(&self, stock: Stock) -> Arc<dyn WorldMaker> {
+        self.maker_because(stock, Causes::UNKNOWN)
+    }
+
+    /// То же, но журнал узнает, из-за чего мир понадобился.
+    pub fn maker_because(&self, stock: Stock, causes: Causes) -> Arc<dyn WorldMaker> {
         Arc::new(Maker {
             office: self.0.clone(),
             stock,
+            causes,
         })
     }
 }
@@ -145,15 +155,6 @@ impl Office {
         }
         self.shared.asked.notify_all();
     }
-}
-
-/// Почему расчёт не вышел.
-#[derive(Debug, thiserror::Error)]
-enum WorkError {
-    #[error(transparent)]
-    Physics(#[from] PhysicsError),
-    #[error(transparent)]
-    Engine(#[from] EngineError),
 }
 
 impl Drop for Office {
@@ -172,6 +173,7 @@ impl Drop for Office {
 struct Maker {
     office: Arc<Office>,
     stock: Stock,
+    causes: Causes,
 }
 
 impl WorldMaker for Maker {
@@ -183,13 +185,15 @@ impl WorldMaker for Maker {
         let same = desk.known.iter().position(|known| known.world == world);
         let course = match same.and_then(|place| desk.known.remove(place)) {
             Some(course) => {
+                basis::note_same_world(&self.causes);
                 journal::looked(Store::World, Sought::Found);
                 course
             }
             None => {
                 journal::looked(Store::World, Sought::Missed);
                 let course = Arc::new(Course::new(world));
-                let before = desk.known.iter().rev();
+                // Из равных `max_by_key` отдаёт последний, а нужен самый свежий мир: старые от нынешнего отличаются больше.
+                let before = desk.known.iter();
                 let before = before.max_by_key(|known| known.world.shared_with(&course.world));
                 let before = before.cloned();
                 if desk.is_closed {
@@ -201,6 +205,7 @@ impl WorldMaker for Maker {
                     before,
                     kept,
                     shelf: self.stock.shelves.physics.clone(),
+                    causes: self.causes,
                 });
                 course
             }
@@ -296,7 +301,8 @@ impl Shared {
             };
             let job = &mut running[next];
             let course = job.course.clone();
-            match job.advance(gpu, (&mut studio, &mut programs)) {
+            let outcome = failure::staged(&course);
+            match outcome.and_then(|()| job.advance(gpu, (&mut studio, &mut programs))) {
                 Ok(Pace::Goes) => {}
                 Ok(Pace::Done) => {
                     job.course.finish();
@@ -305,10 +311,9 @@ impl Shared {
                     job.is_done = true;
                 }
                 Err(error) => {
-                    // Клипы останутся там, где их отпустили: это лучше, чем плеер, который ждёт вечно.
-                    eprintln!("Физика не посчиталась: {error}");
+                    // Клипы останутся там, где их застал отказ: это лучше, чем плеер, который ждёт вечно.
                     job.tell(Some(WorldIs::Failed));
-                    job.course.give_up();
+                    failure::settle(&job.course, &error, &job.causes);
                     job.course.finish();
                     running.remove(next);
                 }
@@ -366,6 +371,7 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
                 before: (!is_lost).then(|| course.clone()),
                 kept: None,
                 shelf: KeptShelf::default(),
+                causes: Causes::UNKNOWN,
             }));
         }
     }
@@ -377,8 +383,7 @@ fn bring_back(curious: &[Arc<Course>], running: &mut Vec<Running>, gpu: &Gpu) {
             continue;
         }
         if let Err(error) = job.bring_back(gpu) {
-            eprintln!("Физика не вернула выброшенное: {error}");
-            job.course.give_up();
+            failure::settle(&job.course, &error, &job.causes);
         }
     }
 }
@@ -451,6 +456,8 @@ struct Running {
     before: Option<Arc<Course>>,
     kept: Option<Arc<KeptTape>>,
     shelf: KeptShelf,
+    /// Из-за чего мир понадобился: версия документа.
+    causes: Causes,
     stage: Stage,
     /// Сколько шагов отправлять за раз: зависит от того, сколько заняли прошлые.
     batch: usize,
@@ -493,6 +500,7 @@ impl Running {
             before: order.before,
             kept: order.kept,
             shelf: order.shelf,
+            causes: order.causes,
             stage: Stage::New,
             batch: 4,
             is_done: false,
@@ -688,16 +696,19 @@ impl Running {
         let layout = Arc::new(Layout::of(gpu, &cast, (first, last))?);
         let own = self.kept.take();
         if let Some(kept) = self.kept_for(own, &layout, &cast, &script) {
+            basis::settle_read(&self.course, &layout, &self.causes);
             self.course.begin_read(layout, kept);
             self.is_read = true;
             return Ok(None);
         }
-        let ready = self
-            .before
-            .take()
+        let before = self.before.take();
+        let ready = before
+            .as_ref()
             .and_then(|before| before.progress().reusable(&layout));
         let print_of = |number: usize| script.step(first + number as i64).print();
         let ready = ready.map(|ready| ready.until_differs((last - first) as usize, print_of));
+        let worlds = (&*self.course, before.as_deref());
+        basis::settle(worlds, &layout, ready.as_ref(), &self.causes);
         self.course.begin(layout, ready);
         let (done, start) = {
             let progress = self.course.progress();

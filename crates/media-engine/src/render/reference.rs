@@ -372,6 +372,7 @@ fn reference_speed() {
     soft_inside[0][0].effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("gaussian_blur", &[("radius", 8.0)]),
         masks: vec![circle(true)],
+        origin: None,
     }]);
     let titled = |title| vec![vec![layer(1, UHD, 0.0, 1.0, vec![])], vec![title]];
     for (name, size, tracks) in [

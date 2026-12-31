@@ -3,6 +3,7 @@
 use super::{
     catalog::{self, Recall, Subject},
     colour::{Picture, Space},
+    colour_path::ColourStep,
     fusion::{Chain, Parameters, Step, Value},
     geometry::MaskSpace,
     layers::blend_number,
@@ -76,7 +77,13 @@ pub(super) fn apply(
     effects: &[MaskedEffect],
     ground: &Ground,
 ) -> Result<()> {
-    for MaskedEffect { effect, masks } in effects {
+    for MaskedEffect {
+        effect,
+        masks,
+        origin,
+    } in effects
+    {
+        chain.belong_to(*origin);
         let mix = effect.mix();
         if mix <= 0.0 {
             continue;
@@ -178,6 +185,12 @@ pub(super) fn apply(
                 let before = chain.settle_as(tools.passes, tools.graph, Space::Grade)?;
                 let target = (&mut *tools.passes, &mut *tools.graph);
                 let bent = rippled(target, (flow, look), (before, size), &ground.space)?;
+                tools.passes.note(|| ColourStep::Worked {
+                    label: "Ripples".to_owned(),
+                    effect: *origin,
+                    takes: before.space.into(),
+                    gives: bent.space.into(),
+                });
                 chain.start_over(tools.graph, bent);
             }
             VideoEffect::SideBySide(members) => side_by_side(chain, tools, members, ground)?,
@@ -193,6 +206,7 @@ pub(super) fn apply(
             chain.push(tools.passes, tools.graph, step)?;
         }
     }
+    chain.belong_to(None);
     Ok(())
 }
 

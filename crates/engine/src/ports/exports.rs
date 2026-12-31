@@ -614,8 +614,10 @@ fn not_written(reason: &HelperFailure) -> Refusal {
         HelperFailure::Engine(EngineRefusal::FolderChanged) => {
             not_startable(&ExportValidationError::FolderChanged)
         }
-        HelperFailure::Engine(refusal) => failed().with("why", refusal.name()),
-        HelperFailure::Told(_) => failed(),
+        other => match other.name() {
+            Some(why) => failed().with("why", why),
+            None => failed(),
+        },
     }
 }
 

@@ -46,8 +46,8 @@ pub use orders::{Cursor, Orders, TimedStep};
 pub use property::{Id, Knob, KnobValue};
 pub use reference::{Machine, NoReference, input_cursor, linked_inputs};
 pub use score::{
-    Automation, Course, Hit, Note, NoteId, Notes, Pitch, PitchCourse, PlayedScore, Point, Ramp,
-    Score, ScoreError, Segment, SoundingNote, Strike, Strikes,
+    Automation, Course, Event, EventKind, Hit, Note, NoteId, Notes, Pitch, PitchCourse,
+    PlayedScore, Point, Ramp, Score, ScoreError, Segment, SoundingNote, Strike, Strikes,
 };
 pub use tempo::{Anchor, BEAT_PLACES, BarPlace, Beat, Meter, Tempo, TempoError, TempoMap};
 pub use time::{ProjectTime, SampleRate, TICKS_PER_SECOND, VideoRate};

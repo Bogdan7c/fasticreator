@@ -89,8 +89,9 @@ impl Bodies for TellsRide {
         None
     }
 
+    /// Кто о месте тел не знает, тот и не досчитал.
     fn is_ready_until(&self, _: Time) -> bool {
-        true
+        !matches!(self.0, Told::NotReady)
     }
 
     fn strikes_of(&self, _: ClipId, _: TimeRange) -> Vec<Strike> {

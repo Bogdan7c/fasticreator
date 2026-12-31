@@ -7,6 +7,7 @@ use crate::{
     error::{EngineError, Result},
     render::{
         colour::{Picture, Space},
+        colour_path::{ColourStep, Conversion, Development, SourceColour, note_steps},
         machine::Standing,
         passes::{Passes, TRANSPARENT, canvas},
     },
@@ -52,6 +53,8 @@ impl Extra {
 pub(in crate::render) struct Step {
     /// Подпись для профайлера.
     pub(super) label: &'static str,
+    /// Чья это работа: номер правки документа. `None` — шаг самого рисовальщика.
+    origin: Option<u64>,
     pub(super) shader: EffectShader,
     /// Картинки главной функции, кроме той, над которой работает цепочка.
     extras: Vec<Extra>,
@@ -63,6 +66,8 @@ pub(in crate::render) struct Step {
     time: Option<f32>,
     /// Память инструмента, если проход её читает.
     standing: Option<Arc<Standing>>,
+    /// Как проявлен кадр файла, если шаг его проявляет.
+    developed: Option<(SourceColour, Development)>,
 }
 
 impl Step {
@@ -73,6 +78,7 @@ impl Step {
     ) -> Self {
         Self {
             label,
+            origin: None,
             shader: shader.into(),
             extras: Vec::new(),
             parameters,
@@ -80,7 +86,22 @@ impl Step {
             cost: EffectCost::BUILT_IN,
             time: None,
             standing: None,
+            developed: None,
         }
+    }
+
+    /// Шаг проявляет кадр файла, и прочитан он вот так.
+    pub(in crate::render) const fn developing(
+        mut self,
+        source: SourceColour,
+        development: Development,
+    ) -> Self {
+        self.developed = Some((source, development));
+        self
+    }
+
+    pub(in crate::render) const fn developed(&self) -> Option<(SourceColour, Development)> {
+        self.developed
     }
 
     /// Цена эффекта, которому принадлежит шаг: дорогой проход рисуется частями.
@@ -111,6 +132,14 @@ impl Step {
     pub(in crate::render) fn recalling(mut self, standing: Arc<Standing>) -> Self {
         self.standing = Some(standing);
         self
+    }
+
+    pub(in crate::render) const fn label(&self) -> &'static str {
+        self.label
+    }
+
+    pub(in crate::render) const fn origin(&self) -> Option<u64> {
+        self.origin
     }
 
     pub(super) fn recalls(&self) -> Option<&Arc<Effect>> {
@@ -146,6 +175,8 @@ pub(in crate::render) struct Chain {
     head_start: f64,
     /// Доля пройденного пути, если цепочка — переход.
     progress: f32,
+    /// Правка, которой принадлежат следующие шаги.
+    origin: Option<u64>,
     /// Шаги, которые ещё не нарисованы и поместятся в один проход.
     steps: Vec<Step>,
     /// Эффекты, которые применить не удалось: картинка без них лучше чёрного экрана.
@@ -163,6 +194,7 @@ impl Chain {
             picture: Some(picture),
             picture_size: size,
             size,
+            origin: None,
             steps: Vec::new(),
             failures: Vec::new(),
         }
@@ -179,6 +211,7 @@ impl Chain {
             picture: None,
             picture_size: size,
             size,
+            origin: None,
             steps: vec![first],
             failures: Vec::new(),
         }
@@ -220,6 +253,11 @@ impl Chain {
         self.head_start = head_start.as_secs_f64();
     }
 
+    /// Следующие шаги делает эта правка документа.
+    pub(in crate::render) const fn belong_to(&mut self, effect: Option<u64>) {
+        self.origin = effect;
+    }
+
     /// Размер картинки, которую получит следующий шаг.
     pub(in crate::render) fn reached_size(&self) -> PixelSize {
         let last = self.steps.last();
@@ -253,7 +291,7 @@ impl Chain {
         graph: &mut Graph,
         space: Space,
     ) -> Result<Picture> {
-        self.draw(passes, graph, Some(space))?;
+        self.draw(passes, graph, Some((space, Conversion::MixNeeds)))?;
         self.drawn()
     }
 
@@ -283,6 +321,7 @@ impl Chain {
                 *picture = converted(passes, graph, *picture, *space)?;
             }
         }
+        step.origin = step.origin.or(self.origin);
         step.time = signature
             .moves
             .then_some((self.time + self.head_start) as f32);
@@ -295,7 +334,8 @@ impl Chain {
         let taken: usize = 1 + self.steps.iter().map(|old| old.extras.len()).sum::<usize>();
         if signature.reads == Reads::Area {
             // Картинка сразу готовится в нужном виде: переводить каждую выборку вышло бы дороже.
-            self.draw(passes, graph, signature.takes)?;
+            let wanted = signature.takes;
+            self.draw(passes, graph, wanted.map(|it| (it, Conversion::StepNeeds)))?;
         } else if disagrees
             || step.standing.is_some()
             || self.steps.iter().any(|old| old.standing.is_some())
@@ -323,15 +363,22 @@ impl Chain {
             // Растягивать надо свет: растянутый сигнал экрана искажает плавные края.
             self.draw(passes, graph, None)?;
         }
-        self.draw(passes, graph, Some(Space::Screen))?;
+        let canvas = Some((Space::Screen, Conversion::CanvasNeeds));
+        self.draw(passes, graph, canvas)?;
         if self.picture_size != self.size {
             self.convert(passes, graph, Space::Screen)?;
         }
         Ok((self.drawn()?.image, self.failures))
     }
 
-    /// `end` — в каком виде нужен результат; `None` — всё равно.
-    fn draw(&mut self, passes: &mut Passes, graph: &mut Graph, end: Option<Space>) -> Result<()> {
+    /// `wanted` — в каком виде и зачем нужен результат; `None` — всё равно.
+    fn draw(
+        &mut self,
+        passes: &mut Passes,
+        graph: &mut Graph,
+        wanted: Option<(Space, Conversion)>,
+    ) -> Result<()> {
+        let end = wanted.map(|(space, _)| space);
         let steps = std::mem::take(&mut self.steps);
         let whole = Section {
             start: self.space(),
@@ -341,6 +388,7 @@ impl Chain {
         if steps.len() > 1
             && let Some(program) = passes.fused(whole)
         {
+            note_steps(passes, self.space(), &steps, wanted);
             self.run(graph, &program, &steps);
             return Ok(());
         }
@@ -352,15 +400,28 @@ impl Chain {
                 end: end.filter(|_| index + 1 == steps.len()),
             };
             match passes.single(alone) {
-                Ok(program) => self.run(graph, &program, alone.steps),
+                Ok(program) => {
+                    let wanted = wanted.filter(|_| alone.end.is_some());
+                    note_steps(passes, alone.start, alone.steps, wanted);
+                    self.run(graph, &program, alone.steps);
+                }
                 // Не проявился сам источник: показывать нечего.
                 Err(error) if self.picture.is_none() => return Err(error.into()),
-                Err(error) => self.fail(error.into()),
+                Err(error) => {
+                    passes.note(|| ColourStep::Failed {
+                        label: step.label.to_owned(),
+                        effect: step.origin,
+                    });
+                    self.fail(error.into());
+                }
             }
         }
         // Последний эффект не получился, или рисовать было нечего.
         match (self.space(), end) {
-            (Some(space), Some(wanted)) if space != wanted => self.convert(passes, graph, wanted),
+            (Some(space), Some(end)) if space != end => {
+                note_steps(passes, Some(space), &[], wanted);
+                self.convert(passes, graph, end)
+            }
             _ => Ok(()),
         }
     }
