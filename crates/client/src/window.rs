@@ -6,7 +6,9 @@
 use crate::{Client, Error};
 use protocol::{
     DocumentState, Place, Read, VariantId,
-    window::{PlayerPlay, PlayerSeek, PointAt, PointTarget, WindowState},
+    window::{
+        PlayerPlay, PlayerSeek, PointAt, PointTarget, RecordVoice, VoiceRecordingState, WindowState,
+    },
 };
 
 impl Client {
@@ -15,8 +17,12 @@ impl Client {
     /// О переменах рассказывает подписка на [`Topic::Playback`](protocol::Topic::Playback): событие
     /// [`WindowChanged`](protocol::EventBody::WindowChanged).
     pub fn window(&self) -> Result<WindowState, Error> {
+        self.read_window("window.state")
+    }
+
+    fn read_window<Told: serde::de::DeserializeOwned>(&self, query: &str) -> Result<Told, Error> {
         let page = self.read(Read {
-            query: "window.state".to_owned(),
+            query: query.to_owned(),
             input: protocol::Value::Null,
             place: Place::root(VariantId::MAIN),
             state: DocumentState::Confirmed,
@@ -60,5 +66,20 @@ impl Client {
             version: None,
         };
         self.act_on("player.seek", &seek)
+    }
+
+    /// Начинает запись голоса с места, где стоит плейхед. Человек видит, кто включил микрофон, и обрывает запись, когда захочет.
+    pub fn record_voice(&self) -> Result<(), Error> {
+        self.act_on("voice.record", &RecordVoice::default())
+    }
+
+    /// Заканчивает запись, начатую программой: сказанное встаёт на монтаж, а отсчёт отменяется.
+    pub fn stop_voice(&self) -> Result<(), Error> {
+        self.act_on("voice.stop", &protocol::NoInput {})
+    }
+
+    /// Как идёт запись, слышно ли микрофон и чем кончилась прошлая.
+    pub fn voice_recording(&self) -> Result<VoiceRecordingState, Error> {
+        self.read_window("voice.recording")
     }
 }

@@ -2,12 +2,15 @@
 //!
 //! Файлы читаются разное время, и первая просьба кончается порой после второй. Картинку клип получает от последней, а поздний ответ прежней остаётся источником в библиотеке.
 //! То же, если за это время картинку выбрали рукой: свежее решение человека важнее того, о чём он просил раньше.
-use crate::model::{
-    ids::ClipId,
-    project::{Project, SequenceId},
-    simulation::ParticlePicture,
+use crate::{
+    model::{
+        ids::ClipId,
+        project::{Project, SequenceId},
+        simulation::ParticlePicture,
+    },
+    session::works::craft::{Asking, RequestNumber},
 };
-use kernel::{Asked, Frozen};
+use kernel::Frozen;
 use protocol::{ClientId, OperationId, VariantId};
 use std::{
     collections::HashMap,
@@ -17,9 +20,11 @@ use std::{
 /// Чья это просьба. Повторить её под тем же именем — не попросить заново.
 type Request = (ClientId, OperationId);
 
-/// Кто последним просил картинку для каждого клипа каждой ветки. Копия — та же самая память.
+/// Кто последним просил картинку для каждого клипа каждой ветки. Последний — кого позже приняли, а не чью просьбу позже составили. Копия — та же самая память.
 #[derive(Clone, Default)]
-pub(super) struct Wishes(Arc<Mutex<HashMap<(VariantId, ClipId), Request>>>);
+pub(super) struct Wishes(Arc<Mutex<Latest>>);
+
+type Latest = HashMap<(VariantId, ClipId), (RequestNumber, Request)>;
 
 /// Просьба дать клипу картинку.
 #[derive(Clone)]
@@ -44,13 +49,19 @@ fn picture_of(document: &Project, sequence: SequenceId, clip: ClipId) -> Option<
 impl Wishes {
     pub fn wish(
         &self,
-        asked: &Asked,
+        asking: &Asking<'_>,
         frozen: &Frozen,
         (clip, sequence): (ClipId, SequenceId),
     ) -> Wish {
-        let request = (asked.client, asked.operation.clone());
+        let request = (asking.asked.client, asking.asked.operation.clone());
         let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        latest.insert((frozen.variant, clip), request.clone());
+        let own = (asking.number, request.clone());
+        let last = latest
+            .entry((frozen.variant, clip))
+            .or_insert_with(|| own.clone());
+        if last.0 < own.0 {
+            *last = own;
+        }
         Wish {
             wishes: self.clone(),
             request,
@@ -67,7 +78,8 @@ impl Wish {
     pub fn is_in_force(&self, document: &Project) -> bool {
         let is_last = {
             let latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
-            latest.get(&(self.variant, self.clip)) == Some(&self.request)
+            let last = latest.get(&(self.variant, self.clip));
+            last.is_some_and(|(_, request)| *request == self.request)
         };
         is_last && picture_of(document, self.sequence, self.clip) == self.before
     }

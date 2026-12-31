@@ -290,6 +290,8 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
+    voice_end: Option<protocol::window::VoiceRecordingEnd>,
     /// Движение, которое сейчас ведут рукой.
     hand: record_desk::Hand,
     #[cfg(test)]
@@ -751,6 +753,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            voice_end: None,
             hand: record_desk::Hand::default(),
             #[cfg(test)]
             fake_microphone: services.fake_microphone,
@@ -909,6 +912,7 @@ impl EditorApp {
         self.aim.forget_project();
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
+        self.voice_end = None;
         self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.

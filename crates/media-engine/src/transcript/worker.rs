@@ -43,6 +43,19 @@ pub struct Sign {
     pub is_alive: bool,
 }
 
+/// Чьё сейчас дело. Выдаёт это хозяин ([`Hearing::begin`]), и с каждым следующим прежнее теряет силу: руку могли заменить, пока её держал мёртвый диск, а проект — сменить. Очнувшись,
+/// она не вправе ни просить, ни слушать, ни менять то, что о речи известно.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListeningTurn(u64);
+
+/// Расслышанное и то, всё ли это, одного и того же мига. Спрошенные врозь, они расходятся: последнюю реплику дослушивают как раз между двумя вопросами.
+#[derive(Clone, Default)]
+pub struct HeardSpeech {
+    pub transcripts: Transcripts,
+    /// `None`: ничего не заказано.
+    pub progress: Option<SpeechProgress>,
+}
+
 /// Как идёт распознавание заказа.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpeechProgress {
@@ -84,7 +97,7 @@ struct State {
     order: Option<Order>,
     /// Каким увидели каждый файл заказа. Всё, что о файле известно, известно об этом.
     files: HashMap<PathBuf, SeenFile>,
-    /// Который по счёту слушатель сейчас за делом. Прежний мог зависнуть на диске: когда он вернётся, дело уже не его.
+    /// У кого сейчас дело: [`ListeningTurn`].
     turn: u64,
     /// Меняется вместе с моделью: по ней задание узнаёт, что его ответов больше не ждут.
     epoch: u64,
@@ -223,25 +236,50 @@ pub struct ListeningMeans<'a> {
 pub struct Hearing(Arc<Shared>);
 
 impl Hearing {
-    /// Слушает заказанное, пока не станет известно всё, и возвращается. `watch` слышит о ходе дела много раз в секунду и отвечает, продолжать ли. Велели бросить —
+    /// Дело начинает новый слушатель, а прежний его теряет. Куски, которые тот унёс с собой, уже не вернутся, и берут их заново.
+    pub fn begin(&self) -> ListeningTurn {
+        let mut state = self.0.lock();
+        state.turn += 1;
+        state.abandon();
+        self.0.changed.notify_all();
+        ListeningTurn(state.turn)
+    }
+
+    /// У кого дело сейчас.
+    #[cfg(test)]
+    pub(super) fn turn_now(&self) -> ListeningTurn {
+        ListeningTurn(self.0.lock().turn)
+    }
+
+    /// Слушает заказанное, пока не станет известно всё, и возвращается. `false` — дело тем временем отдали другому. `watch` слышит о ходе дела много раз в секунду и отвечает, продолжать ли. Велели бросить —
     /// недослушанные куски забываются, а услышанное ложится на диск. Сменить заказ можно и так: бросить, попросить о другом и слушать снова.
     ///
-    /// Слушает кто-то один: второй разобрал бы ту же очередь.
-    pub fn listen(&self, means: &ListeningMeans<'_>, watch: &mut dyn FnMut(Sign) -> bool) {
-        Worker::new(Arc::clone(&self.0), means).run(watch);
+    pub fn listen(
+        &self,
+        turn: ListeningTurn,
+        means: &ListeningMeans<'_>,
+        watch: &mut dyn FnMut(Sign) -> bool,
+    ) -> bool {
+        Worker::new(Arc::clone(&self.0), turn, means).run(watch)
     }
 
     /// Говорит, что нужно теперь; прежние просьбы забываются. Уже услышанное остаётся, пока не
     /// сменится модель или сам файл. После неудачи заказ, даже прежний, пробует снова.
     ///
-    /// `files` — какими файлы заказа увидели перед этим: на диск здесь не ходят, под замком он держал бы и тех, кто только читает.
+    /// `files` — какими файлы заказа увидели перед этим: на диск здесь не ходят, под замком он держал бы и тех, кто только читает. `false` — дело уже у другого, и ничего не
+    /// изменилось.
+    #[must_use = "отказ значит, что дело больше не у того, кто просит"]
     pub fn want(
         &self,
+        turn: ListeningTurn,
         listener: Listener,
         (needs, files): (Vec<SpeechNeed>, Vec<SeenFile>),
         reach: Reach,
-    ) {
+    ) -> bool {
         let mut state = self.0.lock();
+        if state.turn != turn.0 {
+            return false;
+        }
         let is_new = |file: &SeenFile| state.files.get(file.path()) != Some(file);
         let has_new_files = files.iter().any(is_new);
         state.see(files);
@@ -251,7 +289,7 @@ impl Hearing {
                 order.listener == listener && order.needs == needs && order.reach == reach
             });
         if is_known && state.failed.is_empty() && state.broken.is_none() {
-            return;
+            return true;
         }
         let is_same_model = previous.is_some_and(|order| {
             let old = &order.listener;
@@ -283,11 +321,13 @@ impl Hearing {
             places,
         });
         self.0.changed.notify_all();
+        true
     }
 
-    /// Текст больше не нужен: работа останавливается на полуслове.
+    /// Текст больше не нужен: работа останавливается на полуслове, и дела нет ни у кого.
     pub fn stop(&self) {
         let mut state = self.0.lock();
+        state.turn += 1;
         if state.order.take().is_some() {
             state.start_over();
             self.0.changed.notify_all();
@@ -301,6 +341,15 @@ impl Hearing {
     /// `None`: ничего не заказано.
     pub fn progress(&self) -> Option<SpeechProgress> {
         self.0.lock().progress()
+    }
+
+    /// То и другое разом.
+    pub fn heard(&self) -> HeardSpeech {
+        let state = self.0.lock();
+        HeardSpeech {
+            transcripts: state.transcripts.clone(),
+            progress: state.progress(),
+        }
     }
 }
 
@@ -341,25 +390,25 @@ struct Worker<'a> {
 }
 
 impl<'a> Worker<'a> {
-    fn new(shared: Arc<Shared>, means: &'a ListeningMeans<'a>) -> Self {
-        let turn = {
-            let mut state = shared.lock();
-            state.turn += 1;
-            // Куски, которые прежний слушатель унёс с собой, уже не вернутся.
-            state.abandon();
-            state.turn
-        };
+    fn new(shared: Arc<Shared>, turn: ListeningTurn, means: &'a ListeningMeans<'a>) -> Self {
         Self {
             shared,
             means,
-            turn,
+            turn: turn.0,
             ticket: None,
             heard_from: (0, Instant::now()),
         }
     }
 
-    fn run(mut self, watch: &mut dyn FnMut(Sign) -> bool) {
-        while watch(self.sign()) {
+    /// Всё, что меняют, меняют отсюда. `None` — дело уже у другого, и трогать там больше нечего.
+    fn own(&self) -> Option<MutexGuard<'_, State>> {
+        let state = self.shared.lock();
+        (state.turn == self.turn).then_some(state)
+    }
+
+    /// `false` — дело тем временем отдали другому.
+    fn run(mut self, watch: &mut dyn FnMut(Sign) -> bool) -> bool {
+        while self.own().is_some() && watch(self.sign()) {
             match self.next_task() {
                 Task::Save(place) => self.save(place),
                 Task::Prepare(place) => self.prepare(place, watch),
@@ -369,16 +418,14 @@ impl<'a> Worker<'a> {
             }
         }
         self.leave();
+        self.own().is_some()
     }
 
     /// Куски, которые сеть унесла с собой, уже не вернутся, а услышанное не должно пропасть.
     fn leave(&mut self) {
         self.ticket = None;
         let finished = {
-            let mut state = self.shared.lock();
-            if state.turn != self.turn {
-                return;
-            }
+            let Some(mut state) = self.own() else { return };
             state.abandon();
             std::mem::take(&mut state.finished)
         };
@@ -470,7 +517,8 @@ impl<'a> Worker<'a> {
         // Когда заказывали, файла могло и не быть на месте.
         let seen = seen.map_or_else(|| SeenFile::of(&place.0), Ok);
         let found = seen.and_then(|file| {
-            self.shared.lock().see(vec![file.clone()]);
+            let own = self.own();
+            own.ok_or(EngineError::Cancelled)?.see(vec![file.clone()]);
             let folder = TextFolder::seen(&file, &listener);
             let known = folder.read(place.1);
             if reach == Reach::Stored {
@@ -498,7 +546,7 @@ impl<'a> Worker<'a> {
             let spoken = known.unwrap_or_default();
             Ok(Prepared::Sound { pieces, spoken })
         });
-        let mut state = self.shared.lock();
+        let Some(mut state) = self.own() else { return };
         state.news += 1;
         if state.epoch != epoch {
             return;
@@ -542,11 +590,13 @@ impl<'a> Worker<'a> {
         let neural = match (self.means.network)() {
             Ok(neural) => neural,
             Err(error) => {
-                self.shared.lock().broken = Some(error);
+                if let Some(mut state) = self.own() {
+                    state.broken = Some(error);
+                }
                 return;
             }
         };
-        let state = self.shared.lock();
+        let Some(state) = self.own() else { return };
         let Some(order) = &state.order else { return };
         let ear = Ear {
             shared: self.shared.clone(),
@@ -557,7 +607,9 @@ impl<'a> Worker<'a> {
             words: order.listener.words.clone(),
         };
         let job = Transcribe::new(folders, ear);
-        self.ticket = Some((neural.run(Urgency::Background, job), state.epoch));
+        let ticket = (neural.run(Urgency::Background, job), state.epoch);
+        drop(state);
+        self.ticket = Some(ticket);
     }
 
     /// Смотрит, не закончила ли сеть.
@@ -567,7 +619,7 @@ impl<'a> Worker<'a> {
         };
         self.ticket = None;
         if let Err(error) = outcome {
-            let mut state = self.shared.lock();
+            let Some(mut state) = self.own() else { return };
             // Куски, которые сеть унесла с собой, уже не вернутся.
             state.open.clear();
             state.queue.clear();
@@ -604,7 +656,12 @@ impl<'a> Worker<'a> {
         };
         match self.write(&folder, place.1, &spoken) {
             Ok(true) => {}
-            Ok(false) => self.shared.lock().finished.push(place),
+            // Дело уже у другого — запишет он: участок остался и у него.
+            Ok(false) => {
+                if let Some(mut state) = self.own() {
+                    state.finished.push(place);
+                }
+            }
             // Текст виден и без этого, просто в следующий раз его придётся услышать снова.
             Err(error) => eprintln!("Текст {} не сохранён: {error}", place.0.display()),
         }
@@ -823,7 +880,7 @@ mod tests {
                 true
             },
         };
-        let mut worker = Worker::new(Arc::clone(&hearing.0), &means);
+        let mut worker = Worker::new(Arc::clone(&hearing.0), hearing.turn_now(), &means);
         assert!(worker.sign().is_alive);
         worker.heard_from.1 = Instant::now().checked_sub(BUSY_FOR).unwrap();
         assert!(!worker.sign().is_alive);
@@ -843,7 +900,7 @@ mod tests {
                 true
             },
         };
-        let mut worker = Worker::new(Arc::clone(&hearing.0), &means);
+        let mut worker = Worker::new(Arc::clone(&hearing.0), hearing.turn_now(), &means);
         let place = (PathBuf::from("talk.wav"), Section(0));
         let open = Open {
             pieces: 2,
@@ -869,6 +926,65 @@ mod tests {
         assert!(worker.sign().is_alive);
     }
 
+    /// Дело отдали другому, пока прежний слушатель висел на диске. Очнувшись, он не просит, не слушает и не трогает того, что заказал новый.
+    #[test]
+    fn a_former_listener_touches_nothing() {
+        let hearing = Hearing::default();
+        let network = || Err(EngineError::Neural("видеокарты нет".into()));
+        let means = ListeningMeans {
+            network: &network,
+            on_shelf: &|write| {
+                write();
+                true
+            },
+        };
+        let need = |end| SpeechNeed {
+            source: "/nonexistent/talk.wav".into(),
+            start: MediaTime::ZERO,
+            end: MediaTime::from_secs_f64(end),
+            focus: MediaTime::ZERO,
+        };
+        let listener = Listener {
+            model: "tiny".into(),
+            files: PathBuf::new(),
+            words: None,
+            shelf: PathBuf::new(),
+        };
+        let want = |turn, end| {
+            let order = (vec![need(end)], Vec::new());
+            hearing.want(turn, listener.clone(), order, Reach::Everything)
+        };
+        let former = hearing.begin();
+        assert!(want(former, 5.0));
+        let present = hearing.begin();
+        assert!(want(present, 90.0));
+        let place = (PathBuf::from("/nonexistent/talk.wav"), Section(0));
+        let open = Open {
+            pieces: 2,
+            taken: 1,
+            heard: 1,
+            spoken: Vec::new(),
+        };
+        hearing.0.lock().open.insert(place.clone(), open);
+        let seen = |hearing: &Hearing| {
+            let state = hearing.0.lock();
+            let places = state.order.as_ref().unwrap().places.len();
+            (state.epoch, places, state.open.contains_key(&place))
+        };
+        let before = seen(&hearing);
+        assert!(!want(former, 5.0), "прежнему отказывают");
+        let mut asked = 0;
+        let is_ours = hearing.listen(former, &means, &mut |_| {
+            asked += 1;
+            true
+        });
+        assert!(!is_ours && asked == 0);
+        assert_eq!(seen(&hearing), before);
+        // Проект сменили: дела нет ни у кого.
+        hearing.stop();
+        assert!(!want(present, 90.0) && hearing.progress().is_none());
+    }
+
     /// Участок дослушали, а файл тем временем заменили. Текст ложится под именем той записи, в которой его услышали, а о новой не говорит ничего.
     #[test]
     fn a_heard_section_is_kept_for_the_file_it_was_heard_in() {
@@ -890,7 +1006,13 @@ mod tests {
             focus: MediaTime::ZERO,
         };
         let files = vec![SeenFile::of(&source).unwrap()];
-        hearing.want(listener.clone(), (vec![need], files), Reach::Everything);
+        let turn = hearing.begin();
+        assert!(hearing.want(
+            turn,
+            listener.clone(),
+            (vec![need], files),
+            Reach::Everything
+        ));
         let former = TextFolder::of(&source, &listener).unwrap();
         let place = (source.clone(), Section(0));
         let open = Open {
@@ -931,7 +1053,7 @@ mod tests {
                 true
             },
         };
-        hearing.listen(&means, &mut |_| false);
+        hearing.listen(turn, &means, &mut |_| false);
         let now = TextFolder::of(&source, &listener).unwrap();
         assert_eq!(now.read(Section(0)), None, "чужой текст у новой записи");
         let kept = former.read(Section(0)).unwrap();
@@ -948,8 +1070,8 @@ mod tests {
             network: &network,
             on_shelf: &|_| false,
         };
-        let mut former = Worker::new(Arc::clone(&hearing.0), &means);
-        let mut next = Worker::new(Arc::clone(&hearing.0), &means);
+        let mut former = Worker::new(Arc::clone(&hearing.0), hearing.begin(), &means);
+        let mut next = Worker::new(Arc::clone(&hearing.0), hearing.begin(), &means);
         let place = (PathBuf::from("/talk.wav"), Section(0));
         let epoch = {
             let mut state = hearing.0.lock();

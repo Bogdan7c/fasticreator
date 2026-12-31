@@ -5,40 +5,40 @@
 use crate::{
     engine::speech::{SpeechListening, SpeechMaterial, speech_print},
     model::ids::MediaId,
-    session::works::Afresh,
+    session::works::{Afresh, craft::RequestNumber},
     spoken::gaps::GapRules,
 };
 use kernel::{Frozen, ProjectTurn};
 use media_engine::{
     SeenFile,
-    transcript::{Listener, Reach, SpeechNeed, SpeechProgress, Transcripts},
+    transcript::{
+        HeardSpeech, Listener, ListeningTurn, Reach, SpeechNeed, SpeechProgress, Transcripts,
+    },
 };
 use protocol::{Refusal, VariantId};
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-/// Чьё это слово: какого проекта и какой по счёту просьбы. Номер растёт на всю программу, поэтому видно, что сказали раньше: слушать или перестать. По нему и решают,
+/// Чьё это слово: какого проекта и какой по счёту просьбы. Номер растёт на всю программу и выдан, когда просьбу приняли, поэтому видно, что сказали раньше: слушать или перестать. По нему и решают,
 /// вправе ли работа ещё что-нибудь здесь менять, — а она бывает и из прежнего проекта, и из тех, что давно велели бросить.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Talk {
     project: ProjectTurn,
-    number: u64,
+    number: RequestNumber,
 }
 
 impl Talk {
-    /// Новое слово: берут его в тот миг, когда просят, а не когда дошла очередь.
-    pub(super) fn begin(project: ProjectTurn) -> Self {
-        static LAST: AtomicU64 = AtomicU64::new(0);
-        Self {
-            project,
-            number: LAST.fetch_add(1, Ordering::Relaxed) + 1,
-        }
+    /// Слово того, кто просит.
+    pub(super) const fn of(project: ProjectTurn, number: RequestNumber) -> Self {
+        Self { project, number }
+    }
+
+    /// Слово самой службы: берётся она за дело сейчас.
+    fn begin(project: ProjectTurn) -> Self {
+        Self::of(project, RequestNumber::next())
     }
 }
 
@@ -102,14 +102,14 @@ struct Known {
     /// Слово, с которым служба берётся за дело сама: по нему работу узнают и помнят. Новое — вместе с решением, что всё известно, и когда велели перестать.
     ahead: Option<Talk>,
     /// Все слова не позже этого велели забыть.
-    stopped: u64,
+    stopped: RequestNumber,
     /// Чего хотят сейчас. `None` — ничего.
     asked: Option<Asked>,
     /// Для чего всё уже известно.
     settled: Option<Asked>,
     refusal: Option<Refusal>,
-    /// Сколько просьб слушать сейчас исполняют. Пока такая идёт, сама служба за то же самое не берётся.
-    in_hands: usize,
+    /// Просьбы слушать, которые сейчас исполняют в этом проекте. Пока такая идёт, сама служба за то же самое не берётся.
+    in_hands: HashSet<RequestNumber>,
     files: u64,
     material: Option<SpeechMaterial>,
     lost: Arc<HashSet<MediaId>>,
@@ -155,11 +155,6 @@ impl Speech {
         &*self.0.ear
     }
 
-    /// Всё, что уже расслышано в файлах.
-    pub fn transcripts(&self) -> Transcripts {
-        self.0.ear.transcripts()
-    }
-
     /// Как идёт дело. `None` — ничего и не просили.
     pub fn progress(&self) -> Option<SpeechProgress> {
         self.0.ear.progress()
@@ -178,7 +173,7 @@ impl Speech {
     /// Идёт ли дело: есть чего хотеть, и ещё не всё известно.
     pub fn is_working(&self) -> bool {
         let known = self.known();
-        known.in_hands > 0
+        !known.in_hands.is_empty()
             || known.asked.is_some() && known.refusal.is_none() && !known.is_settled()
     }
 
@@ -192,20 +187,30 @@ impl Speech {
         self.known().material
     }
 
-    /// Расслышано ли всё, что звучит в этой версии ветки. Готовое для прежней версии о новой не говорит: то, чего в ней ещё не слушали, выглядело бы тишиной. `print` — примета
+    /// Что расслышано и всё ли это для такой версии ветки. Готовое для прежней версии о новой не говорит: то, чего в ней ещё не слушали, выглядело бы тишиной. `print` — примета
     /// монтажа ([`speech_print`]), `heard` — сколько известно о громкости.
-    pub fn has_heard(
+    pub fn look(
         &self,
         project: ProjectTurn,
         (variant, print): (VariantId, u64),
         heard: u64,
-    ) -> bool {
+    ) -> SpeechLook {
+        // Под одним замком: кто за делом, для чего уже всё известно и сам текст.
         let known = self.known();
+        let HeardSpeech {
+            transcripts,
+            progress,
+        } = self.0.ear.heard();
         let settled = known.settled.as_ref().map(|settled| &settled.view);
-        known.project == Some(project)
+        let is_whole = known.project == Some(project)
             && settled
                 .is_some_and(|view| view.heard == heard && view.prints.contains(&(variant, print)))
-            && matches!(self.0.ear.progress(), Some(SpeechProgress::Ready))
+            && progress == Some(SpeechProgress::Ready);
+        SpeechLook {
+            transcripts,
+            lost: Arc::clone(&known.lost),
+            is_whole,
+        }
     }
 
     /// Правила пауз из настроек.
@@ -214,6 +219,7 @@ impl Speech {
     }
 
     /// Файлы, которых не было на месте, когда слушали.
+    #[cfg(test)]
     pub(in crate::session) fn lost(&self) -> Arc<HashSet<MediaId>> {
         Arc::clone(&self.known().lost)
     }
@@ -253,7 +259,7 @@ impl Speech {
             }
         };
         known.wants(view, reach);
-        if known.refusal.is_some() || known.in_hands > 0 || known.is_settled() {
+        if known.refusal.is_some() || !known.in_hands.is_empty() || known.is_settled() {
             return None;
         }
         Some(*known.ahead.get_or_insert_with(|| Talk::begin(project)))
@@ -266,7 +272,6 @@ impl Speech {
         self.0.ear.stop();
         *known = Known {
             project: Some(project),
-            in_hands: known.in_hands,
             stopped: known.stopped,
             ..Known::default()
         };
@@ -285,7 +290,7 @@ impl Speech {
         // Просьба — это всегда и новая попытка, даже если просят о том же.
         known.settled = None;
         known.wants(view, Reach::Everything);
-        known.in_hands += 1;
+        known.in_hands.insert(talk.number);
         drop(known);
         // Пока просьба ждала очереди, монтаж мог уйти вперёд: службу спросят, что в нём сейчас.
         self.0.services.ask_again();
@@ -340,20 +345,34 @@ impl Speech {
         is_new.then(|| asked.clone())
     }
 
-    /// Говорит слуху, что ему слушать, и запоминает, что при этом увидели. `false` — слово уже не в силе, и ничего не изменилось: ни здесь, ни у слуха.
-    pub(super) fn orders(&self, talk: Talk, asked: &Asked, order: SpeechOrder) -> bool {
+    /// Отдаёт дело тому, кто пришёл с этим словом. Прежний, если он ещё где-то висит, его теряет. `None` — слово уже не в силе.
+    pub(super) fn takes_over(&self, talk: Talk) -> Option<ListeningTurn> {
+        let known = self.known();
+        known.obeys(talk).then(|| self.0.ear.begin())
+    }
+
+    /// Говорит слуху, что ему слушать, и запоминает, что при этом увидели. `false` — слово уже не в силе или дело у другого, и ничего не изменилось: ни здесь, ни у слуха. Дальше
+    /// тому, кто просил, делать нечего.
+    #[must_use = "отказ — конец того, кто просил"]
+    pub(super) fn orders(
+        &self,
+        (talk, turn): (Talk, ListeningTurn),
+        asked: &Asked,
+        order: SpeechOrder,
+    ) -> bool {
         let mut known = self.known();
-        if !known.obeys(talk) {
-            return false;
-        }
-        known.material = Some(order.material);
-        known.lost = Arc::new(order.lost);
         // Под тем же замком, под которым меняют проект: иначе между вопросом и заказом его успели бы сменить.
         let listener = asked.view.listener.clone();
-        self.0
-            .ear
-            .want(listener, (order.needs, order.files), asked.reach);
-        true
+        let is_taken = known.obeys(talk)
+            && self
+                .0
+                .ear
+                .want(turn, listener, (order.needs, order.files), asked.reach);
+        if is_taken {
+            known.material = Some(order.material);
+            known.lost = Arc::new(order.lost);
+        }
+        is_taken
     }
 
     /// Больше узнать нечего. Решают это под тем же замком, под которым просят о другом: иначе просьба, пришедшая в этот миг, пропала бы.
@@ -372,6 +391,15 @@ impl Speech {
         known.refusal.clone_from(&why);
         why.map_or(Settled::Done, Settled::Failed)
     }
+}
+
+/// Речь глазами того, кто читает: всё здесь — одного и того же мига.
+pub struct SpeechLook {
+    pub transcripts: Transcripts,
+    /// Файлы, которых не было на месте, когда слушали.
+    pub(super) lost: Arc<HashSet<MediaId>>,
+    /// Расслышано ли всё, что звучит в той версии ветки, о которой спросили.
+    pub is_whole: bool,
 }
 
 /// Что слушать и что увидели, пока это выясняли.
@@ -447,7 +475,7 @@ impl InHands<'_> {
 impl Drop for InHands<'_> {
     fn drop(&mut self) {
         let mut known = self.speech.known();
-        known.in_hands = known.in_hands.saturating_sub(1);
+        known.in_hands.remove(&self.talk.number);
     }
 }
 
@@ -484,6 +512,7 @@ mod tests {
         let talk = Talk::begin(host.project_turn());
         let in_hands = speech.begin(talk, view(&host)).unwrap();
         let former = speech.news(talk, None).unwrap();
+        let turn = speech.takes_over(talk).unwrap();
 
         host.open(Opened::new(film)).unwrap();
         let rules = crate::session::works::fake::settings().now().media.gaps;
@@ -502,7 +531,8 @@ mod tests {
             material: SpeechMaterial::OnlyMusic,
             lost: HashSet::new(),
         };
-        assert!(!speech.orders(talk, &former, order));
+        assert!(speech.takes_over(talk).is_none());
+        assert!(!speech.orders((talk, turn), &former, order));
         assert!(speech.material().is_none() && ear.state().wanted.is_empty());
         in_hands.has_failed(&refusal);
         assert!(speech.refusal().is_none());

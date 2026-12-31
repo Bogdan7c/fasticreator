@@ -42,7 +42,7 @@ use known::{Asked, InHands, Settled, SpeechOrder, Talk, View};
 use media_engine::{
     Neural, SeenFile,
     error::EngineError,
-    transcript::{Listener, Sign, SpeechProgress},
+    transcript::{Listener, ListeningTurn, Sign, SpeechProgress},
 };
 use model_store::{Catalogue, Model, Presence};
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
@@ -127,8 +127,12 @@ impl Transcribe {
         speech.begin(talk, view).ok_or_else(stopped)
     }
 
-    /// Собирает монтаж каждой ветки и говорит, какие места каких файлов слушать. Слово уже не в силе — не меняет ничего: об этом скажет тот, кто слушает.
-    fn order_needs(talk: Talk, asked: &Asked, underway: &Underway<'_>) -> Result<(), Refusal> {
+    /// Собирает монтаж каждой ветки и говорит, какие места каких файлов слушать. Заказа не взяли — слово не в силе или дело у другого, и на этом всё кончено.
+    fn order_needs(
+        own: (Talk, ListeningTurn),
+        asked: &Asked,
+        underway: &Underway<'_>,
+    ) -> Result<(), Unheard> {
         let tools = underway.tools();
         let speech = &tools.media.memory.speech;
         let near = tools.attention.looked_at().moment;
@@ -165,8 +169,8 @@ impl Transcribe {
                 order.needs.extend(own);
             }
         }
-        speech.orders(talk, asked, order);
-        Ok(())
+        let is_taken = speech.orders(own, asked, order);
+        is_taken.then_some(()).ok_or(Unheard::CalledOff)
     }
 
     /// Слушает, пока не станет известно всё, чего хотят, и пока это слово в силе.
@@ -199,7 +203,9 @@ impl Transcribe {
         };
         // Пока работа ждала очереди, хотеть могли и перестать.
         let mut asked = speech.news(talk, None).ok_or(Unheard::CalledOff)?;
-        Self::order_needs(talk, &asked, underway).map_err(Unheard::Failed)?;
+        // С этого мига дело у нас, и пока оно у нас, другого слушателя нет.
+        let turn = speech.takes_over(talk).ok_or(Unheard::CalledOff)?;
+        Self::order_needs((talk, turn), &asked, underway)?;
         loop {
             let mut trouble = None;
             let mut watch = |sign: Sign| {
@@ -209,19 +215,19 @@ impl Transcribe {
                 }
                 // Правка посреди дела ничего не бросает: дослушивают начатое, а берутся дальше уже за нужное теперь.
                 if let Some(news) = speech.news(talk, Some(&asked)) {
-                    trouble = Self::order_needs(talk, &news, underway).err();
+                    trouble = Self::order_needs((talk, turn), &news, underway).err();
                     asked = news;
                 }
                 trouble.is_none() && !is_left()
             };
-            speech.ear().listen(&means, &mut watch);
+            let is_ours = speech.ear().listen(turn, &means, &mut watch);
             if let Some(why) = trouble {
-                return Err(Unheard::Failed(why));
+                return Err(why);
             }
             if underway.should_stop() {
                 return Err(Unheard::Stopped);
             }
-            if !speech.is_in_force(talk) {
+            if !is_ours || !speech.is_in_force(talk) {
                 return Err(Unheard::CalledOff);
             }
             let why = match speech.progress() {
@@ -287,7 +293,7 @@ impl Craft for Transcribe {
         asking: &Asking<'_>,
     ) -> Result<Ordered<ListenErrand>, Refusal> {
         let errand = ListenErrand {
-            talk: Talk::begin(asking.asked.project),
+            talk: Talk::of(asking.asked.project, asking.number),
             cause: Cause::Asked(asking.everywhere().to_vec()),
         };
         Ok(Ordered::about(asking.frozen()?, errand))
@@ -405,6 +411,12 @@ enum Unheard {
     Failed(Refusal),
 }
 
+impl From<Refusal> for Unheard {
+    fn from(why: Refusal) -> Self {
+        Self::Failed(why)
+    }
+}
+
 pub(super) struct StopListening;
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -433,7 +445,7 @@ impl Craft for StopListening {
     }
 
     fn order(&self, _: StopInput, asking: &Asking<'_>) -> Result<Ordered<Talk>, Refusal> {
-        let talk = Talk::begin(asking.asked.project);
+        let talk = Talk::of(asking.asked.project, asking.number);
         Ok(Ordered::about(asking.frozen()?, talk))
     }
 

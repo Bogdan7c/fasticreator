@@ -34,9 +34,13 @@ impl Studio {
     }
 
     fn without_models() -> Self {
+        Self::within(ClientSettings::default())
+    }
+
+    fn within(limits: ClientSettings) -> Self {
         let ear = FakeSpeech::default();
         let own = ear.clone();
-        let bench = Bench::with(|tools| {
+        let bench = Bench::within(limits, |tools| {
             let texts = "/nonexistent/transcripts".into();
             tools.media.memory.speech = Speech::new(Arc::new(own), texts, tools.afresh.clone());
         });
@@ -409,6 +413,98 @@ fn stopping_calls_off_the_requests_still_waiting() {
     studio.until("новая просьба", |own| own.asked().0 == 2);
     studio.has_heard(&[]);
     assert!(matches!(bench.ended(third), JobState::Done { .. }));
+}
+
+/// Слушать и тут же перестать. Составили просьбы наоборот, но перестать велели последним.
+#[test]
+fn the_word_said_last_is_the_last_word() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    let listen = bench.accepts(TRANSCRIBE, json!({}));
+    let stop = bench.accepts(STOP, json!({}));
+    let stop = stop.place().unwrap().jobs().next().unwrap();
+    assert!(matches!(bench.ended(stop), JobState::Done { .. }));
+    let listen = listen.place().unwrap().jobs().next().unwrap();
+    assert_eq!(why(&bench.ended(listen)), reasons::SPEECH_STOPPED);
+    assert!(!studio.speech().listens() && studio.asked().0 == 0);
+}
+
+/// Паузы спросили в тот миг, когда дослушивали последнюю реплику: текст взяли без неё, а «всё расслышано» прозвучало сразу за этим. Реплику паузой не называют.
+#[test]
+fn a_phrase_heard_between_two_looks_is_not_a_pause() {
+    let studio = Studio::new();
+    let job = studio.transcribes();
+    studio.until("слушают", |own| own.asked().0 == 1);
+    let path = studio.bench.document().media_sources()[0]
+        .asset_path()
+        .unwrap()
+        .to_owned();
+    let heard = |phrases: &[(&str, f64)]| {
+        let phrases = phrases.iter();
+        let phrases = phrases.map(|(text, start)| spoken(text, *start, 0.9));
+        Transcripts::from_iter([(path.clone().into(), phrases.collect())])
+    };
+    let whole = heard(&[("раз", 0.0), ("два", 2.0), ("три", 4.0)]);
+    {
+        let (ear, speech) = (studio.ear.clone(), studio.speech().clone());
+        let mut state = studio.ear.state();
+        state.transcripts = heard(&[("раз", 0.0), ("три", 4.0)]);
+        state.progress = Some(SpeechProgress::Working(0.9));
+        state.after_look = Some(Box::new(move || {
+            let mut state = ear.state();
+            state.transcripts = whole;
+            state.progress = Some(SpeechProgress::Ready);
+            drop(state);
+            // Служба должна успеть сказать, что всё известно. Спрашивают её из другого потока и вечно не ждут: читающий вправе держать память, пока не дочитает.
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                while speech.is_working() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let _ = tell.send(());
+            });
+            let _ = told.recv_timeout(Duration::from_millis(500));
+        }));
+    }
+    let told = studio.reads("speech.gaps", json!({ "longer_than": "2s" }));
+    match told {
+        Err(refusal) => assert_eq!(reason(&refusal), reasons::SPEECH_NOT_HEARD),
+        Ok(gaps) => assert_eq!(gaps, json!([]), "реплику предложили вырезать"),
+    }
+    assert!(matches!(studio.bench.ended(job), JobState::Done { .. }));
+    let gaps = studio.reads("speech.gaps", json!({ "longer_than": "2s" }));
+    assert_eq!(gaps.unwrap(), json!([]));
+}
+
+/// Диск завис над файлами прежнего проекта, и руку заменили. Очнулся он, когда новый проект уже слушают: дело давно не его, и садиться слушать ему нечего.
+#[test]
+fn a_late_hand_never_sits_down_to_listen() {
+    let limits = ClientSettings {
+        ahead_silent_seconds: 1,
+        stuck_seconds: 1,
+        ..ClientSettings::default()
+    };
+    let studio = Studio::within(limits);
+    studio.brings_models();
+    let bench = &studio.bench;
+    studio.ear.state().is_stuck = true;
+    studio.transcribes();
+    studio.until("спросили диск", |own| own.ear.state().looks > 0);
+    let film = bench.document();
+    bench.host.open(Opened::new(film)).unwrap();
+    // Диск ожил для всех, кроме того, кто уже завис.
+    studio.ear.state().is_stuck_for_new = false;
+    let job = studio.transcribes();
+    studio.until("новый проект слушают", |own| {
+        own.ear.state().sat_down == 1
+    });
+    let asked = studio.asked();
+    studio.ear.state().is_stuck = false;
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(studio.ear.state().sat_down, 1, "сел слушать и прежний");
+    assert_eq!(studio.asked(), asked, "и просит о своём");
+    studio.has_heard(&[]);
+    assert!(matches!(bench.ended(job), JobState::Done { .. }));
 }
 
 /// Диск задумался над файлами прежнего проекта и ответил, когда открыт уже другой. О чужих файлах никто не просит, и пропажи их здесь не помнят.

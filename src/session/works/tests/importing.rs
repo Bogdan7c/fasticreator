@@ -317,6 +317,36 @@ fn the_last_wish_about_a_picture_wins() {
     assert_eq!(picture(), Some(ParticlePicture::Media(by_hand)));
 }
 
+/// Две картинки попросили одну за другой, а составили просьбы наоборот. Последней остаётся та, о которой попросили последней.
+#[test]
+fn the_last_wish_is_the_one_asked_last() {
+    let files = FakeFiles::default();
+    let limits = ClientSettings {
+        files_at_once: 3,
+        ..ClientSettings::default()
+    };
+    let bench = Bench::within(limits, |tools| tools.examine = files.examine());
+    let cloud = snow(&bench);
+    files.answer(FileAnswer::Silent);
+    let asks = |path: &str| {
+        let input = json!({ "paths": [path], "for": cloud.name(), "variant": VariantId::MAIN });
+        bench.accepts(IMPORT, input)
+    };
+    let (first, second) = (asks("/files/first.mp4"), asks("/files/second.mp4"));
+    let late = second.place().unwrap().jobs().next().unwrap();
+    let early = first.place().unwrap().jobs().next().unwrap();
+    files.answer(FileAnswer::Named);
+    result(&bench.ended(late));
+    result(&bench.ended(early));
+    let document = bench.document();
+    let clip = document.clip(cloud).unwrap();
+    let Some(ParticlePicture::Media(media)) = clip.simulation().unwrap().picture() else {
+        panic!("картинки нет вовсе");
+    };
+    let picture = document.media_source(*media).unwrap();
+    assert_eq!(picture.name(), "second.mp4");
+}
+
 /// Пока файл читали, ушли в другую ветку или открыли другой проект. Файл ложится туда, где о нём просили, а в чужой проект не ложится.
 #[test]
 fn a_file_lands_where_it_was_asked_for() {

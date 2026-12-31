@@ -92,11 +92,7 @@ impl EditorApp {
         if !self.gaps.is_open {
             return;
         }
-        let heard = self
-            .engine_ports
-            .heard()
-            .in_project(self.controller.project_turn());
-        let is_heard = self.transcript.has_heard(&self.controller, heard.version());
+        let is_heard = self.transcript.has_heard(&self.controller);
         let transcript = &self.state.transcript;
         let rules = self.workspace.settings().gaps.rules();
         // Правка на миг возвращает текст к чтению с диска; пробный монтаж текста не меняет.

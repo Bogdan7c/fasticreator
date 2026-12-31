@@ -2,11 +2,11 @@
 //!
 //! Микрофон включается до отсчёта, поэтому первое слово не теряется, даже если его сказали чуть
 //! раньше нуля. Здесь живёт одна идущая запись; документ и проигрыватель меняет приложение.
-mod folder;
 mod placement;
 #[cfg(test)]
 mod tests;
 
+pub(super) use crate::engine::recorder::is_take;
 pub(super) use placement::Heard;
 
 use crate::engine::{recorder::VoiceRun, to_project_time};
@@ -19,7 +19,7 @@ use media_engine::{
     error::EngineError,
     recording::{RecordingPhase, Take},
 };
-use std::path::{Path, PathBuf};
+use protocol::ConnectorId;
 use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECONDS: f64 = 3.0;
@@ -33,6 +33,14 @@ const DEAD_SILENCE_SECONDS: usize = 2;
 const LAST_WAIT: Duration = Duration::from_secs(10);
 /// На столько секунд звук монтажа может разойтись с привязкой, пока это незаметно на слух.
 const STUTTER_SECONDS: f64 = 0.06;
+
+/// Кто включил микрофон. Программа останавливает только своё, а человек — любое.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StartedBy {
+    Person,
+    /// Программа с этим коннектором. Уйти и вернуться она вправе: запись всё ещё её.
+    Program(ConnectorId),
+}
 
 /// Проигрывание, под которое говорят.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +85,7 @@ pub(super) struct VoiceRecording {
     run: Box<dyn VoiceRun>,
     stage: Stage,
     start: Time,
+    started_by: StartedBy,
     /// На каком ходу выбора просили дубль: сперва это начало записи, а потом нажатие «стоп».
     asked: ChoiceTurn,
     /// Привязка места монтажа к часам.
@@ -89,9 +98,15 @@ pub(super) struct VoiceRecording {
 }
 
 impl VoiceRecording {
-    pub(super) fn new(run: Box<dyn VoiceRun>, start: Time, asked: ChoiceTurn) -> Self {
+    pub(super) fn new(
+        run: Box<dyn VoiceRun>,
+        start: Time,
+        started_by: StartedBy,
+        asked: ChoiceTurn,
+    ) -> Self {
         Self {
             run,
+            started_by,
             asked,
             stage: Stage::Opening,
             start,
@@ -111,6 +126,10 @@ impl VoiceRecording {
             hidden_peaks: 0,
             track: None,
         }
+    }
+
+    pub(super) const fn started_by(&self) -> &StartedBy {
+        &self.started_by
     }
 
     /// Говорят ли уже: до этого запись можно только отменить.
@@ -178,6 +197,11 @@ impl VoiceRecording {
     /// Бросает запись вместе с файлом.
     pub(super) fn abandon(self) {
         self.run.abandon();
+    }
+
+    /// Больше не ждёт файл: он допишется сам и останется в папке записей.
+    pub(super) fn leave(self) {
+        self.run.leave();
     }
 
     /// Монтаж доиграл: дальше говорят в тишине, и остановка проигрывателя уже ничего не значит.
@@ -263,15 +287,3 @@ fn is_dead_silent(peaks: &[f32]) -> bool {
     let latest = peaks.len().checked_sub(enough).map(|from| &peaks[from..]);
     latest.is_some_and(|latest| latest.iter().all(|peak| *peak < DEAD_SILENCE))
 }
-
-/// Файл нового дубля для проекта из файла `project` или в папке `program`.
-pub(super) fn new_take_path(
-    project: Option<&Path>,
-    program: Option<&Path>,
-) -> std::io::Result<PathBuf> {
-    let folder = folder::folder_for(project, program)
-        .ok_or_else(|| std::io::Error::other("no folder for recordings"))?;
-    folder::new_take_in(&folder)
-}
-
-pub(super) use folder::is_take;

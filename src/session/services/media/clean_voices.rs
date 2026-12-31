@@ -71,9 +71,6 @@ struct Known {
     attempts: HashMap<Voice, u64>,
     /// Что чистят прямо сейчас и какая доля готова.
     current: Option<(Place, f32)>,
-    /// Сколько раз служба смотрела, что чистить.
-    #[cfg(test)]
-    rounds: usize,
 }
 
 /// Копия — та же самая память.
@@ -136,10 +133,10 @@ impl CleanVoices {
         self.known().failed.len()
     }
 
-    /// Сколько раз служба смотрела, что чистить.
+    /// Сколько клипов просят чистый голос, насколько это видела служба. Правку она замечает не сразу, а две подряд может увидеть как одну.
     #[cfg(test)]
-    pub fn rounds(&self) -> usize {
-        self.known().rounds
+    pub fn clips_seen(&self) -> usize {
+        self.known().asked.values().map(HashSet::len).sum()
     }
 
     /// Начинает разговор о проекте, где чистить велено эти голоса. Неудачи с остальными забывают, а с этими — когда очистку у какого-нибудь клипа включили заново.
@@ -169,10 +166,6 @@ impl CleanVoices {
         }
         known.give_another_chance(|voice| asked_again.contains(voice));
         known.asked = asked;
-        #[cfg(test)]
-        {
-            known.rounds += 1;
-        }
     }
 
     /// Который раз за этот голос берутся. `None` — уже не вышло.
