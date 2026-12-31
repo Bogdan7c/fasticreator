@@ -219,23 +219,30 @@ fn a_moment_is_marked_as_soon_as_there_is_something_to_keep() {
 /// Отметку испортили или записала её другая версия: держится весь её запуск, и человек видит, что отпустить.
 #[test]
 fn a_damaged_mark_keeps_its_whole_launch() {
-    let storages = FakeStorages::default();
-    let (session, marked) = a_launch_that_kept_something(small(), &storages);
-    let names = storages.names(FOLDER);
-    let mark = names.iter().find(|name| name.ends_with(".fckept")).unwrap();
-    let mut bytes = common::files_of(&storages, FOLDER)[mark].clone();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 0xff;
-    storages.put(FOLDER, mark, bytes, SystemTime::now());
-    let stand = stand_on(small(), storages.clone());
-    pour(&stand, 0, 60);
-    assert_eq!(left_of(&storages, &session, marked), marked);
-    let spoiled = KeptBefore {
-        name: mark.clone(),
-        kind: None,
-        fired_unix_ms: None,
-    };
-    assert_eq!(stand.flight.status().disk.kept_before, [spoiled]);
+    // Портится и начало первого блока, по которому узнают род файла, и содержимое.
+    for spoiled_at in [Some(12), None] {
+        let storages = FakeStorages::default();
+        let (session, marked) = a_launch_that_kept_something(small(), &storages);
+        let names = storages.names(FOLDER);
+        let mark = names.iter().find(|name| name.ends_with(".fckept")).unwrap();
+        let mut bytes = common::files_of(&storages, FOLDER)[mark].clone();
+        let place = spoiled_at.unwrap_or(bytes.len() - 1);
+        bytes[place] ^= 0xff;
+        storages.put(FOLDER, mark, bytes, SystemTime::now());
+        let stand = stand_on(small(), storages.clone());
+        pour(&stand, 0, 60);
+        assert_eq!(left_of(&storages, &session, marked), marked, "{place}");
+        let spoiled = KeptBefore {
+            name: mark.clone(),
+            kind: None,
+            fired_unix_ms: None,
+        };
+        assert_eq!(stand.flight.status().disk.kept_before, [spoiled]);
+        // Отпустить можно и такую.
+        assert!(stand.flight.forget_kept_before(mark));
+        stand.flight.flush(PATIENCE);
+        assert_eq!(pins(&storages), 0, "{place}");
+    }
 }
 
 /// Файлы запуска убрали руками: держать нечего, и отметка уходит сама.

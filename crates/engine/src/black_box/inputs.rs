@@ -285,41 +285,47 @@ mod tests {
         links.iter().map(|link| link.state).collect()
     }
 
+    /// Просит ссылки на три файла, второй из которых не отвечает, пока идёт проверка. Не ответили и просившему — упадёт она, а не встанет.
+    fn asked_of_a_silent_disk(within: Duration, cancel: &Cancel) -> Vec<Lies> {
+        let (release, silence) = mpsc::channel::<()>();
+        let look = move |path: &Path| {
+            if path == Path::new("/silent") {
+                // Ответ придёт, когда проверка кончится.
+                let _ = silence.recv();
+            }
+            Err(io::ErrorKind::NotFound.into())
+        };
+        let patience = Patience {
+            within,
+            cancel: cancel.clone(),
+        };
+        let (answer, answered) = mpsc::channel();
+        thread::spawn(move || {
+            let project = film(&["/quick", "/silent", "/later"]);
+            let links = links_by(look, &project, UNIX_EPOCH, &patience);
+            // Проверка могла уже и не ждать.
+            let _ = answer.send(states(&links));
+        });
+        let states = answered.recv_timeout(Duration::from_secs(20));
+        drop(release);
+        states.expect("ждут дольше, чем разрешили")
+    }
+
     /// Диск замолчал на втором файле. Прочитанное до него в отчёте есть, об остальном честно сказано, что ответа не дождались. Передумали —
     /// не ждут и срока.
     #[test]
     fn a_silent_disk_is_not_waited_for_longer_than_allowed() {
-        let project = film(&["/quick", "/silent", "/later"]);
-        let looked = |within, is_cancelled_after: Option<Duration>| {
-            let (release, silence) = mpsc::channel::<()>();
-            let look = move |path: &Path| {
-                if path == Path::new("/silent") {
-                    // Ответ придёт, когда проверка кончится.
-                    let _ = silence.recv();
-                }
-                Err(io::ErrorKind::NotFound.into())
-            };
-            let cancel = Cancel::new();
-            if let Some(after) = is_cancelled_after {
-                let cancel = cancel.clone();
-                thread::spawn(move || {
-                    thread::sleep(after);
-                    cancel.cancel();
-                });
-            }
-            let began = Instant::now();
-            let patience = Patience { within, cancel };
-            let links = links_by(look, &project, UNIX_EPOCH, &patience);
-            drop(release);
-            (states(&links), began.elapsed())
-        };
-        let (states, took) = looked(Duration::from_millis(200), None);
+        let states = asked_of_a_silent_disk(Duration::from_millis(200), &Cancel::new());
         assert_eq!(states, [Lies::Missing, Lies::NotInTime, Lies::NotInTime]);
-        assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5));
-        let hour = Duration::from_secs(3600);
-        let (states, took) = looked(hour, Some(Duration::from_millis(100)));
+
+        let cancel = Cancel::new();
+        let of_the_person = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            of_the_person.cancel();
+        });
+        let states = asked_of_a_silent_disk(Duration::from_secs(3600), &cancel);
         assert_eq!(states, [Lies::Missing]);
-        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

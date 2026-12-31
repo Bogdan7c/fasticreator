@@ -13,7 +13,7 @@ use crate::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, MaskEdit, Project, SequenceId, TableEdit, TrackKind, TrackingEdit},
         repaint::Shade,
-        shape::{Shape, ShapeEdit, ShapeKnob},
+        shape::{Shape, ShapeEdit, ShapeKind, ShapeKnob},
         simulation::ParticlePreset,
         table::{TableFile, TableSpec},
         time::{Time, TimeRange},
@@ -341,6 +341,35 @@ fn a_drawing_leaves_only_the_count_and_the_kind_of_its_parts() {
     let copy = &shown["project"]["tracks"][0]["clips"][0];
     let painted = copy["repaint"]["values"].as_object().unwrap();
     assert_eq!(painted.keys().collect::<Vec<_>>(), ["paint-000001"]);
+}
+
+/// Деталь без своих контуров: узнают её по памяти о файле, а размер и цвет у неё оттуда же.
+#[test]
+fn a_part_without_outlines_is_still_a_part() {
+    let mut shape = Shape::new(ShapeKind::Rectangle);
+    let width = (ShapeKnob::Width.id(), KnobValue::from(417.25));
+    shape.edit(ShapeEdit::Values([width].into()));
+    let drawing = Drawing {
+        name: "Poster".to_owned(),
+        file: DrawingFile {
+            path: "/art/poster.svg".to_owned(),
+            print: 1,
+            is_followed: true,
+            scale_millionths: 1_000_000,
+            names: vec!["Roof".to_owned()],
+        },
+        parts: vec![DrawnPart {
+            name: "Roof".to_owned(),
+            shape,
+            place: MaskVector::new(3.0, 4.0),
+        }],
+    };
+    let mut project = Project::new(Default::default());
+    let length = Time::try_from_secs_f64(3.0).unwrap();
+    project.add_drawing(drawing, length).unwrap();
+    let (whole, shown) = both(&project);
+    assert!(whole.to_string().contains("417.25"));
+    assert!(!shown.to_string().contains("417.25"), "{shown}");
 }
 
 /// Предмет, за которым следили: кадры и доверие к ним остались, а как он двигался — нет.
