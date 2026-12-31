@@ -15,7 +15,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -26,11 +26,25 @@ pub(super) const NO_CARD: &str = "карту вынули";
 pub const RATE: u32 = 48_000;
 /// Отсчётов карта просит за раз: около 5 мс.
 const PERIOD: usize = 256;
+/// Через столько после вызова звучит то, что карта взяла.
+pub const LATENCY: Duration = Duration::from_millis(5);
 
-#[derive(Default)]
+/// Один вызов карты: когда он был и что в нём прозвучало слева.
+#[derive(Clone, Debug)]
+pub struct CardCall {
+    pub at: Instant,
+    pub left: Vec<f32>,
+}
+
 struct CardState {
-    /// Левый канал всего, что карта сыграла, на всех открытиях подряд.
-    played: Mutex<Vec<f32>>,
+    /// Всё, что карта сыграла, на всех открытиях подряд.
+    calls: Mutex<VecDeque<CardCall>>,
+    /// Старше этого сыгранное забывают. `None` — помнят всё.
+    remembers: Mutex<Option<Duration>>,
+    /// Частота, которую карта выбирает при открытии: частоту монтажа она не слушает.
+    rate: AtomicU32,
+    /// На сколько миллионных долей её часы спешат против системных.
+    haste: AtomicI64,
     opened: AtomicUsize,
     /// Открытия до этого номера больше не просят звука, и ошибки от них не дождаться.
     frozen: AtomicUsize,
@@ -44,6 +58,44 @@ struct CardState {
     extra_delay: Mutex<Duration>,
     /// Ошибки, о которых карта сообщит при следующем вызове.
     troubles: Mutex<VecDeque<cpal::ErrorKind>>,
+}
+
+impl Default for CardState {
+    fn default() -> Self {
+        Self {
+            calls: Mutex::default(),
+            remembers: Mutex::default(),
+            rate: AtomicU32::new(RATE),
+            haste: AtomicI64::default(),
+            opened: AtomicUsize::default(),
+            frozen: AtomicUsize::default(),
+            is_unplugged: AtomicBool::default(),
+            is_deaf: AtomicBool::default(),
+            stall: Mutex::default(),
+            extra_delay: Mutex::default(),
+            troubles: Mutex::default(),
+        }
+    }
+}
+
+impl CardState {
+    fn remember(&self, call: CardCall) {
+        let mut calls = self.calls.lock().unwrap();
+        let now = call.at;
+        calls.push_back(call);
+        if let Some(length) = *self.remembers.lock().unwrap() {
+            let is_old = |call: &CardCall| now.duration_since(call.at) > length;
+            while calls.front().is_some_and(is_old) {
+                calls.pop_front();
+            }
+        }
+    }
+
+    /// Сколько проходит между вызовами карты такой частоты, если её часы идут по-своему.
+    fn period(&self, sample_rate: u32) -> Duration {
+        let haste = 1.0 + self.haste.load(Ordering::Acquire) as f64 / 1e6;
+        Duration::from_secs_f64(PERIOD as f64 / f64::from(sample_rate) / haste)
+    }
 }
 
 /// Подставная карта. Копии управляют одной и той же.
@@ -64,8 +116,32 @@ impl Drop for StandStream {
 }
 
 impl StandCard {
+    /// Левый канал всего, что карта помнит.
     pub fn played(&self) -> Vec<f32> {
-        self.0.played.lock().unwrap().clone()
+        let calls = self.0.calls.lock().unwrap();
+        calls.iter().flat_map(|call| &call.left).copied().collect()
+    }
+
+    /// Вызовы не раньше этого мига, по порядку.
+    pub fn calls_since(&self, at: Instant) -> Vec<CardCall> {
+        let calls = self.0.calls.lock().unwrap();
+        let recent = calls.iter().filter(|call| call.at >= at);
+        recent.cloned().collect()
+    }
+
+    /// Дальше карта помнит только последнее: долгий прогон иначе занял бы всю память.
+    pub fn remember_only(&self, length: Duration) {
+        *self.0.remembers.lock().unwrap() = Some(length);
+    }
+
+    /// Со следующего открытия частота карты такая, что бы ни просил монтаж.
+    pub fn choose_rate(&self, hertz: u32) {
+        self.0.rate.store(hertz, Ordering::Release);
+    }
+
+    /// Дальше часы карты спешат на столько миллионных долей: у настоящей свой кварц. Меньше нуля — отстают.
+    pub fn run_fast_by(&self, parts_per_million: i64) {
+        self.0.haste.store(parts_per_million, Ordering::Release);
     }
 
     pub fn times_opened(&self) -> usize {
@@ -129,14 +205,14 @@ impl CardHost for StandCard {
         if self.0.is_unplugged.load(Ordering::Acquire) {
             return Err(EngineError::AudioDevice(NO_CARD.into()));
         }
+        let sample_rate = self.0.rate.load(Ordering::Acquire);
         let CardCalls { mut sound, errors } = wire(CardShape {
-            sample_rate: RATE,
+            sample_rate,
             channels: 2,
         });
         let is_closed = Arc::new(AtomicBool::new(false));
         let (closed, state) = (is_closed.clone(), self.0.clone());
         let thread = std::thread::spawn(move || {
-            let period = Duration::from_secs_f64(PERIOD as f64 / f64::from(RATE));
             let mut next = Instant::now();
             let mut output = [0.0; PERIOD * 2];
             while !closed.load(Ordering::Acquire) {
@@ -160,11 +236,12 @@ impl CardHost for StandCard {
                 let is_frozen = number <= state.frozen.load(Ordering::Acquire);
                 if !is_frozen && !state.is_deaf.load(Ordering::Acquire) {
                     let extra = *state.extra_delay.lock().unwrap();
-                    sound.fill(&mut output, Duration::from_millis(5) + extra);
-                    let left = output.iter().step_by(2);
-                    state.played.lock().unwrap().extend(left);
+                    let at = Instant::now();
+                    sound.fill(&mut output, LATENCY + extra);
+                    let left = output.iter().step_by(2).copied().collect();
+                    state.remember(CardCall { at, left });
                 }
-                next += period;
+                next += state.period(sample_rate);
                 std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         });

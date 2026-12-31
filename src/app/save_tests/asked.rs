@@ -20,7 +20,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use protocol::{EditMode, Reach, RevertWork, VariantId};
 
 /// Чужая программа ставит метку. Кадра окна после этого ещё не было.
-fn another_marks(app: &mut EditorApp, seconds: f64) {
+pub(super) fn another_marks(app: &mut EditorApp, seconds: f64) {
     let (session, link) = neighbour_of(app);
     let at = Time::try_from_secs_f64(seconds).unwrap();
     work((&session, link), EditorCommand::AddMarker { at });

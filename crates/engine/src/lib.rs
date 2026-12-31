@@ -11,11 +11,13 @@
 //! | [`shelves`] | Полки готового в кеше и как человек просил улучшать кадры |
 //! | [`media`], [`provider`] | Разбор файлов, миниатюры и волны в фоне |
 //! | [`export`], [`cache_making`], [`effect_trial`] | Работа, которой нужен отдельный процесс: ролик, кадры впрок, проба эффекта |
+//! | [`ahead`] | Чего не хватает впрок и в каком порядке это нужно |
 //! | [`ports`] | Кадр, звук, видео и диагностика для клиентов ядра |
 //! | [`black_box`] | Память программы о своих последних минутах |
 //!
 //! Окна, его библиотек и файлов настроек крейт не знает: настройки ему передают, а место кеша говорит программа
 //! ([`cache_folder::choose_cache_home`]).
+pub mod ahead;
 pub mod automation;
 pub mod black_box;
 pub mod broken_physics;
@@ -24,6 +26,7 @@ pub mod cache_folder;
 pub mod cache_gate;
 pub mod cache_kind;
 pub mod cache_making;
+pub mod coder;
 mod copies_guide;
 pub mod cutouts;
 pub mod detail_pace;
@@ -43,6 +46,7 @@ pub mod frame_costs;
 mod frame_look;
 /// Язык, которым помощники рассказывают о работе.
 pub mod helper_channel;
+pub mod helpers;
 pub mod journal;
 pub mod made_sounds;
 /// Какие маски и накидки показывает монтаж и что из них уже есть.

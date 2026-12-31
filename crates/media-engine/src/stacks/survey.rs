@@ -1,11 +1,7 @@
-//! Обход всего монтажа: отпечатки каждого куска. Идёт своим потоком: на длинном монтаже он занимает
-//! заметное время, а окно ждать не должно.
+//! Обход всего монтажа: отпечатки каждого куска. На длинном монтаже он занимает заметное время, поэтому в кадре
+//! окна его не делают, а посреди дела спрашивают, нужен ли он ещё.
 use super::{Printer, StackGrid, StackPrint, StackShelf, needs_solid_ground};
-use crate::{playback::Wake, time::MediaRange, timeline::Timeline};
-use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    thread::JoinHandle,
-};
+use crate::{time::MediaRange, timeline::Timeline};
 
 /// Кусок монтажа и всё, что надо о нём знать, чтобы решить, считать ли его впрок.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +17,11 @@ pub struct SurveyedPart {
 }
 
 impl SurveyedPart {
+    /// Один кусок монтажа: остальные ради него не обходят.
+    pub fn alone(timeline: &Timeline, number: i64) -> Self {
+        Self::of(&mut Printer::default(), timeline, number)
+    }
+
     pub(crate) fn of(printer: &mut Printer, timeline: &Timeline, number: i64) -> Self {
         let range = StackGrid::of(timeline).range(number, timeline.duration);
         printer.takes_wait();
@@ -95,6 +96,22 @@ impl Survey {
         Self::until(timeline, || false).unwrap_or_default()
     }
 
+    /// Разбирает заново куски, в которых не всё было посчитано: остальные от того, что досчитали, другими не стали. `None` — изменений нет.
+    pub fn again(&self, timeline: &Timeline) -> Option<Self> {
+        let mut printer = Printer::default();
+        let mut is_changed = false;
+        let parts = self.parts.iter().map(|part| {
+            if !part.is_waiting {
+                return part.clone();
+            }
+            let fresh = SurveyedPart::of(&mut printer, timeline, part.number);
+            is_changed |= fresh != *part;
+            fresh
+        });
+        let parts = parts.collect();
+        is_changed.then_some(Self { parts })
+    }
+
     /// Отпечатки всех кусков на всех высотах.
     pub fn prints(&self) -> impl Iterator<Item = StackPrint> {
         self.parts
@@ -102,8 +119,8 @@ impl Survey {
             .flat_map(|part| part.prints.iter().copied())
     }
 
-    /// `None` — работу остановили.
-    fn until(timeline: &Timeline, is_stale: impl Fn() -> bool) -> Option<Self> {
+    /// То же, но между кусками спрашивает, не напрасно ли. `None` — напрасно: просят уже о другом.
+    pub fn until(timeline: &Timeline, is_stale: impl Fn() -> bool) -> Option<Self> {
         let mut printer = Printer::default();
         let count = StackGrid::of(timeline).count(timeline.duration);
         let parts = (0..count)
@@ -111,102 +128,5 @@ impl Survey {
         Some(Self {
             parts: parts.collect::<Option<_>>()?,
         })
-    }
-}
-
-#[derive(Default)]
-struct Desk {
-    wanted: Option<Arc<Timeline>>,
-    /// Растёт с каждой новой просьбой: начатый обход прежнего монтажа бросается.
-    number: u64,
-    done: Option<Arc<Survey>>,
-    is_closed: bool,
-}
-
-#[derive(Default)]
-struct Shared {
-    desk: Mutex<Desk>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Desk> {
-        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Поток, который разбирает монтаж заново после каждой правки.
-pub struct Surveyor {
-    shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Surveyor {
-    /// `wake` будит окно, когда разбор готов.
-    pub fn start(wake: Wake) -> std::io::Result<Self> {
-        let shared = Arc::<Shared>::default();
-        let own = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("fasticreator-survey".into())
-            .spawn(move || run(&own, &wake))?;
-        Ok(Self {
-            shared,
-            thread: Some(thread),
-        })
-    }
-
-    pub fn look(&self, timeline: Arc<Timeline>) {
-        let mut desk = self.shared.lock();
-        desk.wanted = Some(timeline);
-        desk.number += 1;
-        drop(desk);
-        self.shared.changed.notify_all();
-    }
-
-    /// Готовый разбор, если с прошлого раза он появился.
-    pub fn news(&self) -> Option<Arc<Survey>> {
-        self.shared.lock().done.take()
-    }
-}
-
-impl Drop for Surveyor {
-    fn drop(&mut self) {
-        let mut desk = self.shared.lock();
-        desk.is_closed = true;
-        desk.number += 1;
-        drop(desk);
-        self.shared.changed.notify_all();
-        if let Some(thread) = self.thread.take() {
-            // Паника потока уже напечатана; при закрытии с ней ничего не сделать.
-            let _ = thread.join();
-        }
-    }
-}
-
-fn run(shared: &Shared, wake: &Wake) {
-    loop {
-        let mut desk = shared.lock();
-        let (timeline, number) = loop {
-            if desk.is_closed {
-                return;
-            }
-            if let Some(timeline) = desk.wanted.take() {
-                break (timeline, desk.number);
-            }
-            desk = shared
-                .changed
-                .wait(desk)
-                .unwrap_or_else(PoisonError::into_inner);
-        };
-        drop(desk);
-        let survey = Survey::until(&timeline, || shared.lock().number != number);
-        if let Some(survey) = survey {
-            let mut desk = shared.lock();
-            if desk.number == number {
-                desk.done = Some(Arc::new(survey));
-                drop(desk);
-                wake();
-            }
-        }
     }
 }

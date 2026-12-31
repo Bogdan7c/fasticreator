@@ -26,6 +26,7 @@ impl EditorApp {
             TrackRequest::Repair(way) => self.repair_track(way),
             TrackRequest::Close => self.state.leave_tracked(),
             TrackRequest::Cancel(number) => self.stop_search(number),
+            TrackRequest::SearchAnyway(number) => self.search_anyway(number),
             TrackRequest::FetchNetwork => self.tracking_network.fetch(&self.controller),
             TrackRequest::StopFetching => self.tracking_network.stop_fetching(&self.controller),
         }

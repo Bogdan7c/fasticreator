@@ -139,8 +139,8 @@ pub struct Settings {
     pub handles_from: u64,
 }
 
-/// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Каким по счёту в этой сессии открыт проект. По нему отличают ответы о нынешнем от опоздавших ответов о прежнем: больше тот, что открыт позже.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectTurn(pub(super) u64);
 
 impl ProjectTurn {
@@ -488,6 +488,14 @@ impl Host {
             order.belong_to(ProjectTurn(inside.world.number))?;
             inside.hub.order_own_job(order, now)
         })
+    }
+
+    /// Незаконченные работы этих видов по порядку, в каком их заказали: все разом, под одним замком. Исполнитель узнаёт номер работы, только
+    /// взявшись за неё, а рассказать о той, что ещё ждёт, и отозвать её надо раньше. Прав здесь не сверяют: внутреннее чтение, и клиенту из него
+    /// отдают лишь то, что ему и так видно.
+    pub fn unfinished_jobs(&self, kinds: &[&str]) -> Vec<Job> {
+        self.0
+            .within(|inside, now| inside.hub.unfinished_jobs(kinds, now))
     }
 
     pub fn start_next_job(&self, kinds: &[&str]) -> Option<JobRun> {

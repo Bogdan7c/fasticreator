@@ -18,6 +18,12 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
+    /// Известно ли, что с этим моментом. Нет — глава о нём ещё не приходила.
+    pub fn know(&self, id: FragmentId) -> bool {
+        let mut known = self.set.iter().chain(&self.waiting).chain(&self.missed);
+        known.any(|own| *own == id)
+    }
+
     /// Что перезапуска не переживёт: отметить ещё не вышло или записи об этом нет ни в одной папке.
     pub fn unmarked(folders: &[Self]) -> Vec<FragmentId> {
         let every = |of: fn(&Self) -> &Vec<FragmentId>| -> BTreeSet<FragmentId> {

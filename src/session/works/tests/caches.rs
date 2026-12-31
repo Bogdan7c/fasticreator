@@ -46,6 +46,19 @@ impl Cache {
         Self { folder, bench }
     }
 
+    /// То же рядом с видео, которое пишется.
+    fn beside_export(kept: usize) -> (Self, ExportDesk) {
+        let mut desk = None;
+        let own = Self::beside(kept, |tools| {
+            let gates = tools.media.cache.gates().clone();
+            let own = ExportDesk::new(Box::new(FakeRunner::default()), 1, gates);
+            exports(&own);
+            tools.attention = attention::Attention::new(own.clone());
+            desk = Some(own);
+        });
+        (own, desk.unwrap())
+    }
+
     fn file_in(folder: &TempDir, kind: CacheKind, name: &str) -> std::path::PathBuf {
         folder.path().join(kind.folder()).join(name)
     }
@@ -192,12 +205,8 @@ fn exports(desk: &ExportDesk) {
 /// Экспорт пишет другая программа, и её плёнку из-под неё не стирают. Остальному кешу он не мешает.
 #[test]
 fn what_an_export_needs_is_not_cleared_under_it() {
-    let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
-    let cache = Cache::beside(1_000, |tools| {
-        tools.attention = attention::Attention::new(desk.clone());
-    });
+    let (cache, _desk) = Cache::beside_export(1_000);
     let bench = &cache.bench;
-    exports(&desk);
     let masks = json!({ "kinds": ["cutouts"] });
     let ended = bench.ended(bench.orders(bench.owner, CLEAR, masks));
     let JobState::Failed { refusal } = ended else {
@@ -238,11 +247,7 @@ fn puts_old(folder: &TempDir, kind: CacheKind) -> std::path::PathBuf {
 /// ней больше не верят, а соседним верят.
 #[test]
 fn a_tidy_leaves_alone_what_an_export_needs() {
-    let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
-    exports(&desk);
-    let cache = Cache::beside(1_000, |tools| {
-        tools.attention = attention::Attention::new(desk.clone());
-    });
+    let (cache, desk) = Cache::beside_export(1_000);
     let tidied = |times| {
         cache.until("уборки", |own| own.ended(TIDY).len() == times);
     };

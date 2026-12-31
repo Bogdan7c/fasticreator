@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     engine::{
+        format_trials::FormatTrials,
         ports::{Kit, Workshop},
         shelves::Shelves,
     },
@@ -16,7 +17,7 @@ use std::{
 use underway::Eyes;
 
 /// Окно, в котором ничего не происходит уже минуту.
-fn still() -> attention::Sight {
+pub(super) fn still() -> attention::Sight {
     attention::Sight {
         at: Duration::from_secs(60),
         version: 1,
@@ -33,7 +34,7 @@ fn still() -> attention::Sight {
 fn a_heavy_work_sleeps_until_the_card_is_free() {
     let mut watched = None;
     let bench = Bench::with(|tools| {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), 1);
         // Словам окна верят дольше, чем длится проверка: проснуться по сроку здесь нельзя.
         tools.attention = attention::Attention::trusting(desk, PATIENCE * 10);
         watched = Some(tools.attention.clone());
@@ -155,6 +156,7 @@ fn the_kit_improves_frames_as_it_was_ordered() {
         neural,
         shelves: Shelves::within(folder.file("shelves")),
         prepared: Default::default(),
+        trials: FormatTrials::within(folder.file("trials"), "test card"),
         overheard: Default::default(),
     };
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
@@ -170,13 +172,13 @@ fn the_kit_improves_frames_as_it_was_ordered() {
 }
 
 /// Служба, которая пишет плёнку и держит её под замком. Вторым в неё писать нельзя.
-struct Shooting {
-    film: PathBuf,
-    shot: Arc<AtomicU32>,
-    is_enough: Arc<AtomicBool>,
+pub(super) struct Shooting {
+    pub film: PathBuf,
+    pub shot: Arc<AtomicU32>,
+    pub is_enough: Arc<AtomicBool>,
 }
 
-fn opened(film: &Path) -> File {
+pub(super) fn opened(film: &Path) -> File {
     let options = File::options().create(true).append(true).open(film);
     options.unwrap()
 }
@@ -238,7 +240,7 @@ impl craft::Craft for Shooting {
 fn a_film_is_let_go_before_an_export_opens_it() {
     for is_asleep in [false, true] {
         let runner = FakeRunner::default();
-        let desk = ExportDesk::new(Box::new(runner.clone()), 1);
+        let desk = ExportDesk::alone(Box::new(runner.clone()), 1);
         // Проснуться по сроку здесь нельзя: словам окна верят дольше, чем длится проверка.
         let attention = attention::Attention::trusting(desk.clone(), PATIENCE * 10);
         let folder = TempDir::new("shooting");
@@ -289,9 +291,7 @@ fn a_film_is_let_go_before_an_export_opens_it() {
             frame: None,
         };
         let shelves = Shelves::within("/nonexistent");
-        let submitted = desk
-            .queue()
-            .submit(request, &document, Default::default(), &shelves);
+        let submitted = desk.submit(request, &document, Default::default(), &shelves);
         submitted.unwrap();
         desk.queue().advance();
         // Так открывает плёнку помощник экспорта: ждёт, пока её отпустят.

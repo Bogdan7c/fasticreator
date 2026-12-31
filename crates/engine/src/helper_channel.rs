@@ -2,10 +2,13 @@
 //!
 //! Помощников два: один пишет ролик, другой считает кадры впрок. Задания у них свои, а рассказывают о работе
 //! они одинаково, поэтому ни один из них не знает о другом ради общего языка.
-use crate::refusal::{EngineRefusal, FILE_MISSING};
+use crate::{
+    cache_kind::CacheKind,
+    refusal::{EngineRefusal, FILE_MISSING},
+};
 use media_engine::{error::EngineError, export::DraftFile};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Сколько помощнику дают доделать начатое, когда его вход закрылся. Больше, чем терпение живого редактора (`CANCEL_PATIENCE` у обоих помощников): пока редактор
 /// есть, решает он. Не настройка: это не выбор человека, а предел для процесса, о котором никто не знает.
@@ -31,7 +34,7 @@ pub(crate) fn end_now() -> ! {
     std::process::abort()
 }
 
-/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Cancelled` или `Failed`.
+/// Что помощник сообщает в stdout. Кончается рассказ итогом: `Finished`, `Skipped`, `Cancelled` или `Failed`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HelperMessage {
@@ -39,9 +42,34 @@ pub(crate) enum HelperMessage {
     Progress(f64),
     /// Заведён временный файл: упадёт помощник — убирать его редактору.
     Draft(DraftFile),
+    /// Эти клипы улучшить не вышло, и в файл они пойдут какими сняты. Говорит только экспорт, до того как начнёт писать.
+    Unimproved(Vec<Unimproved>),
     Finished,
+    /// Дело кончилось, но ничего не записано: что писать нечего или рано, помощник увидел, только собрав монтаж. Говорит только тот, кто рисует кадры впрок.
+    Skipped(Skipped),
     Cancelled,
     Failed(HelperFailure),
+}
+
+/// Почему помощник ничего не записал, хотя ничего и не сломалось.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Skipped {
+    /// В этом месте монтажа ничего не нарисовано.
+    Empty,
+    /// Не всё, что должно быть в кадре, посчитано: таким его показали бы и потом.
+    TooEarly,
+}
+
+/// Клип, который пойдёт в файл без улучшения, о котором просили.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unimproved {
+    /// Номер клипа.
+    pub clip: u64,
+    /// Имя, под которым его знает человек. Чужой программе его не называют: клип она найдёт по номеру.
+    pub name: String,
+    /// Чего ему не хватило: по имени полки, на которую легло бы готовое.
+    pub lacks: Vec<CacheKind>,
 }
 
 /// Почему помощник не доделал работу.
@@ -86,9 +114,56 @@ impl From<&EngineError> for HelperFailure {
     }
 }
 
+/// Чаще сообщать незачем: полоса в окне сдвинется меньше чем на точку.
+const PROGRESS_STEP: f64 = 0.005;
+/// Но и молчать дольше нельзя: по голосу редактор отличает долгую работу от зависшей, а полпроцента длинного видео на слабой машине — это
+/// десятки минут. Не настройка: самое короткое терпение, которое можно выбрать, вдвое больше.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
+
+/// Что о ходе уже сказано и когда.
+#[derive(Default)]
+pub(crate) struct Spoken {
+    share: f64,
+    at: Option<Instant>,
+}
+
+impl Spoken {
+    /// Что сказать теперь. `None` — ничего нового, и молчат недолго. Назад полоса не ходит.
+    pub fn next(&mut self, done: f64, now: Instant) -> Option<f64> {
+        let is_silent = self.at.is_none_or(|at| now - at >= SIGN_OF_LIFE);
+        if done - self.share < PROGRESS_STEP && !is_silent {
+            return None;
+        }
+        *self = Self {
+            share: done.max(self.share),
+            at: Some(now),
+        };
+        Some(self.share)
+    }
+}
+
 /// Одна строка канала. Перевод строки внутри JSON всегда экранирован.
 pub(crate) fn to_line(message: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(message)
         .map(|text| text + "\n")
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Полпроцента долгого видео на слабой машине — десятки минут. Помощник всё это время работает, и редактор обязан об этом слышать.
+    #[test]
+    fn a_slow_film_gives_signs_of_life() {
+        let mut told = Spoken::default();
+        let start = Instant::now();
+        let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
+        assert_eq!(told.next(0.0, at(0.0)), Some(0.0), "первое слово сразу");
+        assert_eq!(told.next(0.001, at(1.0)), None);
+        assert_eq!(told.next(0.006, at(1.1)), Some(0.006), "полоса сдвинулась");
+        assert_eq!(told.next(0.007, at(6.0)), None);
+        assert_eq!(told.next(0.007, at(6.2)), Some(0.007), "просто жив");
+        assert_eq!(told.next(0.002, at(12.0)), Some(0.007), "назад не ходит");
+    }
 }

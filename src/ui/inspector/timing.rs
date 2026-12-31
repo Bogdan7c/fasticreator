@@ -284,6 +284,9 @@ fn show_prepared(ui: &mut Ui, config: &AppConfig, prepared: PreparedView) {
         PreparedView::Failed => {
             "Smooth frames cannot be drawn for this file, so neighbors are mixed.".to_owned()
         }
+        PreparedView::PartlyFailed => {
+            "Some smooth frames could not be drawn, so neighbors are mixed there.".to_owned()
+        }
     };
     ui.colored_label(config.theme.text_secondary, text);
 }

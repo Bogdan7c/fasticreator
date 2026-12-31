@@ -39,10 +39,14 @@ const VISIBLE_SHARE: f64 = 1e-5;
 /// Кадр и его доля в смеси всех кадров до него включительно.
 pub(super) type Exposed = Vec<(SourcePicture, f32)>;
 
+/// На сколько кадров файла картинка заглядывает дальше показанного: на замедлении он плавно сменяется следующим. По этому числу готовят и маски: что возьмёт рисование, то и должно лежать на
+/// плёнке.
+pub(crate) const BLENDS_AHEAD: usize = 1;
+
 /// Что за время одного кадра монтажа проходит перед зрителем.
-pub(super) struct Shutter {
+pub(crate) struct Shutter {
     /// Момент исходника в начале кадра.
-    pub(super) opens: MediaTime,
+    pub(crate) opens: MediaTime,
     /// И в его конце; назад — раньше начала.
     pub(super) closes: MediaTime,
     /// Сколько секунд исходника приходится на секунду монтажа.
@@ -50,7 +54,7 @@ pub(super) struct Shutter {
 }
 
 impl Shutter {
-    pub(super) fn new(segment: &MediaSegment, offset: MediaTime, frame: MediaTime) -> Self {
+    pub(crate) fn new(segment: &MediaSegment, offset: MediaTime, frame: MediaTime) -> Self {
         let opens = segment.source_time(offset);
         let closes = segment.source_time(offset.saturating_add(frame));
         let passed = closes.saturating_sub(opens).as_secs_f64();
@@ -61,8 +65,8 @@ impl Shutter {
         }
     }
 
-    /// Моменты исходника с долями. `shown` — кадр момента `opens` и начало следующего за ним.
-    fn moments(&self, shown: (MediaTime, MediaTime)) -> Vec<(MediaTime, f32)> {
+    /// Моменты исходника с долями. `shown` — кадр момента `opens` и начало следующего за ним. Дальше [`BLENDS_AHEAD`] кадров от показанного времени отсюда не уходят.
+    pub(crate) fn moments(&self, shown: (MediaTime, MediaTime)) -> Vec<(MediaTime, f32)> {
         let single = vec![(self.opens, 1.0)];
         let spacing = shown.1.saturating_sub(shown.0).ticks();
         if spacing <= 0 || self.speed == 0.0 || NORMAL_SPEED.contains(&self.speed.abs()) {

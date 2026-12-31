@@ -21,13 +21,20 @@ use std::{
 const IMPORT: &str = "files.import";
 const ONE: &str = "files.check";
 
-/// Считает, сколько поручений уже освободили.
-struct Baggage(Arc<AtomicU32>);
+/// Считает, сколько поручений уже освободили и сколько из них пропало, так и не став работами.
+struct Baggage {
+    freed: Arc<AtomicU32>,
+    unborn: Arc<AtomicU32>,
+    taken: Taken,
+}
 
 impl Drop for Baggage {
     fn drop(&mut self) {
         assert!(!is_under_lock(), "чужой код зовут под замком");
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.freed.fetch_add(1, Ordering::SeqCst);
+        if !self.taken.is_so() {
+            self.unborn.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -36,13 +43,20 @@ impl Drop for Baggage {
 #[derive(Default)]
 struct Importer {
     freed: Arc<AtomicU32>,
+    unborn: Arc<AtomicU32>,
     asked: AtomicU32,
 }
 
 impl Importer {
     fn order(&self, kind: &str) -> JobOrder {
+        let taken = Taken::default();
+        let baggage = Baggage {
+            freed: Arc::clone(&self.freed),
+            unborn: Arc::clone(&self.unborn),
+            taken: taken.clone(),
+        };
         JobOrder {
-            errand: Some(Errand::new(Baggage(Arc::clone(&self.freed)))),
+            errand: Some(Errand::telling(baggage, taken)),
             ..JobOrder::new(kind, Priority::Interactive)
         }
     }
@@ -508,4 +522,73 @@ fn an_empty_series_is_over_at_once() {
     let answer = ann.act("none", IMPORT, json!({ "count": 0 })).unwrap();
     assert!(numbers(&answer).is_empty());
     assert!(ann.situation().jobs.is_empty());
+}
+
+/// Исполнитель видит и то, до чего очередь ещё не дошла: чьё оно, из какой просьбы и под каким номером. Чужие виды и кончившееся сюда не попадают.
+#[test]
+fn an_executor_sees_the_jobs_that_still_wait() {
+    let bench = Bench::new();
+    let (ann, bob) = (bench.desk.editor("ann"), bench.desk.editor("bob"));
+    let hers = numbers(&ann.act("three", IMPORT, json!({ "count": 3 })).unwrap());
+    let his = numbers(&bob.act("two", IMPORT, json!({ "count": 2 })).unwrap());
+    ann.act("other", ONE, json!({})).unwrap();
+    bench.ends(bench.takes(), Outcome::Done(None));
+    let run = bench.takes();
+    let seen = bench.desk.host.unfinished_jobs(&[IMPORT]);
+    let ids: Vec<JobId> = seen.iter().map(|job| job.id).collect();
+    let wanted: Vec<JobId> = hers[1..].iter().chain(&his).copied().collect();
+    assert_eq!(ids, wanted);
+    for job in &seen {
+        let (owner, key) = if hers.contains(&job.id) {
+            (ann.link.client(), "three")
+        } else {
+            (bob.link.client(), "two")
+        };
+        assert_eq!(job.owner, Some(owner));
+        assert_eq!(job.operation, Some(operation(key)));
+        let is_taken = job.id == run.id();
+        assert_eq!(
+            is_taken,
+            matches!(job.state, JobState::Running { .. }),
+            "{job:?}"
+        );
+    }
+    assert!(bench.desk.host.unfinished_jobs(&["files.lost"]).is_empty());
+    bench.ends(run, Outcome::Stopped);
+}
+
+/// Работу, которая ещё ждёт, отозвали. Место в очереди свободно сразу: ни идущей, ни своей очереди для этого не ждут.
+#[test]
+fn a_waiting_job_gives_its_place_back_at_once() {
+    let bench = Bench::with(|jobs| jobs.waiting_per_connector = 1);
+    let ann = bench.desk.editor("ann");
+    ann.act("going", ONE, json!({})).unwrap();
+    let going = bench.takes();
+    ann.act("waiting", ONE, json!({})).unwrap();
+    let full = ann.act("late", ONE, json!({}));
+    assert_eq!(code(full).1, reasons::JOB_QUEUE_FULL);
+    let waiting = bench.desk.host.unfinished_jobs(&[ONE]);
+    let waiting = waiting.iter().find(|job| job.id != going.id()).unwrap();
+    ann.session.cancel_job(ann.link, waiting.id).unwrap();
+    assert_eq!(bench.desk.host.unfinished_jobs(&[ONE]).len(), 1);
+    ann.act("now", ONE, json!({})).unwrap();
+    bench.ends(going, Outcome::Done(None));
+}
+
+/// Поручение пропадает и когда заказ не приняли, и когда принятую работу отменили до начала. Хозяин поручения отличает одно от другого: отменённое можно предложить повторить.
+#[test]
+fn an_errand_knows_whether_its_job_was_ever_born() {
+    let bench = Bench::new();
+    let rights = vec![allow(Right::ReadProject), allow(Right::Export)];
+    let ann = bench.desk.join("ann", rights);
+    let answer = ann.act("one", IMPORT, json!({ "count": 2 })).unwrap();
+    for job in numbers(&answer) {
+        ann.session.cancel_job(ann.link, job).unwrap();
+    }
+    let unborn = || bench.importer.unborn.load(Ordering::SeqCst);
+    assert_eq!((bench.freed(), unborn()), (2, 0));
+    // Имя входа занято ядром: такой заказ не принимают целиком.
+    let refused = json!({ "count": 2, "input": "project" });
+    ann.act("two", IMPORT, refused).unwrap_err();
+    assert_eq!((bench.freed(), unborn()), (4, 2));
 }

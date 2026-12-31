@@ -47,7 +47,7 @@ fn a_film_sounds_as_the_montage_does() {
     ]));
     let folder = TempDir::new("export-music");
     let output = folder.file("film.mp4");
-    let mut queue = ExportQueue::new(Box::new(fake::FakeRunner::default()), 1);
+    let mut queue = ExportQueue::alone(Box::new(fake::FakeRunner::default()), 1);
     let order = request(&project, output.to_str().unwrap());
     let shelves = Shelves::of_system(crate::shelves::FootageLooks::usual());
     queue
@@ -69,6 +69,7 @@ fn a_film_sounds_as_the_montage_does() {
         ReadyPaths::default(),
         &HashSet::new(),
         &SoundAutomation::default(),
+        &AtomicBool::new(false),
     );
     let Assembled {
         timeline: montage,

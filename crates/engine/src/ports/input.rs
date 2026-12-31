@@ -10,7 +10,7 @@ use operations::{
     Fault, Names,
     wire::{Around, Wire, ids::Numbered as _},
 };
-use protocol::{Refusal, RefusalCode, Value};
+use protocol::{Page, Refusal, RefusalCode, Value};
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -53,6 +53,17 @@ pub fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
 pub fn field<T: Wire>(value: T, around: &Around<'_>, field: &str) -> Result<T::Model, Refusal> {
     let read = value.read(around);
     read.map_err(|fault: Fault| Refusal::from(fault).in_field(field))
+}
+
+/// С какого места продолжать список, который листают по номерам.
+pub(super) fn after(page: Option<&Page>) -> Result<Option<u64>, Refusal> {
+    let place = page.and_then(|page| page.after.as_deref());
+    let broken = |_| {
+        Refusal::new(RefusalCode::Malformed)
+            .because(reasons::MESSAGE_MALFORMED)
+            .in_field("after")
+    };
+    place.map(|place| place.parse().map_err(broken)).transpose()
 }
 
 /// Созданного в этом же пакете у чтений не бывает.

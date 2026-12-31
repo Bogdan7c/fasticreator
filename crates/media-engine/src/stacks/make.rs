@@ -94,6 +94,7 @@ pub fn make_stack(
     renderer.demand_ready_masks();
     let mut eye = SolidEye::new(gpu, order.size)?;
     let mut is_solid = true;
+    renderer.demand_counted_physics();
     for (number, at) in moments.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);

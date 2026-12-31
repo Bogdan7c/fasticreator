@@ -28,7 +28,10 @@ use std::path::Path;
 use std::time::SystemTime;
 
 // Импортируем события потока работы с файлом: их объясняет служебная полоса.
-use crate::saving::{PendingIntent, SaveEvent, SaveReason};
+use crate::{
+    saving::SaveReason,
+    session::project::{PendingIntent, SaveEvent},
+};
 // Импортируем описание изменения и итоги истории правок.
 use crate::editor::{DocumentChange, HistoryOutcome, SaveState};
 use crate::model::project::{FoldedPicture, LostOnUnfold};
@@ -496,10 +499,11 @@ pub fn save_event_text(
             Some("The project file cannot be written right now.".to_string())
         }
         // Открытый проект называет файл и, если нужно, число недоступных источников.
-        SaveEvent::ProjectOpened { path, lost, .. } => Some(open_notice(path, lost.len())),
+        SaveEvent::ProjectOpened { file, .. } => Some(open_notice(&file.path, file.lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
-            "Your version could not be kept as a copy: {why}. Nothing was changed."
+            "Your version could not be kept as a copy: {}. Nothing was changed.",
+            not_kept_text(why)
         )),
         // Отказ чтения называет путь и причину.
         SaveEvent::OpenFailed { path, error } => Some(format!(
@@ -587,6 +591,13 @@ pub const DROP_HINT: &str = "Drop files to import them";
 pub const FILE_DIALOG_TITLE: &str = "Choose a file";
 pub const FILE_DIALOG_HINT: &str = "The file dialog is open in its own window.";
 pub const FILE_DIALOG_CANCEL: &str = "Cancel";
+pub const OPENING_HINT: &str = "Reading the file. The project you have open stays as it is.";
+pub const OPENING_CANCEL: &str = "Cancel";
+
+/// Заголовок окна, пока читают открываемый проект.
+pub fn opening_title(name: &str) -> String {
+    format!("Opening {name}")
+}
 
 // Причина недоступности кнопки отмены: отменять нечего.
 pub const UNDO_EMPTY_REASON: &str = "Nothing to undo.";

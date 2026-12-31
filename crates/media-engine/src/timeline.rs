@@ -15,6 +15,7 @@ mod look;
 mod matte;
 mod matter;
 mod moment;
+mod needed;
 mod pace;
 mod parts;
 mod past;
@@ -23,6 +24,7 @@ mod posture;
 mod reckoning;
 mod retouch;
 mod shape;
+mod shots;
 mod shutter;
 mod sights;
 mod sound;
@@ -78,6 +80,7 @@ pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
     ShapeFigure, ShapeInk, ShapeLine, ShapeLook, ShapeSource, ShapeTrack, TrackKnot,
 };
+pub(crate) use shots::Shot;
 pub use shutter::{LayerShutter, MOST_SAMPLES};
 pub use sights::TrackSights;
 pub use sound::{AudioTrack, Balance, MasterOutput};

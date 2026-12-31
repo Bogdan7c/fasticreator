@@ -4,28 +4,28 @@
 //! Режим не трогает ни документ, ни отмену, ни выделение: он меняет только то, откуда плеер берёт
 //! кадры. Кадр на паузе всегда рисуется вживую и потому точен сразу. Для плавного проигрывания
 //! отрезок готовится на отдельной полке. Любая правка возвращает обычный показ: проверяли уже не то.
-use super::{EditorApp, frame_desk::FrameJob, window_controller::SeenVersion};
+use super::{EditorApp, window_controller::SeenVersion};
 use crate::{
-    cache_making::FramesShelf,
-    engine::to_media_time,
+    engine::{
+        ahead::frames::{FramesPlan, FramesShelf, OriginalState, Strip, merged},
+        to_media_time,
+    },
     model::time::{Time, TimeRange},
+    session::services::ahead::told::rendering,
     state::{
         originals::{OriginalsCheck, OriginalsWork},
         player::{PlayOrder, TransportAction},
-        ready_strip::{Readiness, ReadyStrip},
+        ready_strip::ReadyStrip,
     },
 };
-use media_engine::{
-    films::{FilmQuality, FilmStyle},
-    playback::ReadyFrames,
-    stacks::{StackOrder, StackPrint, StackShelf, Survey},
-    timeline::PixelSize,
-};
+use media_engine::time::MediaRange;
+use std::sync::Arc;
 
 const NOTHING_TO_CHECK: &str = "There is nothing to check here.";
 
+/// Идёт ли проверка и чего. Сами кадры рисует служба `cache.prepare`: ей говорят только, какой отрезок на проверке.
+#[derive(Default)]
 pub(super) struct OriginalsDesk {
-    shelf: StackShelf,
     check: Option<Check>,
 }
 
@@ -36,37 +36,72 @@ struct Check {
     plays_when_ready: bool,
     /// Играл ли отрезок в прошлом кадре окна.
     was_running: bool,
+    /// Что о нём сказал последний план этой версии монтажа. `None` — её ещё разбирают.
+    counted: Option<Counted>,
 }
 
-/// Кусок отрезка и его отпечаток.
-struct Piece {
-    part: i64,
-    print: StackPrint,
-    range: TimeRange,
+/// Отрезок в одном плане. Пока план прежний, считать заново нечего.
+struct Counted {
+    plan: Arc<FramesPlan>,
+    strip: Strip,
+    /// Сколько кусков лежит на полке: не посчитано, а записано до конца.
+    ready: usize,
+    count: usize,
+    has_lost: bool,
+}
+
+impl Counted {
+    fn of(plan: Arc<FramesPlan>, range: MediaRange) -> Self {
+        let count_of = |state| {
+            let parts = plan.within(range);
+            parts.filter(|part| part.original == state).count()
+        };
+        Self {
+            strip: merged(plan.originals_readiness(range, None)),
+            ready: count_of(OriginalState::Ready),
+            count: plan.within(range).count(),
+            has_lost: count_of(OriginalState::Failed) > 0,
+            plan,
+        }
+    }
+
+    /// `share` — готовая доля куска, который рисуют прямо сейчас. Сколько бы она ни была, готов он, только когда ляжет на полку. `is_settled` — не пересчитывают ли это прямо сейчас:
+    /// тогда прежнему итогу не верят, полку могли и почистить.
+    fn work(&self, share: f32, is_settled: IsSettled) -> OriginalsWork {
+        if is_settled == IsSettled::No {
+            self.progress(share)
+        } else if self.has_lost {
+            OriginalsWork::Failed
+        } else if self.count > 0 && self.ready == self.count {
+            OriginalsWork::Ready
+        } else {
+            self.progress(share)
+        }
+    }
+
+    fn progress(&self, share: f32) -> OriginalsWork {
+        let done = self.ready as f32 + share;
+        OriginalsWork::Rendering((done / self.count.max(1) as f32).min(1.0))
+    }
+}
+
+/// Досчитан ли план монтажа, который на экране.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IsSettled {
+    Yes,
+    No,
 }
 
 impl OriginalsDesk {
-    pub(super) const fn new(shelf: StackShelf) -> Self {
-        Self { shelf, check: None }
-    }
-
     pub(super) fn close(&mut self) {
         self.check = None;
     }
 
-    /// Монтаж разобран заново или лёг новый ролик: прежние могли устареть.
-    pub(super) fn review(&self, survey: Option<&Survey>) {
-        if let Some(survey) = survey {
-            self.shelf.keep_needed(survey);
-        }
-    }
-
-    pub(super) fn look_at_disk(&self) {
-        self.shelf.look_again();
-    }
-
-    pub(super) const fn shelf(&self) -> &StackShelf {
-        &self.shelf
+    /// Какой отрезок проверяют.
+    pub(super) fn range(&self) -> Option<MediaRange> {
+        let range = self.check.as_ref()?.range;
+        let (start, end) = (to_media_time(range.start()), to_media_time(range.end()));
+        Some(MediaRange::new(start, end))
     }
 }
 
@@ -81,19 +116,6 @@ impl EditorApp {
         let check = self.originals.check.as_ref();
         if check.is_some_and(|check| check.version != version) {
             self.originals.close();
-        }
-    }
-
-    /// Чем плеер пользуется вместо исходных файлов.
-    pub(super) fn ready_frames(&self) -> ReadyFrames {
-        if self.checks_originals() {
-            return ReadyFrames::WhilePlaying(self.originals.shelf.clone());
-        }
-        let frames = self.workspace.settings().render_cache.frames;
-        if frames == crate::workspace::FrameChoice::Off {
-            ReadyFrames::Ignored
-        } else {
-            ReadyFrames::Shown(self.frames_ahead.shelf().clone())
         }
     }
 
@@ -115,6 +137,7 @@ impl EditorApp {
             version: self.controller.seen_version(),
             plays_when_ready: settings.play_when_ready,
             was_running: false,
+            counted: None,
         });
     }
 
@@ -140,95 +163,45 @@ impl EditorApp {
         })
     }
 
-    fn pieces_to_check(&self) -> Vec<Piece> {
-        let Some(check) = &self.originals.check else {
-            return Vec::new();
-        };
-        let parts = self.frames_ahead.parts_within(check.range);
-        let pieces = parts.filter_map(|part| {
-            Some(Piece {
-                part: part.number,
-                print: part.whole()?,
-                range: super::frame_desk::project_range(part.range),
-            })
-        });
-        pieces.collect()
-    }
-
-    /// Следующий кусок отрезка, которого ещё нет на полке.
-    pub(super) fn next_original(&self, style: FilmStyle) -> Option<FrameJob> {
-        let size = self.controller.document().settings().frame_size();
-        let mut pieces = self.pieces_to_check().into_iter();
-        let is_doable = |piece: &Piece| {
-            !self.originals.shelf.has(piece.print)
-                && !self.cache_desk.has_failed_frames(piece.print, style.format)
-        };
-        let piece = pieces.find(is_doable)?;
-        let order = StackOrder {
-            part: piece.part,
-            print: piece.print,
-            size: PixelSize {
-                width: size.width(),
-                height: size.height(),
-            },
-            // Проверяют цвет: на качестве здесь не экономят.
-            style: FilmStyle {
-                quality: FilmQuality::High,
-                ..style
-            },
-        };
-        Some(FrameJob::Render(FramesShelf::Originals, order))
-    }
-
-    pub(super) fn wants_original(&self, print: StackPrint) -> bool {
-        // Пока монтаж разбирают, решать рано.
-        self.checks_originals()
-            && (self.frames_ahead.survey().is_none()
-                || self
-                    .pieces_to_check()
-                    .iter()
-                    .any(|piece| piece.print == print))
-    }
-
-    /// Раз в кадр: ведёт проверку. `rendering` — что пишут сейчас и какая доля готова.
-    pub(super) fn follow_originals(
-        &mut self,
-        rendering: Option<(StackPrint, f32)>,
-        style: FilmStyle,
-    ) -> Option<ReadyStrip> {
-        let pieces = self.pieces_to_check();
-        let Some(check) = &self.originals.check else {
+    /// Раз в кадр: ведёт проверку и отдаёт её полосу. `None` — ничего не проверяют.
+    pub(super) fn follow_originals(&mut self) -> Option<ReadyStrip> {
+        let version = self.version_of_frames();
+        let range = self.originals.range();
+        let (Some(check), Some(range)) = (&mut self.originals.check, range) else {
             self.state.originals = None;
             return None;
         };
-        let range = check.range;
-        let mut strip = ReadyStrip::default();
-        let (mut done, mut has_lost) = (0.0, false);
-        for piece in &pieces {
-            let share = rendering.filter(|(print, _)| *print == piece.print);
-            let readiness = if self.originals.shelf.has(piece.print) {
-                done += 1.0;
-                Readiness::Ready
-            } else if let Some((_, share)) = share {
-                done += share;
-                Readiness::Rendering(share)
-            } else if self.cache_desk.has_failed_frames(piece.print, style.format) {
-                has_lost = true;
-                continue;
-            } else {
-                Readiness::Waiting
-            };
-            strip.add(piece.range, readiness);
-        }
-        let count = pieces.len() as f32;
-        let work = if has_lost {
-            OriginalsWork::Failed
-        } else if !pieces.is_empty() && done >= count {
-            OriginalsWork::Ready
+        let known = self.engine_ports.ahead();
+        // Верят только досчитанному плану этой самой версии: прежний назвал бы готовым то, чего в монтаже уже нет.
+        let plan = known.frames.settled();
+        let plan = plan.filter(|plan| plan.version() == Some(&version));
+        let is_settled = if plan.is_some() {
+            IsSettled::Yes
         } else {
-            OriginalsWork::Rendering(done / count.max(1.0))
+            IsSettled::No
         };
-        self.state.originals = Some(OriginalsCheck { range, work });
+        let is_new = |plan: &Arc<FramesPlan>| {
+            let counted = check.counted.as_ref();
+            counted.is_none_or(|counted| !Arc::ptr_eq(&counted.plan, plan))
+        };
+        if let Some(plan) = plan.filter(is_new) {
+            check.counted = Some(Counted::of(plan, range));
+        }
+        let mut strip = ReadyStrip::default();
+        let mut work = OriginalsWork::Rendering(0.0);
+        if let Some(counted) = &check.counted {
+            let now = rendering(&known.preparing, FramesShelf::Originals);
+            strip.rendering = now.and_then(|(order, share)| {
+                Some((counted.plan.checked_place_of(&order, range)?, share))
+            });
+            strip.settled = Arc::clone(&counted.strip);
+            let share = strip.rendering.map_or(0.0, |(_, share)| share);
+            work = counted.work(share, is_settled);
+        }
+        self.state.originals = Some(OriginalsCheck {
+            range: check.range,
+            work,
+        });
         self.play_check(work == OriginalsWork::Ready);
         Some(strip)
     }
@@ -247,9 +220,9 @@ impl EditorApp {
             check.plays_when_ready = false;
             return;
         }
-        let starts = check.plays_when_ready && is_ready;
-        let repeats = was_running && loops && position >= check.range.end();
-        if starts || repeats {
+        // Повтор — тот же первый запуск: он ждёт готового, как и тот.
+        check.plays_when_ready |= was_running && loops && position >= check.range.end();
+        if check.plays_when_ready && is_ready {
             check.plays_when_ready = false;
             let range = check.range;
             self.apply_transport_action(TransportAction::Play(PlayOrder::over(range)));

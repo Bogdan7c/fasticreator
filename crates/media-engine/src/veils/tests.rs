@@ -34,6 +34,10 @@ impl Folder {
         Self(folder)
     }
 
+    pub(super) fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
     pub(super) fn shelf(&self) -> VeilShelf {
         VeilShelf::new(self.0.clone())
     }
@@ -63,7 +67,7 @@ fn veil(source: PathBuf, shelf: VeilShelf, surface: impl Fn(i32) -> Quad) -> Arc
     })
 }
 
-pub(super) fn make(veil: &Arc<Veil>) -> crate::error::Result<()> {
+pub(super) fn make(veil: &Arc<Veil>) -> Result<(), NotMade> {
     let need = VeilNeed {
         clip: 1,
         veil: veil.clone(),

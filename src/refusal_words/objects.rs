@@ -20,6 +20,9 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::MASKS_NOT_SHOWN => {
             "This mask is not used now, so there is nothing to cut out. Turn the clip and its track on first."
         }
+        reasons::CLIP_NOT_STEADIED => {
+            "Stabilization is off for this clip, so there is nothing to study. Turn it on first."
+        }
         reasons::MASKS_MODEL_ABSENT => {
             "The network that cuts out objects is gone from this computer. Download it again."
         }
@@ -43,6 +46,7 @@ mod tests {
             reasons::TRACKING_NOT_SEARCHING,
             reasons::TRACKING_NOTHING_TO_COVER,
             reasons::MASKS_NOT_SHOWN,
+            reasons::CLIP_NOT_STEADIED,
             reasons::MASKS_MODEL_ABSENT,
         ] {
             let refusal = Refusal::new(RefusalCode::Failed).because(reason);

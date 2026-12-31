@@ -11,24 +11,29 @@
 //! - [`process`] — сторона редактора: запуск помощника, отмена, уборка после падения.
 //! - [`helper`] — сторона помощника: сборка монтажа и вызов движка.
 //! - [`protocol`] — задание, с которым помощника запускают.
+//! - [`shortfall`] — клипы, которые вышли в файл без улучшения.
 mod desk;
 mod helper;
 mod process;
 mod protocol;
 mod queue;
 mod request;
+mod shortfall;
 
+pub use crate::helper_channel::Unimproved;
+pub(crate) use desk::Enlisted;
 pub use desk::ExportDesk;
 pub use helper::run as run_helper;
 pub use process::{HELPER_LEAVES_WITHIN, HelperProcess};
 pub use protocol::HELPER_FLAG;
-pub(crate) use queue::Attempt;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::RunEvent;
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::fake;
+pub(crate) use queue::{Attempt, ExportSnapshot, NotEnlisted};
 pub use queue::{ExportJobId, ExportNews, ExportPhase, ExportQueue, ExportRunner};
+pub(crate) use request::stands_on;
 pub use request::{ExportAudio, ExportFormat, ExportQuality, ExportRequest, ExportValidationError};
 
-pub(crate) use helper::lost_sources;
+pub(crate) use helper::lost_media;
 pub(crate) use request::{ExportCodec, NoSuchFormat};

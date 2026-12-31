@@ -5,12 +5,14 @@ use egui::{Event, Key, Modifiers, Pos2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::Value;
 
+mod ahead;
 mod editing;
 mod files;
 mod objects;
 mod picture;
 mod project;
 mod sound;
+mod steady;
 
 /// Все намерения стенда: по ним же считают, какие операции языка не проверяет никто.
 /// Намерения, на которых проверяют ещё и отдельный процесс службы и смену вида окна.
@@ -23,8 +25,10 @@ pub(super) const CUT_WORD: &Intent = &sound::CUT_WORD;
 
 pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
     let areas = [
+        ahead::ALL,
         editing::ALL,
         objects::ALL,
+        steady::ALL,
         picture::ALL,
         sound::ALL,
         project::ALL,

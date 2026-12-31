@@ -1,0 +1,261 @@
+//! Службы, которые готовят и проверяют заранее: проба эффектов, работа впрок, физика.
+//!
+//! | Модуль | За что отвечает |
+//! | --- | --- |
+//! | [`effects`] | `effect.check`: проба незнакомых эффектов, и чтение `effect.trials` |
+//! | [`measure`] | `cache.measure`: какие форматы даются видеокарте, и чтение `cache.formats` |
+//! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
+//! | [`prepare`], [`choice`] | `cache.prepare` и за что взяться сейчас |
+//! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
+//! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
+//! | [`told`] | Чтения `cache.progress`, `cache.clips` и `cache.frames` |
+//! | [`range`] | Кадры отрезка, о котором попросили |
+//! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
+//! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
+//! | [`films`] | Что известно о записи плёнок кеша |
+//! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
+//! | [`nurse`] | Помощник движка под присмотром ряда |
+//!
+//! Чем эти службы работают, лежит в [`Ahead`], одном поле общих инструментов, а что помнят — в [`KnownAhead`]. Окно спрашивает память отсюда же, без диска и без замка ядра.
+mod choice;
+pub mod effects;
+pub mod films;
+mod helper;
+pub mod making;
+pub mod measure;
+mod nurse;
+pub mod pace;
+pub mod pieces;
+pub mod postponed;
+pub mod prepare;
+pub mod range;
+pub mod stopwatch;
+pub mod told;
+pub mod tries;
+pub mod turns;
+
+use crate::{
+    cache_making::{self, CacheTask, Minder, Stop},
+    effect_trial::{HelperJudge, Judge, KnownEffects},
+    engine::{
+        ahead::{AheadRules, KnownFootage, KnownFrames, KnownProxies, frames::FramesShelf},
+        cache_gate::CacheGates,
+        cache_kind::CacheKind,
+    },
+    session::works::{Served, attention::Attention, underway::Underway},
+};
+use kernel::ProjectTurn;
+use media_engine::playback::Wake;
+use protocol::Refusal;
+use std::sync::{Arc, Mutex, PoisonError};
+
+pub(super) fn all() -> Vec<Served> {
+    let urgent = turns::Urgent::default();
+    vec![
+        Served::by(effects::Check::default()),
+        Served::by(measure::Measure {
+            urgent: urgent.clone(),
+        }),
+        Served::by(tries::Try {
+            urgent: urgent.clone(),
+        }),
+        Served::by(prepare::Prepare::beside(urgent)),
+        Served::by(postponed::Forget),
+    ]
+}
+
+/// Кто пробует эффекты. Судью заводят на работу: итог зависит от видеокарты, а она бывает и своя, и окна.
+pub type Judging = Arc<dyn Fn(&Underway<'_>) -> Result<Box<dyn Judge>, Refusal> + Send + Sync>;
+
+/// Кто пишет плёнки кеша. Настоящий исполнитель — отдельный процесс, и живёт он не дольше одного дела.
+pub type Making =
+    Arc<dyn Fn(&CacheTask, &dyn Minder, &mut dyn FnMut(f32)) -> Result<(), Stop> + Send + Sync>;
+
+/// Память служб этой папки: ни диска, ни видеокарты в ней нет. Копия — о том же самом.
+#[derive(Clone)]
+pub struct KnownAhead {
+    /// Что известно об эффектах, которых программа не знает сама.
+    pub effects: KnownEffects,
+    /// Что известно о записи плёнок кеша.
+    pub films: films::KnownFilms,
+    /// Каким файлам монтажа нужны лёгкие копии и чего ещё нет.
+    pub proxies: KnownProxies,
+    /// Чего не хватает клипам, которые просили улучшить кадры файлов.
+    pub footage: KnownFootage,
+    /// Какие куски монтажа готовы и каких не хватает.
+    pub frames: KnownFrames,
+    /// Как быстро видеокарта прибавляет детали.
+    pub detail_pace: pace::KnownDetailPace,
+    /// За что помощник уже взялся и что ему мешает.
+    pub preparing: turns::Preparing,
+    /// Просьбы, которым сейчас не хватает места в кеше или чужой работы.
+    pub postponed: postponed::Postponed,
+    /// О каком проекте всё это.
+    opened: Arc<Mutex<Option<ProjectTurn>>>,
+}
+
+impl KnownAhead {
+    fn new(proxies: KnownProxies, frames: KnownFrames) -> Self {
+        Self {
+            effects: KnownEffects::default(),
+            films: films::KnownFilms::default(),
+            proxies,
+            footage: KnownFootage::default(),
+            frames,
+            detail_pace: pace::KnownDetailPace::default(),
+            preparing: turns::Preparing::default(),
+            postponed: postponed::Postponed::default(),
+            opened: Arc::default(),
+        }
+    }
+
+    /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
+    /// новый монтаж, и служба: окна может и не быть.
+    pub fn opens(&self, project: ProjectTurn) {
+        // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *opened;
+        if before.is_some_and(|known| known >= project) {
+            return;
+        }
+        *opened = Some(project);
+        if before.is_some() {
+            self.proxies.forget_project();
+            self.footage.forget_project();
+            self.frames.forget_project();
+            self.postponed.forget();
+        }
+    }
+
+    /// Рассказывает памяти о неудаче работы, которую делали для `project`. Открыт уже другой — молчит: о его файлах она ничего не говорит, хотя бы они и были теми же самыми.
+    pub(in crate::session) fn hears_of(
+        &self,
+        project: Option<ProjectTurn>,
+        tell: impl FnOnce(&Self),
+    ) {
+        // Под этим замком прежний проект и забывают: между вопросом и рассказом его не сменят.
+        let opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_late = (*opened)
+            .zip(project)
+            .is_some_and(|(opened, own)| own < opened);
+        if !is_late {
+            tell(self);
+        }
+    }
+
+    /// Чем пишут недостающее: формат выбирают настройки и пробы, и без кадра окна он тоже бывает другим.
+    fn writes_with(&self, rules: &AheadRules) {
+        let Some(trials) = self.films.trials() else {
+            return;
+        };
+        let style = rules.style(&trials);
+        self.footage.writes_with(style.format);
+        self.frames.writes_with(style);
+        self.proxies.writes_with(trials.best());
+    }
+
+    /// Кого звать, когда узнали новое.
+    pub fn calls(&self, wake: &Wake) {
+        self.effects.calls(Arc::clone(wake));
+        self.films.calls(Arc::clone(wake));
+        self.proxies.calls(Arc::clone(wake));
+        self.footage.calls(Arc::clone(wake));
+        self.frames.calls(Arc::clone(wake));
+    }
+
+    /// С этой полки убрали лишнее: увиденному на ней больше не верят. Неудачи помнят дальше: места от них не убыло. Читает папку.
+    pub fn swept(&self, kind: CacheKind) {
+        match kind {
+            CacheKind::Proxies => self.proxies.look_again(),
+            CacheKind::Frames => self.frames.look_at(FramesShelf::Playback),
+            CacheKind::Originals => self.frames.look_at(FramesShelf::Originals),
+            CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
+                self.footage.look_again();
+            }
+            _ => {}
+        }
+    }
+
+    /// Эту полку чистили: увиденное на ней и прежние неудачи забывают. Читает папку, поэтому зовут из работы или по просьбе человека.
+    pub fn cleared(&self, kind: CacheKind) {
+        match kind {
+            CacheKind::Proxies => self.proxies.look_at_disk(),
+            CacheKind::Frames => self.frames.look_at_disk(FramesShelf::Playback),
+            CacheKind::Originals => self.frames.look_at_disk(FramesShelf::Originals),
+            CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
+                self.footage.look_at_disk();
+            }
+            // О том, что лежит на этих полках, службы впрок не помнят.
+            CacheKind::CleanVoices
+            | CacheKind::Cutouts
+            | CacheKind::Covers
+            | CacheKind::CameraMotion
+            | CacheKind::Edges
+            | CacheKind::Transcripts
+            | CacheKind::Physics => {}
+        }
+    }
+}
+
+/// Чьими руками работают эти службы.
+#[derive(Clone)]
+pub struct Makers {
+    pub judging: Judging,
+    pub making: Making,
+}
+
+impl Makers {
+    /// Настоящие помощники.
+    pub fn of_helpers() -> Self {
+        Self {
+            judging: judging_by_helpers(),
+            making: Arc::new(cache_making::make),
+        }
+    }
+}
+
+/// Исполнители служб этой папки и то, что они помнят.
+#[derive(Clone)]
+pub struct Ahead {
+    pub(super) judging: Judging,
+    pub(super) making: Making,
+    /// Как запись в кеш расходится с его очисткой.
+    pub gates: CacheGates,
+    pub known: KnownAhead,
+}
+
+impl Ahead {
+    /// `gates` — те же полки кеша, что у остальных служб: очищают их у всех сразу. `attention` будит того, кто решает, чего службам не хватает: по документу всего не узнать.
+    pub fn new(
+        makers: Makers,
+        (proxies, frames): (KnownProxies, KnownFrames),
+        gates: &CacheGates,
+        attention: &Attention,
+    ) -> Self {
+        let known = KnownAhead::new(proxies, frames);
+        let attention = attention.clone();
+        let stir: Wake = Arc::new(move || attention.stir());
+        known.calls(&stir);
+        let Makers { judging, making } = makers;
+        Self {
+            judging,
+            making,
+            gates: gates.clone(),
+            known,
+        }
+    }
+
+    /// С настоящими помощниками.
+    pub fn of_helpers(
+        known: (KnownProxies, KnownFrames),
+        gates: &CacheGates,
+        attention: &Attention,
+    ) -> Self {
+        Self::new(Makers::of_helpers(), known, gates, attention)
+    }
+}
+
+/// Проба в отдельном процессе, на той видеокарте, которая под рукой у служб.
+fn judging_by_helpers() -> Judging {
+    Arc::new(|underway| Ok(Box::new(HelperJudge::new(&underway.kit()?.gpu))))
+}

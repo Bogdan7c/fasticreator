@@ -29,14 +29,14 @@ use crate::{
     session::works::underway::Underway,
 };
 use giving_way::Shelf;
-use kernel::Waker;
+use kernel::{ProjectTurn, Waker};
 use media_engine::{
     cutouts::{Manner, cut_out as cut_out_film},
     error::EngineError,
     timeline::{CutoutNeed, Veil},
     veils::cover_up as cover_up_film,
 };
-use protocol::Refusal;
+use protocol::{Refusal, VariantId};
 use std::sync::Arc;
 use survey::Surveys;
 
@@ -71,6 +71,18 @@ pub struct MaskTools {
 pub struct MaskMemory {
     pub cutouts: KnownFilms,
     pub covers: KnownFilms,
+}
+
+impl MaskMemory {
+    /// Другое число — на диске прибавилось готового, и кадр, который его ждал, теперь другой.
+    pub fn grown(&self) -> [u64; 2] {
+        [self.cutouts.grown(), self.covers.grown()]
+    }
+
+    /// Делают ли сейчас что-нибудь для этой ветки, или вот-вот возьмутся.
+    pub fn is_any_coming(&self, project: ProjectTurn, variant: VariantId) -> bool {
+        self.cutouts.is_any_coming(project, variant) || self.covers.is_any_coming(project, variant)
+    }
 }
 
 impl Default for MaskTools {
@@ -113,6 +125,11 @@ impl MaskMemory {
             cutouts: KnownFilms::new(shelf(CacheKind::Cutouts), true),
             covers: KnownFilms::new(shelf(CacheKind::Covers), false),
         }
+    }
+
+    pub(super) fn card_is_here(&self) {
+        self.cutouts.card_is_here();
+        self.covers.card_is_here();
     }
 
     pub(super) fn tells(&self, window: &Waker) {

@@ -143,6 +143,8 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::AudioDevice(_) => 8,
         EngineError::Microphone(_) => 9,
         EngineError::InvalidRequest(_) => 10,
+        // Числа с 17 по 19 заняты отказами вырезанных масок.
+        EngineError::PhysicsBroke => 20,
         EngineError::NothingToTrack => 11,
         EngineError::SurfaceChanges => 12,
         EngineError::Cancelled => 13,
@@ -152,6 +154,7 @@ fn error_code(error: &EngineError) -> Value {
         EngineError::FilmDamaged(_) => 18,
         EngineError::NotCutOut { .. } => 19,
         EngineError::SourceChanged(_) => 20,
+        EngineError::NotCovered { .. } => 21,
         EngineError::Neural(_) | EngineError::Gpu(_) | EngineError::Shader { .. } => {
             // Сеть отказывает и сама по себе: тогда вида отказа у видеокарты нет.
             error

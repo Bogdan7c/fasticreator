@@ -60,9 +60,9 @@ impl EditorApp {
             settings,
             network: &self.state.track_tool.network,
             models: self.tracking_network.catalogue(),
-            formats: self.cache_desk.trials(),
-            measuring: self.cache_desk.measuring(),
-            check: self.cache_desk.last_check(),
+            formats: &self.format_trials,
+            measuring: self.measuring(),
+            check: self.recipe_check(),
             cache_home: cache_home(),
             next_cache_home: &next_cache_home,
             diagnostics: diagnostics.as_ref(),
@@ -74,14 +74,6 @@ impl EditorApp {
         let actions = settings::show(ui, &mut self.state.settings, &self.config, &view);
         for action in actions {
             self.apply_setting(action, ui.ctx());
-        }
-    }
-
-    /// Страница показывает числа этого компьютера, поэтому первый раз их снимают без просьбы.
-    fn learn_formats(&mut self) {
-        let desk = &self.cache_desk;
-        if desk.trials().is_blank() && desk.measuring().is_none() {
-            self.cache_desk.measure_formats();
         }
     }
 
@@ -320,12 +312,12 @@ impl EditorApp {
             SettingsAction::SetRenderCache(wanted) => {
                 self.change_section(wanted, |own| &mut own.render_cache);
             }
-            SettingsAction::MeasureFormats => self.cache_desk.measure_formats(),
+            SettingsAction::MeasureFormats => self.measure_formats(),
             SettingsAction::Track(request) => self.follow_track_request(request),
             SettingsAction::SetProxies(proxies) => {
                 self.change_section(proxies, |own| &mut own.proxies);
             }
-            SettingsAction::CheckProxyFormat(recipe) => self.cache_desk.check_recipe(recipe),
+            SettingsAction::TryProxyFormat => self.try_proxy_format(),
             SettingsAction::SetOriginals(originals) => {
                 self.change_section(originals, |own| &mut own.originals);
             }
@@ -398,17 +390,11 @@ impl EditorApp {
         self.state.notify(text);
     }
 
-    /// Кеш очистили, кто бы об этом ни просил и чем бы работа ни кончилась: столы забывают, что у них было готового.
+    /// Кеш очистили, кто бы об этом ни просил и чем бы работа ни кончилась: окно забывает, что у него было готового. Службам об этом говорит сама очистка.
     fn forget_cleared_work(&mut self) {
         // Нужное открытому проекту посчитается снова.
         self.playback.forget_ready_work();
-        self.frames_ahead.look_at_disk();
-        self.originals.look_at_disk();
-        self.proxies.look_at_disk();
         self.cache_desk.forget();
-        self.clean.forget();
-        self.detail.forget();
-        self.smooth.forget();
     }
 }
 

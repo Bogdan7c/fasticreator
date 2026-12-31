@@ -15,9 +15,12 @@ use super::caption_actions::chosen_for_subtitles;
 use super::creative_actions::EffectDestination;
 use super::picker::{DrawingChoice, FilePicker};
 use crate::model::ids::{CompoundId, MediaId, TableId};
-use crate::session::{project::ChosenFile, works::FileSeen};
 use crate::ui::inspector::FontTarget;
 use crate::workspace::storage::make_corner_in;
+use crate::{
+    engine::ports::exports::FileView,
+    session::{project::ChosenFile, works::FileSeen},
+};
 use effect_catalog::EffectFiles;
 use property::Id;
 
@@ -85,6 +88,8 @@ pub struct FileAnswer {
     pub place: Option<ChosenFile>,
     /// Файл, который лежал под выбранным именем в миг ответа: заменить согласились его. Есть только у ответа на [`FilePurpose::ExportSubtitles`].
     pub lies: Option<FileSeen>,
+    /// То же о видео. Есть только у ответа на [`FilePurpose::ExportVideo`].
+    pub video_lies: Option<FileView>,
     /// Место кеша в выбранной папке: заведено сразу, чтобы негодную папку не запомнили. Есть только у ответа на [`FilePurpose::CacheFolder`].
     pub cache_corner: Option<io::Result<PathBuf>>,
 }
@@ -100,6 +105,7 @@ struct Picked {
     files: Vec<PathBuf>,
     place: Option<ChosenFile>,
     lies: Option<FileSeen>,
+    video_lies: Option<FileView>,
     cache_corner: Option<io::Result<PathBuf>>,
 }
 
@@ -114,6 +120,9 @@ impl Picked {
         if let (FilePurpose::ExportSubtitles { .. }, Some(file)) = (purpose, files.first_mut()) {
             (*file, lies) = chosen_for_subtitles(file);
         }
+        let is_video = matches!(purpose, FilePurpose::ExportVideo { .. });
+        let video = files.first().filter(|_| is_video);
+        let video_lies = video.and_then(|file| FileView::agreed_by_person(file));
         let is_cache = matches!(purpose, FilePurpose::CacheFolder);
         let folder = files.first().filter(|_| is_cache);
         let cache_corner = folder.map(|folder| make_corner_in(folder));
@@ -121,6 +130,7 @@ impl Picked {
             files,
             place,
             lies,
+            video_lies,
             cache_corner,
         }
     }
@@ -181,6 +191,7 @@ impl FileDialogs {
             files,
             place,
             lies,
+            video_lies,
             cache_corner,
         } = picked;
         Some(FileAnswer {
@@ -188,6 +199,7 @@ impl FileDialogs {
             files,
             place,
             lies,
+            video_lies,
             cache_corner,
         })
     }

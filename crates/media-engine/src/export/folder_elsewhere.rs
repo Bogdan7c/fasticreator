@@ -3,7 +3,7 @@
 //! Обещание здесь слабее, и это честно: имя временного файла так же не угадать, заводят его так же исключительно, чужого под ним
 //! не удаляют, а занятого места не трогают. Но FFmpeg пишет по имени, и папку, подменённую посреди записи, узнают только
 //! перед публикацией.
-use super::place::{Identity, IfTaken, Links};
+use super::place::{FileMark, Identity, Landing, Links};
 use free_place::Settled;
 use std::{
     ffi::OsStr,
@@ -49,8 +49,21 @@ impl Folder {
         self.0.join(name)
     }
 
-    pub fn has(&self, name: &OsStr) -> bool {
-        fs::symlink_metadata(self.0.join(name)).is_ok()
+    /// Что лежит под этим именем. Ссылка — сама по себе.
+    pub fn mark(&self, name: &OsStr) -> Option<FileMark> {
+        let known = fs::symlink_metadata(self.0.join(name)).ok()?;
+        let modified = known.modified().ok()?;
+        let modified = modified.duration_since(std::time::UNIX_EPOCH);
+        let modified = modified.map_or((0, 0), |since| {
+            (since.as_secs() as i64, i64::from(since.subsec_nanos()))
+        });
+        Some(FileMark {
+            file: identity_of(&known).ok()?,
+            bytes: known.len(),
+            modified,
+            // Второго времени здесь не узнать.
+            changed: modified,
+        })
     }
 
     pub fn holds(&self, name: &OsStr, file: Identity) -> bool {
@@ -62,12 +75,11 @@ impl Folder {
         fs::remove_file(self.0.join(name))
     }
 
-    /// Где решает не замена, а свободное место, судит о нём сама файловая система.
-    pub fn move_within(&self, from: &OsStr, to: &OsStr, if_taken: IfTaken) -> io::Result<Settled> {
+    pub fn move_within(&self, from: &OsStr, to: &OsStr, landing: Landing) -> io::Result<Settled> {
         let (from, to) = (self.0.join(from), self.0.join(to));
-        match if_taken {
-            IfTaken::Replace => fs::rename(from, to)?,
-            IfTaken::Refuse => return free_place::settle(&from, &to),
+        match landing {
+            Landing::Over => fs::rename(from, to)?,
+            Landing::Free => return free_place::settle(&from, &to),
         }
         Ok(Settled::default())
     }
@@ -110,13 +122,13 @@ mod tests {
         assert!(folder.holds(draft, own) && folder.create_new(draft).is_err());
         fs::write(folder.way_into(draft, &file), "новое").unwrap();
         fs::write(path.join(film), "чужое").unwrap();
-        let refused = folder.move_within(draft, film, IfTaken::Refuse);
+        let refused = folder.move_within(draft, film, Landing::Free);
         assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(path.join(film)).unwrap(), "чужое");
-        let settled = folder.move_within(draft, film, IfTaken::Replace);
+        let settled = folder.move_within(draft, film, Landing::Over);
         assert!(settled.unwrap().draft_stays.is_none());
         assert_eq!(fs::read_to_string(path.join(film)).unwrap(), "новое");
-        assert!(!folder.has(draft) && folder.holds(film, own));
+        assert!(folder.mark(draft).is_none() && folder.holds(film, own));
         folder.remove(film).unwrap();
         assert!(
             folder.identity().is_ok() && Folder::open(&path.join("no"), Links::Follow).is_err()

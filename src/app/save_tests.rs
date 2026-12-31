@@ -21,7 +21,8 @@ use super::*;
 // Импортируем подставной выбор файла: системный диалог в тестах не открывается.
 use crate::app::picker::FilePicker;
 // Импортируем решения потока работы с файлом.
-use crate::saving::{Autosaving, FileChoice, PendingIntent};
+use crate::saving::Autosaving;
+use crate::session::project::{FileChoice, PendingIntent};
 // Импортируем команду монтажа: правка документа идёт тем же путём, что и из панели.
 use crate::editor::EditorCommand;
 // Импортируем состояние сохранности: тесты проверяют его словами пользователя.
@@ -50,6 +51,7 @@ mod kept_view;
 mod left_over;
 mod mid_gesture;
 mod numbers;
+mod opening;
 mod recent;
 mod unseen;
 mod variants;
@@ -145,16 +147,18 @@ fn edit_document(
     })]);
 }
 
-// Дожидаемся ответа фоновой записи: поток пишет независимо от кадров теста.
+// Дожидаемся ответа диска: пишут и читают проект свои потоки, независимо от кадров теста.
 fn wait_for_save(app: &mut EditorApp) {
     // Ждём ограниченное время: вечно висящий поток означает ошибку теста.
     for _ in 0..SAVE_WAIT_STEPS {
         // У свободного писаря рассказано уже всё, и ближайший кадр это разберёт.
-        let was_writing = app.save.is_writing();
+        let was_writing = app.save.is_writing() || app.save.opening().is_some();
         // Ответ применяется на кадре: так же это делает настоящее окно.
         app.pump_save();
         // Записи больше нет: ответ получен. Сам кадр мог начать следующую.
-        let is_writing = app.save.is_writing() || app.controller.save_in_progress();
+        let is_writing = app.save.is_writing()
+            || app.save.opening().is_some()
+            || app.controller.save_in_progress();
         if !was_writing && !is_writing && !app.controller.is_counting() {
             return;
         }
@@ -163,6 +167,20 @@ fn wait_for_save(app: &mut EditorApp) {
     }
     // Отсутствие ответа — ошибка теста, а не рабочее состояние.
     panic!("фоновая запись не завершилась за отведённое время");
+}
+
+impl EditorApp {
+    /// Дожидается, пока открываемый проект прочитают и он встанет на место нынешнего. Не открывают ничего — не ждёт.
+    pub(super) fn wait_for_opening(&mut self) {
+        for _ in 0..SAVE_WAIT_STEPS {
+            self.pump_save();
+            if self.save.opening().is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("проект так и не прочитали");
+    }
 }
 
 // Проверяем главный сценарий приёмки: сохранение и открытие возвращают тот же документ.
@@ -205,6 +223,7 @@ fn save_and_open_restore_the_document() {
     assert_eq!(app.save_flow().question(), Some(PendingIntent::OpenProject));
     // Пользователь отказывается от правок.
     app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    app.wait_for_opening();
     // Документ вернулся к содержимому файла: второй правки в нём нет.
     // Пустую дорожку демо-набора открытие убирает.
     let mut expected = written;
@@ -369,6 +388,7 @@ fn corrupted_file_leaves_the_document_untouched() {
     let before = app.document().clone();
     // Пробуем открыть повреждённый файл.
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     // Документ остался прежним: частично разобранный файл документом не становится.
     assert_eq!(app.document(), &before);
     // Служебная полоса объясняет отказ словами.
@@ -399,6 +419,7 @@ fn unavailable_source_is_reported_on_open() {
     let mut app = app_with_files(Some(path), None, Box::new(AtomicProjectWriter::new()));
     // Открываем проект.
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     // Источник остался в документе: недоступность файла не повод его выбрасывать.
     assert_eq!(app.document().media_sources().len(), 1);
     // Служебная полоса говорит о недоступном файле.

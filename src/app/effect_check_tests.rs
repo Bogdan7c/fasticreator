@@ -8,7 +8,7 @@ use crate::{
         creative::{EffectKind, UnknownEffect},
         ids::ClipId,
     },
-    saving::SaveEvent,
+    session::project::{ProjectFile, SaveEvent},
     test_support::sample_effect,
 };
 use egui::Vec2;
@@ -73,6 +73,28 @@ fn an_unfamiliar_effect_appears_only_after_its_trial() {
     assert_eq!(state.state().judged.len(), judged);
 }
 
+/// Окно свернули сразу после правки: кадров больше нет, а проба началась и дошла до конца. Когда на него посмотрят снова, эффект уже в кадре.
+#[test]
+fn a_check_goes_on_while_nobody_draws_the_window() {
+    let (mut window, clip) = window(None);
+    let judge = window.app().fake_judge.clone();
+    let known = window.app().engine_ports.ahead().effects.clone();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let wait_for = |what: &str, is_so: &dyn Fn() -> bool| {
+        while !is_so() {
+            assert!(std::time::Instant::now() < until, "не дождались: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    wait_for("начала", &|| !judge.state().judged.is_empty());
+    judge.state().outcome = Some(Outcome::Passed(EffectCost::BUILT_IN));
+    let kind = sample_effect();
+    let effect = kind.settings().unwrap().effect();
+    wait_for("конца", &|| known.permits().cost(effect).is_some());
+    window.settle();
+    assert_eq!(drawn(&window, clip), 1);
+}
+
 #[test]
 fn a_heavy_effect_is_drawn_and_warns() {
     let (mut window, clip) = window(Some(Outcome::Passed(heavy())));
@@ -117,13 +139,15 @@ fn an_opened_project_names_its_missing_effects_once() {
     }
     let parting = app.controller.host().parting_with_all();
     app.apply_save_events(&mut vec![SaveEvent::ProjectOpened {
-        path: "film.fcreator".into(),
-        place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
-        document: Box::new(document.into()),
-        identity: None,
-        view: Default::default(),
-        written_at: None,
-        lost: Vec::new(),
+        file: Box::new(ProjectFile {
+            path: "film.fcreator".into(),
+            place: crate::project_file::OwnFile::at("film.fcreator".as_ref()).into(),
+            document: document.into(),
+            identity: None,
+            view: Default::default(),
+            written_at: None,
+            lost: Vec::new(),
+        }),
         parting,
     }]);
     let notice = app.state.last_notice.clone().unwrap();

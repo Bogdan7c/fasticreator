@@ -24,6 +24,8 @@ pub mod stand;
 pub(crate) mod video;
 
 #[cfg(test)]
+mod physics_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -31,12 +33,12 @@ use crate::{
     error::{EngineError, Result},
     journal::{self, ExportStory, Part},
     render::{FrameRenderer, LayerIssue, RenderPace},
-    time::{FrameRate, MediaRange, MediaTime},
+    time::{FrameRate, Frames, MediaRange, MediaTime},
     timeline::{PixelSize, Timeline},
 };
 use muxer::{Muxer, drain};
 pub(crate) use place::UnfinishedFile;
-pub use place::{DraftFile, DraftOfAnother, FolderMark, IfTaken, Publishing};
+pub use place::{DraftFile, DraftOfAnother, FileMark, FolderMark, IfTaken, Publishing};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -90,6 +92,13 @@ pub struct ExportSettings {
     /// Средний поток видео в битах в секунду.
     pub video_bit_rate: u64,
     pub sound: SoundTrack,
+}
+
+impl ExportSettings {
+    /// Кадры, из которых сложится файл.
+    pub fn frames(&self) -> Frames {
+        Frames::of_film(self.range, self.frame_rate)
+    }
 }
 
 impl Container {
@@ -200,7 +209,7 @@ fn export_by<Picture: PictureTrack>(
     } = *source;
     let is_valid = validate(timeline, settings);
     // У негодной просьбы кадров не сосчитать.
-    let frames = is_valid.as_ref().map_or(0, |()| frame_count(settings));
+    let frames = is_valid.as_ref().map_or(0, |()| settings.frames().count());
     let mut story = ExportStory::begin(&errand, frames);
     let outcome = is_valid.and_then(|()| {
         crate::ff::ensure_initialized()?;
@@ -261,13 +270,12 @@ fn write_file(
     let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
     renderer.demand_ready_masks();
     let mut mixer = AudioMixer::new();
-    let frames = frame_count(settings);
-    for index in 0..frames {
+    let frames = settings.frames();
+    renderer.demand_counted_physics();
+    for (index, at) in (0_i64..).zip(frames.moments()) {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
         }
-        let inside = settings.frame_rate.frame_start(index);
-        let at = settings.range.start.saturating_add(inside);
         let (whole, frame) = story.frame();
         renderer.work_for(frame);
         let (drawn, issues) = picture.render(&mut renderer, timeline, at, settings.size)?;
@@ -293,24 +301,13 @@ fn write_file(
         }
         whole.end();
         story.frame_is_written();
-        watch.progress((index + 1) as f64 / frames as f64);
+        watch.progress((index + 1) as f64 / frames.count() as f64);
     }
     picture.finish(&mut muxer)?;
     if let Some(sound) = &mut sound {
         sound.finish(&mut muxer)?;
     }
     muxer.finish()
-}
-
-/// Число кадров с округлением вверх: последний неполный кадр тоже виден.
-fn frame_count(settings: &ExportSettings) -> i64 {
-    let duration = settings.range.duration();
-    let whole = settings.frame_rate.frame_index(duration);
-    if settings.frame_rate.frame_start(whole) < duration {
-        whole + 1
-    } else {
-        whole
-    }
 }
 
 fn reject_issues(issues: Vec<LayerIssue>) -> Result<()> {

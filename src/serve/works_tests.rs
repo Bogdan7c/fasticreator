@@ -1,13 +1,16 @@
 //! Службы глазами чужой программы за настоящим каналом: заказ, доля, итог, отказ и конец.
 use super::*;
 use crate::{
+    effect_trial::{Outcome, Refusal as Trouble},
+    engine::{cache_care::CacheKind, mask_making::fake::MakingProgress},
     model::{
         ids::MediaId,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         settings::FrameSize,
     },
     session::services::media::fake::{SUN, film_with_captions},
-    session::works::fake::{short_voice, spoken_film, voice},
+    session::works::fake::{cut_film, short_voice, spoken_film, titled_film, voice},
+    test_support::sample_effect,
 };
 use client::{
     News, Ordered,
@@ -383,4 +386,78 @@ fn the_end_does_not_wait_for_a_download() {
     assert!(began.elapsed() < PATIENCE / 4);
     models.wait_for_quiet();
     assert_eq!(markers_in(&film), before + 1);
+}
+
+/// Эффект приехал вместе с проектом, и окна рядом нет. Проверяют его и здесь, программа видит, чем это кончилось, а попросить снова может только с правом на свой код.
+#[test]
+fn a_program_learns_why_an_effect_is_not_drawn() {
+    let (mut film, clip) = titled_film();
+    film.add_clip_effect(clip, sample_effect()).unwrap();
+    let bench = Bench::judging(
+        film,
+        FakeJudge::answering(Outcome::Refused(Trouble::Interrupted)),
+    );
+    let client = bench.connect();
+    let known = || {
+        let root = Place::root(VariantId::MAIN);
+        let page = client.pages("effect.trials", json!({}), root).next();
+        page.unwrap().unwrap().items[0].clone()
+    };
+    let until = Instant::now() + PATIENCE;
+    while known()["state"] != "refused" {
+        assert!(Instant::now() < until, "итога нет: {}", known());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(known()["why"], "interrupted");
+    assert_eq!(known()["can_check_again"], true);
+
+    let name = known()["effect"].clone();
+    let again = || client.order("effect.check", json!({ "effect": name }));
+    let refused = again().unwrap_err();
+    let refusal = refused.refusal().unwrap();
+    assert_eq!(refusal.missing_right, Some(Right::CompileShaders));
+    bench.allow([Right::CompileShaders]);
+    bench.judge.state().outcome = FakeJudge::passing().state().outcome.clone();
+    let job = client.wait_for_job(again().unwrap().job, |_| ()).unwrap();
+    assert!(matches!(job.state, JobState::Done { .. }), "{job:?}");
+    assert_eq!(known()["state"], "passed");
+}
+
+/// Программа очищает кеш, пока служба вырезает предмет. Полки у уборки и у вырезания одни, поэтому вырезают сначала: иначе «готово» сказали бы о файле, которого уже нет.
+#[test]
+fn clearing_the_cache_while_a_mask_is_cut_begins_it_anew() {
+    let making = FakeMaskMaking::default();
+    let (film, clip) = cut_film();
+    let bench = Bench::cutting(film, &making);
+    bench.allow([Right::Engineering]);
+    let films = bench.folder.file("cache").join(CacheKind::Cutouts.folder());
+    std::fs::create_dir_all(&films).unwrap();
+    std::fs::write(films.join("00000000000000aa"), vec![0; 1_000]).unwrap();
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    until("вырезания", &|| !making.state().cutting.is_empty());
+    let begun = making.state().begun.len();
+
+    let client = bench.connect();
+    let clearing = client.order("cache.clear", json!({ "kinds": ["cutouts"] }));
+    let job = client.wait_for_job(clearing.unwrap().job, |_| ()).unwrap();
+    let JobState::Done { result } = &job.state else {
+        panic!("кеш не очищен: {job:?}");
+    };
+    assert_eq!(result.as_ref().unwrap()["freed"], json!(1_000));
+    until("нового начала", &|| {
+        making.state().begun.len() > begun
+    });
+    making.state().progress = Some(MakingProgress::Ready);
+    let state = || {
+        let asked = json!({ "clip": format!("clip:{}", clip.value()) });
+        let page = client.pages("masks.progress", asked, Place::root(VariantId::MAIN));
+        page.map(Result::unwrap).next().unwrap().items[0]["state"].clone()
+    };
+    until("готовой маски", &|| state() == "ready");
 }

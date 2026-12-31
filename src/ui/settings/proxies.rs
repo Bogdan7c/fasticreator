@@ -207,8 +207,7 @@ fn format(
         }
     }
     space(ui, config, view, wanted);
-    let recipe = wanted.recipe(view.formats);
-    check(ui, config, view, recipe, actions);
+    check(ui, config, view, actions);
 }
 
 /// DNxHR: монтажный кодек, который читают все редакторы и быстро разбирает процессор.
@@ -402,11 +401,9 @@ fn check(
     ui: &mut Ui,
     config: &AppConfig,
     view: &SettingsView<'_>,
-    recipe: FilmRecipe,
     actions: &mut Vec<SettingsAction>,
 ) {
-    let known = view.check.filter(|(tried, _)| *tried == recipe);
-    let check = known.map(|(_, check)| check);
+    let check = view.check.as_ref();
     let is_busy = matches!(check, Some(RecipeCheck::Waiting | RecipeCheck::Working));
     row(ui, config, "Try it", |knob| {
         let availability = if is_busy {
@@ -424,7 +421,7 @@ fn check(
             config,
         );
         if button.clicked() {
-            actions.push(SettingsAction::CheckProxyFormat(recipe));
+            actions.push(SettingsAction::TryProxyFormat);
         }
     });
     let text = match check {

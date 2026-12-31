@@ -1,5 +1,6 @@
 //! Монтаж, на котором проверяют входы служб о предметах: ролик с маской и замедлением, титр над ним, предмет с известным путём и ещё один формат кадра.
 use super::{
+    ObjectMeans, Objects,
     masks::cut_out::CutOutInput,
     repair::RepairInput,
     search::{Followed, SearchInput, Subject},
@@ -7,6 +8,7 @@ use super::{
 use crate::{
     editor::EditorCommand,
     engine::{
+        cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
         object_tracking::Sought,
     },
@@ -23,6 +25,7 @@ use crate::{
         },
         settings::FrameAspectPreset,
         source_color::SourceColor,
+        steadiness::{Steadiness, SteadyMode},
         time::{Time, TimeSpan},
         tracking::{
             FitEdit, Follow,
@@ -323,4 +326,36 @@ pub(super) fn cut_out() -> Trial {
 pub(super) fn cover() -> Trial {
     let (scene, film, _) = cut_film();
     masked_stage(film, json!({ "clip": scene.title.name() }))
+}
+
+/// Кадр держит предмет, у которого есть путь: его читают из документа, а края закрывают соседними кадрами файла.
+pub(super) fn study() -> Trial {
+    let (scene, film) = film();
+    let command = EditorCommand::SetClipSteadiness {
+        clip: scene.clip,
+        steadiness: Some(Steadiness::default().with_mode(SteadyMode::Object(scene.object))),
+    };
+    let known = Knowledge::default();
+    let built = Rehearsal::of(&film, Place::MAIN, [command], &known);
+    assert_eq!(built.refused(), [], "монтаж не собрался");
+    let looks: Vec<_> = LOOKS
+        .iter()
+        .copied()
+        .filter(|kind| *kind != "tracks/clips/steadiness")
+        .collect();
+    let lacks = [
+        kinds::NOTES,
+        kinds::SPEECH,
+        kinds::BESIDE_THE_FILM,
+        kinds::DRESSED_CLIPS,
+        &looks,
+        &[kinds::ANSWERS],
+    ];
+    let input = json!({ "clip": scene.clip.name() });
+    let mut trial = Stage::of(built.into_document(), input, lacks);
+    if let Trial::On(stage) = &mut trial {
+        let means = ObjectMeans::default().steadied_by(fake::prompt_steady());
+        stage.tools.objects = Objects::new(means, &CacheGates::default());
+    }
+    trial
 }

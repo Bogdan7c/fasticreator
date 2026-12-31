@@ -4,7 +4,7 @@ use super::{
     super::{
         cutout_desk::tests::{all_needs, cutting, finishes, makes},
         editing_tests::{PRIMARY, Window},
-        tracking_desk::tests::opened,
+        tracking_desk::tests::opened_in,
     },
     *,
 };
@@ -32,7 +32,12 @@ const MODELS: [&str; 2] = ["edgetam", "vitmatte-small-composition-1k"];
 
 /// Видеоклип выделен, сети на диске, под любой точкой — вещь и её часть.
 pub(in crate::app) fn ready() -> (Window, ClipId) {
-    let (mut window, clip) = opened();
+    ready_in(Window::new())
+}
+
+/// То же в этом окне.
+pub(in crate::app) fn ready_in(window: Window) -> (Window, ClipId) {
+    let (mut window, clip) = opened_in(window);
     for model in MODELS {
         window.app().puts_model(model, Presence::Ready);
     }
@@ -50,8 +55,9 @@ pub(in crate::app) fn wait(window: &mut Window) {
 }
 
 pub(in crate::app) fn is_shown(window: &Window, text: &str) -> bool {
+    // О работе говорят и инспектор, и общая полоса: одного раза довольно.
     let text = By::new().label_contains(text);
-    window.harness.query(text).is_some()
+    window.harness.query_all(text).next().is_some()
 }
 
 pub(in crate::app) fn start_picking(window: &mut Window) {
@@ -282,7 +288,7 @@ fn another_edge_asks_for_another_mask_of_the_same_object() {
 
 #[test]
 fn without_networks_the_window_offers_them_and_downloads_nothing_itself() {
-    let (mut window, clip) = opened();
+    let (mut window, clip) = opened_in(Window::new());
     start_picking(&mut window);
     assert!(is_shown(&window, "Object masks cut people and things"));
     assert!(window.app().fake_models.started().is_empty());
@@ -328,7 +334,10 @@ fn the_settings_decide_when_and_how_the_work_goes() {
 /// Писать в плёнку может кто-то один: пока идёт экспорт, это его помощник.
 #[test]
 fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
-    let (mut window, _) = ready();
+    let (mut window, clip) = ready();
+    window.app().gets_ready_to_export();
+    window.app().state.select_clip(clip);
+    window.seek(4.0);
     start_picking(&mut window);
     let at = middle(&window);
     click(&mut window, at, Modifiers::NONE);
@@ -349,6 +358,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
         audio: ExportAudio::Muted,
     };
     window.app().start_export(vec![request]);
+    window.app().waits_for_exports();
     window.wait_until("отпущенных плёнок", |window| {
         window.app().fake_masks.state().cutting.is_empty()
     });
@@ -364,6 +374,7 @@ fn an_export_gets_the_same_recipe_and_the_films_to_itself() {
     );
     assert_eq!(recipe.detail, edge.detail);
     window.app().fake_exports.send(RunEvent::Finished);
+    window.app().waits_for_exports();
     window.wait_until("продолжения", |window| {
         !window.app().fake_masks.state().cutting.is_empty()
     });

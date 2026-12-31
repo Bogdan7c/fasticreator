@@ -7,28 +7,25 @@ use crate::model::{
     project::{Project, SequenceId},
     simulation::ParticlePicture,
 };
-use kernel::Frozen;
-use protocol::VariantId;
+use kernel::{Asked, Frozen};
+use protocol::{ClientId, OperationId, VariantId};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// Последний номер просьбы о каждом клипе каждой ветки. Номера растут на всю программу, поэтому прежний проект с новым не спутать. Копия — та же самая память.
-#[derive(Clone, Default)]
-pub(super) struct Wishes(Arc<Mutex<Latest>>);
+/// Чья это просьба. Повторить её под тем же именем — не попросить заново.
+type Request = (ClientId, OperationId);
 
-#[derive(Default)]
-struct Latest {
-    last: u64,
-    of: HashMap<(VariantId, ClipId), u64>,
-}
+/// Кто последним просил картинку для каждого клипа каждой ветки. Копия — та же самая память.
+#[derive(Clone, Default)]
+pub(super) struct Wishes(Arc<Mutex<HashMap<(VariantId, ClipId), Request>>>);
 
 /// Просьба дать клипу картинку.
 #[derive(Clone)]
 pub(super) struct Wish {
     wishes: Wishes,
-    number: u64,
+    request: Request,
     variant: VariantId,
     pub clip: ClipId,
     /// В каком монтаже он стоит.
@@ -45,18 +42,22 @@ fn picture_of(document: &Project, sequence: SequenceId, clip: ClipId) -> Option<
 }
 
 impl Wishes {
-    pub fn wish(&self, asked: &Frozen, clip: ClipId, sequence: SequenceId) -> Wish {
+    pub fn wish(
+        &self,
+        asked: &Asked,
+        frozen: &Frozen,
+        (clip, sequence): (ClipId, SequenceId),
+    ) -> Wish {
+        let request = (asked.client, asked.operation.clone());
         let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        latest.last += 1;
-        let number = latest.last;
-        latest.of.insert((asked.variant, clip), number);
+        latest.insert((frozen.variant, clip), request.clone());
         Wish {
             wishes: self.clone(),
-            number,
-            variant: asked.variant,
+            request,
+            variant: frozen.variant,
             clip,
             sequence,
-            before: picture_of(&asked.document, sequence, clip),
+            before: picture_of(&frozen.document, sequence, clip),
         }
     }
 }
@@ -66,7 +67,7 @@ impl Wish {
     pub fn is_in_force(&self, document: &Project) -> bool {
         let is_last = {
             let latest = self.wishes.0.lock().unwrap_or_else(PoisonError::into_inner);
-            latest.of.get(&(self.variant, self.clip)) == Some(&self.number)
+            latest.get(&(self.variant, self.clip)) == Some(&self.request)
         };
         is_last && picture_of(document, self.sequence, self.clip) == self.before
     }

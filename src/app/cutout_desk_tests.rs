@@ -3,11 +3,13 @@
 use crate::{
     app::{
         editing_tests::Window,
-        object_desk::tests::{click, is_shown, middle, ready, start_picking},
+        object_desk::tests::{click, is_shown, middle, ready, ready_in, start_picking},
     },
-    engine::mask_making::fake::MakingProgress,
+    engine::{cache_care::CacheKind, mask_making::fake::MakingProgress},
     session::services::objects::masks::{cover::COVER, cut_out::CUT_OUT},
-    state::player::PreviewStatus,
+    state::{player::PreviewStatus, settings_window::SettingsPage},
+    test_support::TempDir,
+    ui::editor_request::EditorActionRequest,
 };
 use egui::Modifiers;
 use egui_kittest::kittest::Queryable as _;
@@ -126,6 +128,39 @@ fn a_stopped_mask_is_left_until_asked_again() {
     assert!(cutting(&mut window).is_some());
 }
 
+/// Сами за маски не берутся, а готовая испортилась. Готовой её больше не называют: видна кнопка, и вырезает снова человек.
+#[test]
+fn a_damaged_mask_shows_its_button_when_nothing_starts_by_itself() {
+    let (mut window, _) = ready();
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    finishes(&mut window);
+    window
+        .app()
+        .change_settings(|chosen| chosen.object_masks.start_at_once = false);
+    heard(&mut window);
+    assert!(!is_shown(&window, "Cut out"));
+    let clip = window.app().document().tracks()[0].clips()[0].id();
+    let damaged = LayerIssue {
+        clip: clip.value(),
+        error: EngineError::FilmDamaged("/cache/film".into()),
+    };
+    window.app().fake_playback().state().issues = vec![damaged];
+    window.app().fake_masks.state().progress = Some(MakingProgress::Working(0.3));
+    window.seek(1.0);
+    window.app().fake_playback().state().issues = Vec::new();
+    window.wait_until("кнопки", |window| is_shown(window, "Cut out"));
+    assert_eq!(cutting(&mut window), None, "само ничего не началось");
+    window.click("Cut out");
+    window.wait_until("новой просьбы", |window| {
+        is_shown(window, "Cutting out")
+    });
+    let (_, how) = cutting(&mut window).unwrap();
+    assert_eq!(how.check, Check::EveryFrame);
+    finishes(&mut window);
+}
+
 /// Показ не прочёл кадр готовой маски. Картинка при этом цела, как могла, поэтому плеер ни на что не жалуется, а у маски снова строка счёта.
 #[test]
 fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {
@@ -154,5 +189,35 @@ fn a_mask_damaged_on_the_disk_is_counted_again_in_front_of_the_person() {
     let status = window.app().state.player.preview_status();
     assert_ne!(status, PreviewStatus::Failed);
     sees(&mut window, Vec::new());
+    finishes(&mut window);
+}
+
+/// Кеш очистили в настройках, пока маску вырезали. Полки у уборки и у службы одни, поэтому вырезают сначала: иначе «готово» сказали бы о файле, которого уже нет.
+#[test]
+fn clearing_the_cache_while_a_mask_is_cut_begins_it_anew() {
+    let home = TempDir::new("cleared-under-a-mask");
+    let films = home.path().join(CacheKind::Cutouts.folder());
+    std::fs::create_dir_all(&films).unwrap();
+    let film = films.join("00000000000000aa");
+    std::fs::write(&film, vec![0; 2_500_000]).unwrap();
+    let (mut window, _) = ready_in(Window::with_cache(home.path().to_owned()));
+    start_picking(&mut window);
+    let at = middle(&window);
+    click(&mut window, at, Modifiers::NONE);
+    assert!(cutting(&mut window).is_some());
+    let begun = |window: &mut Window| window.app().fake_masks.state().begun.len();
+    let before = begun(&mut window);
+
+    let context = window.harness.ctx.clone();
+    let open = EditorActionRequest::OpenSettings;
+    window.app().invoke_editor_action(open, &context);
+    window.app().state.settings.page = SettingsPage::Storage;
+    window.wait_until("кнопки очистки", |window| {
+        window.harness.query_by_label("Clear").is_some()
+    });
+    window.click("Clear");
+    window.wait_until("очистки", |_| !film.exists());
+    window.wait_until("нового начала", |window| begun(window) > before);
+    window.app().state.settings.close();
     finishes(&mut window);
 }

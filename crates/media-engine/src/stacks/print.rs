@@ -451,7 +451,7 @@ impl Printer {
     fn veil(&mut self, veil: &Arc<Veil>) -> String {
         const NOT_READY: &str = "not ready";
         let known = self.veils.entry(Arc::as_ptr(veil));
-        let name = known.or_insert_with(|| match veils::ready_file(veil) {
+        let name = known.or_insert_with(|| match veils::settled_file(veil) {
             Some(file) => file.display().to_string(),
             None => NOT_READY.to_owned(),
         });

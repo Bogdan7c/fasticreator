@@ -2,11 +2,12 @@
 //! отвечает. Кусок появляется только целиком.
 use super::{SAME_MOMENT, SmoothLook, SmoothNeed, SmoothPart, Wanted};
 use crate::{
+    copies::away_from,
     error::{EngineError, Result},
     films::film_moment,
     fingerprint::{Fingerprint, SeenFile},
     render::OriginalFrame,
-    time::{MediaRange, MediaTime},
+    time::MediaTime,
     timeline::RetouchMark,
     used_mark::mark_as_used,
 };
@@ -212,6 +213,14 @@ impl SmoothShelf {
         self.ready(source, retouch).exact(wanted).is_some()
     }
 
+    /// Готов ли весь этот кусок.
+    pub fn has_part(&self, part: &SmoothPart) -> bool {
+        let ready = self.ready(&part.source, part.retouch);
+        part.frames
+            .iter()
+            .all(|wanted| ready.exact(*wanted).is_some())
+    }
+
     /// Какая доля кадров клипа готова.
     pub fn share(&self, need: &SmoothNeed) -> f32 {
         let ready = self.ready(&need.source, need.retouch);
@@ -229,12 +238,8 @@ impl SmoothShelf {
         position: MediaTime,
         can_draw: impl Fn(&SmoothNeed) -> bool,
     ) -> Option<SmoothPart> {
-        let away = |shown: MediaRange| {
-            let before = shown.start.saturating_sub(position).ticks().max(0);
-            before + position.saturating_sub(shown.end).ticks().max(0)
-        };
         let mut order: Vec<&SmoothNeed> = needs.iter().collect();
-        order.sort_by_key(|need| away(need.shown));
+        order.sort_by_key(|need| away_from(position, need.shown));
         order.into_iter().find_map(|need| {
             if !can_draw(need) || self.folder_of(&need.source, need.retouch).is_none() {
                 return None;

@@ -2,7 +2,10 @@
 use super::*;
 use crate::{
     editor::AutosaveScope,
-    model::settings::FrameSize,
+    model::{
+        project::Project,
+        settings::{FrameSize, ProjectSettings},
+    },
     project_file::{
         AtomicProjectWriter, FilePrint, Over, ProjectWriter, load_document, save_document,
     },
@@ -36,6 +39,7 @@ use std::{
 mod late;
 mod meanwhile;
 mod opening;
+mod parting;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 const PATIENCE: Duration = Duration::from_secs(60);

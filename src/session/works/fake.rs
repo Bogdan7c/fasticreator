@@ -4,7 +4,10 @@ use super::{
     attention::Attention, tools::Memory,
 };
 use crate::{
+    cache_making::fake::FakeMaker,
+    effect_trial::{Judge, fake::FakeJudge},
     engine::{
+        ahead::{KnownFrames, KnownProxies},
         cache_care::CacheCare,
         cache_gate::CacheGates,
         mask_making::fake::{FakeMaskMaking, MakingProgress},
@@ -14,31 +17,36 @@ use crate::{
         provider::examine_until,
         shelves::{FootageLooks, Shelves},
         speech::fake::FakeSpeech,
+        steady_making::fake::{FakeSteadyMaking, SteadyProgress},
     },
     export::ExportDesk,
     media::simulated_report,
     model::{
-        ids::{MediaId, TrackId},
+        ids::{ClipId, MediaId, TrackId},
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
     session::services::{
+        ahead::{Ahead, Judging, Makers, Making},
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
-            ObjectChoices, Objects, Seeking,
+            ObjectChoices, ObjectMeans, Objects, Seeking,
             masks::{MaskTools, cutting::Cutting},
             networks::Searching,
+            steady::{SteadyMeans, Student},
         },
     },
     spoken::gaps::GapRules,
     test_support::DirectEdits as _,
+    workspace::{ProxySettings, RenderCacheSettings},
 };
 use kernel::reasons;
 use media_engine::{
     Gpu, Neural,
     cutouts::MakingOrder,
     error::EngineError,
+    steady::{Filmed, Steadied, SteadyNeed, SteadyWatch, Studied},
     test_support::media,
     time::MediaTime,
     tracking::{Sighting, TrackOrder, Trust},
@@ -243,16 +251,52 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Плёнки кеша «пишет» этот исполнитель: события придумывает проверка.
+pub fn making(maker: &FakeMaker) -> Making {
+    let maker = maker.clone();
+    Arc::new(move |task, minder, say| maker.make(task, minder, say))
+}
+
+/// Подставные исполнители служб, которые готовят впрок: любой эффект исправен, а помощник кеша справляется сразу.
+pub fn makers() -> Makers {
+    Makers {
+        judging: judging(&FakeJudge::passing()),
+        making: making(&FakeMaker::obedient()),
+    }
+}
+
+/// Эффекты пробует этот судья.
+pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
+    let judge = judge.clone();
+    Arc::new(move |_| Ok(Box::new(judge.clone())))
+}
+
+/// Монтаж с вырезанным предметом, и клип, на котором он вырезан.
+pub fn cut_film() -> (Project, ClipId) {
+    let (scene, film, _) = crate::session::services::objects::trials::cut_film();
+    (film, scene.clip)
+}
+
+/// То же, а поверх голоса титр: на звуковой клип эффекта картинки не положить.
+pub fn titled_film() -> (Project, ClipId) {
+    let (mut project, _, _) = spoken_film();
+    let track = project.add_track(TrackKind::Text, "T1");
+    let range = TimeRange::new(Time::ZERO, Time::from_ticks(TICKS_PER_SECOND)).unwrap();
+    let title = ClipSpec::text("Гость", "Гость", range);
+    let clip = project.add_clip(track, title).unwrap();
+    (project, clip)
+}
+
 /// Предметы, которые ищет этот подставной трекер. Ход поиска задаёт проверка, а служба ведёт себя с ним как с настоящим: рассказывает о каждом кадре и слышит, что он
 /// больше не нужен.
 pub fn objects(tracker: &FakeObjectTracking) -> Objects {
-    objects_beside(&CacheGates::default(), tracker)
+    Objects::new(object_means(tracker), &CacheGates::default())
 }
 
-/// То же, а готовое кладут на эти полки кеша: их бывает и очищают.
-pub fn objects_beside(gates: &CacheGates, tracker: &FakeObjectTracking) -> Objects {
+/// То же, но кеш назовёт тот, кто собирает службы.
+pub fn object_means(tracker: &FakeObjectTracking) -> ObjectMeans {
     let tracker = tracker.clone();
-    Objects::beside(gates).sought_by(Arc::new(move |order, seeking| {
+    ObjectMeans::default().sought_by(Arc::new(move |order, seeking| {
         let number = tracker.begin(order.clone());
         let ended = follow_fake(&tracker, number, seeking);
         let mut state = tracker.state();
@@ -320,10 +364,12 @@ pub fn masks(making: &FakeMaskMaking) -> MaskTools {
 }
 
 /// Предметы, маски и накидки, за которыми дело не стоит: всё готово сразу.
-pub fn prompt_objects(gates: &CacheGates) -> Objects {
+pub fn prompt_objects() -> ObjectMeans {
     let making = FakeMaskMaking::default();
     make_at_once(&making);
-    objects_beside(gates, &prompt_tracker()).masked_by(masks(&making))
+    object_means(&prompt_tracker())
+        .masked_by(masks(&making))
+        .steadied_by(prompt_steady())
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -331,6 +377,72 @@ pub fn make_at_once(making: &FakeMaskMaking) {
     let mut state = making.state();
     state.progress = Some(MakingProgress::Ready);
     state.veil_progress = Some(MakingProgress::Ready);
+}
+
+/// Кто изучает камеру по воле проверки.
+pub fn steady(making: &FakeSteadyMaking) -> SteadyMeans {
+    let making = making.clone();
+    Arc::new(move |_| Ok(Box::new(FakeStudent(making.clone()))))
+}
+
+/// Тот, у кого всякая тряска убирается сразу.
+pub fn prompt_steady() -> SteadyMeans {
+    let making = FakeSteadyMaking::default();
+    steady_at_once(&making);
+    steady(&making)
+}
+
+/// То же от исполнителя, который уже есть у окна.
+pub fn steady_at_once(making: &FakeSteadyMaking) {
+    let path = Steadied::shifted([0.0; 2], 1.0, None);
+    making.state().progress = Some(SteadyProgress::Ready(Arc::new(path)));
+}
+
+struct FakeStudent(FakeSteadyMaking);
+
+impl Student for FakeStudent {
+    fn measure(&mut self, filmed: &Filmed, watch: &mut SteadyWatch<'_>) -> Result<(), EngineError> {
+        self.0.state().measured.push(filmed.clone());
+        loop {
+            // Спрашивают без замка: проверка в это время меняет ответ.
+            let measuring = self.0.state().measuring;
+            let Some(share) = measuring else {
+                return Ok(());
+            };
+            if !watch(share) {
+                return Err(EngineError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn answer(
+        &mut self,
+        need: &SteadyNeed,
+        watch: &mut SteadyWatch<'_>,
+    ) -> Result<Studied, EngineError> {
+        self.0.state().asked.push(need.clone());
+        loop {
+            let progress = self.0.state().progress.clone();
+            let share = match progress {
+                None => 0.0,
+                Some(SteadyProgress::Working(share)) => share,
+                Some(SteadyProgress::Failed(error)) => return Err(error),
+                Some(SteadyProgress::Ready(steadied)) => {
+                    // Без просьбы о краях не хватать нечего.
+                    let lacks = match need.fill {
+                        Some(_) => self.0.state().lacking.clone(),
+                        None => Vec::new(),
+                    };
+                    return Ok(Studied { steadied, lacks });
+                }
+            };
+            if !watch(share) {
+                return Err(EngineError::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// `step` слышит долю, если она есть, и отвечает, нужно ли ещё.
@@ -412,27 +524,35 @@ pub fn models_for_masks() -> ModelShelf {
     shelf
 }
 
-/// Инструменты служб над этой мастерской. Моделей здесь нет, а файлы — какие назовут.
+/// Инструменты служб над этой мастерской. Моделей здесь нет, файлы — какие назовут, а любой эффект исправен.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
+    let attention = Attention::new(exports.clone());
+    let cache = CacheCare::of("/nonexistent".into());
     let afresh = Afresh::default();
     Tools {
+        ahead: Ahead::new(
+            makers(),
+            (KnownProxies::absent(), KnownFrames::absent()),
+            cache.gates(),
+            &attention,
+        ),
+        objects: Objects::new(ObjectMeans::default(), cache.gates()),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
         heard: Default::default(),
-        attention: Attention::new(exports.clone()),
+        attention,
         drafts: DraftBook::at("/nonexistent/drafts".into()),
         media: Media::new(
             Means {
                 fonts: crate::drawings::fonts_with(None),
-                cache: CacheCare::of("/nonexistent".into()),
+                cache,
                 cleaner: FakeVoices::default().cleaner(),
                 ear: Arc::new(FakeSpeech::default()),
             },
             &afresh,
         ),
         afresh,
-        objects: Default::default(),
     }
 }
 
@@ -446,6 +566,8 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        proxies: ProxySettings::default().rules(),
+        ahead: RenderCacheSettings::default().rules(),
         media: ChosenForMedia {
             new_drawing: NewDrawing {
                 share: 0.5,

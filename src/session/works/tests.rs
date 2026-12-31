@@ -1,16 +1,23 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod cache_lab;
 mod caches;
 mod captions;
 mod card;
 mod completing;
+mod copies;
 mod downloads;
 mod drafts_kept;
+mod effect_checks;
 mod endings;
 mod files;
+mod footage;
+mod formats;
+mod frames;
 mod hands;
 mod hearing;
 mod importing;
 mod masks;
+mod moved_footage;
 mod objects;
 mod orders;
 mod own_drafts;
@@ -21,9 +28,11 @@ mod replacing;
 mod self_ordered;
 mod series;
 mod silence;
+mod sleepers;
 mod sound;
 mod speech;
 mod stands;
+mod steady;
 mod voices;
 
 use super::{
@@ -137,7 +146,7 @@ impl Bench {
         more: Option<Arc<dyn Service>>,
         change: impl FnOnce(&mut Tools),
     ) -> Self {
-        let desk = ExportDesk::new(Box::new(FakeRunner::default()), limits.exports_kept());
+        let desk = ExportDesk::alone(Box::new(FakeRunner::default()), limits.exports_kept());
         let models = FakeModels::default();
         let mut tools = fake::tools(Arc::new(NoCard::default()), &desk);
         tools.models = ModelShelf::new(Arc::new(models.clone()));

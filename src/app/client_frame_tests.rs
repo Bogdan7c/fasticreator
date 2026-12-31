@@ -92,10 +92,11 @@ fn a_client_gets_the_very_frame_the_window_shows() {
     let (own, neural) = crate::session::works::fake::card();
     card.lend(Some((&own, &neural)), &shelves, &trials);
     let models = crate::session::works::fake::known_models();
-    let card = Arc::new(as_asked(&SettingsHome::in_memory(), &models, card));
+    let card = as_asked(&SettingsHome::in_memory(), &models, card, || None);
+    let card = Arc::new(card);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
-    let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+    let desk = ExportDesk::alone(Box::new(runner), limits.exports_kept());
     let tools = crate::session::works::fake::tools(card, &desk);
     let engine = EnginePorts::new(
         tools,

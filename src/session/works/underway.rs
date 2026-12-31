@@ -1,6 +1,5 @@
 //! Работа, которую делают прямо сейчас, глазами службы: чем работать, сколько рассказать, не пора ли бросить.
 use super::{
-    attention::LOOKS_EVERY,
     drafts::{self, DraftFile, FileSeen, OverDraft, Place, Placed, Ready, taken},
     helpers::{Helper, Helpers},
     recipe::{self, Order, ReadFile},
@@ -167,6 +166,11 @@ impl<'a> Underway<'a> {
         })
     }
 
+    /// Для какого проекта она. `None` — ни для какого.
+    pub fn project(&self) -> Option<ProjectTurn> {
+        self.about.map(|(project, _)| project)
+    }
+
     /// Номер этой работы.
     pub fn job(&self) -> JobId {
         self.run.id()
@@ -262,10 +266,6 @@ impl<'a> Underway<'a> {
     }
 
     /// Запускает помощника — отдельный процесс. Не услышит он просьбы остановиться — его убьёт ряд, вместе со всеми, кого он завёл сам.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "первой понадобится службе с помощником")
-    )]
     pub fn help(&self, command: &mut Command) -> Result<Helper, Refusal> {
         self.desk.helpers.start(command).map_err(|error| {
             eprintln!("Помощник не запустился: {error}");
@@ -419,8 +419,8 @@ impl<'a> Underway<'a> {
                 };
             };
             self.pause();
-            // О начале экспорта никто не звонит.
-            self.sleep(asleep.min(LOOKS_EVERY));
+            // Себя среди ждущих записали раньше, чем спросили: звонок об экспорте, который начался с тех пор, сну уже не помешает — он кончится сразу.
+            self.sleep(asleep);
         }
     }
 

@@ -77,7 +77,7 @@ impl EditorApp {
     }
 
     /// Stop в общей полосе. О велённой маске служба узнаёт сразу: иначе, отпустив её, она тут же взялась бы за ту же плёнку сама.
-    pub(super) fn stop_awaited(&mut self, number: u64) {
+    pub(super) fn stop_order(&mut self, number: u64) {
         self.controller.stop_wanted(number);
         let own = self.cutouts.awaited.iter();
         let stopped = own.filter(|own| {
@@ -92,7 +92,7 @@ impl EditorApp {
     fn take_back_cutout(&self, of: FilmOf) {
         let engine = &self.engine_ports;
         engine.objects().masks().cutouts.take_back(of);
-        engine.afresh().look();
+        engine.afresh().ask_again();
     }
 
     fn follow_awaited_cutouts(&mut self, recipe: &CutoutRecipe) {
@@ -139,7 +139,8 @@ impl EditorApp {
 
     /// Показ наткнулся на испорченный кадр: готовое в открытой ветке сверят, и посчитают заново то, что не читается.
     fn follow_damaged_films(&mut self) {
-        if !self.playback.take_damaged_film() {
+        let clips = self.playback.take_damaged_clips();
+        if clips.is_empty() {
             return;
         }
         let project = self.controller.project_turn();
@@ -147,10 +148,10 @@ impl EditorApp {
         let masks = self.engine_ports.objects().masks();
         let films = [&masks.cutouts, &masks.covers];
         if films
-            .map(|films| films.suspect(project, variant))
+            .map(|films| films.suspect(project, variant, &clips))
             .contains(&true)
         {
-            self.engine_ports.afresh().look();
+            self.engine_ports.afresh().ask_again();
         }
     }
 
@@ -245,7 +246,7 @@ impl EditorApp {
         let input = CutOutInput::of(of.variant, of.clip, mask);
         let work = self.controller.order(CUT_OUT, &input);
         self.engine_ports.objects().masks().cutouts.ask_for(of);
-        self.engine_ports.afresh().look();
+        self.engine_ports.afresh().ask_again();
         self.cutouts.awaited.push(Awaited {
             of,
             work,

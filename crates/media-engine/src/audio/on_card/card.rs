@@ -221,7 +221,8 @@ impl CardSide {
         let trace = line.trace_of(voyage.as_deref());
         match answer {
             Answer::Taken => {
-                graph.meter().card_answered(block, trace, waited);
+                let ready = || line.ready_after(card, block.first_frame);
+                graph.meter().card_answered(block, trace, waited, ready);
                 Ok(())
             }
             Answer::Late => Err(GraphFailure::FileLate),

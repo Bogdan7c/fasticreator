@@ -18,7 +18,7 @@ use gpu::{Gpu, Size};
 use std::path::Path;
 
 /// Одному трекеру крупнее не нужно: он всё равно сжимает кадр в квадрат 1024 × 1024.
-const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
+pub(super) const HOLDER_FIT: StudyFit = StudyFit::Shortest(1024);
 /// Какую долю всей работы занимает первый проход, когда сначала идёт одна форма.
 const ROUGH_SHARE: f32 = 0.25;
 
@@ -213,7 +213,9 @@ impl<'a> Pass<'a> {
             Check::EveryFrame => {
                 // Предмет ведут от показанного кадра, поэтому нужны и кадры между ним и отрезком.
                 let from = self.span.start.min(self.cutout.at);
-                let to = self.span.end.max(self.cutout.at);
+                // И сам показанный: с него начинают обе стороны.
+                let shown = self.cutout.at.saturating_add(MediaTime::from_ticks(1));
+                let to = self.span.end.max(shown);
                 known.check(MediaRange::new(from, to), self.watch.is_wanted)?
             }
         };
@@ -303,7 +305,8 @@ impl<'a> Pass<'a> {
         } else {
             Some(self.crew.holder(self.watch.is_wanted)?)
         };
-        let walk = Walk::open(self.gpu, self.cutout, direction, fit)?;
+        // С кадра, на котором показали предмет, начинают обе стороны.
+        let walk = Walk::open(self.gpu, self.cutout, self.cutout.at, direction, fit)?;
         let marks = match &self.cutout.start {
             Start::Hint(_) => &[][..],
             Start::Fixed(fixed) => &fixed.marks,

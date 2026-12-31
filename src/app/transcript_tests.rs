@@ -142,7 +142,7 @@ fn a_download_stopped_elsewhere_leaves_the_tab_calm() {
     models.wait_for(BEST);
     window.settle();
     let fetching = window.app().state.works.first().unwrap().number;
-    window.app().controller.stop_wanted(fetching);
+    window.app().stop_awaited(fetching);
     waits_for(&mut window, "Download and transcribe");
     window.wait_until("обе просьбы кончились", |window| {
         window.app().state.works.is_empty()

@@ -20,7 +20,7 @@ use crate::workspace::SmoothSettings;
 use crate::{
     black_box::{self, Screen},
     editor::DocumentRevision,
-    effect_trial::{EffectNews, EffectStanding, EffectTrials, unfamiliar_effects},
+    effect_trial::{KnownEffects, Sought, unfamiliar_effects},
     engine::{
         TimelineBuilder,
         automation::SoundAutomation,
@@ -34,15 +34,15 @@ use crate::{
         solids::{
             KeepPlace, KeepReport, KeptShelf, KeptStanding, SolidsWorks, Stock, folder_beside,
         },
-        steady_making::{ReadyPaths, SteadyMaking, need_of, needs_of, settled},
+        steady_making::{ReadyPaths, SteadyAsk},
         to_media_time, to_project_time,
     },
     model::{
         ear::HeardSounds,
-        ids::{MediaId, TrackId},
-        knowledge::{Knowledge, Told},
+        ids::{ClipId, MediaId, TrackId},
+        knowledge::Knowledge,
         project::Project,
-        steadiness::{SteadyOrder, SteadyPictures},
+        steadiness::SteadyPictures,
         time::Time,
         window_view::PreviewQuality,
     },
@@ -55,9 +55,7 @@ use crate::{
     },
     ui::notices,
 };
-use effect_catalog::Effect;
 use kernel::reasons;
-use media_engine::steady::{EdgePart, Steadied, SteadyNeed, SteadyProgress};
 use media_engine::{
     denoise::{CleanShelf, NoiseLook},
     detail::{DetailLook, DetailShelf},
@@ -66,7 +64,7 @@ use media_engine::{
     render::LayerIssue,
     smooth::SmoothShelf,
     snaps::FrameSnaps,
-    time::MediaTime,
+    time::{Frames, MediaTime},
     timeline::{PixelSize, Timeline},
 };
 use protocol::{Refusal, RefusalCode};
@@ -205,17 +203,15 @@ pub(super) struct PlaybackBridge {
     builder: TimelineBuilder,
     /// Вырезанные предметы и то, что проходит перед поверхностями. Делают их службы.
     masks: ReadyMasks,
-    /// Пути камеры без тряски.
-    steady: Box<dyn SteadyMaking>,
-    /// Для какой версии документа и какого ответа о них спрашивали последний раз.
-    steady_seen: Option<(SeenVersion, u64)>,
+    /// Для какой версии документа и каких ответов собраны пути камеры без тряски.
+    steady_seen: Option<(SeenVersion, SteadyPictures)>,
     shelves: Shelves,
     /// Физика. `None` — считать не на чем: так бывает в проверках без видеокарты.
     solids: Option<SolidsWorks>,
     /// Растёт, когда на диске появляется или пропадает посчитанная физика.
     kept_physics: u64,
-    /// Пробы незнакомых эффектов: до итога эффекта в кадре нет.
-    trials: EffectTrials,
+    /// Что известно о незнакомых эффектах: до итога пробы эффекта в кадре нет. Пробует их служба.
+    effects: KnownEffects,
     phase: PlaybackPhase,
     rate: f64,
     position: MediaTime,
@@ -238,15 +234,15 @@ pub(super) struct PlaybackBridge {
     /// О чём пользователю уже сказано: одна поломка — одно сообщение.
     reported: Vec<EngineError>,
     unreported: Vec<EngineError>,
-    /// На показанном кадре не прочлась готовая маска или накидка.
-    saw_damaged_film: bool,
+    /// На этих клипах не прочлась готовая маска или накидка.
+    damaged: HashSet<ClipId>,
 }
 
-/// Забирает из бед кадра испорченные плёнки и отвечает, были ли они.
-fn take_damaged(issues: &mut Vec<LayerIssue>) -> bool {
-    let before = issues.len();
-    issues.retain(|issue| !matches!(issue.error, EngineError::FilmDamaged(_)));
-    issues.len() < before
+/// Забирает из бед кадра испорченные плёнки и отвечает, на каких они клипах.
+fn take_damaged(issues: &mut Vec<LayerIssue>) -> impl Iterator<Item = ClipId> {
+    let is_damaged = |issue: &mut LayerIssue| matches!(issue.error, EngineError::FilmDamaged(_));
+    let damaged: Vec<_> = issues.extract_if(.., is_damaged).collect();
+    damaged.into_iter().map(|own| ClipId::from_value(own.clip))
 }
 
 impl PlaybackBridge {
@@ -259,9 +255,8 @@ impl PlaybackBridge {
     pub(super) fn new(
         device: Box<dyn PlaybackDevice>,
         masks: ReadyMasks,
-        steady: Box<dyn SteadyMaking>,
         shelves: Shelves,
-        trials: EffectTrials,
+        effects: KnownEffects,
     ) -> Self {
         Self {
             device: Some(device),
@@ -273,12 +268,11 @@ impl PlaybackBridge {
             trial: None,
             builder: TimelineBuilder::default(),
             masks,
-            steady,
             steady_seen: None,
             shelves,
             solids: None,
             kept_physics: 0,
-            trials,
+            effects,
             phase: PlaybackPhase::Paused,
             rate: 1.0,
             position: MediaTime::ZERO,
@@ -292,14 +286,13 @@ impl PlaybackBridge {
             to_capture: None,
             reported: Vec::new(),
             unreported: Vec::new(),
-            saw_damaged_film: false,
+            damaged: HashSet::new(),
         }
     }
 
     /// Останавливает потоки проигрывателя и возвращает видеокарте все кадры.
     pub(super) fn shutdown(&mut self) {
         self.device = None;
-        self.steady.want(Vec::new());
         self.arrived = None;
         self.to_carry = None;
         self.to_capture = None;
@@ -326,75 +319,30 @@ impl PlaybackBridge {
 
     /// Кеш очистили: нужное проекту просим заново, с чистого листа.
     pub(super) fn forget_ready_work(&mut self) {
-        self.steady.want(Vec::new());
-        self.shelves.steadied = ReadyPaths::default();
         self.shelves.smooth.look_again();
         self.shelves.clean.look_again();
         self.shelves.detail.look_again();
-        self.steady_seen = None;
         self.loaded = None;
     }
 
-    /// Просит пути камеры для этого документа. Отдаёт ответы, если с прошлого раза что-то
-    /// могло измениться. Пока новый путь считается, на экране стоит прежний: такой ответ помечен, и подтвердить по нему
-    /// правку нельзя.
-    fn steady_pictures(
+    /// Берёт пути камеры, которые документ уже знает. Пока новый считают, на экране стоит прежний. Отдаёт просьбы документа, если с прошлого раза что-то изменилось.
+    pub(super) fn take_steady(
         &mut self,
         project: &Project,
         version: SeenVersion,
-    ) -> Option<SteadyPictures> {
-        let seen = Some((version, self.steady.edition()));
+        knowledge: &Knowledge,
+    ) -> Option<Vec<SteadyAsk>> {
+        let known = knowledge.steady_pictures();
+        let seen = Some((version, known.clone()));
         if self.steady_seen == seen {
             return None;
         }
         self.steady_seen = seen;
-        let needs = needs_of(project);
-        self.steady
-            .want(needs.iter().map(|(_, need)| need.clone()).collect());
-        self.awaits_steady = needs.iter().any(|(_, need)| {
-            let progress = self.steady.progress(need);
-            matches!(progress, Some(SteadyProgress::Working(_)))
-        });
-        let shown = needs.into_iter();
-        let told = shown.map(|(order, need)| (order, self.told_of(&need)));
-        self.shelves.steadied = told.collect::<ReadyPaths>();
-        Some(self.shelves.steadied.pictures(project))
-    }
-
-    fn told_of(&self, need: &SteadyNeed) -> Told<Arc<Steadied>> {
-        match self.steady.progress(need) {
-            Some(SteadyProgress::Ready(path)) => settled(Some(path)),
-            Some(SteadyProgress::Failed(_)) => settled(None),
-            Some(SteadyProgress::Working(_)) | None => {
-                let earlier = self.steady.shown(need);
-                earlier.map_or(Told::NotReady, Told::Rough)
-            }
-        }
-    }
-
-    /// Как идёт работа над клипом. `None`: о ней не просили или файла нет на месте.
-    pub(super) fn steady_progress(
-        &self,
-        project: &Project,
-        order: &SteadyOrder,
-    ) -> Option<SteadyProgress> {
-        self.steady.progress(&need_of(project, order)?)
-    }
-
-    /// Куски краёв, без которых стабилизация приближает картинку сильнее.
-    pub(super) fn lacking_edges(&self) -> Vec<EdgePart> {
-        self.steady.lacking_edges()
-    }
-
-    /// Все куски краёв, которые нужны клипу с такой просьбой.
-    pub(super) fn edges_of(&self, project: &Project, order: &SteadyOrder) -> Vec<EdgePart> {
-        let fill = need_of(project, order).and_then(|need| need.fill);
-        fill.map_or_else(Vec::new, |filmed| EdgePart::covering(&filmed))
-    }
-
-    /// Кусок краёв лёг на диск.
-    pub(super) fn edges_arrived(&self, part: &EdgePart) {
-        self.steady.edges_arrived(part);
+        self.shelves.steadied = ReadyPaths::known_to(project, knowledge);
+        let asks = SteadyAsk::all_of(project);
+        let mut waiting = asks.iter();
+        self.awaits_steady = waiting.any(|ask| known.settled(&ask.question).is_none());
+        Some(asks)
     }
 
     /// Включает пробный монтаж с места документа, где стоит плейхед, или меняет его на ходу.
@@ -467,6 +415,8 @@ impl PlaybackBridge {
         if self.trial().is_some_and(|trial| !trial.is_current(version)) {
             self.end_trial();
         }
+        // Итог пробы приходит из другого потока, а весь этот монтаж собирают по одним и тем же разрешениям.
+        let permits = self.effects.permits();
         let offline: HashSet<MediaId> = offline.iter().copied().collect();
         let smooth = (self.shelves.smooth.clone(), self.shelves.smooth.edition());
         let clean = (self.shelves.clean.clone(), self.shelves.clean.edition());
@@ -483,7 +433,7 @@ impl PlaybackBridge {
             && let Some(loaded) = &self.loaded
             && loaded.version == version
             && loaded.offline == offline
-            && loaded.permits == *self.trials.permits()
+            && loaded.permits == permits
             && loaded.preview.as_ref() == preview
             && loaded.looks == looks
             && loaded.detail == detail
@@ -518,7 +468,7 @@ impl PlaybackBridge {
         let stock = || Stock {
             offline: offline.clone(),
             shelves: self.shelves.clone(),
-            permits: self.trials.permits().clone(),
+            permits: permits.clone(),
             purpose: crate::engine::plan::Purpose::Editing,
         };
         let revision_id = RevisionId::new(revision.value());
@@ -539,12 +489,14 @@ impl PlaybackBridge {
         let told = knowledge.with_bodies(project, bodies);
         // Окно смотрит из одного места, и другие миры держали бы видеопамять зря.
         let told = told.watching_only(&[project.place()]);
-        self.trials.want(unfamiliar_effects(project));
+        // Примеряют и то, чего в документе ещё нет.
+        self.effects
+            .seek(Sought::Shown, unfamiliar_effects(project));
         let previous = self.loaded.replace(Loaded {
             version,
             revision,
             offline: offline.clone(),
-            permits: self.trials.permits().clone(),
+            permits: permits.clone(),
             masks: self.masks.grown(),
             recipe: self.shelves.recipe.clone(),
             smooth: smooth.clone(),
@@ -566,7 +518,7 @@ impl PlaybackBridge {
                 old.offline == offline
                     && old.looks == looks
                     && old.detail == detail
-                    && old.permits == *self.trials.permits()
+                    && old.permits == permits
                     && old.kept_physics == self.kept_physics
                     // Готовая маска меняет картинку того же монтажа.
                     && old.masks == self.masks.grown()
@@ -600,15 +552,14 @@ impl PlaybackBridge {
             &offline,
             sound.automation(),
             &self.shelves,
-            self.trials.permits(),
+            &permits,
         ));
         self.built = Some((timeline.clone(), output));
         let views = looks.into_iter().filter_map(|wanted| {
-            let permits = self.trials.permits();
             let (tag, pace) = (wanted.purpose.tag(), wanted.pace());
             let timeline =
                 self.builder
-                    .build_look(wanted.look, permits, &offline, &self.shelves)?;
+                    .build_look(wanted.look, &permits, &offline, &self.shelves)?;
             let timeline = Arc::new(timeline);
             Some(SideView {
                 tag,
@@ -712,7 +663,7 @@ impl PlaybackBridge {
         }
         if let Some(mut frame) = frame {
             // Кадр при этом показан как мог, а чинят плёнку службы: человеку скажет строка у маски.
-            self.saw_damaged_film |= take_damaged(&mut frame.issues);
+            self.damaged.extend(take_damaged(&mut frame.issues));
             self.shown_at = Some(frame.at);
             self.collect_issues(&frame.issues);
             self.is_rough = frame.is_rough;
@@ -787,11 +738,8 @@ impl PlaybackBridge {
     }
 
     /// Ищут ли ещё путь камеры: с ним картинка станет другой.
-    pub(super) fn is_steadying(&self, project: &Project) -> bool {
-        let needs = needs_of(project).into_iter();
-        needs
-            .map(|(_, need)| self.steady.progress(&need))
-            .any(|progress| matches!(progress, Some(SteadyProgress::Working(_))))
+    pub(super) const fn is_steadying(&self) -> bool {
+        self.awaits_steady
     }
 
     pub(super) const fn trail(&self) -> &ShownTrail {
@@ -816,7 +764,7 @@ impl PlaybackBridge {
                 self.phase == PlaybackPhase::Buffering,
                 WindowAwaits::Playback,
             ),
-            (self.trials.is_checking(), WindowAwaits::EffectTrial),
+            (self.effects.is_picture_waiting(), WindowAwaits::EffectTrial),
             (self.awaits_steady, WindowAwaits::SteadyPath),
             (self.awaits_physics(), WindowAwaits::Physics),
         ]
@@ -825,19 +773,18 @@ impl PlaybackBridge {
         .collect()
     }
 
-    /// Досчитана ли физика до плейхеда. Сорвавшуюся не ждут: о ней говорит сам кадр.
+    /// Не хватает ли физики кадру под плейхедом. Сорвавшуюся не ждут: о ней говорит сам кадр. Спрашивают дважды за кадр окна, поэтому прошлое
+    /// монтажа здесь не обходят.
     fn awaits_physics(&self) -> bool {
         self.built.as_ref().is_some_and(|(montage, _)| {
-            let rate = montage.frame_rate;
-            let next = rate.frame_index(self.position) + 1;
-            !montage.is_known_until(rate.frame_start(next))
+            let shown = Frames::around(self.position, montage.frame_rate);
+            !montage.is_known_for(&shown)
         })
     }
 
     /// Кончился ли расчёт физики всего монтажа, чем бы он ни кончился.
     pub(super) fn is_physics_counted(&self) -> bool {
-        let montage = self.built.as_ref().map(|(montage, _)| montage);
-        montage.is_none_or(|own| own.is_known_until(own.duration))
+        self.physics().is_none_or(PhysicsWatch::is_counted)
     }
 
     /// Монтаж, который сейчас показывают и играют.
@@ -854,6 +801,7 @@ impl PlaybackBridge {
         self.is_rough
     }
 
+    /// Где сейчас играют.
     pub(super) const fn position(&self) -> MediaTime {
         self.position
     }
@@ -873,35 +821,6 @@ impl PlaybackBridge {
             }
             self.sources = sources;
         }
-    }
-
-    /// Забирает итоги проб и отдаёт отказы. Разрешённые эффекты появятся в кадре при ближайшей
-    /// синхронизации.
-    pub(super) fn take_effect_news(&mut self) -> Vec<EffectNews> {
-        self.trials.poll()
-    }
-
-    /// Просит проверить эффекты, которых в монтаже ещё нет: в библиотеку они войдут после пробы.
-    pub(super) fn try_effects(&mut self, effects: Vec<Arc<Effect>>) {
-        self.trials.want(effects);
-    }
-
-    /// `None`: эффекту проба не нужна.
-    pub(super) fn effect_standing(&self, effect: &Effect) -> Option<&EffectStanding> {
-        self.trials.standing(effect)
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_checking_effects(&self) -> bool {
-        self.trials.is_checking()
-    }
-
-    pub(super) fn effect_permits(&self) -> &EffectPermits {
-        self.trials.permits()
-    }
-
-    pub(super) fn check_effect_again(&mut self, effect: Arc<Effect>) {
-        self.trials.try_again(effect);
     }
 
     /// Рядом с каким файлом проекта искать закреплённую физику.
@@ -943,7 +862,7 @@ impl PlaybackBridge {
         let stock = Stock {
             offline: offline.unwrap_or_default(),
             shelves: self.shelves.clone(),
-            permits: self.trials.permits().clone(),
+            permits: self.effects.permits(),
             purpose: crate::engine::plan::Purpose::Final,
         };
         let plan = PlaybackPlan::snapshot_with(project, knowledge, Some(solids.maker(stock)));
@@ -1064,9 +983,9 @@ impl PlaybackBridge {
         }
     }
 
-    /// Встретился ли с прошлого вопроса кадр маски или накидки, который не прочесть с диска.
-    pub(super) fn take_damaged_film(&mut self) -> bool {
-        std::mem::take(&mut self.saw_damaged_film)
+    /// На каких клипах с прошлого вопроса встретился кадр маски или накидки, который не прочесть с диска.
+    pub(super) fn take_damaged_clips(&mut self) -> HashSet<ClipId> {
+        std::mem::take(&mut self.damaged)
     }
 
     fn collect_issues(&mut self, issues: &[LayerIssue]) {
@@ -1077,13 +996,14 @@ impl PlaybackBridge {
 
     /// Номера сбоев физики, из-за которых в этом монтаже стоят предметы.
     pub(super) fn physics_breaks(&self) -> impl Iterator<Item = u64> {
-        self.loaded.iter().flat_map(|loaded| {
-            let shown = self.built.iter();
-            shown.flat_map(|(timeline, _)| {
-                let watch = || PhysicsWatch::of_whole(timeline);
-                loaded.physics.get_or_init(watch).breaks()
-            })
-        })
+        self.physics().into_iter().flat_map(PhysicsWatch::breaks)
+    }
+
+    /// Расчёты, на которых стоит этот монтаж. Ради них его обходят один раз.
+    fn physics(&self) -> Option<&PhysicsWatch> {
+        let (loaded, (timeline, _)) = self.loaded.as_ref().zip(self.built.as_ref())?;
+        let watch = || PhysicsWatch::of_whole(timeline);
+        Some(loaded.physics.get_or_init(watch))
     }
 
     fn report(&mut self, error: EngineError) {
@@ -1356,12 +1276,7 @@ impl EditorApp {
 
     pub(super) fn sync_playback_plan(&mut self) {
         self.leave_outdated_check();
-        let document = self.controller.document();
-        let version = self.controller.seen_version();
-        if let Some(pictures) = self.playback.steady_pictures(document, version) {
-            let known = self.controller.knowledge();
-            self.controller.learn(known.with_steady_pictures(pictures));
-        }
+        self.follow_steady_paths();
         self.playback.draw_from(self.picture_sources());
         let detail = if self.checks_originals() {
             Detail::Whole

@@ -54,6 +54,8 @@ pub(super) struct FrameChoice {
 /// Видео одной строки таблицы.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowFile {
+    /// Которая это строка таблицы, с нуля.
+    pub row: usize,
     /// Имя файла без расширения.
     pub name: String,
     pub fill: FilledRow,
@@ -205,6 +207,16 @@ impl ExportDraft {
         let folder = Path::new(self.output.trim());
         let files = self.rows.iter();
         files.map(move |row| self.format.name_file(&folder.join(&row.name)))
+    }
+
+    /// Из какой строки таблицы этот файл. `None` — выводят не строки или такого файла в наборе нет.
+    pub(super) fn row_of(&self, file: &Path) -> Option<usize> {
+        let mut rows = self.rows.iter().zip(self.row_files());
+        let own = rows.find(|(_, output)| {
+            let mut frames = self.chosen().into_iter();
+            output == file || frames.any(|frame| named_after(output, &frame.name) == file)
+        });
+        own.map(|(row, _)| row.row)
     }
 
     /// По одному запросу на каждый выбранный кадр, а у набора — ещё и на каждую строку.

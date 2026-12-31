@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Wish},
+        project::{Errand, Next, SaveEvent, Wish, coming},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -75,6 +75,7 @@ impl EditorApp {
                     self.tell_window(context);
                     done
                 }
+                Wish::TellKept(copy) => self.apply_save_event(SaveEvent::VersionKept { copy }),
                 Wish::Window { wish, by } => {
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
@@ -89,8 +90,12 @@ impl EditorApp {
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.
     fn lend_card(&self) {
         let card = self.card.as_ref().map(|(gpu, neural)| (gpu, neural));
-        let trials = self.cache_desk.trials();
-        self.lent_card.lend(card, self.playback.shelves(), trials);
+        let shelves = self.playback.shelves();
+        if self.lent_card.lend(card, shelves, &self.format_trials) {
+            // Ряд начал работать раньше первого кадра окна, и кому-то карты могло не хватить. Прежний отказ к делу больше не относится.
+            self.engine_ports.objects().card_is_here();
+            self.engine_ports.afresh().all();
+        }
     }
 
     /// Всё, что страница показывает о двери.
@@ -307,7 +312,6 @@ impl EditorApp {
         if let Some(busy) = self.busy_with(context) {
             return Err(busy_with(busy));
         }
-        let coming = self.save.coming(next, parting);
-        self.apply_save_event(coming)
+        self.apply_save_event(coming(next, parting))
     }
 }

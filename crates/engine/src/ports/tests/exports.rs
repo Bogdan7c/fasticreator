@@ -96,26 +96,32 @@ fn a_program_exports_one_revision_and_follows_it_to_the_end() {
     assert_eq!(result.unwrap()["revision"], revision.0);
 }
 
+/// Просьба этой программы, какой её отдаёт порту ядро: документ в ней снят в миг просьбы.
+pub(super) fn asked_to_write(bench: &Bench, program: &Program, path: &str) -> kernel::Asked {
+    let project = bench.host.project_turn();
+    let sent = AllowedFile {
+        right: Right::WriteFiles,
+        sent: path.to_owned(),
+        real: RealPath::find(&DiskFiles, Path::new(path)).unwrap(),
+    };
+    kernel::Asked {
+        frozen: vec![bench.host.frozen(project, VariantId::MAIN).unwrap()],
+        remembered: None,
+        client: program.link.client(),
+        operation: OperationId::new("one").unwrap(),
+        project,
+        variant: VariantId::MAIN,
+        files: vec![sent],
+        jobs_at_most: 1,
+    }
+}
+
 /// Заменить видео разрешили прежнему проекту, а пока до него дошла очередь, открыли другой. Его в этот файл не выводят.
 #[test]
 fn a_video_of_another_project_is_not_ordered_instead() {
     let bench = Bench::new(counting_film());
     let path = target(&bench, "film.mp4");
-    let sent = AllowedFile {
-        right: Right::WriteFiles,
-        sent: path.clone(),
-        real: RealPath::find(&DiskFiles, Path::new(&path)).unwrap(),
-    };
-    let asked = kernel::Asked {
-        frozen: Vec::new(),
-        remembered: None,
-        client: bench.program("maker", &TO_EXPORT).link.client(),
-        operation: OperationId::new("one").unwrap(),
-        project: bench.host.project_turn(),
-        variant: VariantId::MAIN,
-        files: vec![sent],
-        jobs_at_most: 1,
-    };
+    let asked = asked_to_write(&bench, &bench.program("maker", &TO_EXPORT), &path);
     let input = json!({ "path": path, "if_exists": "replace" });
     let export = || bench.exports.perform(&asked, "export.video", &input);
     assert!(matches!(export(), Ok(Acted::Ordered(_))));
@@ -208,17 +214,10 @@ fn an_order_counts_until_it_is_over() {
 /// Видеоблок один: пока пишется файл окна, работа клиента честно стоит в очереди, а человек её потом видит в своём списке.
 #[test]
 fn the_window_and_a_program_share_one_queue() {
-    let project = counting_film();
-    let bench = Bench::new(project.clone());
-    let own = as_from_the_window(&project, &target(&bench, "own.mp4"));
-    let shelves = crate::shelves::Shelves::within(bench.folder.path());
-    {
-        let mut queue = bench.desk.queue();
-        queue
-            .submit(own, &project, FilmStyle::default(), &shelves)
-            .unwrap();
-        queue.poll();
-    }
+    let bench = Bench::new(counting_film());
+    let own = json!({ "path": target(&bench, "own.mp4") });
+    bench.owner().act("own", "export.video", own).unwrap();
+    wait_for_start(&bench, 1);
     let program = bench.program("maker", &TO_EXPORT);
     let taken = json!({ "path": target(&bench, "own.mp4") });
     let refused = program.act("same", "export.video", taken).unwrap_err();
@@ -238,8 +237,8 @@ fn the_window_and_a_program_share_one_queue() {
     program.wait_for_job(job, JobState::is_over);
     let mut queue = bench.desk.queue();
     assert_eq!(queue.jobs().len(), 2);
-    // Двигал очередь и поток клиентов, но итог обоих экспортов окно всё равно узнает.
-    assert_eq!(queue.poll().len(), 2);
+    // Двигал очередь поток экспорта, а итог обоих окно всё равно узнает.
+    assert_eq!(queue.take_news().len(), 2);
 }
 
 #[test]
@@ -369,5 +368,35 @@ fn closing_the_program_cancels_what_was_begun() {
     bench.worker = None;
     assert_eq!(bench.runner.script().cancelled, 1);
     assert!(!bench.exports.has_orders());
-    assert!(bench.exports.ready("export.video").is_ok());
+    assert!(Actions::ready(&*bench.exports, "export.video").is_ok());
+}
+
+/// Карта не открылась, и видео здесь не выйдет никак. Но сперва говорят о том, что в просьбе можно исправить: иначе, поставив драйвер, человек узнал бы об этом только теперь.
+#[test]
+fn what_can_be_put_right_is_said_before_the_card() {
+    let bench = Bench::without_card(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let film = |name: &str| target(&bench, name);
+    std::fs::write(film("old.mp4"), b"old").unwrap();
+    let twice = json!({ "path": film("same.mp4"), "also": [{ "path": film("same.mp4") }] });
+    let far = json!({ "path": film("film.mp4"), "range": { "start": "1s", "end": "60s" } });
+    let asked = [
+        (far, reasons::EXPORT_OUTSIDE),
+        (json!({ "path": film("old.mp4") }), reasons::FILE_EXISTS),
+        (
+            json!({ "path": film("нет/film.mp4") }),
+            reasons::EXPORT_NO_FOLDER,
+        ),
+        (json!({ "path": "/tmp/film.mp4" }), reasons::OUTSIDE_FOLDERS),
+        (twice, reasons::EXPORT_SAME_FILE),
+        (
+            json!({ "path": film("film.mp4") }),
+            reasons::CARD_NOT_OPENED,
+        ),
+    ];
+    for (number, (input, expected)) in asked.into_iter().enumerate() {
+        let refused = program.act(&format!("try-{number}"), "export.video", input);
+        assert_eq!(reason(&refused.unwrap_err()), expected);
+    }
+    assert!(bench.desk.queue().jobs().is_empty());
 }

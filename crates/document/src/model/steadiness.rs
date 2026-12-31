@@ -11,7 +11,8 @@ use super::{
     tracking::MotionPath,
 };
 use crate::model::inherit::inherits;
-use std::sync::Arc;
+use color::Profile;
+use std::{any::Any, sync::Arc};
 
 /// Как должна вести себя камера.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -118,8 +119,8 @@ pub struct SteadyOrder {
 }
 
 /// Куда выправленный кадр сдвинул точки снятого. Единица — ширина картинки, ноль — её середина;
-/// время — время файла.
-pub trait SteadyPath: std::fmt::Debug + Send + Sync {
+/// время — время файла. Тот, кто ответ посчитал, узнаёт в нём свой (`Any`): документу о движке знать незачем.
+pub trait SteadyPath: Any + std::fmt::Debug + Send + Sync {
     /// Где теперь точка снятого кадра.
     fn place(&self, moment: Time, point: MaskVector) -> MaskVector;
     /// Какая точка снятого кадра теперь здесь.
@@ -142,7 +143,7 @@ impl SteadyPicture {
         Self(path)
     }
 
-    pub fn path(&self) -> &dyn SteadyPath {
+    pub fn path(&self) -> &(dyn SteadyPath + 'static) {
         self.0.as_ref()
     }
 }
@@ -160,8 +161,17 @@ impl PartialEq for SteadyPicture {
 pub struct SteadyQuestion {
     pub order: SteadyOrder,
     pub file: MediaContentKey,
+    /// Как читать цвет файла: движение ищут по картинке.
+    pub profile: Option<Profile>,
     /// Путь предмета, который держат на месте.
     pub held: Option<MotionPath>,
+}
+
+impl SteadyQuestion {
+    /// О том же ли материале речь, пусть и в другом отрезке или с другой силой. Прежний ответ о нём ближе к правде, чем снятый кадр.
+    fn is_about_same(&self, other: &Self) -> bool {
+        self.file == other.file && self.profile == other.profile && self.held == other.held
+    }
 }
 
 /// Ответы на просьбы монтажа.
@@ -169,11 +179,50 @@ pub struct SteadyQuestion {
 pub struct SteadyPictures(Arc<[(SteadyQuestion, Told<SteadyPicture>)]>);
 
 impl SteadyPictures {
+    /// Ответа ещё нет — отдаёт прежний о том же материале, самый свежий: он стоит на экране, пока считается новый. Такой помечен, и подтвердить по нему правку нельзя.
     pub fn told(&self, question: &SteadyQuestion) -> Told<SteadyPicture> {
+        let told = self.settled(question);
+        told.cloned()
+            .or_else(|| {
+                let known = self.0.iter().rev();
+                let mut same = known.filter(|(known, _)| known.is_about_same(question));
+                let earlier = same.find_map(|(_, told)| told.peek().cloned());
+                earlier.map(Told::Rough)
+            })
+            .unwrap_or(Told::NotReady)
+    }
+
+    /// Что ответили именно на этот вопрос.
+    pub fn settled(&self, question: &SteadyQuestion) -> Option<&Told<SteadyPicture>> {
         let mut known = self.0.iter();
+        let (_, told) = known.find(|(known, _)| known == question)?;
+        Some(told)
+    }
+
+    /// Те же ответы вместе с этим: он свежее всех.
+    #[must_use]
+    pub fn with(&self, question: SteadyQuestion, told: Told<SteadyPicture>) -> Self {
+        let known = self.0.iter().filter(|(known, _)| *known != question);
+        let mut known: Vec<_> = known.cloned().collect();
+        known.push((question, told));
+        Self(known.into())
+    }
+
+    /// Только ответы на эти вопросы и те, что стоят на экране вместо ещё не посчитанных.
+    #[must_use]
+    pub fn only_for(&self, asked: &[SteadyQuestion]) -> Self {
+        let waiting: Vec<_> = asked
+            .iter()
+            .filter(|asked| self.settled(asked).is_none())
+            .collect();
+        let is_needed = |known: &SteadyQuestion| {
+            asked.contains(known) || waiting.iter().any(|asked| asked.is_about_same(known))
+        };
+        let known = self.0.iter();
         known
-            .find(|(known, _)| known == question)
-            .map_or(Told::NotReady, |(_, told)| told.clone())
+            .filter(|(known, _)| is_needed(known))
+            .cloned()
+            .collect()
     }
 
     #[cfg(any(test, feature = "test-support"))]

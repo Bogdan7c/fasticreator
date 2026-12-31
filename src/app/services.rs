@@ -1,19 +1,21 @@
 //! Сборка того, что приложению даёт движок: проигрыватель, разбор файлов и показ картинок.
-use super::frame_desk::{FrameDesk, Surveying};
-use super::originals::OriginalsDesk;
-use super::proxy_desk::ProxyDesk;
 use super::sample_desk::SampleDesk;
 use super::scope_desk::ScopeDesk;
 use super::{
     effect_tiles::{EffectTiles, GpuTilePainter},
     presentation::PictureLoader,
 };
+use crate::engine::ahead::{
+    CardNotes, CostsOfCard, KnownFrames, KnownProxies, NotesOfCard, frames::FrameShelves,
+};
 use crate::engine::detail_pace::DetailPace;
+#[cfg(test)]
+use crate::engine::file_paces::FilePaces;
 use crate::engine::format_trials::FormatTrials;
+use crate::workspace::ProxySettings;
 use crate::{
-    cache_making::{CacheMaker, FramesShelf, ProcessMaker},
+    cache_making::{CacheMaker, ProcessMaker},
     config::AppConfig,
-    effect_trial::{EffectTrials, HelperJudge},
     engine::{
         cache_care::CacheCare,
         cache_folder::cache_home,
@@ -25,11 +27,10 @@ use crate::{
         playback::{EnginePlayback, PlaybackDevice},
         provider::{EngineMediaProvider, ProviderSettings},
         recorder::{SystemMicrophone, VoiceInput},
-        shelves::{FootageLooks, Shelves, steady_shelf},
+        shelves::{FootageLooks, Shelves},
         solids::SolidsWorks,
         sound_graphs::{SoundChoices, SoundGraphs},
         speech::Hearing,
-        steady_making::{GpuSteadyMaking, SteadyMaking},
         surface_finding::{GpuSurfaceFinding, SurfaceFinding},
     },
     export::{ExportRunner, HelperProcess},
@@ -38,18 +39,16 @@ use crate::{
     personal_home::{drafts_home, models_home},
     session::{
         services::{
+            ahead::Makers,
             media::{Ear, clean_voices::Cleaner, voice::by_network},
-            objects::Objects,
+            objects::ObjectMeans,
         },
         works::{DraftBook, Examine, examine_files},
     },
     ui::left_library::TILE_RATIO,
 };
 use anyhow::{Context, Result};
-use media_engine::{
-    stacks::{StackShelf, Surveyor},
-    timeline::PixelSize,
-};
+use media_engine::timeline::PixelSize;
 use std::sync::Arc;
 
 pub(super) struct EngineServices {
@@ -63,7 +62,6 @@ pub(super) struct EngineServices {
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
     pub(super) objects: Box<dyn ObjectFinding>,
-    pub(super) steady: Box<dyn SteadyMaking>,
     pub(super) shelves: Shelves,
     /// Физика. `None` — считать не на чем.
     pub(super) solids: Option<SolidsWorks>,
@@ -71,16 +69,17 @@ pub(super) struct EngineServices {
     pub(super) format_trials: FormatTrials,
     /// Как быстро видеокарта прибавляет детали.
     pub(super) detail_pace: DetailPace,
-    pub(super) frames_ahead: FrameDesk,
-    pub(super) originals: OriginalsDesk,
-    pub(super) proxies: ProxyDesk,
+    pub(super) frames: KnownFrames,
+    /// Каким файлам нужны лёгкие копии: это помнят и окно, и службы.
+    pub(super) proxies: KnownProxies,
     /// Чем предметы ищут службы.
-    pub(super) object_tools: Objects,
+    pub(super) object_means: ObjectMeans,
     /// Готовые кадры масок.
     pub(super) mask_frames: CutoutFrames,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
-    pub(super) trials: EffectTrials,
+    /// Кто пробует эффекты и пишет плёнки кеша для служб.
+    pub(super) makers: Makers,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
@@ -127,13 +126,10 @@ pub(super) struct EngineServices {
 }
 
 impl EngineServices {
-    /// Настоящий движок на видеокарте окна. `cache_limit` — сколько байт можно занять всему кешу:
-    /// общий предел держит [`CacheCare`], а каждая полка не растёт дальше него сама. `looks` — как человек
-    /// просил улучшать кадры, `sound` — как считать графы звука.
+    /// Настоящий движок на видеокарте окна. `looks` — как человек просил улучшать кадры, `sound` — как считать графы звука.
     pub(super) fn on_gpu(
         gpu: GpuSession,
         config: &AppConfig,
-        cache_limit: u64,
         looks: FootageLooks,
         sound: SoundChoices,
     ) -> Result<Self> {
@@ -150,10 +146,6 @@ impl EngineServices {
             .context("Не удалось запустить поток нейросетей")?;
         let models = StoredModels::new(models_home()).context("Не прочитан каталог моделей")?;
         let wake = gpu.wake.clone();
-        let shelf = steady_shelf(cache_limit);
-        let steady = GpuSteadyMaking::new(gpu.gpu.clone(), shelf, move || wake())
-            .context("Не удалось запустить стабилизацию")?;
-        let wake = gpu.wake.clone();
         let objects = GpuObjectFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск предметов под мышью")?;
         let wake = gpu.wake.clone();
@@ -164,9 +156,6 @@ impl EngineServices {
         .context("Не удалось запустить поиск лиц")?;
         let surfaces = GpuSurfaceFinding::new(gpu.gpu.clone(), neural.clone(), move || wake())
             .context("Не удалось запустить поиск поверхностей")?;
-        let judge = Box::new(HelperJudge::new(&gpu.gpu));
-        let trials = EffectTrials::start(judge, gpu.wake.clone())
-            .context("Не удалось запустить проверку эффектов")?;
         let tile = PixelSize {
             width: config.layout.effect_tile_width,
             height: (config.layout.effect_tile_width as f32 * TILE_RATIO) as u32,
@@ -175,17 +164,14 @@ impl EngineServices {
         let effect_tiles = EffectTiles::start(painter, gpu.wake.clone())
             .context("Не удалось запустить рисование плиток")?;
         let cache_care = CacheCare::of(cache_home().clone());
-        let object_tools = Objects::beside(cache_care.gates());
         let format_trials = FormatTrials::of_card(&gpu.gpu.card());
         let detail_pace = DetailPace::of_card(&gpu.gpu.card());
-        let surveyor =
-            Surveyor::start(gpu.wake.clone()).context("Не удалось запустить разбор монтажа")?;
-        let shelf = |shelf: FramesShelf| StackShelf::open(shelf.folder());
-        let costs = FrameCosts::of_card(&gpu.gpu.card());
-        let surveying = Surveying::Thread(surveyor);
-        let frames_ahead = FrameDesk::new(surveying, shelf(FramesShelf::Playback), costs);
-        let originals = OriginalsDesk::new(shelf(FramesShelf::Originals));
-        let proxies = ProxyDesk::of_card(&gpu.gpu.card());
+        let card = gpu.gpu.card();
+        let costs: CostsOfCard = Arc::new(move || Some(FrameCosts::of_card(&card)));
+        let frames = KnownFrames::new(FrameShelves::of_system(), costs);
+        let trials = format_trials.clone();
+        let notes: NotesOfCard = Arc::new(move || Some(CardNotes::beside(trials.clone())));
+        let proxies = KnownProxies::of_system(ProxySettings::default().scale(), notes);
         let cache_maker = Box::new(ProcessMaker::new(gpu.wake.clone()));
         let scopes = ScopeDesk::on_gpu(&gpu);
         let samples = SampleDesk::on_gpu(&gpu);
@@ -204,7 +190,6 @@ impl EngineServices {
             microphone: Box::new(microphone),
             cleaner: by_network(),
             objects: Box::new(objects),
-            steady: Box::new(steady),
             shelves: Shelves {
                 sounds,
                 ..Shelves::of_system(looks)
@@ -214,14 +199,13 @@ impl EngineServices {
             cache_care,
             format_trials,
             detail_pace,
-            frames_ahead,
-            originals,
+            frames,
             proxies,
-            object_tools,
+            object_means: ObjectMeans::default(),
             mask_frames: CutoutFrames::default(),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
-            trials,
+            makers: Makers::of_helpers(),
             effect_tiles,
             scopes,
             samples,
@@ -278,16 +262,27 @@ impl EngineServices {
         let steady = crate::engine::steady_making::fake::FakeSteadyMaking::default();
         let speech = crate::engine::speech::fake::FakeSpeech::default();
         // Пока тест не решил иначе, любой эффект исправен.
-        let judge = crate::effect_trial::fake::FakeJudge::answering(
-            crate::effect_trial::Outcome::Passed(media_engine::effect_cost::EffectCost::BUILT_IN),
-        );
-        let trials = EffectTrials::start(Box::new(judge.clone()), std::sync::Arc::new(|| {}))
-            .expect("поток проверки эффектов обязан запуститься");
+        let judge = crate::effect_trial::fake::FakeJudge::passing();
         let painter = Box::new(super::effect_tiles::fake::NoPainter);
         let effect_tiles = EffectTiles::start(painter, std::sync::Arc::new(|| {}))
             .expect("поток плиток обязан запуститься");
         let models = crate::engine::models::fake::FakeModels::default();
         let cache_maker = crate::cache_making::fake::FakeMaker::default();
+        let fake_maker = cache_maker.clone();
+        let nowhere = std::path::PathBuf::from("/nonexistent");
+        let format_trials = FormatTrials::within(nowhere.clone(), "test card");
+        let proxies = {
+            let scale = ProxySettings::default().scale();
+            let shelf = media_engine::proxies::ProxyShelf::open(nowhere.clone(), scale);
+            let trials = format_trials.clone();
+            let notes = move || {
+                Some(CardNotes {
+                    trials: trials.clone(),
+                    paces: FilePaces::within(nowhere.clone(), "test card"),
+                })
+            };
+            KnownProxies::new(shelf, Arc::new(notes))
+        };
         let cache_care = CacheCare::of("/nonexistent".into());
         Self {
             playback: Box::new(playback.clone()),
@@ -300,33 +295,25 @@ impl EngineServices {
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
             objects: Box::new(objects.clone()),
-            steady: Box::new(steady.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,
             cache_maker: Box::new(cache_maker.clone()),
             fake_cache_maker: cache_maker,
-            format_trials: FormatTrials::within("/nonexistent".into(), "test card"),
+            format_trials,
             detail_pace: DetailPace::within("/nonexistent".into(), "test card"),
-            frames_ahead: FrameDesk::new(
-                Surveying::Absent,
-                StackShelf::open("/nonexistent".into()),
-                FrameCosts::within("/nonexistent".into(), "test card"),
-            ),
-            originals: OriginalsDesk::new(StackShelf::open("/nonexistent".into())),
-            proxies: ProxyDesk::new(
-                media_engine::proxies::ProxyShelf::open(
-                    "/nonexistent".into(),
-                    crate::workspace::ProxySettings::default().scale(),
-                ),
-                crate::engine::file_paces::FilePaces::within("/nonexistent".into(), "test card"),
-            ),
-            object_tools: crate::session::works::fake::objects_beside(cache_care.gates(), &tracker)
-                .masked_by(crate::session::works::fake::masks(&masks)),
+            frames: KnownFrames::absent(),
+            proxies,
+            object_means: crate::session::works::fake::object_means(&tracker)
+                .masked_by(crate::session::works::fake::masks(&masks))
+                .steadied_by(crate::session::works::fake::steady(&steady)),
             mask_frames: masks.frames(),
             cache_care,
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),
-            trials,
+            makers: Makers {
+                judging: crate::session::works::fake::judging(&judge),
+                making: crate::session::works::fake::making(&fake_maker),
+            },
             effect_tiles,
             scopes: ScopeDesk::absent(),
             samples: SampleDesk::default(),

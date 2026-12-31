@@ -46,6 +46,7 @@ pub(super) fn asks(context: &Context, app: &mut EditorApp, title: &str) -> bool 
 pub(super) fn second_window(path: &Path) -> EditorApp {
     let mut app = app_with_files(Some(path.to_owned()), None, writer());
     app.apply_file_choice(FileMenuChoice::Open);
+    app.wait_for_opening();
     app
 }
 

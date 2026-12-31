@@ -1,0 +1,75 @@
+//! Общий язык стола и окна: о чём спрашивают человека, что он отвечает и чем кончилась работа с файлом. Слов здесь нет: их подбирает окно.
+use super::super::{NotKept, ProjectFile};
+use crate::{
+    model::project::Project,
+    project_file::{LoadError, WriteError},
+    saving::SaveReason,
+};
+use kernel::Parting;
+use std::path::PathBuf;
+
+/// Действие, которое ждёт ответа о несохранённых правках.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingIntent {
+    NewProject,
+    OpenProject,
+    CloseWindow,
+}
+
+/// Что делать с проектом, которого в его файл не записать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChoice {
+    /// Записать под другим именем.
+    SaveAs,
+    /// Записать поверх чужой записи — той, о которой сказали.
+    Replace,
+    /// Взять то, что лежит в файле, а своё оставить копией в стороне.
+    OpenTheirs,
+    /// Решить потом.
+    Later,
+}
+
+/// Ответ на вопрос о несохранённых правках.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsavedChoice {
+    /// Сначала записать, потом сделать то, о чём просили.
+    Save,
+    /// Сделать, потеряв правки.
+    Discard,
+    /// Не делать ничего.
+    Cancel,
+}
+
+/// Что произошло с файлом проекта.
+pub enum SaveEvent {
+    Saved {
+        /// Из пути выводится имя проекта в шапке окна.
+        path: PathBuf,
+        reason: SaveReason,
+    },
+    /// Файл не записан, и прежний цел.
+    WriteFailed { path: PathBuf, error: WriteError },
+    /// Запись уже идёт: второй раз тот же документ не пишется.
+    AlreadySaving,
+    /// Документ совпадает с файлом: писать нечего.
+    NothingToSave,
+    /// Начать запись прямо сейчас нельзя.
+    SaveUnavailable,
+    /// Проект прочитан и проверен: пора сменить на него открытый.
+    ProjectOpened {
+        file: Box<ProjectFile>,
+        /// С каким проектом и с какой его работой согласились расстаться.
+        parting: Parting,
+    },
+    /// Вместо своей версии открыта чужая, а своя лежит в стороне.
+    VersionKept { copy: PathBuf },
+    /// Своей версии места в стороне не нашлось, поэтому открыта по-прежнему она.
+    VersionNotKept { why: NotKept },
+    /// Файл не прочитан: открыт прежний проект.
+    OpenFailed { path: PathBuf, error: LoadError },
+    /// Пустой проект готов: пора сменить на него открытый.
+    ProjectCreated {
+        document: Box<Project>,
+        parting: Parting,
+    },
+}

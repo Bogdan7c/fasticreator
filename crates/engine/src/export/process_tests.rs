@@ -2,14 +2,18 @@
 use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
 use super::super::request::tests::{demo, request};
 use super::*;
-use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
+use crate::{
+    cache_kind::CacheKind,
+    helper_channel::{HelperFailure, Unimproved},
+    refusal::EngineRefusal,
+};
 use media_engine::films::FilmStyle;
 use std::path::Path;
 
 /// Помощник, который прочитал задание и дальше ведёт себя по сценарию.
 fn queue(script: &str) -> ExportQueue {
     let script = format!("read -r task\n{script}");
-    ExportQueue::new(
+    ExportQueue::alone(
         Box::new(HelperProcess {
             program: "sh".into(),
             arguments: vec!["-c".into(), script.into()],
@@ -60,11 +64,37 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
     submit(&mut queue, &folder.join("movie.mp4"));
     let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
     let file = "movie.mp4".to_owned();
-    assert_eq!(news, [ExportNews::Finished { file }]);
+    assert_eq!(
+        news,
+        [ExportNews::Finished {
+            file,
+            unimproved: Vec::new()
+        }]
+    );
     let task: ExportTask = serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
     assert_eq!(task.montage().unwrap(), demo());
     assert_eq!(task.output, folder.join("movie.mp4"));
     assert_eq!((task.width, task.height), (1920, 1080));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Помощник назвал клипы, которые улучшить не вышло. Файл готов, а рядом с ним помнят и о них. Повтор начинает с чистого листа.
+#[test]
+fn clips_left_unimproved_are_told_with_the_ready_file() {
+    let folder = folder("export-unimproved");
+    let told =
+        r#"{"unimproved":[{"clip":7,"name":"Отпуск","lacks":["clean-footage","smooth-frames"]}]}"#;
+    let mut queue = queue(&format!("echo '{told}'\necho '\"finished\"'"));
+    submit(&mut queue, &folder.join("movie.mp4"));
+    let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
+    let unimproved = vec![Unimproved {
+        clip: 7,
+        name: "Отпуск".to_owned(),
+        lacks: vec![CacheKind::CleanFootage, CacheKind::SmoothFrames],
+    }];
+    assert_eq!(queue.jobs()[0].unimproved(), unimproved);
+    let file = "movie.mp4".to_owned();
+    assert_eq!(news, [ExportNews::Finished { file, unimproved }]);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -172,7 +202,13 @@ fn a_published_file_is_a_success_whatever_happened_next() {
         }
         let news = wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
         let file = "movie.mp4".to_owned();
-        assert_eq!(news, [ExportNews::Finished { file }]);
+        assert_eq!(
+            news,
+            [ExportNews::Finished {
+                file,
+                unimproved: Vec::new()
+            }]
+        );
         assert_eq!(names(&folder), ["movie.mp4"]);
         std::fs::remove_file(&film).unwrap();
     }
@@ -274,7 +310,7 @@ fn nothing_outlives_a_program_that_is_told_to_end() {
         wake: Arc::new(|| {}),
         cancel_patience: Duration::from_secs(60),
     };
-    let mut queue = ExportQueue::new(Box::new(runner), 100);
+    let mut queue = ExportQueue::alone(Box::new(runner), 100);
     submit(&mut queue, &folder.join("movie.mp4"));
     submit(&mut queue, &folder.join("next.mp4"));
     queue.poll();
@@ -289,7 +325,7 @@ fn nothing_outlives_a_program_that_is_told_to_end() {
 #[test]
 fn missing_program_is_reported_instead_of_waiting_forever() {
     let folder = folder("export-missing");
-    let mut queue = ExportQueue::new(
+    let mut queue = ExportQueue::alone(
         Box::new(HelperProcess {
             program: "/nonexistent/fasticreator".into(),
             arguments: Vec::new(),

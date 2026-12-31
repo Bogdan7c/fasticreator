@@ -368,28 +368,26 @@ fn branches_and_the_shown_one_survive_the_file() {
         controller.look();
     };
     save(&mut window, Destination::FreeFile(&path));
-    assert!(!window.app().controller.has_unkept_view());
+    assert!(!window.app().controller.home().has_unkept_view());
     window.app().controller.show_variant(made).unwrap();
-    assert!(window.app().controller.has_unkept_view());
+    assert!(window.app().controller.home().has_unkept_view());
     assert_eq!(window.app().controller.save_state(), SaveState::Saved);
     fade(&mut window, clip, 40.0);
     assert_eq!(window.app().controller.save_state(), SaveState::Dirty);
     save(&mut window, Destination::OwnFile);
     assert_eq!(window.app().controller.save_state(), SaveState::Saved);
-    assert!(!window.app().controller.has_unkept_view());
+    assert!(!window.app().controller.home().has_unkept_view());
 
     let mut again = Window::new();
     let app = again.app();
     let file = app.controller.home().read(path.clone()).unwrap();
     let next = Next::File(Box::new(file));
-    let event = app
-        .save
-        .coming(next, app.controller.host().parting_with_all());
+    let event = crate::session::project::coming(next, app.controller.host().parting_with_all());
     app.apply_save_events(&mut vec![event]);
     again.settle();
     assert_eq!(again.app().controller.variant(), made);
     assert_eq!(opacity(&mut again, clip), 40.0);
-    assert!(!again.app().controller.has_unkept_view());
+    assert!(!again.app().controller.home().has_unkept_view());
     assert_eq!(again.app().controller.save_state(), SaveState::Saved);
     let controller = &mut again.app().controller;
     controller.show_variant(VariantId::MAIN).unwrap();

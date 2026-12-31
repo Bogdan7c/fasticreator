@@ -47,7 +47,7 @@ impl Asks {
 
     fn tell(&self) {
         if let Some(followers) = self.0.followers.get() {
-            followers.look();
+            followers.ask_again();
         }
     }
 }

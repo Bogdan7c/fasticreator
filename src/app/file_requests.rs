@@ -4,6 +4,7 @@ use super::asked_files::AskedFile;
 use super::file_dialogs::FilePurpose;
 use super::{EditorApp, split_media_paths};
 use crate::drawings::is_drawing;
+use crate::engine::ports::exports::FileView;
 use crate::library::CardKey;
 use crate::model::project::Place;
 use crate::state::{client_view::Seat, last_choice::ChoiceTurn};
@@ -86,7 +87,7 @@ impl EditorApp {
                 self.add_lut(destination, first.clone());
             }
             FilePurpose::Font(target) => self.import_font(target, first),
-            FilePurpose::ExportVideo { .. } => self.take_export_file(first),
+            FilePurpose::ExportVideo { .. } => self.take_export_file(first, answer.video_lies),
             FilePurpose::ExportFolder => self.export_ui.set_folder(first),
             FilePurpose::RowPicture { cell } => self.locate_row_picture(cell, first.clone()),
             FilePurpose::ParticlePicture(_) if is_drawing(first) => {
@@ -112,10 +113,10 @@ impl EditorApp {
 
     /// Системное окно спрашивает о замене, только если файл уже есть. Имя было свободным — соглашаться было не на что: появится
     /// там чужой файл до нажатия Export, о нём спросят отдельно.
-    fn take_export_file(&mut self, file: &Path) {
+    fn take_export_file(&mut self, file: &Path, lies: Option<FileView>) {
         self.export_ui.set_output(file);
-        if file.symlink_metadata().is_ok() {
-            self.export_ui.agree_to_replace(file);
+        if let Some(lies) = lies {
+            self.export_ui.agree_to_replace(file, lies);
         }
     }
 
@@ -192,5 +193,22 @@ impl EditorApp {
         }
         ui.ctx()
             .request_repaint_after(self.config.background.poll_interval);
+    }
+
+    /// Пока читают открываемый проект, править нечего. Обычно это мгновение, и говорят о нём, только когда оно затянулось: иначе окно
+    /// мигало бы вопросом при каждом открытии.
+    pub(super) fn show_opening(&mut self, ui: &mut egui::Ui) {
+        let Some(opening) = self.save.opening() else {
+            return;
+        };
+        if opening.since.elapsed() < self.config.layout.works.appears_after {
+            confirm::hold_input(ui);
+            return;
+        }
+        let name = opening.path.file_name().unwrap_or(opening.path.as_os_str());
+        let name = name.to_string_lossy().into_owned();
+        if confirm::show_opening(ui, &self.config, &name) {
+            self.save.stop_opening();
+        }
     }
 }

@@ -206,8 +206,8 @@ impl Craft for Import {
         let file = NamedFile::sole(input.paths)?;
         let name = particles.map(|(clip, _)| clip.name().to_string());
         let track = self.under_import.track(&file.0, name, &frozen);
-        // Номер берут последним: отказанная просьба прежней не отменяет.
-        let particles = particles.map(|(clip, sequence)| self.wishes.wish(&frozen, clip, sequence));
+        // Последней просьба становится, когда ей уже не откажут: иначе она отменила бы прежнюю зря.
+        let particles = particles.map(|place| self.wishes.wish(asking.asked, &frozen, place));
         let errand = ImportErrand {
             file,
             particles,

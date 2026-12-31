@@ -722,6 +722,7 @@ impl Inside {
         self.successors.push(ProjectOpened {
             event,
             project: self.world.project.clone(),
+            kept_copy: None,
         });
         self.chosen.clear();
         self.spent.leave(std::mem::take(&mut self.awaited));

@@ -56,8 +56,8 @@ impl StackPlan {
         if !self.parts.contains_key(&part) {
             // Отпечаток снимают со всего куска. Пока расчёт до его конца не дошёл, готовой склейки быть не может, а кадр,
             // которому хватило бы и первых шагов, ждал бы последнего.
-            let end = StackGrid::of(timeline).range(part, timeline.duration).end;
-            if !timeline.is_known_until(end) {
+            let frames = StackGrid::of(timeline).frames_of(part, timeline.duration);
+            if !timeline.is_known_for(&frames) {
                 return None;
             }
         }

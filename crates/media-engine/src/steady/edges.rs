@@ -210,25 +210,39 @@ impl Edges {
     }
 }
 
-/// Края всех кадров `poses`. Ошибка — куски, которых для этого ещё нет: пока готово не всё, картинку
-/// приближают как раньше, иначе приближение менялось бы с каждым новым куском.
+/// Края отрезка.
+pub(super) enum Rims {
+    /// По одному на кадр.
+    Ready(Vec<Option<Edge>>),
+    /// Кусков, которых для этого ещё нет. Пока готово не всё, картинку приближают как раньше, иначе приближение менялось бы с каждым новым куском.
+    Lacking(Vec<EdgePart>),
+}
+
+/// Края всех кадров `poses`.
 pub(super) fn edges_of(
     shelf: &Path,
     filmed: &Filmed,
     poses: &[Pose],
-) -> std::result::Result<Vec<Option<Edge>>, Vec<EdgePart>> {
+    is_wanted: &mut dyn FnMut() -> bool,
+) -> Result<Rims> {
     let parts = EdgePart::covering(filmed);
-    let ready: Vec<Option<Edges>> = parts.iter().map(|part| Edges::read(shelf, part)).collect();
+    let mut ready: Vec<Option<Edges>> = Vec::with_capacity(parts.len());
+    for part in &parts {
+        if !is_wanted() {
+            return Err(EngineError::Cancelled);
+        }
+        ready.push(Edges::read(shelf, part));
+    }
     if ready.iter().any(Option::is_none) {
         let numbered = parts.into_iter().zip(&ready);
         let missing = numbered.filter(|(_, edges)| edges.is_none());
-        return Err(missing.map(|(part, _)| part).collect());
+        return Ok(Rims::Lacking(missing.map(|(part, _)| part).collect()));
     }
     for edges in ready.iter().flatten() {
         edges.mark_as_used();
     }
     let edge_at = |pose: &Pose| ready.iter().flatten().find_map(|part| part.at(pose.from));
-    Ok(poses.iter().map(edge_at).collect())
+    Ok(Rims::Ready(poses.iter().map(edge_at).collect()))
 }
 
 /// Кладёт кусок с готовым роликом `film`: для проверок, где кодировать нельзя.

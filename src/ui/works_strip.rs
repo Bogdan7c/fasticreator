@@ -4,13 +4,13 @@
 use super::strip_button::strip_button;
 use crate::{
     config::AppConfig,
-    state::works::{AwaitedWork, WorkStage},
+    state::works::{AwaitedNumber, AwaitedWork, WorkStage},
     widgets::control::{Availability, ControlStyle},
 };
 use egui::{FontId, Id, Label, Popup, PopupCloseBehavior, Ui, UiBuilder, text::LayoutJob};
 
 /// Рисует первую работу, а остальные — списком за кнопкой с их числом. Ответ — номер той, которую просят остановить.
-pub fn show(row: &mut Ui, works: &[AwaitedWork], config: &AppConfig) -> Option<u64> {
+pub fn show(row: &mut Ui, works: &[AwaitedWork], config: &AppConfig) -> Option<AwaitedNumber> {
     let layout = &config.layout.works;
     let (shown, young): (Vec<_>, Vec<_>) = works
         .iter()
@@ -29,7 +29,7 @@ pub fn show(row: &mut Ui, works: &[AwaitedWork], config: &AppConfig) -> Option<u
 }
 
 /// Слова и кнопка остановки. Уже останавливают — кнопки нет.
-fn work(ui: &mut Ui, work: &AwaitedWork, width: f32, config: &AppConfig) -> Option<u64> {
+fn work(ui: &mut Ui, work: &AwaitedWork, width: f32, config: &AppConfig) -> Option<AwaitedNumber> {
     ui.spacing_mut().item_spacing.x = config.layout.works.gap;
     let words = words(work);
     let font = FontId::proportional(config.layout.pointing.button_text);
@@ -53,7 +53,7 @@ fn work(ui: &mut Ui, work: &AwaitedWork, width: f32, config: &AppConfig) -> Opti
     stop.clicked().then_some(work.number)
 }
 
-fn list(row: &mut Ui, works: &[&AwaitedWork], config: &AppConfig) -> Option<u64> {
+fn list(row: &mut Ui, works: &[&AwaitedWork], config: &AppConfig) -> Option<AwaitedNumber> {
     let label = format!("+{}", works.len());
     let name = format!("{} more running", works.len());
     let style = ControlStyle::raised(&config.theme);
@@ -91,6 +91,8 @@ fn words(work: &AwaitedWork) -> String {
         }
         WorkStage::Underway { share: None } => format!("{doing}…"),
         WorkStage::Paused => format!("{doing}: paused while you watch"),
+        WorkStage::LacksRoom => format!("{doing}: waiting for space in the cache"),
+        WorkStage::LacksMasks => format!("{doing}: waiting for masks to be ready"),
         WorkStage::Stopping => format!("{doing}: stopping…"),
     }
 }

@@ -45,7 +45,7 @@ impl Bench {
     }
 
     /// Правка, до которой заготовкам нет дела.
-    fn edits_beside(&self, number: u32) {
+    pub(super) fn edits_beside(&self, number: u32) {
         let volume = Volume::from_db(-1.0 - f64::from(number % 20));
         let document = self.document();
         let track = document.tracks()[0].id();
@@ -132,14 +132,14 @@ fn a_call_to_look_brings_only_what_is_new() {
     bench.is_asked_about_now();
     urgent(&["clip-0", "clip-1"]);
     let afresh = &bench.engine.works.tools().afresh;
-    afresh.look();
+    afresh.ask_again();
     bench.until("нового", |stock| {
         stock.begun.lock().unwrap().len() == 2
     });
     let asked = || bench.stock().asked.load(Ordering::SeqCst);
     for _ in 0..2 {
         let before = asked();
-        afresh.look();
+        afresh.ask_again();
         bench.until("вопроса", |_| asked() > before);
     }
     assert_eq!(bench.begun(), named(&["clip-0", "clip-1"]));

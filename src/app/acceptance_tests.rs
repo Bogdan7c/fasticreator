@@ -54,6 +54,8 @@ impl FilePicker for AcceptancePicker {
 pub(super) struct Interaction {
     context: Context,
     seconds: f64,
+    /// Окно свёрнуто: кадры идут, а на экране их нет.
+    pub(super) is_hidden: bool,
 }
 
 impl Interaction {
@@ -61,12 +63,16 @@ impl Interaction {
         Self {
             context: Context::default(),
             seconds: 0.0,
+            is_hidden: false,
         }
     }
 
     pub(super) fn frame(&mut self, app: &mut EditorApp, events: Vec<Event>) -> FullOutput {
         self.seconds += 0.05;
-        run_frame_output(&self.context, app, raw_input(events, self.seconds))
+        let mut input = raw_input(events, self.seconds);
+        let window = input.viewports.entry(input.viewport_id).or_default();
+        window.minimized = Some(self.is_hidden);
+        run_frame_output(&self.context, app, input)
     }
 
     pub(super) fn settle(&mut self, app: &mut EditorApp) -> FullOutput {
@@ -255,6 +261,7 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     assert_eq!(&load_document(&project_path).unwrap().document, &saved);
     input.menu(&mut app, "New Project");
     input.menu(&mut app, "Open Project…");
+    app.wait_for_opening();
     assert_eq!(app.document(), &saved);
     assert_eq!(app.controller.save_state(), SaveState::Saved);
     let chip = input.chip(&mut app);
@@ -295,12 +302,16 @@ fn new_import_drop_edit_inspector_keyframes_save_open_history_preview_export() {
     let texture = frame.texture().id;
     let output = input.settle(&mut app);
     assert!(input.context.tessellate(output.shapes, output.pixels_per_point).iter().any(|primitive| matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)), "preview must actually paint the delivered texture");
+    app.gets_ready_to_export();
+    let montage = app.document().clone();
     input.label(&mut app, "Export");
     app.export_ui.set_output(&directory.path().join("film.mp4"));
     input.label(&mut app, "Export video");
-    assert_eq!(app.exports.queue().jobs()[0].snapshot().project(), &saved);
+    app.waits_for_exports();
+    assert_eq!(app.exports.queue().jobs()[0].snapshot().project(), &montage);
     app.fake_exports.send(RunEvent::Progress(0.5));
     app.fake_exports.send(RunEvent::Finished);
+    app.waits_for_exports();
     let shown = labels(&input.settle(&mut app));
     assert_eq!(
         *app.exports.queue().jobs()[0].phase(),
@@ -314,11 +325,14 @@ fn export_cancel_button_waits_for_executor_confirmation() {
     let mut app = EditorApp::for_tests(AppConfig::default());
     let home = TempDir::new("export-cancel");
     let mut input = Interaction::new();
+    app.gets_ready_to_export();
     input.label(&mut app, "Export");
     app.export_ui.set_output(&home.path().join("film.mp4"));
     input.label(&mut app, "Export video");
+    app.waits_for_exports();
     let document = app.document().clone();
     app.fake_exports.send(RunEvent::Progress(0.2));
+    app.waits_for_exports();
     input.settle(&mut app);
     input.label(&mut app, "Cancel");
     input.settle(&mut app);
@@ -327,6 +341,7 @@ fn export_cancel_button_waits_for_executor_confirmation() {
         ExportPhase::Cancelling
     );
     app.fake_exports.send(RunEvent::Cancelled);
+    app.waits_for_exports();
     let shown = labels(&input.settle(&mut app));
     assert_eq!(
         *app.exports.queue().jobs()[0].phase(),

@@ -22,7 +22,7 @@ use crate::{
 use media_engine::{
     render::{FrameRenderer, RenderPace},
     test_support::counter_gray,
-    time::MediaTime,
+    time::{Frames, MediaTime},
     timeline::PixelSize,
 };
 
@@ -360,7 +360,10 @@ fn a_montage_tells_that_its_physics_is_not_ready_without_waiting() {
             &Default::default(),
         )
     };
-    let at = MediaTime::from_secs_f64(1.0);
-    assert!(!timeline(Some(Arc::new(StillCounting))).is_known_until(at));
-    assert!(timeline(None).is_known_until(at));
+    let is_known = |own: media_engine::timeline::Timeline| {
+        let at = MediaTime::from_secs_f64(1.0);
+        own.is_known_for(&Frames::around(at, own.frame_rate))
+    };
+    assert!(!is_known(timeline(Some(Arc::new(StillCounting)))));
+    assert!(is_known(timeline(None)));
 }

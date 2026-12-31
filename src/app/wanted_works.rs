@@ -3,7 +3,7 @@
 //! Общая полоса строится отсюда, а не из столов, которые просили: новая служба попадает в неё сама.
 use crate::{
     session::works::{Look, Ticket, Works},
-    state::works::{AwaitedWork, WorkStage},
+    state::works::{AwaitedNumber, AwaitedWork, WorkStage},
 };
 use protocol::{ClientId, Job, JobId, JobState};
 use std::{
@@ -100,7 +100,7 @@ impl WantedWorks {
             // Без слова нечего и показать: такого действия у служб нет, и просьба кончится отказом.
             if let Some(doing) = works.doing(&own.action) {
                 shown.push(AwaitedWork {
-                    number: own.number,
+                    number: AwaitedNumber::Order(own.number),
                     doing,
                     stage,
                     counted,

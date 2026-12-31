@@ -10,7 +10,7 @@ mod publishing;
 mod run;
 mod series;
 
-pub use errand::Errand;
+pub use errand::{Errand, Taken};
 pub use order::{InSeries, JobOrder, JobSeries, ResultIs, WhenClientLeaves};
 pub use overdue::{Overdue, Unawaited};
 pub use own::{Ending, OwnJob};
@@ -170,6 +170,13 @@ impl Jobs {
             .values()
             .map(move |job| job.view(job.state(), now));
         active.chain(self.finished.iter().cloned())
+    }
+
+    /// Незаконченные работы этих видов в том порядке, в каком их завели.
+    pub fn unfinished_of(&self, kinds: &[&str], now: Duration) -> impl Iterator<Item = Job> {
+        let own = self.active.values();
+        let own = own.filter(|job| kinds.contains(&job.order.kind.as_str()));
+        own.map(move |job| job.view(job.state(), now).job)
     }
 
     pub fn is_active(&self, id: JobId) -> bool {
@@ -333,6 +340,9 @@ impl Jobs {
         let is_recalled = entry.signal.is_stopped();
         if !is_recalled && entry.is_ready() {
             self.executors.ring(&entry.order.kind);
+        }
+        if let Some(errand) = entry.order.errand.as_ref().filter(|_| !is_recalled) {
+            errand.is_taken();
         }
         self.active.insert(id, entry);
         if is_recalled {

@@ -199,6 +199,18 @@ impl KnownFilms {
         is_any && undone.all(|state| matches!(state, FilmState::Waiting | FilmState::Failed(_)))
     }
 
+    /// Делают ли сейчас что-нибудь для этой ветки, или вот-вот возьмутся: кадр, которому чего-то не хватает, есть смысл подождать. Плёнка в руках у работы, пока о ней не рассказали всем:
+    /// услышавший «нет» уже видит и готовое, и новый [`grown`](Self::grown).
+    pub fn is_any_coming(&self, project: ProjectTurn, variant: VariantId) -> bool {
+        let films = self.films();
+        let is_coming = |own: &Named| {
+            let is_in_work = own.film.is_some_and(|film| films.in_work.contains(&film));
+            is_in_work || matches!(films.state(own), FilmState::Queued | FilmState::Working(_))
+        };
+        let mut own = films.named.iter().filter(|own| own.of.variant == variant);
+        films.project == Some(project) && own.any(is_coming)
+    }
+
     /// Все, что служба знает на этом клипе, вместе с ходом.
     pub(super) fn on_clip(
         &self,
@@ -246,6 +258,11 @@ impl KnownFilms {
 
     pub(super) fn lacks_card(&self) -> bool {
         self.films().lacks_card
+    }
+
+    /// Появилась видеокарта, и за дело снова можно браться.
+    pub(super) fn card_is_here(&self) {
+        self.films().lacks_card = false;
     }
 
     pub(super) fn is_stopped(&self, of: FilmOf) -> bool {
@@ -297,15 +314,21 @@ impl KnownFilms {
         }
     }
 
-    /// На показе встретился кадр, который есть на плёнке, но не читается. Чья это плёнка, рисовальщик не знает, поэтому сверяют все готовые плёнки ветки: целую — быстро, а у
-    /// испорченной считают заново только эти кадры. Ответ — есть ли что сверять: пока чинят, на тот же кадр натыкаются снова и снова.
-    pub fn suspect(&self, project: ProjectTurn, variant: VariantId) -> bool {
+    /// На показе встретился кадр, который есть на плёнке, но не читается. `clips` — на каких клипах. Которая из их плёнок испорчена, рисовальщик не говорит, поэтому готовыми
+    /// их больше не называют, а сверяют все: у целой считать будет нечего, у испорченной заново считают только эти кадры. Не возьмётся за них никто — человек увидит, что маску
+    /// снова надо вырезать. Ответ — есть ли что сверять: пока чинят, на тот же кадр натыкаются снова и снова.
+    pub fn suspect(
+        &self,
+        project: ProjectTurn,
+        variant: VariantId,
+        clips: &HashSet<ClipId>,
+    ) -> bool {
         let is_new = {
             let mut films = self.films();
             if films.project != Some(project) {
                 return false;
             }
-            films.suspect(variant)
+            films.suspect(variant, clips)
         };
         if is_new {
             self.wake();
@@ -394,11 +417,19 @@ impl Films {
         }
     }
 
-    fn suspect(&mut self, variant: VariantId) -> bool {
+    fn suspect(&mut self, variant: VariantId, clips: &HashSet<ClipId>) -> bool {
         let named = self.named.iter().filter(|own| own.of.variant == variant);
-        let films: HashSet<Print> = named.filter_map(|own| own.film).collect();
+        let (seen, others): (Vec<_>, Vec<_>) = named.partition(|own| clips.contains(&own.of.clip));
+        let films = |named: Vec<&Named>| -> HashSet<Print> {
+            named.into_iter().filter_map(|own| own.film).collect()
+        };
+        let mut suspects = films(seen);
+        if suspects.is_empty() {
+            // Рисовальщик зовёт клип иначе: тогда виновата может быть любая.
+            suspects = films(others);
+        }
         let mut is_new = false;
-        for film in films {
+        for film in suspects {
             let is_ready =
                 matches!(self.states.get(&film), Some(own) if own.state == FilmState::Ready);
             if !is_ready || self.suspects.contains(&film) {
@@ -407,6 +438,7 @@ impl Films {
             is_new = true;
             if self.mends.get(&film).copied().unwrap_or(0) < MENDS_AT_MOST {
                 self.suspects.insert(film);
+                self.states.remove(&film);
                 *self.turns.entry(film).or_default() += 1;
             } else {
                 let failure = FilmState::Failed(EngineError::FilmDamaged(PathBuf::new()));
@@ -621,6 +653,29 @@ mod tests {
         known.names(PROJECT, vec![named(1, Some(9), true)]);
         known.names(PROJECT, all());
         assert_eq!(state(1), Some(FilmState::Queued));
+    }
+
+    /// Ждать есть смысл, пока плёнка в очереди или в руках. Остановленную, сорвавшуюся и чужой ветки не ждут.
+    #[test]
+    fn only_what_somebody_makes_is_worth_waiting_for() {
+        let known = known(true);
+        let is_coming = || known.is_any_coming(PROJECT, VariantId::MAIN);
+        known.names(PROJECT, vec![named(1, Some(7), false)]);
+        assert!(!is_coming(), "сами за неё не берутся");
+        let own = known.begin(7, Cause::Asked);
+        assert!(is_coming(), "в руках, хотя ещё и не началась");
+        own.end(Err(&EngineError::NothingToTrack));
+        assert!(!is_coming());
+        known.names(
+            PROJECT,
+            vec![named(1, Some(7), true), named(2, Some(8), true)],
+        );
+        assert!(is_coming(), "вторая в очереди");
+        assert!(!known.is_any_coming(PROJECT, VariantId(5)));
+        for film in [7, 8] {
+            known.begin(film, Cause::Ahead).end(Ok(&written(&known)));
+        }
+        assert!(!is_coming());
     }
 
     /// Готовое, которого до конца не видно, картинку раньше времени не дёргает; а просьбу человека помнят, пока маска есть.

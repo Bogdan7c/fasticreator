@@ -17,25 +17,28 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use stock::MixedBlock;
 
 mod callback;
 mod card;
 mod dial;
+mod intake;
 mod pulse;
 mod speakers;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand;
+mod stock;
 #[cfg(test)]
 mod tests;
 
 pub(super) use speakers::Speakers;
 
-/// Буфер на треть секунды: правка монтажа слышна почти сразу, а заминка диска — нет.
-const BUFFER_SECONDS: f64 = 0.3;
+/// Запас готового звука, треть секунды: правка монтажа слышна почти сразу, а заминка диска — нет.
+pub const STOCK: Duration = Duration::from_millis(300);
 /// Сколько звука накопить до старта.
 const PREFILL_SECONDS: f64 = 0.08;
 /// Кусок, который микшер готовит за раз, в отсчётах.
-pub(super) const BLOCK_FRAMES: usize = 512;
+pub const BLOCK_FRAMES: usize = 512;
 pub(super) const CHANNELS: usize = 2;
 /// Как часто досыпать буфер.
 const REFILL_INTERVAL: Duration = Duration::from_millis(10);
@@ -133,7 +136,7 @@ struct SoundRoom<'a, H: CardHost> {
     /// Номер запуска, для которого всё готово.
     ready_start: u64,
     content: u64,
-    block: Vec<f32>,
+    block: MixedBlock,
     /// Внутри какого куска сейчас сводят.
     work: CurrentWork,
     /// Что из счётчиков карты журнал уже знает.
@@ -167,7 +170,7 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
             has_complained: false,
             ready_start: 0,
             content: 0,
-            block: vec![0.0; BLOCK_FRAMES * CHANNELS],
+            block: MixedBlock::silent(),
         }
     }
 
@@ -365,11 +368,10 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
         };
         let sample_rate = f64::from(device.format.sample_rate);
         let block_lasts = Duration::from_secs_f64(BLOCK_FRAMES as f64 / sample_rate);
-        let capacity = device.producer.buffer().capacity();
-        while device.producer.slots() >= self.block.len() {
-            let story = BlockStory::begin((capacity - device.producer.slots()) / CHANNELS);
+        while device.stock.has_room() {
+            let story = BlockStory::begin(device.stock.frames());
             self.work.set(story.as_ref().and_then(|story| story.inside));
-            let read = self.soundtrack.read(&mut self.block);
+            let read = self.soundtrack.read(self.block.place());
             self.work.set(None);
             let done = story.map(BlockStory::end);
             read?;
@@ -378,15 +380,11 @@ impl<'a, H: CardHost> SoundRoom<'a, H> {
                     sample_rate: device.format.sample_rate,
                     channels: CHANNELS as u32,
                 };
-                tape.hear(&self.block, order.start, format, Instant::now());
+                tape.hear(self.block.heard(), order.start, format, Instant::now());
             }
-            // Место проверено условием цикла, а писатель у буфера один.
-            for sample in &self.block {
-                let _ = device.producer.push(*sample);
-            }
+            device.stock.put(&self.block);
             self.watch.look(self.speakers.report(), done);
-            let filled = capacity - device.producer.slots();
-            let prefilled = filled as f64 / CHANNELS as f64 >= sample_rate * PREFILL_SECONDS;
+            let prefilled = device.stock.frames() as f64 >= sample_rate * PREFILL_SECONDS;
             let mut session = self.shared.lock();
             session.sound_issues.extend(self.soundtrack.take_issues());
             for (heard_at, levels) in self.soundtrack.take_levels() {

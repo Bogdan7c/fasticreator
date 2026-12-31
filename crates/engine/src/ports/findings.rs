@@ -7,6 +7,7 @@ use super::{
     measures::{ABOUT_NOTHING, described, told},
 };
 use crate::{
+    effect_trial::{EffectStanding, KnownEffects},
     model::{
         chart::{ChartSpec, skipped_rows},
         creative::EffectKind,
@@ -91,6 +92,14 @@ enum Problem {
         /// Имя вида. Пусто, если права на содержимое нет.
         kind: Option<String>,
     },
+    /// Эффект не прошёл пробу на этом компьютере, и в кадре его нет. Подробности и повтор — `effect.trials` и `effect.check`.
+    EffectFailed {
+        effect: String,
+        /// Имя вида. Пусто, если права на содержимое нет.
+        kind: Option<String>,
+        /// То же слово, что `why` в `effect.trials`: `broken`, `interrupted`, `not_started`, `stopped`.
+        because: &'static str,
+    },
     /// Движение ничего не слышит.
     NothingHeard {
         #[serde(flatten)]
@@ -167,7 +176,11 @@ fn shown(words: &str, content: Content) -> Option<String> {
     (content == Content::Shown).then(|| words.to_owned())
 }
 
-fn problems(frozen: &Frozen, content: Content) -> Result<ProblemsTold, Refusal> {
+fn problems(
+    frozen: &Frozen,
+    effects: &KnownEffects,
+    content: Content,
+) -> Result<ProblemsTold, Refusal> {
     let document = seen(frozen)?;
     let mut found = Vec::new();
     let mut say = |about: String, problem| found.push(ProblemTold { about, problem });
@@ -202,7 +215,7 @@ fn problems(frozen: &Frozen, content: Content) -> Result<ProblemsTold, Refusal> 
         });
         let own = kept
             .into_iter()
-            .chain(of_effects(clip, content))
+            .chain(of_effects(clip, effects, content))
             .chain(of_formulas(clip, content))
             .chain(of_ears(clip, heard));
         own.for_each(|problem| say(clip.id().name(), problem));
@@ -210,14 +223,26 @@ fn problems(frozen: &Frozen, content: Content) -> Result<ProblemsTold, Refusal> 
     Ok(ProblemsTold(found))
 }
 
-fn of_effects(clip: &Clip, content: Content) -> impl Iterator<Item = Problem> + '_ {
+fn of_effects<'a>(
+    clip: &'a Clip,
+    known: &'a KnownEffects,
+    content: Content,
+) -> impl Iterator<Item = Problem> + 'a {
     let effects = clip.effects().instances().iter();
     effects.filter_map(move |effect| match effect.kind() {
         EffectKind::Unknown(unknown) => Some(Problem::EffectUnknown {
             effect: effect.id().name(),
             kind: shown(&unknown.kind_id, content),
         }),
-        EffectKind::Catalog(_) | EffectKind::Lut(_) => None,
+        EffectKind::Catalog(settings) => match known.standing(settings.effect())? {
+            EffectStanding::Refused(refusal) => Some(Problem::EffectFailed {
+                effect: effect.id().name(),
+                kind: shown(settings.effect().id().as_str(), content),
+                because: refusal.name(),
+            }),
+            EffectStanding::Checking | EffectStanding::Passed(_) => None,
+        },
+        EffectKind::Lut(_) => None,
     })
 }
 
@@ -366,14 +391,24 @@ fn ear_told(frozen: &Frozen, clip: &Clip, listening: Listening<'_>, parts: u16) 
 }
 
 /// Порт этих чтений. Своего состояния у него нет.
-pub struct Findings;
+#[derive(Default)]
+pub struct Findings {
+    /// Что известно об эффектах, которых программа не знает сама.
+    effects: KnownEffects,
+}
+
+impl Findings {
+    pub const fn beside(effects: KnownEffects) -> Self {
+        Self { effects }
+    }
+}
 
 impl Readings for Findings {
     fn list(&self) -> Vec<Capability> {
         vec![
             described::<Nothing, ProblemsTold>(
                 PROBLEMS,
-                "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, связи, которым нечего \
+                "Что в проекте не в порядке: пропавшие файлы и шрифты, диаграммы без чисел, формулы с ошибкой, эффекты, которых нет или которые не прошли пробу, связи, которым нечего \
                  слушать или не за кем следовать. Пусто — всё в порядке.",
                 Right::ReadProject,
                 &ABOUT_NOTHING,
@@ -391,7 +426,7 @@ impl Readings for Findings {
         let items = match asked.query {
             PROBLEMS => {
                 input::read::<Nothing>(asked.input)?;
-                told(&problems(&asked.frozen, asked.content)?)?
+                told(&problems(&asked.frozen, &self.effects, asked.content)?)?
             }
             HEARD => told(&heard_by(&asked.frozen, input::read(asked.input)?)?)?,
             other => {

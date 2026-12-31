@@ -424,6 +424,8 @@ impl WorkspaceSettings {
         Chosen {
             calm: self.render_cache.start_after(),
             looks: self.footage_looks(),
+            proxies: self.proxies.rules(),
+            ahead: self.render_cache.rules(),
             media: ChosenForMedia {
                 new_drawing: NewDrawing {
                     share: self.drawings.share(),

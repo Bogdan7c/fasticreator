@@ -17,9 +17,16 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 36] = [
+const WHOLE: [&str; 47] = [
     "cache.clear",
+    "cache.clips",
+    "cache.forget",
+    "cache.formats",
+    "cache.frames",
+    "cache.measure",
+    "cache.progress",
     "cache.tidy",
+    "cache.waiting",
     "diagnostics.capture",
     "diagnostics.captured_numbers",
     "diagnostics.captured_picture",
@@ -33,8 +40,11 @@ const WHOLE: [&str; 36] = [
     "diagnostics.report",
     "diagnostics.save_report",
     "diagnostics.status",
+    "effect.check",
+    "effect.trials",
     "engine.cache",
     "engine.memory",
+    "export.retry",
     "job.cancel",
     "models.fetch",
     "models.list",
@@ -42,6 +52,7 @@ const WHOLE: [&str; 36] = [
     "project.open",
     "project.save",
     "project.save_as",
+    "proxy.try",
     "settings.get",
     "settings.list",
     "settings.reset",
@@ -57,7 +68,8 @@ const WHOLE: [&str; 36] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 45] = [
+const ONE_VARIANT: [&str; 49] = [
+    "cache.prepare",
     "captions.export",
     "color.path",
     "color.scopes",
@@ -65,6 +77,7 @@ const ONE_VARIANT: [&str; 45] = [
     "drawing.problems",
     "drawing.refresh",
     "engine.physics",
+    "export.list",
     "export.video",
     "history.list",
     "history.revert",
@@ -86,6 +99,8 @@ const ONE_VARIANT: [&str; 45] = [
     "sound.route",
     "speech.gaps",
     "speech.words",
+    "stabilize.progress",
+    "stabilize.study",
     "table.import",
     "table.problems",
     "table.refresh",

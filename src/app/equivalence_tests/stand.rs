@@ -22,7 +22,8 @@ use crate::{
     project_file::{AtomicProjectWriter, ProjectRecord, load_document, save_document},
     serve::Headless,
     session::{
-        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions, window::NoWindow,
+        ClientSettings, EnginePorts, ProgramPorts, project::ProjectActions,
+        services::objects::Objects, window::NoWindow,
     },
     shelves::{ShelvesHome, ShelvesPort},
     test_support::TempDir,
@@ -58,12 +59,14 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы. Папка не названа: человеку в окне открыта любая.
-pub(super) const SETS_UP: [Right; 4] = [
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, часть читает и пишет файлы, одно выводит видео, и одно пробует кодеры. Папка не названа: человеку в окне открыта любая.
+pub(super) const SETS_UP: [Right; 6] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
+    Right::Export,
     Right::ReadFiles,
     Right::WriteFiles,
+    Right::Engineering,
 ];
 
 /// Как выглядит окно у исполнителя.
@@ -120,7 +123,7 @@ pub(super) struct Stage {
 fn open_in(window: &mut Window, file: &Path, expected: &Project) {
     let app = window.app();
     app.save
-        .open_file(file.to_owned(), &app.controller, &mut app.save_events);
+        .open_at_start(file.to_owned(), &mut app.controller, &mut app.save_events);
     let until = Instant::now() + PATIENCE;
     while window.app().document() != expected {
         assert!(Instant::now() < until, "проект так и не открылся");
@@ -134,10 +137,12 @@ fn keep_settings(window: &mut Window) {
     window.app().keep_settings().unwrap();
 }
 
-/// Предметы у всех четверых ищут и вырезают одни и те же подставные, и отвечают они сразу.
-fn answer_searches(window: &mut Window) {
+/// Предметы у всех четверых ищут и вырезают, а камеру изучают одни и те же подставные, и отвечают они сразу. И помощник кеша тоже.
+fn answer_at_once(window: &mut Window) {
+    window.app().fake_cache_maker.state().always = Some(Ok(()));
     fake::answer_at_once(&window.app().fake_tracker);
     fake::make_at_once(&window.app().fake_masks);
+    fake::steady_at_once(&window.app().fake_steady);
 }
 
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
@@ -168,7 +173,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
-                answer_searches(&mut window);
+                answer_at_once(&mut window);
                 Actor::Hand(window)
             }
             Way::Program => {
@@ -176,7 +181,7 @@ impl Stage {
                 open_in(&mut window, &file, &project);
                 give_card(&mut window);
                 keep_settings(&mut window);
-                answer_searches(&mut window);
+                answer_at_once(&mut window);
                 // У службы и голого ядра нейросети уже на месте. Рука скачивает их сама, если они ей нужны.
                 for model in ["edgetam", "vitmatte-small-composition-1k"] {
                     window.app().puts_model(model, Presence::Ready);
@@ -484,15 +489,16 @@ fn bare_kernel(opened: Opened, shelves_home: ShelvesHome) -> (Host, Bare) {
     let trials = FormatTrials::within("/nonexistent".into(), "test card");
     lent.lend(Some((&gpu(), &neural)), &shelves, &trials);
     let settings = SettingsHome::in_memory();
-    let workshop = Arc::new(as_asked(&settings, &fake::known_models(), lent));
+    let workshop = as_asked(&settings, &fake::known_models(), lent, || None);
+    let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
-    let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
+    let desk = ExportDesk::alone(Box::new(runner), limits.exports_kept());
     let drafts = TempDir::new("stand-drafts");
     let usual = fake::tools(workshop, &desk);
     let tools = Tools {
         drafts: DraftBook::at(drafts.file("drafts")),
-        objects: fake::prompt_objects(usual.media.cache.gates()),
+        objects: Objects::new(fake::prompt_objects(), usual.media.cache.gates()),
         models: fake::models_for_masks(),
         ..usual
     };
