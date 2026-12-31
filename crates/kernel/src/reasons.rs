@@ -224,6 +224,7 @@ operations::reasons! {
 
     // Файл проекта.
     PROJECT_UNSAVED = "project.unsaved", "В проекте есть то, чего нет в файле. Сначала project.save или согласие это потерять: unsaved = discard и work — версия работы из situation, которую вы видели (в отказе она тоже названа). Сделали после неё ещё что-то — нужно новое согласие.";
+    PROJECT_NO_KEPT_COPY = "project.no_kept_copy", "Копий несохранённой работы от прошлых запусков нет, или владелец о них уже знает.";
     PROJECT_NOT_NAMED = "project.not_named", "Проект ещё не записывали. Имя файла даёт project.save_as.";
     FILE_BUSY = "file.busy", "Файл проекта сейчас пишут.";
     FILE_EXISTS = "file.exists", "Такой файл уже есть. Записать поверх него: if_exists = replace.";

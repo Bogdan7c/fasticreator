@@ -177,11 +177,13 @@ macOS отвечает «connection refused» и живому редактору
 
 | Причина | Что случилось | Что делать |
 | --- | --- | --- |
-| `file.changed_outside` (`conflict`) | Файл изменила другая программа, и её работа цела | Сохранить в другой файл; заменить чужое — `project.save_as` в тот же файл с `"if_exists": "replace"` (нужно право `write_files`); взять чужое — `project.open` с `"unsaved": "discard"` и `work` из `situation` |
+| `file.changed_outside` (`conflict`) | Файл изменила другая программа, и её работа цела | Сохранить в другой файл; заменить чужое — `project.save_as` в тот же файл с `"if_exists": "replace"` (нужно право `write_files`); взять чужое — `project.open` этого же файла с `"unsaved": "keep_copy"`: своя работа ляжет рядом копией |
 | `file.open_elsewhere` (`not_allowed_here`) | Проект открыт в другом окне или службе, пишет в него она | Сохранить в другой файл или повторить, когда там закроют |
 | `file.lock_unreadable` (`not_allowed_here`) | Рядом лежит замок другого пользователя, и прочесть его нельзя: возможно, проект открыт у него | Сохранить в другой файл |
 
-Копия спасённой работы открывается как проект без файла: `project.save` ответит `project.not_named`, нужен `project.save_as`.
+Копия спасённой работы открывается как проект без файла: `project.save` ответит `project.not_named`, нужен `project.save_as`. Самую свежую из
+оставшихся с прошлого раза открывает `project.open` с `"copy": "newest"` вместо `path`; право `read_files` нужно и на её папку, а нет таких
+копий — ответ `project.no_kept_copy`.
 
 Ждать отказа не нужно: о беде говорит событие `file_trouble` темы `document` и поле `file_trouble` в `situation`. Прошла беда — придёт то же событие
 без причины.
@@ -273,8 +275,8 @@ macOS отвечает «connection refused» и живому редактору
 | --- | --- | --- |
 | `project.save` | — | `save_project` |
 | `project.save_as` | `path`, `if_exists`: `refuse` или `replace` | `save_project`, `write_files` |
-| `project.open` | `path`, `unsaved`: `refuse` или `discard`, `work` | `edit_directly`, `read_files` |
-| `project.new` | `unsaved`, `work` | `edit_directly` |
+| `project.open` | `path` или `copy`: `newest`; `unsaved`, `work` | `edit_directly`, `read_files`; для `save` и `keep_copy` — ещё `save_project` |
+| `project.new` | `unsaved`, `work` | `edit_directly`; для `save` и `keep_copy` — ещё `save_project` |
 | `job.cancel` | `job` | своя работа |
 | `settings.set` | `values`, `expected` | `change_settings`; для папок и файлов — ещё право на это место |
 | `settings.reset` | `names`, `expected` | то же |
@@ -314,6 +316,15 @@ macOS отвечает «connection refused» и живому редактору
 считает только прочитанное программой и названное приветствием. Называет она то, что программа прочла к мигу самой просьбы, а решение бывает
 принято раньше — человек отвечал на вопрос, пока другой поток читал уже новый проект. Тогда событие, по которому решали, называют сами:
 `act_seeing(seen, …)`, где `seen` — `event` из того `situation` или ответа на открытие. Так просят `unsaved: discard`.
+
+Что делать с работой, которой нет в файле, говорит `unsaved`. Спрашивать вас по ходу дела никто не станет, поэтому без него — отказ:
+
+| `unsaved` | Что будет |
+| --- | --- |
+| `refuse` (по умолчанию) | Ответ `project.unsaved`, проект прежний |
+| `save` | Сперва `project.save`. Не записалось — тот же отказ, что у него, и проект прежний |
+| `keep_copy` | Работа ложится копией, своего файла не трогают. Где копия, скажет `kept_copy` в ответе, а человеку о ней напомнят при следующем запуске |
+| `discard` | Работа версии `work` пропадает |
 
 Просьба относится к проекту, который был открыт, когда она пришла. Успели открыть другой — ответ `project.replaced`: ни `project.save`, ни
 согласие заменить файл (`if_exists: replace`) его не касаются. `unsaved: discard` — согласие потерять ту работу, что вы видели:

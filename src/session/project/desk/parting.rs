@@ -132,7 +132,8 @@ impl ProjectDesk {
         person: &mut dyn Person,
         events: &mut Vec<SaveEvent>,
     ) {
-        // Человек уже хочет другого: то, что открывали до этого, больше не нужно.
+        // Человек уже хочет другого: то, что открывали до этого или собирались открыть, больше не нужно.
+        self.to_take = None;
         self.stop_opening();
         self.host.refuse_edits(NoEdits::Parting);
         // Чужая правка могла выйти после прошлого взгляда окна: решать по нему — значит потерять её молча.
@@ -147,13 +148,16 @@ impl ProjectDesk {
             Verdict::Wait => {
                 self.after_write = Some(match allowed {
                     Unsaved::Save => Waiting::writing(intent),
-                    Unsaved::Refuse | Unsaved::Discard(_) => Waiting::asking(intent),
+                    Unsaved::Refuse | Unsaved::Discard(_) | Unsaved::KeepCopy => {
+                        Waiting::asking(intent)
+                    }
                 });
             }
             Verdict::SaveFirst if self.start_write(person, events, Purpose::Autosave) => {
                 self.after_write = Some(Waiting::writing(intent));
             }
-            Verdict::SaveFirst | Verdict::Ask => {
+            // Отложить копией человек просит сам: для этого есть вопрос о файле.
+            Verdict::SaveFirst | Verdict::SetAside | Verdict::Ask => {
                 self.question = Some(Question::about(intent));
                 self.follow_clients(person.is_choosing());
             }

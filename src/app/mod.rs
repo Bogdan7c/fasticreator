@@ -257,7 +257,7 @@ pub struct EditorApp {
     /// Последняя запись, если закроет окно система.
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
-    left_over: kept_work::LeftOver,
+    left_over: kept_work::AskedAboutLeftOver,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
     /// Версия всей работы, при которой об этом спросили впервые.

@@ -402,8 +402,6 @@ impl Default for UiCopy {
 #[derive(Debug, Clone)]
 pub struct BackgroundProgressConfig {
     pub poll_interval: std::time::Duration,
-    /// Сколько проект открывается молча. Дольше — человек видит, чего ждут, и может передумать.
-    pub opening_shown_after: std::time::Duration,
     /// Помощник экспорта будит окно сам. Этот редкий кадр нужен, чтобы заметить зависшего.
     pub export_check_interval: std::time::Duration,
     /// Как часто обновлять открытую страницу «Diagnostics».
@@ -432,7 +430,6 @@ impl Default for BackgroundProgressConfig {
     fn default() -> Self {
         Self {
             poll_interval: std::time::Duration::from_millis(16),
-            opening_shown_after: std::time::Duration::from_millis(300),
             export_check_interval: std::time::Duration::from_millis(500),
             diagnostics_interval: std::time::Duration::from_millis(500),
             tracking_interval: std::time::Duration::from_millis(100),

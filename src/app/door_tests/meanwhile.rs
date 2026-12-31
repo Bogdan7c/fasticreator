@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     model::{project::Project, settings::ProjectSettings},
-    session::project::{Next, slow_file::SlowFile},
+    session::project::{Next, SafePlaces, slow_file::SlowFile},
 };
 use client::Client;
 use std::sync::mpsc::{Receiver, channel};
@@ -155,4 +155,42 @@ fn a_program_waits_while_the_person_opens_a_project() {
     });
     bench.window.settle();
     assert_eq!(bench.markers(), 1);
+}
+
+/// Программа открыла в живом окне другой проект, отложив работу человека копией. Сидящему за окном об этом говорят сразу, а спросят о копии при
+/// следующем запуске: его самого в это время могло и не быть.
+#[test]
+fn a_person_is_told_where_a_program_put_their_work() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    let places = SafePlaces::within(bench.folder.path());
+    bench.window.app().keep_copies_in(places.clone());
+    mark_by_hand(bench.window.app(), 1.0);
+    let marks = bench.markers();
+    let input = json!({ "path": film, "unsaved": "keep_copy" });
+    bench.act(&helper, "project.open", input).unwrap();
+    bench.window.settle();
+    assert_eq!(bench.markers(), marks - 1);
+    let notice = bench.window.app().state.last_notice.clone().unwrap();
+    assert!(notice.contains("kept as a copy"), "{notice}");
+    let copies = places.untold(&[]);
+    assert_eq!(copies.len(), 1);
+    let kept = crate::project_file::load_document(&copies[0]).unwrap();
+    assert_eq!(kept.document.markers().len(), marks);
+}
+
+/// То же с записью: программа пишет файл человека сама и только потом меняет проект.
+#[test]
+fn a_program_saves_the_persons_work_before_it_opens_another_project() {
+    let mut bench = Bench::new();
+    let helper = bench.helper();
+    let film = bench.saves_as(&helper, "Film.fcreator");
+    mark_by_hand(bench.window.app(), 1.0);
+    let marks = bench.markers();
+    let input = json!({ "unsaved": "save" });
+    bench.act(&helper, "project.new", input).unwrap();
+    assert_eq!(bench.markers(), 0);
+    let saved = crate::project_file::load_document(&film).unwrap();
+    assert_eq!(saved.document.markers().len(), marks);
 }

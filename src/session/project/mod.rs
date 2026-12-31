@@ -10,6 +10,7 @@
 //! | `saving` | Одна начатая запись |
 //! | `desk` | Стол, за которым дело с файлом ведут от просьбы до конца: человека о нужном спрашивает окно, а решают здесь |
 //! | `desk::judge` | Что делать с работой, которой нет в файле: один ответ человеку и чужой программе |
+//! | `aside` | Работа, которой не место в своём файле: куда её откладывают и что осталось от прошлых запусков |
 //! | `scribe` | Поток, который пишет по просьбе и по сроку: у окна и у службы один и тот же |
 //! | `names` | Как называется файл проекта |
 //! | `copies` | Копия работы, которой нет места в своём файле: как её узнают, переписывают и убирают |
@@ -18,6 +19,8 @@
 //! | `queue` | По одному файлу работают по очереди, и опоздавший снимок не ложится поверх нового |
 //! | `errands` | Просьбы чужих программ, которые исполняет окно |
 //! | `described` | Имена, входы и права действий |
+mod aside;
+mod changing;
 mod copies;
 mod described;
 mod desk;
@@ -35,6 +38,7 @@ pub mod slow_file;
 #[cfg(test)]
 mod tests;
 
+pub use aside::{LeftOver, PutIn};
 pub use copies::{KeptCopy, NotKept, Work};
 pub use desk::{
     Choice, FileChoice, Opening, PendingIntent, Person, ProjectDesk, Replacement, SaveEvent,
@@ -51,11 +55,10 @@ pub use scribe::{Ended, Scribe, Told};
 
 use crate::project_file::{FilePrint, FileTrouble, WriteError};
 use described::{
-    IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, read, why_not_read,
+    IfExists, NEW, NewInput, OPEN, OpenInput, SAVE, SAVE_AS, SaveAsInput, Source, read,
     why_not_written,
 };
-use desk::{Verdict, blank, judge};
-use kernel::{Acted, Actions, Asked, Cause, Host, Parting, ProjectTurn, WeakHost, reasons};
+use kernel::{Acted, Actions, Asked, Cause, Host, Parting, WeakHost, reasons};
 use operations::Access;
 use protocol::{Capability, FileState, Refusal, RefusalCode, Right, Value};
 use std::{
@@ -67,6 +70,9 @@ use std::{
 pub trait ReplacesProject: Send + Sync {
     /// `parting` — с каким проектом и с какой его работой согласились расстаться. Сверяют это в самый миг замены.
     fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal>;
+
+    /// Прежняя работа лежит здесь копией. Говорят об этом человеку, если он есть: проект сменили не по его просьбе.
+    fn tell_kept(&self, _copy: &Path) {}
 }
 
 /// Действия с файлом проекта: порт, которого ядро просит о них.
@@ -155,9 +161,7 @@ impl ProjectActions {
             }
             Err(NotWritten::NoFile) => Err(not_named()),
             Err(NotWritten::Busy) => Err(busy()),
-            Err(NotWritten::Replaced) => {
-                Err(Refusal::new(RefusalCode::Conflict).because(reasons::PROJECT_REPLACED))
-            }
+            Err(NotWritten::Replaced) => Err(project_replaced()),
             Err(NotWritten::NotOurs(trouble)) => Err(not_ours(trouble)),
             Err(NotWritten::File(WriteError::PlaceTaken { .. })) => {
                 Err(not_here(reasons::FILE_EXISTS))
@@ -165,57 +169,6 @@ impl ProjectActions {
             Err(NotWritten::File(error)) => Err(not_written(&error)),
             // Один счёт по просьбе не пишут.
             Err(NotWritten::Counter(_)) => Err(Refusal::new(RefusalCode::Failed)),
-        }
-    }
-
-    fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
-        let path = real(asked, &input.path)?;
-        let parting = self.parting(asked, input.unsaved.with(input.work))?;
-        let file = self.home.read(path.to_owned()).map_err(|error| {
-            let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
-            refusal.with("why", why_not_read(&error))
-        })?;
-        let next = Next::File(Box::new(file));
-        self.replaces.replace(next, parting)?;
-        self.opened_instead_of(asked.project)
-    }
-
-    fn start_new(&self, asked: &Asked, input: &NewInput) -> Result<Acted, Refusal> {
-        let parting = self.parting(asked, input.unsaved.with(input.work))?;
-        let next = Next::New(Box::new(blank()));
-        self.replaces.replace(next, parting)?;
-        self.opened_instead_of(asked.project)
-    }
-
-    /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог
-    /// открыть третий проект, и клиент принял бы его за свой. Замена удалась — значит, проект `former` сменила именно она.
-    fn opened_instead_of(&self, former: ProjectTurn) -> Result<Acted, Refusal> {
-        let opened = self.host()?.replaced_with(former);
-        let output = opened.and_then(|opened| serde_json::to_value(opened).ok());
-        let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
-        output.map(Acted::Done).ok_or_else(unknown)
-    }
-
-    /// С чем программа согласилась расстаться. Отказывает заранее, чтобы не читать файл зря, а последнее слово — у самой замены.
-    ///
-    /// Согласие — на работу той версии, которую программа видела и назвала: о следующей правке она ещё не знает, сколько бы раз
-    /// просьбу ни повторяли.
-    fn parting(&self, asked: &Asked, unsaved: Unsaved) -> Result<Parting, Refusal> {
-        let host = self.host()?;
-        let now = host.work_version();
-        match judge(host.file_state().into(), now, unsaved) {
-            Verdict::NothingToLose => Ok(Parting::losing_nothing(asked.project)),
-            Verdict::Agreed => Ok(Parting::losing(asked.project, now)),
-            // Мгновение, и терять будет нечего.
-            Verdict::Wait => Err(busy()),
-            Verdict::SaveFirst | Verdict::Ask => {
-                let field = match unsaved {
-                    Unsaved::Discard(_) => "work",
-                    Unsaved::Refuse | Unsaved::Save => "unsaved",
-                };
-                let refusal = not_here(reasons::PROJECT_UNSAVED).in_field(field);
-                Err(refusal.with("work", now.0))
-            }
         }
     }
 }
@@ -242,7 +195,21 @@ impl Actions for ProjectActions {
         };
         Ok(match action {
             SAVE_AS => file(Right::WriteFiles, read::<SaveAsInput>(input)?.path),
-            OPEN => file(Right::ReadFiles, read::<OpenInput>(input)?.path),
+            OPEN => {
+                let input = read::<OpenInput>(input)?;
+                let path = match input.source()? {
+                    Source::File(path) => path.to_owned(),
+                    Source::NewestCopy => self.newest_copy()?,
+                };
+                let mut needed = file(Right::ReadFiles, path);
+                needed.extend(input.unsaved.needs());
+                needed
+            }
+            NEW => read::<NewInput>(input)?
+                .unsaved
+                .needs()
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         })
     }
@@ -322,6 +289,10 @@ fn not_ours(trouble: FileTrouble) -> Refusal {
 
 fn not_here(reason: &str) -> Refusal {
     Refusal::new(RefusalCode::NotAllowedHere).because(reason)
+}
+
+fn project_replaced() -> Refusal {
+    Refusal::new(RefusalCode::Conflict).because(reasons::PROJECT_REPLACED)
 }
 
 fn not_named() -> Refusal {

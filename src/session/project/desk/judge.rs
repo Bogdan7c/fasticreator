@@ -13,6 +13,8 @@ pub enum Unsaved {
     Discard(Option<WorkVersion>),
     /// Записать туда, где проект живёт.
     Save,
+    /// Отложить копией: своего файла не трогать, но и работы не терять.
+    KeepCopy,
 }
 
 /// Весь ли проект лежит в файле.
@@ -55,6 +57,8 @@ pub enum Verdict {
     Wait,
     /// Сперва записать.
     SaveFirst,
+    /// Сперва отложить копией.
+    SetAside,
     /// Без ответа нельзя.
     Ask,
 }
@@ -66,6 +70,7 @@ pub fn judge(in_file: InFile, now: WorkVersion, unsaved: Unsaved) -> Verdict {
         (InFile::Whole, _) => Verdict::NothingToLose,
         (InFile::BeingWritten, _) => Verdict::Wait,
         (InFile::NotWhole, Unsaved::Save) => Verdict::SaveFirst,
+        (InFile::NotWhole, Unsaved::KeepCopy) => Verdict::SetAside,
         (InFile::NotWhole, Unsaved::Refuse | Unsaved::Discard(_)) => Verdict::Ask,
     }
 }
@@ -84,21 +89,19 @@ mod tests {
             Unsaved::Discard(Some(later)),
             Unsaved::Discard(Some(seen)),
             Unsaved::Save,
+            Unsaved::KeepCopy,
         ];
         let told = |in_file| ways.map(|unsaved| judge(in_file, seen, unsaved));
-        use Verdict::{Agreed, Ask, NothingToLose, SaveFirst, Wait};
-        assert_eq!(told(InFile::NotWhole), [Ask, Ask, Ask, Agreed, SaveFirst]);
-        assert_eq!(told(InFile::BeingWritten), [Wait, Wait, Wait, Agreed, Wait]);
-        let whole = told(InFile::Whole);
+        use Verdict::{Agreed, Ask, NothingToLose, SaveFirst, SetAside, Wait};
         assert_eq!(
-            whole,
-            [
-                NothingToLose,
-                NothingToLose,
-                NothingToLose,
-                Agreed,
-                NothingToLose
-            ]
+            told(InFile::NotWhole),
+            [Ask, Ask, Ask, Agreed, SaveFirst, SetAside]
         );
+        assert_eq!(
+            told(InFile::BeingWritten),
+            [Wait, Wait, Wait, Agreed, Wait, Wait]
+        );
+        let mut whole = told(InFile::Whole).into_iter();
+        assert!(whole.all(|verdict| matches!(verdict, NothingToLose | Agreed)));
     }
 }

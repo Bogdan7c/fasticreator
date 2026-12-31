@@ -1,6 +1,6 @@
 //! Просьба говорит о проекте, который был открыт, когда её дали. Пока её исполняют, человек успевает поправить его или открыть другой.
 use super::*;
-use crate::session::project::slow_file::SlowFile;
+use crate::session::project::{desk::blank, slow_file::SlowFile};
 use std::{fs, time::Instant};
 
 impl Desk {
@@ -111,9 +111,18 @@ fn an_errand_that_waited_for_the_window_keeps_its_consent() {
 }
 
 /// Служба, которая в первый раз отвечает «занято», а пока клиент повторяет, человек успевает поправить проект.
-struct BusyOnce {
+pub(super) struct BusyOnce {
     next: Arc<ReplacesItself>,
     asked: AtomicBool,
+}
+
+impl BusyOnce {
+    pub(super) fn before(next: Arc<ReplacesItself>) -> Self {
+        Self {
+            next,
+            asked: AtomicBool::new(false),
+        }
+    }
 }
 
 impl ReplacesProject for BusyOnce {
@@ -158,11 +167,7 @@ fn consent_to_discard_is_about_the_work_the_program_saw() {
 fn a_retry_after_busy_carries_the_same_consent() {
     let home = ProjectHome::default();
     let itself = Arc::new(ReplacesItself::new(home.clone()));
-    let busy = BusyOnce {
-        next: Arc::clone(&itself),
-        asked: AtomicBool::new(false),
-    };
-    let desk = Desk::with(home, Arc::new(busy));
+    let desk = Desk::with(home, Arc::new(BusyOnce::before(itself.clone())));
     itself.serve(&desk.host);
     desk.mark(1.0);
     let discard = json!({ "unsaved": "discard", "work": desk.work() });

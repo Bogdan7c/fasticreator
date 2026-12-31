@@ -1,12 +1,13 @@
 //! Проект читает свой поток: пока диск думает, окно живёт, человек видит, чего ждёт, и может передумать. Открыт всё это время прежний проект, и
 //! ни одна его правка не пропадает.
 use super::{
+    asked::another_marks,
     close::saved_and_edited,
     foreign::{asks, foreign, markers_in, save},
     *,
 };
 use crate::{
-    session::project::{SafePlaces, slow_file::SlowFile},
+    session::project::{Next, SafePlaces, coming, slow_file::SlowFile},
     ui::notices,
 };
 use egui::{Event, Key, Modifiers};
@@ -40,7 +41,7 @@ fn is_opening(app: &EditorApp, path: &Path) -> bool {
 
 /// Срок, после которого об открытии говорят, вышел.
 fn wait_until_it_is_told(app: &EditorApp) {
-    std::thread::sleep(app.config.background.opening_shown_after);
+    std::thread::sleep(app.config.layout.works.appears_after);
 }
 
 #[test]
@@ -54,10 +55,10 @@ fn a_slow_disk_does_not_hold_the_window() {
     film.while_it_is_read(|| {
         // Мгновение ждут молча: иначе окно мигало бы вопросом при каждом открытии.
         let title = notices::opening_title("theirs.fcreator");
-        app.config.background.opening_shown_after = Duration::from_secs(3600);
+        app.config.layout.works.appears_after = Duration::from_secs(3600);
         assert!(!asks(&context, &mut app, &title));
         assert!(app.modal_blocks_editor_input(), "править пока нечего");
-        app.config.background.opening_shown_after = Duration::ZERO;
+        app.config.layout.works.appears_after = Duration::ZERO;
         assert!(asks(&context, &mut app, &title));
         assert!(is_opening(&app, &film.path));
         assert_eq!(app.save.location(), Some(&*own), "открыт прежний");
@@ -97,6 +98,10 @@ fn a_person_who_changed_their_mind_keeps_the_project_and_its_work() {
     assert_eq!(app.document().markers().len(), 2, "правка на месте");
     app.apply_file_choice(FileMenuChoice::New);
     assert_eq!(app.save.question(), Some(PendingIntent::NewProject));
+    // Это первый вопрос, а не повторный: чужие программы, пока он висит, работают.
+    another_marks(&mut app, 4.0);
+    app.controller.look();
+    assert_eq!(app.controller.stored_document().markers().len(), 3);
 }
 
 /// Брошенное чтение держит файл, пока не кончится. Открыли его снова — он свой, а не «открыт в другом окне».
@@ -191,6 +196,25 @@ fn a_copy_made_for_nothing_is_cleared_away() {
     }
 }
 
+/// Попросили чужую версию, а пока своя ложилась копией, захотели открыть совсем другой проект. Последнее слово и есть последнее.
+#[test]
+fn the_latest_wish_wins() {
+    let folder = TempDir::new("opening-latest-wish");
+    let (own, other) = (folder.file("own.fcreator"), folder.file("other.fcreator"));
+    fs::write(&other, foreign(7)).unwrap();
+    let mut app = saved_and_edited(&own, writer());
+    app.keep_copies_in(SafePlaces::within(folder.path()));
+    fs::write(&own, foreign(5)).unwrap();
+    save(&mut app);
+    app.answer_file_question(FileChoice::OpenTheirs);
+    app.save
+        .request_open_file(other.clone(), &mut app.controller, &mut app.save_events);
+    app.apply_unsaved_answer(UnsavedAnswer::Discard);
+    wait_for_save(&mut app);
+    assert_eq!(app.save.location(), Some(&*other));
+    assert_eq!(app.document().markers().len(), 7);
+}
+
 /// Программу запустили с файлом на зависшем диске: окно открывается, говорит, чего ждёт, и чужая правка пустого проекта ему не помеха.
 #[test]
 fn a_window_started_with_a_slow_file_opens_at_once() {
@@ -209,4 +233,23 @@ fn a_window_started_with_a_slow_file_opens_at_once() {
     app.wait_for_opening();
     assert_eq!(app.save.location(), Some(&*film.path));
     assert_eq!(app.document().markers().len(), 5);
+}
+
+/// Пока файл читали, на месте проекта оказался другой. Человек просил открыть файл вместо прежнего, а не вместо этого.
+#[test]
+fn a_late_file_does_not_take_the_place_of_another_project() {
+    let folder = TempDir::new("opening-replaced");
+    let film = theirs(&folder);
+    let (mut app, _) = about_to_open(&folder, &film.path);
+    save(&mut app);
+    app.apply_file_choice(FileMenuChoice::Open);
+    film.while_it_is_read(|| {
+        let another = Next::New(Box::new(Project::new(Default::default())));
+        let parting = app.controller.host().parting_with_all();
+        app.apply_save_events(&mut vec![coming(another, parting)]);
+        assert!(app.save.opening().is_none());
+    });
+    app.wait_for_opening();
+    assert_eq!(app.save.location(), None);
+    assert_eq!(app.document().markers().len(), 0);
 }

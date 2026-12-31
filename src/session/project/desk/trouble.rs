@@ -140,6 +140,12 @@ impl ProjectDesk {
         events: &mut Vec<SaveEvent>,
     ) {
         let Some(path) = self.to_take.take() else {
+            // Пока копию клали, человек захотел другого. Проект тот же — копия остаётся при нём, и её приберут вместе с сохранением.
+            if let Ok(copy) = copy
+                && self.host.project_turn() == parting.project
+            {
+                self.home.is_kept_in(copy, parting.project);
+            }
             return;
         };
         match copy {

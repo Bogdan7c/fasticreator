@@ -198,7 +198,7 @@ impl EditorApp {
         let Some(opening) = self.save.opening() else {
             return;
         };
-        if opening.since.elapsed() < self.config.background.opening_shown_after {
+        if opening.since.elapsed() < self.config.layout.works.appears_after {
             confirm::hold_input(ui);
             return;
         }

@@ -9,7 +9,7 @@ use crate::{
     model::project::Project,
     session::{
         door::{DoorAction, DoorAnswer, DoorView},
-        project::{Errand, Next, Wish, coming},
+        project::{Errand, Next, SaveEvent, Wish, coming},
         window::busy_with,
     },
     state::connections::{ConnectorPast, NewSecret, StandingEdit},
@@ -75,6 +75,7 @@ impl EditorApp {
                     self.tell_window(context);
                     done
                 }
+                Wish::TellKept(copy) => self.apply_save_event(SaveEvent::VersionKept { copy }),
                 Wish::Window { wish, by } => {
                     let done = self.fulfil(*wish, &by, context);
                     self.tell_window_after(context, &by);
