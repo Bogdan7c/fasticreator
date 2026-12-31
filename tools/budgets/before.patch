@@ -1,0 +1,350 @@
+diff --git a/src/app/mod.rs b/src/app/mod.rs
+index fad21eb..f0da96a 100644
+--- a/src/app/mod.rs
++++ b/src/app/mod.rs
+@@ -2056,6 +2056,8 @@ mod track_drag_tests;
+ // Нагрузочные сценарии шага 20: работа кадра следует за видимой частью, а не за размером проекта.
+ #[cfg(test)]
+ mod load_tests;
++#[cfg(test)]
++mod window_cost_tests;
+ // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
+ #[cfg(test)]
+ mod provider_route_tests;
+diff --git a/src/app/window_cost_tests.rs b/src/app/window_cost_tests.rs
+new file mode 100644
+index 0000000..a98e88e
+--- /dev/null
++++ b/src/app/window_cost_tests.rs
+@@ -0,0 +1,63 @@
++//! Замер окна на тысячах клипов, половина прежней сборки: веток она не знала.
++#[path = "../cache_making/cost_tests/clock.rs"]
++#[expect(dead_code, reason = "часы общие с замером движка, окну нужна половина")]
++mod clock;
++
++use super::{
++    tests::{raw_input, run_frame_output},
++    *,
++};
++use crate::model::{
++    media::{MediaSourceSpec, MediaStreams},
++    project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
++    time::{Time, TimeRange},
++};
++use clock::{Answer, Clock};
++use egui::{Context, Event, Pos2};
++
++/// Роликов со своим звуком: клипов вдвое больше.
++const PAIRS: u32 = 1_500;
++const FRAMES: usize = 200;
++
++/// Полторы тысячи роликов встык.
++fn thousands_of_clips() -> Project {
++    let mut project = Project::new(Default::default());
++    let streams = MediaStreams {
++        video: true,
++        audio: true,
++    };
++    let seconds = |seconds: u32| Time::from_ticks(35_280_000 * i64::from(seconds));
++    let source = MediaSourceSpec::new("talk.mp4", streams, seconds(20));
++    let media = project
++        .add_source(source.with_path("/tmp/talk.mp4"))
++        .unwrap();
++    let mut place = MediaPlace::NewTrack(NewTrackPlace::Bottom);
++    for index in 0..PAIRS {
++        let range = TimeRange::new(seconds(index * 3), seconds(index * 3 + 3)).unwrap();
++        let spec = ClipSpec::media("talk.mp4", media, range, Time::ZERO, Speed::NORMAL);
++        let inserted = project.insert_media(spec, place).unwrap();
++        place = MediaPlace::Track(inserted.main.track);
++    }
++    project
++}
++
++#[test]
++#[ignore = "замер, а не проверка"]
++fn window_cost() {
++    let clock = Clock::from_environment();
++    let mut app = EditorApp::for_tests_with_project(AppConfig::default(), thousands_of_clips());
++    let context = Context::default();
++    let mut time = 0.0;
++    let mut frame = |events: Vec<Event>| {
++        time += 1.0 / 60.0;
++        let output = run_frame_output(&context, &mut app, raw_input(events, time));
++        std::hint::black_box(context.tessellate(output.shapes, output.pixels_per_point));
++    };
++    (0..30).for_each(|_| frame(Vec::new()));
++    let mut answer = Answer::about("window");
++    answer.times("still", clock.timed(FRAMES, |_| frame(Vec::new())));
++    let over_clips = |number: usize| Pos2::new(300.0 + (number * 7 % 900) as f32, 510.0);
++    let pointer = |number| frame(vec![Event::PointerMoved(over_clips(number))]);
++    answer.times("pointer", clock.timed(FRAMES, pointer));
++    answer.print();
++}
+diff --git a/src/cache_making/cost_tests.rs b/src/cache_making/cost_tests.rs
+index aac7b76..ddceca8 100644
+--- a/src/cache_making/cost_tests.rs
++++ b/src/cache_making/cost_tests.rs
+@@ -1,8 +1,8 @@
+-//! Замер «до и после»: одни и те же числа одной сцены из любой сборки, строкой JSON.
+-//!
+-//! `FASTICUT_COST_PROJECT=<файл> cargo test --release --bin fasticut scene_cost -- --ignored --nocapture`.
+-//! Запускать по одному: видеокарта у замеров общая. Сводит их `tools/core_cost.py`.
++//! Замер «до и после», половина прежней сборки. Часы и кадры — те же файлы, что у нынешней: их кладёт рядом `tools/budgets/build.sh`.
+ #![allow(clippy::unwrap_used)]
++mod clock;
++mod pictures;
++
+ use super::frames::timeline_of;
+ use super::task::OpenMontage;
+ use crate::{
+@@ -10,139 +10,79 @@ use crate::{
+     engine::{plan::PlaybackPlan, shelves::Shelves},
+     model::project::Project,
+ };
+-use media_engine::render::{FrameRenderer, RenderPace};
+-use std::{
+-    sync::atomic::AtomicBool,
+-    time::{Duration, Instant},
+-};
+-
+-/// Середина и хвосты в миллисекундах: средним заминка прячется.
+-fn spread(mut times: Vec<Duration>) -> String {
+-    times.sort_unstable();
+-    let at = |share: f64| {
+-        let place = ((times.len() - 1) as f64 * share).round() as usize;
+-        times[place].as_secs_f64() * 1e3
+-    };
+-    format!(
+-        "{{\"p50\":{:.4},\"p95\":{:.4},\"p99\":{:.4},\"max\":{:.4},\"count\":{}}}",
+-        at(0.5),
+-        at(0.95),
+-        at(0.99),
+-        at(1.0),
+-        times.len()
+-    )
+-}
+-
+-fn timed(times: usize, mut work: impl FnMut(usize)) -> String {
+-    let spent = (0..times).map(|number| {
+-        let started = Instant::now();
+-        work(number);
+-        started.elapsed()
+-    });
+-    spread(spent.collect())
+-}
++use clock::{Answer, Clock, is_asked, resident};
++use media_engine::Gpu;
++use pictures::Pictures;
++use std::{sync::atomic::AtomicBool, time::Instant};
+ 
+-/// Сколько памяти занимает процесс, в мегабайтах.
+-fn resident() -> f64 {
+-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+-    let line = status.lines().find(|line| line.starts_with("VmRSS"));
+-    let kilobytes = line.and_then(|line| line.split_whitespace().nth(1)?.parse::<f64>().ok());
+-    kilobytes.unwrap_or(f64::NAN) / 1024.0
+-}
+-
+-#[test]
+-#[ignore = "замер, а не проверка"]
+-fn scene_cost() {
+-    const FRAMES: usize = 240;
+-    let path = std::env::var("FASTICUT_COST_PROJECT").unwrap();
+-    let bytes = std::fs::read(&path).unwrap();
+-    let decode = || crate::project_file::decode(&bytes).unwrap();
+-    let project: Project = decode();
+-    let clip = project
++/// Открыть, прочитать, поправить, отменить, потянуть. Правка здесь не читает документ заново: у прежнего окна он был тот же самый.
++fn edits(clock: &Clock, bytes: &[u8], project: &Project, answer: &mut Answer) {
++    let first = project
+         .tracks()
+         .iter()
+-        .find_map(|track| track.clips().first())
+-        .unwrap()
+-        .id();
+-    let mut lines = vec![
+-        ("open", timed(20, |_| drop(decode()))),
+-        (
+-            "clone",
+-            timed(200, |_| drop(std::hint::black_box(project.clone()))),
+-        ),
+-        (
+-            "encode",
+-            timed(20, |_| drop(crate::project_file::encode(&project).unwrap())),
+-        ),
+-        (
+-            "plan",
+-            timed(20, |_| drop(PlaybackPlan::snapshot(&project).unwrap())),
+-        ),
+-    ];
++        .find_map(|track| track.clips().first());
++    let clip = first.unwrap().id();
++    let decode = || crate::project_file::decode(bytes).unwrap();
++    answer.times("open", clock.timed(20, |_| drop(decode())));
++    let copy = |_| drop(std::hint::black_box(project.clone()));
++    answer.times("clone", clock.timed(200, copy));
++    let encode = |_| drop(crate::project_file::encode(project).unwrap());
++    answer.times("encode", clock.timed(20, encode));
++    let plan = |_| drop(PlaybackPlan::snapshot(project).unwrap());
++    answer.times("plan", clock.timed(20, plan));
+     let mut editor = EditorController::new(project.clone());
+-    let turned = |editor: &EditorController, number: usize| {
++    let turn = |editor: &mut EditorController, number: usize| {
+         let mut style = editor.document().clip(clip).unwrap().style().clone();
+         style.opacity = (number % 90) as f32 + 5.0;
+-        EditorCommand::SetClipStyle { clip, style }
++        editor
++            .apply(EditorCommand::SetClipStyle { clip, style })
++            .unwrap();
+     };
+-    lines.push((
++    answer.times(
+         "command",
+-        timed(200, |number| {
+-            let command = turned(&editor, number);
+-            editor.apply(command).unwrap();
+-        }),
+-    ));
+-    lines.push(("undo", timed(100, |_| drop(editor.undo().unwrap()))));
++        clock.timed(200, |number| turn(&mut editor, number)),
++    );
++    answer.times("undo", clock.timed(100, |_| drop(editor.undo().unwrap())));
+     // Ползунок под мышью: правка видна, а запись в истории одна.
+     editor.begin_gesture().unwrap();
+-    lines.push((
+-        "drag",
+-        timed(300, |number| {
+-            let command = turned(&editor, number);
+-            editor.apply(command).unwrap();
+-        }),
+-    ));
++    answer.times("drag", clock.timed(300, |number| turn(&mut editor, number)));
+     editor.commit_gesture();
++}
+ 
+-    let gpu = media_engine::test_support::gpu();
+-    let montage = OpenMontage::of(&project, &Shelves::of_system()).unwrap();
+-    let Ok(timeline) = timeline_of(&gpu, &montage, &AtomicBool::new(false)) else {
++fn pictures_of(gpu: &Gpu, project: &Project) -> Pictures {
++    let montage = OpenMontage::of(project, &Shelves::of_system()).unwrap();
++    let Ok(timeline) = timeline_of(gpu, &montage, &AtomicBool::new(false)) else {
+         panic!("монтаж не собрался");
+     };
+-    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+-    let count = timeline.frame_rate.frame_index(timeline.duration).max(1) as usize;
+-    let mut draw = |frame: usize| {
+-        let at = timeline.frame_rate.frame_start((frame % count) as i64);
+-        let started = Instant::now();
+-        let drawn = renderer.render(&timeline, at, timeline.canvas).unwrap();
+-        let prepared = started.elapsed();
+-        if let Some(submission) = drawn.submission {
+-            gpu.wait(submission, Duration::from_secs(20)).unwrap();
+-        }
+-        (prepared, started.elapsed())
+-    };
+-    let (_, first) = draw(0);
+-    // Прогрев: конвейеры собраны, файлы открыты, физика посчитана.
+-    for frame in 0..FRAMES.min(count) {
+-        draw(frame);
++    Pictures::of(gpu.clone(), timeline)
++}
++
++#[test]
++#[ignore = "замер, а не проверка"]
++fn scene_cost() {
++    let clock = Clock::from_environment();
++    let path = std::env::var("FASTICREATOR_COST_PROJECT").unwrap();
++    let mut answer = Answer::about(&path);
++    let gpu = media_engine::test_support::gpu();
++    let opened = Instant::now();
++    let bytes = std::fs::read(&path).unwrap();
++    let project: Project = crate::project_file::decode(&bytes).unwrap();
++    let mut pictures = pictures_of(&gpu, &project);
++    let (_, first) = pictures.draw(&clock, 0);
++    answer.times("ready", vec![clock.since(opened)]);
++    answer.times("first", vec![first]);
++    if is_asked("edit") {
++        edits(&clock, &bytes, &project, &mut answer);
+     }
+-    let (prepared, whole): (Vec<_>, Vec<_>) = (0..FRAMES).map(&mut draw).unzip();
+-    lines.push(("frame_cpu", spread(prepared)));
+-    lines.push(("frame", spread(whole)));
+-    // Прыжки: простое число обходит монтаж вразброс и всегда одинаково.
+-    let jumps = (0..40).map(|number| draw(number * 7919 % count).1);
+-    lines.push(("seek", spread(jumps.collect())));
+-    let used: u64 = gpu.memory().total();
+-    let lines: Vec<String> = lines
+-        .iter()
+-        .map(|(name, numbers)| format!("\"{name}\":{numbers}"))
+-        .collect();
+-    println!(
+-        "COST {{\"scene\":\"{}\",\"first_ms\":{:.1},\"rss_mb\":{:.1},\"gpu_mb\":{:.1},{}}}",
+-        std::path::Path::new(&path).file_stem().unwrap().display(),
+-        first.as_secs_f64() * 1e3,
+-        resident(),
+-        used as f64 / 1e6,
+-        lines.join(",")
+-    );
++    if is_asked("frame") {
++        pictures.warm_up(&clock);
++        pictures.one_by_one(&clock, &mut answer);
++        pictures.jumps(&clock, &mut answer);
++    }
++    answer.number("gpu_mb", gpu.memory().total() as f64 / 1e6);
++    answer.number("rss_mb", resident());
++    if is_asked("play") {
++        pictures.play(&mut answer);
++    }
++    answer.print();
+ }
+diff --git a/src/export/process_tests.rs b/src/export/process_tests.rs
+index ecd4d7a..7c50d43 100644
+--- a/src/export/process_tests.rs
++++ b/src/export/process_tests.rs
+@@ -1,6 +1,9 @@
+ //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
+ use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
+-use super::super::request::tests::{demo, request};
++use super::super::request::{
++    ExportRequest,
++    tests::{demo, request},
++};
+ use super::*;
+ use media_engine::films::FilmStyle;
+ use std::path::Path;
+@@ -64,6 +67,35 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
+     std::fs::remove_dir_all(folder).unwrap();
+ }
+ 
++/// Не проверка, а половина замера `tools/budgets`: пишет задание, с которым редактор позвал бы помощника вывести этот проект целиком.
++/// Самого помощника потом зовёт замер, готовой программой.
++///
++/// `FASTICREATOR_COST_PROJECT=<проект> FASTICREATOR_COST_FILM=<ролик> FASTICREATOR_COST_TASK=<куда задание>`.
++#[test]
++#[ignore = "замер, а не проверка"]
++fn export_task_for_a_measurement() {
++    let named = |name: &str| PathBuf::from(std::env::var(name).unwrap());
++    let project = std::fs::read(named("FASTICREATOR_COST_PROJECT")).unwrap();
++    let project = crate::project_file::decode(&project).unwrap();
++    let task = named("FASTICREATOR_COST_TASK");
++    let script = format!(
++        r#"printf '%s' "$task" > '{}'; echo '"finished"'"#,
++        task.display()
++    );
++    let mut queue = queue(&script);
++    let settings = project.settings();
++    let request = ExportRequest {
++        frame_size: settings.frame_size(),
++        frame_rate: settings.frame_rate(),
++        ..request(&project, named("FASTICREATOR_COST_FILM").to_str().unwrap())
++    };
++    let shelves = crate::engine::shelves::Shelves::within(std::env::temp_dir());
++    queue
++        .submit(request, &project, FilmStyle::default(), &shelves)
++        .unwrap();
++    wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
++}
++
+ #[test]
+ fn crashed_helper_is_a_failure_and_leaves_no_debris() {
+     let folder = folder("export-crash");

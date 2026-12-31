@@ -93,7 +93,7 @@ Where the rules live (contracts: `docs/core/contracts.md`; how clients connect: 
 | 5 | `crates/kernel/src/jobs`, `docs/core/events.md`, `docs/core/variants.md` |
 | 6 | typed local path `crates/kernel/src/session/typed.rs` (`crates/kernel/tests/local_path.rs`), sleeping doors (`crates/channel/tests/idle.rs`), diagnostics `crates/recorder` and `crates/trace` |
 | 7 | `crates/kernel/src/rights`, connectors `src/session/door` |
-| 8 | `cargo xtask check` before a merge, `cargo xtask check --fast` after each edit, `cargo xtask selftest` after changing a rule; what CI cannot verify: `docs/core/checks.md` |
+| 8 | `cargo xtask check` before a merge, `cargo xtask check --fast` after each edit, `cargo xtask selftest` after changing a rule; what CI cannot verify: `docs/core/checks.md`; speed before and after, price of diagnostics: `tools/budgets`, `docs/core/budgets.md` |
 | 9 | `crates/sound`, `crates/media-engine/src/audio` |
 
 ## "Build it yourself": nothing the user could want to choose is hardcoded
