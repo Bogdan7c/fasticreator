@@ -5,7 +5,7 @@ use crate::{
     editor::EditorAction,
     preferences::VoiceSettings,
 };
-use media_engine::recording::{LostSound, TakePart};
+use media_engine::recording::{LostSound, TakePart, leave_unfinished};
 use protocol::{MakeVariant, ObjectId, VariantId, window::VoiceRecordingEnd};
 
 fn countdown_of(booth: &mut Booth, seconds: u32) {
@@ -290,4 +290,51 @@ fn the_system_ending_the_window_does_not_throw_the_countdown_away() {
     assert_eq!(app.end_by_system(), Farewell::Done);
     assert!(app.voice.is_none());
     assert!(booth.file().exists());
+}
+
+/// Прошлый раз программа упала посреди записи. При запуске её находят, спрашивают один раз, и возвращённая ложится в библиотеку целой.
+#[test]
+fn a_recording_that_was_cut_off_is_offered_and_restored() {
+    for restores in [true, false] {
+        let mut booth = Booth::new();
+        let folder = booth._folder.path().join("Voice recordings");
+        // Папку сменили: искать в новой будут заново, как после открытия другого проекта.
+        let elsewhere = TempDir::new("voice-elsewhere");
+        let home = if restores {
+            booth._folder.path()
+        } else {
+            elsewhere.path()
+        };
+        let folder = if restores {
+            folder
+        } else {
+            home.join("Voice recordings")
+        };
+        let path = leave_unfinished(&folder, 65);
+        booth.window.app().data_folder = Some(home.to_owned());
+        booth.window.wait_until("вопроса", |window| {
+            window.app().unfinished_voices.is_asked()
+        });
+        // Свежий вопрос первые кадры ещё встаёт на своё место, и щелчок пришёлся бы мимо кнопки.
+        booth.window.settle();
+        booth.window.harness.get_by_label_contains("1:05");
+        booth
+            .window
+            .click(if restores { "Restore" } else { "Later" });
+        booth.window.settle();
+        assert!(!booth.window.app().unfinished_voices.is_asked());
+        if !restores {
+            assert!(path.exists());
+            continue;
+        }
+        let restored = folder.join("Voice 1.wav");
+        booth
+            .window
+            .wait_until("возвращения", |_| restored.exists());
+        assert!(!path.exists());
+        booth.window.wait_until("ввоза", |window| {
+            let mut sources = window.app().document().media_sources().iter();
+            sources.any(|own| own.name().starts_with("Voice 1"))
+        });
+    }
 }

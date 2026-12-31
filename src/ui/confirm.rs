@@ -308,6 +308,40 @@ pub fn show_kept_copy(
     )
 }
 
+/// Что делать с недописанными записями голоса.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnfinishedAnswer {
+    Restore,
+    /// Спросить в следующий раз.
+    Later,
+}
+
+pub fn show_unfinished_voices(
+    ui: &mut Ui,
+    config: &AppConfig,
+    text: &str,
+) -> Option<UnfinishedAnswer> {
+    ask(
+        ui,
+        config,
+        Id::new("unfinished_voices"),
+        (notices::UNFINISHED_VOICES_TITLE, text, AskedAbout::FIXED),
+        &[
+            (
+                notices::RESTORE_VOICES,
+                ButtonRole::Main,
+                UnfinishedAnswer::Restore,
+            ),
+            (
+                notices::COPY_LATER,
+                ButtonRole::Secondary,
+                UnfinishedAnswer::Later,
+            ),
+        ],
+        UnfinishedAnswer::Later,
+    )
+}
+
 /// Ждём системный диалог выбора файла. `true` — человек перестал ждать.
 pub fn show_file_dialog_wait(ui: &mut Ui, config: &AppConfig) -> bool {
     ask(

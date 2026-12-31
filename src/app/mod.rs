@@ -191,6 +191,7 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
+mod unfinished_voices;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
@@ -262,6 +263,8 @@ pub struct EditorApp {
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
     left_over: kept_work::AskedAboutLeftOver,
+    /// Записи голоса, которые остались недописанными.
+    unfinished_voices: unfinished_voices::UnfinishedVoices,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
     /// Версия всей работы, при которой об этом спросили впервые.
@@ -723,6 +726,7 @@ impl EditorApp {
                 exports.clone(),
             ),
             left_over: Default::default(),
+            unfinished_voices: Default::default(),
             homeless: None,
             homeless_asked_at: None,
             #[cfg(test)]
@@ -1143,6 +1147,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_transcript();
+        self.look_for_unfinished_voices();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
@@ -1184,6 +1189,7 @@ impl EditorApp {
         self.show_file_question(ui);
         self.show_homeless_question(ui);
         self.show_left_over(ui);
+        self.show_unfinished_voices(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
