@@ -223,6 +223,59 @@ fn what_an_export_needs_is_not_cleared_under_it() {
     assert_eq!(bench.engine.cache().era(CacheKind::Cutouts), 0);
 }
 
+/// Кладёт на полку готовое, которым давно не пользовались: такое уборка берёт первым.
+fn puts_old(folder: &TempDir, kind: CacheKind) -> std::path::PathBuf {
+    let own = Cache::file_in(folder, kind, "00000000000000bb");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, vec![0_u8; 1_000]).unwrap();
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(7_200);
+    let file = std::fs::File::open(&own).unwrap();
+    file.set_modified(long_ago).unwrap();
+    own
+}
+
+/// Место кончилось посреди экспорта. Уборка освобождает его, но маску, которую он читает, не трогает; кончился экспорт — уходит и она. Со стёртым меняется и номер полки: готовому на
+/// ней больше не верят, а соседним верят.
+#[test]
+fn a_tidy_leaves_alone_what_an_export_needs() {
+    let desk = ExportDesk::new(Box::new(FakeRunner::default()), 1);
+    exports(&desk);
+    let cache = Cache::beside(1_000, |tools| {
+        tools.attention = attention::Attention::new(desk.clone());
+    });
+    let tidied = |times| {
+        cache.until("уборки", |own| own.ended(TIDY).len() == times);
+    };
+    tidied(1);
+    let mask = puts_old(&cache.folder, CacheKind::Cutouts);
+    let shelf = cache.bench.engine.cache();
+    cache.rules(|rules| rules.limit = 10);
+    shelf.has_grown();
+    tidied(2);
+    assert!(mask.exists(), "маску убрали из-под экспорта");
+    assert!(!cache.is_kept(), "остальное прибирают и под ним");
+    assert_eq!(shelf.era(CacheKind::Cutouts), 0);
+    assert_ne!(shelf.era(CacheKind::Frames), 0, "о стёртом не сказали");
+    let before = shelf.era(CacheKind::Frames);
+
+    let mut queue = desk.queue();
+    let running: Vec<_> = queue.jobs().iter().map(|job| job.id()).collect();
+    running.into_iter().for_each(|job| queue.cancel(job));
+    drop(queue);
+    cache.until("конца экспорта", |own| {
+        !own.bench.engine.attention().is_exporting()
+    });
+    shelf.has_grown();
+    tidied(3);
+    assert!(!mask.exists());
+    assert_ne!(shelf.era(CacheKind::Cutouts), 0);
+    assert_eq!(
+        shelf.era(CacheKind::Frames),
+        before,
+        "там ничего не стирали"
+    );
+}
+
 /// Чистить можно только названное, и чужой программе — только с правом на устройство программы.
 #[test]
 fn a_cache_is_cleared_only_by_those_who_may() {
