@@ -17,7 +17,7 @@
 //! [`Underway::wait_until_free`]: super::underway::Underway::wait_until_free
 use crate::{
     export::ExportDesk,
-    model::{ids::MaskId, time::Time},
+    model::{ear::SoundKey, ids::MaskId, media::MediaContentKey, time::Time},
 };
 use kernel::Waker;
 use std::{
@@ -64,6 +64,18 @@ pub struct LookedAt {
     pub moment: Time,
 }
 
+/// Какой звук нужен окну прямо сейчас. По документу этого не узнать: карточки прокручивают, а движение под звук сперва лишь примеряют мышью. Без окна список
+/// пуст.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SoundsSought {
+    /// Чьи волны на экране, в порядке показа.
+    pub waves: Vec<MediaContentKey>,
+    /// Файлы, без громкости которых не построить кривых монтажа.
+    pub loudness: Vec<MediaContentKey>,
+    /// Под что клип шёл бы, если его движение под мышью примут.
+    pub tried: Vec<SoundKey>,
+}
+
 /// Слышен ли показ прямо сейчас. Спрашивают из любого потока.
 pub type Sounding = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -75,6 +87,7 @@ struct Watched {
     /// Сколько верить тому, что рассказало окно.
     trusted_for: Duration,
     seen: Mutex<Option<Seen>>,
+    sounds: Mutex<Arc<SoundsSought>>,
     sounding: OnceLock<Sounding>,
     /// Кто ждёт видеокарту прямо сейчас.
     waiting: Mutex<Waiting>,
@@ -141,6 +154,7 @@ impl Attention {
             exports,
             trusted_for,
             seen: Mutex::default(),
+            sounds: Mutex::default(),
             sounding: OnceLock::new(),
             waiting: Mutex::default(),
         }))
@@ -205,6 +219,39 @@ impl Attention {
             let waiting = self.waiting();
             waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
         }
+    }
+
+    /// Окно называет звук, который ему нужен. Зовут это в каждом кадре, поэтому пока на экране всё то же, окно отдаёт прежний список, и сравнивать его не с чем. А
+    /// будят, только когда нужным стало другое.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая слушает файлы")
+    )]
+    pub fn seeks_sounds(&self, sought: &Arc<SoundsSought>) {
+        {
+            let mut known = self.sounds();
+            if Arc::ptr_eq(&known, sought) {
+                return;
+            }
+            let before = std::mem::replace(&mut *known, Arc::clone(sought));
+            if before == *sought {
+                return;
+            }
+        }
+        let waiting = self.waiting();
+        waiting.wakers.iter().for_each(|(_, waker)| waker.wake());
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "первой понадобится службе, которая слушает файлы")
+    )]
+    pub fn sounds_sought(&self) -> Arc<SoundsSought> {
+        Arc::clone(&self.sounds())
+    }
+
+    fn sounds(&self) -> MutexGuard<'_, Arc<SoundsSought>> {
+        self.0.sounds.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Пишется ли видео. Писать в плёнку может кто-то один.
