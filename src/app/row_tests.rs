@@ -159,6 +159,14 @@ fn videos_go_through_the_export_window_with_their_names() {
         .collect();
     let cities = ["Kyiv", "Odesa", "Lviv"].map(|city| (city.to_owned(), city.to_owned()));
     assert_eq!(videos, cities);
+    drop(queue);
+    // Тот же набор ещё раз, пока пишется первый: названы все имена и их строки, и не начато ничего.
+    std::fs::remove_file(folder.path().join("Odesa.mp4")).unwrap();
+    press(&mut studio);
+    let busy = "These files are already being exported: Kyiv.mp4 (row 1), Odesa.mp4 (row 2), Lviv.mp4 (row 3). Choose other names or another folder.";
+    assert!(studio.window.harness.query_by_label(busy).is_some());
+    let jobs = studio.window.app().exports.queue().jobs().len();
+    assert_eq!(jobs, 3);
 }
 
 /// Без выделенной графики панель объясняет, чего не хватает, а не прячется.

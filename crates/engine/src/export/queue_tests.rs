@@ -277,11 +277,11 @@ fn a_cancelled_awaited_video_stays_listed() {
 fn an_order_is_listed_whole_or_not_at_all() {
     let (mut queue, _) = queue();
     let twice = vec![film("/tmp/a.mp4"), film("/tmp/b.mp4"), film("/tmp/a.mp4")];
-    assert_eq!(queue.enlist(twice).err(), Some(2));
+    assert_eq!(queue.enlist(twice).err(), Some(vec![0, 2]));
     assert!(queue.jobs().is_empty());
     queue.enlist(vec![film("/tmp/b.mp4")]).unwrap();
     let same = vec![film("/tmp/a.mp4"), film("/tmp/b.mp4")];
-    assert_eq!(queue.enlist(same).err(), Some(1));
+    assert_eq!(queue.enlist(same).err(), Some(vec![1]));
     assert_eq!(queue.jobs().len(), 1);
 }
 

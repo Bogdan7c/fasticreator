@@ -156,7 +156,10 @@ impl EditorApp {
         match why_not_started(refusal) {
             // Повтор согласием не становится: прежнее задание меняют только через форму.
             Some(ExportValidationError::PlaceTaken) if what == What::New => {
-                self.export_ui.ask_to_replace(taken_files(refusal));
+                self.export_ui.ask_to_replace(named_files(refusal));
+            }
+            Some(ExportValidationError::AlreadyExporting) if what == What::New => {
+                self.export_ui.refuse_same_files(&named_files(refusal));
             }
             Some(error) => self.export_ui.refuse(error),
             None => {
@@ -237,8 +240,8 @@ impl EditorApp {
     }
 }
 
-/// Файлы, чьи имена заняты: так, как их назвало само окно.
-fn taken_files(refusal: &Refusal) -> Vec<PathBuf> {
+/// Файлы, из-за которых отказали: так, как их назвало само окно.
+fn named_files(refusal: &Refusal) -> Vec<PathBuf> {
     texts_in(refusal, "files").map(PathBuf::from).collect()
 }
 

@@ -102,6 +102,15 @@ fn a_series_with_a_wrong_video_starts_nothing() {
         "also[1].path".to_owned(),
     );
     assert_eq!(refused("twice", twice), same);
+    // Имена и видео названы все: за раз их и исправят.
+    let twice = films(&bench, &["a.mp4", "b.mp4", "a.mp4"]);
+    let details = program
+        .act("named", "export.video", twice)
+        .unwrap_err()
+        .details;
+    let shared = target(&bench, "a.mp4");
+    assert_eq!(details["files"], json!([shared]));
+    assert_eq!(details["fields"], json!(["path", "also[1].path"]));
     let mut odd = films(&bench, &["a.mp4", "b.mp4"]);
     odd["also"][0]["size"] = json!({ "width": 641, "height": 480 });
     let size = (

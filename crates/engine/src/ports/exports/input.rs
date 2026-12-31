@@ -1,9 +1,12 @@
 //! Чего просят у `export.video` и `export.retry`: одно видео или сразу несколько, и как из просьбы выходит задание помощнику.
-use super::{super::input, refusals::not_here};
+use super::{
+    super::input,
+    refusals::{not_here, not_startable},
+};
 use crate::{
     export::{
         ExportAudio, ExportCodec, ExportFormat, ExportJobId, ExportQuality, ExportRequest,
-        NoSuchFormat,
+        ExportValidationError, NoSuchFormat,
     },
     model::{
         per_row::FilledRow,
@@ -155,6 +158,25 @@ fn field_of(place: usize, field: &str) -> String {
         None => field.to_owned(),
         Some(other) => format!("also[{other}].{field}"),
     }
+}
+
+/// Видео `sharing` делят свой файл с другим: в заказе или в списке. Называют все сразу, и имена, и чьи они: строки таблицы человек исправит за раз.
+pub(super) fn same_file(sharing: &[usize], paths: &[String]) -> Refusal {
+    let refusal = not_startable(ExportValidationError::AlreadyExporting);
+    // Поле одно, и показывает оно на последнее из них: первое своё имя заняло честно.
+    let refusal = match sharing.last() {
+        Some(last) => in_video(*last, refusal),
+        None => refusal,
+    };
+    let mut files: Vec<&str> = Vec::new();
+    for place in sharing {
+        let path = paths[*place].as_str();
+        if !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    let fields: Vec<String> = sharing.iter().map(|own| field_of(*own, "path")).collect();
+    refusal.with("files", files).with("fields", fields)
 }
 
 /// Тот же отказ, но поле названо от начала входа.

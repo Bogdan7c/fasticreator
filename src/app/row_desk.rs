@@ -217,6 +217,7 @@ impl EditorApp {
         let template = self.state.rows.template.clone().unwrap_or_else(usual);
         let names = NameTemplate::new(&template).names(table, plan.ready());
         let files = plan.ready().zip(names).map(|(row, name)| RowFile {
+            row,
             name,
             fill: FilledRow {
                 clip: plan.clip,

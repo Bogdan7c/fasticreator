@@ -13,6 +13,7 @@ use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
 use media_engine::export::{IfTaken, Publishing};
 use media_engine::{denoise::NoiseLook, detail::DetailLook, export::FolderMark, films::FilmStyle};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -317,17 +318,24 @@ impl ExportQueue {
     }
 
     /// Записывает заказанное: всё или ничего. Начинать рано — позовёт [`Self::call`]. Место на диске проверили раньше и без замка, а
-    /// здесь только то, не пишет ли этот файл кто-то ещё. Ошибка — которое по счёту видео лишнее.
+    /// здесь только то, не пишет ли этот файл кто-то ещё. Ошибка — какие по счёту видео делят свой файл с другим: все сразу, чтобы человек исправил их за раз.
     pub(crate) fn enlist(
         &mut self,
         snapshots: Vec<Arc<ExportSnapshot>>,
-    ) -> Result<Vec<(ExportJobId, Attempt)>, usize> {
-        for (place, snapshot) in snapshots.iter().enumerate() {
+    ) -> Result<Vec<(ExportJobId, Attempt)>, Vec<usize>> {
+        let mut writers: HashMap<&Path, usize> = HashMap::new();
+        for snapshot in &snapshots {
+            *writers.entry(&snapshot.request.output).or_default() += 1;
+        }
+        let shares = |snapshot: &ExportSnapshot| {
             let output = &snapshot.request.output;
-            let mut earlier = snapshots[..place].iter();
-            if self.is_written(output) || earlier.any(|other| other.request.output == *output) {
-                return Err(place);
-            }
+            self.is_written(output) || writers[output.as_path()] > 1
+        };
+        let places = snapshots.iter().enumerate();
+        let sharing = places.filter(|(_, snapshot)| shares(snapshot));
+        let sharing: Vec<usize> = sharing.map(|(place, _)| place).collect();
+        if !sharing.is_empty() {
+            return Err(sharing);
         }
         let enlisted = snapshots.into_iter().map(|snapshot| {
             let id = ExportJobId(self.next_id);

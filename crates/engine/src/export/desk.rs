@@ -64,8 +64,11 @@ impl ExportDesk {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Записывает заказанные видео, все или ни одного. Ошибка — которое по счёту пишут в файл, занятый другим.
-    pub(crate) fn enlist(&self, snapshots: Vec<ExportSnapshot>) -> Result<Vec<Enlisted>, usize> {
+    /// Записывает заказанные видео, все или ни одного. Ошибка — какие по счёту делят свой файл с другим.
+    pub(crate) fn enlist(
+        &self,
+        snapshots: Vec<ExportSnapshot>,
+    ) -> Result<Vec<Enlisted>, Vec<usize>> {
         let snapshots: Vec<_> = snapshots.into_iter().map(Arc::new).collect();
         let begun = self.queue().enlist(snapshots.clone())?;
         self.tell_followers();

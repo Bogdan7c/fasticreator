@@ -101,6 +101,26 @@ impl ExportUiState {
         self.replaces.extend(files);
     }
 
+    /// Эти файлы уже пишет другое видео. Называют все, а у набора — и строки таблицы: иначе искать пришлось бы самому.
+    pub fn refuse_same_files(&mut self, files: &[PathBuf]) {
+        let names = files.iter().map(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            match self.draft.row_of(file) {
+                Some(row) => format!("{name} (row {})", row + 1),
+                None => name.into_owned(),
+            }
+        });
+        let names: Vec<_> = names.collect();
+        self.refuse_because(match names.as_slice() {
+            [] => refusal_text(ExportValidationError::AlreadyExporting),
+            [name] => format!("{name} is already being exported. Choose another name."),
+            several => format!(
+                "These files are already being exported: {}. Choose other names or another folder.",
+                several.join(", ")
+            ),
+        });
+    }
+
     pub fn refuse(&mut self, error: ExportValidationError) {
         self.refuse_because(refusal_text(error));
     }

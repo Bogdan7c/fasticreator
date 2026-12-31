@@ -36,7 +36,7 @@ use crate::{
     plan::PlaybackPlan,
     project_file::unresolved_sources,
 };
-use input::{IfClientLeaves, folder_of, in_video};
+use input::{IfClientLeaves, folder_of, in_video, same_file};
 use kernel::{
     Acted, Actions, Asked, Errand, Host, JobOrder, JobSeries, Reading, ReadingAsked, Readings,
     ResultIs, WeakHost, WhenClientLeaves, reasons,
@@ -142,6 +142,7 @@ impl ExportActions {
         let around = Around::new(&root, &names, &frozen.knowledge);
         let offline: HashSet<MediaId> = unresolved_sources(&root).into_iter().collect();
         let (mut snapshots, mut taken) = (Vec::new(), Vec::new());
+        let mut paths = Vec::new();
         for (place, video) in input.videos().into_iter().enumerate() {
             let named = |refusal| in_video(place, refusal);
             let output = asked.real(&video.path).map(kernel::RealPath::as_path);
@@ -174,18 +175,17 @@ impl ExportActions {
             }
             check_sources(snapshot.project(), range, &offline)?;
             snapshots.push(snapshot);
+            paths.push(video.path);
         }
         if let Some((first, _)) = taken.first() {
             let refusal = in_video(*first, not_startable(ExportValidationError::PlaceTaken));
             let files: Vec<String> = taken.into_iter().map(|(_, path)| path).collect();
             return Err(refusal.with("files", files));
         }
-        let enlisted = self.desk.enlist(snapshots).map_err(|place| {
-            in_video(
-                place,
-                not_startable(ExportValidationError::AlreadyExporting),
-            )
-        })?;
+        let enlisted = self
+            .desk
+            .enlist(snapshots)
+            .map_err(|sharing| same_file(&sharing, &paths))?;
         let input_of_job = JobInput {
             variant: frozen.variant,
             revision: frozen.revision,

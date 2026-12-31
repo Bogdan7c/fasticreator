@@ -132,7 +132,7 @@ operations::reasons! {
     EXPORT_ODD_SIZE = "export.odd_size", "Стороны видео бывают только чётными: цвет хранится по одному на два пикселя.";
     EXPORT_NO_FOLDER = "export.no_folder", "Такой папки нет.";
     EXPORT_OVER_SOURCE = "export.over_source", "Это исходник самого проекта: видео его бы затёрло.";
-    EXPORT_SAME_FILE = "export.same_file", "Этот файл уже пишет другая работа.";
+    EXPORT_SAME_FILE = "export.same_file", "Этот файл уже пишет другая работа, или два видео заказа идут в один файл. Все такие имена перечислены в files, а чьи они — в fields.";
     EXPORT_FOLDER_CHANGED = "export.folder_changed", "Папку для видео подменили или перенесли, пока работа ждала: разрешали не её.";
     EXPORT_NOT_REPEATED = "export.not_repeated", "Повторить можно видео, которое не записалось или было отменено, пока его помнит список.";
     EXPORT_FAILED = "export.failed", "Видео не записалось. Вид беды, если он известен, сказан в why; подробности видит владелец.";
