@@ -74,6 +74,10 @@ impl EditorApp {
         if self.state.last_choice() != LastChoice::Notes || !self.state.is_choice_in_sight() {
             return false;
         }
+        // Стирают только то, что уже показано выбранным. Отказ скажет общий хозяин удаления.
+        if action.erases_chosen() && !self.state.is_choice_shown() {
+            return false;
+        }
         let selected = self.state.timeline.notes.selected();
         let document = self.controller.document();
         let Some(pattern) = selected

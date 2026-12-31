@@ -42,7 +42,8 @@ impl Clip {
     }
 
     /// Те же ли ключи стоят на этих местах, что стояли у клипа `was`. Ключ зовут по времени от начала клипа, и после обрезки начала или
-    /// смены скорости на том же времени может оказаться его сосед. Дорожку каждой ручки сравнивают один раз, сколько бы ключей на ней
+    /// смены скорости на том же времени может оказаться его сосед. Сосед с тем же значением неотличим, поэтому выбранный считается
+    /// собой, только если все такие же стоят где стояли. Время на дорожке каждой ручки сравнивают один раз, сколько бы ключей на ней
     /// ни назвали.
     pub fn keeps_keys(&self, was: &Self, keys: &[(KeyframeParameter, Time)]) -> bool {
         let is_as_long = self.duration() == was.duration();
@@ -58,7 +59,16 @@ impl Clip {
             });
             place.is_some_and(|place| {
                 let (_, [now, then], is_untouched) = known[place];
-                let is_same = is_untouched || is_as_long && now.shares_key(then, *at);
+                let twins = || now.twins_since(then, *at);
+                let is_same = match (now.shares_key(then, *at), is_untouched) {
+                    // Время ни у кого не менялось, и стоит такой же: спутать не с чем.
+                    (true, true) => true,
+                    // Ключи добавили, убрали или сдвинули: на это время мог переехать такой же сосед.
+                    (true, false) => is_as_long && twins().is_some_and(|own| !own.has_left),
+                    // Значение поменяли на месте. Объявилось прежнее в другом месте — ключи поменяли местами.
+                    (false, true) => twins().is_some_and(|own| !own.has_arrived),
+                    (false, false) => false,
+                };
                 now.key_at(*at).is_some() && is_same
             })
         })

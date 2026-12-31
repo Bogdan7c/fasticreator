@@ -122,6 +122,8 @@ fn ime_text_copy_cut_paste_edit_the_search_field_without_editing_the_project() {
             .any(|command| matches!(command, OutputCommand::CopyText(text) if text == "пошук"))
     );
     frame(&context, &mut app, vec![Event::Cut], 0.7);
+    // Стирающее нажатие сразу после другого ждёт своего кадра (`keys_in_turn`), и в поле ввода тоже.
+    frame(&context, &mut app, Vec::new(), 0.75);
     assert_eq!(app.state.library.query.search, "");
     frame(
         &context,
