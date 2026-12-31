@@ -2,6 +2,7 @@
 //! Пометки, которых нет в JSON Schema, перечислены и объяснены в [`marks`].
 mod marks;
 mod probe;
+mod record_files;
 pub(crate) mod schemas;
 
 pub use probe::{Aim, Probe, availability, probe};
@@ -21,6 +22,7 @@ use document::model::{project::Rule, settings::ProjectSettings};
 use protocol::{
     ActsOn, Capability, CapabilityKind, HistoryEffect, ObjectId, ObjectKind, Receipt, Right,
 };
+use record_files::each_record_file;
 use schemars::{
     JsonSchema, SchemaGenerator,
     generate::{Contract, SchemaSettings},
@@ -337,6 +339,10 @@ fn each_access(
                     match value {
                         Value::String(path) if right == Right::ReadFiles => {
                             visit(right, Some(path));
+                        }
+                        // Объект с такой пометкой — запись проекта: свои файлы она называет сама.
+                        Value::Object(_) if right == Right::ReadFiles => {
+                            each_record_file(value, &mut |path| visit(right, Some(path)));
                         }
                         _ => visit(right, None),
                     }

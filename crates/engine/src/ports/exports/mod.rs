@@ -229,6 +229,20 @@ impl ExportActions {
         }
     }
 
+    /// Что нужно для повтора чужого видео: то же, что и для своего, и чтение содержимого. Нет его — ничего.
+    fn of_another(&self, client: ClientId, mut access: Vec<Access>) -> Vec<Access> {
+        let content = Access {
+            right: Right::ReadContent,
+            path: None,
+        };
+        let host = self.host();
+        if !host.is_ok_and(|host| host.lets(client, content.clone())) {
+            return Vec::new();
+        }
+        access.push(content);
+        access
+    }
+
     /// Повторяет неудачное или отменённое из того же снимка. Согласием на замену повтор не становится.
     fn order_again(&self, asked: &Asked, input: &RetryInput) -> Result<JobOrder, Refusal> {
         let export = input.export();
@@ -376,35 +390,30 @@ impl Actions for ExportActions {
         action != RETRY
     }
 
-    /// Повтор чужого видео требует ещё и читать содержимое проекта, всё время, пока пишется. Того, кому оно и так закрыто, не
-    /// спрашивают о нём вовсе: о чужом видео он не узнаёт ничего.
+    /// Повтор чужого видео требует ещё и читать содержимое проекта, всё время, пока пишется. Тому, кому оно и так закрыто, о
+    /// чужом видео неизвестно ничего: ни права на это содержимое, ни на файл прежнего заказа с него не спрашивают.
     fn access_for(
         &self,
         client: ClientId,
         action: &str,
         input: &Value,
     ) -> Result<Vec<Access>, Refusal> {
-        let mut access = self.access(action, input)?;
+        let access = self.access(action, input)?;
         if action != RETRY {
             return Ok(access);
         }
         let export = inputs::read::<RetryInput>(input)?.export();
-        let is_other = self
-            .origins
-            .of(export)
-            .is_some_and(|own| own.client != client);
-        let content = Access {
-            right: Right::ReadContent,
-            path: None,
-        };
-        let is_open = || {
-            let content = content.clone();
-            self.host().is_ok_and(|host| host.lets(client, content))
-        };
-        if is_other && is_open() {
-            access.push(content);
+        match self.origins.of(export) {
+            Some(own) if own.client == client => Ok(access),
+            Some(_) => Ok(self.of_another(client, access)),
+            None => Ok(Vec::new()),
         }
-        Ok(access)
+    }
+
+    /// Файл повтора называет прежний заказ, а не просьба. Нет такого заказа или он чужой и закрытый — нет и файла, и права на
+    /// файл без места спрашивать не о чем: ответ будет «такого нет».
+    fn names_files_later(&self, action: &str) -> bool {
+        action == RETRY
     }
 
     fn access(&self, action: &str, input: &Value) -> Result<Vec<Access>, Refusal> {

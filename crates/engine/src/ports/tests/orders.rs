@@ -278,6 +278,64 @@ fn a_program_learns_little_about_the_exports_of_others() {
     wait_for_start(&bench, 2);
 }
 
+/// Программе, которой открыта одна папка, повтор отвечает «такого нет» и о номере, которого не было, и о чужом видео: файла
+/// она не называла, и спрашивать с неё право на файл без места не о чем. Свой заказ в своей папке она повторяет.
+#[test]
+fn a_retry_under_a_folder_grant_names_the_file_of_the_former_order() {
+    let bench = Bench::new(drawn_film());
+    let window = bench.owner();
+    let input = json!({ "path": target(&bench, "secret.mp4") });
+    let job = job_of(&window.act("own", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    bench
+        .runner
+        .send(RunEvent::Failed("no memory".to_owned().into()));
+    window.wait_for_job(job, JobState::is_over);
+    let program = bench.program("maker", &TO_EXPORT);
+    let elsewhere = bench.folder.path().join("maker");
+    std::fs::create_dir(&elsewhere).unwrap();
+    writes_only_in(&bench, "maker", elsewhere.to_str().unwrap());
+    let retry = |key: &str, export: &Value| {
+        let refused = program.act(key, "export.retry", json!({ "export": export }));
+        refused.unwrap_err().code
+    };
+    let others = listed(&program)[0]["export"].clone();
+    assert_eq!(retry("none", &json!(99)), RefusalCode::NotFound);
+    assert_eq!(retry("others", &others), RefusalCode::NotFound);
+
+    let path = elsewhere.join("own.mp4");
+    let own = program.act("one", "export.video", json!({ "path": path }));
+    let own = job_of(&own.unwrap());
+    wait_for_start(&bench, 2);
+    bench
+        .runner
+        .send(RunEvent::Failed("no memory".to_owned().into()));
+    program.wait_for_job(own, JobState::is_over);
+    let export = listed(&program)[0]["export"].clone();
+    program
+        .act("again", "export.retry", json!({ "export": export }))
+        .unwrap();
+    wait_for_start(&bench, 3);
+}
+
+/// Права программы на экспорт, где писать ей можно только в эту папку.
+fn writes_only_in(bench: &Bench, name: &str, folder: &str) {
+    let grants = TO_EXPORT.iter().map(|right| Grant {
+        right: *right,
+        decision: Decision::Allow,
+        scope: Scope {
+            folders: (*right == Right::WriteFiles)
+                .then(|| folder.to_owned())
+                .into_iter()
+                .collect(),
+            ..Scope::default()
+        },
+    });
+    let rights = Rights::read(&DiskFiles, bench.host.signed(grants.collect()));
+    let connector = ConnectorId::new(name).unwrap();
+    bench.host.set_rights(&connector, rights);
+}
+
 /// Повтор чужого видео держится и на праве читать его содержимое: отобрали это одно право — кончилась и работа.
 #[test]
 fn a_retry_of_anothers_export_needs_the_content_right_all_along() {
@@ -298,20 +356,7 @@ fn a_retry_of_anothers_export_needs_the_content_right_all_along() {
     wait_for_start(&bench, 2);
 
     let folder = bench.folder.path().to_str().unwrap().to_owned();
-    let grants = TO_EXPORT.iter().map(|right| Grant {
-        right: *right,
-        decision: Decision::Allow,
-        scope: Scope {
-            folders: (*right == Right::WriteFiles)
-                .then(|| folder.clone())
-                .into_iter()
-                .collect(),
-            ..Scope::default()
-        },
-    });
-    let rights = Rights::read(&DiskFiles, bench.host.signed(grants.collect()));
-    let connector = ConnectorId::new("maker").unwrap();
-    bench.host.set_rights(&connector, rights);
+    writes_only_in(&bench, "maker", &folder);
     // Помощник слышит, что пора бросать, и подтверждает это.
     window.wait_for_job(again, |state| *state == JobState::Stopping);
     bench.runner.send(RunEvent::Cancelled);

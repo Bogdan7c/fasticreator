@@ -135,6 +135,10 @@ impl Actions for Both {
         self.owner(action).access(action, input)
     }
 
+    fn names_files_later(&self, action: &str) -> bool {
+        self.owner(action).names_files_later(action)
+    }
+
     fn access_for(
         &self,
         client: protocol::ClientId,

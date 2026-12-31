@@ -471,10 +471,9 @@ fn a_program_saves_what_stands_in_the_montage() {
     assert_eq!(read["content"]["mark"], told["mark"]);
     let place = json!({ "template": read["content"], "delivery": { "place": { "at": "7s" } } });
     let before = bench.window.app().document().compounds().len();
-    let refused = send("template.accept", place.clone()).unwrap_err();
-    let missing = refused.refusal().and_then(|refusal| refusal.missing_right);
-    assert_eq!(missing, Some(Right::ReadFiles));
-    bench.owner_places(place);
+    // В записи титра файлов нет: читать с диска нечего, и права на файлы программе для этого не нужно.
+    send("template.accept", place).unwrap();
+    bench.window.settle();
     assert_eq!(bench.window.app().document().compounds().len(), before + 1);
     // Убранный шаблон не стёрт: он лежит рядом, в папке убранного.
     let own = json!({ "shelf": "templates", "name": "Plate" });
