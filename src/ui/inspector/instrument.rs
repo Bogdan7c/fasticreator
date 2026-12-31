@@ -3,7 +3,10 @@ use super::{
     knob_owner::KnobOwner,
     knobs::{self, KnobPanel},
     particles::note,
-    rows::{Edits, combo_row, section_header, segmented_row},
+    rows::{
+        Edits, RIGHT_MARGIN, TALL_ROW_HEIGHT, combo_row, label_column, section_header,
+        segmented_row,
+    },
     selection_view::InspectorSelection,
 };
 use crate::{
@@ -17,9 +20,13 @@ use crate::{
         sound_nodes,
     },
     ui::note_names::full_name,
-    widgets::{control::Availability, menu::menu_marked_row},
+    widgets::{
+        control::Availability,
+        menu::menu_marked_row,
+        name_field::{NameSpec, editable_name},
+    },
 };
-use egui::Ui;
+use egui::{Align, Id, Layout, Ui, Vec2};
 
 const NO_BODIES: &str =
     "Add physics to a clip first: the instrument will answer every hit it makes.";
@@ -50,6 +57,7 @@ pub(super) fn show(
         return;
     };
     let _ = section_header(ui, config, "Instrument", None, availability);
+    name_row(ui, config, (performance, instrument), availability, edits);
     kind_row(ui, config, (performance, instrument), availability, edits);
     let Some(node) = instrument.node() else {
         note(ui, config, UNKNOWN);
@@ -76,6 +84,32 @@ pub(super) fn show(
         frame_aspect: selection.document().settings().frame_size().aspect_ratio(),
     };
     knobs::show(ui, &panel, edits);
+}
+
+/// Имя инструмента: у копий клипа оно общее, как и сам инструмент.
+fn name_row(
+    ui: &mut Ui,
+    config: &AppConfig,
+    (performance, instrument): (&Performance, &Instrument),
+    availability: Availability,
+    edits: &mut Edits,
+) {
+    let size = Vec2::new(ui.available_width(), TALL_ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |row| {
+        label_column(row, "Name", config);
+        let spec = NameSpec {
+            id: Id::new(("instrument-name", performance.instrument())),
+            name: &instrument.name,
+            label: "Instrument name",
+            width: (row.available_width() - RIGHT_MARGIN).max(0.0),
+        };
+        if let Some(name) = editable_name(row, &spec, availability, config, |_| {}) {
+            edits.commands.push(EditorCommand::EditInstrument {
+                instrument: performance.instrument(),
+                edit: InstrumentEdit::Rename(name),
+            });
+        }
+    });
 }
 
 /// Какой инструмент играет те же ноты.

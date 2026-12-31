@@ -5,6 +5,8 @@ mod instrument_sounds;
 #[cfg(test)]
 mod instrument_sounds_tests;
 #[cfg(test)]
+mod music_handle_tests;
+#[cfg(test)]
 mod note_tests;
 mod playback_bridge;
 mod row_desk;

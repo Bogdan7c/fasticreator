@@ -8,6 +8,7 @@
 - Accent buttons take availability through `chrome::cyan_button_with`. Icon buttons use `chrome::IconButtonSpec` (size/icon/color/selection/tooltip) plus `icon_button_with(ui, spec, availability, config)`; a plain `cyan_button` no longer exists.
 - Value widgets with their own state take an explicit widget id and keep their draft in egui temp data (`ui.data_mut`), never in `UiState`.
 - Numeric property values use `widgets::number_field` (`NumberSpec` + `NumberField`).
+- A name edited where it is shown (double click or right-click menu "Rename") uses `widgets::name_field::editable_name`; extra menu content goes through its `more` closure.
 - Every custom control reports role and name via `Response::widget_info`; `accessible_label(action, availability)` appends the reason.
 - Look of the window, one owner per kind of decision:
   - colours: roles in `theme::AppTheme`, values ONLY in `theme/palettes.rs` (`DARK`, `LIGHT`, `SAMPLE`); test `colors_are_written_only_in_the_palettes` scans the sources. New role → both palettes + contrast test. One accent: playhead, selection, Export, keyframes; everything else is grey.

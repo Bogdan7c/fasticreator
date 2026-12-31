@@ -1,7 +1,7 @@
-//! Заголовок сетки нот: раскрытие, тоника и лад, темп, шаг, октава, сила выбранных нот.
-use super::{LOCKED, Score, TimelineAction, command};
+//! Заголовок сетки нот: раскрытие, имя и длина узора, тоника и лад, темп и размер, шаг, октава, сила выбранных нот.
+use super::{Score, TimelineAction, command};
 use crate::{
-    editor::EditorCommand,
+    editor::{EditorAction, EditorCommand},
     model::{
         music::{Bpm, Key, SEMITONES, Scale},
         pattern::Note,
@@ -13,17 +13,23 @@ use crate::{
         button::{quiet_list_button, toggle_button},
         control::{Availability, Selection},
         menu::menu_marked_row,
-        number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
+        name_field::{NameSpec, editable_name},
+        number_field::{NumberEdit, NumberField, NumberFieldResponse, NumberSpec, NumberValue},
         overflow::overflow_bar,
         segmented::segmented,
     },
     workspace::NoteGrid,
 };
-use egui::{Align, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{Align, Id, Layout, Popup, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
+use sound::{Anchor, Beat, Meter, ProjectTime, TICKS_PER_SECOND};
 
 const TITLE_WIDTH: f32 = 84.0;
 const GRID_WIDTH: f32 = 170.0;
 const FIELD_WIDTH: f32 = 84.0;
+const PATTERN_NAME_WIDTH: f32 = 120.0;
+const BEATS_WIDTH: f32 = 30.0;
+/// Самый короткий и самый длинный круг, который набирают в поле: в тактах или секундах. Длиннее кладут программой.
+const PATTERN_LENGTHS: std::ops::RangeInclusive<f64> = 0.01..=9999.0;
 
 pub(super) fn show(
     ui: &mut Ui,
@@ -47,8 +53,10 @@ pub(super) fn show(
     overflow_bar(&mut tools, "note-tools", place.size(), |row| {
         row.with_layout(Layout::left_to_right(Align::Center), |row| {
             row.spacing_mut().item_spacing.x = 8.0;
+            pattern_name(row, score, actions);
             key(row, score, actions);
             tempo(row, score, actions);
+            meter(row, score, actions);
             let choices = &mut state.timeline.notes.choices;
             let size = Vec2::new(GRID_WIDTH, place.height());
             row.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |cell| {
@@ -96,6 +104,118 @@ fn title(ui: &mut Ui, header: Rect, state: &mut UiState, score: &Score<'_>) {
     }
 }
 
+/// Имя узора, который открыт в сетке. Двойной щелчок переименовывает, в меню по правому щелчку ещё и длина круга.
+fn pattern_name(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
+    let Some(pattern) = score.document.patterns().get(score.pattern) else {
+        return;
+    };
+    let spec = NameSpec {
+        id: Id::new(("pattern-name", score.pattern)),
+        name: &pattern.name,
+        label: "Pattern name",
+        width: PATTERN_NAME_WIDTH,
+    };
+    let availability = score.availability();
+    let renamed = editable_name(row, &spec, availability, score.config, |menu| {
+        pattern_length(menu, score, pattern.length, actions);
+    });
+    if let Some(name) = renamed {
+        actions.push(command(score.edit(PatternEdit::Rename(name))));
+    }
+}
+
+/// Длина круга — в тактах. Круг, заданный программой в секундах, в секундах и правят.
+fn pattern_length(
+    menu: &mut Ui,
+    score: &Score<'_>,
+    length: Anchor,
+    actions: &mut Vec<TimelineAction>,
+) {
+    let bar = score.document.music().meter().bar().places() as f64;
+    let (value, suffix, one) = match length {
+        Anchor::Beat(length) => (length.places() as f64 / bar, " bars", bar),
+        Anchor::Time(length) => {
+            let second = TICKS_PER_SECOND as f64;
+            (length.ticks() as f64 / second, " s", second)
+        }
+    };
+    let spec = NumberSpec::new("pattern-length", "Pattern length")
+        .range(PATTERN_LENGTHS)
+        .step(1.0)
+        .decimals(2)
+        .suffix(suffix)
+        .width(FIELD_WIDTH);
+    menu.horizontal(|line| {
+        line.colored_label(score.config.theme.text_secondary, "Length");
+        let field = NumberField::new(spec, NumberValue::Single(value), score.config);
+        let field = field.show(line, Availability::enabled());
+        let typed = typed_in(&field).map(|typed| {
+            let units = (typed * one).round() as i64;
+            let new_length = match length {
+                Anchor::Beat(_) => Anchor::Beat(Beat::from_places(units)),
+                Anchor::Time(_) => Anchor::Time(ProjectTime::from_ticks(units)),
+            };
+            score.edit(PatternEdit::SetLength(new_length))
+        });
+        one_gesture(&field, typed, actions);
+    });
+}
+
+/// Размер такта, как его пишут: сколько долей и какая доля.
+fn meter(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
+    let meter = score.document.music().meter();
+    let spec = NumberSpec::new("meter-beats", "Beats in a bar")
+        .range(1.0..=f64::from(u8::MAX))
+        .width(BEATS_WIDTH);
+    let value = NumberValue::Single(f64::from(meter.beats()));
+    let field = NumberField::new(spec, value, score.config).show(row, Availability::enabled());
+    let typed = typed_in(&field).and_then(|beats| Meter::new(beats as u8, meter.unit()));
+    let edit = typed.map(|meter| EditorCommand::EditMusic(MusicEdit::Meter(meter)));
+    one_gesture(&field, edit, actions);
+    field
+        .response
+        .on_hover_text("Time signature: beats in a bar");
+    let unit = quiet_list_button(row, &format!("/{}", meter.unit()), score.config)
+        .on_hover_text("Time signature: which note is one beat");
+    let mut chosen = None;
+    Popup::menu(&unit).show(|menu| {
+        for unit in Meter::UNITS {
+            let is_own = unit == meter.unit();
+            if menu_marked_row(menu, &format!("1/{unit}"), is_own, score.config).clicked() {
+                chosen = Meter::new(meter.beats(), unit);
+            }
+        }
+    });
+    if let Some(chosen) = chosen.filter(|chosen| *chosen != meter) {
+        actions.push(command(EditorCommand::EditMusic(MusicEdit::Meter(chosen))));
+    }
+}
+
+/// Что набрали или натянули в поле в этом кадре.
+fn typed_in(field: &NumberFieldResponse) -> Option<f64> {
+    match field.edit {
+        NumberEdit::Changed(typed) => Some(typed),
+        NumberEdit::Unchanged => None,
+    }
+}
+
+/// Перетаскивание числа — один жест и один шаг отмены, сколько бы кадров оно ни длилось.
+fn one_gesture(
+    field: &NumberFieldResponse,
+    edit: Option<EditorCommand>,
+    actions: &mut Vec<TimelineAction>,
+) {
+    if field.response.drag_started() {
+        actions.push(EditorAction::BeginGesture.into());
+    }
+    if let Some(edit) = edit {
+        actions.push(command(edit));
+    }
+    if field.response.drag_stopped() {
+        actions.push(EditorAction::CommitGesture.into());
+    }
+}
+
 /// Тоника и лад. Они у проекта: по ним играют все инструменты.
 fn key(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
     let key = score.document.music().key;
@@ -137,11 +257,9 @@ fn tempo(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineAction>) {
         .width(FIELD_WIDTH);
     let field = NumberField::new(spec, NumberValue::Single(bpm), score.config);
     let field = field.show(row, Availability::enabled());
-    if let NumberEdit::Changed(typed) = field.edit
-        && let Some(bpm) = Bpm::new(typed)
-    {
-        actions.push(command(EditorCommand::EditMusic(MusicEdit::Tempo(bpm))));
-    }
+    let typed = typed_in(&field).and_then(Bpm::new);
+    let edit = typed.map(|bpm| EditorCommand::EditMusic(MusicEdit::Tempo(bpm)));
+    one_gesture(&field, edit, actions);
     field
         .response
         .on_hover_text("Tempo of the project. Notes on the grid follow it, clips stay");
@@ -192,14 +310,9 @@ fn strength(row: &mut Ui, state: &UiState, score: &Score<'_>, actions: &mut Vec<
         .step(1.0)
         .suffix("%")
         .width(FIELD_WIDTH);
-    let availability = if score.is_locked {
-        Availability::disabled(LOCKED)
-    } else {
-        Availability::enabled()
-    };
     row.colored_label(score.config.theme.text_secondary, "Strength");
-    let field = NumberField::new(spec, value, score.config).show(row, availability);
-    if let NumberEdit::Changed(typed) = field.edit {
+    let field = NumberField::new(spec, value, score.config).show(row, score.availability());
+    let edit = typed_in(&field).map(|typed| {
         let edits = selected.iter().map(|note| NoteEdit::Change {
             note: *note,
             change: NoteChange {
@@ -207,7 +320,7 @@ fn strength(row: &mut Ui, state: &UiState, score: &Score<'_>, actions: &mut Vec<
                 ..NoteChange::default()
             },
         });
-        let edit = PatternEdit::Notes(edits.collect());
-        actions.push(command(score.edit(edit)));
-    }
+        score.edit(PatternEdit::Notes(edits.collect()))
+    });
+    one_gesture(&field, edit, actions);
 }

@@ -351,7 +351,7 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
     let limits = ClientSettings::default();
     let desk = ExportDesk::new(Box::new(runner), limits.exports_kept());
     let tools = crate::session::works::fake::tools(workshop, &desk);
-    let engine = EnginePorts::new(tools, desk, &limits);
+    let mut engine = EnginePorts::new(tools, desk, &limits);
     let actions = ProjectActions::new(
         Default::default(),
         Arc::<crate::session::project::Errands>::default(),
@@ -368,6 +368,8 @@ fn bare_kernel(project: Project, shelves_home: ShelvesHome) -> (Host, Bare) {
         program,
     )
     .unwrap();
+    // Службы ядра без рабочих только отказывают.
+    engine.start_works(&host, &limits).unwrap();
     settings.serve(&host);
     shelves_home.serve(&host);
     let bare = Bare {
