@@ -357,6 +357,9 @@ impl DraftFile {
         };
         let file = File::open(&self.draft).map_err(not_sealed)?;
         let steps = self.steps.as_ref();
+        // Вид снимают до суммы: допиши кто-нибудь файл, пока её считают, она была бы уже не о нём.
+        let look_at = |file: &File| FileLook::of(self.draft.clone(), file);
+        let look;
         let (place, sum, twin) = match &self.goal {
             Goal::Over { place, .. } => {
                 if let Ok(former) = fs::metadata(place) {
@@ -364,10 +367,12 @@ impl DraftFile {
                     take_after(&file, &former);
                 }
                 file.sync_all().map_err(not_sealed)?;
+                look = look_at(&file);
                 (place.clone(), String::new(), None)
             }
             Goal::At(place) => {
                 file.sync_all().map_err(not_sealed)?;
+                look = look_at(&file);
                 let sum = sum_of(file, steps).map_err(not_sealed)?;
                 match place {
                     Place::Exactly(place) => (place.clone(), sum, None),
@@ -384,6 +389,7 @@ impl DraftFile {
         Ok(ReadyFile {
             place,
             sum,
+            look,
             twin,
             draft: self,
         })
@@ -411,6 +417,8 @@ impl Drop for DraftFile {
 struct ReadyFile {
     place: PathBuf,
     sum: String,
+    /// Каким черновик дописали. Стал другим — кто-то пишет в него до сих пор, и сумма с именем уже врут.
+    look: FileLook,
     /// Там уже лежит такой же.
     twin: Option<FileLook>,
     draft: DraftFile,
@@ -425,12 +433,17 @@ impl Draft for ReadyFile {
         let Self {
             place,
             sum,
+            look,
             twin,
             draft,
         } = *self;
         let spot = draft.book.spot(&place);
         let _entered = spot.enter();
         let not_placed = |error: io::Error| not_written(&place, &error);
+        if !look.is_same() {
+            let why = "черновик меняли после того, как он дописан";
+            return Err(not_placed(io::Error::new(io::ErrorKind::InvalidData, why)));
+        }
         let is_by_content = match &draft.goal {
             Goal::Over { place, agreed } => return replace(&draft.draft, place, agreed),
             Goal::At(goal) => matches!(goal, Place::ByContent { .. }),

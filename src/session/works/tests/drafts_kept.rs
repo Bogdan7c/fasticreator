@@ -121,6 +121,42 @@ fn a_file_of_a_crashed_run_is_taken_ready() {
     }
 }
 
+/// Черновик дописан и закрыт, а поток кодера ещё не всё сбросил и пишет дальше. Сумма и имя такого файла уже врут, поэтому на место он не встаёт, чем бы ни должен был стать:
+/// новым файлом, файлом по содержимому или заменой прежнего.
+#[test]
+fn a_draft_written_after_it_was_sealed_takes_no_place() {
+    let refused = |outcome: Result<Placed, Refusal>, place: &Place, files: &[&str]| {
+        let Err(refusal) = outcome else {
+            panic!("недописанное встало на место");
+        };
+        assert_eq!(reason(&refusal), reasons::RESULT_NOT_STORED);
+        assert_eq!(place.files(), files);
+    };
+    let place = Place::new("still-written");
+    let book = place.book();
+    for goal in [drafts::Place::Exactly(place.piece(1)), by_content(&place)] {
+        let draft = book.draft(goal, "still", None).unwrap();
+        let path = draft.path().to_owned();
+        std::fs::write(&path, "half").unwrap();
+        let ready = draft.seal().unwrap();
+        std::fs::write(&path, "half and the rest").unwrap();
+        refused(ready.publish(), &place, &[]);
+    }
+    std::fs::write(place.piece(1), "former").unwrap();
+    let agreed = FileSeen::at(&place.piece(1)).unwrap();
+    let draft = book.draft_over(place.piece(1), agreed, None).unwrap();
+    let path = draft.path().to_owned();
+    let ready = draft.seal().unwrap();
+    std::fs::write(&path, "the rest").unwrap();
+    let outcome = drafts::publish_over(ready, || Ok(()));
+    let outcome = outcome.map_err(|why| match why {
+        kernel::NotPublished::Refused(refusal) => refusal,
+        other => panic!("{other:?}"),
+    });
+    refused(outcome, &place, &["film.1.dat"]);
+    assert_eq!(std::fs::read_to_string(place.piece(1)).unwrap(), "former");
+}
+
 /// Готовое от упавшего запуска взяли, а правку снова не приняли. Файл остаётся: может быть, его приняли ещё тогда. И взять его можно в третий раз.
 #[test]
 fn a_file_of_a_crashed_run_is_never_deleted() {
