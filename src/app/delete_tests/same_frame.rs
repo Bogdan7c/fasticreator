@@ -282,3 +282,36 @@ fn a_held_cut_does_not_queue_up() {
     assert_eq!(desk.standing(), [false, true], "не вырезан выбранный");
     assert_eq!(desk.lit(), [false, true], "щелчок всё ещё ждёт");
 }
+
+/// Повтор удерживаемой отмены возвращает клип и выбирает его. Delete, нажатый следом, ждёт, пока вернувшееся покажут.
+#[test]
+fn a_held_undo_shows_what_it_brought_back_before_delete_takes_it() {
+    let mut desk = Desk::new();
+    desk.window.press(NONE, Key::Delete);
+    let marker = EditorCommand::AddMarker { at: seconds(8.0) };
+    desk.app()
+        .apply_actions(vec![EditorAction::Command(marker)]);
+    desk.window.settle();
+    let undo = |pressed| Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::CTRL,
+    };
+    // Нажали и держат: отпускания нет.
+    let held = [Event::ModifiersChanged(Modifiers::CTRL), undo(true)];
+    desk.window.harness.input_mut().events.extend(held);
+    desk.window.harness.step();
+    // Ещё кадр без нажатий: очередь уже не помнит, что перед повтором что-то выбирали.
+    desk.window.harness.step();
+    assert_eq!(desk.markers(), 1, "первая отмена не прошла");
+
+    let repeat = [undo(true), undo(false), Event::ModifiersChanged(NONE)];
+    let events = repeat.into_iter().chain(stroke(NONE, Key::Delete));
+    desk.window.harness.input_mut().events.extend(events);
+    desk.window.harness.step();
+    assert_eq!(desk.standing(), [true, true], "стёрт раньше, чем показан");
+    desk.window.settle();
+    assert_eq!(desk.standing(), [false, true], "Delete пропал");
+}

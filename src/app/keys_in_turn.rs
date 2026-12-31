@@ -41,8 +41,8 @@ struct Turn {
 }
 
 impl Turn {
-    /// `held` — клавиши, которые уже держат: повтор удерживаемой egui отмечает позже нас, а он ничего не выбирает и не стирает.
-    /// `click_reach` — насколько указатель может отойти от щелчка и остаться в том же месте; это мера самого egui.
+    /// `held` — клавиши, которые уже держат: повтор удерживаемой egui отмечает позже нас. `click_reach` — насколько указатель может
+    /// отойти от щелчка и остаться в том же месте; это мера самого egui.
     fn of(
         events: &[Event],
         mut held: HashSet<Key>,
@@ -98,7 +98,9 @@ fn weight(event: &Event, held: &mut HashSet<Key>) -> Weight {
             held.remove(key);
             return Weight::Passes;
         }
-        if !held.insert(*key) {
+        // Повтор удерживаемой стирающей клавиши ничего не стирает. Повторы прочих исполняются: отмена возвращает и выбирает.
+        let is_repeat = !held.insert(*key);
+        if is_repeat && erases_chosen(event) {
             return Weight::Passes;
         }
     }
