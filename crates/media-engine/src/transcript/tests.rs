@@ -80,7 +80,11 @@ impl Deref for Transcriber {
 impl Drop for Transcriber {
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Release);
-        self.thread.take().unwrap().join().unwrap();
+        let ended = self.thread.take().unwrap().join();
+        // Проверка уже падает: вторая паника при уборке остановила бы весь процесс вместе с остальными проверками.
+        if !std::thread::panicking() {
+            ended.unwrap();
+        }
     }
 }
 

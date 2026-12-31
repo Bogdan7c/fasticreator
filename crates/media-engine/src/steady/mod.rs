@@ -13,7 +13,7 @@
 //! | `rim` | Края кадра, достроенные из соседних: их рисует видеокарта |
 //! | `reach` | Насколько далеко этим краям можно верить |
 //! | `record` | Замеры на диске |
-//! | `worker` | Работа в фоне и та же работа сразу, для экспорта |
+//! | `studying` | Сама работа: замер, решение и всё сразу для экспорта |
 mod edges;
 mod grid;
 #[cfg(test)]
@@ -24,19 +24,19 @@ mod record;
 mod rim;
 #[cfg(test)]
 mod rim_tests;
+mod studying;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) mod video_tests;
 mod watch;
-mod worker;
 
 pub(crate) use edges::RimFrame;
 pub use edges::{EdgePart, make_edges};
 pub(crate) use grid::{COLUMNS, MOST_BEND, ROWS};
 pub use path::{Hold, SteadyWish};
 pub(crate) use rim::MARGIN as RIM_MARGIN;
-pub use worker::{SteadyMaker, SteadyProgress, SteadyShelf, steady_known, steady_now};
+pub use studying::{Records, SteadyShelf, SteadyWatch, Studied, steady_known, steady_now};
 
 use crate::{
     time::{MediaRange, MediaTime},
@@ -44,7 +44,11 @@ use crate::{
 };
 use color::Profile;
 use grid::Bends;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    path::PathBuf,
+    sync::Arc,
+};
 
 /// Какой отрезок какого файла смотреть.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,14 +83,31 @@ pub enum SteadyBy {
 }
 
 impl SteadyBy {
-    /// О том же ли материале речь, пусть и в другом отрезке.
-    fn is_about_same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Camera(own), Self::Camera(other)) => {
-                own.source == other.source && own.profile == other.profile
+    /// Отпечаток. Два одинаковых — одно и то же движение.
+    pub fn print(&self) -> u64 {
+        let mut print = DefaultHasher::new();
+        match self {
+            Self::Camera(filmed) => filmed.note(&mut print),
+            Self::Object { aspect, frames } => {
+                aspect.to_bits().hash(&mut print);
+                for frame in frames.iter() {
+                    frame.from.ticks().hash(&mut print);
+                    frame.place.map(f64::to_bits).hash(&mut print);
+                }
             }
-            (own, other) => own == other,
         }
+        print.finish()
+    }
+}
+
+impl Filmed {
+    fn note(&self, print: &mut DefaultHasher) {
+        self.source.hash(print);
+        // Профиль знает палитра, и хеша у него нет, а слова о нём — все его числа.
+        format!("{:?}", self.profile).hash(print);
+        [self.span.start, self.span.end]
+            .map(|edge| edge.ticks())
+            .hash(print);
     }
 }
 
@@ -97,6 +118,23 @@ pub struct SteadyNeed {
     pub wish: SteadyWish,
     /// Чьими соседними кадрами закрыть края. `None` — только приближением.
     pub fill: Option<Filmed>,
+}
+
+impl SteadyNeed {
+    /// Отпечаток. Два одинаковых — один и тот же ответ.
+    pub fn print(&self) -> u64 {
+        let mut print = DefaultHasher::new();
+        self.by.print().hash(&mut print);
+        let window = match self.wish.hold {
+            Hold::Smooth { window } => Some(window.to_bits()),
+            Hold::Tripod => None,
+        };
+        (window, self.wish.most_zoom.to_bits()).hash(&mut print);
+        if let Some(fill) = &self.fill {
+            fill.note(&mut print);
+        }
+        print.finish()
+    }
 }
 
 /// Как выправлен один кадр файла. Единица длины — ширина картинки, ноль — её середина.

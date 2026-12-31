@@ -535,13 +535,15 @@ fn a_film_the_show_could_not_read_is_checked_and_mended() {
     let project = studio.bench.host.everywhere().project;
     let suspect = || {
         let is_new = films.suspect(project, VariantId::MAIN, &[studio.clip].into());
-        studio.bench.engine.afresh().look();
+        studio.bench.engine.afresh().ask_again();
         is_new
     };
     for _ in 0..3 {
         studio.makes(MakingProgress::Working(0.5));
         assert!(suspect());
         studio.is("working");
+        // О ходе говорят раньше, чем берутся за кадры.
+        studio.until("сверки", || studio.is_cutting());
         let how = studio.making.state().cutting[0].1;
         assert_eq!(how.check, Check::EveryFrame);
         assert!(!suspect(), "её уже чинят");

@@ -127,6 +127,11 @@ impl MaskMemory {
         }
     }
 
+    pub(super) fn card_is_here(&self) {
+        self.cutouts.card_is_here();
+        self.covers.card_is_here();
+    }
+
     pub(super) fn tells(&self, window: &Waker) {
         self.cutouts.tells(window.clone());
         self.covers.tells(window.clone());

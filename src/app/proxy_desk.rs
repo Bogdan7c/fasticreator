@@ -69,7 +69,7 @@ impl EditorApp {
             checks: self.originals.range(),
             shows_a_try: self.playback.document_montage().is_none(),
             // Пока ищут путь камеры, картинка ещё не окончательная.
-            is_steadying: self.playback.is_steadying(self.controller.document()),
+            is_steadying: self.playback.is_steadying(),
         };
         if self.engine_ports.ahead().preparing.meets(obstacles) {
             self.engine_ports.attention().stir();

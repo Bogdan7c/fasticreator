@@ -1,13 +1,14 @@
 #![allow(clippy::unwrap_used)]
 //! Вся стабилизация на роликах, где движение камеры известно точно: от файла до готового кадра.
-use super::{worker::measure, *};
+use super::{studying::measure, *};
 use crate::{
+    error::EngineError,
     render::{FrameRenderer, RenderPace},
     test_support::{CANVAS, clip, gpu, media, range, read_pixels, seconds, segment, timeline},
     timeline::{VisualContent, VisualStyle},
 };
 use projection::{Projection, Quad};
-use std::sync::atomic::AtomicBool;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(crate) const FRAMES: usize = 90;
 pub(crate) const RATE: f64 = 30.0;
@@ -371,72 +372,123 @@ fn an_object_can_be_held_instead_of_the_camera() {
     assert!(loose.hold_zoom().is_some() && loose.zoom() <= 1.01 * 1.0021);
 }
 
-#[test]
-fn the_window_never_waits_and_sees_the_former_answer_meanwhile() {
-    let source = film("steady-shake.mkv", 0.0, NOBODY);
-    let folder =
-        std::env::temp_dir().join(format!("fasticreator-steady-desk-{}", std::process::id()));
-    let (tell, told) = std::sync::mpsc::channel();
-    let shelf = SteadyShelf {
-        folder: folder.clone(),
-        edges: folder.join("edges"),
-        limit: 1 << 30,
-    };
-    let maker = SteadyMaker::start(gpu(), shelf, move || {
-        // Получатель уходит раньше потока: тогда говорить уже некому.
-        let _ = tell.send(());
-    })
-    .unwrap();
-    let need = |most_zoom, length: f64| SteadyNeed {
+/// Полка в своей папке: уходит вместе с проверкой.
+struct OwnShelf(SteadyShelf);
+
+impl OwnShelf {
+    fn new(name: &str) -> Self {
+        let name = format!("fasticreator-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        Self(SteadyShelf {
+            edges: folder.join("edges"),
+            folder,
+            limit: 1 << 30,
+        })
+    }
+
+    /// Сколько замеров лежит на диске.
+    fn measured(&self) -> usize {
+        std::fs::read_dir(&self.0.folder).map_or(0, Iterator::count)
+    }
+}
+
+impl Drop for OwnShelf {
+    fn drop(&mut self) {
+        // Ни одного замера могло и не быть: тогда и папки нет.
+        let _ = std::fs::remove_dir_all(&self.0.folder);
+    }
+}
+
+/// Штатив на отрезке файла, в секундах.
+fn on_tripod(source: &Path, most_zoom: f64, [start, end]: [f64; 2]) -> SteadyNeed {
+    SteadyNeed {
         by: SteadyBy::Camera(Filmed {
-            span: range(0.0, length),
-            ..filmed(source.clone())
+            span: range(start, end),
+            ..filmed(source.to_owned())
         }),
         wish: SteadyWish {
             hold: Hold::Tripod,
             most_zoom,
         },
         fill: None,
+    }
+}
+
+/// Файл смотрят один раз: ползунок, укороченный клип и следующий запуск программы берут готовый замер.
+#[test]
+fn a_file_once_studied_is_not_looked_at_again() {
+    let source = film("steady-shake.mkv", 0.0, NOBODY);
+    let shelf = OwnShelf::new("steady-once");
+    let mut records = Records::default();
+    let study = |records: &mut Records, need: &SteadyNeed| {
+        let mut looked = Vec::new();
+        let studied = records.study(&gpu(), &shelf.0, need, &mut |share| {
+            looked.push(share);
+            true
+        });
+        // Замер рассказывает о каждом кадре, а решение — только спрашивает, не пора ли бросить.
+        let is_looked = looked.iter().any(|share| *share > 0.0);
+        (studied.unwrap().steadied, is_looked)
     };
-    let first = need(1.3, 1.0);
-    assert!(maker.progress(&first).is_none());
-    maker.want(vec![first.clone()]);
-    assert!(maker.shown(&first).is_none());
-    told.recv().unwrap();
-    let ready = maker.shown(&first).unwrap();
-    assert_eq!(maker.edition(), 1);
-    assert!(matches!(
-        maker.progress(&first),
-        Some(SteadyProgress::Ready(_))
-    ));
-
-    // Клип удлинили: пока новый отрезок считается, на экране остаётся прежний ответ.
-    let longer = need(1.3, 2.0);
-    maker.want(vec![longer.clone()]);
-    let meanwhile = maker.shown(&longer).unwrap();
-    assert!(Arc::ptr_eq(&meanwhile, &ready) || maker.edition() > 1);
-    told.recv().unwrap();
-    assert!(!Arc::ptr_eq(&maker.shown(&longer).unwrap(), &ready));
-    assert!(
-        maker.progress(&first).is_none(),
-        "о прежнем больше не просят"
+    let (first, is_looked) = study(&mut records, &on_tripod(&source, 1.3, [0.0, 2.0]));
+    assert!(is_looked && shelf.measured() == 1);
+    let (tighter, is_looked) = study(&mut records, &on_tripod(&source, 1.01, [0.0, 2.0]));
+    assert!(!is_looked && tighter.zoom() < first.zoom());
+    let (_, is_looked) = study(&mut records, &on_tripod(&source, 1.3, [0.5, 1.5]));
+    assert!(!is_looked, "короткий отрезок внутри известного");
+    let (again, is_looked) = study(
+        &mut Records::default(),
+        &on_tripod(&source, 1.3, [0.0, 2.0]),
     );
+    assert!(!is_looked && again == first, "замер лежит на диске");
+    assert_eq!(shelf.measured(), 1);
+}
 
-    // Клип укоротили с обеих сторон: хватает прежнего замера, нового файла на диске нет.
-    let measured = || std::fs::read_dir(&folder).unwrap().count();
-    let before = measured();
-    let mut shorter = need(1.3, 1.5);
-    let SteadyBy::Camera(filmed) = &mut shorter.by else {
+/// Файл подменили на том же месте: прежний замер к нему не относится, даже пока он в памяти.
+#[test]
+fn another_file_at_the_same_place_is_studied_anew() {
+    let shelf = OwnShelf::new("steady-replaced");
+    std::fs::create_dir_all(&shelf.0.folder).unwrap();
+    let place = shelf.0.folder.with_extension("mkv");
+    std::fs::copy(film("steady-shake.mkv", 0.0, NOBODY), &place).unwrap();
+    let mut records = Records::default();
+    let mut study = |span| {
+        let need = on_tripod(&place, 1.5, span);
+        let studied = records.study(&gpu(), &shelf.0, &need, &mut |_| true);
+        studied.unwrap().steadied
+    };
+    let first = study([0.0, 1.0]);
+    std::fs::copy(film("steady-pan.mkv", 4.0, NOBODY), &place).unwrap();
+    let whole = study([0.0, 1.0]);
+    let part = study([0.0, 0.5]);
+    std::fs::remove_file(&place).unwrap();
+    assert_ne!(whole, first);
+    assert!(part.hold_zoom().is_some() || part.zoom() != first.zoom());
+    assert_eq!(shelf.measured(), 2);
+}
+
+/// Бросить можно и замер, и решение: ползунок двигают, клип убирают, программу закрывают.
+#[test]
+fn both_halves_of_the_work_can_be_dropped() {
+    let source = film("steady-shake.mkv", 0.0, NOBODY);
+    let shelf = OwnShelf::new("steady-dropped");
+    let mut records = Records::default();
+    // Плавный путь считают много кругов: за это время спросить успеют.
+    let need = SteadyNeed {
+        wish: SteadyWish {
+            hold: Hold::Smooth { window: 0.5 },
+            most_zoom: 1.3,
+        },
+        ..on_tripod(&source, 1.3, [0.0, 2.0])
+    };
+    let dropped = records.study(&gpu(), &shelf.0, &need, &mut |share| share < 0.5);
+    assert_eq!(dropped.err(), Some(EngineError::Cancelled));
+    assert_eq!(shelf.measured(), 0, "половину замера за целый не выдают");
+    let SteadyBy::Camera(filmed) = &need.by else {
         unreachable!("просьба о камере");
     };
-    filmed.span = range(0.5, 1.5);
-    maker.want(vec![shorter.clone()]);
-    told.recv().unwrap();
-    assert!(matches!(
-        maker.progress(&shorter),
-        Some(SteadyProgress::Ready(_))
-    ));
-    assert_eq!(measured(), before);
-    drop(maker);
-    std::fs::remove_dir_all(folder).unwrap();
+    let watch = &mut |_| true;
+    records.measure(&gpu(), &shelf.0, filmed, watch).unwrap();
+    let dropped = records.study(&gpu(), &shelf.0, &need, &mut |_| false);
+    assert_eq!(dropped.err(), Some(EngineError::Cancelled));
 }

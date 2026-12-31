@@ -120,7 +120,8 @@ pub use colour_path::{
     ColourDomain, ColourGround, ColourPath, ColourStage, ColourStep, Conversion, Development,
     Known, SourceColour, WrittenColour,
 };
-use exposure::Shutter;
+pub(crate) use exposure::BLENDS_AHEAD;
+pub(crate) use exposure::Shutter;
 use fusion::Chain;
 pub use fusion::RenderPace;
 use geometry::{MaskSpace, Placement};
@@ -128,6 +129,7 @@ pub use glance::Glance;
 use gpu::{CanvasPool, Format, Gpu, Graph, Image, Load, ShaderOrigin, Submission, Texture};
 pub use handout::{Handout, MostPoints};
 use layers::{Blending, Layer};
+pub(crate) use object_film::QUIET_NEIGHBOURS;
 use passes::{PassRequest, Passes, TRANSPARENT, canvas};
 pub(crate) use proxy::{Detail, FootageFrame, fitted};
 use readers::{OpenReader, Reading};

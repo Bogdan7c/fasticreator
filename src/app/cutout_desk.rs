@@ -92,7 +92,7 @@ impl EditorApp {
     fn take_back_cutout(&self, of: FilmOf) {
         let engine = &self.engine_ports;
         engine.objects().masks().cutouts.take_back(of);
-        engine.afresh().look();
+        engine.afresh().ask_again();
     }
 
     fn follow_awaited_cutouts(&mut self, recipe: &CutoutRecipe) {
@@ -151,7 +151,7 @@ impl EditorApp {
             .map(|films| films.suspect(project, variant, &clips))
             .contains(&true)
         {
-            self.engine_ports.afresh().look();
+            self.engine_ports.afresh().ask_again();
         }
     }
 
@@ -246,7 +246,7 @@ impl EditorApp {
         let input = CutOutInput::of(of.variant, of.clip, mask);
         let work = self.controller.order(CUT_OUT, &input);
         self.engine_ports.objects().masks().cutouts.ask_for(of);
-        self.engine_ports.afresh().look();
+        self.engine_ports.afresh().ask_again();
         self.cutouts.awaited.push(Awaited {
             of,
             work,

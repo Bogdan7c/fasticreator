@@ -308,7 +308,6 @@ impl RealPlayback {
             bridge: PlaybackBridge::new(
                 device,
                 ReadyMasks::of(objects.memory().masks(), CutoutFrames::default()),
-                Box::new(crate::engine::steady_making::fake::FakeSteadyMaking::default()),
                 Shelves::within("/nonexistent"),
                 KnownEffects::default(),
             ),
