@@ -1,16 +1,17 @@
 //! Ручки музыки руками: размер такта, имя и длина узора, имя инструмента. Перетаскивание числа — один шаг отмены, на
 //! закрытой дорожке узор только смотрят, а брошенный набор имени ничего не меняет.
 use super::{
-    editing_tests::Window,
+    editing_tests::{PRIMARY, Window},
     note_tests::{drag, window_with},
 };
 use crate::{
     editor::EditorCommand,
-    model::project::{PatternEdit, TrackKind, TrackState},
+    model::project::{MusicEdit, PatternEdit, TrackKind, TrackState},
     ui::notices,
 };
 use egui::{Key, Modifiers, PointerButton, Pos2, Vec2, accesskit::Role};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use sound::{Anchor, Beat, Meter};
 
 /// На сколько тянут число вправо: хватает, чтобы оно заметно выросло за несколько кадров.
 const PULL: Vec2 = Vec2::new(40.0, 0.0);
@@ -33,6 +34,12 @@ fn number_place(window: &Window, field: &str) -> Pos2 {
 fn pull(window: &mut Window, field: &str) {
     let from = number_place(window, field);
     drag(window, from, from + PULL);
+}
+
+/// Щелчок открывает набор числа.
+fn type_number_field(window: &mut Window, field: &str) {
+    let at = number_place(window, field);
+    window.click_at(at, PRIMARY, Modifiers::NONE);
 }
 
 fn undo(window: &mut Window) {
@@ -247,6 +254,30 @@ fn a_new_renaming_does_not_remember_the_typing_of_the_last() {
     window.press(Modifiers::NONE, Key::Escape);
     begin_renaming(&mut window);
     window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::Z);
+    window.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(pattern(&mut window), before);
+}
+
+/// Узор в четыре четверти при размере 3/4 показан округлённым: подтверждение без набора его не трогает.
+#[test]
+fn enter_on_an_untouched_length_keeps_every_quarter() {
+    let mut window = window_with("Bell");
+    let clips = window.clips(TrackKind::Audio);
+    let performance = clips.iter().find_map(|clip| clip.performance());
+    let (id, _) = performance.unwrap().pattern().unwrap();
+    let four = Anchor::Beat(Beat::new(4, 0, 1));
+    window.app().apply_command(EditorCommand::EditPattern {
+        pattern: id,
+        edit: PatternEdit::SetLength(four),
+    });
+    let meter = Meter::new(3, 4).unwrap();
+    window
+        .app()
+        .apply_command(EditorCommand::EditMusic(MusicEdit::Meter(meter)));
+    window.settle();
+    let before = pattern(&mut window);
+    open_menu(&mut window, "Pattern name");
+    type_number_field(&mut window, "Pattern length");
     window.press(Modifiers::NONE, Key::Enter);
     assert_eq!(pattern(&mut window), before);
 }

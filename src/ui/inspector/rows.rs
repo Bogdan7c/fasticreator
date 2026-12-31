@@ -480,7 +480,10 @@ pub(super) fn number_row_on(
         // 80,33 % между ключевыми кадрами само превращалось бы в новый ключ «80 %».
         let value = number_value(&current)
             .filter(|_| edited)
-            .map(|value| number_spec.normalize_value(value) as f32)
+            .map(|value| match edited_with {
+                NumberEditor::Slider => number_spec.snap_to_step(value) as f32,
+                NumberEditor::Field => number_spec.normalize_value(value) as f32,
+            })
             .filter(|next| original != Some(*next));
         NumberRow {
             value,
