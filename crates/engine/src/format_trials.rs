@@ -12,8 +12,9 @@ use std::{
 };
 
 const FOLDER: &str = "video-formats";
-/// Растёт, когда прежние замеры больше нельзя сравнивать с новыми.
-const VERSION: u32 = 1;
+/// Растёт, когда прежние замеры больше нельзя сравнивать с новыми. Во второй версии приговор выносит только тот, кто видел отказ кодера: раньше негодным называли и
+/// формат, проба которого сорвалась на полном диске или замолчала, и такие записи пробуют заново.
+const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +22,15 @@ pub enum Verdict {
     Works(FilmTrial),
     /// Видеокарта с форматом не справилась.
     Fails,
+}
+
+/// Проба, которая сорвалась: помощник погиб или замолчал, диск полон. На диск это не ложится и забывается с новой пробой или с перезапуском.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Broken {
+    /// О формате она не сказала ничего, и ему верят, как непробованному.
+    SaysNothing,
+    /// Незадолго до неё этим форматом не вышла и настоящая запись. Кто виноват, неизвестно, но сама собой программа возьмёт пока другой.
+    AfterLostFilm,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -35,11 +45,28 @@ struct Record {
 pub struct FormatTrials {
     folder: Arc<Path>,
     card: Arc<str>,
-    known: Arc<Mutex<Verdicts>>,
+    known: Arc<Mutex<PerFormat>>,
 }
 
-/// В порядке [`FilmFormat::ALL`]. `None` — ещё не пробовали.
-type Verdicts = [Option<Verdict>; FilmFormat::ALL.len()];
+/// В порядке [`FilmFormat::ALL`].
+type PerFormat = [Known; FilmFormat::ALL.len()];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Known {
+    /// `None` — ещё не пробовали.
+    verdict: Option<Verdict>,
+    /// Чем сорвалась последняя проба.
+    broken: Option<Broken>,
+}
+
+impl From<Option<Verdict>> for Known {
+    fn from(verdict: Option<Verdict>) -> Self {
+        Self {
+            verdict,
+            broken: None,
+        }
+    }
+}
 
 /// Об одной ли видеокарте говорят и одно ли и то же.
 impl PartialEq for FormatTrials {
@@ -60,7 +87,7 @@ impl FormatTrials {
     }
 
     pub fn within(folder: PathBuf, card: &str) -> Self {
-        let known = FilmFormat::ALL.map(|format| read(&folder, card, format));
+        let known = FilmFormat::ALL.map(|format| read(&folder, card, format).into());
         Self {
             folder: folder.into(),
             card: card.into(),
@@ -73,31 +100,53 @@ impl FormatTrials {
         &self.card
     }
 
-    fn known(&self) -> MutexGuard<'_, Verdicts> {
+    fn known(&self) -> MutexGuard<'_, PerFormat> {
         // Запись одного ответа неделима.
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn of(&self, format: FilmFormat) -> Option<Verdict> {
-        self.known()[place(format)]
+        self.known()[place(format)].verdict
+    }
+
+    /// Сорвалась ли последняя проба этого формата. `None` — она что-то ответила, или пробы не было.
+    pub fn broken(&self, format: FilmFormat) -> Option<Broken> {
+        self.known()[place(format)].broken
+    }
+
+    /// Проба сорвалась. Прежний ответ, если он был, остаётся в силе.
+    pub fn broke(&self, format: FilmFormat, how: Broken) {
+        self.known()[place(format)].broken = Some(how);
     }
 
     /// Ни один формат ещё не пробовали.
     pub fn is_blank(&self) -> bool {
-        self.known().iter().all(Option::is_none)
+        self.known().iter().all(|own| own.verdict.is_none())
     }
 
     /// Первый формат, который не подвёл. Непробованному верим.
     pub fn best(&self) -> FilmFormat {
-        let fits = |format: &FilmFormat| self.of(*format) != Some(Verdict::Fails);
-        // Подвели все: значит, дело не в формате, и причину назовёт сама работа.
-        FilmFormat::ALL.into_iter().find(fits).unwrap_or_default()
+        let known = *self.known();
+        let first = |fits: &dyn Fn(Known) -> bool| {
+            let mut all = FilmFormat::ALL.into_iter();
+            all.find(|format| fits(known[place(*format)]))
+        };
+        let may_fit = |own: Known| own.verdict != Some(Verdict::Fails);
+        first(&|own| may_fit(own) && own.broken != Some(Broken::AfterLostFilm))
+            .or_else(|| first(&may_fit))
+            // Подвели все: значит, дело не в формате, и причину назовёт сама работа.
+            .unwrap_or_default()
     }
 
-    /// Запоминает итог и здесь, и на диске.
+    /// Запоминает итог и здесь, и на диске. Ошибка — на диск он не лёг, и другие программы его не увидят.
+    pub fn record(&self, format: FilmFormat, verdict: Verdict) -> io::Result<()> {
+        self.known()[place(format)] = Some(verdict).into();
+        self.write(format, verdict)
+    }
+
+    /// То же, когда ответа на диске никто не ждёт.
     pub fn remember(&self, format: FilmFormat, verdict: Verdict) {
-        self.known()[place(format)] = Some(verdict);
-        if let Err(error) = self.write(format, verdict) {
+        if let Err(error) = self.record(format, verdict) {
             // До перезапуска итог всё равно известен.
             eprintln!("Замер формата {} не записан: {error}", format.key());
         }
@@ -107,7 +156,7 @@ impl FormatTrials {
     pub fn refresh(&self, format: FilmFormat) {
         // Диск читают без замка: окно спрашивает таблицу в каждом кадре.
         let verdict = read(&self.folder, &self.card, format);
-        self.known()[place(format)] = verdict;
+        self.known()[place(format)] = verdict.into();
     }
 
     fn write(&self, format: FilmFormat, verdict: Verdict) -> io::Result<()> {
@@ -177,6 +226,47 @@ mod tests {
         assert!(open("GeForce").is_blank());
         fs::write(file(&home.path().join("trials"), FilmFormat::Av1), "{").unwrap();
         assert_eq!(open("Radeon").of(FilmFormat::Av1), None);
+    }
+
+    /// Сорванная проба — не приговор: на диск она не ложится. Но если ею проверяли запись, которая уже не вышла, сама собой программа берёт другой формат, пока не попробует
+    /// снова.
+    #[test]
+    fn a_broken_trial_is_not_a_verdict() {
+        let home = TempDir::new("format-trials-broken");
+        let open = || FormatTrials::within(home.path().to_owned(), "card");
+        let trials = open();
+        trials.broke(FilmFormat::Hevc, Broken::SaysNothing);
+        assert_eq!(trials.best(), FilmFormat::Hevc);
+        trials.broke(FilmFormat::Hevc, Broken::AfterLostFilm);
+        assert_eq!(trials.of(FilmFormat::Hevc), None);
+        assert_ne!(trials.best(), FilmFormat::Hevc);
+        assert_eq!(open().best(), FilmFormat::Hevc, "до перезапуска");
+        assert_eq!(open().broken(FilmFormat::Hevc), None);
+        trials.remember(FilmFormat::Hevc, Verdict::Works(TRIAL));
+        assert_eq!(trials.best(), FilmFormat::Hevc);
+        // Сорвалось всё, кроме негодного: негодный всё равно не берут.
+        trials.remember(FilmFormat::Hevc, Verdict::Fails);
+        for format in FilmFormat::ALL {
+            trials.broke(format, Broken::AfterLostFilm);
+        }
+        let best = trials.best();
+        assert_ne!(best, FilmFormat::Hevc);
+        assert_eq!(trials.of(best), None);
+    }
+
+    /// Прежние версии называли негодным и формат, проба которого просто сорвалась. Такому приговору не верят: формат пробуют заново.
+    #[test]
+    fn a_verdict_of_an_older_version_does_not_bind() {
+        let home = TempDir::new("format-trials-old");
+        let old = r#"{"version":1,"card":"card","verdict":"fails"}"#;
+        fs::write(file(home.path(), FilmFormat::Hevc), old).unwrap();
+        let trials = FormatTrials::within(home.path().to_owned(), "card");
+        assert_eq!(trials.of(FilmFormat::Hevc), None);
+        assert_eq!(trials.best(), FilmFormat::Hevc);
+        let now = old.replace("\"version\":1", &format!("\"version\":{VERSION}"));
+        fs::write(file(home.path(), FilmFormat::Hevc), now).unwrap();
+        trials.refresh(FilmFormat::Hevc);
+        assert_eq!(trials.of(FilmFormat::Hevc), Some(Verdict::Fails));
     }
 
     #[test]

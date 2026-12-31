@@ -8,6 +8,7 @@ pub mod audio;
 pub mod cleaning;
 pub mod color_range;
 pub mod copies;
+mod course;
 pub mod cutouts;
 mod decode;
 pub mod denoise;

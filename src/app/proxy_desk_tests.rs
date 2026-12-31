@@ -12,6 +12,7 @@ use crate::{
         ahead::CardNotes,
         file_paces::{FileNote, FilePaces},
         format_trials::FormatTrials,
+        recipe_check::{self, Answer},
     },
     media::{MediaIntent, MediaService, MockMediaProvider, MockScenario, capability::MediaFeature},
     model::time::Time,
@@ -355,7 +356,23 @@ fn the_page_changes_the_format_and_tries_it() {
         other => panic!("{other:?}"),
     };
     assert_eq!(Some(recipe.coder.clone()), coder);
-    bench.end(Err(Stop::from("no such profile".to_owned())));
+    // Помощник погиб. Негодной запись не названа, а что случилось, человек видит.
+    bench.end(Err(Stop::from("It died".to_owned())));
+    bench.until("конца пробы", |bench| {
+        !bench.window.app().awaits_trials()
+    });
+    bench
+        .window
+        .harness
+        .get_by_label_contains("The check did not finish");
+    bench.window.click("Check on this computer");
+    bench.until("второй пробы", |bench| {
+        bench.maker().is_busy && matches!(bench.last(), Some(CacheTask::Check { .. }))
+    });
+    // Теперь отказал кодер: ответ помощник оставил на диске.
+    let unfit = Answer::Unfit("no such profile".to_owned().into());
+    recipe_check::keep(&recipe, unfit).unwrap();
+    bench.end(Ok(()));
     bench.until("ответа", |bench| !bench.window.app().awaits_trials());
     bench
         .window
