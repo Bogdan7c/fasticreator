@@ -1,7 +1,7 @@
 //! Чтение `tracking.path`: где предмет был на кадрах, которые уже просмотрели, и насколько этому можно верить.
 //!
 //! В события путь не кладут: он большой и растёт много раз в секунду. Программа спрашивает, когда ей удобно, и называет, сколько находок у неё уже есть.
-use super::known_paths::KnownPaths;
+use super::known_paths::{KnownPaths, Seeker};
 use crate::{engine::ports::input, session::works::craft::Telling};
 use kernel::{Reading, ReadingAsked, reasons};
 use operations::wire::{Wire as _, tracking::PathPoint};
@@ -18,7 +18,7 @@ const POINTS_AT_MOST: usize = 2_000;
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PathInput {
-    /// Работа, которая ищет.
+    /// Работа, которая ищет в этой ветке.
     job: JobId,
     /// Сколько находок у вас уже есть: `next` прошлого ответа. Не названо — с начала.
     #[serde(default)]
@@ -43,18 +43,22 @@ pub(super) fn described() -> Telling {
         input: input::schema_of::<PathInput>(),
         output: input::schema_of::<PathAnswer>(),
         rights: &[Right::ReadProject],
-        acts_on: ActsOn::Whole,
+        acts_on: ActsOn::OneVariant,
         refusals: &[reasons::TRACKING_NOT_SEARCHING],
     }
 }
 
 pub(super) fn read(asked: &ReadingAsked<'_>, known: &KnownPaths) -> Result<Reading, Refusal> {
     let PathInput { job, from } = input::read(asked.input)?;
-    let found = known.found_by(job, from, POINTS_AT_MOST).ok_or_else(|| {
-        let refusal = Refusal::new(RefusalCode::NotFound);
-        let refusal = refusal.because(reasons::TRACKING_NOT_SEARCHING);
-        refusal.with("job", job.0)
-    })?;
+    let variant = asked.frozen.variant;
+    let seeker = Seeker { job, variant };
+    let found = known
+        .found_by(seeker, from, POINTS_AT_MOST)
+        .ok_or_else(|| {
+            let refusal = Refusal::new(RefusalCode::NotFound);
+            let refusal = refusal.because(reasons::TRACKING_NOT_SEARCHING);
+            refusal.with("job", job.0)
+        })?;
     let points: Vec<_> = found.points.iter().map(PathPoint::write).collect();
     let answer = PathAnswer {
         next: from.min(found.count) + points.len(),

@@ -5,6 +5,7 @@
 
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
 use crate::model::knowledge::KnownProject;
+use crate::widgets::clicks::is_double_click;
 use egui::{
     Align2, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
     WidgetInfo, WidgetType,
@@ -321,7 +322,7 @@ pub(super) fn show(
     // Двойной щелчок по титру — печатать прямо в кадре. Первые нажатия ещё двигают клип, но
     // без движения мыши правок от них нет.
     if response.contains_pointer()
-        && ui.input(|input| input.pointer.button_double_clicked(PointerButton::Primary))
+        && is_double_click(ui.ctx(), PointerButton::Primary)
         && let Some(pointer) = response.ctx.pointer_interact_pos()
         && title_canvas::start(
             ui,

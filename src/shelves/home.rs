@@ -90,7 +90,7 @@ struct Known {
     /// Когда каждую вещь меняли в последний раз, в том числе убранные.
     changed_at: BTreeMap<(ShelfName, ShelfItem), u64>,
     troubles: BTreeMap<ShelfName, Trouble>,
-    asked: VecDeque<(Ticket, Order)>,
+    asked: VecDeque<(Ticket, Cause, Order)>,
     answers: VecDeque<(Ticket, Result<Done, NotDone>)>,
     last_ticket: u64,
     /// Сколько просьб исполняют прямо сейчас.
@@ -105,6 +105,30 @@ struct Known {
 struct Trouble {
     about: NotDone,
     is_told: bool,
+}
+
+/// Кому приписать перемены, замеченные на полке.
+#[derive(Clone, Copy)]
+enum Credit<'a> {
+    /// Всё замеченное — одна причина: сторож смотрит сам от ядра, а файл списка читают, правят и пишут под одним замком.
+    Whole(&'a Cause),
+    /// Просьбе достаётся только то, что положила или убрала она сама. Прочее с этой и соседней полки заметили попутно: его
+    /// сделал кто-то другой, и подписывает это ядро.
+    Only(&'a Cause, ShelfName, &'a [ShelfItem]),
+}
+
+impl Credit<'_> {
+    /// Перемены полки по причинам. Чужое идёт первым: так последняя версия — та, что досталась самой просьбе.
+    fn split(self, shelf: ShelfName, changed: Vec<ShelfItem>) -> [(Cause, Vec<ShelfItem>); 2] {
+        match self {
+            Self::Whole(cause) => [(Cause::kernel(), Vec::new()), (cause.clone(), changed)],
+            Self::Only(cause, own_shelf, own) => {
+                let is_own = |item: &ShelfItem| shelf == own_shelf && own.contains(item);
+                let (own, noticed): (Vec<_>, Vec<_>) = changed.into_iter().partition(is_own);
+                [(Cause::kernel(), noticed), (cause.clone(), own)]
+            }
+        }
+    }
 }
 
 /// Снимок одной версии.
@@ -224,11 +248,12 @@ impl ShelvesHome {
     }
 
     /// Просьба окна. Исполнят её руки хозяина, а ответ с этим номером отдаст [`take_answer`](Self::take_answer).
-    pub fn ask_as_owner(&self, order: impl Into<Order>) -> Ticket {
+    /// `cause` — подпись окна: о перемене на полке клиенты услышат с ней, как о просьбе чужой программы.
+    pub fn ask_as_owner(&self, cause: Cause, order: impl Into<Order>) -> Ticket {
         let mut known = self.known();
         known.last_ticket += 1;
         let ticket = Ticket(known.last_ticket);
-        known.asked.push_back((ticket, order.into()));
+        known.asked.push_back((ticket, cause, order.into()));
         self.0.bell.notify_all();
         ticket
     }
@@ -280,17 +305,16 @@ impl ShelvesHome {
     pub fn do_asked(&self) -> bool {
         let mut has_worked = false;
         loop {
-            let (ticket, order, _work) = {
+            let (ticket, cause, order, _work) = {
                 let mut known = self.known();
-                let Some((ticket, order)) = known.asked.pop_front() else {
+                let Some((ticket, cause, order)) = known.asked.pop_front() else {
                     return has_worked;
                 };
                 known.at_work += 1;
-                (ticket, order, AtWork(self))
+                (ticket, cause, order, AtWork(self))
             };
-            // Для клиентов владелец полок — само ядро: чьей рукой он их меняет, им знать незачем.
             // Сорвалась одна просьба — остальные ждать из-за неё вечно не должны, а просивший обязан об этом узнать.
-            let done = survived(|| self.carry_out(order, Cause::kernel()));
+            let done = survived(|| self.carry_out(order, cause));
             let done = done.unwrap_or(Err(NotDone::Broken));
             self.known().answers.push_back((ticket, done));
             self.call();
@@ -337,7 +361,7 @@ impl ShelvesHome {
         &self,
         shelf: ShelfName,
         index: Index,
-        cause: &Cause,
+        credit: Credit<'_>,
         show: impl FnOnce(&mut Contents),
     ) -> u64 {
         let mut known = self.known();
@@ -357,7 +381,11 @@ impl ShelvesHome {
         known.troubles.remove(&shelf);
         show(&mut known.contents);
         known.turn += 1;
-        if !is_first && !changed.is_empty() {
+        let told = if is_first { Vec::new() } else { changed };
+        for (cause, changed) in credit.split(shelf, told) {
+            if changed.is_empty() {
+                continue;
+            }
             known.version += 1;
             let version = known.version;
             let stamps = changed.iter().map(|item| ((shelf, item.clone()), version));
@@ -367,7 +395,7 @@ impl ShelvesHome {
                 shelf,
                 items: (changed.len() <= MOST_TOLD).then_some(changed),
             };
-            known.news.push_back(kernel::News::new(cause.clone(), body));
+            known.news.push_back(kernel::News::new(cause, body));
         }
         let version = known.version;
         drop(known);

@@ -206,8 +206,6 @@ impl Story {
 
     /// Момент настенными часами, в миллисекундах от 1970 года. Известен у прочитанного с диска и из пакета.
     pub fn unix_milliseconds(&self, moment: Moment) -> Option<i64> {
-        let opening = self.opening?;
-        let passed = moment.nanoseconds() - opening.moment.nanoseconds();
-        Some(opening.unix_milliseconds + passed / 1_000_000)
+        Some(self.opening?.unix_milliseconds_of(moment))
     }
 }

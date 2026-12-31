@@ -1,12 +1,21 @@
 //! Числа, которые видеокарта ещё считает.
 use crate::error::Result;
 use gpu::{Download, Gpu, Submission};
+use std::time::Duration;
 
-/// Спрашивает видеокарту и читает ответ, если он готов.
-type Question<T> = Box<dyn Fn() -> Result<Option<T>> + Send>;
+/// Дольше видеокарта один кадр не считает: значит, она не отвечает вовсе. Не настройка: это не скорость, а признак беды.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Как прочитать числа из байтов видеокарты.
+type Reading<T> = Box<dyn Fn(&[u8]) -> T + Send>;
 
 /// Ответ придёт через кадр-другой. Поток окна спрашивает и никогда не ждёт.
-pub struct Pending<T>(Question<T>);
+pub struct Pending<T> {
+    gpu: Gpu,
+    numbers: Download,
+    submission: Submission,
+    read: Reading<T>,
+}
 
 impl<T> Pending<T> {
     pub(super) fn new(
@@ -15,15 +24,24 @@ impl<T> Pending<T> {
         submission: Submission,
         read: impl Fn(&[u8]) -> T + Send + 'static,
     ) -> Self {
-        Self(Box::new(move || {
-            let bytes = numbers.read_if_ready(&gpu, submission)?;
-            Ok(bytes.map(&read))
-        }))
+        Self {
+            gpu,
+            numbers,
+            submission,
+            read: Box::new(read),
+        }
     }
 
     /// `None` — видеокарта ещё не дошла.
     pub fn poll(&self) -> Result<Option<T>> {
-        (self.0)()
+        let bytes = self.numbers.read_if_ready(&self.gpu, self.submission)?;
+        Ok(bytes.map(&self.read))
+    }
+
+    /// Ждёт ответа. Потоку окна так нельзя.
+    pub fn wait(&self) -> Result<T> {
+        let bytes = self.numbers.read(&self.gpu, self.submission, PATIENCE)?;
+        Ok((self.read)(bytes))
     }
 }
 

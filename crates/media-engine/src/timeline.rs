@@ -24,6 +24,7 @@ mod reckoning;
 mod retouch;
 mod shape;
 mod shutter;
+mod sights;
 mod sound;
 mod tape;
 mod text;
@@ -70,13 +71,14 @@ pub use posture::{
     Bearer, Beyond, BodyRecords, BodyUnits, Breakable, Mesh, MeshPlace, Posture, SHARD_RECORDS,
     Skeleton, SkeletonPlan, Tear,
 };
-pub use reckoning::Reckoning;
+pub use reckoning::{Echo, Leaning, Reckoning, Ringing, RingsFor};
 pub use retouch::{Retouch, RetouchMark, RetouchShelves};
 pub use shape::{
     GradientCourse, LineCap, LineDashes, LineInk, LineJoin, LineSide, LineTip, ShapeContent,
     ShapeFigure, ShapeInk, ShapeLine, ShapeLook, ShapeSource, ShapeTrack, TrackKnot,
 };
 pub use shutter::{LayerShutter, MOST_SAMPLES};
+pub use sights::TrackSights;
 pub use sound::{AudioTrack, Balance, MasterOutput};
 pub use tape::{TapeKeeper, TapePiece};
 pub use text::{
@@ -156,14 +158,22 @@ pub struct Timeline {
     pub audio_clips: Vec<AudioClip>,
     /// Слои звуковых эффектов; на одной высоте следующий ложится поверх предыдущего.
     pub audio_layers: Vec<AudioLayer>,
-    /// Расчёт, от которого зависит картинка. `None` — она известна сразу вся.
-    pub reckoning: Option<Arc<dyn Reckoning>>,
+    /// Звуки, которые рождаются ударами. Самих ударов здесь ещё может и не быть.
+    pub echoes: Vec<Echo>,
 }
 
 impl Timeline {
     /// Есть ли чему звучать. Тише ли оно слышимого, здесь не спрашивают.
     pub fn has_sound(&self) -> bool {
         !self.audio_clips.is_empty()
+    }
+
+    /// Слышно ли то, что стоит на этой высоте. Заглушённая дорожка из монтажа не уходит: иначе её было бы не выключить плавно. Звук без
+    /// дорожки звучит как есть.
+    pub fn is_heard_at(&self, height: usize) -> bool {
+        let mut tracks = self.audio_tracks.iter();
+        let track = tracks.find(|track| track.height == height);
+        track.is_none_or(|track| track.gain > 0.0)
     }
 
     /// Момент этого монтажа, который показывает клип снаружи. `is_within` — идёт ли сейчас сам клип: переход
@@ -181,19 +191,8 @@ impl Timeline {
 pub struct VisualTrack {
     pub clips: Vec<VisualClip>,
     pub transitions: Vec<Transition>,
-}
-
-impl VisualTrack {
-    /// Когда клип виден, считая переходы, которые заглядывают за его края.
-    pub(crate) fn seen_range(&self, clip: &VisualClip) -> MediaRange {
-        let transitions = self.transitions.iter();
-        let own =
-            transitions.filter(|transition| transition.sides.clips().contains(&Some(clip.id)));
-        own.fold(clip.range, |seen, transition| {
-            let MediaRange { start, end } = transition.range;
-            MediaRange::new(seen.start.min(start), seen.end.max(end))
-        })
-    }
+    /// Что в ней когда видно. Заполняет это она сама, с первым вопросом.
+    pub sights: TrackSights,
 }
 
 /// Клип на видимой дорожке.
@@ -224,6 +223,8 @@ pub struct VisualClip {
     pub blend: BlendMode,
     /// Смаз слоя, который движется. `None` — смаз выключен или двигаться слою нечем.
     pub shutter: Option<LayerShutter>,
+    /// Расчёт, без которого клип не нарисовать: падает он сам или то, за чем он едет. `None` — клип известен сразу весь.
+    pub reckoning: Option<Arc<dyn Reckoning>>,
 }
 
 #[derive(Clone, Debug)]

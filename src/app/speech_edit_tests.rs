@@ -17,12 +17,12 @@ use egui_kittest::kittest::Queryable as _;
 use media_engine::transcript::SpeechProgress;
 use model_store::Presence;
 
-const FIRST: &str = "раз два три четыре";
+pub(super) const FIRST: &str = "раз два три четыре";
 const SECOND: &str = "пять шесть";
 
 /// Окно, где речь услышана: слова первой фразы по полсекунды с первой секунды, второй — по
 /// секунде с пятой. Пауз между словами нет.
-fn heard() -> Window {
+pub(super) fn heard() -> Window {
     let (mut window, speech, _) = window(Presence::Ready);
     window.click("Transcribe");
     say(&speech, &[(FIRST, 1.0), (SECOND, 5.0)]);
@@ -32,7 +32,7 @@ fn heard() -> Window {
 }
 
 /// Где на экране середина слова `word` во фразе `line`.
-fn place_of(window: &Window, line: &str, word: &str) -> Pos2 {
+pub(super) fn place_of(window: &Window, line: &str, word: &str) -> Pos2 {
     // Готовый субтитр подписан тем же текстом, но стоит правее, на таймлайне.
     let rows = window.harness.get_all_by_label(line).map(|row| row.rect());
     let row = rows.min_by(|one, other| one.left().total_cmp(&other.left()));
@@ -163,6 +163,8 @@ fn a_blade_cut_is_crossed_out_and_can_be_restored() {
     }
     let middle = window.video(1);
     window.app().state.select_clip(middle);
+    // Удаляют только то, что уже показали выбранным.
+    window.settle();
     window
         .app()
         .delete_chosen(crate::model::project::GapPolicy::Close);

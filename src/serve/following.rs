@@ -7,7 +7,9 @@ use crate::{
     black_box::BlackBox,
     session::{door::DoorDesk, project::Scribe},
     terminal::say,
-    workspace::{SettingsHome, WorkspaceSettings, complaint_line, usual_diagnostics_folder},
+    workspace::{
+        SettingsHome, WorkspaceSettings, complaint_line, facts_for_report, usual_diagnostics_folder,
+    },
 };
 use channel::LocalChannel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,6 +28,7 @@ impl Obeys {
         let recorder = settings.black_box.recorder(usual_diagnostics_folder());
         if let Some(black_box) = &mut self.black_box {
             black_box.apply(recorder);
+            black_box.describe_settings(facts_for_report(settings));
         }
         if let Some(desk) = &self.door {
             let door = channels(&settings.door, LocalChannel::OF_THIS_SYSTEM);

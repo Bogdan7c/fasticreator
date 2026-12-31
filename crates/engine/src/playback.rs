@@ -6,12 +6,17 @@ use gpu::Texture;
 use media_engine::{
     Gpu,
     audio::SoundLevels,
-    playback::{PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, Player, ViewTag, Wake},
+    playback::{
+        PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, Player, SourcesChange, ViewTag,
+        Wake,
+    },
     render::LayerIssue,
+    snaps::FrameSnaps,
+    stacks::Lack,
     time::MediaTime,
     timeline::{AfterEnd, AudioFormat, MasterOutput, PixelSize, Timeline},
 };
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 use trace::FrameTrace;
 
 /// Кадр, готовый к показу.
@@ -22,10 +27,14 @@ pub struct DeviceFrame {
     pub issues: Vec<LayerIssue>,
     /// Картинка облегчена: по лёгким копиям или по готовым кадрам мельче экрана.
     pub is_rough: bool,
+    /// Чего не хватило этому самому кадру. Он таким и останется, даже если недостающее уже готово.
+    pub lacking: BTreeSet<Lack>,
     /// Другие виды этого же кадра.
     pub views: Vec<(ViewTag, Texture)>,
     /// Откуда кадр: по этой метке показ в окне находит в журнале план и правку.
     pub trace: FrameTrace,
+    /// Снимки кадра изнутри, если чёрный ящик их просил. Отдают их ему, когда кадр ушёл на экран.
+    pub snaps: Option<Arc<FrameSnaps>>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,8 +63,8 @@ pub trait PlaybackDevice {
     fn pause(&mut self);
     fn seek(&mut self, at: MediaTime);
     fn set_muted(&mut self, muted: bool);
-    /// Откуда брать картинку.
-    fn draw_from(&mut self, sources: PictureSources);
+    /// Откуда брать картинку. Отвечает, соберут ли заново уже нарисованное.
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange;
     /// Где плейхед прямо сейчас; готовый кадр при этом не забирается.
     fn poll_position(&mut self) -> MediaTime;
     fn poll(&mut self) -> DeviceStatus;
@@ -93,7 +102,7 @@ pub(crate) fn empty_timeline() -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
-        reckoning: None,
+        echoes: Vec::new(),
     }
 }
 
@@ -133,8 +142,8 @@ impl PlaybackDevice for EnginePlayback {
         self.0.set_muted(muted);
     }
 
-    fn draw_from(&mut self, sources: PictureSources) {
-        self.0.draw_from(sources);
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
+        self.0.draw_from(sources)
     }
 
     fn poll_position(&mut self) -> MediaTime {
@@ -156,8 +165,10 @@ impl PlaybackDevice for EnginePlayback {
                 at: frame.at,
                 issues: frame.issues,
                 is_rough: frame.is_rough,
+                lacking: frame.lacking,
                 views: frame.views,
                 trace: frame.trace,
+                snaps: frame.snaps,
             }),
             levels: status.levels,
             sound_issues: status.sound_issues,

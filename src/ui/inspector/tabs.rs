@@ -2,12 +2,13 @@
 //!
 //! Строка вкладок стоит над прокруткой: до неё не нужно возвращаться с середины длинного списка.
 
+use super::InspectorPage;
 use super::selection_view::InspectorSelection;
-use super::{InspectorPage, anchor};
 use crate::config::AppConfig;
 use crate::model::effects::EffectTarget;
 use crate::model::physics::{MatterKind, Physics};
 use crate::model::project::Clip;
+use crate::ui::anchor;
 use crate::widgets::segmented::segmented;
 use egui::{Context, Margin, ScrollArea, Ui};
 
@@ -175,11 +176,14 @@ pub(super) fn scrolled<R>(
         // Панель задаёт ширину, прокручивается только высота.
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let top = ui.cursor().top();
+            let start = ui.cursor().min;
             let frame = egui::Frame::new().inner_margin(BODY_MARGIN);
-            (top, frame.show(ui, add).inner)
+            let answer = frame.show(ui, add).inner;
+            anchor::end(ui.ctx());
+            (start, answer)
         });
-    let (content_top, answer) = area.inner;
-    anchor::hold(ui, area.id, content_top, area.inner_rect);
+    let (start, answer) = area.inner;
+    let content = egui::Rect::from_min_size(start, area.content_size);
+    anchor::hold_pressed(ui, area.id, content, area.inner_rect);
     answer
 }

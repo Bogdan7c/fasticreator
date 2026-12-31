@@ -24,13 +24,13 @@ use std::{
 
 const CITIES: &str = "City;People\nKyiv;2 950 000\nLviv;717 000\n";
 
-struct Studio {
-    window: Window,
+pub(super) struct Studio {
+    pub(super) window: Window,
     folder: TempDir,
 }
 
 impl Studio {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut window = Window::new();
         window.harness.set_size(Vec2::new(1700.0, 1000.0));
         window.app().config.background.table_check_interval = Duration::from_millis(5);
@@ -46,7 +46,7 @@ impl Studio {
         self.folder.file("cities.csv")
     }
 
-    fn write(&self, content: &str) {
+    pub(super) fn write(&self, content: &str) {
         std::fs::write(self.file(), content).unwrap();
     }
 
@@ -60,7 +60,7 @@ impl Studio {
         self.window.settle();
     }
 
-    fn import(&mut self) {
+    pub(super) fn import(&mut self) {
         let file = self.file();
         self.window.app().import_files(&[file]);
         self.wait("таблица", |studio| studio.tables().count() == 1);
@@ -70,7 +70,7 @@ impl Studio {
         self.window.harness.state().document().tables().iter()
     }
 
-    fn rows(&self) -> Vec<String> {
+    pub(super) fn rows(&self) -> Vec<String> {
         let table = self.tables().next().unwrap();
         let rows = std::iter::once(table.sheet().columns())
             .chain(table.sheet().rows().iter().map(Vec::as_slice));
@@ -90,7 +90,7 @@ impl Studio {
         self.window.settle();
     }
 
-    fn stop_following(&mut self) {
+    pub(super) fn stop_following(&mut self) {
         self.window.click_control("Follow the file");
     }
 }

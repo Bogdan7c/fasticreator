@@ -9,7 +9,10 @@ use super::{
     matter::PourView,
     rig::{Layout, Owner},
 };
-use crate::{model::time::Time, plan::World};
+use crate::{
+    model::{physics::Basis, time::Time},
+    plan::World,
+};
 use media_engine::timeline::{
     BodyRecords, BodyUnits, GasFlow, MatterFlow, Posture, TapePiece, WaveFlow,
 };
@@ -51,12 +54,16 @@ pub(super) struct Progress {
     is_over: bool,
     /// Куски ленты, которые выбросили, а теперь без них не обойтись.
     wanted: BTreeSet<usize>,
-    /// Пересчитать выброшенное не вышло: ждать его нельзя.
-    is_broken: bool,
+    /// Расчёт сорвался: ни новых шагов, ни выброшенных кусков ждать нельзя. Здесь номер сбоя.
+    broken: Option<u64>,
+    /// Сбой прежнего расчёта, в котором для физики всё было так же. Сорвётся и этот — сбой не новый.
+    repeats: Option<u64>,
     /// Кусок, на который смотрели последним: рядом с ним лента нужнее всего.
     looked: usize,
     /// Файл, где лежит вся лента: выброшенное берут из него, а не считают.
     kept: Option<Arc<KeptTape>>,
+    /// Что взято из прежнего расчёта и почему не всё.
+    basis: Option<Basis>,
 }
 
 /// Лента кусками и снимок перед каждым. Все они лежат в видеопамяти, а миры, у которых общее начало, делят их. `None`
@@ -107,9 +114,16 @@ pub(super) struct Reusable {
     steps: Vec<Counted>,
     tape: Tape,
     kept: Option<Arc<KeptTape>>,
+    /// Нашёлся шаг, который в новом мире другой.
+    pub(super) has_diverged: bool,
 }
 
 impl Reusable {
+    /// Сколько шагов готово.
+    pub(super) const fn length(&self) -> usize {
+        self.steps.len()
+    }
+
     /// Оставляет только то, что было до первого расхождения с записями нового мира длиной `length` шагов.
     pub(super) fn until_differs(
         mut self,
@@ -120,12 +134,14 @@ impl Reusable {
         let common = steps
             .take_while(|(number, step)| print_of(*number) == step.print)
             .count();
+        self.has_diverged = common < self.steps.len().min(length);
         if self.kept.is_some() && common < length {
             // Снимков у ленты из файла нет, продолжить её не с чего.
             return Self {
                 steps: Vec::new(),
                 tape: Tape::blank(),
                 kept: None,
+                ..self
             };
         }
         // Продолжить можно только со снимка: начало неполного куска пройдут заново.
@@ -156,7 +172,20 @@ impl Progress {
     }
 
     pub(super) const fn is_broken(&self) -> bool {
-        self.is_broken
+        self.broken.is_some()
+    }
+
+    pub(super) const fn break_number(&self) -> Option<u64> {
+        self.broken
+    }
+
+    pub(super) fn next_wanted(&self) -> Option<usize> {
+        self.wanted.first().copied()
+    }
+
+    /// Первый кусок ленты, которого сейчас нет в видеопамяти.
+    pub(super) fn first_missing_reel(&self) -> Option<usize> {
+        self.tape.reels.iter().position(Option::is_none)
     }
 
     /// Что уже посчитано, если тела те же самые. Сравнивать записи шагов долго, поэтому это копия: пока её
@@ -168,6 +197,7 @@ impl Progress {
             steps: self.steps.clone(),
             tape: self.tape.clone(),
             kept: self.kept.clone().filter(|_| self.is_read()),
+            has_diverged: false,
         })
     }
 
@@ -235,7 +265,7 @@ impl Progress {
         let tape = match (bring, reel) {
             (Bring::Ready, reel) => track.of(reel.as_ref()?)?.clone().into(),
             // Посчитать это снова уже не вышло: предмет останется там, где его отпустили.
-            (Bring::Later(_), None) if self.is_broken => return None,
+            (Bring::Later(_), None) if self.is_broken() => return None,
             (Bring::Later(way), _) => {
                 track.is_in(self.layout()?.shape).then_some(())?;
                 TapePiece::kept(way.to(number, track))
@@ -462,6 +492,10 @@ impl Progress {
         self.is_over || is_there
     }
 
+    pub(super) const fn basis(&self) -> Option<&Basis> {
+        self.basis.as_ref()
+    }
+
     /// Докуда дошёл расчёт.
     pub(super) fn ready(&self) -> Option<Time> {
         let layout = self.layout()?;
@@ -529,6 +563,15 @@ impl Course {
         self.advanced.notify_all();
     }
 
+    pub(super) fn rests_on(&self, basis: Basis) {
+        self.progress().basis = Some(basis);
+    }
+
+    /// Прежний расчёт того же самого сорвался вот так.
+    pub(super) fn may_repeat(&self, number: Option<u64>) {
+        self.progress().repeats = number;
+    }
+
     /// Готовый расчёт записали: теперь и он вернётся с диска.
     pub(super) fn keep(&self, kept: Arc<KeptTape>) {
         self.progress().kept = Some(kept);
@@ -572,7 +615,7 @@ impl Course {
 
     /// Какой кусок возвращать следующим.
     pub(super) fn next_wanted(&self) -> Option<usize> {
-        self.progress().wanted.first().copied()
+        self.progress().next_wanted()
     }
 
     pub(super) fn restore(&self, number: usize, reel: Reel) {
@@ -582,11 +625,13 @@ impl Course {
         self.advanced.notify_all();
     }
 
-    /// Вернуть выброшенное не вышло: предметы останутся там, где их отпустили.
-    pub(super) fn give_up(&self) {
+    /// Досчитать или вернуть выброшенное не вышло: предметы останутся там, где их застал отказ.
+    /// `number` — который это сбой, если он новый. Сорвавшееся уже однажды остаётся при своём номере.
+    pub(super) fn give_up(&self, number: u64) {
         let mut progress = self.progress();
         progress.wanted.clear();
-        progress.is_broken = true;
+        let number = progress.repeats.unwrap_or(number);
+        progress.broken.get_or_insert(number);
         self.advanced.notify_all();
     }
 
@@ -633,7 +678,7 @@ impl Course {
             let mut progress = self.wait_for(at);
             let own = matches!(progress.tape.reels.get(reel), Some(None)).then_some(reel);
             let missing: Vec<usize> = progress.missing(at).chain(own).collect();
-            if missing.is_empty() || progress.is_broken {
+            if missing.is_empty() || progress.is_broken() {
                 let (step, _) = step_at(at);
                 let looked = progress.nearest(step).unwrap_or(0) / REEL_STEPS;
                 if progress.look_at(looked) {

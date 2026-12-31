@@ -615,17 +615,20 @@ fn not_written(reason: &HelperFailure) -> Refusal {
         HelperFailure::Engine(EngineRefusal::FolderChanged) => {
             not_startable(&ExportValidationError::FolderChanged)
         }
-        HelperFailure::Engine(refusal) => {
-            let failed = failed().with("why", refusal.name());
-            match refusal {
-                EngineRefusal::NotCutOut {
+        other => {
+            let failed = match other.name() {
+                Some(why) => failed().with("why", why),
+                None => failed(),
+            };
+            match other {
+                // Имени клипа чужой программе не называют, а по номеру она его найдёт.
+                HelperFailure::Engine(EngineRefusal::NotCutOut {
                     number: Some(number),
                     ..
-                } => failed.with("clip", ClipId::from_value(*number).name()),
+                }) => failed.with("clip", ClipId::from_value(*number).name()),
                 _ => failed,
             }
         }
-        HelperFailure::Told(_) => failed(),
     }
 }
 

@@ -19,9 +19,10 @@ use crate::{
     },
     workspace::{
         KeyPanelView, SettingsKeeper, UiScale, WorkspaceAction, WorkspaceSettings,
-        storage::corner_in,
+        facts_for_report, storage::corner_in,
     },
 };
+use kernel::Cause;
 use property::Id;
 use std::{
     path::{Path, PathBuf},
@@ -173,8 +174,9 @@ impl EditorApp {
     /// Меняет настройки от имени человека за этим окном. Другой дороги у окна нет: чужие программы идут той же, только со своими
     /// правами.
     pub(super) fn change_settings(&mut self, edit: impl FnOnce(&mut WorkspaceSettings)) {
+        let cause = self.settings_signature();
         let home = self.workspace.home();
-        home.change_as_owner(self.controller.person(), self.workspace.settings(), edit);
+        home.change_as_owner(cause, self.workspace.settings(), edit);
         self.follow_settings();
     }
 
@@ -187,11 +189,24 @@ impl EditorApp {
     ) {
         let mut shown = WorkspaceSettings::clone(self.workspace.settings());
         *section(&mut shown) = touched.shown;
+        let cause = self.settings_signature();
         let home = self.workspace.home();
-        home.change_as_owner(self.controller.person(), &shown, |own| {
+        home.change_as_owner(cause, &shown, |own| {
             *section(own) = touched.wanted;
         });
         self.follow_settings();
+    }
+
+    /// Одна на всё движение руки: ползунок меняет настройку каждый кадр, а операция у этого одна.
+    fn settings_signature(&mut self) -> Cause {
+        let cause = &mut self.settings_hand.cause;
+        cause.get_or_insert_with(|| self.controller.sign()).clone()
+    }
+
+    /// Движение держится за кнопку, которой начато: кончается, когда отпустили её, и новое её нажатие начинает новое. Другие
+    /// кнопки посреди протяжки его не рвут. Без кнопки, от клавиши, каждый кадр — своё.
+    pub(super) fn follow_settings_hand(&mut self, context: &egui::Context) {
+        context.input(|input| self.settings_hand.follow(&input.pointer));
     }
 
     /// С этого мига настройки сами доходят до файла и до других программ, рисует окно кадры или нет.
@@ -220,6 +235,7 @@ impl EditorApp {
         self.state.library.favorites = favorites.filter_map(|name| Id::new(name)).collect();
         self.follow_path_settings();
         self.follow_motion_settings();
+        self.black_box.describe_settings(facts_for_report(&now));
         let Some(before) = before else {
             return;
         };

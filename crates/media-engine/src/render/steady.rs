@@ -2,6 +2,7 @@
 //! масок, поэтому для всего остального она такая и была снята.
 use super::{
     colour::{Picture, Space},
+    colour_path::ColourStep,
     fusion::Chain,
     geometry::shader_rows,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas},
@@ -14,6 +15,9 @@ use crate::{
     timeline::PixelSize,
 };
 use gpu::{Format, Gpu, Graph, Image, Load, Purpose, Size, Texture};
+
+/// Имя прохода, который выправляет картинку.
+const STEADYING: &str = "Steady";
 
 /// Проявляет кадр и сразу выправляет его. `size` — размер готовой картинки, `rim` — достроенные
 /// края этого же кадра, если они есть.
@@ -54,6 +58,12 @@ pub(super) fn develop(
         growth,
     };
     let target = lay(passes, graph, picture.image, &still, size)?;
+    passes.note(|| ColourStep::Worked {
+        label: STEADYING.to_owned(),
+        effect: None,
+        takes: picture.space.into(),
+        gives: picture.space.into(),
+    });
     let steady = Picture {
         image: target,
         ..picture
@@ -89,7 +99,7 @@ pub(super) fn lay(
     let [across, down] = still.growth;
     slots[3] = [still.aspect, MOST_BEND, across, down].map(|number| number as f32);
     let request = PassRequest {
-        label: "Steady",
+        label: STEADYING,
         shader: Shader::Steady,
         target,
         load: Load::Clear(TRANSPARENT),

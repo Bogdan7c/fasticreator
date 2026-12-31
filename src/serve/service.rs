@@ -23,6 +23,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
+        screen::NoScreen,
         services::objects::Objects,
         window::NoWindow,
         works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
@@ -165,9 +166,11 @@ impl Service {
         engine.follow(&black_box);
         let program = ProgramPorts::of(Arc::new(SettingsPort::new(settings_home.clone())))
             .and(Arc::new(ShelvesPort::new(shelves_home.clone())))
-            .and(Arc::new(NoWindow));
+            .and(Arc::new(NoWindow))
+            .and_told_by(Arc::new(NoScreen));
         let clients = &settings.clients;
         let host = crate::session::start(opened, clients, history, actions, &engine, program)?;
+        black_box.watch_project(&host);
         settings_home.serve(&host);
         shelves_home.serve(&host);
         // О полке, которую не прочесть, узнаёт тот, кто читает терминал: окна здесь нет.

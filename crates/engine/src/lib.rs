@@ -18,6 +18,7 @@
 //! ([`cache_folder::choose_cache_home`]).
 pub mod automation;
 pub mod black_box;
+pub mod broken_physics;
 pub mod cache_care;
 pub mod cache_folder;
 pub mod cache_gate;
@@ -42,6 +43,7 @@ pub mod frame_costs;
 mod frame_look;
 /// Язык, которым помощники рассказывают о работе.
 pub mod helper_channel;
+pub mod journal;
 pub mod made_sounds;
 /// Какие маски и накидки показывает монтаж и что из них уже есть.
 pub mod mask_making;

@@ -2,6 +2,7 @@
 use super::{input, studio::go_on, workshop::Kit};
 use crate::{
     cutouts::CutoutRecipe,
+    journal::{self, Sought, Store, WhyRebuilt},
     model::{knowledge::KnowledgeRevision, project::Place, time::TimeRange},
     plan::Purpose,
     smooth_frames::SmoothRecipe,
@@ -10,7 +11,7 @@ use crate::{
     timeline::to_project_time,
     whole_montage::{Assembly, AssemblyError, Show, WholeMontage},
 };
-use kernel::{Frozen, ProjectTurn, reasons};
+use kernel::{Frozen, Learned, ProjectTurn, reasons};
 use media_engine::{
     denoise::NoiseLook, detail::DetailLook, error::EngineError, stacks::Lack, time::MediaRange,
 };
@@ -20,6 +21,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
+use trace::{Causes, PlanTrace, RevisionId};
 
 /// Какой монтаж нужен.
 pub(super) struct Need {
@@ -31,15 +33,32 @@ pub(super) struct Need {
 
 /// Всё, от чего зависит собранное. Прежний ключ — прежний и монтаж.
 #[derive(PartialEq)]
-struct Key {
+pub(super) struct MontageKey {
     project: ProjectTurn,
     variant: VariantId,
     revision: Revision,
     knowledge: KnowledgeRevision,
     place: Place,
     purpose: Purpose,
-    show: Show,
     looks: Looks,
+}
+
+/// Столько видов одной версии помнят разом: прибор берёт кадр и место, которое в нём считать. Не настройка: больше двух за одну просьбу
+/// не бывает.
+const VIEWS: usize = 2;
+
+impl MontageKey {
+    /// Из-за чего прежний монтаж не годится. `None` — прежнего не было.
+    fn differs_from(&self, known: Option<&Self>) -> WhyRebuilt {
+        match known {
+            Some(known) if known.project != self.project => WhyRebuilt::Opened,
+            Some(known) if known.revision != self.revision => WhyRebuilt::Edited,
+            Some(known) if known.knowledge != self.knowledge => WhyRebuilt::Answered,
+            Some(known) if known.looks != self.looks => WhyRebuilt::Shelved,
+            Some(_) => WhyRebuilt::Viewed,
+            None => WhyRebuilt::Opened,
+        }
+    }
 }
 
 /// Как человек просил улучшать и считать: с другим выбором нашлись бы другие готовые копии.
@@ -51,6 +70,20 @@ struct Looks {
     detail: DetailLook,
     sound: SoundChoices,
     kept_physics: Option<PathBuf>,
+}
+
+impl MontageKey {
+    pub fn of(need: &Need, kit: &Kit) -> Self {
+        Self {
+            project: need.frozen.project,
+            variant: need.frozen.variant,
+            revision: need.frozen.revision,
+            knowledge: need.frozen.knowledge.revision(),
+            place: need.place,
+            purpose: need.purpose,
+            looks: Looks::of(kit),
+        }
+    }
 }
 
 impl Looks {
@@ -72,8 +105,11 @@ impl Looks {
 #[derive(Default)]
 pub(super) struct Montages {
     solids: Option<SolidsWorks>,
-    last: Option<(Key, Arc<WholeMontage>)>,
+    last: Option<(MontageKey, Views)>,
 }
+
+/// Виды одной версии: картинка с каким-то взглядом или звук.
+type Views = Vec<(Show, Arc<WholeMontage>)>;
 
 impl Montages {
     pub fn ready(
@@ -83,21 +119,21 @@ impl Montages {
         stop: &AtomicBool,
     ) -> Result<Arc<WholeMontage>, Refusal> {
         go_on(stop)?;
-        let key = Key {
-            project: need.frozen.project,
-            variant: need.frozen.variant,
-            revision: need.frozen.revision,
-            knowledge: need.frozen.knowledge.revision(),
-            place: need.place,
-            purpose: need.purpose,
-            show: need.show.clone(),
-            looks: Looks::of(kit),
+        let key = MontageKey::of(&need, kit);
+        let why = key.differs_from(self.last.as_ref().map(|(known, _)| known));
+        let version = RevisionId::new(key.revision.0);
+        let views = match self.last.take() {
+            Some((known, views)) if known == key => views,
+            // Прежняя версия больше не нужна.
+            _ => Vec::new(),
         };
-        if let Some((known, montage)) = &self.last
-            && *known == key
-        {
+        let (_, views) = self.last.insert((key, views));
+        if let Some((_, montage)) = views.iter().find(|(show, _)| *show == need.show) {
+            journal::looked(Store::Montage, Sought::Found);
             return Ok(Arc::clone(montage));
         }
+        journal::looked(Store::Montage, Sought::Missed);
+        let rebuilding = journal::rebuilding(why, PlanTrace::fresh(), version);
         let Frozen {
             document,
             knowledge,
@@ -117,17 +153,35 @@ impl Montages {
             shelves: kit.shelves.clone(),
             solids: &solids,
             purpose: need.purpose,
-            show: need.show,
+            show: need.show.clone(),
             cancel: stop,
+            because: Causes::UNKNOWN.with(RevisionId::new(need.frozen.revision.0)),
         });
-        let montage = Arc::new(montage.map_err(|error| not_assembled(&error))?);
-        self.last = Some((key, Arc::clone(&montage)));
+        let mut montage = montage.map_err(|error| not_assembled(&error))?;
+        if let Some(heard) = montage.heard.take() {
+            kit.overheard.note(Learned {
+                about: need.frozen.project,
+                told: knowledge.with_heard(heard),
+                seen: knowledge,
+            });
+        }
+        let montage = Arc::new(montage);
+        rebuilding.is_handed_over();
+        if views.len() == VIEWS {
+            views.remove(0);
+        }
+        views.push((need.show, Arc::clone(&montage)));
         Ok(montage)
     }
 
-    /// Чего-то не хватило: к следующей просьбе оно могло появиться на диске, и собирать надо заново.
+    /// Чего-то не хватило: к следующей просьбе оно могло появиться на диске, и собирать надо заново. Сорвавшийся расчёт помнили бы вместе с
+    /// его миром, и повторять просьбу было бы незачем: такую физику начинают с чистого листа.
     pub fn look_again(&mut self, kit: &Kit) {
-        self.last = None;
+        let views = self.last.take().map(|(_, views)| views);
+        let mut views = views.iter().flatten();
+        if views.any(|(_, montage)| montage.has_broken_physics()) {
+            self.solids = None;
+        }
         kit.shelves.smooth.look_again();
         kit.shelves.clean.look_again();
         kit.shelves.detail.look_again();
@@ -157,6 +211,13 @@ fn not_assembled(error: &AssemblyError) -> Refusal {
     }
 }
 
+/// Чего не хватило нарисованному кадру: те же имена, что в `lacking` ресурсов.
+pub fn names_of_lacks(lacks: &BTreeSet<Lack>) -> Vec<String> {
+    let mut lacking = Lacking::default();
+    lacking.note_lacks(lacks);
+    lacking.names()
+}
+
 /// Чего не хватило готовому виду. Имена постоянные: их видит клиент.
 #[derive(Default)]
 pub(super) struct Lacking(BTreeSet<&'static str>);
@@ -168,6 +229,10 @@ impl Lacking {
     pub const STEADY_PATH: &str = "steady_path";
     /// Минута голоса ещё не вычищена: она звучит с шумом.
     pub const CLEAN_VOICE: &str = "clean_voice";
+    /// Физика не посчиталась: предметы в кадре стоят там, где их застал отказ.
+    pub const PHYSICS: &str = "physics";
+    /// По той же причине нет ударов, на которые отвечает звук.
+    pub const STRIKES: &str = "strikes";
 
     /// Чего не хватает клипам этого отрезка.
     pub fn of(montage: &WholeMontage, within: MediaRange) -> Self {
@@ -188,13 +253,18 @@ impl Lacking {
         }
     }
 
-    pub fn note_prepared(&mut self, lacks: &BTreeSet<Lack>) {
+    pub fn note_lacks(&mut self, lacks: &BTreeSet<Lack>) {
         self.0.extend(lacks.iter().map(|lack| match lack {
             Lack::ImprovedCopy => "improved_copy",
             Lack::SmoothFrame => "smooth_frame",
             Lack::ObjectMask => "object_mask",
             Lack::Cover => "cover",
+            Lack::Physics => Self::PHYSICS,
         }));
+    }
+
+    pub fn join(&mut self, other: Self) {
+        self.0.extend(other.0);
     }
 
     pub fn is_empty(&self) -> bool {

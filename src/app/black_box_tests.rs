@@ -1,6 +1,12 @@
 //! Чёрный ящик в живом окне редактора: беда видна в списке с причиной, ручки меняют поведение, отчёт читается
 //! обратно, а показанный кадр находит правку, из-за которой нарисован.
 
+mod captures;
+mod marks;
+mod page;
+mod reports;
+mod stillness;
+
 use super::{
     EditorApp, black_box_desk::recorder_settings, editing_tests::Window, picker::FilePicker,
 };
@@ -8,8 +14,8 @@ use crate::preferences::touched::Touched;
 use crate::{
     black_box::{BlackBox, Cause, DiskState, Happening, Incident, Step},
     editor::{DocumentOrigin, EditorCommand},
-    engine::helper_channel::HelperFailure,
     engine::playback::EnginePlayback,
+    engine::{helper_channel::HelperFailure, refusal::EngineRefusal},
     export::RunEvent,
     model::{
         project::{ClipSpec, Project},
@@ -31,7 +37,7 @@ use recorder::{FlightRecorder, Folders, Package, Ports};
 use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -72,7 +78,9 @@ impl Bench {
             let change = WorkspaceAction::SetBlackBox(Box::new(touched));
             window.app().apply_workspace_action(change, &context);
         }
-        window.app().black_box = BlackBox::on(journal.clone(), recorder);
+        let black_box = BlackBox::on(journal.clone(), recorder);
+        black_box.captures().attach_window(|| {});
+        window.app().black_box = black_box;
         let writer = journal.writer(&WRITER).unwrap();
         Self {
             window,
@@ -94,6 +102,16 @@ impl Bench {
 
     fn wait(&mut self, what: &str, ready: impl Fn(&mut Window) -> bool) {
         wait(&mut self.window, what, ready);
+    }
+
+    /// Сберегает последнюю минуту и ждёт, пока момент допишут. Слова о нём на странице раньше: до того «Save report…» и «Show details» стоят
+    /// выключенными, а в имени у них причина.
+    fn keep_the_last_minute(&mut self) {
+        self.window.click("Keep the last minute");
+        self.wait("момент дописан", |window| {
+            window.harness.query_by_label("Save report…").is_some()
+        });
+        assert!(shows(&mut self.window, "You kept this moment"));
     }
 
     fn wait_for_words(&mut self, words: &str) {
@@ -147,6 +165,18 @@ fn flip(window: &mut Window, label: &str) {
     window.settle();
 }
 
+/// Нажимает кнопку, до которой страницу надо прокрутить.
+fn press(window: &mut Window, label: &str) {
+    window.harness.get_by_label(label).scroll_to_me();
+    window.settle();
+    window.click(label);
+}
+
+/// Раскрывает всё, чего на первом взгляде нет.
+fn open_settings(window: &mut Window) {
+    press(window, "Recording settings");
+}
+
 #[test]
 fn a_late_frame_is_listed_with_its_cause() {
     let mut bench = Bench::new(quick(|settings| settings.set_detail(Detail::Timings)));
@@ -195,7 +225,7 @@ fn without_timings_the_page_says_how_to_learn_the_cause() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.open_page();
     bench.late_frame(2);
-    bench.wait_for_words("With timings\u{201d} to see why");
+    bench.wait_for_words("Timings were off, so the cause is not known");
     assert_eq!(bench.incidents()[0].cause, Cause::NeedsTimings);
 }
 
@@ -231,7 +261,8 @@ fn a_choice_made_on_the_page_survives_a_restart_and_changes_what_is_recorded() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.window.app().workspace = Workspace::new(SettingsHome::at(file.clone()));
     bench.open_page();
-    bench.window.click("With timings");
+    open_settings(&mut bench.window);
+    press(&mut bench.window, "With timings");
     bench.window.app().workspace.flush();
 
     let read = WorkspaceStore::at(file).load().contents.settings;
@@ -332,6 +363,10 @@ fn a_saved_report_reads_back_and_never_overwrites() {
     bench.late_frame(6);
     bench.wait_for_words("eading the video file took long");
     bench.window.click("Save report…");
+    bench.wait_for_words("What goes into the report");
+    // Пока человек не назвал места, на диске нет ничего.
+    assert!(!target.exists());
+    press(&mut bench.window, "Choose where to save…");
     bench.wait("отчёт записан", |window| {
         let notice = window.app().state.last_notice.clone();
         notice.is_some_and(|notice| notice.starts_with("Report saved to"))
@@ -369,9 +404,17 @@ fn a_saved_report_reads_back_and_never_overwrites() {
     assert!(!text.contains("talk"), "{text}");
 
     bench.window.click("Save report…");
+    bench.wait_for_words("What goes into the report");
+    press(&mut bench.window, "Choose where to save…");
     bench.wait("отказ перезаписать", |window| {
         let notice = window.app().state.last_notice.clone();
         notice.is_some_and(|notice| notice.contains("something is already there"))
+    });
+    // Выбранное не пропало: осталось назвать другое место.
+    assert!(shows(&mut bench.window, "What goes into the report"));
+    press(&mut bench.window, "Cancel");
+    bench.wait("состав закрыт", |window| {
+        !shows(window, "What goes into the report")
     });
 }
 
@@ -407,9 +450,10 @@ fn a_change_of_detail_that_needs_longer_memory_is_said_until_it_is_undone() {
     let mut bench = Bench::new(quick(|_| {}));
     bench.open_page();
     assert!(!shows(&mut bench.window, "after a restart"));
-    bench.window.click("With timings");
+    open_settings(&mut bench.window);
+    press(&mut bench.window, "With timings");
     bench.wait_for_words("after a restart");
-    bench.window.click("Events");
+    press(&mut bench.window, "Events");
     bench.wait("пометка снята", |window| {
         !shows(window, "after a restart")
     });
@@ -516,20 +560,33 @@ fn the_editor_starts_with_a_broken_or_absurd_settings_file() {
     );
 }
 
-/// Журнал всей программы: проигрыватель и экспорт пишут только в него. Ставится один раз на процесс.
-fn shared_journal(settings: &BlackBoxSettings) -> Recorder {
+/// Журнал всей программы и очередь к нему.
+struct SharedJournal {
+    journal: Recorder,
+    _turn: MutexGuard<'static, ()>,
+}
+
+/// Проигрыватель и экспорт пишут только в этот журнал, и он один на процесс. Уровень подробности у него тоже один, а роли потоков у
+/// проверок одинаковые, поэтому пользуются им по очереди: иначе соседка убавила бы записи на ходу или выдала свои за чужие.
+fn shared_journal(settings: &BlackBoxSettings) -> SharedJournal {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     if trace::installed().is_none() {
         let journal = Recorder::new(recorder_settings(settings).rings()).unwrap();
-        // Соседняя проверка могла успеть раньше: тогда берётся её журнал.
+        // Свой журнал мог поставить кто-то ещё: тогда берётся он.
         let _already = trace::install(journal);
     }
-    trace::installed().expect("общий журнал").clone()
+    SharedJournal {
+        journal: trace::installed().expect("общий журнал").clone(),
+        _turn: turn,
+    }
 }
 
 #[test]
 fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
     let settings = BlackBoxSettings::default();
-    let journal = shared_journal(&settings);
+    let shared = shared_journal(&settings);
+    let journal = shared.journal.clone();
     let ports = Ports {
         storages: Arc::new(Folders),
         signals: Vec::new(),
@@ -584,11 +641,18 @@ fn the_frame_on_screen_leads_back_to_the_edit_that_drew_it() {
         .iter()
         .any(|entry| entry.name() == "card.present.sent" && entry.is_about(frame));
     assert!(is_presented, "показ кадра в окне не записан");
+    // Та же дорога одним вопросом: от правки до очереди показа.
+    let shown = ["card.present.passed", "card.present.accepted"];
+    let most = NonZeroUsize::new(1000).unwrap();
+    let chain = story.chain(revision.into(), &shown, most);
+    let arrived = chain.arrivals.iter().find(|own| own.id.0 == frame.into());
+    assert!(arrived.expect("кадр не дошёл до показа").after_ns > 0);
 }
 
 #[test]
 fn a_failed_export_appears_in_the_list() {
-    let journal = shared_journal(&BlackBoxSettings::default());
+    let shared = shared_journal(&BlackBoxSettings::default());
+    let journal = shared.journal.clone();
     let mut window = Window::new();
     let settings = quick(|_| {}).recorder(None);
     window.app().black_box = BlackBox::on(journal, settings);
@@ -597,7 +661,8 @@ fn a_failed_export_appears_in_the_list() {
     let output = home.path().join("film.mp4");
     window.app().export_ui.set_output(&output);
     window.click_control("Export video");
-    let failure = RunEvent::Failed(HelperFailure::Told("The encoder broke.".to_owned()));
+    // Физика не посчиталась: ролика, где предметы повисли в воздухе, человек не получает и знает почему.
+    let failure = RunEvent::Failed(HelperFailure::Engine(EngineRefusal::Physics));
     window.app().fake_exports.send(failure);
     wait(&mut window, "провал в списке", |window| {
         let listed = incidents(window.app());
@@ -605,4 +670,7 @@ fn a_failed_export_appears_in_the_list() {
             .iter()
             .any(|one| one.happening == Happening::ExportFailed)
     });
+    let told = window.app().state.last_notice.clone().unwrap();
+    let words = "Export of film.mp4 failed. The physics could not be calculated";
+    assert!(told.starts_with(words), "{told}");
 }

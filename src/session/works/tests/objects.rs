@@ -437,6 +437,9 @@ fn an_object_belongs_to_its_variant() {
     let mut input = street.leading_title();
     input["place"] = json!({ "variant": aside });
     let job = street.searches(input);
+    // Путь читают там же, где ищут: из главной ветки о соседней не спросить.
+    let elsewhere = street.reads_path(job, 0);
+    assert_eq!(reason(&elsewhere.unwrap_err()), "tracking.not_searching");
     street.finds(240, Some(Ok(())));
     told(street.bench.ended(job));
     let session = street.bench.host.session();

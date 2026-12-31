@@ -8,7 +8,7 @@
 use super::{
     claims::{Claim, Claims},
     footage::{Footage, Part, Witnessed, out_of_range, print_of},
-    known_paths::{OwnPath, Repaired},
+    known_paths::{OwnPath, Repaired, Seeker},
     networks::{Called, NetworkInput},
     seeking::Seeking,
 };
@@ -91,6 +91,7 @@ pub struct RepairErrand {
     network: Option<Called>,
     /// Пока она жива, другую починку этого предмета не возьмут.
     claim: Arc<Claim>,
+    variant: VariantId,
 }
 
 #[derive(Default)]
@@ -179,6 +180,7 @@ impl Craft for Repair {
         })?;
         let errand = RepairErrand {
             claim,
+            variant: frozen.variant,
             spot,
             repair,
             file: footage.file,
@@ -229,7 +231,11 @@ impl RepairErrand {
         );
         let file = Witnessed::before(&self.file, sought.source);
         let paths = &tools.objects.memory.paths;
-        let own_path = paths.begin_repair(underway.job(), Repaired(self.repair.start));
+        let seeker = Seeker {
+            job: underway.job(),
+            variant: self.variant,
+        };
+        let own_path = paths.begin_repair(seeker, Repaired(self.repair.start));
         let seeking = Seeking {
             underway,
             path: &own_path,

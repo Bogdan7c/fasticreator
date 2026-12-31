@@ -17,11 +17,19 @@ use protocol::{
 use serde_json::{Value, json};
 
 /// Всё, что меняет или показывает больше одной ветки.
-const WHOLE: [&str; 23] = [
+const WHOLE: [&str; 31] = [
+    "diagnostics.capture",
+    "diagnostics.captured_numbers",
+    "diagnostics.captured_picture",
+    "diagnostics.captured_sound",
+    "diagnostics.captures",
+    "diagnostics.chain",
+    "diagnostics.contents",
     "diagnostics.explain",
     "diagnostics.incidents",
     "diagnostics.journal",
     "diagnostics.report",
+    "diagnostics.save_report",
     "diagnostics.status",
     "engine.cache",
     "engine.memory",
@@ -44,17 +52,31 @@ const WHOLE: [&str; 23] = [
 ];
 /// Дела одной ветки или тех веток, которые клиенту и так видно. Чтения и правки документа сюда не входят: место у них названо
 /// всегда.
-const ONE_VARIANT: [&str; 17] = [
+const ONE_VARIANT: [&str; 31] = [
+    "color.path",
+    "color.scopes",
     "engine.physics",
     "export.video",
     "history.list",
     "history.revert",
+    "masks.cut_out",
+    "masks.progress",
     "media.source.relink",
+    "motion.heard",
     "project.frame",
+    "project.problems",
     "project.sound",
     "shelf.export",
     "shelf.put",
     "sound.balance",
+    "sound.events",
+    "sound.measure",
+    "sound.route",
+    "tracking.object.repair",
+    "tracking.object.search",
+    "tracking.path",
+    "tracking.surface.cover",
+    "tracking.surface.progress",
     "variant.accept",
     "variant.choose",
     "variant.compare",

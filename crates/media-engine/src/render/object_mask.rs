@@ -55,6 +55,18 @@ struct Ready {
 }
 
 impl Objects {
+    /// Есть ли среди них маска, вместо которой стоит форма без края, прежний вырез или ничего: такой кадр ещё переменится.
+    pub(super) fn is_unfinished(&self, masks: &[Mask]) -> bool {
+        masks.iter().any(|mask| self.awaits_final(mask))
+    }
+
+    fn awaits_final(&self, mask: &Mask) -> bool {
+        match &mask.shape {
+            MaskShape::Object(object) => !self.is_final(object),
+            _ => false,
+        }
+    }
+
     /// Что сказать о масках клипа. Второй раз о том же не говорят.
     pub(super) fn take_trouble(&mut self, clip: u64) -> Option<EngineError> {
         Some(match self.trouble.take()? {
@@ -247,10 +259,7 @@ impl ObjectCache {
     /// Готовому кадру нужны все маски до конца. А показ доволен и тем, что есть, но об испорченной плёнке говорит и он.
     fn trouble(&mut self, objects: &Objects, masks: &[Mask]) -> Option<Trouble> {
         let mut seen = masks.iter().filter(|mask| mask.opacity > 0.0);
-        let is_lacking = seen.any(|mask| match &mask.shape {
-            MaskShape::Object(object) => !objects.is_final(object),
-            _ => false,
-        });
+        let is_lacking = seen.any(|mask| objects.awaits_final(mask));
         let mut damaged = None;
         for known in &mut self.known {
             damaged = known.take_damaged().or(damaged);

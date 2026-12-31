@@ -1104,15 +1104,18 @@ fn delete_shortcut_matches_the_shared_editor_action_route() {
     routed.state.select_clip(clip);
     shortcut.state.select_clip(clip);
 
+    // Стирают только показанное: окно сперва рисует выбранный клип.
     let direct_context = Context::default();
+    let _ = run_frame(&direct_context, &mut routed, Vec::new(), 0.0);
     routed.invoke_editor_action(EditorActionRequest::DeleteSelection, &direct_context);
 
     let shortcut_context = Context::default();
+    let _ = run_frame(&shortcut_context, &mut shortcut, Vec::new(), 0.0);
     let _ = run_frame(
         &shortcut_context,
         &mut shortcut,
         key_press(Key::Delete),
-        0.0,
+        0.1,
     );
 
     assert_eq!(shortcut.document(), routed.document());
@@ -1166,6 +1169,7 @@ fn paste_keeps_a_model_fragment_after_the_source_clip_was_deleted() {
     app.state
         .player
         .place_playhead_for_tests(app.document().clip(clip).unwrap().end());
+    let _ = run_frame(&context, &mut app, Vec::new(), 0.0);
     app.invoke_editor_action(EditorActionRequest::DeleteSelection, &context);
     app.invoke_editor_action(EditorActionRequest::PasteAtPlayhead, &context);
 

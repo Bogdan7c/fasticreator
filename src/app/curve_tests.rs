@@ -2,6 +2,7 @@
 use super::{
     compound_tests::double_click,
     editing_tests::{Window, seconds},
+    open_field_tests::{at_once, letter},
 };
 use crate::test_support::DirectEdits;
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     state::key_desk::{CurveKind, KeyView},
 };
 use egui::{Key, Modifiers, Pos2, Vec2, accesskit::Role};
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 const SCALE: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Scale);
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
@@ -349,6 +350,33 @@ fn a_spring_is_chosen_and_its_bounce_is_dragged() {
         .unwrap()
         .parameter_at(SCALE, seconds(peak));
     assert!(shown.unwrap().number().unwrap() > 110.0);
+}
+
+/// Поле имени открыли строкой меню и сразу набирают: буква достаётся ему.
+#[test]
+fn a_curve_name_takes_what_is_typed_right_after_the_click() {
+    let (mut window, clip) = window_over(Window::new());
+    let own = Easing::Spring(crate::model::keyframe::Spring::new(0.21).unwrap());
+    let command = EditorCommand::SetClipKeyframeEasing {
+        clip,
+        parameter: SCALE,
+        at: Time::ZERO,
+        easing: own,
+    };
+    window
+        .app()
+        .apply_actions(vec![EditorAction::Command(command)]);
+    window.settle();
+    open_menu(&mut window, 0.0);
+    window.harness.get_by_label("Save this curve…").click();
+    window.harness.step();
+    at_once(&mut window.harness, letter(Key::M, "m"));
+    window.settle();
+    let mut fields = window.harness.get_all_by_role(Role::TextInput);
+    let is_typed = fields.any(|field| field.accesskit_node().value().as_deref() == Some("m"));
+    drop(fields);
+    assert!(is_typed, "буква не дошла до поля имени");
+    assert!(window.app().document().markers().is_empty());
 }
 
 /// Свою плавность называют один раз и надевают на другой ключ; её же видно после перезапуска.

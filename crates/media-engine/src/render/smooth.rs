@@ -4,6 +4,7 @@ use crate::{
     decode::stream::Footage,
     error::Result,
     smooth::{DrawnFrame, Shown, SmoothShelf, Wanted},
+    stacks::Lack,
     time::MediaTime,
     timeline::{FrameFill, MediaSegment, VisualClip, VisualContent},
 };
@@ -52,7 +53,10 @@ impl FrameRenderer {
         };
         let retouch = segment.retouched();
         match shelf.frame(file, retouch.mark(), wanted) {
-            None => Ok(None),
+            None => {
+                self.lacking.insert(Lack::SmoothFrame);
+                Ok(None)
+            }
             Some(Shown::Real(from)) => self.clip_pictures(path, file, &retouch, from, reading),
             Some(Shown::Drawn(drawn)) => {
                 let shown = self.drawn_picture(path, &drawn, wanted, reading);
@@ -60,7 +64,11 @@ impl FrameRenderer {
                     eprintln!("Плавный кадр не прочитан, соседние смешаны. {error}");
                     shelf.lost(&drawn.film);
                 }
-                Ok(shown.unwrap_or_default())
+                let shown = shown.unwrap_or_default();
+                if shown.is_none() {
+                    self.lacking.insert(Lack::SmoothFrame);
+                }
+                Ok(shown)
             }
         }
     }

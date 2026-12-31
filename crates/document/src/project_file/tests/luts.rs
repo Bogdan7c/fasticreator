@@ -7,7 +7,7 @@ use crate::model::project::{
     ClipSpec, GapPolicy, LinkPolicy, MediaPlace, NewTrackPlace, Project, ShareTarget, Speed,
 };
 use crate::model::time::{Time, TimeRange};
-use crate::project_file::{LoadError, read::decode, write::encode};
+use crate::project_file::{LoadError, blank, read::decode, write::encode};
 use crate::test_support::knob;
 use color::{Domain, Lut, LutInput, Profile, RawStage};
 use effect_catalog::KnobValues;
@@ -149,4 +149,37 @@ fn a_broken_table_is_named() {
     // На таблицу ссылаются, а её в файле нет.
     let lost = broken(|lut| lut["id"] = json!("other"));
     assert!(matches!(lost, LoadError::BrokenLut { .. }), "{lost:?}");
+}
+
+/// Строение проекта с таблицами цвета открывается, как и всякое другое: чисел таблицы в нём нет, а её размер, вход и место в монтаже
+/// остались. Вход у таблиц бывает двух видов, и оба написаны словами самой программы.
+#[test]
+fn the_outline_of_a_project_with_tables_opens() {
+    let mut project = project();
+    let first = project.clips_everywhere().next().unwrap().id();
+    let on_screen = LutSettings::restored(table(), LutInput::Screen, KnobValues::default());
+    project
+        .add_clip_effect(first, EffectKind::Lut(on_screen))
+        .unwrap();
+    let text = blank(&project).unwrap().text;
+    let read = decode(&text).unwrap();
+    let luts = |project: &Project| -> Vec<(LutInput, u32, Vec<[f32; 3]>)> {
+        let kinds = project.effect_kinds_everywhere();
+        let tables = kinds.filter_map(|kind| match kind {
+            EffectKind::Lut(settings) => {
+                let cube = settings.table().cube().unwrap();
+                Some((settings.input(), cube.side(), cube.colors().to_vec()))
+            }
+            _ => None,
+        });
+        tables.collect()
+    };
+    let (own, blanked) = (luts(&project), luts(&read));
+    assert_eq!(own.len(), 3);
+    assert_eq!(blanked.len(), own.len());
+    for (own, blanked) in own.iter().zip(&blanked) {
+        assert_eq!((own.0, own.1), (blanked.0, blanked.1));
+        assert!(blanked.2.iter().flatten().all(|number| *number == 0.0));
+    }
+    assert!(!String::from_utf8(text).unwrap().contains("Look"));
 }

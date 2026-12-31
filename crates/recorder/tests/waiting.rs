@@ -271,3 +271,37 @@ fn every_kind_of_doubt_takes_certainty_away() {
     });
     assert_eq!(lost, (false, [0, 0, 1, 0]));
 }
+
+/// Одна работа на 80 мс и два чтения по 40 подряд держали кадр поровну. Самый долгий отрезок тут ничего не доказывает: считают всё время
+/// каждой причины. Почти поровну — то же самое, а явный перевес виноват наверняка, сколько бы кусков в нём ни было.
+#[test]
+fn an_equal_share_is_not_blamed_with_certainty() {
+    let cases: [(&[u64], bool); 6] = [
+        (&[40, 40], false),
+        (&[37, 37], false),
+        (&[43, 43], false),
+        // Чтение впереди наверняка, но первым в списке стоит не оно: за самый долгий отрезок не ручаются.
+        (&[40, 40, 40], false),
+        (&[20, 20], true),
+        (&[], true),
+    ];
+    for (reads, is_certain) in cases {
+        let scene = Scene::new();
+        let mut from = 1_000;
+        let mut solve = scene.writer.event(&SOLVE);
+        solve
+            .about(FRAME)
+            .span(scene.at(from), scene.at(from + 80_000));
+        from += 80_000;
+        for read in reads {
+            let to = from + read * 1000;
+            let mut event = scene.writer.event(&READ);
+            event.about(FRAME).span(scene.at(from), scene.at(to));
+            from = to;
+        }
+        let story = scene.story();
+        let late = story.explain(FRAME);
+        assert_eq!(blamed(&late), (SOLVE.name(), 80));
+        assert_eq!(late.is_certain(), is_certain, "{reads:?}: {late:?}");
+    }
+}

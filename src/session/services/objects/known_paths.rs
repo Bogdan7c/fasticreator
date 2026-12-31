@@ -4,7 +4,7 @@
 //! можно в каждом кадре, ни диска, ни замка ядра за этим нет. Путь держит сама работа, и кончилась она — помнить нечего.
 use crate::model::tracking::{MotionPath, PathPoint, Pose};
 use kernel::Waker;
-use protocol::JobId;
+use protocol::{JobId, VariantId};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -34,8 +34,15 @@ struct Memory {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Repaired(pub Pose);
 
+/// Кто ищет: работа и ветка, для которой она это делает.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Seeker {
+    pub job: JobId,
+    pub variant: VariantId,
+}
+
 struct Growing {
-    job: JobId,
+    seeker: Seeker,
     /// `None` — ищут новый предмет, и его рамка — первая.
     repaired: Option<Repaired>,
     /// Кадры от рамки до конца, по порядку времени.
@@ -91,14 +98,14 @@ impl KnownPaths {
     /// Что уже нашла эта работа. `None` — ещё ни одного кадра или она ничего не ищет.
     pub fn path_of(&self, job: JobId) -> Option<MotionPath> {
         let growing = self.growing();
-        growing.iter().find(|own| own.job == job)?.path()
+        growing.iter().find(|own| own.seeker.job == job)?.path()
     }
 
-    /// Что нашла эта работа, начиная с находки номер `from`, но не больше стольких. Место отсчитано от первой рамки предмета, как в готовом пути. `None` — она
-    /// ничего не ищет.
-    pub(super) fn found_by(&self, job: JobId, from: usize, most: usize) -> Option<Found> {
+    /// Что он нашёл, начиная с находки номер `from`, но не больше стольких. Место отсчитано от первой рамки предмета, как в готовом пути. `None` — такая работа в
+    /// этой ветке ничего не ищет: номер угадать легко, а видеть чужую ветку можно не всякому.
+    pub(super) fn found_by(&self, seeker: Seeker, from: usize, most: usize) -> Option<Found> {
         let growing = self.growing();
-        let own = growing.iter().find(|own| own.job == job)?;
+        let own = growing.iter().find(|own| own.seeker == seeker)?;
         let points = own.in_order_found().skip(from).take(most);
         let counted = |point: &PathPoint| PathPoint {
             pose: own.repaired.map_or(point.pose, |Repaired(start)| {
@@ -113,24 +120,29 @@ impl KnownPaths {
     }
 
     /// Работа берётся за поиск нового предмета.
-    pub(super) fn begin(&self, job: JobId) -> OwnPath {
-        self.own(&mut self.growing(), job, None)
+    pub(super) fn begin(&self, seeker: Seeker) -> OwnPath {
+        self.own(&mut self.growing(), seeker, None)
     }
 
     /// Работа берётся за починку.
-    pub(super) fn begin_repair(&self, job: JobId, repaired: Repaired) -> OwnPath {
-        self.own(&mut self.growing(), job, Some(repaired))
+    pub(super) fn begin_repair(&self, seeker: Seeker, repaired: Repaired) -> OwnPath {
+        self.own(&mut self.growing(), seeker, Some(repaired))
     }
 
-    fn own(&self, growing: &mut Vec<Growing>, job: JobId, repaired: Option<Repaired>) -> OwnPath {
+    fn own(
+        &self,
+        growing: &mut Vec<Growing>,
+        seeker: Seeker,
+        repaired: Option<Repaired>,
+    ) -> OwnPath {
         growing.push(Growing {
-            job,
+            seeker,
             repaired,
             later: Vec::new(),
             earlier: Vec::new(),
         });
         OwnPath {
-            job,
+            seeker,
             known: self.clone(),
             told: Mutex::new(Told {
                 at: None,
@@ -149,7 +161,7 @@ impl KnownPaths {
 
 /// Путь, который ищет одна работа. Пока он у неё в руках, его видят; отпустила — забывают.
 pub(super) struct OwnPath {
-    job: JobId,
+    seeker: Seeker,
     known: KnownPaths,
     told: Mutex<Told>,
 }
@@ -163,7 +175,7 @@ impl OwnPath {
     /// Нашёлся ещё один кадр. Первым всегда приходит кадр с рамкой: всё, что раньше него, — путь назад.
     pub fn add(&self, point: PathPoint) {
         let mut growing = self.known.growing();
-        let Some(own) = growing.iter_mut().find(|own| own.job == self.job) else {
+        let Some(own) = growing.iter_mut().find(|own| own.seeker == self.seeker) else {
             return;
         };
         let seed = own.later.first();
@@ -206,13 +218,13 @@ impl OwnPath {
     /// Всё найденное, по порядку времени. `None` — ничего.
     pub fn path(&self) -> Option<MotionPath> {
         let growing = self.known.growing();
-        growing.iter().find(|own| own.job == self.job)?.path()
+        growing.iter().find(|own| own.seeker == self.seeker)?.path()
     }
 }
 
 impl Drop for OwnPath {
     fn drop(&mut self) {
-        self.known.growing().retain(|own| own.job != self.job);
+        self.known.growing().retain(|own| own.seeker != self.seeker);
         self.known.tell();
     }
 }
@@ -259,31 +271,43 @@ mod tests {
     fn a_growing_path_is_read_whole_and_in_pieces() {
         let known = KnownPaths::default();
         let (job, neighbour) = (JobId(7), JobId(8));
-        let own = known.begin(job);
-        let other = known.begin(neighbour);
+        let of = |job| Seeker {
+            job,
+            variant: VariantId::MAIN,
+        };
+        let own = known.begin(of(job));
+        let other = known.begin(of(neighbour));
         assert_eq!(known.path_of(job), None, "ещё ни одного кадра");
         [50, 60, 70].into_iter().for_each(|at| own.add(point(at)));
         other.add(point(0));
-        let first = known.found_by(job, 0, 2).unwrap();
+        let first = known.found_by(of(job), 0, 2).unwrap();
         assert_eq!((first.count, moments(&first.points)), (3, vec![50, 60]));
         [40, 30].into_iter().for_each(|at| own.add(point(at)));
-        let rest = known.found_by(job, 2, 100).unwrap();
+        let rest = known.found_by(of(job), 2, 100).unwrap();
         assert_eq!((rest.count, moments(&rest.points)), (5, vec![70, 40, 30]));
         let whole = known.path_of(job).unwrap();
         assert_eq!(moments(whole.points()), [30, 40, 50, 60, 70]);
         assert_eq!(own.path(), Some(whole));
-        assert!(known.found_by(job, 5, 100).unwrap().points.is_empty());
+        assert!(known.found_by(of(job), 5, 100).unwrap().points.is_empty());
+        let elsewhere = Seeker {
+            variant: VariantId(2),
+            ..of(job)
+        };
+        assert_eq!(known.found_by(elsewhere, 0, 100), None, "ветка другая");
         drop(own);
         assert_eq!(known.path_of(job), None);
-        assert_eq!(known.found_by(job, 0, 100), None);
-        assert_eq!(known.found_by(neighbour, 0, 100).unwrap().count, 1);
+        assert_eq!(known.found_by(of(job), 0, 100), None);
+        assert_eq!(known.found_by(of(neighbour), 0, 100).unwrap().count, 1);
     }
 
     /// О каждом кадре не рассказывают, но и последние находки не теряются: о них скажут, как только выйдет срок.
     #[test]
     fn news_are_told_now_and_then_but_never_lost() {
         let known = KnownPaths::default();
-        let own = known.begin(JobId(1));
+        let own = known.begin(Seeker {
+            job: JobId(1),
+            variant: VariantId::MAIN,
+        });
         own.tell();
         assert_eq!(known.version(), 0, "рассказывать нечего");
         own.add(point(0));

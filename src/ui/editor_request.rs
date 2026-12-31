@@ -180,6 +180,14 @@ impl EditorActionRequest {
         }
     }
 
+    /// Стирает ли действие выбранное. Такую клавишу окно читает в свой черёд (`app::keys_in_turn`).
+    pub const fn erases_chosen(self) -> bool {
+        matches!(
+            self,
+            Self::DeleteSelection | Self::RippleDeleteSelection | Self::CutSelection
+        )
+    }
+
     /// Двигает показ и ничего не правит.
     const fn moves_playback(self) -> bool {
         matches!(
@@ -701,6 +709,24 @@ fn take_presses(
         _ => true,
     });
     presses
+}
+
+/// Стирает ли это нажатие выбранное: сочетание из таблицы или «вырезать», которое оконная система присылает своим событием.
+pub fn erases_chosen(event: &Event) -> bool {
+    let Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        ..
+    } = event
+    else {
+        return matches!(event, Event::Cut);
+    };
+    let erasing = SHORTCUTS
+        .iter()
+        .filter(|known| known.action.erases_chosen());
+    let mut chords = erasing.flat_map(|known| known.keys);
+    chords.any(|(needed, own)| own == key && modifiers.matches_logically(*needed))
 }
 
 /// Снимает сочетания монтажа из текущего кадра.

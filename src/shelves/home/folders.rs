@@ -2,7 +2,7 @@
 //!
 //! Любая правка идёт под замком папки: прочесть, что в ней лежит сейчас, принять чужие перемены, свериться и только тогда положить своё.
 //! Чужого здесь не заменяют никогда, кроме шаблона, который велели заменить и который с тех пор не сменился.
-use super::{Index, ShelvesHome, clean, lock, not_written, print_of};
+use super::{Credit, Index, ShelvesHome, clean, lock, not_written, print_of};
 use crate::{
     atomic_file::{new_draft, settle},
     effect_library::{self, EffectFolder, Snapshot, is_id_taken, put_effect_folder, read_alone},
@@ -45,7 +45,7 @@ impl ShelvesHome {
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
         let _turn = turn_in(&home)?;
-        let known = self.look_in(folder, &Cause::kernel());
+        let known = self.look_in(folder, Credit::Whole(&Cause::kernel()));
         self.check_version(ShelfName::Effects, &[named(id.as_str())], expected)?;
         let wrong = |why: String| NotDone::WrongFile {
             file: PathBuf::from(id.as_str()),
@@ -84,11 +84,12 @@ impl ShelvesHome {
         };
         let place = put_effect_folder(&home, id.as_str(), &files)
             .map_err(|error| not_written(&home, &error))?;
-        self.look_in(folder, &cause);
-        let name = place.file_name().unwrap_or_default().to_string_lossy();
+        let own = named(place.file_name().unwrap_or_default().to_string_lossy());
+        let credit = Credit::Only(&cause, ShelfName::Effects, std::slice::from_ref(&own));
+        self.look_in(folder, credit);
         Ok(Done {
             version: self.known().version,
-            item: Some(named(name)),
+            item: Some(own),
             is_changed: true,
             also: Also::Place(place),
         })
@@ -131,16 +132,18 @@ impl ShelvesHome {
         let mut folder = lock(&self.0.effects);
         let folder = folder.as_mut().ok_or(NotDone::Nowhere)?;
         let home = folder.path().to_owned();
-        self.look_in(folder, &Cause::kernel());
+        self.look_in(folder, Credit::Whole(&Cause::kernel()));
         let item = named(name.to_string_lossy());
         self.check_version(ShelfName::Luts, std::slice::from_ref(&item), expected)?;
         let kept = keep_file(&home, name, &bytes, if_taken);
         let kept = kept.map_err(|error| not_written(&home, &error))?;
         let kept = kept.ok_or(NotDone::Taken(item))?;
-        self.look_in(folder, &cause);
+        let own = named(name_of(&kept.path));
+        let credit = Credit::Only(&cause, ShelfName::Luts, std::slice::from_ref(&own));
+        self.look_in(folder, credit);
         Ok(Done {
             version: self.known().version,
-            item: Some(named(name_of(&kept.path))),
+            item: Some(own),
             is_changed: kept.is_new,
             also: Also::Place(kept.path),
         })
@@ -163,7 +166,7 @@ impl ShelvesHome {
         let bytes = bytes.map_err(|error| wrong(WrongFile::Unreadable(error.to_string())))?;
         let item = named(name_of(from));
         let mut folder = lock(&self.0.font_folder);
-        self.look_at_fonts_in(&mut folder, &Cause::kernel());
+        self.look_at_fonts_in(&mut folder, Credit::Whole(&Cause::kernel()));
         self.check_version(ShelfName::Fonts, std::slice::from_ref(&item), expected)?;
         // Другой шрифт под этим именем: подключать новый, не разобравшись, нельзя — забрать его обратно каталог не умеет.
         if if_taken != IfTaken::AddNumber
@@ -177,7 +180,9 @@ impl ShelvesHome {
         let added = added.map_err(|ShelfError::WrongFile(_)| wrong(WrongFile::NotAFont))?;
         if let Some(kept) = &added.kept {
             folder.trust(&kept.path);
-            self.look_at_fonts_in(&mut folder, &cause);
+            let own = named(name_of(&kept.path));
+            let credit = Credit::Only(&cause, ShelfName::Fonts, std::slice::from_ref(&own));
+            self.look_at_fonts_in(&mut folder, credit);
         }
         Ok(Done {
             version: self.known().version,
@@ -274,7 +279,10 @@ impl ShelvesHome {
         let before = self.known().version;
         let done = deed(folder, own);
         let (path, also) = done.map_err(|(why, about)| self.unpacked(why, &home, about))?;
-        let version = self.known_after(folder, &cause);
+        // Переименование трогает две вещи: прежнюю и новую.
+        let touched = [item.clone(), template_at(&path)];
+        let credit = Credit::Only(&cause, ShelfName::Templates, &touched);
+        let version = self.known_after(folder, credit);
         Ok(Done {
             version,
             item: Some(template_at(&path)),
@@ -311,7 +319,12 @@ impl ShelvesHome {
         let before = self.known().version;
         let saved = deed(folder, former);
         let saved = saved.map_err(|why| self.unpacked(why, &home, item))?;
-        let version = self.known_after(folder, &cause);
+        // Прежняя вещь — дело этой просьбы, только если она её и унесла.
+        let gone = former.filter(|own| !own.path.exists());
+        let mut touched = vec![template_at(&saved.path)];
+        touched.extend(gone.map(|own| named(own.place())));
+        let credit = Credit::Only(&cause, ShelfName::Templates, &touched);
+        let version = self.known_after(folder, credit);
         Ok(Done {
             version,
             item: Some(template_at(&saved.path)),
@@ -375,7 +388,7 @@ impl ShelvesHome {
             return;
         };
         if let Some(snapshot) = folder.look() {
-            self.accept_effects(Arc::new(snapshot), &Cause::kernel());
+            self.accept_effects(Arc::new(snapshot), Credit::Whole(&Cause::kernel()));
         }
     }
 
@@ -391,23 +404,24 @@ impl ShelvesHome {
             return self.complain(ShelfName::Templates, NotDone::Nowhere);
         };
         if let Some(shelf) = folder.look() {
-            self.accept_templates(Arc::new(shelf), &Cause::kernel());
+            self.accept_templates(Arc::new(shelf), Credit::Whole(&Cause::kernel()));
         }
     }
 
     pub(super) fn look_at_fonts(&self) {
-        self.look_at_fonts_in(&mut lock(&self.0.font_folder), &Cause::kernel());
+        let kernel = Cause::kernel();
+        self.look_at_fonts_in(&mut lock(&self.0.font_folder), Credit::Whole(&kernel));
     }
 
     /// Обходит папку прямо сейчас и отдаёт то, что в ней лежит.
-    fn look_in(&self, folder: &mut EffectFolder, cause: &Cause) -> Arc<Snapshot> {
+    fn look_in(&self, folder: &mut EffectFolder, credit: Credit<'_>) -> Arc<Snapshot> {
         if let Some(snapshot) = folder.look_now() {
-            self.accept_effects(Arc::new(snapshot), cause);
+            self.accept_effects(Arc::new(snapshot), credit);
         }
         self.known().contents.effects.clone()
     }
 
-    fn accept_effects(&self, snapshot: Arc<Snapshot>, cause: &Cause) {
+    fn accept_effects(&self, snapshot: Arc<Snapshot>, credit: Credit<'_>) {
         // Папку не прочесть — на полках остаётся прежнее: пропажа выглядела бы как стёртая работа.
         if let Some(why) = &snapshot.unreadable {
             let path = self.effects_folder().unwrap_or(Path::new("")).to_owned();
@@ -437,7 +451,7 @@ impl ShelvesHome {
             .map(|own| (named(own.place()), print_of(own.key())))
             .collect();
         for (shelf, index) in [(ShelfName::Effects, effects), (ShelfName::Luts, luts)] {
-            self.accept(shelf, index, cause, |contents| {
+            self.accept(shelf, index, credit, |contents| {
                 contents.effects = Arc::clone(&snapshot);
             });
         }
@@ -447,19 +461,19 @@ impl ShelvesHome {
     /// деле, а не то, что видели прежде.
     fn look_closely(&self, folder: &mut TemplateFolder, names: &[String]) -> Arc<TemplateShelf> {
         folder.hurry(names);
-        self.known_after(folder, &Cause::kernel());
+        self.known_after(folder, Credit::Whole(&Cause::kernel()));
         self.known().contents.templates.clone()
     }
 
     /// Обходит папку шаблонов и отдаёт версию полок после этого.
-    fn known_after(&self, folder: &mut TemplateFolder, cause: &Cause) -> u64 {
+    fn known_after(&self, folder: &mut TemplateFolder, credit: Credit<'_>) -> u64 {
         if let Some(shelf) = folder.look() {
-            self.accept_templates(Arc::new(shelf), cause);
+            self.accept_templates(Arc::new(shelf), credit);
         }
         self.known().version
     }
 
-    fn accept_templates(&self, shelf: Arc<TemplateShelf>, cause: &Cause) {
+    fn accept_templates(&self, shelf: Arc<TemplateShelf>, credit: Credit<'_>) {
         let index = shelf.all.iter().map(|own| {
             let print = match &own.content {
                 Ok(template) => print_of((template.mark.key, template.mark.edition)),
@@ -468,7 +482,7 @@ impl ShelvesHome {
             (named(own.place()), print)
         });
         let index: Index = index.collect();
-        self.accept(ShelfName::Templates, index, cause, |contents| {
+        self.accept(ShelfName::Templates, index, credit, |contents| {
             contents.templates = Arc::clone(&shelf);
         });
         if let Some(why) = &shelf.unreadable {
@@ -494,7 +508,7 @@ impl ShelvesHome {
         }
     }
 
-    fn look_at_fonts_in(&self, folder: &mut crate::font_shelf::FontFolder, cause: &Cause) {
+    fn look_at_fonts_in(&self, folder: &mut crate::font_shelf::FontFolder, credit: Credit<'_>) {
         let Some(home) = self.fonts_folder() else {
             return self.complain(ShelfName::Fonts, NotDone::Nowhere);
         };
@@ -504,7 +518,7 @@ impl ShelvesHome {
                 let index = fonts.iter();
                 let index = index.map(|own| (named(&own.file), print_of(own.print())));
                 let index: Index = index.collect();
-                self.accept(ShelfName::Fonts, index, cause, |contents| {
+                self.accept(ShelfName::Fonts, index, credit, |contents| {
                     contents.fonts = fonts.into();
                 });
             }

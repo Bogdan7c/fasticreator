@@ -2,8 +2,8 @@
 //! заранее. Есть только в проверках: настоящий кодер им недоступен, см. модуль [`export`](super).
 #![allow(clippy::unwrap_used)]
 use super::{
-    ExportErrand, ExportSettings, LayerIssue, OnlyProgress, PictureTrack, Source, encode_error,
-    export_by, muxer::Muxer,
+    ExportErrand, ExportSettings, ExportWatch, LayerIssue, OnlyProgress, PictureTrack, Source,
+    encode_error, export_by, muxer::Muxer,
 };
 use crate::{
     error::{EngineError, Result},
@@ -29,6 +29,19 @@ pub fn export_with_ready_picture(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<()> {
+    let watch = &mut OnlyProgress(progress);
+    export_watched_with_ready_picture(errand, gpu, timeline, settings, cancel, watch)
+}
+
+/// То же, но с тем, кто слушает и о самом файле.
+pub fn export_watched_with_ready_picture(
+    errand: ExportErrand,
+    gpu: &gpu::Gpu,
+    timeline: &Timeline,
+    settings: &ExportSettings,
+    cancel: &AtomicBool,
+    watch: &mut dyn ExportWatch,
+) -> Result<()> {
     let source = Source {
         gpu,
         timeline,
@@ -36,13 +49,9 @@ pub fn export_with_ready_picture(
     };
     let frame_rate = settings.frame_rate;
     let time_base = Rational::new(frame_rate.denominator as i32, frame_rate.numerator as i32);
-    export_by(
-        errand,
-        &source,
-        cancel,
-        &mut OnlyProgress(progress),
-        |muxer| ReadyPicture::open(muxer, time_base, |_: &RenderedFrame| ()),
-    )
+    export_by(errand, &source, cancel, watch, |muxer| {
+        ReadyPicture::open(muxer, time_base, |_: &RenderedFrame| ())
+    })
 }
 
 /// То же, а каждый кадр, который ушёл бы кодеру, показывают `look`.

@@ -77,17 +77,19 @@ pub(in crate::app) fn show_pictures(
     let context = window.harness.ctx.clone();
     let frame = DeviceFrame {
         is_rough: false,
+        lacking: Default::default(),
         picture: FramePicture::Gpu(texture),
         at: MediaTime::ZERO,
         issues: Vec::new(),
         views,
         trace: trace::FrameTrace::UNKNOWN,
+        snaps: None,
     };
     window.app().frames.present(&context, frame);
     window.settle();
 }
 
-fn wait(window: &mut Window, ready: impl Fn(&ScopesState) -> bool) {
+pub(in crate::app) fn wait(window: &mut Window, ready: impl Fn(&ScopesState) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !ready(&window.harness.state().state.scopes) {
         assert!(Instant::now() < deadline, "приборы не дождались видеокарты");

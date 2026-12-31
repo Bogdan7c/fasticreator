@@ -42,6 +42,8 @@ pub(super) enum Ends {
     Told {
         by: &'static str,
         about: fn(&Start) -> Value,
+        /// Чего кадрам не хватит и у руки: подставной исполнитель говорит «готово», а на диск ничего не кладёт.
+        lacks: &'static [&'static str],
     },
     /// Ядро отказало этой причиной.
     Refused(&'static str),

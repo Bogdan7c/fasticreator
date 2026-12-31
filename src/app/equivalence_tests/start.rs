@@ -15,7 +15,7 @@ pub(super) const LENGTH: f64 = 4.0;
 /// Имя файла тона: оно же подпись клипа на таймлайне.
 pub(super) const TONE: &str = "stand-tone.wav";
 /// Имя видеофайла.
-pub(super) const STREET: &str = "stand-street.mp4";
+pub(super) const STREET: &str = "stand-street.avi";
 /// Предмет, за которым следят.
 pub(super) const CAR: &str = "Car";
 /// Текст надписи.
@@ -71,12 +71,12 @@ impl Start {
         }
     }
 
-    /// Тот же проект, где с третьей секунды под фигурой идёт видео. Кадр сравнивают раньше: видео на нём нет, и декодер стенду не нужен.
+    /// Тот же проект, где с третьей секунды под фигурой идёт видео. Такое декодирует процессор: кадры с ним сверяют и там, где видеокарта программная.
     pub(super) fn with_street() -> Self {
         let mut start = Self::plain();
         let file = media_engine::test_support::media(
             STREET,
-            "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v libx264 -pix_fmt yuv420p",
+            "-f lavfi -i testsrc2=s=640x360:r=30:d=2 -c:v ffv1 -pix_fmt yuv420p",
         );
         let half = TimeRange::new(seconds(LENGTH / 2.0), seconds(LENGTH)).unwrap();
         let streams = MediaStreams::only(MediaKind::Video);

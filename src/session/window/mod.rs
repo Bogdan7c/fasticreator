@@ -166,7 +166,7 @@ impl Readings for WindowPort {
 /// Редактор без окна. В списке возможностей этого нет, а спросили прямо — причина названа.
 pub struct NoWindow;
 
-fn absent() -> Refusal {
+pub(super) fn absent() -> Refusal {
     Refusal::new(RefusalCode::Unavailable).because(reasons::WINDOW_ABSENT)
 }
 
@@ -199,7 +199,7 @@ impl Readings for NoWindow {
 }
 
 /// Разбирает вход. Просьбе без условий входа не присылают.
-fn parsed<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
+pub(super) fn parsed<T: DeserializeOwned>(input: &Value) -> Result<T, Refusal> {
     let nothing = Value::Object(serde_json::Map::new());
     let input = if input.is_null() { &nothing } else { input };
     T::deserialize(input).map_err(|error| {

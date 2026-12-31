@@ -17,7 +17,9 @@ use crate::{
     ui::notices,
 };
 use kernel::ProjectTurn;
+use media_engine::stacks::Lack;
 use protocol::JobState;
+use std::collections::BTreeSet;
 
 /// Готовое, из которого собирают картинку.
 pub(super) struct ReadyMasks {
@@ -118,6 +120,21 @@ impl EditorApp {
                 _ => self.cutouts.awaited.push(own),
             }
         }
+    }
+
+    /// Чего показанный кадр от служб не дождётся: недоделанное остановили, оно не вышло, или делать его не на чем.
+    pub(super) fn masks_left_undone(&self) -> BTreeSet<Lack> {
+        let project = self.controller.project_turn();
+        let variant = self.controller.variant();
+        let masks = self.engine_ports.objects().masks();
+        let known = [
+            (&masks.cutouts, Lack::ObjectMask),
+            (&masks.covers, Lack::Cover),
+        ];
+        let undone = known
+            .into_iter()
+            .filter(|(films, _)| films.is_left_undone(project, variant));
+        undone.map(|(_, lack)| lack).collect()
     }
 
     /// Показ наткнулся на испорченный кадр: готовое в открытой ветке сверят, и посчитают заново то, что не читается.

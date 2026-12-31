@@ -4,6 +4,7 @@
 use crate::check::cargo_program;
 use anyhow::{Context, Result, bail};
 use std::{
+    ffi::OsStr,
     fs,
     io::Write,
     path::Path,
@@ -11,14 +12,14 @@ use std::{
 };
 
 /// Файл и пример, который его печатает.
-struct Described {
+pub struct Described {
     what: &'static str,
-    file: &'static str,
+    pub file: &'static str,
     package: &'static str,
     example: &'static str,
 }
 
-const ALL: [Described; 2] = [
+pub const ALL: [Described; 2] = [
     Described {
         what: "язык правок",
         file: "docs/core/language.json",
@@ -50,7 +51,7 @@ pub fn run(root: &Path, purpose: Purpose) -> Result<()> {
 fn run_one(root: &Path, described: &Described, purpose: Purpose) -> Result<()> {
     let Described { what, file, .. } = described;
     println!("\n==> {what}: {file}");
-    let assembled = assembled(root, described)?;
+    let assembled = assembled(root, described, &[])?;
     let path = root.join(file);
     match purpose {
         Purpose::Write => {
@@ -70,12 +71,18 @@ fn run_one(root: &Path, described: &Described, purpose: Purpose) -> Result<()> {
     }
 }
 
-fn assembled(root: &Path, described: &Described) -> Result<Vec<u8>> {
+/// Описание, как его собирает программа из `root`. `environment` — добавки к окружению сборки.
+pub fn assembled(
+    root: &Path,
+    described: &Described,
+    environment: &[(&str, &OsStr)],
+) -> Result<Vec<u8>> {
     let Described {
         package, example, ..
     } = described;
     let done = Command::new(cargo_program())
         .current_dir(root)
+        .envs(environment.iter().copied())
         .args(["run", "--quiet", "--locked"])
         .args(["--package", package, "--example", example])
         .stderr(Stdio::inherit())

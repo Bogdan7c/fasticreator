@@ -397,3 +397,52 @@ fn a_key_is_the_same_until_another_stands_in_its_place() {
     all.push((opacity, seconds(0.7)));
     assert!(!was.keeps_keys(&was, &all));
 }
+
+/// Ключи с одним значением различить нечем: стоит переехать хоть одному, и названный уже не узнать.
+#[test]
+fn a_key_among_equal_ones_is_lost_when_any_of_them_moves() {
+    let (mut project, id, _) = animated();
+    let opacity = KeyframeParameter::from(StyleParameter::Opacity);
+    let [first, second, third] = [1.0, 1.5, 2.0].map(seconds);
+    for (at, value) in [(first, 40.0), (second, 40.0), (third, 80.0)] {
+        project.set_clip_keyframe(id, opacity, at, value).unwrap();
+    }
+    let was = project.clip(id).unwrap().clone();
+    let keeps = |change: fn(&mut Project, ClipId), at| {
+        let mut project = project.clone();
+        change(&mut project, id);
+        project.clip(id).unwrap().keeps_keys(&was, &[(opacity, at)])
+    };
+    const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
+    // Оба одинаковых уехали на шаг раньше: на время первого встал второй.
+    let shifted: fn(&mut Project, ClipId) = |project, id| {
+        let keys = [(OPACITY, seconds(1.0)), (OPACITY, seconds(1.5))];
+        let by = TimeShift::between(seconds(1.0), seconds(0.5));
+        project.move_clip_keyframes(id, &keys, by).unwrap();
+    };
+    assert!(!keeps(shifted, first), "сдвиг");
+    // Одинакового соседа убрали: сказать, кто из двоих остался, нельзя.
+    let removed: fn(&mut Project, ClipId) = |project, id| {
+        project
+            .delete_clip_keyframe(id, OPACITY, seconds(1.5))
+            .unwrap();
+    };
+    assert!(!keeps(removed, first), "убрали двойника");
+    // Значения поменяли местами: время ни у кого не менялось, а названный переехал.
+    let swapped: fn(&mut Project, ClipId) = |project, id| {
+        for (at, value) in [(1.5, 80.0), (2.0, 40.0)] {
+            project
+                .set_clip_keyframe(id, OPACITY, seconds(at), value)
+                .unwrap();
+        }
+    };
+    assert!(!keeps(swapped, third), "обмен");
+    // Непохожий сосед двойникам не мешает, а к непохожему не мешают двойники.
+    assert!(keeps(shifted, third), "непохожий остался на месте");
+    let added: fn(&mut Project, ClipId) = |project, id| {
+        project
+            .set_clip_keyframe(id, OPACITY, seconds(0.5), 40.0)
+            .unwrap();
+    };
+    assert!(keeps(added, first), "поставили ещё один такой же");
+}

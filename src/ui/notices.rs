@@ -581,6 +581,9 @@ pub fn pending_intent_text(
 
 /// Приписка к вопросу о потере, пока тот висел, а то, что пропадёт, изменилось. Ответить надо заново.
 pub const CHANGED_WHILE_ASKED: &str = "It was changed while you were reading.";
+/// Имя набирали, а его тем временем сменил кто-то другой: чужое остаётся.
+pub const NAME_CHANGED_WHILE_TYPED: &str =
+    "The name was changed while you were typing. Yours was not applied.";
 
 // Заголовок вопроса о несохранённых изменениях.
 pub const UNSAVED_TITLE: &str = "Save changes?";

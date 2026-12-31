@@ -156,9 +156,17 @@ impl WindowController {
         &self.host
     }
 
-    /// Человек за этим окном: от его имени меняют и то, что не касается документа.
-    pub(super) fn person(&self) -> Cause {
-        Cause::client(self.link.client())
+    /// Подпись человека за этим окном под тем, что меняют мимо документа, — настройками и полками: клиент окна и новое
+    /// имя операции, как у чужой программы.
+    pub(super) fn sign(&self) -> Cause {
+        let client = self.link.client();
+        match works::new_operation() {
+            Ok(operation) => Cause::operation(client, operation),
+            Err(why) => {
+                eprintln!("Операцию окна назвать нечем: {why}");
+                Cause::client(client)
+            }
+        }
     }
 
     pub(super) const fn home(&self) -> &ProjectHome {

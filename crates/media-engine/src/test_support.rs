@@ -243,6 +243,7 @@ pub fn clip(id: u64, content: VisualContent, style: VisualStyle) -> VisualClip {
         steady: None,
         blend: BlendMode::Normal,
         shutter: None,
+        reckoning: None,
     }
 }
 
@@ -281,14 +282,14 @@ pub fn timeline(tracks: Vec<Vec<VisualClip>>) -> Timeline {
             .into_iter()
             .map(|clips| VisualTrack {
                 clips,
-                transitions: Vec::new(),
+                ..VisualTrack::default()
             })
             .collect(),
         audio_tracks: Vec::new(),
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
-        reckoning: None,
+        echoes: Vec::new(),
     }
 }
 

@@ -419,12 +419,15 @@ fn delete_removes_the_selected_keyframe_and_spares_the_clip() {
         parameter,
         at: Time::ZERO,
     }]);
+    // Стирают только показанное: окно сперва рисует выбранный ключ.
+    run_frame(&Context::default(), &mut app, Vec::new(), 0.0);
     app.delete_chosen(GapPolicy::Keep);
     let left = app.document().clip(clip).expect("клип на месте");
     assert!(!left.keyframes().is_animated());
     app.delete_chosen(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_some(), "стёрт клип");
     app.state.select_clip(clip);
+    run_frame(&Context::default(), &mut app, Vec::new(), 0.0);
     app.delete_chosen(GapPolicy::Keep);
     assert!(app.document().clip(clip).is_none());
 }

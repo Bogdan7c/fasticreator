@@ -1,21 +1,26 @@
 //! Строки окна настроек: слева подпись, справа ручка, под ней короткое пояснение.
 use crate::{
     config::AppConfig,
+    state::variants::Tick,
+    ui::anchor::note_heading,
     widgets::{
         chrome::toggle_switch_with,
         control::{Availability, Selection},
         number_field::{NumberEdit, NumberField, NumberSpec, NumberValue},
+        tick::tick,
     },
 };
-use egui::{Align, Layout, Ui, Vec2};
+use egui::{Align, Label, Layout, RichText, Sense, Ui, Vec2};
 use std::ops::RangeInclusive;
 
 const LABEL_WIDTH: f32 = 170.0;
 const HEIGHT: f32 = 32.0;
 const NUMBER_WIDTH: f32 = 84.0;
+const TICK_SIDE: f32 = 16.0;
 
 /// Строка с ручкой, которую рисует вызывающий.
 pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: impl FnOnce(&mut Ui)) {
+    note_heading(ui.ctx(), label, ui.cursor().top());
     let line = Layout::left_to_right(Align::Center);
     let size = Vec2::new(ui.available_width(), HEIGHT);
     ui.allocate_ui_with_layout(size, line, |row| {
@@ -53,6 +58,14 @@ pub(in crate::ui) fn switch(ui: &mut Ui, config: &AppConfig, label: &str, is_on:
         is_clicked = switch.clicked();
     });
     is_clicked
+}
+
+/// Галочка с подписью. Отвечает, щёлкнули ли по ней или по подписи.
+pub(in crate::ui) fn ticked(ui: &mut Ui, config: &AppConfig, label: &str, is_on: bool) -> bool {
+    let mark = if is_on { Tick::On } else { Tick::Off };
+    let is_marked = tick(ui, TICK_SIDE, mark, label, config).clicked();
+    let words = RichText::new(label).color(config.theme.text_primary);
+    ui.add(Label::new(words).sense(Sense::click())).clicked() || is_marked
 }
 
 /// Поле с целым числом. Границы держит оно само.

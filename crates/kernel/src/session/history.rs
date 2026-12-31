@@ -175,7 +175,7 @@ impl Inside {
             undone,
             touched,
         };
-        record::undone(case.link.client(), &case.operation, revision);
+        record::undone(case.link.client(), &case.operation, (variant, revision));
         let receipt = self.announce(case, (variant, revision), composed, Some(body), now);
         if let Some(branch) = self.branches.get_mut(variant) {
             branch.renumber(published, revision);

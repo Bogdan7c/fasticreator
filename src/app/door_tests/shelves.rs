@@ -17,6 +17,14 @@ const CUBE: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1
 impl Bench {
     /// Окно, чьи полки лежат на диске и живут без его кадров, как в настоящей программе.
     fn keeping_shelves() -> Self {
+        let mut bench = Self::with_unwatched_shelves();
+        bench.window.app().keep_shelves().unwrap();
+        bench.window.settle();
+        bench
+    }
+
+    /// То же без сторожа: на полки смотрят только просьбы.
+    fn with_unwatched_shelves() -> Self {
         let mut bench = Self::new();
         let settings = bench.window.app().workspace.settings().clone();
         let shelves = ShelvesHome::in_folder(bench.folder.path());
@@ -26,7 +34,6 @@ impl Bench {
             own.door = settings.door.clone();
             own.autosave = false;
         });
-        app.keep_shelves().unwrap();
         bench
             .window
             .harness
@@ -452,6 +459,124 @@ fn a_program_saves_what_stands_in_the_montage() {
     bench.wait("плитки нет", |app| {
         app.state.library.templates.all.is_empty()
     });
+}
+
+/// Графика помнит издание шаблона, из которого пришла, а полка называет то, что лежит на ней сейчас. Шаблон сохранили заново — издания
+/// разошлись, и программа видит это двумя чтениями.
+#[test]
+fn a_program_sees_that_a_template_has_a_new_edition() {
+    let mut bench = Bench::keeping_shelves();
+    let rights = [
+        Right::ChangeShelves,
+        Right::CompileShaders,
+        Right::ReadFiles,
+    ];
+    let (helper, _) = bench.helper_with(rights);
+    let main = Place::root(VariantId(1));
+    let send = |op: &str, input: Value| {
+        let revision = helper.situation().unwrap().revision;
+        let edit = helper.edit(main.clone(), revision).command(op, input);
+        serde_json::to_value(edit.send().unwrap().created).unwrap()
+    };
+    let clip_in = |created: Value| {
+        let mut objects = created.as_array().unwrap().iter().map(|one| &one["object"]);
+        let clip = objects.find(|one| one.as_str().unwrap().starts_with("clip:"));
+        clip.unwrap().clone()
+    };
+    let graphic = |words: &str, start: &str, end: &str| {
+        let title = json!({ "new": {
+            "content": { "text": { "text": words } }, "timeline": { "start": start, "end": end },
+        } });
+        let title = clip_in(send("clip.connect", title));
+        clip_in(send("graphic.fold", json!({ "clips": [title] })))
+    };
+    let save = |from: Value| {
+        let item = json!({
+            "shelf": "templates", "name": "Plate", "from": from, "if_exists": "replace",
+        });
+        helper.act("shelf.put", item).unwrap();
+    };
+    save(graphic("Anna", "1s", "3s"));
+    let template = get(&helper, "templates", "Plate").unwrap()["content"].clone();
+    let place = json!({ "template": template, "delivery": { "place": { "at": "7s" } } });
+    send("template.accept", place);
+    let marks = || {
+        let read = |query: &str, input: Value| {
+            let page = helper.pages(query, input, main.clone()).next();
+            page.unwrap().unwrap().items
+        };
+        let graphics = read("graphic.list", json!({}));
+        let mut graphics = graphics.as_array().unwrap().iter();
+        let own = graphics.find_map(|one| one["template"].is_object().then(|| &one["template"]));
+        let shelved = read("shelf.list", json!({ "shelf": "templates" }));
+        (own.unwrap().clone(), shelved["items"][0]["mark"].clone())
+    };
+    let (own, shelved) = marks();
+    assert_eq!(own, shelved, "графика нового издания и есть");
+    save(graphic("Boris", "4s", "6s"));
+    let (own, shelved) = marks();
+    assert_eq!(own["key"], shelved["key"], "шаблон тот же");
+    assert_ne!(own["edition"], shelved["edition"], "а издание новее");
+}
+
+/// Человек скопировал файл шаблона, и тут же программа сохраняет свой: чужую копию замечают попутно, но её подписывает ядро, а
+/// не просьба.
+#[test]
+fn a_file_noticed_along_the_way_is_not_signed_by_the_request() {
+    // Сторожа у полок нет: замечает только сама просьба, и порядок взглядов всегда один.
+    let mut bench = Bench::with_unwatched_shelves();
+    let (helper, _) = bench.helper_with(SHELVES);
+    let main = Place::root(VariantId(1));
+    let send = |op: &str, input: Value| {
+        let revision = helper.situation().unwrap().revision;
+        helper
+            .edit(main.clone(), revision)
+            .command(op, input)
+            .send()
+    };
+    let title = json!({ "new": {
+        "content": { "text": { "text": "Anna" } }, "timeline": { "start": "1s", "end": "3s" },
+    } });
+    send("clip.connect", title).unwrap();
+    bench.window.settle();
+    let clip = bench.window.clips(TrackKind::Text)[0].id();
+    let clips = json!({ "clips": [format!("clip:{}", clip.value())] });
+    let folded = send("graphic.fold", clips).unwrap();
+    let created = serde_json::to_value(folded.created).unwrap();
+    let mut created = created.as_array().unwrap().iter();
+    let graphic = created.find(|one| one["object"].as_str().unwrap().starts_with("clip:"));
+    let graphic = graphic.unwrap()["object"].clone();
+    let put = |name: &str| {
+        let from = json!({ "shelf": "templates", "name": name, "from": graphic });
+        helper.act("shelf.put", from).unwrap()
+    };
+    put("Plate");
+    helper.subscribe(&[Topic::Shelves]).unwrap();
+    let home = bench.folder.file("data").join("templates");
+    let own = std::fs::read_dir(&home).unwrap().flatten();
+    let plate = own.map(|entry| entry.path()).find(|path| path.is_file());
+    let plate = plate.unwrap();
+    let copy = plate
+        .with_file_name("Copy")
+        .with_extension(plate.extension().unwrap());
+    std::fs::copy(plate, copy).unwrap();
+    put("Second");
+    let next = || match helper.next_news(PATIENCE).unwrap() {
+        Some(News::Event(event)) => {
+            let EventBody::ShelfChanged { items, .. } = event.body else {
+                panic!("ждали новости о полке: {:?}", event.body)
+            };
+            let names = items.unwrap().into_iter().map(|item| item.name);
+            (
+                names.collect::<Vec<_>>(),
+                event.client.is_some(),
+                event.operation.is_some(),
+            )
+        }
+        other => panic!("ждали события: {other:?}"),
+    };
+    assert_eq!(next(), (vec!["Copy".to_owned()], false, false));
+    assert_eq!(next(), (vec!["Second".to_owned()], true, true));
 }
 
 /// Человек тянет ручку, а программа сохраняет набор: на полку ложится подтверждённое, а не то, что под рукой.

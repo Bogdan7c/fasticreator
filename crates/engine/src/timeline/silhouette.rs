@@ -22,7 +22,7 @@ pub(crate) fn silhouette_timeline(
     let (sheet, own) = (clips.next()?, clips.next()?);
     let cutter = VisualTrack {
         clips: vec![picture.form(own)?],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     };
     let sheet = VisualClip {
         matte: Some(Arc::new(LayerMatte {
@@ -35,7 +35,7 @@ pub(crate) fn silhouette_timeline(
     Some(Timeline {
         visual_tracks: vec![VisualTrack {
             clips: vec![sheet],
-            transitions: Vec::new(),
+            ..VisualTrack::default()
         }],
         ..open_timeline(plan, &materials)
     })

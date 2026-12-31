@@ -33,7 +33,7 @@ fn scene(gpu: &Gpu) -> Timeline {
     let mut scene = montage(vec![filmed]);
     scene.visual_tracks.push(VisualTrack {
         clips: vec![tint],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     });
     let tone = media(
         "journal-tone.wav",

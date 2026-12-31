@@ -4,32 +4,56 @@
 //! Настройки приходят параметром: файлов настроек этот модуль не читает. Не завёлся — редактор работает
 //! дальше, а причину показывает [`BlackBox::broken`].
 
+pub mod captures;
+pub mod checking;
 mod desk;
 mod errand;
 mod evidence;
 mod incident;
+mod inputs;
+mod journey;
+mod papers;
+mod report;
 mod signals;
+mod taken_from;
 #[cfg(test)]
 mod tests;
 mod witness;
+pub mod words;
 
+pub use captures::{
+    CaptureStatus, CaptureWish, Captures, FrameClient, Refusal as CaptureRefusal, Screen, Shows,
+    Whose,
+};
 pub use desk::ReportRefusal;
 pub use errand::Errand;
 pub use incident::{Cause, Happening, Incident, IncidentState, Step};
-pub use recorder::{DiskState, FragmentId, Settings, Status};
+pub use journey::{ARRIVALS, Journey, JourneyEnd, JourneyLink, Opened};
+pub use papers::{CardFacts, SettingFact};
+pub use recorder::{DiskState, FragmentId, Kin, Settings, Status};
+pub use report::ReportDraft;
+pub use taken_from::{NamedClip, TakenFrom};
 pub use witness::{JournalQuestion, NoAnswer, ToldIncident, When, Witness, subject_of};
 
 use desk::{Answer, Desk, Job};
-use evidence::{ProgramFacts, Report};
 use incident::Told;
+use kernel::Host;
+use papers::Papers;
 use recorder::{
     Correction, FlightRecorder, Folders, FragmentInfo, FragmentState, PinRefused, Ports, Settled,
 };
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use trace::{JobId, Limits, Recorder, Window};
 
-/// Что вышло из просьбы сохранить отчёт.
-pub type ReportNews = Result<PathBuf, ReportRefusal>;
+/// Что вышло из просьб об отчёте.
+#[derive(Debug)]
+pub enum ReportNews {
+    /// Состав готов: теперь выбирает человек.
+    Prepared(Box<ReportDraft>),
+    Saved(PathBuf),
+    /// Отчёт не собрался или не записался. Во втором случае черновик вернулся: выбирать заново не придётся.
+    Refused(ReportRefusal, Option<Box<ReportDraft>>),
+}
 
 /// Почему чёрный ящик не завёлся.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +75,8 @@ pub struct BlackBox {
     corrections: Vec<Correction>,
     /// Кольца, с которыми заведён журнал: другие появятся только со следующим запуском.
     rings: Limits,
-    facts: ProgramFacts,
+    /// Что лежало перед программой в миг каждой беды.
+    papers: Papers,
 }
 
 struct Live {
@@ -60,7 +85,11 @@ struct Live {
     desk: Desk,
     /// Разобранные происшествия. `None` — разбор заказан или невозможен.
     told: HashMap<FragmentId, Option<Told>>,
-    is_saving: bool,
+    /// Происшествие, которое человек раскрыл. Оно одно: страница читается сверху вниз.
+    opened: Option<(FragmentId, Opened)>,
+    /// Отчёт готовят или пишут.
+    is_busy: bool,
+    captures: Captures,
 }
 
 impl BlackBox {
@@ -72,7 +101,7 @@ impl BlackBox {
             rings: settings.rings(),
             settings,
             corrections: Vec::new(),
-            facts: ProgramFacts::default(),
+            papers: Papers::default(),
         }
     }
 
@@ -105,22 +134,41 @@ impl BlackBox {
         let started = FlightRecorder::start(journal.clone(), self.settings.clone(), ports)
             .and_then(|(flight, corrections)| {
                 let flight = Arc::new(flight);
-                let desk = Desk::open(flight.clone())?;
+                let desk = Desk::open(flight.clone(), self.papers.clone())?;
                 Ok((flight, desk, corrections))
             });
         match started {
             Ok((flight, desk, corrections)) => {
                 self.corrections = corrections;
+                let settings = flight.settings().captures.clone();
+                let captures = Captures::over(&flight, journal.clone(), settings);
+                self.follow_troubles(&flight, &journal, &captures);
                 self.live = Some(Live {
+                    captures,
                     flight,
                     journal,
                     desk,
                     told: HashMap::new(),
-                    is_saving: false,
+                    opened: None,
+                    is_busy: false,
                 });
             }
             Err(error) => self.fail(Broken::System(error.to_string())),
         }
+    }
+
+    /// О каждом закреплённом происшествии узнают двое: бумаги берут проект его мига, а захват решает, снимать ли. Зовут их под замком
+    /// рекордера, поэтому всё взятое уходит ему: отпустит он это уже без замка.
+    fn follow_troubles(&self, flight: &FlightRecorder, journal: &Recorder, captures: &Captures) {
+        let (papers, captures) = (self.papers.clone(), captures.downgrade());
+        let journal = journal.clone();
+        flight.tell_pinned(move |pinned, is_alive| {
+            let ago = journal.now().since(pinned.fired.at).unwrap_or_default();
+            let leftovers = papers.keep(pinned.fragment, ago, is_alive);
+            let captures = captures.upgrade();
+            captures.trouble(pinned);
+            (leftovers, captures)
+        });
     }
 
     fn fail(&mut self, reason: Broken) {
@@ -150,17 +198,34 @@ impl BlackBox {
         }
         if let Some(live) = &self.live {
             self.corrections = live.flight.apply(settings.clone()).corrections;
+            live.captures.apply(&live.flight.settings().captures);
         }
         self.settings = settings;
     }
 
     /// Видеокарта и драйвер для отчётов.
-    pub fn describe_card(&mut self, card: String) {
-        self.facts.card = Some(card);
+    pub fn describe_card(&self, card: &gpu::Gpu) {
+        self.papers.know_card(card.into());
+    }
+
+    /// Настройки, от которых зависит расчёт. Зовут при каждой их перемене: в отчёт попадут те, что были в миг беды.
+    pub fn describe_settings(&self, settings: Vec<SettingFact>) {
+        self.papers.know_settings(settings);
+    }
+
+    /// Чей проект брать в миг беды. Держать сессию чёрный ящик не станет.
+    pub fn watch_project(&self, host: &Host) {
+        self.papers.watch_project(host.weak());
     }
 
     pub fn status(&self) -> Option<Status> {
         self.live.as_ref().map(|live| live.flight.status())
+    }
+
+    /// Глубокий захват. У чёрного ящика, который не завёлся, он ничего не снимает.
+    pub fn captures(&self) -> Captures {
+        let live = self.live.as_ref();
+        live.map(|live| live.captures.clone()).unwrap_or_default()
     }
 
     /// Происшествия, новые сверху. Неразобранные заказывает фоновому потоку; до ответа о них известен только
@@ -169,8 +234,9 @@ impl BlackBox {
         let Some(live) = &mut self.live else {
             return Vec::new();
         };
-        live.told
-            .retain(|id, _| status.fragments.iter().any(|fragment| fragment.id == *id));
+        let is_kept = |id: FragmentId| status.fragments.iter().any(|fragment| fragment.id == id);
+        live.told.retain(|id, _| is_kept(*id));
+        live.opened.take_if(|(id, _)| !is_kept(*id));
         let unread: Vec<_> = status
             .fragments
             .iter()
@@ -198,57 +264,122 @@ impl BlackBox {
                     happening: told.happening,
                     cause: told.cause,
                     has_gaps: told.has_gaps,
+                    is_unmarked: status.disk.unmarked.contains(&fragment.id),
                 }
             })
             .collect()
     }
 
     /// Закрепляет прошедшие `length` по просьбе человека. Без рекордера — [`PinRefused::RecordingIsOff`].
-    pub fn keep_last(&mut self, length: Duration) -> Result<(), PinRefused> {
-        let Some(live) = &self.live else {
-            return Err(PinRefused::RecordingIsOff);
-        };
-        let window = Window {
+    pub fn keep_last(&self, length: Duration) -> Result<FragmentId, PinRefused> {
+        let live = self.live.as_ref().ok_or(PinRefused::RecordingIsOff)?;
+        live.flight.pin(Window {
             before: length,
             after: Duration::ZERO,
-        };
-        live.flight.pin(window).map(|_| ())
+        })
     }
 
     pub fn forget(&mut self, id: FragmentId) {
         if let Some(live) = &self.live {
             live.flight.release(id);
+            self.papers.forget(id);
         }
     }
 
-    /// Пишет отчёт о происшествии в новую папку `target`; `story` — рассказ о нём для человека. Ответ приходит из
-    /// [`poll`](Self::poll).
-    pub fn save_report(&mut self, id: FragmentId, target: PathBuf, story: String) {
-        let report = Report {
-            facts: self.facts.clone(),
-            story,
+    /// Отпускает момент, сбережённый в прошлый запуск: имя — из [`DiskStatus::kept_before`](recorder::DiskStatus::kept_before).
+    pub fn forget_kept_before(&self, name: &str) {
+        if let Some(live) = &self.live {
+            live.flight.forget_kept_before(name);
+        }
+    }
+
+    /// Раскрывает происшествие: его путь разбирают в фоне, а готовое отдаёт [`opened`](Self::opened).
+    pub fn open_incident(&mut self, id: FragmentId) {
+        let Some(live) = &mut self.live else {
+            return;
         };
+        let status = live.flight.status();
+        let known = status.fragments.iter().find(|fragment| fragment.id == id);
+        let is_asked = known.is_some_and(|own| live.desk.ask(Job::Open(id, own.fired)));
+        let now = if is_asked {
+            Opened::Reading
+        } else {
+            Opened::Gone
+        };
+        live.opened = Some((id, now));
+    }
+
+    pub fn close_incident(&mut self) {
         if let Some(live) = &mut self.live {
-            live.is_saving = live.desk.ask(Job::Save { id, target, report });
+            live.opened = None;
         }
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| live.is_saving)
+    pub fn opened(&self) -> Option<&(FragmentId, Opened)> {
+        self.live.as_ref()?.opened.as_ref()
     }
 
-    /// Забирает готовое у фонового потока; отдаёт итог записи отчёта, если он пришёл.
+    /// Стирает прошлые файлы журнала, кроме нынешнего и тех, где лежат сбережённые происшествия. `false` — на диск не пишут, и стирать
+    /// некому.
+    pub fn clear_disk(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.flight.clear_disk())
+    }
+
+    /// Идёт ли запись дороже обычной: подробности каждого кадра, кадры наготове или съёмка по просьбе. О ней человеку говорят и вне
+    /// страницы.
+    pub fn is_recording_deeply(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| self.settings.is_deep() || live.captures.is_taking())
+    }
+
+    /// Собирает черновик отчёта; `story` — рассказ о происшествии для человека. Готовый приходит из [`poll`](Self::poll).
+    pub fn prepare_report(&mut self, id: FragmentId, story: String) {
+        self.ask(Job::Prepare { id, story });
+    }
+
+    /// Пишет выбранное в новую папку `target`. Ответ приходит из [`poll`](Self::poll).
+    pub fn save_report(&mut self, draft: Box<ReportDraft>, target: PathBuf) {
+        self.ask(Job::Save { draft, target });
+    }
+
+    fn ask(&mut self, job: Job) {
+        if let Some(live) = &mut self.live {
+            live.is_busy = live.desk.ask(job);
+        }
+    }
+
+    /// Готовят ли сейчас отчёт или пишут его.
+    pub fn is_busy_with_report(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.is_busy)
+    }
+
+    /// Забирает готовое у фонового потока; отдаёт ответ об отчёте, если он пришёл.
     pub fn poll(&mut self) -> Option<ReportNews> {
         let live = self.live.as_mut()?;
         let mut news = None;
         while let Ok(answer) = live.desk.answers.try_recv() {
-            match answer {
-                Answer::Read(read) => live.told.extend(read),
-                Answer::Saved(saved) => {
-                    live.is_saving = false;
-                    news = Some(saved);
+            let about_report = match answer {
+                Answer::Read(read) => {
+                    live.told.extend(read);
+                    continue;
                 }
-            }
+                Answer::Opened(id, told) => {
+                    // Пока разбирали, человек мог закрыть его или открыть другое.
+                    if let Some((_, known)) = live.opened.as_mut().filter(|(own, _)| *own == id) {
+                        *known = told;
+                    }
+                    continue;
+                }
+                Answer::Prepared(Ok(draft)) => ReportNews::Prepared(draft),
+                Answer::Prepared(Err(refusal)) => ReportNews::Refused(refusal, None),
+                Answer::Saved(Ok(path)) => ReportNews::Saved(path),
+                Answer::Saved(Err((refusal, draft))) => ReportNews::Refused(refusal, Some(draft)),
+            };
+            live.is_busy = false;
+            news = Some(about_report);
         }
         news
     }
@@ -266,6 +397,7 @@ impl BlackBox {
             return;
         };
         let patience = self.settings.pace.close_within;
+        live.captures.close();
         live.desk.close(patience);
         let settled = match Arc::try_unwrap(live.flight) {
             Ok(flight) => flight.stop(),

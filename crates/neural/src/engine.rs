@@ -3,6 +3,7 @@
 //! ответ которого больше никому не нужен, бросается.
 use crate::{
     error::{NeuralError, Result},
+    journal::{Ended, Story},
     shelf::{Model, Shelf},
 };
 use gpu::{Gpu, Submission};
@@ -164,6 +165,7 @@ struct Running<J: Job> {
     job: J,
     order: Arc<Order<J::Output>>,
     is_answered: bool,
+    story: Story,
 }
 
 impl<J: Job> Running<J> {
@@ -180,6 +182,7 @@ impl<J: Job> Runnable for Running<J> {
     }
 
     fn advance(&mut self, desk: &Desk) -> Option<Submission> {
+        self.story.takes_a_piece();
         match self.job.step(desk) {
             Ok(Step::Working {
                 submission,
@@ -191,10 +194,12 @@ impl<J: Job> Runnable for Running<J> {
                 Some(submission)
             }
             Ok(Step::Done(output)) => {
+                self.story.ends(Ended::Done);
                 self.answer(Ok(output));
                 None
             }
             Err(error) => {
+                self.story.ends(Ended::Failed);
                 self.answer(Err(error));
                 None
             }
@@ -271,6 +276,7 @@ impl Neural {
             job,
             order: order.clone(),
             is_answered: false,
+            story: Story::new(urgency),
         });
         let mut line = lock(&self.0.queue.line);
         if !line.is_closed {

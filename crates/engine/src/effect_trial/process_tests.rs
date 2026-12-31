@@ -3,11 +3,13 @@ use super::super::helper;
 use super::*;
 use crate::{
     effect_trial::fake::FakeJudge,
+    journal::{HELPER, HELPER_FAILED, heard},
     test_support::{DirectEdits, sample_effect},
 };
 use effect_catalog::{EffectFiles, Fingerprint};
 use media_engine::effect_cost::EffectCost;
 use std::{path::PathBuf, sync::Arc};
+use trace::Phase;
 
 fn flare() -> Arc<Effect> {
     let kind = sample_effect();
@@ -99,6 +101,21 @@ fn an_effect_that_kills_the_helper_stays_off_until_asked() {
     judge.forget(&flare());
     let judge = desk.judge(PASS);
     assert!(matches!(judge.judge(&flare()), Outcome::Passed(_)));
+}
+
+/// Помощник не запустился вовсе. В журнале это сбой с названным итогом, а не рассказ, оборванный на полуслове.
+#[test]
+fn a_helper_that_did_not_start_is_told_as_a_failure() {
+    let desk = Desk::new("absent");
+    let mut judge = desk.judge(PASS);
+    judge.program = "/nonexistent/helper".into();
+    let (outcome, told) = heard::while_doing(|| judge.judge(&flare()));
+    assert!(matches!(outcome, Outcome::Refused(Refusal::NotStarted(_))));
+    let is_end = |record: &&trace::Record| record.is(&HELPER) && record.phase == Phase::End;
+    let ends: Vec<_> = told.iter().filter(is_end).collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(heard::whole(ends[0], "result"), HelperIs::Failed as i64);
+    assert!(told.iter().any(|record| record.is(&HELPER_FAILED)));
 }
 
 #[test]

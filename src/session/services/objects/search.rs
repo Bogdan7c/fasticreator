@@ -7,7 +7,7 @@
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
     footage::{Footage, Part, Witnessed, out_of_range, print_of},
-    known_paths::OwnPath,
+    known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
     path,
     seeking::Seeking,
@@ -209,6 +209,7 @@ pub struct SearchErrand {
     followed: Option<Followed>,
     /// Где он стоит.
     place: Place,
+    variant: VariantId,
 }
 
 pub(super) struct Search;
@@ -295,6 +296,7 @@ impl Craft for Search {
             network,
             followed,
             place,
+            variant: frozen.variant,
         };
         Ok(Ordered::about(frozen, errand))
     }
@@ -326,7 +328,10 @@ impl Craft for Search {
             recognition.flatten(),
         );
         let file = Witnessed::before(&errand.file, sought.source);
-        let own_path = tools.objects.memory.paths.begin(underway.job());
+        let own_path = tools.objects.memory.paths.begin(Seeker {
+            job: underway.job(),
+            variant: errand.variant,
+        });
         let seeking = Seeking {
             underway,
             path: &own_path,

@@ -323,7 +323,7 @@ fn a_frame_does_not_wait_for_the_whole_reckoning() {
     let reckoned = Arc::new(Reckoned(AtomicU64::new(1)));
     let mut inner = montage(vec![picture(1, "FF0000", 1.0)], 3.0);
     inner.visual_tracks[0].clips[0].style = Arc::new(Awaited(reckoned.clone()));
-    inner.reckoning = Some(reckoned.clone());
+    inner.visual_tracks[0].clips[0].reckoning = Some(reckoned.clone());
     let segment = MediaSegment {
         material: Material::Montage(Arc::new(inner)),
         ..segment(counter(), 0.0)

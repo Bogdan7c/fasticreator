@@ -48,10 +48,11 @@ pub(crate) use master::lookahead;
 pub(crate) use on_card::Tidiness;
 pub use on_card::{
     FaultReason, FilePace, GraphFailure, GraphReport, GraphSettings, LatePolicy, LivePace,
-    NodeFault, NodeShelf, NodeTrial, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop, Store,
-    TrackGraph, Urgency,
+    NodeFault, NodeShelf, NodeTrial, PassRole, PassRoute, PreparedGraph, SoundPlace, SoundWorkshop,
+    Store, TrackGraph, Urgency,
 };
 pub use soft_edge::SoftEdge;
+pub(crate) use true_peak::TruePeak;
 
 /// Как часто пересчитывать громкость по ключевым кадрам, в отсчётах (около 1,3 мс).
 const GAIN_STEP: usize = 64;
@@ -144,6 +145,12 @@ impl AudioMixer {
     /// опоздание видеокарты — ошибка, а не запасной путь. Менять это надо до начала звучания.
     pub fn set_urgency(&mut self, urgency: Urgency) {
         self.listener.urgency = urgency;
+    }
+
+    /// Мерить дорожки только в этих отсчётах. Без границы в их пики попадает и прочитанное вперёд: плееру это не мешает, оно прозвучит
+    /// следующим куском, а тот, кто спросил об отрезке, услышал бы чужое.
+    pub fn measure_within(&mut self, places: Range<i64>) {
+        self.listener.metered = places;
     }
 
     /// Проигрыватель пускается, пока ещё в тишине: первый кусок он ждёт дольше обычного. `speed` — сколько секунд
@@ -379,7 +386,8 @@ impl Stack {
             if track.is_none() && !scene.has_clips(height) {
                 strip.keep_gains(scene.format, start, &mut sound);
             }
-            strip.add(track, scene.format, start, &mut sound, target);
+            let metered = &scene.listener.metered;
+            strip.add(track, scene.format, (start, metered), &mut sound, target);
         }
     }
 

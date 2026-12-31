@@ -6,6 +6,7 @@
 use super::{
     Assembly, FrameRenderer,
     colour::{Picture, Space},
+    colour_path::ColourStep,
     fusion::Chain,
     passes::{EMPTY_SLOTS, PassRequest, Passes, Shader, TRANSPARENT, canvas},
     readers::Reading,
@@ -165,6 +166,9 @@ impl FrameRenderer {
     }
 }
 
+/// Имя прохода, который складывает кадры.
+const BLENDING: &str = "Frame blending";
+
 /// Проявляет кадры и смешивает их в одну картинку размера `size`.
 pub(super) fn develop(
     passes: &mut Passes,
@@ -177,25 +181,45 @@ pub(super) fn develop(
     let mut mixed: Option<Picture> = None;
     for (place, (picture, share)) in pictures.iter().enumerate() {
         let graph = &mut assembly.graph;
-        // Каждый кадр выправлен по-своему, поэтому складываем уже выправленные.
-        let mut chain = match steadied {
-            Some(steadied) => {
-                let rim = rims.get(place).and_then(Option::as_ref);
-                steady::develop(passes, graph, picture, steadied, rim, size)?
-            }
-            None => Chain::from_source(picture.develop(graph, size), size, picture.tone()),
+        let rim = rims.get(place).and_then(Option::as_ref);
+        let mut lit = |passes: &mut Passes| in_light(passes, graph, picture, steadied, rim, size);
+        let Some(before) = mixed else {
+            mixed = Some(lit(passes)?);
+            continue;
         };
-        // Кадры складываются как свет: смаз такой же, как в камере.
-        let next = chain.settle_as(passes, graph, Space::Light)?;
-        mixed = Some(match mixed {
-            None => next,
-            Some(before) => Picture {
-                image: mix(passes, graph, [before.image, next.image], *share, size)?,
-                ..next
-            },
+        // Кадры одного клипа проявляют одинаково: в пути цвета хватит первого.
+        let next = passes.unnoted(lit)?;
+        mixed = Some(Picture {
+            image: mix(passes, graph, [before.image, next.image], *share, size)?,
+            ..next
+        });
+    }
+    if pictures.len() > 1 {
+        passes.note(|| ColourStep::Worked {
+            label: BLENDING.to_owned(),
+            effect: None,
+            takes: Space::Light.into(),
+            gives: Space::Light.into(),
         });
     }
     Ok(mixed)
+}
+
+/// Один кадр светом: кадры складываются как свет, и смаз выходит такой же, как в камере.
+fn in_light(
+    passes: &mut Passes,
+    graph: &mut Graph,
+    picture: &SourcePicture,
+    steadied: Option<&Steadied>,
+    rim: Option<&SourcePicture>,
+    size: PixelSize,
+) -> Result<Picture> {
+    // Каждый кадр выправлен по-своему, поэтому складываем уже выправленные.
+    let mut chain = match steadied {
+        Some(steadied) => steady::develop(passes, graph, picture, steadied, rim, size)?,
+        None => Chain::from_source(picture.develop(graph, size), size, picture.tone()),
+    };
+    chain.settle_as(passes, graph, Space::Light)
 }
 
 pub(super) fn mix(
@@ -211,7 +235,7 @@ pub(super) fn mix(
     passes.add(
         graph,
         PassRequest {
-            label: "Frame blending",
+            label: BLENDING,
             shader: Shader::Dissolve,
             target,
             load: Load::Clear(TRANSPARENT),

@@ -221,6 +221,7 @@ fn an_effect_has_room_around_a_small_shape() {
     small.effects = Effects::Constant(vec![MaskedEffect {
         effect: effect("gaussian_blur", &[("radius", 40.0)]),
         masks: Vec::new(),
+        origin: None,
     }]);
     let pixels = draw(small);
     let far = |x| point(&pixels, x, 0.5)[0];

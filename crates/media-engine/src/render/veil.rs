@@ -47,6 +47,13 @@ impl VeilCache {
         self.trouble.take()
     }
 
+    /// Ждут ли накидку этого клипа: её искали и не нашли.
+    pub(super) fn awaits(&self, clip: u64) -> bool {
+        self.known
+            .get(&clip)
+            .is_some_and(|known| known.open.is_none())
+    }
+
     /// Маска клипа вместе с тем, что его закрывает. Нечему закрывать — маска прежняя.
     pub(super) fn covered(
         &mut self,

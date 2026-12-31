@@ -3,7 +3,7 @@
 //!
 //! Уходя, студия никого не доделывает: ждущим отказ в тот же миг, а начатому велят перестать.
 use super::workshop::Kit;
-use kernel::{Supply, reasons};
+use kernel::reasons;
 use protocol::{Refusal, RefusalCode};
 use std::{
     collections::VecDeque,
@@ -21,10 +21,17 @@ use std::{
 /// Дело мастера. Сам он живёт в своём потоке и никуда из него не уходит: внутри открытые файлы и рисовальщик.
 pub(super) trait Craft: 'static {
     type Order: Send + 'static;
+    /// Готовое: ресурс, который отдадут в аренду, или числа ответа.
+    type Made: Send + 'static;
 
     /// `stop` поднимают, когда результата больше не ждут: клиент ушёл, лишился права, открыли другой проект или программа
     /// закрывается. Смотрят на него перед каждым дорогим шагом: [`go_on`].
-    fn make(&mut self, order: Self::Order, kit: Kit, stop: &AtomicBool) -> Result<Supply, Refusal>;
+    fn make(
+        &mut self,
+        order: Self::Order,
+        kit: Kit,
+        stop: &AtomicBool,
+    ) -> Result<Self::Made, Refusal>;
 
     /// Давно ничего не просили: закрыть файлы и отдать память.
     fn rest(&mut self);
@@ -38,16 +45,16 @@ pub(super) fn go_on(stop: &AtomicBool) -> Result<(), Refusal> {
     Ok(())
 }
 
-struct Errand<Order> {
-    order: Order,
+struct Errand<C: Craft> {
+    order: C::Order,
     kit: Kit,
     stop: Arc<AtomicBool>,
-    answer: SyncSender<Result<Supply, Refusal>>,
+    answer: SyncSender<Result<C::Made, Refusal>>,
 }
 
 /// Чего ждут и что делают.
-struct Desk<Order> {
-    waiting: VecDeque<Errand<Order>>,
+struct Desk<C: Craft> {
+    waiting: VecDeque<Errand<C>>,
     /// Флаг того, что делают сейчас.
     making: Option<Arc<AtomicBool>>,
     thread: Option<JoinHandle<()>>,
@@ -64,13 +71,13 @@ enum Door {
     Closed,
 }
 
-struct Shared<Order> {
-    desk: Mutex<Desk<Order>>,
+struct Shared<C: Craft> {
+    desk: Mutex<Desk<C>>,
     moved: Condvar,
 }
 
-impl<Order> Shared<Order> {
-    fn desk(&self) -> MutexGuard<'_, Desk<Order>> {
+impl<C: Craft> Shared<C> {
+    fn desk(&self) -> MutexGuard<'_, Desk<C>> {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -79,7 +86,7 @@ pub(super) struct Studio<C: Craft> {
     name: &'static str,
     terms: Terms,
     hire: fn() -> C,
-    shared: Arc<Shared<C::Order>>,
+    shared: Arc<Shared<C>>,
 }
 
 /// Сколько просьб ждут своей очереди и когда мастеру пора отдохнуть.
@@ -113,7 +120,7 @@ impl<C: Craft> Studio<C> {
         order: C::Order,
         kit: Kit,
         stop: &Arc<AtomicBool>,
-    ) -> Result<Supply, Refusal> {
+    ) -> Result<C::Made, Refusal> {
         let (answer, made) = sync_channel(1);
         {
             let mut desk = self.shared.desk();
@@ -205,9 +212,9 @@ impl<C: Craft> Drop for Studio<C> {
 }
 
 /// Поток уходит — ждать его больше некому: сам он или упал, просьбы без ответа не остаются.
-struct Leaves<'a, Order>(&'a Shared<Order>);
+struct Leaves<'a, C: Craft>(&'a Shared<C>);
 
-impl<Order> Drop for Leaves<'_, Order> {
+impl<C: Craft> Drop for Leaves<'_, C> {
     fn drop(&mut self) {
         let left = {
             let mut desk = self.0.desk();
@@ -218,7 +225,7 @@ impl<Order> Drop for Leaves<'_, Order> {
     }
 }
 
-fn work<C: Craft>(hire: fn() -> C, shared: &Shared<C::Order>, rest_after: Duration) {
+fn work<C: Craft>(hire: fn() -> C, shared: &Shared<C>, rest_after: Duration) {
     let _leaves = Leaves(shared);
     let mut craft = hire();
     let mut is_resting = true;
@@ -256,8 +263,8 @@ fn work<C: Craft>(hire: fn() -> C, shared: &Shared<C::Order>, rest_after: Durati
 }
 
 /// Что мастеру делать дальше.
-enum Next<Order> {
-    Make(Box<Errand<Order>>),
+enum Next<C: Craft> {
+    Make(Box<Errand<C>>),
     /// За это время ничего не попросили.
     Rest,
     /// Студию закрыли.
@@ -265,8 +272,8 @@ enum Next<Order> {
 }
 
 /// Ждёт просьбы. `at_most` — сколько ждать, прежде чем отдохнуть; уже отдыхающий ждёт сколько угодно.
-fn next_errand<Order>(shared: &Shared<Order>, at_most: Option<Duration>) -> Next<Order> {
-    let is_idle = |desk: &mut Desk<Order>| desk.waiting.is_empty() && desk.door != Door::Closed;
+fn next_errand<C: Craft>(shared: &Shared<C>, at_most: Option<Duration>) -> Next<C> {
+    let is_idle = |desk: &mut Desk<C>| desk.waiting.is_empty() && desk.door != Door::Closed;
     let desk = shared.desk();
     let mut desk = match at_most {
         Some(at_most) => {
@@ -301,6 +308,7 @@ fn fell() -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kernel::Supply;
     use std::{sync::atomic::AtomicUsize, time::Instant};
 
     /// Дольше этого не ждут: проверка обязана упасть, а не зависнуть.
@@ -345,6 +353,7 @@ mod tests {
 
     impl Craft for Clumsy {
         type Order = &'static str;
+        type Made = Supply;
 
         fn make(&mut self, order: &'static str, _: Kit, _: &AtomicBool) -> Result<Supply, Refusal> {
             assert_ne!(order, "break", "упал намеренно");
@@ -400,6 +409,7 @@ mod tests {
 
     impl Craft for Patient {
         type Order = &'static AtomicUsize;
+        type Made = Supply;
 
         fn make(
             &mut self,

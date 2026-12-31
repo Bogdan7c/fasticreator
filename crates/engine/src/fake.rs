@@ -3,14 +3,18 @@ use super::playback::{DeviceFrame, DeviceStatus, PlaybackDevice, Sounding, empty
 use crate::media::{FrameImage, FramePicture};
 use media_engine::{
     audio::SoundLevels,
-    playback::{PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, SideView},
+    playback::{
+        Motion, PaceNews, PictureSources, PlannedProgramme, PlaybackPhase, SideView, SourcesChange,
+    },
     render::LayerIssue,
+    stacks::Lack,
     time::MediaTime,
     timeline::{PixelSize, Timeline},
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use trace::FrameTrace;
+use trace::{FrameTrace, PlanId};
 
 /// Что проигрыватель получил и чем тест управляет.
 pub struct FakeState {
@@ -29,6 +33,12 @@ pub struct FakeState {
     pub plays: usize,
     /// `false` — кадры не приходят, как при медленном диске.
     pub delivers_frames: bool,
+    /// Приходят ли кадры облегчёнными.
+    pub is_rough: bool,
+    /// Чего не хватает кадрам, которые он отдаёт.
+    pub lacking: BTreeSet<Lack>,
+    /// План, по которому рисуют: номер едет с кадром, как у настоящего.
+    plan: Option<PlanId>,
     /// Чего рисовальщик не смог на каждом из следующих кадров.
     pub issues: Vec<LayerIssue>,
     pub device_error: Option<String>,
@@ -62,6 +72,9 @@ impl Default for FakePlayback {
             seeks: 0,
             plays: 0,
             delivers_frames: true,
+            is_rough: false,
+            lacking: BTreeSet::new(),
+            plan: None,
             issues: Vec::new(),
             device_error: None,
             levels: SoundLevels::default(),
@@ -123,8 +136,9 @@ impl PlaybackDevice for FakePlayback {
     }
 
     fn open(&mut self, programme: PlannedProgramme, output: PixelSize) {
-        let programme = programme.programme;
+        let PlannedProgramme { programme, trace } = programme;
         let mut state = self.state();
+        state.plan = Some(trace.plan);
         state.timeline = programme.timeline;
         state.views = programme.views;
         state.output = output;
@@ -135,8 +149,9 @@ impl PlaybackDevice for FakePlayback {
     }
 
     fn update(&mut self, programme: PlannedProgramme, output: PixelSize) {
-        let programme = programme.programme;
+        let PlannedProgramme { programme, trace } = programme;
         let mut state = self.state();
+        state.plan = Some(trace.plan);
         state.position = state.position.min(programme.timeline.duration);
         state.timeline = programme.timeline;
         state.views = programme.views;
@@ -173,10 +188,16 @@ impl PlaybackDevice for FakePlayback {
         self.state().muted = muted;
     }
 
-    fn draw_from(&mut self, sources: PictureSources) {
+    fn draw_from(&mut self, sources: PictureSources) -> SourcesChange {
         let mut state = self.state();
+        let motion = match state.phase {
+            PlaybackPhase::Playing | PlaybackPhase::Buffering => Motion::Plays,
+            PlaybackPhase::Paused | PlaybackPhase::Ended => Motion::Stands,
+        };
+        let change = state.sources.change_to(&sources, motion);
         state.sources = sources;
-        state.dirty = true;
+        state.dirty |= change == SourcesChange::Redraws;
+        change
     }
 
     fn poll_position(&mut self) -> MediaTime {
@@ -198,10 +219,12 @@ impl PlaybackDevice for FakePlayback {
                     FrameImage::new(2, 2, vec![90; 16]).expect("размер совпадает"),
                 ),
                 at: state.position,
-                is_rough: false,
+                is_rough: state.is_rough,
+                lacking: state.lacking.clone(),
                 issues: state.issues.clone(),
                 views: Vec::new(),
-                trace: FrameTrace::UNKNOWN,
+                trace: FrameTrace::ordered(state.plan),
+                snaps: None,
             }),
             levels: state.levels.clone(),
             sound_issues: Vec::new(),

@@ -28,7 +28,7 @@ use crate::session::{
 use egui::Context;
 use kernel::{Cause, News};
 use protocol::{
-    EventBody, VariantId,
+    EventBody, Place, VariantId,
     window::{WindowPart, WindowState},
 };
 use sight::Sight;
@@ -77,6 +77,11 @@ pub(super) struct WindowTeller {
 impl WindowTeller {
     pub(super) fn desk(&self) -> &Arc<WindowDesk> {
         &self.desk
+    }
+
+    /// Место, о котором рассказали последним. `None` — рассказывать некому.
+    pub(super) fn place(&self) -> Option<&Place> {
+        self.known.as_ref().map(|known| &known.state.place)
     }
 
     /// Пора ли, если прошлый раз был в `last`. `Err` — сколько ещё ждать.

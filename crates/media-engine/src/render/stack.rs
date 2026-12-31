@@ -248,6 +248,7 @@ impl FrameRenderer {
                 slots: &EMPTY_SLOTS,
             },
         )?;
+        self.snap_frame(&mut assembly.graph, target);
         let Assembly {
             graph,
             issues,
@@ -256,6 +257,10 @@ impl FrameRenderer {
         } = assembly;
         let report = graph.run(&gpu, &mut self.canvases, |_| {})?;
         self.finish_frame();
+        let trace = FrameTrace {
+            submission: Some(gpu.numbered(report.submission)),
+            ..self.trace
+        };
         Ok(RenderedFrame {
             texture: screen,
             size: output,
@@ -265,11 +270,12 @@ impl FrameRenderer {
             views: Vec::new(),
             stacked: 0,
             is_rough: self.is_rough,
+            lacking: std::mem::take(&mut self.lacking),
             submission: Some(report.submission),
-            trace: FrameTrace {
-                submission: Some(gpu.numbered(report.submission)),
-                ..self.trace
-            },
+            trace,
+            snaps: self
+                .snaps
+                .finish(&self.passes, report.submission, (trace, at)),
         })
     }
 
@@ -283,6 +289,7 @@ impl FrameRenderer {
             (&mut self.texts.pictures_seen, Cache::Title),
             (&mut self.masks.pictures_seen, Cache::Mask),
             (&mut self.stacks.pictures_seen, Cache::ReadyFrame),
+            (&mut self.luts.tables_seen, Cache::ColorTable),
         ] {
             lookups.tell(cache, self.trace);
         }

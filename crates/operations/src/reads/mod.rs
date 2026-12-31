@@ -341,7 +341,11 @@ impl Query {
             }
             Self::Markers {} => paged(project.markers().iter().map(MarkerView::of).collect(), page),
             Self::Graphics {} => paged(
-                project.compounds().iter().map(GraphicView::of).collect(),
+                project
+                    .compounds()
+                    .iter()
+                    .map(|graphic| GraphicView::of(project, graphic))
+                    .collect(),
                 page,
             ),
             Self::Looks { graphic } => {
@@ -490,9 +494,8 @@ fn object_view(project: &Project, object: &ObjectId) -> Result<ObjectView, Fault
         ObjectId::Clip(number) => {
             let mut clips = placed(project);
             let found = clips.find(|(_, clip)| clip.id().value() == *number);
-            let format = project.place().format;
             found.map(|(track, clip)| {
-                ObjectView::Clip(Box::new(ClipView::of(clip, track.id(), format)))
+                ObjectView::Clip(Box::new(ClipView::of(project, clip, track.id())))
             })
         }
         ObjectId::Effect(number) => parts::stacks(project).find_map(|(owner, stack)| {
@@ -529,7 +532,7 @@ fn object_view(project: &Project, object: &ObjectId) -> Result<ObjectView, Fault
         }
         ObjectId::Compound(number) => {
             let graphic = project.compound(CompoundId::from_value(*number));
-            graphic.map(|graphic| ObjectView::Graphic(Box::new(GraphicView::of(graphic))))
+            graphic.map(|graphic| ObjectView::Graphic(Box::new(GraphicView::of(project, graphic))))
         }
         ObjectId::Look { compound, look } => {
             let graphic = project.compound(CompoundId::from_value(*compound));

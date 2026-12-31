@@ -7,6 +7,7 @@ use crate::{
     time::MediaTime,
     timeline::{AudioFormat, AudioTrack},
 };
+use std::ops::Range;
 
 /// Дорожка, которая сейчас звучит.
 #[derive(Default)]
@@ -22,13 +23,13 @@ impl Strip {
         self.gains = Ramp::default();
     }
 
-    /// Прибавляет к `target` звук дорожки. `sound` — сумма её клипов, начиная с отсчёта `start`.
+    /// Прибавляет к `target` звук дорожки. `sound` — сумма её клипов, начиная с отсчёта `start`; в пики идут только отсчёты из `metered`.
     /// Дорожка без описания звучит как есть.
     pub(super) fn add(
         &mut self,
         track: Option<&AudioTrack>,
         format: AudioFormat,
-        start: i64,
+        (start, metered): (i64, &Range<i64>),
         sound: &mut [f32],
         target: &mut [f32],
     ) {
@@ -54,7 +55,7 @@ impl Strip {
                     self.gains.apply(gains, channels, from, part);
                 }
             }
-            let peaks = peaks_of(sound, channels);
+            let peaks = peaks_of(part_within(sound, channels, start, metered), channels);
             match &mut self.heard {
                 Some((id, heard)) if *id == track.id => raise(heard, peaks),
                 heard => *heard = Some((track.id, peaks)),
@@ -86,4 +87,20 @@ impl Strip {
     pub(super) fn take_peaks(&mut self) -> Option<(u64, Peaks)> {
         self.heard.take()
     }
+}
+
+/// Часть звука, которая попала в `metered`. `start` — отсчёт, с которого он начинается.
+fn part_within<'a>(
+    sound: &'a [f32],
+    channels: usize,
+    start: i64,
+    metered: &Range<i64>,
+) -> &'a [f32] {
+    let frames = sound.len() / channels;
+    let place = |edge: i64| {
+        let passed = edge.saturating_sub(start).max(0);
+        usize::try_from(passed).unwrap_or(frames).min(frames) * channels
+    };
+    let (from, to) = (place(metered.start), place(metered.end));
+    sound.get(from..to).unwrap_or_default()
 }

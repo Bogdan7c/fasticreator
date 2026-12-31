@@ -36,6 +36,8 @@ copies.remove	ещё не сделано
 copies.remove_zone	ещё не сделано
 copies.set	ещё не сделано
 copies.set_guide	ещё не сделано
+diagnostics.capture	ещё не сделано
+diagnostics.save_report	ещё не сделано
 edit.group	ещё не сделано
 effect.add_layer	ещё не сделано
 effect.add_shared	ещё не сделано
@@ -84,7 +86,6 @@ history.revert	ещё не сделано
 instrument.place	ещё не сделано
 instrument.play_hits	ещё не сделано
 instrument.play_notes	ещё не сделано
-instrument.rename	нет пути в окне
 instrument.set	ещё не сделано
 instrument.set_repeats	ещё не сделано
 instrument.set_sound	ещё не сделано
@@ -128,7 +129,6 @@ motion.replace_all	ещё не сделано
 motion.set_enabled	ещё не сделано
 motion.stretch	ещё не сделано
 music.set_key	та же дорога, что music.set_tempo
-music.set_meter	нет пути в окне
 outside.reset	ещё не сделано
 outside.reset_all	ещё не сделано
 outside.set	ещё не сделано
@@ -150,8 +150,6 @@ path.pull	ещё не сделано
 path.set_point	ещё не сделано
 path.shift	ещё не сделано
 pattern.edit_notes	ещё не сделано
-pattern.rename	нет пути в окне
-pattern.set_length	нет пути в окне
 physics.fasten	ещё не сделано
 physics.grip	ещё не сделано
 physics.remove	ещё не сделано
@@ -183,7 +181,6 @@ shelf.export	ещё не сделано
 shelf.import	ещё не сделано
 shelf.remove	ещё не сделано
 shelf.rename	ещё не сделано
-sound.balance	ещё не сделано
 table.add	ещё не сделано
 table.add_column	та же дорога, что table.write_cell
 table.insert_row	та же дорога, что table.write_cell

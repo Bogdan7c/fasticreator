@@ -445,6 +445,7 @@ fn plain_effect(effect: VideoEffect) -> MaskedEffect {
     MaskedEffect {
         effect,
         masks: Vec::new(),
+        origin: None,
     }
 }
 

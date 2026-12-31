@@ -1,6 +1,7 @@
 //! Перевод готового холста в YUV для кодера.
 use super::{
     passes::{EMPTY_SLOTS, Shader, Slots},
+    source::matrix_name,
     upload::{Layout, Samples, shared_planes},
 };
 use crate::error::{EngineError, Result};
@@ -14,6 +15,17 @@ const LUMA_SPAN: f64 = 219.0;
 const LUMA_OFFSET: f64 = 16.0;
 const CHROMA_SPAN: f64 = 224.0;
 const CHROMA_OFFSET: f64 = 128.0;
+
+/// Как записан сигнал в готовом файле. Имена выведены из тех же чисел, которыми его пишут.
+pub(super) fn written_matrix() -> &'static str {
+    matrix_name(RED_WEIGHT)
+}
+
+pub(super) const WRITTEN_RANGE: &str = if LUMA_OFFSET == 0.0 {
+    "full"
+} else {
+    "limited"
+};
 
 /// Чем рисуется одна плоскость кадра кодера.
 pub(super) struct EncodedPlane {

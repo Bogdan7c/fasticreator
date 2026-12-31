@@ -43,6 +43,7 @@ mod engine;
 mod error;
 pub mod faces;
 pub mod follow;
+pub mod journal;
 mod kernel;
 mod layers;
 mod layout;

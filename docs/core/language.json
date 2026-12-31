@@ -18116,6 +18116,12 @@
           "description": "Длина содержимого, на которую клип растянул графику."
         },
         "copies": {"anyOf":[{"$ref":"#/output_types/Copies"},{"type":"null"}],"default":null},
+        "cuts": {
+          "default": [],
+          "description": "Для каких клипов этот — маска. Виден ли он сам, говорит `matte.shows_source` у них.",
+          "items": {"$ref":"#/output_types/ObjectId"},
+          "type": "array"
+        },
         "effects": {"$ref":"#/output_types/StackView"},
         "enabled": {"type":"boolean"},
         "ends": {"$ref":"#/output_types/ClipEnds"},
@@ -18143,6 +18149,12 @@
         },
         "masks": {"default":[],"items":{"$ref":"#/output_types/ObjectId"},"type":"array"},
         "matte": {"anyOf":[{"$ref":"#/output_types/Matte"},{"type":"null"}],"default":null},
+        "members": {
+          "default": [],
+          "description": "Кто лежит внутри этого клипа, прямо или через других: состав группы, титр при плашке.",
+          "items": {"$ref":"#/output_types/ObjectId"},
+          "type": "array"
+        },
         "motion": {"$ref":"#/output_types/MaterialWay","description":"Идёт ли материал вперёд, назад или стоит."},
         "motions": {"default":[],"items":{"$ref":"#/output_types/MotionView"},"type":"array"},
         "name": {"type":"string","x-content":true},
@@ -19148,6 +19160,12 @@
       "description": "Графика: монтаж внутри монтажа.",
       "properties": {
         "chart": {"anyOf":[{"$ref":"#/output_types/ChartView"},{"type":"null"}],"default":null},
+        "clips": {
+          "default": [],
+          "description": "Клипы, которые её показывают, во всех монтажах проекта. Правка содержимого видна в каждом.",
+          "items": {"$ref":"#/output_types/ObjectId"},
+          "type": "array"
+        },
         "ends": {"anyOf":[{"$ref":"#/output_types/EndLengths"},{"type":"null"}],"default":null},
         "file": {
           "anyOf": [{"$ref":"#/output_types/DrawingFile"},{"type":"null"}],

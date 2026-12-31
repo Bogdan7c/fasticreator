@@ -9,6 +9,7 @@
 //! знает только момент и силу: это столкновение в физике или метка, и второй раз он не звучит никогда. Высоту удару
 //! даёт ручка узла, а кому нужна мелодия из столкновений, тот пишет в партитуру ноты.
 mod carried;
+mod events;
 mod hits;
 mod note;
 #[cfg(test)]
@@ -20,6 +21,7 @@ mod tests;
 mod track;
 mod voices;
 
+pub use events::{Event, EventKind};
 pub use hits::Hit;
 pub use note::{Note, NoteId, Notes, Pitch};
 pub use notes::{PitchCourse, SoundingNote};

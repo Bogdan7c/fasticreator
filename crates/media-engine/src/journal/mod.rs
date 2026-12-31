@@ -7,6 +7,7 @@
 //! Метки открыты: владелец чёрного ящика по ним решает, что считать бедой. Смысл, уровни и единицы каждой
 //! перечислены в `docs/core/events.md`.
 mod cache;
+mod color;
 mod export;
 mod files;
 mod frames;
@@ -14,6 +15,7 @@ mod part;
 mod sound;
 
 pub(crate) use cache::{Cache, Lookups};
+pub(crate) use color::uploading_table;
 pub(crate) use export::ExportStory;
 pub(crate) use files::{Opening, on_processor};
 pub(crate) use frames::{
@@ -26,14 +28,15 @@ pub(crate) use sound::{
 };
 
 pub use cache::LOOKED;
+pub use color::COLOR_TABLE;
 pub use export::{
     ENCODE, EXPORT_CANCELLED, EXPORT_FAILED, EXPORT_FINISHED, EXPORT_FRAME, EXPORT_SOUND,
     EXPORT_STARTED,
 };
 pub use files::{IMPORT, ON_PROCESSOR, OPEN, OPEN_AHEAD, READ, WAIT_OPEN};
 pub use frames::{
-    DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY, READY_FRAMES,
-    SKIPPED, STUMBLED, UNUSED, WINDOW_AWAY,
+    CLOCK_AHEAD, DRIFT, FAILED, HANDED, LATE, LAY, ORDERED, PICTURE_AWAY, PLAN, PREPARE, READY,
+    READY_FRAMES, SKIPPED, STUMBLED, UNUSED, WINDOW_AWAY,
 };
 pub use sound::{
     BLOCK, CARD_LOST, CARD_OPENED, CARD_REROUTED, CARD_RETURNED, CLOCK_JUMPED, REALTIME_DENIED,
@@ -71,6 +74,7 @@ pub fn declare() {
         &WINDOW_AWAY,
         &PICTURE_AWAY,
         &DRIFT,
+        &CLOCK_AHEAD,
         &OPEN,
         &OPEN_AHEAD,
         &WAIT_OPEN,

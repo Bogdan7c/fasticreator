@@ -70,7 +70,7 @@ fn on_card() -> Shelves {
     }
 }
 
-fn timeline_on(project: &Project, shelves: &Shelves) -> Timeline {
+pub(crate) fn timeline_on(project: &Project, shelves: &Shelves) -> Timeline {
     let plan = PlaybackPlan::snapshot(project).unwrap();
     build_timeline(
         &plan,
@@ -182,7 +182,7 @@ fn bell(notes: Value, timeline: Value) -> Value {
 }
 
 /// Колокол с эхом в темпе 90: первая нота на сетке, вторая свободная.
-fn song() -> Value {
+pub(crate) fn song() -> Value {
     json!([
         {"op": "music.set_tempo", "input": {"tempo": 90}},
         bell(json!([
@@ -661,6 +661,12 @@ pub(crate) fn falling() -> Value {
         answers("Барабан", "drum", json!({"of": [{"$created": "box"}]})),
         answers("Капель", "bell", json!({"of": [{"$created": "box"}], "length": "0.25s"})),
     ])
+}
+
+/// То же падение, но под другим именем: по нему физику срывают нарочно, см. [`on_purpose`](crate::solids::on_purpose).
+pub(crate) fn falling_named(name: &str) -> Value {
+    let text = falling().to_string().replace("Ящик", name);
+    serde_json::from_str(&text).unwrap()
 }
 
 /// Монтаж с посчитанной физикой: удары приходят партитурой, а тела остаются на видеокарте.

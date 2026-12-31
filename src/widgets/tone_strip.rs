@@ -1,5 +1,6 @@
 //! Полоска яркости от чёрного до белого с двумя границами: где кончаются тени и начинаются света.
 use super::{chrome::report_button_accessibility, control::Availability, shapes::ShapeEdit};
+use crate::widgets::clicks::Clicks as _;
 use crate::{config::AppConfig, theme::shape::SMALL_RADIUS};
 use egui::{Color32, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
 use property::{Span, TonesKnob};
@@ -35,7 +36,7 @@ pub fn tone_strip(
         bar,
         limits: knob.limits(),
     };
-    let changed = if response.double_clicked() {
+    let changed = if response.was_double_clicked() {
         Some(knob.at_rest())
     } else {
         held_border(ui, &response, &strip, borders)

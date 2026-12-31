@@ -1,9 +1,14 @@
 //! Порты движка глазами клиента ядра: настоящая сессия, настоящая видеокарта, окна нет.
 mod branches;
+mod captures;
 mod diagnostics;
 mod exports;
+mod findings;
 mod frames;
+mod hearing;
+mod measures;
 mod prices;
+mod reports;
 mod sounds;
 mod waiting;
 
@@ -70,6 +75,73 @@ impl Workshop for TestShop {
 
     fn ready(&self) -> Result<(), Refusal> {
         self.kit().map(drop)
+    }
+}
+
+/// Чтения о программе и о картинке со звуком: порт у ядра один.
+struct AllOwn(Vec<Arc<dyn Readings>>);
+
+impl AllOwn {
+    fn owner_of(&self, query: &str) -> &dyn Readings {
+        let mut owners = self.0.iter();
+        let own = owners.find(|own| own.list().iter().any(|own| own.id == query));
+        &**own.unwrap_or(&self.0[0])
+    }
+}
+
+impl Readings for AllOwn {
+    fn list(&self) -> Vec<Capability> {
+        self.0.iter().flat_map(|own| own.list()).collect()
+    }
+
+    fn ready(&self, query: &str) -> Result<(), Refusal> {
+        self.owner_of(query).ready(query)
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>) -> Result<Reading, Refusal> {
+        self.owner_of(asked.query).read(asked)
+    }
+}
+
+/// Действия двух хозяев одним портом: в программе их складывает сессия.
+struct Both(Arc<ExportActions>, Arc<Diagnostics>);
+
+impl Both {
+    fn owner(&self, action: &str) -> &dyn Actions {
+        let is_second = Actions::list(&*self.1).iter().any(|own| own.id == action);
+        if is_second { &*self.1 } else { &*self.0 }
+    }
+}
+
+impl Actions for Both {
+    fn list(&self) -> Vec<Capability> {
+        let (first, second) = (self.0.list(), Actions::list(&*self.1));
+        first.into_iter().chain(second).collect()
+    }
+
+    fn ready(&self, action: &str) -> Result<(), Refusal> {
+        self.owner(action).ready(action)
+    }
+
+    fn variant_of(&self, action: &str, input: &Value) -> Option<VariantId> {
+        self.owner(action).variant_of(action, input)
+    }
+
+    fn is_about_project(&self, action: &str, input: &Value) -> bool {
+        self.owner(action).is_about_project(action, input)
+    }
+
+    fn access(&self, action: &str, input: &Value) -> Result<Vec<operations::Access>, Refusal> {
+        self.owner(action).access(action, input)
+    }
+
+    fn perform(
+        &self,
+        asked: &kernel::Asked,
+        action: &str,
+        input: &Value,
+    ) -> Result<Acted, Refusal> {
+        self.owner(action).perform(asked, action, input)
     }
 }
 
@@ -160,9 +232,13 @@ impl Bench {
             clock: Arc::new(SystemClock::started_now()),
             files: Arc::new(DiskFiles),
             identities: Arc::new(Counted::default()),
-            actions: exports.clone(),
+            actions: Arc::new(Both(exports.clone(), diagnostics.clone())),
             resources: resources.clone(),
-            readings: diagnostics.clone(),
+            readings: Arc::new(AllOwn(vec![
+                diagnostics.clone(),
+                resources.clone(),
+                Arc::new(Findings),
+            ])),
         };
         let opened = Opened {
             document: project,
@@ -172,6 +248,7 @@ impl Bench {
         let name = SessionId::new("run-1").unwrap();
         let host = Host::open_session(name, opened, settings, ports).unwrap();
         exports.serve(&host);
+        resources.serve(&host);
         let worker = ExportWorker::start(&host, desk.clone(), Finished::StaysListed).unwrap();
         Self {
             host,
@@ -437,6 +514,25 @@ fn drawn_film() -> Project {
 fn counting_film() -> Project {
     let video = MediaStreams::only(MediaKind::Video);
     film_of(&media_engine::test_support::counter(), video, 6.0)
+}
+
+/// Сессия, которой хватает подтверждённого проекта: ни карты, ни клиентов.
+pub(crate) fn host_of(opened: Opened) -> Host {
+    host_by(Arc::new(SystemClock::started_now()), opened)
+}
+
+/// То же, но время сессии говорят эти часы.
+pub(crate) fn host_by(clock: Arc<dyn Clock>, opened: Opened) -> Host {
+    let ports = Ports {
+        clock,
+        files: Arc::new(DiskFiles),
+        identities: Arc::new(Counted::default()),
+        actions: Arc::new(NothingHere),
+        resources: Arc::new(NothingHere),
+        readings: Arc::new(NothingHere),
+    };
+    let name = SessionId::new("run-1").unwrap();
+    Host::open_session(name, opened, settings(), ports).unwrap()
 }
 
 fn settings() -> Settings {

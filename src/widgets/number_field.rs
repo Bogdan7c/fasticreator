@@ -13,12 +13,14 @@
 //! Оформление своё, но текстовый ввод — стандартный: [`TextEdit`] без рамки рисуется внутри
 //! нарисованного поля, поэтому работают обычные клавиши, выделение и вставка.
 
+use crate::widgets::clicks::Clicks as _;
 use core::ops::RangeInclusive;
 
 use egui::{
-    Align, Align2, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
+    Align, Align2, Context, CursorIcon, FontId, Frame, Id, Key, Margin, Modifiers, Pos2, Rect,
+    Response, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType,
     text::{CCursor, CCursorRange},
+    text_edit::TextEditState,
 };
 
 use crate::config::AppConfig;
@@ -141,21 +143,26 @@ impl<'a> NumberSpec<'a> {
         self
     }
 
-    /// Привести значение к правилам поля: диапазон, шаг и точность отображения.
+    /// Привести набранное значение к правилам поля: диапазон и точность отображения. Шаг набора не касается: это мера
+    /// протяжки, а набранное число человек назвал сам.
     ///
     /// Открыт наружу, потому что владелец значения должен хранить его с той же точностью,
     /// какую показывает поле: иначе подпись и документ разойдутся.
     pub fn normalize_value(&self, value: f64) -> f64 {
         // Сначала ограничиваем диапазоном: поле не выпускает значение за свои границы.
         let clamped = value.clamp(*self.range.start(), *self.range.end());
-        // Затем приводим к шагу: перетаскивание и стрелки двигают значение ровно на шаг.
-        let stepped = if self.step > 0.0 {
-            (clamped / self.step).round() * self.step
-        } else {
-            clamped
-        };
         // В конце убираем двоичный мусор: 0.1 + 0.2 не должно выглядеть как 0.30000000000000004.
-        round_to_decimals(stepped, self.decimals)
+        round_to_decimals(clamped, self.decimals)
+    }
+
+    /// То же для протяжки мышью, стрелок и ползунка: они двигают значение по шагам поля.
+    pub fn snap_to_step(&self, value: f64) -> f64 {
+        let stepped = if self.step > 0.0 {
+            (value / self.step).round() * self.step
+        } else {
+            value
+        };
+        self.normalize_value(stepped)
     }
 
     /// Текст числа без единицы измерения: его показывает набор и в него пишет пользователь.
@@ -295,7 +302,15 @@ impl<'a> NumberField<'a> {
         {
             return NumberEdit::Unchanged;
         }
-        parse_value(&draft.text).map_or(NumberEdit::Unchanged, |parsed| self.accept(parsed))
+        self.parsed(&draft.text)
+            .map_or(NumberEdit::Unchanged, |parsed| self.accept(parsed))
+    }
+
+    /// Разобрать набранное. Нетронутый текст — не набор: поле показывает значение округлённым, и разбор его же
+    /// подписи подменил бы точное число приблизительным.
+    fn parsed(&self, text: &str) -> Option<f64> {
+        let is_untouched = text == self.spec.number_text(self.value);
+        (!is_untouched).then(|| parse_value(text)).flatten()
     }
 
     /// Привести набранное число к правилам поля и сравнить с прежним значением.
@@ -369,6 +384,13 @@ impl<'a> NumberField<'a> {
         );
         // Внутренний прямоугольник под текст: поле остаётся шире, чем строка ввода.
         let text_rect = rect.shrink(EDITOR_TEXT_INSET);
+        // Новый набор — с чистой историей: Ctrl+Z не вернёт набранное в прошлый раз.
+        // Всё число выделяют до того, как ввод прочтёт набранное: первый же знак, даже пришедший с первым кадром поля,
+        // заменяет число целиком, а не приписывается к нему.
+        if !resumed {
+            ui.data_mut(|data| data.remove::<TextEditState>(id));
+            select_all(ui.ctx(), id, &text);
+        }
         // Стандартный ввод внутри кастомного оформления: своего разбора клавиш не пишем.
         let response = ui
             .scope_builder(UiBuilder::new().max_rect(text_rect), |inner| {
@@ -386,13 +408,12 @@ impl<'a> NumberField<'a> {
                 )
             })
             .inner;
-        // Первый кадр набора выделяет всё число: первый же ввод заменяет его целиком.
         // Продолжение набора выделение не трогает: пользователь правит то, что набрал сам.
         // Двойной щелчок — просьба выделить снова: egui взял бы «слово», то есть число без минуса
         // или одну его половину до точки, и новое число приписалось бы к остатку старого.
-        if !resumed || response.double_clicked() {
+        if response.was_double_clicked() {
             // Выделение ставим в память текстового ввода egui.
-            select_all(ui, id, &text);
+            select_all(ui.ctx(), id, &text);
         }
         // Что произошло со значением в этом кадре.
         let edit = self.finish_editing(ui, id, &response, &text);
@@ -412,6 +433,10 @@ impl<'a> NumberField<'a> {
         }
         // Enter и уход фокуса подтверждают набор: значение уходит владельцу документа.
         if ui.input(|input| input.key_pressed(Key::Enter)) || response.lost_focus() {
+            if text == self.spec.number_text(self.value) {
+                ui.data_mut(|data| data.remove_temp::<NumberDraft>(id));
+                return NumberEdit::Unchanged;
+            }
             // Разбираем текст: промежуточные формы вроде «-» числом не считаются.
             let Some(parsed) = parse_value(text) else {
                 // Недописанное число документ не меняет: значение остаётся прежним.
@@ -559,7 +584,7 @@ impl<'a> NumberField<'a> {
     /// Привести сырое значение к правилам поля: повтор не считается изменением.
     fn stepped_edit(&self, current: f64, raw: f64) -> NumberEdit {
         // Нормализация применяет диапазон, шаг и точность поля.
-        let next = self.spec.normalize_value(raw);
+        let next = self.spec.snap_to_step(raw);
         // Совпадение с текущим значением — не изменение: документ и история молчат.
         if next == current {
             NumberEdit::Unchanged
@@ -714,12 +739,10 @@ pub(crate) fn parse_value(text: &str) -> Option<f64> {
 }
 
 /// Выделить весь текст поля: первый же ввод заменяет прежнее.
-pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
-    // Состояние текстового ввода egui: у него хранится выделение.
-    let Some(mut state) = TextEdit::load_state(ui.ctx(), id) else {
-        // Без состояния выделять нечего: ввод ещё не создал его.
-        return;
-    };
+pub(crate) fn select_all(context: &Context, id: Id, text: &str) {
+    // Состояние текстового ввода egui: у него хранится выделение. Поля может ещё не быть на экране — тогда состояние заводят здесь,
+    // и поле встретит первые буквы уже с выделением.
+    let mut state = TextEdit::load_state(context, id).unwrap_or_default();
     // Конец строки в символах, а не в байтах: так выделение не разорвёт многобайтный символ.
     let end = CCursor::new(text.chars().count());
     // Выделяем всё число целиком.
@@ -727,7 +750,7 @@ pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
         .cursor
         .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
     // Возвращаем состояние в память egui.
-    TextEdit::store_state(ui.ctx(), id, state);
+    TextEdit::store_state(context, id, state);
 }
 
 #[cfg(test)]
@@ -857,6 +880,19 @@ mod tests {
             .range(0.1..=4.0)
             .step(0.01)
             .decimals(2)
+    }
+
+    #[test]
+    fn an_untouched_text_is_not_an_edit_and_typing_ignores_the_drag_step() {
+        let app_config = AppConfig::default();
+        let spec = NumberSpec::new("bars", "Bars").step(1.0).decimals(2);
+        // Четыре четверти при размере 3/4: в подписи округлённое число.
+        let field = NumberField::new(spec.clone(), NumberValue::Single(4.0 / 3.0), &app_config);
+        assert_eq!(field.parsed("1.33"), None);
+        assert_eq!(field.parsed("1.34"), Some(1.34));
+        assert_eq!(field.accept(2.5), NumberEdit::Changed(2.5));
+        // Протяжка и стрелки идут по шагам.
+        assert_eq!(spec.snap_to_step(2.4), 2.0);
     }
 
     #[test]

@@ -27,6 +27,7 @@ use crate::{
     },
     theme::{fonts, shape::CONTROL_RADIUS},
     ui::{
+        anchor,
         connections::{self, ConnectionsAction, ConnectionsView},
         inspector::TrackRequest,
     },
@@ -38,8 +39,8 @@ use crate::{
     },
 };
 use egui::{
-    Align, Align2, FontId, Id, Layout, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
-    WidgetType,
+    Align, Align2, FontId, Id, Layout, Pos2, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetType,
 };
 use media_engine::films::FilmRecipe;
 use model_store::Catalogue;
@@ -134,43 +135,77 @@ pub fn show(
             config.theme.text_primary,
         ));
         content.add_space(10.0);
-        ScrollArea::vertical()
+        // Беды приходят на страницу сами, когда человек уже целится в ручку под ними.
+        let rows_come_by_themselves = window.page == SettingsPage::Diagnostics;
+        if rows_come_by_themselves {
+            anchor::begin(content.ctx());
+        }
+        let shown = content.available_rect_before_wrap();
+        let room = content.make_persistent_id("settings_page_room");
+        let area = ScrollArea::vertical()
             .id_salt(window.page.label())
-            .show(&mut content, |list| match window.page {
-                SettingsPage::General => general::show(list, config, view, &mut actions),
-                SettingsPage::Timeline => timeline::show(list, config, view, &mut actions),
-                SettingsPage::Playback => playback::show(list, config, view, &mut actions),
-                SettingsPage::RenderCache => {
-                    render_cache::show(list, config, view, &mut actions);
+            .show(&mut content, |list| {
+                let top = list.cursor().top();
+                show_current_page(list, window, config, view, &mut actions);
+                if rows_come_by_themselves {
+                    anchor::leave_room(list, room);
                 }
-                SettingsPage::Proxies => proxies::show(list, config, view, &mut actions),
-                SettingsPage::Tracking => tracking::show(list, config, view, &mut actions),
-                SettingsPage::ObjectMasks => {
-                    object_masks::show(list, config, view, &mut actions);
-                }
-                SettingsPage::Detail => detail::show(list, config, view, &mut actions),
-                SettingsPage::Noise => noise::show(list, config, view, &mut actions),
-                SettingsPage::SmoothMotion => {
-                    smooth_motion::show(list, config, view, &mut actions);
-                }
-                SettingsPage::Diagnostics => diagnostics::show(list, config, view, &mut actions),
-                SettingsPage::Connections => {
-                    if let Some(connections) = view.connections {
-                        let settings = &view.settings.door;
-                        let page = &mut window.connections;
-                        let asked = connections::show(list, config, settings, connections, page);
-                        actions.extend(asked);
-                    }
-                }
-                SettingsPage::Storage => {
-                    storage::show(list, config, view, window.cache, &mut actions);
-                }
+                Rect::from_min_size(Pos2::new(list.min_rect().left(), top), list.min_size())
             });
+        if rows_come_by_themselves {
+            let watched = anchor::Watched {
+                scroll: area.id,
+                room,
+                content: area.inner,
+                shown,
+            };
+            anchor::hold_watched(&content, &watched);
+        }
     });
     if modal.should_close() {
         window.close();
     }
     actions
+}
+
+/// Ручки выбранной страницы.
+fn show_current_page(
+    list: &mut Ui,
+    window: &mut SettingsWindow,
+    config: &AppConfig,
+    view: &SettingsView<'_>,
+    actions: &mut Vec<SettingsAction>,
+) {
+    match window.page {
+        SettingsPage::General => general::show(list, config, view, actions),
+        SettingsPage::Timeline => timeline::show(list, config, view, actions),
+        SettingsPage::Playback => playback::show(list, config, view, actions),
+        SettingsPage::RenderCache => {
+            render_cache::show(list, config, view, actions);
+        }
+        SettingsPage::Proxies => proxies::show(list, config, view, actions),
+        SettingsPage::Tracking => tracking::show(list, config, view, actions),
+        SettingsPage::ObjectMasks => {
+            object_masks::show(list, config, view, actions);
+        }
+        SettingsPage::Detail => detail::show(list, config, view, actions),
+        SettingsPage::Noise => noise::show(list, config, view, actions),
+        SettingsPage::SmoothMotion => {
+            smooth_motion::show(list, config, view, actions);
+        }
+        SettingsPage::Diagnostics => diagnostics::show(list, config, view, actions),
+        SettingsPage::Connections => {
+            if let Some(connections) = view.connections {
+                let settings = &view.settings.door;
+                let page = &mut window.connections;
+                let asked = connections::show(list, config, settings, connections, page);
+                actions.extend(asked);
+            }
+        }
+        SettingsPage::Storage => {
+            storage::show(list, config, view, window.cache, actions);
+        }
+    }
 }
 
 fn show_pages(ui: &mut Ui, window: &mut SettingsWindow, config: &AppConfig) {

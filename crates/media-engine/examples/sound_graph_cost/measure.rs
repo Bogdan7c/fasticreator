@@ -48,7 +48,7 @@ pub fn montage(shows: &[TrackGraph]) -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
-        reckoning: None,
+        echoes: Vec::new(),
     }
 }
 

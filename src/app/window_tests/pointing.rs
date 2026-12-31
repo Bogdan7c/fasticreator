@@ -245,6 +245,8 @@ fn keys_of_the_person_stay_with_his_own_choice() {
     assert_eq!(desk.video(0), first);
     desk.window().press(Modifiers::CTRL, Key::Z);
     desk.app().state.set_selection(&own, false);
+    // Вырезают только то, что уже показали выбранным.
+    desk.window().settle();
     desk.window().harness.event(Event::Cut);
     desk.window().settle();
     assert_eq!(desk.app().clipboard, Some(copied));

@@ -178,8 +178,8 @@ pub use comparison::{Difference, Whose};
 #[cfg(any(test, feature = "test-support"))]
 pub use compound::FoldedClips;
 pub use compound::{
-    Compound, CompoundOpError, Dressing, FoldedPicture, Joined, Look, LookEdit, LostOnUnfold,
-    MontageView, SequenceId, Stage, Surrounded, TemplateMark,
+    Compound, CompoundOpError, Dressing, FoldedPicture, Joined, KeptApart, Look, LookEdit,
+    LostOnUnfold, MontageView, SequenceId, Stage, Surrounded, TemplateMark,
 };
 pub use difference::compared_fields;
 pub use ends::{ClipEnds, EndLengths, EndMarks};

@@ -10,7 +10,7 @@ Binding contract: `docs/core/contracts.md` §8 "Настройки". For outside
 ## New setting
 1. Field with a doc comment (these words go to people) and `#[setting(...)]` in its section, usual value in `Default`, limits as an associated const.
 2. If something must happen when it changes: `obey_settings` (and `Following` when the service needs it). Nowhere else.
-3. Window control calls `change_settings(|own| ...)`; `change_as_owner` elsewhere is caught by `tests/architecture/bypass.rs`.
+3. Window control calls `change_settings(|own| ...)`; `change_as_owner` elsewhere is caught by `tests/architecture/bypass.rs`. It signs with the window client and one operation per pointer gesture (`settings_signature`; the gesture is the button that started it, `src/app/settings_hand.rs`, so another button does not split it); `settings_changed` gathered from several operations of one client names the client only.
 4. A row in `docs/core/coverage/*.jsonl` with its name in `settings` (`tools/coverage_check.py` reads names from the code). A closed one also goes to the list in the test `what_is_closed_is_named_here`.
 5. In doubt choose the more closed audience: what opens access, writes or erases by itself, watches the person, or needs a warning is `owner_only`.
 

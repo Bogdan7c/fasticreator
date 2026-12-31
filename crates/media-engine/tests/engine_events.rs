@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
+use color::{Lut, LutInput};
 use common::*;
 use gpu::{Gpu, Validation};
 use media_engine::{
@@ -28,6 +29,7 @@ fn the_engine_tells_what_really_happened() {
     let flight = black_box(Level::Telemetry);
     let gpu = gpu();
     a_cache_that_answered_is_not_called_empty(&flight, &gpu);
+    a_color_table_rides_to_the_card_once(&flight, &gpu);
     every_ordered_frame_has_one_end(&flight, &gpu);
     a_frame_that_failed_says_why(&flight);
 }
@@ -85,7 +87,7 @@ fn a_cache_that_answered_is_not_called_empty(flight: &FlightRecorder, gpu: &Gpu)
     let mut scene = montage(vec![masked(footage(1, raw_pictures(), 0.0, 2.0))]);
     scene.visual_tracks.push(VisualTrack {
         clips: vec![title(2)],
-        transitions: Vec::new(),
+        ..VisualTrack::default()
     });
     let scene = Arc::new(scene);
     let folder =
@@ -134,6 +136,40 @@ fn a_cache_that_answered_is_not_called_empty(flight: &FlightRecorder, gpu: &Gpu)
         imported.map(|clip| clip.number).collect::<Vec<_>>(),
         [Number::Whole(1)]
     );
+}
+
+/// Таблицу цвета везут в видеопамять один раз, ради первого кадра. Остальные находят её на месте.
+fn a_color_table_rides_to_the_card_once(flight: &FlightRecorder, gpu: &Gpu) {
+    const CUBE: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 0.5\n";
+    let story = Scene::begin(flight);
+    let mut graded = plain(1, 0.0, 2.0);
+    graded.effects = vec![VideoEffect::Lut {
+        table: Arc::new(Lut::from_cube_file("own".into(), CUBE).unwrap()),
+        input: LutInput::Screen,
+        strength: 1.0,
+    }]
+    .into();
+    let scene = montage(vec![graded]);
+    let mut renderer = FrameRenderer::new(gpu.clone(), RenderPace::Offline);
+    let frames: Vec<FrameTrace> = (0..TIMES).map(|_| FrameTrace::ordered(None)).collect();
+    for frame in &frames {
+        renderer.work_for(*frame);
+        let drawn = renderer.render(&scene, seconds(0.5), CANVAS).unwrap();
+        assert_eq!(drawn.issues, []);
+    }
+    let story = story.so_far();
+    let rides: Vec<&Entry> = named(&story, "color.table").collect();
+    // Начало и конец одной поездки, и ехала она ради первого кадра.
+    assert_eq!(rides.len(), 2);
+    assert_eq!(whole(rides[0], "points"), 8);
+    let first = Id::from(frames[0].work.unwrap());
+    assert!(rides[0].causes().eq([first]));
+    let looked = named(&story, "cache.looked").filter(|entry| whole(entry, "cache") == 5);
+    let answers: Vec<_> = looked
+        .map(|entry| (whole(entry, "hits"), whole(entry, "misses")))
+        .collect();
+    let expected = (0..TIMES).map(|time| if time == 0 { (0, 1) } else { (1, 0) });
+    assert_eq!(answers, expected.collect::<Vec<_>>());
 }
 
 /// Что стало с каждым заказанным кадром.

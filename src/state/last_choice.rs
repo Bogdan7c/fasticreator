@@ -363,12 +363,10 @@ impl UiState {
         self.timeline.keys.begin_drag(grabbed, pressed_at)
     }
 
-    /// Раскрывает и сворачивает ряды ключей. В свёрнутых ничего не выбрано: стереть невидимое нельзя.
+    /// Раскрывает и сворачивает ряды ключей. Выбранное в свёрнутых остаётся выбранным: его не видно, и Delete его не трогает
+    /// (`in_sight`), а на клип под ним не переезжает. Раскрыли снова — выбрано то же.
     pub fn toggle_key_panel(&mut self) {
         self.timeline.keys.toggle();
-        if !self.timeline.keys.is_open() {
-            self.leave_keys();
-        }
     }
 
     pub fn choose_notes(&mut self, notes: Vec<NoteId>) {

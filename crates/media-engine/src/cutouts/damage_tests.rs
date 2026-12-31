@@ -170,7 +170,7 @@ fn a_spoiled_frame_never_brings_the_ground_back_into_the_file() {
         span: settings.range,
     };
     let lacking = missing(vec![need.clone()], &|| true).unwrap();
-    assert_eq!(lacking, [need.clone()]);
+    assert_eq!(lacking, std::slice::from_ref(&need));
     assert_eq!(missing(vec![need.clone()], &|| false), None, "передумали");
     let drawn = Rc::new(Cell::new(0));
     let crew = Painter(drawn.clone());

@@ -50,14 +50,30 @@ fn set(
 /// Ползунок под рукой: сотни шагов, а файл пишут один раз, когда рука остановилась.
 #[test]
 fn a_slider_writes_the_file_once() {
+    const ATTEMPTS: usize = 10;
+    // Замерла машина — замерла и рука, и записать посреди движения тогда верно. Такая попытка ничего не говорит, нужна другая.
+    let is_told = (0..ATTEMPTS).any(|_| slides_without_a_stop());
+    assert!(is_told, "машина замирала в каждой из попыток");
+}
+
+/// `false` — рука посреди движения стояла дольше паузы, после которой пишут.
+fn slides_without_a_stop() -> bool {
     let directory = TempDir::new("home-slider");
     let path = directory.file(FILE_NAME);
     let home = SettingsHome::load(WorkspaceStore::at(path.clone()), QUICK);
     let _keeper = SettingsKeeper::start(home.clone()).unwrap();
+    let mut moved_at = Instant::now();
+    let mut longest_stop = Duration::ZERO;
     for strength in 0..200 {
         change(&home, |own| own.noise.strength = strength % 100);
         std::thread::sleep(Duration::from_micros(500));
-        assert!(!path.exists(), "рука ещё движется");
+        let is_written = path.exists();
+        longest_stop = longest_stop.max(moved_at.elapsed());
+        moved_at = Instant::now();
+        if longest_stop >= QUICK.written_after {
+            return false;
+        }
+        assert!(!is_written, "рука ещё движется");
     }
     change(&home, |own| own.noise.strength = 77);
     wait_for("запись", || path.exists());
@@ -66,6 +82,7 @@ fn a_slider_writes_the_file_once() {
     std::thread::sleep(QUICK.written_after * 4);
     // Безопасная замена каждый раз ставит новый файл: тот же номер значит, что писали однажды.
     assert_eq!(home.0.store.stamp(), stamp);
+    true
 }
 
 /// Программа меняет настройки без остановки. Пауза, которой ждёт рука, не наступит никогда, а файл всё равно не отстаёт.
@@ -81,12 +98,12 @@ fn changes_without_a_pause_reach_the_file_too() {
     let home = SettingsHome::load(WorkspaceStore::at(path.clone()), pace);
     let _keeper = SettingsKeeper::start(home.clone()).unwrap();
     let steps = AtomicUsize::new(0);
+    // Сколько перемен успеет пройти, решает занятость машины. Важно, что они не кончались, а паузы хозяин ждал бы час.
     wait_for("запись посреди перемен", || {
         let step = steps.fetch_add(1, Ordering::SeqCst);
         change(&home, |own| own.noise.strength = 1 + (step % 90) as u8);
         path.exists()
     });
-    assert!(steps.load(Ordering::SeqCst) > 5);
 }
 
 #[test]

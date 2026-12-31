@@ -324,7 +324,9 @@ impl WindowRuntime {
         )?;
         let frame_outcome = match outcome {
             DrawOutcome::Queued => {
+                editor.frame_is_queued();
                 self.drop_policy.on_submitted();
+                editor.window_reached_screen();
                 NativeFrameOutcome::Submitted
             }
             DrawOutcome::Dropped(reason) => {

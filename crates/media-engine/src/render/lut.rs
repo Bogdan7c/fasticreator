@@ -1,9 +1,13 @@
 //! Таблицы цвета в видеопамяти. Кривая лежит строками, куб — лентой срезов по синему.
 use super::fusion::{Parameters, Value};
-use crate::error::Result;
+use crate::{
+    error::Result,
+    journal::{Lookups, uploading_table},
+};
 use color::{Domain, Lut, Rgb, Stage};
 use gpu::{Format, Gpu, Purpose, Size, Texture};
 use std::sync::{Arc, Weak};
+use trace::FrameTrace;
 
 /// Точек кривой в одной строке: длинная кривая в одну строку текстуры не помещается.
 const CURVE_ROW: u32 = 4096;
@@ -72,17 +76,28 @@ impl LutTexture {
 
 /// Загруженные таблицы. Держатся, пока таблица нужна документу или его истории.
 #[derive(Default)]
-pub(super) struct LutCache(Vec<(Weak<Lut>, LutTexture)>);
+pub(super) struct LutCache {
+    known: Vec<(Weak<Lut>, LutTexture)>,
+    pub(super) tables_seen: Lookups,
+    /// Кадр, ради которого сейчас ищут таблицу.
+    pub(super) frame: FrameTrace,
+}
 
 impl LutCache {
     pub(super) fn load(&mut self, gpu: &Gpu, lut: &Arc<Lut>) -> Result<LutTexture> {
-        let mut known = self.0.iter();
+        let mut known = self.known.iter();
         if let Some((_, table)) = known.find(|(known, _)| known.as_ptr() == Arc::as_ptr(lut)) {
+            self.tables_seen.hit();
             return Ok(table.clone());
         }
-        self.0.retain(|(known, _)| known.strong_count() > 0);
+        self.tables_seen.miss();
+        self.known.retain(|(known, _)| known.strong_count() > 0);
+        let stages = [lut.curve(), lut.cube()].into_iter().flatten();
+        let points = stages.map(|stage| stage.colors().len()).sum();
+        let uploading = uploading_table(points, self.frame);
         let table = LutTexture::upload(gpu, lut)?;
-        self.0.push((Arc::downgrade(lut), table.clone()));
+        uploading.end();
+        self.known.push((Arc::downgrade(lut), table.clone()));
         Ok(table)
     }
 }

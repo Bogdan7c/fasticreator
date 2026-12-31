@@ -5,7 +5,6 @@
 //! действия исполняет `EditorApp` через `EditorController`.
 
 /// Наборы настроек эффектов.
-mod anchor;
 mod animate;
 mod applies_to;
 mod beside;
@@ -103,6 +102,8 @@ pub struct InspectorOutcome {
     pub mask: Option<MaskRequest>,
     /// Нажали на настройки открытой маски: дальше Delete относится к ней.
     pub touches_mask: bool,
+    /// Что сказать человеку.
+    pub notice: Option<&'static str>,
     pub title: Option<TitleRequest>,
     /// Что просят сделать с эффектом, кроме правки ручек.
     pub effect: Option<(EffectSubject, EffectAction)>,

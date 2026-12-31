@@ -77,10 +77,12 @@ pub struct Meter {
 
 impl Meter {
     pub const COMMON: Self = Self { beats: 4, unit: 4 };
+    /// Доли, которыми пишут размер. Не настройка: другие доли ноты не имеют.
+    pub const UNITS: [u8; 7] = [1, 2, 4, 8, 16, 32, 64];
 
     /// `None` — такого размера не пишут: доля бывает целой, половинной, четвертной и так до 1/64.
     pub fn new(beats: u8, unit: u8) -> Option<Self> {
-        let is_written = beats > 0 && unit.is_power_of_two() && unit <= 64;
+        let is_written = beats > 0 && Self::UNITS.contains(&unit);
         is_written.then_some(Self { beats, unit })
     }
 

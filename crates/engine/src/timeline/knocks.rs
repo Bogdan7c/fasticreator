@@ -1,5 +1,5 @@
 //! Звук ударов: у падающего клипа каждый удар слышен, а сильный — громче.
-use super::{Materials, PlaybackPlan, music, to_media_time};
+use super::{Materials, PlaybackPlan, falls::OneWorld, music, to_media_range, to_media_time};
 use crate::{
     model::{
         ids::{ClipId, MediaId},
@@ -11,8 +11,8 @@ use crate::{
 use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::{
-        AudioClip, Effects, FrameFill, Material, MediaSegment, Moment, Pace, Pitch, PlaybackSpeed,
-        Retouch, StyleSource, VisualStyle,
+        AudioClip, Echo, Effects, FrameFill, Material, MediaSegment, Moment, Pace, Pitch,
+        PlaybackSpeed, Retouch, RingsFor, StyleSource, VisualStyle,
     },
 };
 use std::{collections::HashSet, sync::Arc};
@@ -40,6 +40,28 @@ pub(super) fn knocks(
         }
     }
     knocks
+}
+
+/// Чьи удары обязаны были прозвучать, даже если ни одного ещё нет.
+pub(super) fn echoes(
+    montage: &MontagePlan,
+    materials: &Materials<'_>,
+    world: &OneWorld,
+) -> impl Iterator<Item = Echo> {
+    let height = montage.audio().tracks().len();
+    shown(montage).filter_map(move |clip| {
+        let sound = Sound::of(materials, clip.physics()?.sound()?)?;
+        // Удар, который слился с прежним, звучит с его места.
+        let rings = to_media_time(sound.length).saturating_add(to_media_time(TOGETHER));
+        let strikes = to_media_range(clip.timeline());
+        Some(Echo {
+            height,
+            reckoning: world.of(clip.bodies())?,
+            strikes,
+            rings: Arc::new(RingsFor(rings)),
+            heard: MediaRange::new(strikes.start, strikes.end.saturating_add(rings)),
+        })
+    })
 }
 
 /// Клипы, которые видно: предмет скрытой дорожки не стучит.
@@ -160,10 +182,22 @@ impl<'a> Sound<'a> {
     }
 }
 
+/// Отметка таких номеров и сколько бит в них отдано номеру удара.
+const OWN: u64 = 1 << 63;
+const NUMBERS: u32 = 20;
+
 /// Номер, которого нет ни у одного клипа документа: свои номера он раздаёт подряд от единицы.
 pub(super) const fn id_of(clip: u64, number: usize) -> u64 {
-    const OWN: u64 = 1 << 63;
-    OWN | clip << 20 | number as u64
+    OWN | clip << NUMBERS | number as u64
+}
+
+/// Чей это удар и какой по счёту. `None` — номер обычный.
+pub(crate) const fn origin_of(id: u64) -> Option<(ClipId, u64)> {
+    if id & OWN == 0 {
+        return None;
+    }
+    let clip = ClipId::from_value((id & !OWN) >> NUMBERS);
+    Some((clip, id & ((1 << NUMBERS) - 1)))
 }
 
 /// Одна и та же громкость от начала до конца.

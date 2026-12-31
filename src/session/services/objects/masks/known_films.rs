@@ -183,6 +183,22 @@ impl KnownFilms {
         (films.project == Some(project)).then(|| films.state(named))
     }
 
+    /// Осталось ли в ветке недоделанное, за которое никто не возьмётся: само оно на картинку не придёт.
+    /// Пока хоть за что-то берутся, ответ — нет: чего именно не хватило кадру, рисовальщик не называет.
+    pub fn is_left_undone(&self, project: ProjectTurn, variant: VariantId) -> bool {
+        let films = self.films();
+        if films.project != Some(project) {
+            return false;
+        }
+        let own = films.named.iter().filter(|own| own.of.variant == variant);
+        let mut undone = own
+            .map(|own| films.state(own))
+            .filter(|state| *state != FilmState::Ready)
+            .peekable();
+        let is_any = undone.peek().is_some();
+        is_any && undone.all(|state| matches!(state, FilmState::Waiting | FilmState::Failed(_)))
+    }
+
     /// Все, что служба знает на этом клипе, вместе с ходом.
     pub(super) fn on_clip(
         &self,

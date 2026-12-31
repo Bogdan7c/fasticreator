@@ -137,6 +137,7 @@ const CUT_AGAIN: Intent = Intent {
     ends: Ends::Told {
         by: "masks.progress",
         about: |start| json!({ "clip": id(start.shown_object().0) }),
+        lacks: &["object_mask"],
     },
 };
 

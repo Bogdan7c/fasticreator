@@ -5,7 +5,8 @@ use trace::{FrameTrace, Label, Level, Subsystem, Value};
 pub static LOOKED: Label = Label::new(Subsystem::Cache, Level::Telemetry, "cache.looked")
     .with_values(&["cache", "hits", "misses"]);
 
-/// Какой именно кеш. Числа не переставляют: по ним читают и старые записи.
+/// Какой именно кеш. Числа не переставляют: по ним читают и старые записи. Дальше пяти — у движка редактора
+/// (`crates/engine/src/journal.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cache {
     /// Кадр файла, уже лежащий в видеопамяти.
@@ -16,6 +17,8 @@ pub(crate) enum Cache {
     Mask = 3,
     /// Готовая склейка дорожек с диска.
     ReadyFrame = 4,
+    /// Таблица цвета, уже лежащая в видеопамяти.
+    ColorTable = 5,
 }
 
 /// Счёт обращений к одному кешу с прошлого кадра.

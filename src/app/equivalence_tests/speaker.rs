@@ -7,6 +7,7 @@ use protocol::{
     Revision, ServerMessage, Variant,
 };
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 /// Одна правка документа: имя операции языка и её вход.
 pub(super) type Op = (&'static str, Value);
@@ -17,7 +18,7 @@ pub(super) trait Speaker {
     fn edit(&mut self, variant: VariantId, commands: &[Op]) -> Result<(), String>;
     /// Действие вне документа.
     fn act(&mut self, action: &str, input: Value) -> Result<Value, String>;
-    /// Долгая работа до самого её конца.
+    /// Долгая работа: заказать и дождаться конца. Не вышла — отказ с её причиной, а отменённая или устаревшая — провал проверки.
     fn work(&mut self, action: &str, input: Value) -> Result<(), String>;
     fn variants(&mut self) -> Vec<Variant>;
     /// Чтение не о монтаже: настройки, полки.
@@ -31,12 +32,15 @@ pub(super) trait Speaker {
     }
 }
 
+/// Дольше этого работу здесь не ждут.
+const JOB_PATIENCE: Duration = Duration::from_secs(60);
+
 /// Чем кончилась работа: сделана или причина, по которой нет.
 fn ending_of(state: JobState) -> Result<(), String> {
     match state {
         JobState::Done { .. } => Ok(()),
         JobState::Failed { refusal } => Err(refusal.reason.unwrap_or_default().into()),
-        other => panic!("работа кончилась ничем: {other:?}"),
+        other => panic!("работа кончилась не тем: {other:?}"),
     }
 }
 
@@ -62,8 +66,9 @@ impl Speaker for &Client {
     }
 
     fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
-        let ordered = self.order(action, input).map_err(reason_of)?;
-        ending_of(self.wait_for_job(ordered.job, |_| ()).unwrap().state)
+        let ordered = Client::order(self, action, input).map_err(reason_of)?;
+        let job = Client::wait_for_job(self, ordered.job, |_| {}).unwrap();
+        ending_of(job.state)
     }
 
     fn variants(&mut self) -> Vec<Variant> {
@@ -97,6 +102,11 @@ impl Direct {
         }
     }
 
+    /// Номер последней отправленной просьбы: операции называются по нему.
+    pub(super) fn asked(&self) -> u64 {
+        self.asked
+    }
+
     /// Само подключение: наблюдатель читает через него то, для чего нет сообщения.
     pub(super) fn parts(&self) -> (Session, Link) {
         (self.session.clone(), self.link)
@@ -116,16 +126,27 @@ impl Direct {
     }
 
     pub(super) fn page(&mut self, variant: VariantId, query: &str, input: Value) -> Value {
+        self.page_of(variant, query, input, None).0
+    }
+
+    /// Одна страница списка и то, откуда читать следующую.
+    pub(super) fn page_of(
+        &mut self,
+        variant: VariantId,
+        query: &str,
+        input: Value,
+        page: Option<protocol::Page>,
+    ) -> (Value, Option<String>) {
         let read = Read {
             query: query.to_owned(),
             input,
             place: Place::root(variant),
             state: Default::default(),
             at: None,
-            page: None,
+            page,
         };
         match self.ask(Request::Read(read)) {
-            Ok(ServerMessage::Page { page, .. }) => page.items,
+            Ok(ServerMessage::Page { page, .. }) => (page.items, page.next),
             other => panic!("ждали страницу {query}: {other:?}"),
         }
     }
@@ -175,21 +196,21 @@ impl Speaker for Direct {
     }
 
     fn work(&mut self, action: &str, input: Value) -> Result<(), String> {
-        let job = self.act(action, input)?["job"].take();
-        let job: JobId = serde_json::from_value(job).expect("номер работы");
-        let until = std::time::Instant::now() + super::stand::PATIENCE;
+        let told = self.act(action, input)?;
+        let job = JobId(told["job"].as_u64().expect("номер работы"));
+        let until = Instant::now() + JOB_PATIENCE;
         loop {
             let jobs = match self.ask(Request::Situation)? {
                 ServerMessage::Situation { situation, .. } => situation.jobs,
                 other => panic!("ждали состояние: {other:?}"),
             };
-            let own = jobs.into_iter().find(|own| own.id == job);
-            let state = own.expect("о работе помнят").state;
+            let known = jobs.into_iter().find(|own| own.id == job);
+            let state = known.expect("работу помнят").state;
             if state.is_over() {
                 return ending_of(state);
             }
-            assert!(std::time::Instant::now() < until, "работа не кончилась");
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(Instant::now() < until, "работа {action} не кончается");
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 

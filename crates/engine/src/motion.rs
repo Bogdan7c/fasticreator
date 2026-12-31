@@ -117,6 +117,7 @@ impl Blurred {
                 past: None,
             },
             masks: Vec::new(),
+            origin: None,
         })
     }
 }
