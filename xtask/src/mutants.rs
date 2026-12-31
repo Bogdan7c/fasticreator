@@ -1,8 +1,9 @@
-//! Поломки, которые видит только собранный код: убранная команда, пропавшее поле ответа, неопубликованное событие и правка,
-//! которая при той же схеме делает другое. Все вносятся в копию разом, а ловит каждую своя названная проверка.
+//! Поломки, которые видит только собранный код: убранная команда, чтение, поле ответа или событие, неопубликованное событие и
+//! правка, которая при той же схеме делает другое. Все вносятся в копию разом, а ловит каждую своя названная проверка.
 //!
 //! Сперва те же проверки гоняют на целой копии: красное после поломки доказывает что-то, только если до неё было зелёное.
-//! Крейты здесь переносимые, поэтому прогон идёт и там, где приложение не собрать.
+//! Часть поломок видна только собранному приложению (его описанию и проверкам портов): оно есть только под Linux, на других
+//! системах они названы непроверенными.
 
 use crate::{
     check::cargo_program,
@@ -31,8 +32,18 @@ enum Caught {
     },
 }
 
+/// Что нужно собрать, чтобы поймать поломку.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// Только переносимые крейты.
+    Portable,
+    /// Приложение или движок: они собираются только под Linux.
+    App,
+}
+
 struct Mutant {
     title: &'static str,
+    needs: Needs,
     change: Change,
     caught: Caught,
 }
@@ -40,6 +51,7 @@ struct Mutant {
 const MUTANTS: &[Mutant] = &[
     Mutant {
         title: "из языка пропала команда, которая есть в окне",
+        needs: Needs::Portable,
         change: Change::Rename(
             "crates/operations/src/commands/timeline.rs",
             "\"track.set_muted\"",
@@ -52,6 +64,7 @@ const MUTANTS: &[Mutant] = &[
     },
     Mutant {
         title: "из ответа чтения пропало поле",
+        needs: Needs::Portable,
         change: Change::Rename(
             "crates/protocol/src/variant.rs",
             "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub made_by",
@@ -64,6 +77,7 @@ const MUTANTS: &[Mutant] = &[
     },
     Mutant {
         title: "отмена не опубликовала событие",
+        needs: Needs::Portable,
         change: Change::Rename(
             "crates/kernel/src/session/history.rs",
             "composed, Some(body), now);",
@@ -77,6 +91,7 @@ const MUTANTS: &[Mutant] = &[
     },
     Mutant {
         title: "замок дорожки делает обратное, а схема та же",
+        needs: Needs::Portable,
         change: Change::Rename(
             "crates/document/src/model/project/editing.rs",
             "replace(&mut track.locked, locked)",
@@ -86,6 +101,59 @@ const MUTANTS: &[Mutant] = &[
             package: "document",
             target: &["--lib"],
             name: "editor::tests::locked_track_rejects_property_edits",
+        },
+    },
+    Mutant {
+        title: "из протокола пропало событие",
+        needs: Needs::Portable,
+        change: Change::Rename(
+            "crates/protocol/src/event.rs",
+            "    WindowChanged {\n",
+            "    #[serde(rename = \"window_changed_gone\")]\n    WindowChanged {\n",
+        ),
+        caught: Caught::Language {
+            file: "docs/core/protocol.json",
+            name: "\"window_changed\"",
+        },
+    },
+    Mutant {
+        title: "из программы пропало чтение",
+        needs: Needs::App,
+        change: Change::Rename(
+            "crates/engine/src/ports/diagnostics.rs",
+            "const PHYSICS: &str = \"engine.physics\";",
+            "const PHYSICS: &str = \"engine.physics_gone\";",
+        ),
+        caught: Caught::Language {
+            file: "docs/core/program.json",
+            name: "\"engine.physics\"",
+        },
+    },
+    Mutant {
+        title: "из ответа программы пропало поле, выведенное из типа",
+        needs: Needs::App,
+        change: Change::Rename(
+            "crates/engine/src/ports/exports/listed.rs",
+            "    is_own: bool,\n",
+            "    #[serde(skip)]\n    is_own: bool,\n",
+        ),
+        caught: Caught::Language {
+            file: "docs/core/program.json",
+            name: "\"is_own\"",
+        },
+    },
+    Mutant {
+        title: "из ответа программы пропало поле, которое порт собирает сам",
+        needs: Needs::App,
+        change: Change::Rename(
+            "crates/engine/src/ports/diagnostics.rs",
+            "        \"total_bytes\": usage.whole(),\n",
+            "",
+        ),
+        caught: Caught::Test {
+            package: "engine",
+            target: &["--lib"],
+            name: "ports::tests::diagnostics::records_need_a_deeper_right_than_numbers",
         },
     },
 ];
@@ -131,7 +199,7 @@ fn remove(tree: &Path) -> Result<()> {
     }
 }
 
-fn target_directory(root: &Path) -> Result<PathBuf> {
+pub fn target_directory(root: &Path) -> Result<PathBuf> {
     let done = Command::new(cargo_program())
         .current_dir(root)
         .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
@@ -157,7 +225,17 @@ enum Verdict {
 }
 
 fn try_mutants(workplace: &Workplace) -> Result<()> {
-    for mutant in MUTANTS {
+    let has_app = cfg!(target_os = "linux");
+    let (mutants, unchecked): (Vec<&Mutant>, Vec<&Mutant>) = MUTANTS
+        .iter()
+        .partition(|mutant| has_app || mutant.needs == Needs::Portable);
+    for mutant in &unchecked {
+        println!(
+            "НЕ ПРОВЕРЕНО (приложение только под Linux): {}",
+            mutant.title
+        );
+    }
+    for mutant in &mutants {
         match examine(workplace, &mutant.caught)? {
             Verdict::Green => {}
             Verdict::Red => bail!("целая копия уже красная: {}", name_of(&mutant.caught)),
@@ -165,12 +243,12 @@ fn try_mutants(workplace: &Workplace) -> Result<()> {
         }
     }
     println!("целая копия зелёная у всех проверок, вношу поломки");
-    for mutant in MUTANTS {
+    for mutant in &mutants {
         // Копию после прогона удаляют целиком: возвращать прежнее незачем.
         apply(&workplace.tree, std::slice::from_ref(&mutant.change))?;
     }
     let mut failed = 0;
-    for mutant in MUTANTS {
+    for mutant in &mutants {
         let check = name_of(&mutant.caught);
         match examine(workplace, &mutant.caught)? {
             Verdict::Red => println!("поймано как надо: {} — {check}", mutant.title),

@@ -655,16 +655,16 @@ impl EditorApp {
         let chosen = chosen_in(workspace.home());
         let mut engine_ports = EnginePorts::new(tools, chosen, exports.clone(), &clients);
         let opened = Opened::new(document);
-        let settings_port = Arc::new(SettingsPort::new(workspace.home().clone()));
-        let shelves_port = Arc::new(ShelvesPort::new(shelves_home.clone()));
         let window_teller = window_desk::WindowTeller::default();
         let window_port = WindowPort::new(window_teller.desk().clone(), errands.clone());
         let screen_teller = screen_desk::ScreenTeller::default();
         let screen_port = ScreenPort::new(screen_teller.desk().clone());
-        let program = ProgramPorts::of(settings_port)
-            .and(shelves_port)
-            .and(Arc::new(window_port))
-            .and_told_by(Arc::new(screen_port));
+        let program = ProgramPorts::of_window(
+            SettingsPort::new(workspace.home().clone()),
+            ShelvesPort::new(shelves_home.clone()),
+            window_port,
+            screen_port,
+        );
         let host =
             crate::session::start(opened, &clients, history, actions, &engine_ports, program)?;
         workspace.home().serve(&host);

@@ -10,8 +10,10 @@
 //! | [`project`] | Файл проекта для чужих программ: сохранить, открыть, начать новый |
 //! | [`window`] | Окно для чужих программ: что в нём выбрано и играет, и просьбы к нему |
 //! | [`door`] | Дверь: каналы, коннекторы, их права и секреты |
+//! | [`described`] | Описание того, что программа умеет, для `docs/core/program.json` |
 //!
 //! Документом владеет сессия. Окно — такой же её клиент, как и любой другой: [`crate::app`] держит связь владельца.
+pub mod described;
 pub mod door;
 mod engine_ports;
 mod keeper;
@@ -37,6 +39,8 @@ use crate::{
     engine::ports::Findings,
     identity::{SystemIdentities, random_count_start},
     model::identity::IdentitySource,
+    shelves::ShelvesPort,
+    workspace::SettingsPort,
 };
 use engine_ports::{AllActions, AllReadings};
 use kernel::{
@@ -50,7 +54,9 @@ use protocol::{
     ClientKind, ClientName, EventNumber, Greeting, Refusal, RequestId, Revision, SessionId,
     Subscribe, Topic,
 };
+use screen::ScreenPort;
 use std::sync::Arc;
+use window::WindowPort;
 
 /// Как окно представляется ядру: это имя владелец видит среди подключённых.
 const WINDOW_NAME: &str = "Fasticreator";
@@ -83,6 +89,20 @@ pub struct ProgramPorts {
 }
 
 impl ProgramPorts {
+    /// Всё, что окно добавляет к движку и проекту. Этим же списком описывают программу (`described`), поэтому новый порт
+    /// заводят здесь: мимо описания он не пройдёт.
+    pub fn of_window(
+        settings: SettingsPort,
+        shelves: ShelvesPort,
+        window: WindowPort,
+        screen: ScreenPort,
+    ) -> Self {
+        Self::of(Arc::new(settings))
+            .and(Arc::new(shelves))
+            .and(Arc::new(window))
+            .and_told_by(Arc::new(screen))
+    }
+
     /// Порт, который и отвечает на чтения, и исполняет действия.
     pub fn of<Port: Actions + Readings + 'static>(port: Arc<Port>) -> Self {
         Self {

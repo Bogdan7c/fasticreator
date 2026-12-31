@@ -1,5 +1,8 @@
-//! Описания языка и сообщений лежат в репозитории, чтобы их перемена была видна в разнице. Собирают их сами крейты из
-//! типов, которыми разбирают присланное, поэтому разойтись с программой файл не может — только отстать.
+//! Описания языка, сообщений и программы лежат в репозитории, чтобы их перемена была видна в разнице. Собирают их сами
+//! крейты из типов, которыми разбирают присланное, поэтому разойтись с программой файл не может — только отстать.
+//!
+//! Язык и сообщения печатают примеры переносимых крейтов. То, что умеет программа сверх них, — действия, чтения, ресурсы —
+//! печатает она сама, а собирается она только под Linux: на других системах это описание названо непроверенным.
 
 use crate::check::cargo_program;
 use anyhow::{Context, Result, bail};
@@ -11,26 +14,73 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Файл и пример, который его печатает.
+/// Кто печатает описание.
+enum Printer {
+    /// Пример переносимого крейта.
+    Example {
+        package: &'static str,
+        example: &'static str,
+    },
+    /// Сама программа по своему служебному ключу.
+    Program {
+        package: &'static str,
+        flag: &'static str,
+    },
+}
+
+impl Printer {
+    /// Ключи `cargo run`, которыми его зовут.
+    fn arguments(&self) -> Vec<&'static str> {
+        match *self {
+            Self::Example { package, example } => {
+                vec!["--package", package, "--example", example]
+            }
+            Self::Program { package, flag } => vec!["--package", package, "--", flag],
+        }
+    }
+}
+
+/// Файл и тот, кто его печатает.
 pub struct Described {
     what: &'static str,
     pub file: &'static str,
-    package: &'static str,
-    example: &'static str,
+    printer: Printer,
 }
 
-pub const ALL: [Described; 2] = [
+impl Described {
+    /// Собирается ли печатающий на этой системе.
+    pub fn is_built_here(&self) -> bool {
+        match self.printer {
+            Printer::Example { .. } => true,
+            Printer::Program { .. } => cfg!(target_os = "linux"),
+        }
+    }
+}
+
+pub const ALL: [Described; 3] = [
     Described {
         what: "язык правок",
         file: "docs/core/language.json",
-        package: "operations",
-        example: "language",
+        printer: Printer::Example {
+            package: "operations",
+            example: "language",
+        },
     },
     Described {
         what: "сообщения ядра",
         file: "docs/core/protocol.json",
-        package: "kernel",
-        example: "protocol",
+        printer: Printer::Example {
+            package: "kernel",
+            example: "protocol",
+        },
+    },
+    Described {
+        what: "действия и чтения программы",
+        file: "docs/core/program.json",
+        printer: Printer::Program {
+            package: "fasticreator",
+            flag: "--describe-program",
+        },
     },
 ];
 /// Больше строк разницы в выводе не помогает: целиком её покажет git после записи.
@@ -51,6 +101,10 @@ pub fn run(root: &Path, purpose: Purpose) -> Result<()> {
 fn run_one(root: &Path, described: &Described, purpose: Purpose) -> Result<()> {
     let Described { what, file, .. } = described;
     println!("\n==> {what}: {file}");
+    if !described.is_built_here() {
+        println!("НЕ ПРОВЕРЕНО: {file} печатает приложение, а оно собирается только под Linux");
+        return Ok(());
+    }
     let assembled = assembled(root, described, &[])?;
     let path = root.join(file);
     match purpose {
@@ -77,22 +131,17 @@ pub fn assembled(
     described: &Described,
     environment: &[(&str, &OsStr)],
 ) -> Result<Vec<u8>> {
-    let Described {
-        package, example, ..
-    } = described;
+    let Described { file, printer, .. } = described;
     let done = Command::new(cargo_program())
         .current_dir(root)
         .envs(environment.iter().copied())
         .args(["run", "--quiet", "--locked"])
-        .args(["--package", package, "--example", example])
+        .args(printer.arguments())
         .stderr(Stdio::inherit())
         .output()
-        .with_context(|| format!("не запустилась сборка описания: {package}, {example}"))?;
+        .with_context(|| format!("не запустилась сборка описания {file}"))?;
     if !done.status.success() {
-        bail!(
-            "описание не собралось: {package}, {example}: {}",
-            done.status
-        );
+        bail!("описание {file} не собралось: {}", done.status);
     }
     Ok(done.stdout)
 }
