@@ -8,6 +8,11 @@ pub fn heavy_work_done() -> u64 {
     crate::model::labour::done()
 }
 
+/// Сколько раз этот поток искал клипы по номеру: каждый поиск проходит дорожку.
+pub fn clip_searches() -> u64 {
+    crate::model::labour::searches()
+}
+
 mod direct_edits;
 mod viewer;
 pub use direct_edits::{DirectEdits, DirectIds};

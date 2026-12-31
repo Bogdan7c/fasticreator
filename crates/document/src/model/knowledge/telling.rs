@@ -3,6 +3,15 @@
 use super::Knowledge;
 
 impl Knowledge {
+    /// Те же ответы, но без памяти о клипах, уже разложенных по другому кадру: по нему видно, не соврала ли она.
+    #[must_use]
+    pub fn forgetting_layouts(&self) -> Self {
+        Self {
+            layouts: Default::default(),
+            ..self.clone()
+        }
+    }
+
     /// По строке на ответ, без порядка и без версий. Одинаковы строки — одинаковы и ответы. Кроме тел: о них сказано лишь, для какого монтажа их посчитали.
     pub fn told_in_words(&self) -> Vec<String> {
         let steady = self.steady.in_words();
