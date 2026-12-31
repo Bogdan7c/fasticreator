@@ -1,7 +1,11 @@
 //! Запасной путь записи в свободное место: для дисков, где неделимого переезда нет.
-use super::{claim_and_fill, write_draft};
+use super::{Look, claim_and_fill, is_our_claim, write_draft};
 use crate::test_support::TempDir;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
@@ -45,15 +49,17 @@ fn a_file_that_appeared_before_the_move_is_not_replaced() {
         let other = folder.file("other");
         let refused = claim_and_fill(&path, || {
             let draft = write_draft(&path, b"ours", None)?;
-            // Свой файл кладут переездом: пустой тоже чужой, это другой файл.
+            // Чужой файл кладут переездом: пустой тоже чужой, это другой файл. Время ему задано явно: на грубых часах он
+            // был бы ровесником пустышки.
             fs::write(&other, foreign)?;
+            let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+            fs::File::options()
+                .write(true)
+                .open(&other)?
+                .set_modified(long_ago)?;
             fs::rename(&other, &path)?;
             Ok(draft)
         });
-        // Где номера файла не спросить, два пустых файла одного мига не различить.
-        if foreign.is_empty() && cfg!(not(unix)) {
-            continue;
-        }
         assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
         assert_eq!(names(folder.path()), ["film.srt"]);
@@ -78,4 +84,38 @@ fn a_place_that_cannot_be_read_is_not_free() {
     let refused = claim_and_fill(&file.join("film.srt"), || panic!("писать некуда"));
     assert_ne!(refused.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(fs::read_to_string(&file).unwrap(), "x");
+}
+
+/// Номер файла после закрытия сменился, как бывает в облачной и сетевой папке: время то же, файл пуст — он свой. Чужой
+/// отличается обоими, а непустой не свой ни с чем.
+#[test]
+fn a_claim_is_known_by_its_number_or_its_time() {
+    let folder = TempDir::new("claim-look");
+    let path = folder.file("film.srt");
+    fs::write(&path, "").unwrap();
+    let ours = Look::of(&path.symlink_metadata().unwrap());
+    let later = ours.modified.map(|at| at + Duration::from_secs(1));
+    let renumbered = Look {
+        number: Some((u64::MAX, u64::MAX)),
+        ..ours
+    };
+    assert!(is_our_claim(&ours, &renumbered));
+    let touched = Look {
+        modified: later,
+        ..ours
+    };
+    assert_eq!(is_our_claim(&ours, &touched), ours.number.is_some());
+    let foreign = Look {
+        modified: later,
+        ..renumbered
+    };
+    assert!(!is_our_claim(&ours, &foreign));
+    assert!(!is_our_claim(&ours, &Look { length: 1, ..ours }));
+    assert!(!is_our_claim(
+        &ours,
+        &Look {
+            is_file: false,
+            ..ours
+        }
+    ));
 }

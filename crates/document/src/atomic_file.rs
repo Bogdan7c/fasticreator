@@ -200,7 +200,7 @@ fn claim_and_fill(
     draft: impl FnOnce() -> io::Result<PathBuf>,
 ) -> io::Result<SystemTime> {
     let claim = fs::File::create_new(path)?;
-    let ours = claim.metadata();
+    let ours = claim.metadata().map(|own| Look::of(&own));
     // Файл закрыт до переезда: открытый Windows заменить не даст.
     drop(claim);
     let ours = ours.inspect_err(|_| discard_temporary(path))?;
@@ -219,21 +219,46 @@ fn claim_and_fill(
 }
 
 /// Лежит ли там всё тот же пустой файл, которым заняли имя.
-fn is_still_claimed(path: &Path, ours: &Metadata) -> bool {
+fn is_still_claimed(path: &Path, ours: &Look) -> bool {
     path.symlink_metadata()
-        .is_ok_and(|now| now.is_file() && now.len() == 0 && is_same_file(&now, ours))
+        .is_ok_and(|now| is_our_claim(ours, &Look::of(&now)))
 }
 
-#[cfg(unix)]
-fn is_same_file(now: &Metadata, ours: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    (now.dev(), now.ino()) == (ours.dev(), ours.ino())
+/// Каким файл выглядит для системы.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    is_file: bool,
+    length: u64,
+    /// Устройство и номер файла на нём. `None` — здесь их не спросить.
+    number: Option<(u64, u64)>,
+    modified: Option<SystemTime>,
 }
 
-/// Номера файла здесь не спросить: судят по времени правки.
-#[cfg(not(unix))]
-fn is_same_file(now: &Metadata, ours: &Metadata) -> bool {
-    now.modified().ok() == ours.modified().ok()
+impl Look {
+    fn of(file: &Metadata) -> Self {
+        #[cfg(unix)]
+        let number = {
+            use std::os::unix::fs::MetadataExt as _;
+            Some((file.dev(), file.ino()))
+        };
+        #[cfg(not(unix))]
+        let number = None;
+        Self {
+            is_file: file.is_file(),
+            length: file.len(),
+            number,
+            modified: file.modified().ok(),
+        }
+    }
+}
+
+/// Своя пустышка — пустой обычный файл, у которого совпал номер или время правки. Одного из двух хватает: облачная и сетевая
+/// папка (FUSE, NFS) вправе дать закрытому файлу другой номер, а это как раз те, ради кого есть запасной путь. Непустой не
+/// свой никогда.
+fn is_our_claim(ours: &Look, now: &Look) -> bool {
+    let has_number = ours.number.is_some() && ours.number == now.number;
+    let has_time = ours.modified.is_some() && ours.modified == now.modified;
+    now.is_file && now.length == 0 && (has_number || has_time)
 }
 
 /// `look` — файл, на который новый обязан быть похож.
