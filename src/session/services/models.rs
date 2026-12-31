@@ -4,18 +4,19 @@
 //! остаётся, какой бы ни открыли. Второй заказ того же не качает дважды: дождётся первого и увидит, что всё на месте.
 use crate::model::{knowledge::Knowledge, project::Project};
 use crate::session::works::{
-    craft::{About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife},
+    craft::{
+        About, Asking, Craft, Described, Inputs, Made, Occupation, Ordered, SignsOfLife, Telling,
+    },
     drafts::Ready,
-    known_models::{KnownModels, ModelShelf},
+    known_models::KnownModels,
     model_draft::not_fetched,
+    tools::Tools,
     turns::{Turn, Turns},
     underway::{Underway, left},
 };
-use kernel::reasons;
+use kernel::{Reading, ReadingAsked, reasons};
 use model_store::{Model, Presence, Purpose, Terms};
-use protocol::{
-    ActsOn, Capability, CapabilityKind, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value,
-};
+use protocol::{ActsOn, HistoryEffect, Priority, Refusal, RefusalCode, Right, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
@@ -165,6 +166,17 @@ impl Craft for Fetch {
         Ok(Made::told(told).with_files(last))
     }
 
+    fn readings(&self) -> Vec<Telling> {
+        vec![listed()]
+    }
+
+    fn read(&self, _: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        Ok(Reading {
+            items: list(tools.models.known()),
+            next: None,
+        })
+    }
+
     #[cfg(test)]
     fn trial(&self) -> crate::session::works::proof::Trial {
         crate::session::works::proof::Trial::Beside
@@ -268,7 +280,7 @@ fn described_model() -> Value {
 }
 
 /// Описание чтения `models.list`.
-pub(in crate::session) fn listed() -> Capability {
+fn listed() -> Telling {
     let mut model = described_model();
     model["properties"]["about"] = json!({ "type": "string" });
     model["properties"]["purpose"] =
@@ -276,26 +288,21 @@ pub(in crate::session) fn listed() -> Capability {
     model["properties"]["state"] = json!({ "enum": ["absent", "partial", "ready"] });
     model["properties"]["missing_bytes"] =
         json!({ "type": "integer", "description": "Сколько ещё скачать." });
-    Capability {
-        id: LIST.to_owned(),
-        kind: CapabilityKind::Query,
+    Telling {
+        id: LIST,
         summary: "Модели нейросетей: для чего каждая, чья лицензия, сколько весит и скачана ли. Первая для своего дела — та, которую \
-                  редактор берёт сам."
-            .to_owned(),
+                  редактор берёт сам.",
         input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         output: json!({ "type": "array", "items": model }),
-        rights: vec![Right::ReadTelemetry],
+        rights: &[Right::ReadTelemetry],
         acts_on: ActsOn::Whole,
-        history: HistoryEffect::None,
-        can_cancel: false,
-        refusals: Vec::new(),
+        refusals: &[],
     }
 }
 
-/// Спрашивает чужая программа, в своём потоке, поэтому на диск за ответом можно и сходить.
-pub(in crate::session) fn list(shelf: &ModelShelf) -> Value {
-    shelf.look_at_all();
-    let known = shelf.known();
+/// То, что о моделях помнят. Заодно просят посмотреть на диск ещё раз: файлы могли положить или удалить мимо программы, и следующий ответ это уже скажет.
+fn list(known: &KnownModels) -> Value {
+    known.ask_to_look();
     let models = known.catalogue().all().map(|(own, model)| {
         let state = match known.presence(model) {
             Presence::Absent => "absent",

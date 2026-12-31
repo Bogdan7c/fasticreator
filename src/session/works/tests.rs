@@ -7,6 +7,7 @@ mod endings;
 mod files;
 mod hands;
 mod orders;
+mod readings;
 mod reads;
 mod self_ordered;
 mod series;

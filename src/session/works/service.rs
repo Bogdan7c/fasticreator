@@ -2,13 +2,13 @@
 use super::{
     craft::{
         About, Answers, Asking, Craft, Edit, End, Goods, Occupation, Ordered, PriorEdit,
-        SignsOfLife, Yields,
+        SignsOfLife, Telling, Yields,
     },
     drafts::{self, Placed, Ready},
     recipe::{Order, SourceFiles},
     row::Silence,
     standing::Situation,
-    tools::Chosen,
+    tools::{Chosen, Tools},
     underway::{Desk, Underway},
 };
 use crate::{
@@ -17,10 +17,11 @@ use crate::{
 };
 use kernel::{
     Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, Learned,
-    NotPublished, Outcome, ProjectTurn, ResultIs, Settled, reasons,
+    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
 };
 use protocol::{
-    Capability, CapabilityKind, InputVersions, JobInput, Refusal, RefusalCode, Value, VariantId,
+    Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
+    Value, VariantId,
 };
 use serde_json::json;
 use std::{
@@ -37,6 +38,9 @@ pub(super) trait Service: Send + Sync {
     fn doing(&self) -> &'static str;
     fn variant_of(&self, input: &Value) -> Option<VariantId>;
     fn order(&self, input: &Value, asking: &Asking<'_>) -> Result<Acted, Refusal>;
+    /// О чём её спрашивают.
+    fn readings(&self) -> Vec<Capability>;
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal>;
     /// За что она взялась бы сама.
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>>;
     /// Делает работу и сдаёт её. Осталось то, что сейчас не взяли, — отдаёт это.
@@ -118,6 +122,23 @@ impl Held {
             finish_as(host, self.run, Outcome::Failed(why));
         }
         Placed::take_back_all(self.placed);
+    }
+}
+
+/// Чтение глазами клиентов.
+fn capability_of(telling: Telling) -> Capability {
+    let refusals = telling.refusals.iter();
+    Capability {
+        id: telling.id.to_owned(),
+        kind: CapabilityKind::Query,
+        summary: telling.summary.to_owned(),
+        input: telling.input,
+        output: telling.output,
+        rights: telling.rights.to_vec(),
+        acts_on: telling.acts_on,
+        history: HistoryEffect::None,
+        can_cancel: false,
+        refusals: refusals.map(|own| (*own).to_owned()).collect(),
     }
 }
 
@@ -225,6 +246,14 @@ impl<Own: Craft> Service for Of<Own> {
                 Acted::OrderedAll(Box::new(JobSeries::of(orders)))
             }
         })
+    }
+
+    fn readings(&self) -> Vec<Capability> {
+        self.0.readings().into_iter().map(capability_of).collect()
+    }
+
+    fn read(&self, asked: &ReadingAsked<'_>, tools: &Tools) -> Result<Reading, Refusal> {
+        self.0.read(asked, tools)
     }
 
     fn wanted<'a>(&'a self, now: &Situation<'a>) -> Vec<WantedOrder<'a>> {
