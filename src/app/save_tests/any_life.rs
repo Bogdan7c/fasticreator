@@ -14,7 +14,7 @@ use crate::{
         project::Project,
         settings::{FrameSize, SettingsEdit},
     },
-    project_file::{Locks, OwnFile, WriteError, encode},
+    project_file::{FilePrint, FileTrouble, Locks, OwnFile, WriteError, encode},
     session::project::SafePlaces,
     ui::confirm::{CopyAnswer, HomelessAnswer},
 };
@@ -234,6 +234,20 @@ impl Life {
         }
     }
 
+    /// Заменить согласились то, о чём спросили, и только там, где проект живёт или куда его записывают. Переехал — прежнее место уже не его.
+    fn agrees_to_replace(&mut self) {
+        let Some((FileTrouble::ChangedOutside { found }, _)) = self.app.save.stuck() else {
+            return;
+        };
+        let own = self.app.controller.home().path();
+        let places: Vec<_> = own.into_iter().chain(self.aimed.clone()).collect();
+        for path in places {
+            if FilePrint::on_disk(&path).ok().flatten() == Some(found) {
+                self.gives_up(&path);
+            }
+        }
+    }
+
     /// Дожидается, пока всё начатое кончится. Диск держат — ждать нечего, и делают то, что можно без него.
     fn settle(&mut self) {
         // Настоящее окно о перемене слышит от ядра, а здесь о том, что программа уже записала, надо посмотреть.
@@ -325,7 +339,11 @@ impl Life {
     }
 
     fn step(&mut self) {
-        let act = self.dice.pick(&ACTS);
+        let is_asked = self.app.save.question().is_some() || self.app.save.stuck().is_some();
+        let act = match is_asked && self.dice.roll(3) > 0 {
+            true => self.dice.pick(&WHILE_ASKED),
+            false => self.dice.pick(&ACTS),
+        };
         self.told.push(format!("{} — при {}", act.0, self.sight()));
         (act.1)(self);
         self.follow_consents();
@@ -425,7 +443,7 @@ impl Life {
 type Act = (&'static str, fn(&mut Life));
 
 /// Что бывает. Повторённое бывает чаще.
-const ACTS: [Act; 36] = [
+const ACTS: [Act; 38] = [
     ("правит человек", person_edits),
     ("правит человек", person_edits),
     ("правит человек", person_edits),
@@ -433,6 +451,8 @@ const ACTS: [Act; 36] = [
     ("меняет размер кадра", person_resizes),
     ("отменяет", person_undoes),
     ("отменяет", person_undoes),
+    ("правит и отменяет", person_edits_in_vain),
+    ("правит и отменяет", person_edits_in_vain),
     ("Ctrl+S", person_saves),
     ("Ctrl+S", person_saves),
     ("Save As", person_saves_as),
@@ -466,6 +486,25 @@ const ACTS: [Act; 36] = [
     ("программа открывает", program_opens),
     ("программа начинает новый", program_starts_anew),
 ];
+
+/// Что бывает, пока человека спрашивают: чаще всего он отвечает, но мир вокруг его не ждёт.
+const WHILE_ASKED: [Act; 9] = [
+    ("отвечает о правках", person_answers),
+    ("отвечает о правках", person_answers),
+    ("отвечает о файле", person_answers_about_file),
+    ("отвечает о файле", person_answers_about_file),
+    ("правит человек", person_edits),
+    ("программа сохраняет", program_saves),
+    ("программа сохраняет", program_saves),
+    ("чужая запись", someone_writes),
+    ("диск зависает или отвечает", disk_hangs),
+];
+
+/// Терять нечего, а номер занят: его ещё допишут в файл.
+fn person_edits_in_vain(life: &mut Life) {
+    person_edits(life);
+    person_undoes(life);
+}
 
 fn person_edits(life: &mut Life) {
     life.unique += 1;
@@ -599,11 +638,7 @@ fn person_answers_about_file(life: &mut Life) {
         }
         FileChoice::Replace => {
             life.ledger.is_asked_to_save(&life.open);
-            // Человек видит в шапке одно имя, и заменить согласился то, что лежит под ним.
-            let own = life.app.controller.home().path();
-            if let Some(path) = life.aimed.clone().or(own) {
-                life.gives_up(&path);
-            }
+            life.agrees_to_replace();
         }
         FileChoice::OpenTheirs => life.ledger.is_set_aside(&life.open),
         FileChoice::Later => {}
