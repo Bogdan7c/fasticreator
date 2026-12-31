@@ -1,8 +1,6 @@
 //! Служба без её типов: такой её держит ряд. Здесь всё, что одинаково у каждой: описание для клиентов, заказ, приём готового.
 use super::{
-    craft::{
-        About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife,
-    },
+    craft::{About, Answers, Asking, Craft, Edit, End, Made, Occupation, Ordered, SignsOfLife},
     drafts::{self, Draft, Placed},
     row::Silence,
     standing::Situation,

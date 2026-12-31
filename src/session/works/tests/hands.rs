@@ -126,10 +126,7 @@ fn a_dead_disk_does_not_hold_other_results() {
     let both = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    bench.is_dead.store(true, Ordering::SeqCst);
-    bench.host.accept_edits(NoEdits::Parting);
-    bench.lingers.wait_for_work();
-    let [stuck, other] = bench.stuck_and_other(both);
+    let [stuck, other] = bench.hangs_handing_in(both);
     bench.is_dead.store(false, Ordering::SeqCst);
     let before = bench.document();
     session.cancel_job(bench.owner, stuck).unwrap();
@@ -155,10 +152,7 @@ fn a_result_nobody_can_hand_in_ends_honestly() {
     let both = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    bench.is_dead.store(true, Ordering::SeqCst);
-    bench.host.accept_edits(NoEdits::Parting);
-    bench.lingers.wait_for_work();
-    let [stuck, other] = bench.stuck_and_other(both);
+    let [stuck, other] = bench.hangs_handing_in(both);
     session.cancel_job(bench.owner, stuck).unwrap();
     assert_eq!(bench.ended(stuck), JobState::Cancelled);
     assert_eq!(why(&bench.ended(other)), reasons::EXECUTORS_STUCK);

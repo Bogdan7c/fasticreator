@@ -256,8 +256,15 @@ impl Bench {
         }
     }
 
-    /// Кто из двух завис, когда его понесли снова, и кто стоит за ним. Отложенное носят по кругу, и первым мог оказаться любой.
-    fn stuck_and_other(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+    /// Оба итога отложены, пока человек расстаётся с проектом. Он остался, а диск умер, и понесённый снова завис. Ответ — кто завис и кто стоит за ним: отложенное
+    /// носят по кругу, и первым мог оказаться любой.
+    fn hangs_handing_in(&self, [one, two]: [JobId; 2]) -> [JobId; 2] {
+        self.is_dead.store(true, Ordering::SeqCst);
+        // Их ещё могли нести с прошлого звонка: разреши править сейчас — и такой итог успел бы лечь. Сначала дожидаются, что завис первый же, кого понесли потом.
+        self.host.refuse_edits(NoEdits::Ending);
+        self.host.accept_edits(NoEdits::Ending);
+        self.lingers.wait_for_work();
+        self.host.accept_edits(NoEdits::Parting);
         let row = self.engine.works.row.as_ref().unwrap();
         if row.crew().handed_in() == Some(one) {
             [one, two]

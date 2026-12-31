@@ -266,10 +266,7 @@ fn a_dead_disk_at_the_second_try_is_noticed_too() {
     let both = [0, 1].map(|_| bench.orders(bench.owner, "file.linger", json!({})));
     let listening = bench.orders(bench.owner, "sound.listen", json!({}));
     bench.wait(listening, "отложили", is_running);
-    bench.is_dead.store(true, Ordering::SeqCst);
-    bench.host.accept_edits(NoEdits::Parting);
-    bench.lingers.wait_for_work();
-    let [stuck, other] = bench.stuck_and_other(both);
+    let [stuck, other] = bench.hangs_handing_in(both);
     bench.is_dead.store(false, Ordering::SeqCst);
     assert_eq!(why(&bench.ended(stuck)), reasons::JOB_SILENT);
     let state = bench.ended(other);
