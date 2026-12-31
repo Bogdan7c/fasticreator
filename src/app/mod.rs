@@ -273,6 +273,7 @@ pub struct EditorApp {
     /// Речь монтажа текстом и модели для неё.
     transcript: transcript::TranscriptDesk,
     gaps: speech_gaps::GapDesk,
+    voices_on_montage: voice_cleaning::VoicesOnMontage,
     /// Поиски предметов, за которыми поедут титры и маски.
     searches: search_desk::SearchDesk,
     tracking_network: tracking_network::TrackingNetwork,
@@ -700,6 +701,7 @@ impl EditorApp {
                 services.trials,
             )
             .with_physics(services.solids),
+            voices_on_montage: Default::default(),
             sound: sound_keeper::SoundKeeper::default(),
             balance: None,
             gaps: Default::default(),

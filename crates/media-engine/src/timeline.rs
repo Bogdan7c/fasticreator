@@ -29,6 +29,7 @@ mod sound;
 mod tape;
 mod text;
 mod veil;
+mod voice_map;
 mod waves;
 
 pub use cleaning::{VoiceCleaning, VoiceFile, VoiceNeed, VoiceShelf};
@@ -87,6 +88,7 @@ pub use text::{
     TextPose, TextShadow, TextSpoken, TextUnit, UnitPoses,
 };
 pub use veil::{Veil, VeilFrame, VeilNeed, VeilShelf, VeilSight};
+pub use voice_map::VoiceMap;
 pub use waves::{WaveFlow, WaveLook, WaveSource, Waves};
 
 use crate::audio::TrackGraph;
