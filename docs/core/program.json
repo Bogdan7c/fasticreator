@@ -4148,6 +4148,51 @@
       "acts_on": "whole",
       "can_cancel": false,
       "history": "none",
+      "id": "voice.record",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Начать запись голоса с места, где стоит плейхед.",
+        "properties": {
+          "version": {
+            "default": null,
+            "description": "Номер снимка окна, на который вы смотрели: дубль встанет на открытый монтаж.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "title": "RecordVoice",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
+      "refusals": ["window.not_ready","window.busy","window.moved","voice.no_place"],
+      "rights": ["microphone","edit_directly"],
+      "summary": "Начинает запись голоса с места, где стоит плейхед: включает микрофон, отсчитывает три секунды и пускает монтаж. Человек видит отсчёт и подпись, кто её начал, и обрывает её в любой миг. Дубль встаёт на монтаж одной правкой. Как идёт запись и чем кончилась, говорит voice.recording."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": false,
+      "history": "none",
+      "id": "voice.stop",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Вход чтения, которому условия не нужны.",
+        "title": "NoInput",
+        "type": "object"
+      },
+      "kind": "action",
+      "output": {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"null","type":"null"},
+      "refusals": ["window.not_ready","window.busy"],
+      "rights": [],
+      "summary": "Заканчивает запись, которую вы же и начали: сказанное встаёт на монтаж, а во время отсчёта запись отменяется. Записи нет — ничего не меняет. Начатую человеком или другой программой не трогает: window.busy."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": false,
+      "history": "none",
       "id": "window.point_at",
       "input": {
         "$defs": {
@@ -5842,7 +5887,7 @@
         "job.silent"
       ],
       "rights": ["edit_directly","read_files"],
-      "summary": "Ввозит файлы в проект. На файл — своя работа и свой шаг отмены. Видео, звук и картинки становятся источниками (`media`), рисунки SVG — графикой (`graphic`), таблицы — таблицами (`table`): чем стал файл, видно по имени в итоге. Файл, который уже в проекте, второй раз не ложится: `changed` тогда `false`, а номер назван. Шаблоны графики кладут на полку: `shelf.import`."
+      "summary": "Ввозит файлы в проект. На файл — своя работа и свой шаг отмены. Видео, звук и картинки становятся источниками (`media`), рисунки SVG — графикой (`graphic`), таблицы — таблицами (`table`): чем стал файл, видно по имени в итоге. Файл, который уже в проекте, второй раз не ложится: `changed` тогда `false`, а номер назван. Картинка для частиц названа вместе с ними: `for`; нет его — за это время для них выбрали другую, и файл остался просто источником. Шаблоны графики кладут на полку: `shelf.import`."
     },
     {
       "acts_on": "one_variant",
@@ -9519,6 +9564,7 @@
       "output": {
         "items": {
           "properties": {
+            "for": {"description":"Клип частиц, которому файл нужен картинкой.","type":"string"},
             "path": {"type":"string"},
             "refusal": {"description":"Почему не вышло.","type":"object"},
             "state": {"enum":["waiting","reading","failed"]}
@@ -12162,6 +12208,396 @@
       "refusals": ["clip.not_found"],
       "rights": ["read_project"],
       "summary": "Известно ли уже, что проходит перед поверхностью, на которой лежит клип. Пусто — клип на поверхности не лежит или об этом не просит."
+    },
+    {
+      "acts_on": "whole",
+      "can_cancel": false,
+      "history": "none",
+      "id": "voice.recording",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Вход чтения, которому условия не нужны.",
+        "title": "NoInput",
+        "type": "object"
+      },
+      "kind": "query",
+      "output": {
+        "$defs": {
+          "ClientId": {
+            "description": "Номер подключения. Его выдаёт ядро: имя из сообщения клиента личностью не считается.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Conflict": {
+            "description": "Два изменения одного и того же.",
+            "properties": {
+              "base": {
+                "description": "Значение в общей версии. `None` — свойства или объекта тогда не было; то же и ниже."
+              },
+              "because_of": {
+                "anyOf": [{"$ref":"#/$defs/Unit"},{"type":"null"}],
+                "description": "Из-за чего правка не проходит, если это не она же: хозяин объекта, его сосед или другая часть."
+              },
+              "changed": {
+                "anyOf": [{"$ref":"#/$defs/Written"},{"type":"null"}],
+                "description": "Кто и когда изменил это последним. `None` — виновата не одна запись, а то, что из неё вышло."
+              },
+              "current": true,
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "part": {
+                "description": "Часть объекта, см. [`Unit::part`]. `None` — спор о самом объекте: один его убрал, другой изменил.",
+                "type": ["string","null"]
+              },
+              "place": {"$ref":"#/$defs/Place"},
+              "proposed": true,
+              "rule": {
+                "description": "Правило документа, которое нарушили бы обе правки вместе. Имена те же, что у причин отказа.",
+                "type": ["string","null"]
+              },
+              "why": {"$ref":"#/$defs/Dispute"}
+            },
+            "required": ["object","place","why"],
+            "type": "object"
+          },
+          "Dispute": {
+            "description": "Почему правку не приняли.",
+            "oneOf": [
+              {
+                "const": "written",
+                "description": "Туда же писал другой, даже если вернул прежнее.",
+                "type": "string"
+              },
+              {
+                "const": "read",
+                "description": "Другой изменил то, что клиент назвал основанием решения.",
+                "type": "string"
+              },
+              {
+                "const": "differs",
+                "description": "На нынешней версии та же правка сделала бы не то, что на прежней.",
+                "type": "string"
+              },
+              {
+                "const": "impossible",
+                "description": "На нынешней версии её не выполнить: причина рядом, в самом отказе.",
+                "type": "string"
+              },
+              {
+                "const": "together",
+                "description": "Сошлись бы обе, но вместе нарушили бы правило или заняли одно место.",
+                "type": "string"
+              }
+            ]
+          },
+          "FormatId": {"description":"Формат кадра.","maxLength":128,"minLength":1,"type":"string"},
+          "LookId": {"description":"Вид графики.","maxLength":128,"minLength":1,"type":"string"},
+          "ObjectId": {
+            "description": "Объект документа: вид и номер. «clip:12», «look:5/look-2», «pin:12/3». В ответе на пробу бывает и то, чего в проекте ещё нет: «clip:new-2».",
+            "pattern": "^(project|media:[0-9]+|track:[0-9]+|clip:[0-9]+|effect:[0-9]+|effect_folder:[0-9]+|shared_effect:[0-9]+|mask:[0-9]+|motion:[0-9]+|transition:[0-9]+|marker:[0-9]+|compound:[0-9]+|look:[0-9]+/[a-z][a-z0-9_-]*|format:[a-z][a-z0-9_-]*|table:[0-9]+|tracked_object:[0-9]+|link_group:[0-9]+|pin:[0-9]+/[0-9]+|zone:[0-9]+/[0-9]+|force:[0-9]+/[0-9]+|instrument:[0-9]+|pattern:[0-9]+|note:[0-9]+|[a-z_]+:new-[0-9]+(/[^/]+)?)$",
+            "type": "string"
+          },
+          "OperationId": {
+            "description": "Ключ повтора. Его придумывает клиент: тот же ключ с тем же содержимым второй раз ничего не меняет.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "Place": {
+            "additionalProperties": false,
+            "description": "Адрес правки или чтения. Открытое в чьём-то окне сюда не подставляется: адрес всегда явный.",
+            "properties": {
+              "format": {
+                "anyOf": [{"$ref":"#/$defs/FormatId"},{"type":"null"}],
+                "description": "`None` — основной формат кадра."
+              },
+              "look": {"anyOf":[{"$ref":"#/$defs/LookId"},{"type":"null"}],"description":"`None` — основной вид."},
+              "sequence": {"$ref":"#/$defs/Sequence","default":"root"},
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant","sequence"],
+            "type": "object"
+          },
+          "Refusal": {
+            "description": "Отказ возвращают из каждой функции ядра, поэтому он держится меньше 128 байт: имена лежат в `Box<str>`.",
+            "properties": {
+              "code": {"$ref":"#/$defs/RefusalCode"},
+              "command": {
+                "description": "Которая команда пакета отказала, с нуля.",
+                "format": "uint",
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "conflicts": {"items":{"$ref":"#/$defs/Conflict"},"type":"array"},
+              "details": {
+                "additionalProperties": true,
+                "description": "Числа и имена к причине: предел, занятый отрезок, допустимые значения.",
+                "type": "object"
+              },
+              "field": {"description":"Поле входа, в котором дело: «keys[2].at».","type":["string","null"]},
+              "missing_right": {"anyOf":[{"$ref":"#/$defs/Right"},{"type":"null"}],"description":"Какого права не хватило."},
+              "object": {"anyOf":[{"$ref":"#/$defs/ObjectId"},{"type":"null"}]},
+              "reason": {
+                "description": "Постоянное имя причины внутри кода: «track.locked», «clip.too_short».",
+                "type": ["string","null"]
+              }
+            },
+            "required": ["code"],
+            "type": "object"
+          },
+          "RefusalCode": {
+            "oneOf": [
+              {
+                "const": "malformed",
+                "description": "Сообщение не разобралось или значение не того вида.",
+                "type": "string"
+              },
+              {
+                "const": "incompatible",
+                "description": "Стороны говорят на разных версиях языка.",
+                "type": "string"
+              },
+              {"const":"unknown_operation","description":"Такой операции нет.","type":"string"},
+              {"const":"not_found","description":"Объекта, файла или работы нет.","type":"string"},
+              {"const":"out_of_range","description":"Значение вне допустимого.","type":"string"},
+              {
+                "const": "not_allowed_here",
+                "description": "Правило документа не даёт этого сделать: дорожка заперта, место занято, склейки нет.",
+                "type": "string"
+              },
+              {
+                "const": "conflict",
+                "description": "Прочитанное или записываемое изменил кто-то другой.",
+                "type": "string"
+              },
+              {"const":"not_ready","description":"Нужный ответ службы ещё не посчитан.","type":"string"},
+              {"const":"forbidden","description":"Права на это нет.","type":"string"},
+              {
+                "const": "needs_confirmation",
+                "description": "Право есть, но владелец просил спрашивать, и ответа ещё нет.",
+                "type": "string"
+              },
+              {
+                "const": "operation_mismatch",
+                "description": "Тот же ключ повтора пришёл с другим содержимым.",
+                "type": "string"
+              },
+              {
+                "const": "outcome_unknown",
+                "description": "Ключ повтора слишком старый: применена ли операция, неизвестно. Состояние надо перечитать.",
+                "type": "string"
+              },
+              {"const":"busy","description":"Очередь или предел клиента исчерпаны.","type":"string"},
+              {
+                "const": "unavailable",
+                "description": "Устройства, кодера или модели на этой машине нет.",
+                "type": "string"
+              },
+              {"const":"cancelled","description":"Работу отменили.","type":"string"},
+              {"const":"failed","description":"Диск, сеть или видеокарта подвели.","type":"string"}
+            ]
+          },
+          "Revision": {
+            "description": "Подтверждённая версия одного варианта. Растёт только от правки: ни навигация, ни проба её не меняют.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "Right": {
+            "oneOf": [
+              {
+                "enum": [
+                  "read_frames",
+                  "read_sound",
+                  "read_settings",
+                  "merge",
+                  "save_project",
+                  "export",
+                  "control_playback",
+                  "change_settings",
+                  "read_files",
+                  "write_files",
+                  "microphone"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "read_project",
+                "description": "Структура проекта, свойства, состояние работ.",
+                "type": "string"
+              },
+              {
+                "const": "read_content",
+                "description": "Тексты титров и речи, ячейки таблиц, названия и пути файлов.",
+                "type": "string"
+              },
+              {"const":"read_sources","description":"Исходные файлы целиком.","type":"string"},
+              {"const":"read_telemetry","description":"Счётчики и причины задержек.","type":"string"},
+              {
+                "const": "read_deep",
+                "description": "Промежуточные картинки и буферы, полный журнал.",
+                "type": "string"
+              },
+              {"const":"edit_own_variant","description":"Завести свой вариант и править его.","type":"string"},
+              {
+                "const": "edit_directly",
+                "description": "Править чужой вариант, в том числе главный.",
+                "type": "string"
+              },
+              {
+                "const": "change_shelves",
+                "description": "Класть на личные полки человека, переименовывать и убирать: свои эффекты и их наборы, плавности, стили титров, шаблоны,\nтаблицы цвета, шрифты. Видно их и с правом на содержимое.",
+                "type": "string"
+              },
+              {
+                "const": "engineering",
+                "description": "Профилирование, бюджеты, переключение алгоритмов, пробные рендеры, очистка кеша.",
+                "type": "string"
+              },
+              {"const":"compile_shaders","description":"Собрать и испытать чужой шейдер.","type":"string"},
+              {
+                "const": "network",
+                "description": "Скачивание моделей и любое другое обращение наружу.",
+                "type": "string"
+              },
+              {"const":"run_programs","description":"Запуск внешних программ и расширений.","type":"string"}
+            ]
+          },
+          "Sequence": {
+            "description": "В каком монтаже действует правка.",
+            "oneOf": [
+              {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+              {
+                "additionalProperties": false,
+                "description": "Внутренность составного клипа или графики.",
+                "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["compound"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                "required": ["new"],
+                "type": "object"
+              }
+            ]
+          },
+          "Unit": {
+            "additionalProperties": false,
+            "description": "Часть документа, о которой спорят и на которую смотрят. Меньше неё независимых частей не бывает: два края клипа — это\nодна часть, а два его ключа — две.",
+            "properties": {
+              "object": {"$ref":"#/$defs/ObjectId"},
+              "part": {
+                "description": "Имя части. Чаще всего это путь внутри чтения объекта, как в `Touched::properties`: «fades», «look.opacity». Ключ\nручки назван вместе с моментом: «animation.opacity@1.5s». `None` — объект целиком.",
+                "type": ["string","null"]
+              },
+              "place": {
+                "$ref": "#/$defs/Place",
+                "description": "Один и тот же клип в двух видах графики и в двух форматах кадра — разные настройки."
+              }
+            },
+            "required": ["object","place"],
+            "type": "object"
+          },
+          "VoiceRecordingEnd": {
+            "oneOf": [
+              {
+                "description": "Дубль на монтаже.",
+                "properties": {
+                  "clip": {"$ref":"#/$defs/ObjectId"},
+                  "end": {"const":"placed","type":"string"},
+                  "interrupted": {
+                    "anyOf": [{"$ref":"#/$defs/Refusal"},{"type":"null"}],
+                    "description": "Почему запись кончилась раньше, чем просили: микрофон отключили или кончилось место."
+                  }
+                },
+                "required": ["end","clip"],
+                "type": "object"
+              },
+              {
+                "description": "Остановили раньше, чем что-нибудь сказали. Файла нет.",
+                "properties": {"end":{"const":"nothing_said","type":"string"}},
+                "required": ["end"],
+                "type": "object"
+              },
+              {
+                "description": "Отменили во время отсчёта.",
+                "properties": {"end":{"const":"cancelled","type":"string"}},
+                "required": ["end"],
+                "type": "object"
+              },
+              {
+                "description": "Дубля нет. Успели что-нибудь записать — файл остался в папке записей.",
+                "properties": {"end":{"const":"failed","type":"string"},"refusal":{"$ref":"#/$defs/Refusal"}},
+                "required": ["end","refusal"],
+                "type": "object"
+              },
+              {
+                "description": "Диск не ответил вовремя: файл допишется в папку записей, а на монтаж не встанет.",
+                "properties": {"end":{"const":"still_saving","type":"string"}},
+                "required": ["end"],
+                "type": "object"
+              }
+            ]
+          },
+          "VoiceRecordingStage": {
+            "oneOf": [
+              {"enum":["counting","recording"],"type":"string"},
+              {"const":"idle","description":"Записи нет.","type":"string"},
+              {"const":"preparing","description":"Микрофон включается.","type":"string"},
+              {
+                "const": "saving",
+                "description": "Файл дописывается, дубль сейчас встанет на монтаж.",
+                "type": "string"
+              }
+            ]
+          },
+          "Written": {
+            "description": "Чья запись мешает.",
+            "properties": {
+              "at": {"$ref":"#/$defs/Revision"},
+              "by": {
+                "anyOf": [{"$ref":"#/$defs/ClientId"},{"type":"null"}],
+                "description": "`None` — того клиента ядро уже не помнит."
+              },
+              "operation": {"anyOf":[{"$ref":"#/$defs/OperationId"},{"type":"null"}]}
+            },
+            "required": ["at"],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Запись голоса: идёт ли она, слышно ли микрофон и чем кончилась прошлая.",
+        "properties": {
+          "from": {"description":"Место монтажа, с которого пойдёт дубль.","type":["string","null"]},
+          "is_silent": {"description":"Давно полная тишина: микрофон выключен или выбран не тот.","type":"boolean"},
+          "last": {
+            "anyOf": [{"$ref":"#/$defs/VoiceRecordingEnd"},{"type":"null"}],
+            "description": "Чем кончилась прошлая запись в этом проекте. Новая это стирает."
+          },
+          "length": {"description":"Сколько уже записано после отсчёта.","type":["string","null"]},
+          "level": {
+            "description": "Самое громкое за последнюю десятую долю секунды: 0 — тишина, 1 — предел. Слышно микрофон и во время отсчёта.",
+            "format": "float",
+            "type": ["number","null"]
+          },
+          "stage": {"$ref":"#/$defs/VoiceRecordingStage"},
+          "starts_in": {
+            "description": "Сколько секунд осталось до начала.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": ["integer","null"]
+          }
+        },
+        "required": ["stage","is_silent"],
+        "title": "VoiceRecordingState",
+        "type": "object"
+      },
+      "refusals": ["window.not_ready"],
+      "rights": ["read_project"],
+      "summary": "Идёт ли запись голоса, слышно ли микрофон и чем кончилась прошлая запись в этом проекте. Самого звука здесь нет, только его громкость."
     },
     {
       "acts_on": "one_variant",
