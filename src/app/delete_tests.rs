@@ -50,6 +50,7 @@ mod let_go;
 mod out_of_sight;
 mod placed;
 mod same_frame;
+mod unseen;
 
 const OPACITY: KeyframeParameter = KeyframeParameter::Style(StyleParameter::Opacity);
 

@@ -44,12 +44,18 @@ impl UiState {
         self.in_sight.now.extend(seen.into_iter().flatten());
     }
 
-    /// Видно ли выбранное последним. Только что выбранное считается видимым: нарисуют его в следующем кадре.
-    pub fn is_choice_in_sight(&self) -> bool {
+    /// Нарисовано ли выбранным то, что выбрали последним: в этом кадре или в прошлом. Только так Delete и Cut узнают, что стирают
+    /// видимое. Свежесть выбора этого не доказывает: выбрать всё можно и при спрятанном таймлайне. Ждать, пока нарисуют, им не
+    /// приходится: кадр между выбором и стирающей клавишей даёт очередь нажатий (`app::keys_in_turn`).
+    pub fn is_choice_shown(&self) -> bool {
         let (seen, last) = (&self.in_sight, self.last_choice());
-        self.choice_turn() != seen.turn_before
-            || seen.now.contains(&last)
-            || seen.before.contains(&last)
+        seen.now.contains(&last) || seen.before.contains(&last)
+    }
+
+    /// Видно ли выбранное последним для клавиш, которые ничего не стирают. Только что выбранное считается видимым: их очередь не
+    /// задерживает, а нарисуют выбранное в следующем кадре.
+    pub fn is_choice_in_sight(&self) -> bool {
+        self.choice_turn() != self.in_sight.turn_before || self.is_choice_shown()
     }
 
     /// Кадр нарисован, а того, что выбрали ещё до него, на экране нет.
