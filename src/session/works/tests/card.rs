@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     engine::{
+        format_trials::FormatTrials,
         ports::{Kit, Workshop},
         shelves::Shelves,
     },
@@ -155,6 +156,7 @@ fn the_kit_improves_frames_as_it_was_ordered() {
         neural,
         shelves: Shelves::within(folder.file("shelves")),
         prepared: Default::default(),
+        trials: FormatTrials::within(folder.file("trials"), "test card"),
     };
     let bench = Bench::serving(Arc::new(Of(Cleaning)), |tools| {
         tools.workshop = Arc::new(LiveShop(kit));

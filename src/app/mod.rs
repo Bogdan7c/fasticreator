@@ -96,6 +96,7 @@ mod effect_checks;
 mod effect_preview;
 mod effect_tiles;
 mod export_desk;
+mod format_desk;
 pub(crate) use black_box_desk::{black_box_settings, start_black_box};
 #[cfg(test)]
 mod black_box_tests;
@@ -355,6 +356,9 @@ pub struct EditorApp {
     card: Option<(media_engine::Gpu, media_engine::Neural)>,
     /// Края кадров, которые достраивает отдельный процесс.
     cache_desk: cache_desk::CacheDesk,
+    /// С какими форматами видеокарта справилась. Таблица та же, что у служб.
+    format_trials: crate::engine::format_trials::FormatTrials,
+    formats: format_desk::FormatDesk,
     /// Готовые кадры монтажа.
     frames_ahead: frame_desk::FrameDesk,
     /// Проверка отрезка по исходникам.
@@ -616,7 +620,7 @@ impl EditorApp {
         let attention = Attention::new(exports.clone());
         attention.listens_to(services.playback.sounding());
         let tools = Tools {
-            ahead: Ahead::new(services.judging, &attention),
+            ahead: Ahead::new(services.makers, &attention),
             workshop: Arc::new(asked),
             models: ModelShelf::new(services.models),
             examine: services.examine,
@@ -658,6 +662,10 @@ impl EditorApp {
             .ahead()
             .effects
             .tells(Arc::new(move || window.wake()));
+        let window = controller.waker();
+        let films = engine_ports.ahead().films.clone();
+        films.learn(&services.format_trials);
+        films.calls(Arc::new(move || window.wake()));
         // Собираем приложение из конфига, состояния, контроллера и начинки.
         Ok(Self {
             door,
@@ -768,7 +776,9 @@ impl EditorApp {
             last_refusal: None,
             known_past: None,
             card: services.card,
-            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, services.format_trials),
+            cache_desk: cache_desk::CacheDesk::new(services.cache_maker, films),
+            format_trials: services.format_trials,
+            formats: format_desk::FormatDesk::default(),
             frames_ahead: services.frames_ahead,
             originals: services.originals,
             proxies: services.proxies,

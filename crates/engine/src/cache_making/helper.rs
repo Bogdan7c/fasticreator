@@ -12,7 +12,7 @@ use crate::{
     ears::hear_for_motions,
     file_paces::{FileNote, FilePaces},
     format_trials::{FormatTrials, Verdict},
-    helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line},
+    helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line},
     model::project::Project,
     project_file, recipe_check,
     shelves::{clean_shelf, detail_shelf, edges_folder, proxy_shelf, steady_shelf},
@@ -41,10 +41,9 @@ use std::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 
-/// Чаще сообщать незачем: число в окне целое.
-const PROGRESS_STEP: f32 = 0.005;
 /// Какую часть подготовки занимают замеры движения; остальное — накидки.
 const MOTION_SHARE: f32 = 0.6;
 /// То же, когда ещё и вырезают предметы; столько же занимают накидки.
@@ -151,14 +150,13 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
 
 fn perform(task: &CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    let mut reported = 0.0;
+    let mut spoken = Spoken::default();
     let mut report = |done: f32| {
         orders.wait();
-        if done - reported < PROGRESS_STEP {
+        let Some(done) = spoken.next(f64::from(done), Instant::now()) else {
             return;
-        }
-        reported = done;
-        if send(&HelperMessage::Progress(f64::from(done))).is_err() {
+        };
+        if send(&HelperMessage::Progress(done)).is_err() {
             // Просившего больше нет: работать не для кого.
             orders.cancel();
         }
@@ -272,7 +270,7 @@ fn measure(gpu: &Gpu, format: FilmFormat) -> Result<(), Failure> {
         ..FilmStyle::default()
     };
     let trial = try_format(gpu, cache_home(), style)?;
-    let mut trials = FormatTrials::of_card(&gpu.card());
+    let trials = FormatTrials::of_card(&gpu.card());
     trials.remember(format, Verdict::Works(trial));
     Ok(())
 }

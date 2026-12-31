@@ -1,8 +1,8 @@
 //! Работа впрок: что считать сейчас, что подождёт и что уже готово.
 //!
-//! Видеокарта одна, а два кодера разом она не терпит, поэтому помощник в любой миг один. Сначала
-//! идут пробы форматов: от них зависит, чем писать остальное. Кадры считаются, когда правки
-//! стихли. Воспроизведению помощник уступает, а на время экспорта закрывается совсем.
+//! Видеокарта одна, а два кодера разом она не терпит, поэтому помощник в любой миг один: кодер берут под
+//! расписку, и служба проб берёт его там же. Сначала идут пробы форматов: от них зависит, чем писать
+//! остальное. Кадры считаются, когда правки стихли. Воспроизведению помощник уступает, а на время экспорта закрывается совсем.
 pub(super) mod detail_wait;
 mod prepared;
 mod stopwatch;
@@ -20,17 +20,13 @@ use crate::{
         ProxiesInUse, Stop, WeighTask,
     },
     engine::{
-        format_trials::{FormatTrials, Verdict},
+        coder::Coder,
         frame_costs::{Footage, SeenAs},
-        recipe_check,
         shelves::Shelves,
     },
     model::project::Project,
-    session::works::attention::Heavy,
-    state::{
-        prepared::PreparedView,
-        settings_window::{Measuring, RecipeCheck},
-    },
+    session::{services::ahead::films::KnownFilms, works::attention::Heavy},
+    state::prepared::PreparedView,
     ui::notices,
     workspace::FrameChoice,
 };
@@ -44,18 +40,15 @@ use media_engine::{
     stacks::StackPrint,
     steady::EdgePart,
 };
-use std::{collections::VecDeque, path::PathBuf, time::Instant};
+use std::{path::PathBuf, time::Instant};
 
 pub(super) struct CacheDesk {
     maker: Box<dyn CacheMaker>,
     running: Option<Running>,
     /// Что не вышло и каким форматом. Второй раз тем же не пишем: итог был бы прежним.
     failed: Vec<(Film, FilmFormat)>,
-    /// Форматы, которые ждут пробы.
-    untried: VecDeque<FilmFormat>,
-    trials: FormatTrials,
-    /// Запись, которую просили проверить, и что вышло.
-    check: Option<(FilmRecipe, RecipeCheck)>,
+    /// Что известно о форматах видеокарты.
+    films: KnownFilms,
     /// Играл ли монтаж в прошлом кадре окна.
     was_playing: bool,
 }
@@ -82,9 +75,6 @@ enum Film {
 
 #[derive(Clone, PartialEq)]
 enum Job {
-    Trial(FilmFormat),
-    /// Проба записи, которую владелец описал сам.
-    Check(FilmRecipe),
     Edges(EdgePart, FilmStyle),
     Clean(CleanPart, FilmStyle),
     Detail(DetailPart, FilmStyle),
@@ -104,11 +94,8 @@ impl Job {
             Self::Frames(FrameJob::Render(_, order)) => {
                 Some((Film::Frames(order.print), order.style.format))
             }
-            // О неудачах копий и проб помнят те, кто их просил.
-            Self::Trial(_)
-            | Self::Check(_)
-            | Self::Proxy(_)
-            | Self::Frames(FrameJob::Weigh { .. }) => None,
+            // О неудачах копий помнит тот, кто их просил.
+            Self::Proxy(_) | Self::Frames(FrameJob::Weigh { .. }) => None,
         }
     }
 
@@ -128,10 +115,6 @@ impl Job {
         proxies: Option<ProxiesInUse>,
     ) -> Result<CacheTask, String> {
         Ok(match self {
-            Self::Trial(format) => CacheTask::Trial { format: *format },
-            Self::Check(recipe) => CacheTask::Check {
-                recipe: recipe.clone(),
-            },
             Self::Edges(part, style) => CacheTask::edges(part, *style),
             Self::Clean(part, style) => CacheTask::Clean {
                 part: part.clone(),
@@ -190,54 +173,25 @@ enum Done {
 }
 
 impl CacheDesk {
-    pub(super) fn new(maker: Box<dyn CacheMaker>, trials: FormatTrials) -> Self {
+    pub(super) const fn new(maker: Box<dyn CacheMaker>, films: KnownFilms) -> Self {
         Self {
             maker,
             running: None,
             failed: Vec::new(),
-            untried: VecDeque::new(),
-            trials,
-            check: None,
+            films,
             was_playing: false,
         }
     }
 
-    pub(super) const fn trials(&self) -> &FormatTrials {
-        &self.trials
-    }
-
-    /// Останавливает помощника: он закроется сам, ждать его незачем. Проба потом начнётся заново.
+    /// Останавливает помощника: он закроется сам, ждать его незачем.
     pub(super) fn stop(&mut self) {
-        match self.running.take().map(|running| running.job) {
-            Some(Job::Trial(format)) => self.untried.push_front(format),
-            Some(Job::Check(recipe)) => self.checked(recipe, Err(Stop::Cancelled)),
-            _ => {}
-        }
+        self.running = None;
     }
 
     /// Кеш очистили или сменился проект: неудачи тоже забываются.
     pub(super) fn forget(&mut self) {
         self.stop();
         self.failed.clear();
-    }
-
-    /// Пробует все форматы заново. Прежние числа видны, пока не готовы новые.
-    pub(super) fn measure_formats(&mut self) {
-        self.stop();
-        self.untried = FilmFormat::ALL.into();
-    }
-
-    /// Как идут пробы. `None` — их нет.
-    pub(super) fn measuring(&self) -> Option<Measuring> {
-        let running = self.running.as_ref().and_then(|running| match running.job {
-            Job::Trial(format) => Some(format),
-            _ => None,
-        });
-        let left = self.untried.len() + usize::from(running.is_some());
-        (left > 0).then_some(Measuring {
-            format: running,
-            left,
-        })
     }
 
     /// Кадры, которые пишутся прямо сейчас, и готовая доля.
@@ -279,21 +233,13 @@ impl CacheDesk {
         outcome: Result<(), Stop>,
     ) -> Option<Done> {
         let job = match job {
-            Job::Trial(format) => {
-                self.tried(format, outcome);
-                return None;
-            }
-            Job::Check(recipe) => {
-                self.checked(recipe, outcome);
-                return None;
-            }
             Job::Proxy(job) => return self.proxy_finished(job, outcome),
             job => job,
         };
         match outcome {
             Ok(()) => {}
-            // Остановили сами: понадобится — посчитается снова.
-            Err(Stop::Cancelled) => return None,
+            // Остановили сами: понадобится — посчитается снова. А о незапустившемся помощнике поток, который его ведёт, говорит той же неудачей, что и о деле.
+            Err(Stop::Cancelled | Stop::NotStarted(_)) => return None,
             Err(Stop::Failed(failure)) => {
                 let reason = notices::helper_failure_text(&failure);
                 if let Some((film, format)) = job.film() {
@@ -305,7 +251,7 @@ impl CacheDesk {
             }
         }
         Some(match job {
-            Job::Trial(_) | Job::Check(_) | Job::Proxy(_) => return None,
+            Job::Proxy(_) => return None,
             Job::Edges(part, _) => Done::Edges(part),
             Job::Clean(part, _) => Done::Clean(part),
             Job::Detail(part, _) => Done::Detail(part, timing),
@@ -320,7 +266,7 @@ impl CacheDesk {
 
     fn proxy_finished(&mut self, job: ProxyJob, outcome: Result<(), Stop>) -> Option<Done> {
         match (job, outcome) {
-            (_, Err(Stop::Cancelled)) => None,
+            (_, Err(Stop::Cancelled | Stop::NotStarted(_))) => None,
             (ProxyJob::Weigh { source, .. }, outcome) => {
                 if let Err(Stop::Failed(failure)) = outcome {
                     let reason = notices::helper_failure_text(&failure);
@@ -331,70 +277,13 @@ impl CacheDesk {
             (ProxyJob::Make { part, .. }, Ok(())) => Some(Done::Proxy(part)),
             (ProxyJob::Make { part, recipe }, Err(Stop::Failed(failure))) => {
                 if let FilmCoder::Card(format) = recipe.coder {
-                    self.suspect(format);
+                    self.films.suspect(format);
                 }
                 Some(Done::ProxyLost {
                     part,
                     recipe,
                     reason: notices::helper_failure_text(&failure),
                 })
-            }
-        }
-    }
-
-    /// Просит проверить запись, которую владелец описал сам.
-    pub(super) fn check_recipe(&mut self, recipe: FilmRecipe) {
-        self.check = Some((recipe, RecipeCheck::Waiting));
-    }
-
-    pub(super) const fn last_check(&self) -> Option<&(FilmRecipe, RecipeCheck)> {
-        self.check.as_ref()
-    }
-
-    /// Что известно об этой записи. `None` — её не проверяли.
-    pub(super) fn check_of(&self, recipe: &FilmRecipe) -> Option<&RecipeCheck> {
-        let (known, check) = self.check.as_ref()?;
-        (known == recipe).then_some(check)
-    }
-
-    fn checked(&mut self, recipe: FilmRecipe, outcome: Result<(), Stop>) {
-        let check = match outcome {
-            Ok(()) => recipe_check::last(&recipe).map_or_else(
-                || RecipeCheck::Fails("The result was not saved".to_owned()),
-                RecipeCheck::Works,
-            ),
-            Err(Stop::Cancelled) => RecipeCheck::Waiting,
-            Err(Stop::Failed(failure)) => {
-                RecipeCheck::Fails(notices::helper_failure_text(&failure))
-            }
-        };
-        // Пока проверяли, могли попросить о другом.
-        if self.check_of(&recipe).is_some() {
-            self.check = Some((recipe, check));
-        }
-    }
-
-    /// Владелец нажал кнопку пробы и ждёт.
-    fn awaits_check(&self) -> bool {
-        matches!(self.check, Some((_, RecipeCheck::Waiting)))
-    }
-
-    fn next_check(&mut self) -> Option<Job> {
-        let (recipe, check) = self.check.as_mut()?;
-        (*check == RecipeCheck::Waiting).then(|| {
-            *check = RecipeCheck::Working;
-            Job::Check(recipe.clone())
-        })
-    }
-
-    fn tried(&mut self, format: FilmFormat, outcome: Result<(), Stop>) {
-        match outcome {
-            Ok(()) => self.trials.refresh(format),
-            Err(Stop::Cancelled) => {}
-            Err(Stop::Failed(failure)) => {
-                let reason = notices::helper_failure_text(&failure);
-                eprintln!("Формат {} не годится: {reason}", format.key());
-                self.trials.remember(format, Verdict::Fails);
             }
         }
     }
@@ -415,15 +304,9 @@ impl CacheDesk {
             }
             Film::Frames(print) => eprintln!("Кадры {print:?} не готовы: {reason}"),
         }
-        self.suspect(format);
+        // Виноват может быть и сам формат: проба это покажет, и автоматика возьмёт другой.
+        self.films.suspect(format);
         self.failed.push((film, format));
-    }
-
-    /// Виноват может быть и сам формат: проба это покажет, и автоматика возьмёт другой.
-    fn suspect(&mut self, format: FilmFormat) {
-        if self.trials.of(format).is_none() && !self.untried.contains(&format) {
-            self.untried.push_back(format);
-        }
     }
 
     fn has_failed(&self, film: &Film, format: FilmFormat) -> bool {
@@ -474,11 +357,6 @@ impl CacheDesk {
         self.running.is_none()
     }
 
-    /// Проба, за которую пора взяться.
-    fn next_trial(&mut self) -> Option<Job> {
-        self.untried.pop_front().map(Job::Trial)
-    }
-
     fn next_edges(&self, lacking: &[EdgePart], style: FilmStyle) -> Option<Job> {
         let mut waiting = lacking.iter();
         let part = waiting.find(|part| !self.has_failed_edges(part, style.format))?;
@@ -492,11 +370,12 @@ impl CacheDesk {
         project: &Project,
         shelves: &Shelves,
         proxies: Option<ProxiesInUse>,
+        coder: Coder,
     ) -> Result<(), Job> {
         match job.task(project, shelves, proxies) {
             Ok(task) => {
                 self.running = Some(Running {
-                    run: self.maker.start(task),
+                    run: self.maker.start(task, coder),
                     job,
                     progress: 0.0,
                     watch: Stopwatch::started(Instant::now()),
@@ -516,7 +395,7 @@ impl CacheDesk {
         let missing = wanted.iter().filter(|part| lacking.contains(part));
         let (failed, waiting): (Vec<_>, Vec<_>) =
             missing.partition(|part| self.has_failed_edges(part, outlook.format));
-        if !failed.is_empty() && self.untried.is_empty() && self.measuring().is_none() {
+        if !failed.is_empty() && !self.films.is_in_doubt() {
             return PreparedView::Failed;
         }
         if waiting.is_empty() && failed.is_empty() {
@@ -548,7 +427,7 @@ impl EditorApp {
             self.take_ready(done);
         }
         let settings = self.workspace.settings().render_cache;
-        let style = settings.style(self.cache_desk.trials());
+        let style = settings.style(&self.format_trials);
         let is_playing = self.playback.is_running();
         self.follow_proxies();
         self.follow_frames(is_playing);
@@ -685,11 +564,9 @@ impl EditorApp {
         };
         // Проверку по исходникам и пробу записи просят прямо сейчас: фоновое начнётся заново
         // после них.
-        let is_urgent = || self.cache_desk.awaits_check() || self.next_original(style).is_some();
+        let is_urgent = || self.awaits_trials() || self.next_original(style).is_some();
         let settings = self.workspace.settings().render_cache;
         let is_wanted = match &running.job {
-            Job::Trial(_) => true,
-            Job::Check(recipe) => self.cache_desk.check_of(recipe).is_some(),
             Job::Proxy(job) => !is_urgent() && self.proxies.still_wants(job),
             Job::Edges(part, _) => lacking.contains(part),
             Job::Clean(part, _) => self.clean.still_wants(part),
@@ -716,25 +593,21 @@ impl EditorApp {
     }
 
     fn choose_work(&mut self, lacking: &[EdgePart], style: FilmStyle, permit: Heavy) {
-        if !self.cache_desk.is_free() || permit == Heavy::Nothing {
+        // Пробы делает служба, и сначала они: от них зависит, чем писать остальное.
+        let is_ours = self.cache_desk.is_free() && !self.awaits_trials();
+        if !is_ours || self.cache_desk.films.is_in_doubt() || permit == Heavy::Nothing {
             return;
         }
         let settings = self.workspace.settings().render_cache;
-        let job = self
-            .cache_desk
-            .next_check()
-            .or_else(|| self.cache_desk.next_trial())
-            .or_else(|| {
-                // Экспорт достраивает края всегда, поэтому проверке они нужны раньше кадров.
-                let is_time = permit == Heavy::Everything && settings.in_background;
-                let edges = (is_time || self.checks_originals())
-                    .then(|| self.cache_desk.next_edges(lacking, style));
-                edges.flatten()
+        // Экспорт достраивает края всегда, поэтому проверке они нужны раньше кадров.
+        let is_time = permit == Heavy::Everything && settings.in_background;
+        let is_first = is_time || self.checks_originals();
+        let job = is_first
+            .then(|| {
+                let edges = self.cache_desk.next_edges(lacking, style);
+                edges.or_else(|| self.next_enhanced(style))
             })
-            .or_else(|| {
-                let is_time = permit == Heavy::Everything && settings.in_background;
-                (is_time || self.checks_originals()).then(|| self.next_enhanced(style))?
-            })
+            .flatten()
             .or_else(|| self.next_original(style).map(Job::Frames))
             .or_else(|| {
                 // Копии раньше кадров: с ними многие куски успевают и сами.
@@ -743,14 +616,19 @@ impl EditorApp {
             });
         // Ленты кадров и миниатюры рисует та же видеокарта. Их последний ответ разбудит окно.
         let job = job.filter(|job| self.media.is_idle() || !job.is_measuring());
-        if let Some(job) = job {
+        // Кодер ещё у прежнего помощника или у службы: спросят в следующем кадре.
+        let coder = job.is_some().then(|| self.exports.borrow_coder()).flatten();
+        if let Some((job, coder)) = job.zip(coder) {
             let project = self.controller.document();
             let proxies = Some(ProxiesInUse {
                 scale: self.proxies.shelf().look(),
                 without: self.workspace.settings().proxies.never.clone(),
             });
             let shelves = self.playback.shelves();
-            let refused = self.cache_desk.start(job, project, shelves, proxies).err();
+            let refused = self
+                .cache_desk
+                .start(job, project, shelves, proxies, coder)
+                .err();
             if let Some(Job::Frames(FrameJob::Weigh { parts, shown })) = refused {
                 // Цена так и осталась неизвестной: второй раз не спрашиваем.
                 self.frames_ahead.weighed(&parts, shown.seen());

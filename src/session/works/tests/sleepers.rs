@@ -88,27 +88,33 @@ impl Studio {
     }
 
     fn orders_an_export(&self) -> ExportJobId {
-        let document = self.bench.document();
-        let settings = document.settings();
-        let request = ExportRequest {
-            output: self.folder.file("film.mp4"),
-            publishing: Default::default(),
-            range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
-            frame_size: settings.frame_size(),
-            frame_rate: settings.frame_rate(),
-            format: ExportFormat::ALL[0],
-            quality: ExportQuality::Standard,
-            audio: ExportAudio::Include,
-            spare: Default::default(),
-            row: None,
-            frame: None,
-        };
-        let shelves = Shelves::within("/nonexistent");
-        let submitted = self
-            .desk
-            .submit(request, &document, Default::default(), &shelves);
-        submitted.unwrap()
+        order_a_video(&self.desk, &self.bench.document(), &self.folder)
     }
+}
+
+/// Заказывает видео этого монтажа.
+pub(super) fn order_a_video(
+    desk: &ExportDesk,
+    document: &Project,
+    folder: &TempDir,
+) -> ExportJobId {
+    let settings = document.settings();
+    let request = ExportRequest {
+        output: folder.file("film.mp4"),
+        publishing: Default::default(),
+        range: TimeRange::new(Time::ZERO, document.content_duration()).unwrap(),
+        frame_size: settings.frame_size(),
+        frame_rate: settings.frame_rate(),
+        format: ExportFormat::ALL[0],
+        quality: ExportQuality::Standard,
+        audio: ExportAudio::Include,
+        spare: Default::default(),
+        row: None,
+        frame: None,
+    };
+    let shelves = Shelves::within("/nonexistent");
+    let submitted = desk.submit(request, document, Default::default(), &shelves);
+    submitted.unwrap()
 }
 
 fn until(what: &str, is_so: impl Fn() -> bool) {

@@ -425,6 +425,11 @@ impl ExportQueue {
         let Some(job) = self.job_of(attempt) else {
             return;
         };
+        if job.phase == ExportPhase::Queued {
+            // Помощника так и не завели: кодер не вернул тот, у кого он был.
+            let silent = HelperFailure::Engine(EngineRefusal::HelperSilent);
+            return self.fail(attempt, silent);
+        }
         // Уже отменённый человеком уходит как отменённый, сколько бы ни молчал.
         if !matches!(job.phase, ExportPhase::Running { .. }) {
             return;

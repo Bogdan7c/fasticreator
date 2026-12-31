@@ -372,7 +372,7 @@ impl EditorApp {
     /// Раз в кадр: сверяет план с монтажом и настройками.
     pub(super) fn follow_proxies(&mut self) {
         let settings = &self.workspace.settings().proxies;
-        let recipe = settings.recipe(self.cache_desk.trials());
+        let recipe = settings.recipe(&self.format_trials);
         let montage = self.playback.document_montage().map(|(montage, _)| montage);
         self.proxies.follow(montage, settings, recipe);
         self.state.library.proxy_wishes = self.proxy_wishes();

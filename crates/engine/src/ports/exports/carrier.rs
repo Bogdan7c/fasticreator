@@ -139,7 +139,10 @@ impl Carrier {
             if carried.run.should_stop() {
                 queue.cancel_attempt(&carried.attempt);
             }
-            queue.advance();
+            // Помощник кеша, у которого кодер, об экспорте уже слышал и выходит. Не выйдет — кончится терпение и здесь.
+            if !self.desk.is_coder_lent() {
+                queue.advance();
+            }
             if queue.heard() != carried.heard.words {
                 carried.heard = Heard {
                     words: queue.heard(),

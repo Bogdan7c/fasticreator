@@ -23,6 +23,8 @@ pub struct Kit {
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+    /// С какими форматами кадров эта видеокарта справилась. Таблица у всех одна.
+    pub trials: FormatTrials,
 }
 
 #[cfg(test)]
@@ -36,6 +38,7 @@ impl Kit {
             gpu,
             shelves: Shelves::within(folder),
             prepared: FilmStyle::default(),
+            trials: FormatTrials::within(folder.join("trials"), "test card"),
         }
     }
 }
@@ -45,6 +48,8 @@ pub struct ForFile {
     pub shelves: Shelves,
     /// Чем писать кадры, которых монтажу не хватает впрок.
     pub prepared: FilmStyle,
+    /// С какими форматами кадров видеокарта справилась.
+    pub trials: FormatTrials,
 }
 
 /// Кто знает, чем сейчас считать. Настройки человек меняет на ходу, поэтому спрашивают перед каждой работой.
@@ -61,6 +66,7 @@ pub trait Workshop: Send + Sync {
         self.kit().map(|kit| ForFile {
             shelves: kit.shelves,
             prepared: kit.prepared,
+            trials: kit.trials,
         })
     }
 
@@ -239,6 +245,7 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
             neural,
             shelves: asked.applied_to(shelves),
             prepared: asked.prepared,
+            trials,
         })
     }
 
@@ -252,6 +259,7 @@ impl<Shop: Card> Workshop for AsAsked<Shop> {
         Ok(ForFile {
             shelves: asked.applied_to(shelves),
             prepared: asked.prepared,
+            trials,
         })
     }
 
@@ -301,7 +309,7 @@ impl Card for OwnCard {
             sounds: SoundGraphs::of_helper(gpu.clone(), self.sound),
             ..Shelves::of_system(self.looks)
         };
-        // Что умеет эта видеокарта, записано на диске и само не меняется.
+        // Что умеет эта видеокарта, записано на диске, а новые пробы меняют эту же таблицу.
         let trials = FormatTrials::of_card(&gpu.card());
         Ok(opened
             .insert(OnHand {

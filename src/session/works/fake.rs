@@ -3,6 +3,7 @@ use super::{
     Choices, Chosen, DraftBook, Examine, Examined, ModelShelf, Tools, attention::Attention,
 };
 use crate::{
+    cache_making::fake::FakeMaker,
     effect_trial::{Judge, fake::FakeJudge},
     engine::{
         models::fake::FakeModels,
@@ -18,8 +19,9 @@ use crate::{
         project::{ClipSpec, Project, Speed, TrackKind},
         time::{TICKS_PER_SECOND, Time, TimeRange},
     },
-    session::services::ahead::{Ahead, Judging},
+    session::services::ahead::{Ahead, Judging, Makers, Making},
     test_support::DirectEdits as _,
+    workspace::ProxySettings,
 };
 use kernel::reasons;
 use media_engine::{Gpu, Neural, test_support::media};
@@ -144,6 +146,20 @@ pub fn spoken_film_with_music() -> Project {
     project
 }
 
+/// Плёнки кеша «пишет» этот исполнитель: события придумывает проверка.
+pub fn making(maker: &FakeMaker) -> Making {
+    let maker = maker.clone();
+    Arc::new(move |task, minder, say| maker.make(task, minder, say))
+}
+
+/// Подставные исполнители служб, которые готовят впрок: любой эффект исправен, а помощник кеша справляется сразу.
+pub fn makers() -> Makers {
+    Makers {
+        judging: judging(&FakeJudge::passing()),
+        making: making(&FakeMaker::obedient()),
+    }
+}
+
 /// Эффекты пробует этот судья.
 pub fn judging<Own: Judge + Clone + 'static>(judge: &Own) -> Judging {
     let judge = judge.clone();
@@ -163,9 +179,8 @@ pub fn titled_film() -> (Project, ClipId) {
 /// Инструменты служб над этой мастерской. Моделей здесь нет, файлы — какие назовут, а любой эффект исправен.
 pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
     let attention = Attention::new(exports.clone());
-    let judge = FakeJudge::passing();
     Tools {
-        ahead: Ahead::new(judging(&judge), &attention),
+        ahead: Ahead::new(makers(), &attention),
         workshop,
         models: ModelShelf::new(Arc::new(FakeModels::default())),
         examine: examine_by_name(),
@@ -181,6 +196,7 @@ pub fn settings() -> Choices {
     Choices::of(|| Chosen {
         calm: Duration::ZERO,
         looks: FootageLooks::usual(),
+        proxies: ProxySettings::default().rules(),
     })
 }
 

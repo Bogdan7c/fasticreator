@@ -4,7 +4,7 @@ use super::request::{ExportCodec, ExportContainer};
 use crate::black_box::{Errand, Settings};
 use crate::cache_making::{self, CacheTask, Control, lacks_masks, make};
 use crate::effect_trial::{HelperJudge, permits_now};
-use crate::helper_channel::{HelperFailure, HelperMessage, leave_anyway, to_line};
+use crate::helper_channel::{HelperFailure, HelperMessage, Spoken, leave_anyway, to_line};
 use crate::helpers::Alone;
 use crate::model::ids::MediaId;
 use crate::model::knowledge::Knowledge;
@@ -46,14 +46,8 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-/// Чаще сообщать незачем: полоса в окне сдвинется меньше чем на точку.
-const PROGRESS_STEP: f64 = 0.005;
-/// Но и молчать дольше нельзя: по голосу редактор отличает долгую работу от зависшей, а полпроцента длинного видео на слабой машине — это
-/// десятки минут. Не настройка: самое короткое терпение, которое можно выбрать, вдвое больше.
-const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
 
 /// Выполняет одно задание из stdin. Итог уходит последней строкой stdout. `black_box` — что помнить о работе:
 /// при провале это уходит в вывод ошибок.
@@ -96,6 +90,7 @@ impl From<cache_making::Stop> for Stop {
         match stop {
             cache_making::Stop::Cancelled => Self::Cancelled,
             cache_making::Stop::Failed(reason) => Self::Failed(reason),
+            cache_making::Stop::NotStarted(why) => format!("Cannot start: {why}").into(),
         }
     }
 }
@@ -163,7 +158,7 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     if !lost.is_empty() {
         return Err(format!("Missing files: {}", lost.join(", ")).into());
     }
-    let mut telling = Told::default();
+    let mut telling = Spoken::default();
     let mut report = |done: f64| {
         let Some(done) = telling.next(done, Instant::now()) else {
             return;
@@ -238,28 +233,6 @@ fn perform(task: &ExportTask, control: &Control) -> Result<(), Stop> {
     let errand = ExportErrand::default();
     export_for(errand, &gpu, &timeline, &settings, cancel, &mut telling)?;
     Ok(())
-}
-
-/// Что о ходе уже сказано и когда.
-#[derive(Default)]
-struct Told {
-    share: f64,
-    at: Option<Instant>,
-}
-
-impl Told {
-    /// Что сказать теперь. `None` — ничего нового, и молчат недолго. Назад полоса не ходит.
-    fn next(&mut self, done: f64, now: Instant) -> Option<f64> {
-        let is_silent = self.at.is_none_or(|at| now - at >= SIGN_OF_LIFE);
-        if done - self.share < PROGRESS_STEP && !is_silent {
-            return None;
-        }
-        *self = Self {
-            share: done.max(self.share),
-            at: Some(now),
-        };
-        Some(self.share)
-    }
 }
 
 /// Рассказывает редактору, как идёт запись.
@@ -610,20 +583,6 @@ mod tests {
             )
             .unwrap()
         });
-    }
-
-    /// Полпроцента долгого видео на слабой машине — десятки минут. Помощник всё это время работает, и редактор обязан об этом слышать.
-    #[test]
-    fn a_slow_film_gives_signs_of_life() {
-        let mut told = Told::default();
-        let start = Instant::now();
-        let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
-        assert_eq!(told.next(0.0, at(0.0)), Some(0.0), "первое слово сразу");
-        assert_eq!(told.next(0.001, at(1.0)), None);
-        assert_eq!(told.next(0.006, at(1.1)), Some(0.006), "полоса сдвинулась");
-        assert_eq!(told.next(0.007, at(6.0)), None);
-        assert_eq!(told.next(0.007, at(6.2)), Some(0.007), "просто жив");
-        assert_eq!(told.next(0.002, at(12.0)), Some(0.007), "назад не ходит");
     }
 
     #[test]

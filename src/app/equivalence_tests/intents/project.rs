@@ -3,7 +3,15 @@ use super::*;
 use crate::app::equivalence_tests::start::id;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&TEMPLATE, &CELL, &ACCEPT, &SCRUB, &EXPORT_NOWHERE];
+pub(super) const ALL: &[&Intent] = &[
+    &TEMPLATE,
+    &CELL,
+    &ACCEPT,
+    &SCRUB,
+    &EXPORT_NOWHERE,
+    &FORMATS,
+    &MARKER,
+];
 
 /// Папка, которой нет ни на одной машине.
 const NOWHERE: &str = "/nonexistent-folder/film.mp4";
@@ -28,6 +36,41 @@ const EXPORT_NOWHERE: Intent = Intent {
         asked.map(drop)
     },
     ends: Ends::Refused("export.no_folder"),
+};
+
+/// Замер форматов. Помощник здесь подставной и отвечает сразу, а просьба, очередь и память о форматах настоящие.
+const FORMATS: Intent = Intent {
+    name: "замер форматов",
+    covers: &["cache.measure"],
+    start: Start::plain,
+    hand: |window, _| {
+        window.press(Modifiers::CTRL, Key::Comma);
+        window.settle();
+        window.click("Render cache");
+        // Чисел этого компьютера ещё нет, и страница снимает их сама.
+        wait_until(window, "замер идёт", |window| {
+            window.app().fake_cache_maker.state().started.len() == 8
+        });
+        wait_until(window, "замер кончился", |window| {
+            !window.app().awaits_trials()
+        });
+        window.press(Modifiers::NONE, Key::Escape);
+    },
+    program: |speaker, _| speaker.work("cache.measure", json!({})),
+    ends: Ends::Kept,
+};
+
+/// Маркер там, где стоит указатель времени.
+const MARKER: Intent = Intent {
+    name: "маркер",
+    covers: &["marker.add"],
+    start: Start::plain,
+    hand: |window, _| {
+        playhead_at_second(window, 1);
+        window.press(Modifiers::NONE, Key::M);
+    },
+    program: |speaker, _| ask(speaker, "marker.add", json!({ "at": "1s" })),
+    ends: DONE,
 };
 
 /// Шаблон: сохранить графику на полку и пометить её в проекте.

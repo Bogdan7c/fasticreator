@@ -102,7 +102,6 @@ look.add	ещё не сделано
 look.forget	ещё не сделано
 look.remove	ещё не сделано
 look.rename	ещё не сделано
-marker.add	ещё не сделано
 marker.delete	ещё не сделано
 marker.move	ещё не сделано
 marker.rename	ещё не сделано
@@ -173,6 +172,7 @@ project.open	ещё не сделано
 project.save	ещё не сделано
 project.save_as	ещё не сделано
 project.set	ещё не сделано
+proxy.try	ещё не сделано
 settings.reset	ещё не сделано
 shape.become	ещё не сделано
 shape.reset	ещё не сделано

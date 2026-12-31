@@ -6,6 +6,7 @@ mod drafts_kept;
 mod effect_checks;
 mod endings;
 mod files;
+mod formats;
 mod hands;
 mod orders;
 mod own_drafts;

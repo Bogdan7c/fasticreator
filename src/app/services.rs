@@ -40,7 +40,7 @@ use crate::{
     media::provider::MediaProvider,
     personal_home::{drafts_home, models_home},
     session::{
-        services::ahead::{Judging, judging_by_helpers},
+        services::ahead::Makers,
         works::{DraftBook, Examine, examine_files},
     },
     ui::left_library::TILE_RATIO,
@@ -79,8 +79,8 @@ pub(super) struct EngineServices {
     pub(super) tracker: Box<dyn ObjectTracking>,
     pub(super) surfaces: Box<dyn SurfaceFinding>,
     pub(super) faces: Box<dyn FaceFinding>,
-    /// Кто пробует незнакомые эффекты.
-    pub(super) judging: Judging,
+    /// Кто пробует эффекты и пишет плёнки кеша для служб.
+    pub(super) makers: Makers,
     pub(super) effect_tiles: EffectTiles,
     pub(super) scopes: ScopeDesk,
     pub(super) samples: SampleDesk,
@@ -235,7 +235,7 @@ impl EngineServices {
             tracker: Box::new(tracker),
             surfaces: Box::new(surfaces),
             faces: Box::new(faces),
-            judging: judging_by_helpers(),
+            makers: Makers::of_helpers(),
             effect_tiles,
             scopes,
             samples,
@@ -298,6 +298,7 @@ impl EngineServices {
             .expect("поток плиток обязан запуститься");
         let models = crate::engine::models::fake::FakeModels::default();
         let cache_maker = crate::cache_making::fake::FakeMaker::default();
+        let fake_maker = cache_maker.clone();
         Self {
             playback: Box::new(playback.clone()),
             media: Box::new(crate::media::MockMediaProvider::new(
@@ -336,7 +337,10 @@ impl EngineServices {
             tracker: Box::new(tracker.clone()),
             surfaces: Box::new(surfaces.clone()),
             faces: Box::new(faces.clone()),
-            judging: crate::session::works::fake::judging(&judge),
+            makers: Makers {
+                judging: crate::session::works::fake::judging(&judge),
+                making: crate::session::works::fake::making(&fake_maker),
+            },
             effect_tiles,
             scopes: ScopeDesk::absent(),
             samples: SampleDesk::default(),

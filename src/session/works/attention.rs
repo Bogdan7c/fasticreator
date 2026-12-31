@@ -16,6 +16,7 @@
 //!
 //! [`Underway::wait_until_free`]: super::underway::Underway::wait_until_free
 use crate::{
+    engine::coder::Coder,
     export::ExportDesk,
     model::{ear::SoundKey, ids::MaskId, media::MediaContentKey, time::Time},
 };
@@ -270,6 +271,11 @@ impl Attention {
     /// Пишется ли видео. Писать в плёнку может кто-то один.
     pub fn is_exporting(&self) -> bool {
         self.0.exports.queue().has_work()
+    }
+
+    /// Просит кодер: [`ExportDesk::borrow_coder`].
+    pub fn borrow_coder(&self) -> Option<Coder> {
+        self.0.exports.borrow_coder()
     }
 
     /// Рисуют ли той же видеокартой то, чего ждут глаза: начатое тяжёлое замирает. Замолчавшее окно не ждёт ничего, но пока показ в нём

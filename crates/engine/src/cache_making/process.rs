@@ -3,12 +3,13 @@ use super::{HELPER_FLAG, task::CacheTask};
 use crate::{
     cache_folder::share_cache_home,
     helper_channel::{HelperFailure, HelperMessage, to_line},
+    helpers::{Alone, Nurse, Running},
     journal::{self, HelperIs},
 };
 use std::{
     ffi::OsString,
     io::{BufRead, BufReader, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, channel},
@@ -47,7 +48,28 @@ impl Word {
     }
 }
 
-/// Чего хочет просивший. Менять можно из любого потока.
+/// Что помощнику делать дальше.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Go,
+    /// Подождать: видеокарта нужна тому, что важнее.
+    Hold,
+    /// Больше не нужен или мешает: пусть выходит.
+    Leave,
+}
+
+/// Кто заводит помощника, ждёт его и решает, работать ли ему дальше.
+pub trait Minder {
+    fn nurse(&self) -> &dyn Nurse;
+
+    /// Спрашивают много раз в секунду, пока помощник жив: это и шаг ожидания.
+    fn wish(&self) -> Wish;
+
+    /// Помощник уже стоит. Здесь можно и уснуть, пока ему не станет пора дальше.
+    fn rests(&self) {}
+}
+
+/// Чего хочет просивший, когда ждёт он сам, без ряда. Менять можно из любого потока.
 #[derive(Default)]
 pub struct Control {
     pub(crate) cancel: AtomicBool,
@@ -55,10 +77,38 @@ pub struct Control {
     pub(crate) hold: AtomicBool,
 }
 
+impl Nurse for Control {
+    fn start(&self, command: &mut Command) -> std::io::Result<Box<dyn Running>> {
+        Alone::default().start(command)
+    }
+
+    fn keeps_waiting(&self) -> bool {
+        !self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+impl Minder for Control {
+    fn nurse(&self) -> &dyn Nurse {
+        self
+    }
+
+    fn wish(&self) -> Wish {
+        if !self.keeps_waiting() {
+            Wish::Leave
+        } else if self.hold.load(Ordering::Relaxed) {
+            Wish::Hold
+        } else {
+            Wish::Go
+        }
+    }
+}
+
 /// Почему работа не доделана.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Cancelled,
+    /// Помощник не завёлся: о самом деле это ничего не говорит.
+    NotStarted(String),
     Failed(HelperFailure),
 }
 
@@ -71,26 +121,26 @@ impl From<String> for Stop {
 /// Выполняет задание и возвращается, когда помощник отпустил видеокарту.
 pub fn make(
     task: &CacheTask,
-    control: &Control,
+    minder: &dyn Minder,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
     let arguments = [HELPER_FLAG.into()];
-    make_with(THIS_PROGRAM.into(), &arguments, task, control, progress)
+    make_with(THIS_PROGRAM.into(), &arguments, task, minder, progress)
 }
 
 fn make_with(
     program: OsString,
     arguments: &[OsString],
     task: &CacheTask,
-    control: &Control,
+    minder: &dyn Minder,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
     let story = journal::helper(journal::Helper::CacheMaking);
-    let made = run(program, arguments, task, control, progress);
+    let made = run(program, arguments, task, minder, progress);
     story.is_over(match &made {
         Ok(()) => HelperIs::Done,
         Err(Stop::Cancelled) => HelperIs::Cancelled,
-        Err(Stop::Failed(_)) => HelperIs::Failed,
+        Err(Stop::Failed(_) | Stop::NotStarted(_)) => HelperIs::Failed,
     });
     made
 }
@@ -99,21 +149,21 @@ fn run(
     program: OsString,
     arguments: &[OsString],
     task: &CacheTask,
-    control: &Control,
+    minder: &dyn Minder,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
     let task = to_line(task)?;
-    let cannot_start = |error: std::io::Error| Stop::from(format!("Cannot start: {error}"));
-    let child = share_cache_home(&mut Command::new(program))
+    let cannot_start = |error: std::io::Error| Stop::NotStarted(error.to_string());
+    let mut command = Command::new(program);
+    share_cache_home(&mut command)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // Жалобы драйвера остаются в терминале редактора.
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(cannot_start)?;
-    let mut helper = Helper(child);
-    let (Some(mut input), Some(output)) = (helper.0.stdin.take(), helper.0.stdout.take()) else {
+        .stderr(Stdio::inherit());
+    // Брошенного помощника убивает и дожидается тот, кто его завёл.
+    let mut helper = minder.nurse().start(&mut command).map_err(cannot_start)?;
+    let (Some(mut input), Some(output)) = (helper.take_input(), helper.take_output()) else {
         return Err("Cannot talk to the helper.".to_owned().into());
     };
     if let Err(error) = input
@@ -124,43 +174,23 @@ fn run(
         eprintln!("cache: задание не передано: {error}");
     }
     let messages = listen(output).map_err(cannot_start)?;
-    let outcome = follow(&messages, input, control, progress);
+    let outcome = follow(&messages, input, minder, progress);
     // Следующая работа начнётся, только когда этот процесс отпустит видеокарту.
-    helper.leave().map_err(cannot_start)?;
+    if let Err(error) = leave(&mut *helper, minder.nurse()) {
+        eprintln!("cache: не узнать, вышел ли помощник: {error}");
+    }
     outcome
 }
 
-/// Помощник, которого не бросают работать без присмотра.
-struct Helper(Child);
-
-impl Helper {
-    /// Ждёт выхода. Зависшего останавливает.
-    fn leave(&mut self) -> std::io::Result<()> {
-        let deadline = Instant::now() + CANCEL_PATIENCE;
-        while self.0.try_wait()?.is_none() {
-            if Instant::now() >= deadline {
-                self.0.kill()?;
-                self.0.wait()?;
-                break;
-            }
-            std::thread::sleep(CHECK_INTERVAL);
-        }
-        Ok(())
+/// Ждёт, пока помощник выйдет сам. Зависшего останавливает тот, кто его завёл: сразу после этого помощника бросают.
+fn leave(helper: &mut dyn Running, nurse: &dyn Nurse) -> std::io::Result<()> {
+    let deadline = Instant::now() + CANCEL_PATIENCE;
+    while !helper.is_over()? && Instant::now() < deadline {
+        // Ждать велят или нет, а процесс ещё жив, и это тоже шаг.
+        nurse.keeps_waiting();
+        std::thread::sleep(CHECK_INTERVAL);
     }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        // Тому, кто уже вышел, это не повредит.
-        if self
-            .0
-            .kill()
-            .and_then(|()| self.0.wait().map(drop))
-            .is_err()
-        {
-            eprintln!("cache: помощник не остановлен");
-        }
-    }
+    Ok(())
 }
 
 /// Читает сообщения своим потоком: чтение канала нельзя прервать, когда пора проверить просьбы.
@@ -187,17 +217,18 @@ fn listen(output: ChildStdout) -> std::io::Result<Receiver<HelperMessage>> {
 fn follow(
     messages: &Receiver<HelperMessage>,
     input: ChildStdin,
-    control: &Control,
+    minder: &dyn Minder,
     progress: &mut dyn FnMut(f32),
 ) -> Result<(), Stop> {
     let mut input = Some(input);
     let mut is_held = false;
     let mut deadline = Instant::now() + SILENCE_PATIENCE;
     loop {
-        if control.cancel.load(Ordering::Relaxed) && input.take().is_some() {
+        let wish = minder.wish();
+        if wish == Wish::Leave && input.take().is_some() {
             deadline = Instant::now() + CANCEL_PATIENCE;
         }
-        let wants_hold = control.hold.load(Ordering::Relaxed);
+        let wants_hold = wish == Wish::Hold;
         if wants_hold != is_held
             && let Some(input) = &mut input
         {
@@ -207,6 +238,9 @@ fn follow(
                 // Канал закрыт с той стороны: сейчас придёт итог или кончатся сообщения.
                 eprintln!("cache: помощник не слышит просьбу {word:?}");
             }
+        }
+        if is_held && input.is_some() {
+            minder.rests();
         }
         match messages.recv_timeout(CHECK_INTERVAL) {
             Ok(HelperMessage::Progress(done)) => {

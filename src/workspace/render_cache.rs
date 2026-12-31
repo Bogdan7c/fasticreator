@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn a_chosen_format_is_kept_and_auto_avoids_what_failed() {
         let home = TempDir::new("render-cache-style");
-        let mut trials = FormatTrials::within(home.path().to_owned(), "card");
+        let trials = FormatTrials::within(home.path().to_owned(), "card");
         trials.remember(FilmFormat::Hevc, Verdict::Fails);
         let auto = RenderCacheSettings::default();
         assert_eq!(auto.style(&trials).format, FilmFormat::Av1);

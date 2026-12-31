@@ -51,12 +51,13 @@ const FRAME_HEIGHT: u32 = 180;
 /// Звук — весь стартовый проект и секунда за его концом.
 pub(super) const SOUND_FRAMES: u32 = 5 * 48_000;
 
-/// Права сверх правки монтажа: часть намерений меняет настройки и полки, а одно выводит видео.
-pub(super) const SETS_UP: [Right; 4] = [
+/// Права сверх правки монтажа: часть намерений меняет настройки и полки, одно выводит видео и одно мерит видеокарту.
+pub(super) const SETS_UP: [Right; 5] = [
     Right::ChangeSettings,
     Right::ChangeShelves,
     Right::Export,
     Right::WriteFiles,
+    Right::Engineering,
 ];
 
 /// Как выглядит окно у исполнителя.
@@ -128,6 +129,8 @@ fn keep_settings(window: &mut Window) {
 /// Окну проверок дают видеокарту: чужим программам и наблюдателю оно считает на своей.
 fn give_card(window: &mut Window) {
     window.app().card = Some(card());
+    // Помощник кеша отвечает сразу, как и у остальных исполнителей.
+    window.app().fake_cache_maker.state().always = Some(Ok(()));
     // Одалживает её окно само, в ближайшем кадре.
     window.settle();
 }

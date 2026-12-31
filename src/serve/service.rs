@@ -24,7 +24,7 @@ use crate::{
             Ended, LOOKS_EVERY, NotWritten, ProjectActions, ProjectHome, ReplacesItself,
             SafePlaces, Scribe, StoreError, Told,
         },
-        services::ahead::{Ahead, Judging, judging_by_helpers},
+        services::ahead::{Ahead, Makers},
         window::NoWindow,
         works::{DraftBook, Examine, ModelShelf, Tools, attention::Attention, examine_files},
     },
@@ -92,8 +92,8 @@ pub(super) struct Hands {
     pub examine: Examine,
     /// Где помечают черновики файлов, которые пишут службы.
     pub drafts: DraftBook,
-    /// Кто пробует незнакомые эффекты.
-    pub judging: Judging,
+    /// Кто пробует эффекты и пишет плёнки кеша.
+    pub makers: Makers,
 }
 
 impl Service {
@@ -107,7 +107,7 @@ impl Service {
             models: Arc::new(StoredModels::new(models_home())?),
             examine: examine_files(AppConfig::default().media.still_time()?),
             drafts: DraftBook::at(drafts_home()),
-            judging: judging_by_helpers(),
+            makers: Makers::of_helpers(),
         };
         let shelves = ShelvesHome::new(ShelfPlaces::of(&settings), Fonts::shared().clone());
         let homes = (settings, shelves);
@@ -127,7 +127,7 @@ impl Service {
             models,
             examine,
             drafts,
-            judging,
+            makers,
         } = hands;
         let settings = settings_home.now();
         // Проект отдают сессии сразу, а не меняют на него пустой: первая же версия принадлежит ему, и сценарий может на неё
@@ -153,7 +153,7 @@ impl Service {
             file.path()
         }));
         let attention = Attention::new(desk.clone());
-        let ahead = Ahead::new(judging, &attention);
+        let ahead = Ahead::new(makers, &attention);
         let effects = ahead.known.effects.clone();
         let tools = Tools {
             ahead,

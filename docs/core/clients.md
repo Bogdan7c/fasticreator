@@ -276,6 +276,8 @@ macOS отвечает «connection refused» и живому редактору
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
 | `effect.check` | `effect`, `print` | `compile_shaders` |
+| `cache.measure` | `formats` | `engineering` |
+| `proxy.try` | — | `engineering` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -301,7 +303,7 @@ macOS отвечает «connection refused» и живому редактору
 или ждали повтора после `busy`, — `project.unsaved`, в `details.work` новая версия, и решать надо заново.
 Тот же ответ, `window.busy`, получает и правка, пока человек закрывает проект или открывает другой: повторите её немного позже под тем же ключом.
 Окно закрылось совсем — будет `session.closing`, открыло другой проект — `project.replaced`.
-У `settings.*`, `shelf.*`, `models.fetch` и `effect.check` его не нужно: настройки, полки, модели и то, как эффект ведёт себя на этой видеокарте, не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
+У `settings.*`, `shelf.*`, `models.fetch`, `effect.check`, `cache.measure` и `proxy.try` его не нужно: настройки, полки, модели и то, что умеет эта видеокарта, не часть проекта. Пришлёте — на него не посмотрят. Нужен он, только когда вещь берут из
 монтажа, полем `from`.
 
 ### Службы: то, что редактор считает и готовит в стороне
@@ -366,6 +368,12 @@ macOS отвечает «connection refused» и живому редактору
   эффекту отказали: `effects` называет `state` (`passed` или `refused`), цену `frame_ms` на кадр 1920×1080, причину `why`, файл, строку и слова сборщика. `why: broken` — ошибка в
   коде, и повтор даст тот же ответ; `interrupted` — эффект сорвал работу видеокарты. Не запустился сам помощник — `works.helper_not_started`. То же обо всех эффектах сразу говорит чтение
   `effect.trials`, право `read_content`; `unchecked` в нём — эффект лежит в папке человека, а пробовать его пока незачем.
+- **`cache.measure`** пробует, какими форматами эта видеокарта пишет плёнки кеша, и мерит скорость. `formats` — имена из чтения `cache.formats` (право `read_telemetry`); не названы — все
+  восемь, и это минута или больше. Работа кончается `done`, даже если не дался ни один: `state` у каждого — `works` с числами кадра 1920×1080 или `fails`, и такой формат в редакторе уже не
+  выбрать. `untried` — формат ещё не пробовали, и ему верят. `is_best` — его возьмёт редактор, пока выбирает сам.
+- **`proxy.try`** пишет и читает короткий пробный ролик так, как в настройках велено писать лёгкие копии: `coder`, `read_ms`, `write_ms`, `frame_bytes`. Входа у неё нет: ключи кодера умеют
+  писать файлы, и выбирает их только хозяин. Не вышло — `proxy.not_written`; слова кодера он прочтёт в своём окне.
+- Кодер у видеокарты один. Пока человек смотрит монтаж, такая работа стоит на паузе, а начался экспорт — пробу бросают и начинают заново, когда видео записано.
 
 ### Окно и показ
 

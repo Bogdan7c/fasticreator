@@ -7,7 +7,8 @@ use super::{
 };
 use crate::{
     engine::{
-        automation::Hearing, ports::Workshop, provider::examine_until, shelves::FootageLooks,
+        ahead::proxies::ProxyRules, automation::Hearing, ports::Workshop, provider::examine_until,
+        shelves::FootageLooks,
     },
     media::{MediaPath, SourceReport},
     model::time::Time,
@@ -164,6 +165,8 @@ pub struct Chosen {
     pub calm: Duration,
     /// Как улучшают кадры файлов.
     pub looks: FootageLooks,
+    /// Каким файлам и как делать лёгкие копии.
+    pub proxies: ProxyRules,
 }
 
 /// Читает их, какими они стали к этому мигу. У окна и у службы без окна они одни и те же. Самим службам его не дают: в `make` настройки читать поздно.

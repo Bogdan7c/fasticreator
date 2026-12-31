@@ -3,7 +3,6 @@
 use super::{Hands, Service};
 use crate::{
     black_box::BlackBox,
-    effect_trial::fake::FakeJudge,
     engine::models::fake::FakeModels,
     export::fake::FakeRunner,
     serve::following::lock,
@@ -13,7 +12,7 @@ use crate::{
         project::{ProjectHome, SafePlaces},
         works::{
             DraftBook,
-            fake::{examine_by_name, judging},
+            fake::{examine_by_name, makers},
         },
     },
     shelves::ShelvesHome,
@@ -47,7 +46,7 @@ impl Headless {
             models: Arc::new(FakeModels::default()),
             examine: examine_by_name(),
             drafts: DraftBook::at(folder.file("drafts")),
-            judging: judging(&FakeJudge::passing()),
+            makers: makers(),
         };
         let project = Some(project.to_owned());
         let service = Service::open_with(ProjectHome::default(), hands, project, homes, black_box);

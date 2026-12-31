@@ -300,6 +300,46 @@ fn a_list_can_be_read_in_pages_from_the_newest() {
     assert_eq!(second.next, None);
 }
 
+/// Кодер ещё у помощника кеша: видео ждёт, пока тот выйдет, и до этого не начинается. А пока есть незаписанные видео, кодера не дают никому.
+#[test]
+fn a_video_waits_until_the_encoder_is_returned() {
+    let bench = Bench::new(drawn_film());
+    let program = bench.program("maker", &TO_EXPORT);
+    let coder = bench.desk.borrow_coder().unwrap();
+    assert!(bench.desk.borrow_coder().is_none(), "кодер один");
+    assert!(!coder.is_awaited());
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = program.act("one", "export.video", input).unwrap();
+    let job = job["job"].as_u64().unwrap();
+    program.wait_for_job(job, |state| matches!(state, JobState::Running { .. }));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(started(&bench), [] as [&str; 0], "два кодера рядом");
+    assert!(coder.is_awaited());
+    drop(coder);
+    wait_for_start(&bench, 1);
+    assert!(bench.desk.borrow_coder().is_none(), "кодер у видео");
+    bench.runner.send(RunEvent::Finished);
+    program.wait_for_job(job, JobState::is_over);
+    assert!(bench.desk.borrow_coder().is_some());
+}
+
+/// Кодер не вернули никогда: завис тот, у кого он был. Видео ждёт не дольше, чем ждало бы своего помощника, и кончается той же причиной.
+#[test]
+fn an_encoder_that_is_never_returned_does_not_hold_a_video_forever() {
+    let mut bench = Bench::new(drawn_film());
+    bench.worker = None;
+    let hasty = Duration::from_millis(100);
+    let carried = bench.exports.carry(&bench.host, OwnerReads::TheList, hasty);
+    bench.worker = Some(carried.unwrap());
+    let program = bench.program("maker", &TO_EXPORT);
+    let _coder = bench.desk.borrow_coder().unwrap();
+    let input = json!({ "path": target(&bench, "film.mp4") });
+    let job = program.act("one", "export.video", input).unwrap();
+    let refusal = refusal_of(&program, job["job"].as_u64().unwrap());
+    assert_eq!(refusal.details["why"], "helper_silent");
+    assert_eq!(started(&bench), [] as [&str; 0]);
+}
+
 /// Помощник завис. Его закрывают, заказ кончается неудачей с причиной, а следующий начинается: одного зависшего все остальные ждать не должны.
 #[test]
 fn a_silent_helper_does_not_hold_the_others() {

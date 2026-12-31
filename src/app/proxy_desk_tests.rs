@@ -16,7 +16,10 @@ use crate::{
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
 use media_engine::{films::FilmFormat, proxies::FilePace, timeline::Material};
-use std::{sync::MutexGuard, time::Duration};
+use std::{
+    sync::MutexGuard,
+    time::{Duration, Instant},
+};
 
 const CARD: &str = "test card";
 
@@ -95,6 +98,19 @@ impl Bench {
 
     fn end(&mut self, outcome: Result<(), Stop>) {
         self.maker().events = vec![CacheEvent::Ended(outcome)];
+        self.until("помощник услышан", |bench| {
+            bench.maker().events.is_empty()
+        });
+    }
+
+    /// Ждёт того, что делает не окно: пробы идут в потоке службы.
+    fn until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !is_so(self) {
+            assert!(Instant::now() < deadline, "не дождались: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+            self.window.harness.step();
+        }
         self.window.settle();
     }
 
@@ -364,19 +380,22 @@ fn the_page_changes_the_format_and_tries_it() {
     check.scroll_to_me();
     bench.window.settle();
     bench.window.click("Check on this computer");
+    bench.until("пробы записи", |bench| {
+        matches!(bench.last(), Some(CacheTask::Check { .. }))
+    });
     let recipe = match bench.last() {
         Some(CacheTask::Check { recipe }) => recipe,
         other => panic!("{other:?}"),
     };
     assert_eq!(Some(recipe.coder.clone()), coder);
     bench.end(Err(Stop::from("no such profile".to_owned())));
+    bench.until("ответа", |bench| !bench.window.app().awaits_trials());
     bench
         .window
         .harness
         .get_by_label("Does not work: no such profile");
-    let check = bench.window.app().cache_desk.last_check().cloned();
-    let fails = RecipeCheck::Fails("no such profile".into());
-    assert_eq!(check, Some((recipe, fails)));
+    let check = bench.window.app().recipe_check();
+    assert_eq!(check, Some(RecipeCheck::Fails("no such profile".into())));
     bench.set(|settings| settings.coder = Some(FilmCoder::Card(FilmFormat::Apv)));
     assert!(
         bench

@@ -7,7 +7,7 @@ use crate::{
     model::{creative::EffectPlacement, ids::ClipId},
     session::{
         services::ahead::{
-            Ahead,
+            Ahead, Makers,
             effects::{CHECK, CheckInput, TRIALS},
         },
         works::fake::{judging, titled_film},
@@ -27,9 +27,12 @@ fn flare() -> Arc<Effect> {
 
 impl Bench {
     fn judged_by<Own: Judge + Clone + 'static>(limits: ClientSettings, judge: &Own) -> Self {
-        let judging = judging(judge);
+        let makers = Makers {
+            judging: judging(judge),
+            ..fake::makers()
+        };
         let bench = Self::within(limits, |tools| {
-            tools.ahead = Ahead::new(judging, &tools.attention);
+            tools.ahead = Ahead::new(makers, &tools.attention);
         });
         // По соседке видно, что служб уже спросили о новой версии. Самой ей здесь делать нечего.
         bench.stock.urgent.lock().unwrap().push("ничего");

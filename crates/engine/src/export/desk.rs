@@ -5,11 +5,15 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use super::{ExportRequest, ExportValidationError};
+use crate::coder::Coder;
 #[cfg(any(test, feature = "test-support"))]
 use crate::{model::project::Project, shelves::Shelves};
 #[cfg(any(test, feature = "test-support"))]
 use media_engine::films::FilmStyle;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// В очередь ставят и окно, и клиенты ядра: видеоблок у видеокарты один, и два ролика разом он не запишет. Копия указывает
 /// на ту же очередь.
@@ -17,6 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub struct ExportDesk {
     queue: Arc<Mutex<ExportQueue>>,
     followers: Arc<Mutex<Vec<Follower>>>,
+    /// У кого-то ли кодер, пока видео не пишут.
+    is_lent: Arc<AtomicBool>,
 }
 
 /// Кому рассказать, что экспорт начинается или кончился.
@@ -28,7 +34,24 @@ impl ExportDesk {
         Self {
             queue: Arc::new(Mutex::new(ExportQueue::new(runner, kept))),
             followers: Arc::default(),
+            is_lent: Arc::default(),
         }
+    }
+
+    /// Просит кодер. `None` — он занят: пишется или ждёт своей очереди видео, или прежний помощник ещё выходит.
+    pub fn borrow_coder(&self) -> Option<Coder> {
+        // Под замком очереди: заказ между вопросом и ответом не проскочит.
+        let queue = self.queue();
+        if queue.has_work() {
+            return None;
+        }
+        let desk = self.clone();
+        Coder::lent_by(&self.is_lent, move || desk.queue().has_work())
+    }
+
+    /// Не отдали ли ещё кодер. Спрашивают под замком очереди.
+    pub(crate) fn is_coder_lent(&self) -> bool {
+        self.is_lent.load(Ordering::Acquire)
     }
 
     /// Зовёт, когда заказ дошёл до очереди и когда в ней стало пусто. О заказе узнают раньше, чем запустят помощника: тот, кто держит файлы, которые

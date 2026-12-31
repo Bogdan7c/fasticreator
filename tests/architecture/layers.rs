@@ -89,6 +89,7 @@ const ENGINE_ORDER: &[&str] = &[
     "helpers",
     "journal",
     "black_box",
+    "coder",
     // Что известно об этой видеокарте, эффектах и моделях.
     "recipe_check",
     "file_paces",
@@ -135,6 +136,7 @@ const ENGINE_ORDER: &[&str] = &[
     "veil_making",
     "voice_cleaning",
     "recorder",
+    "ahead",
     // Работа в отдельном процессе.
     "effect_trial",
     // Весь монтаж разом: для помощников и для клиентов ядра.
