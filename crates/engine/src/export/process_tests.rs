@@ -1,6 +1,9 @@
 //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
 use super::super::queue::{ExportNews, ExportPhase, ExportQueue};
-use super::super::request::tests::{demo, request};
+use super::super::request::{
+    ExportRequest,
+    tests::{demo, request},
+};
 use super::*;
 use crate::{helper_channel::HelperFailure, refusal::EngineRefusal};
 use media_engine::films::FilmStyle;
@@ -66,6 +69,35 @@ fn helper_receives_the_whole_task_and_its_words_reach_the_queue() {
     assert_eq!(task.output, folder.join("movie.mp4"));
     assert_eq!((task.width, task.height), (1920, 1080));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Не проверка, а половина замера `tools/budgets`: пишет задание, с которым редактор позвал бы помощника вывести этот проект целиком.
+/// Самого помощника потом зовёт замер, готовой программой.
+///
+/// `FASTICREATOR_COST_PROJECT=<проект> FASTICREATOR_COST_FILM=<ролик> FASTICREATOR_COST_TASK=<куда задание>`.
+#[test]
+#[ignore = "замер, а не проверка"]
+fn export_task_for_a_measurement() {
+    let named = |name: &str| PathBuf::from(std::env::var(name).unwrap());
+    let project = std::fs::read(named("FASTICREATOR_COST_PROJECT")).unwrap();
+    let project = crate::project_file::decode(&project).unwrap();
+    let task = named("FASTICREATOR_COST_TASK");
+    let script = format!(
+        r#"printf '%s' "$task" > '{}'; echo '"finished"'"#,
+        task.display()
+    );
+    let mut queue = queue(&script);
+    let settings = project.settings();
+    let request = ExportRequest {
+        frame_size: settings.frame_size(),
+        frame_rate: settings.frame_rate(),
+        ..request(&project, named("FASTICREATOR_COST_FILM").to_str().unwrap())
+    };
+    let shelves = crate::shelves::Shelves::within(std::env::temp_dir());
+    queue
+        .submit(request, &project, FilmStyle::default(), &shelves)
+        .unwrap();
+    wait(&mut queue, |phase| *phase == ExportPhase::Succeeded);
 }
 
 #[test]

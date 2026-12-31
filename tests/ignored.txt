@@ -67,13 +67,15 @@ crates/physics/tests/ties.rs::ten_seconds_cost | замер, а не прове�
 crates/trace/tests/cost.rs::cost_of_one_record | замер, а не проверка
 src/app/black_box_tests/page.rs::diagnostics_gallery | пишет картинки в FASTICREATOR_GALLERY
 src/app/icon_sheet_tests.rs::capture_icon_sheet | Рисует лист значков в target/icon-sheet: его смотрит человек
-src/app/load_tests.rs::long_project_frame_cost | замер, а не проверка
 src/app/load_tests.rs::selection_cost_of_three_thousand_clips | замер, а не проверка
+src/app/window_cost_tests.rs::window_cost | замер, а не проверка
+src/app/window_cost_tests.rs::window_cost_beside_a_branch | замер, а не проверка
 src/app/playback_tests.rs::write_live_project | готовит файл для ручного запуска
 src/app/title_tests.rs::title_inspector_picture | пишет картинку в FASTICREATOR_GALLERY
 src/app/visual_tests.rs::capture_visual_candidates | Explicit candidate generator; inspect images before copying any accepted golden
 crates/engine/src/cache_making/cost_tests.rs::scene_cost | замер, а не проверка
 crates/engine/src/cache_making/frames.rs::tests::frame_by_frame_cost | замер, а не проверка
+crates/engine/src/export/process_tests.rs::export_task_for_a_measurement | замер, а не проверка
 crates/engine/src/cache_making/frames.rs::tests::frames_late_for_the_show | замер, а не проверка
 crates/engine/src/music_tests.rs::a_long_song_is_rebuilt | замер скорости: cargo test --release -p engine -- --ignored --nocapture a_long_song_is_rebuilt
 crates/engine/src/particles_tests.rs::a_crowd_costs | замер, а не проверка

@@ -49,6 +49,10 @@ fn whole(root: &Path, request: &Request, video_block: VideoBlock) -> Result<()> 
     // Правила стерегут код, пока узнают его: переехал владелец, и правило молчит, хотя выглядит зелёным.
     selftest::run(root)?;
     language::run(root, Purpose::Compare)?;
+    // Он зовёт систему, которая бывает только в Linux.
+    if cfg!(target_os = "linux") {
+        budgets_tool(root)?;
+    }
     let lint = ["clippy", "--workspace", "--locked"];
     cargo(root, lint, &["--all-targets", "--", "-D", "warnings"])?;
     // Тесты включают признаки чтения видеопамяти и прячут мёртвый код обычной сборки.
@@ -85,6 +89,24 @@ fn inventory(root: &Path) -> Result<()> {
         .with_context(|| format!("не запустился python3 {SCRIPT}"))?;
     if !status.success() {
         bail!("инвентарь возможностей: {status}");
+    }
+    Ok(())
+}
+
+/// Инструмент, который доказывает бюджеты, сам обязан видеть замедление и не выдумывать его.
+fn budgets_tool(root: &Path) -> Result<()> {
+    const TOOL: &str = "tools/budgets";
+    println!("\n==> проверки {TOOL}");
+    let folder = format!("{TOOL}/tests");
+    let status = Command::new("python3")
+        .current_dir(root)
+        .args([
+            "-B", "-m", "unittest", "discover", "-s", &folder, "-t", TOOL,
+        ])
+        .status()
+        .with_context(|| format!("не запустились проверки {TOOL}"))?;
+    if !status.success() {
+        bail!("инструмент бюджетов: {status}");
     }
     Ok(())
 }
