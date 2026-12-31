@@ -171,8 +171,8 @@ fn work_that_could_not_be_kept_is_not_parted_with() {
     assert_eq!(case.copies(), [] as [PathBuf; 0]);
 }
 
-/// Окно ответило «занято», когда копия уже легла. Программа повторяет — копия та же самая, а не ещё одна, и человек о ней узнает. Не
-/// повторила — копия исчезнет, как только работа ляжет в свой файл.
+/// Окно ответило «занято», когда копия уже легла. Программа повторяет, а работа ушла дальше — остаётся одна, последняя, и человек о ней
+/// узнает. Не повторила — копия исчезнет, как только работа ляжет в свой файл.
 #[test]
 fn a_refused_change_leaves_no_heap_of_copies() {
     for is_repeated in [true, false] {
@@ -204,11 +204,11 @@ struct EditedFirst {
 }
 
 impl ReplacesProject for EditedFirst {
-    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
         if let Some(edit) = self.edit.lock().unwrap().take() {
             edit();
         }
-        self.next.replace(next, parting)
+        self.next.replace(next, leaving)
     }
 }
 

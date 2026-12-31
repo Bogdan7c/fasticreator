@@ -2,7 +2,9 @@
 //!
 //! Рядом с копией лежит записка `.имя.note`: где проект жил, что мы в копию записали и знает ли о ней человек. По записке копию и
 //! узнают, откуда бы её ни открыли: своим файлом она не становится, а исчезает вместе с запиской, как только всё, что в ней есть, легло
-//! в свой файл. Лежит под этим именем не то, о чём записка, — перед нами обычный проект, и убирать его никто не вправе.
+//! в другое надёжное место. Лежит под этим именем не то, о чём записка, — перед нами обычный проект, и убирать его никто не вправе.
+//!
+//! Пишут копию один раз. Работа ушла дальше — рядом ложится новая, а какие стали лишними, решает уборка ([`tidying`](super::tidying)).
 //!
 //! Где копии лежат, решает [`SafePlaces`](super::SafePlaces).
 use super::{
@@ -12,7 +14,7 @@ use super::{
 };
 use crate::{
     project_file::{
-        AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, NotStored, OwnFile,
+        AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, Locks, NotStored, OwnFile,
         PreparedFile, ProjectRecord, Removal, WriteError,
     },
     terminal::say,
@@ -23,7 +25,7 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, OnceLock},
 };
 
 /// Чем кончаются имена записок.
@@ -48,6 +50,8 @@ pub struct Work {
     former: Option<PathBuf>,
     /// Копии, в которых лежала прежняя работа этого же проекта. Другие ему чужие, даже если нашлись позже.
     copies: Vec<KeptCopy>,
+    /// Файлы, которые программа держит: копию, которую она же и читает, она не уберёт.
+    locks: Locks,
     /// Текст копии. Собирают его один раз, сколько бы мест потом ни пробовали.
     file: OnceLock<Result<PreparedFile, WriteError>>,
     #[cfg(test)]
@@ -76,6 +80,7 @@ impl Work {
             copies,
             number,
             newest_safe,
+            locks,
         } = home.take(host);
         let named = former.as_deref().unwrap_or(Path::new(DEFAULT_FILE_NAME));
         Self {
@@ -91,6 +96,7 @@ impl Work {
                 .into_owned(),
             former,
             copies,
+            locks,
             file: OnceLock::new(),
             #[cfg(test)]
             when_written: WhenWritten::default(),
@@ -113,6 +119,7 @@ impl Work {
             name: name.to_owned(),
             former: former.map(Path::to_owned),
             copies: Vec::new(),
+            locks: Locks::default(),
             file: OnceLock::new(),
             when_written: WhenWritten::default(),
         }
@@ -160,7 +167,7 @@ impl Work {
         self.former.as_deref()
     }
 
-    /// Копии, куда можно положить и новую работу: каждую сверяют ещё раз, когда до неё дойдёт запись.
+    /// Копии этого проекта, которые уже лежат.
     pub fn copies(&self) -> &[KeptCopy] {
         &self.copies
     }
@@ -236,22 +243,15 @@ fn beside(copy: &Path, ending: &str) -> PathBuf {
     copy.with_file_name(name)
 }
 
-/// Копия, которую мы оставили или открыли проектом.
+/// Копия, которую мы оставили или открыли проектом. Записали её один раз, и другой работы в ней уже не бывает.
 #[derive(Debug, Clone)]
 pub struct KeptCopy {
     path: PathBuf,
     file: Arc<OwnFile>,
     former: Option<PathBuf>,
-    /// Под этим замком копию пишут и убирают: запоздавшее сохранение не должно убрать то, что положили туда только что.
-    inside: Arc<Mutex<Inside>>,
-}
-
-/// Что в копии лежит.
-#[derive(Debug)]
-struct Inside {
     /// Каким проект был, когда его сюда положили. `None` — то, с чего открыли проект: любая правка новее.
     held: Option<Moment>,
-    /// Что об этом сказано в записке.
+    /// Что в ней лежит: это же сказано в записке.
     print: FilePrint,
 }
 
@@ -259,18 +259,18 @@ impl KeptCopy {
     /// `None` — по этому пути лежит обычный проект. `file` только что прочли.
     pub(super) fn at(path: &Path, file: &Arc<OwnFile>) -> Option<Self> {
         let note = Note::of(path).filter(|note| file.left() == Some(note.print))?;
-        let (held, print) = (None, note.print);
         Some(Self {
             path: path.to_owned(),
             file: file.clone(),
             former: note.former,
-            inside: Arc::new(Mutex::new(Inside { held, print })),
+            held: None,
+            print: note.print,
         })
     }
 
     /// Кладёт работу в пустой файл, который для неё только что завели.
     pub(super) fn put(path: PathBuf, work: &Work) -> Result<Self, NotKept> {
-        let file = Arc::new(OwnFile::at(&path));
+        let file = Arc::new(OwnFile::at(&path, &work.locks));
         let writer = AtomicProjectWriter::new();
         // Кроме пустого места, которое сами и завели, заменять здесь нечего.
         let consent = Consent::Seen(FilePrint::of(&[]));
@@ -288,26 +288,25 @@ impl KeptCopy {
                 return Err(saved.err().unwrap_or(NotKept::NoPlace));
             }
         };
-        let held = Some(work.at);
         let copy = Self {
             path,
             file,
             former: work.former.clone(),
-            inside: Arc::new(Mutex::new(Inside { held, print })),
+            held: Some(work.at),
+            print,
         };
-        copy.tell(print, false);
+        copy.tell(false);
         // Держать копию незачем: открыть её может кто угодно.
         copy.let_go();
         Ok(copy)
     }
 
-    /// Наша ли это копия и правда ли, что человеку о ней ещё не говорили. Под её именем может лежать уже и другой проект: чтобы это
+    /// Что лежит в копии `copy`, если она наша и человеку о ней ещё не говорили. Под её именем может лежать уже и другой проект: чтобы это
     /// узнать, читают его целиком.
-    pub(super) fn is_untold(copy: &Path) -> bool {
-        let note = Note::of(copy).filter(|note| !note.is_told);
-        note.is_some_and(|note| {
-            FilePrint::on_disk(copy).is_ok_and(|found| found == Some(note.print))
-        })
+    pub(super) fn untold(copy: &Path) -> Option<FilePrint> {
+        let note = Note::of(copy).filter(|note| !note.is_told)?;
+        let found = FilePrint::on_disk(copy).ok()?;
+        found.filter(|found| *found == note.print)
     }
 
     /// Человек о копии знает. Сама она остаётся ему.
@@ -345,77 +344,37 @@ impl KeptCopy {
         Arc::ptr_eq(&self.file, &other.file)
     }
 
-    fn inside(&self) -> MutexGuard<'_, Inside> {
-        // Упавший поток о новом не сказал: здесь то, что в копии лежало раньше.
-        self.inside.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// На месте ли копия и то ли в ней, что мы оставили.
     pub(super) fn is_in_place(&self) -> bool {
-        self.lies_as_we_left(&self.inside())
-    }
-
-    fn lies_as_we_left(&self, inside: &Inside) -> bool {
-        self.has_our_note(inside.print) && self.file.is_as_we_left()
+        self.has_our_note() && self.file.is_as_we_left()
     }
 
     /// Та ли это работа, которую сюда клали. Диска не касается.
     pub fn holds(&self, work: &Work) -> bool {
-        // Занято — в копию пишут прямо сейчас. Диск при этом мог и зависнуть, а ждать его здесь некому.
-        let inside = self.inside.try_lock();
-        inside.is_ok_and(|inside| inside.held == Some(work.at))
+        self.held == Some(work.at)
     }
 
-    /// Кладёт сюда и эту работу. Лежит уже — только убеждается, что копия на месте: убрать её могли и мимо нас. Пишет поверх прежней
-    /// записи — своей: копию могли открыть и поправить, и тогда она уже не наша.
-    pub(super) fn take_in(&self, work: &Work) -> Result<(), NotKept> {
-        let mut inside = self.inside();
-        let held = Some(work.at);
-        if inside.held == held && self.lies_as_we_left(&inside) {
-            return Ok(());
-        }
-        let ready = work.prepared()?;
-        let saved = self
-            .file
-            .save(ready, Consent::OwnWork, &AtomicProjectWriter::new());
-        saved.map_err(not_kept)?;
-        *inside = Inside {
-            held,
-            print: self.file.left().unwrap_or(inside.print),
-        };
-        self.tell(inside.print, false);
-        Ok(())
+    /// Есть ли всё, что в копии, и в проекте, каким он был в миг `saved`: ни новой работы, ни нового выбора ветки в ней нет.
+    pub(super) fn is_covered_by(&self, saved: Moment) -> bool {
+        self.held.is_none_or(|held| saved.covers(held))
     }
 
-    /// Проект, каким он был в миг `saved`, лёг в другое надёжное место. Копию убирают, если в ней нет ничего новее — ни работы, ни выбора
-    /// ветки, — лежит то самое, что мы оставили, и никто её не открыл. `false` — помнить о ней ещё надо: там есть и то, чего больше нигде
-    /// нет, или диск её не отдал, и убирать придётся снова.
-    ///
-    /// Что файл — ещё копия, а не дом проекта, знает [`ProjectHome`]: зовут отсюда только его.
-    pub(super) fn is_not_needed(&self, saved: Moment) -> bool {
-        // Занято — в копию пишут прямо сейчас, и пишут то, чего в файле ещё не было.
-        let Ok(inside) = self.inside.try_lock() else {
-            return false;
-        };
-        if inside.held.is_some_and(|held| !saved.covers(held)) {
-            return false;
-        }
-        self.remove(inside.print)
-    }
-
-    /// Только что положенная копия не пригодилась, а рассказать о ней ещё никому не успели.
+    /// Только что положенная копия не пригодилась: более новая работа того же проекта уже в надёжном месте.
     pub(super) fn withdraw(&self) {
-        self.remove(self.inside().print);
+        self.remove();
     }
 
-    /// `false` — диск её не отдал.
-    fn remove(&self, print: FilePrint) -> bool {
+    /// Убирает копию, если в ней лежит то самое, что мы оставили, и никто её не открыл. `false` — помнить о ней ещё надо: диск её не отдал, и
+    /// убирать придётся снова.
+    ///
+    /// Нужна ли она ещё, решает не она: зовут отсюда только того, кто подтвердил её работу в другом месте.
+    pub(super) fn remove(&self) -> bool {
         match self.file.remove() {
-            Removal::Removed => self.forget_note(print),
+            Removal::Removed => self.forget_note(),
             // Открыли её или поправили: теперь она того, кто это сделал.
             Removal::NotOurs => {}
             Removal::Refused(why) => {
-                self.stays(print, why);
+                self.stays(why);
                 return false;
             }
         }
@@ -424,24 +383,23 @@ impl KeptCopy {
 
     /// Копию убрать не вышло, а всё, что в ней есть, уже лежит в другом месте. Останется она и до следующего запуска — говорить о ней
     /// человеку нечего.
-    fn stays(&self, print: FilePrint, why: ErrorKind) {
-        let is_untold = |note: Note| note.print == print && !note.is_told;
+    fn stays(&self, why: ErrorKind) {
+        let is_untold = |note: Note| note.print == self.print && !note.is_told;
         if Note::of(&self.path).is_some_and(is_untold) {
             say(format_args!("{} stays for now: {why}", self.path.display()));
-            self.tell(print, true);
+            self.tell(true);
         }
     }
 
     /// Проект записали прямо сюда: теперь это его файл, а не копия.
     pub(super) fn is_a_project_now(&self) {
-        self.forget_note(self.inside().print);
+        self.forget_note();
     }
 
     /// С проектом расстались, а сама копия остаётся человеку. Спрашивать о ней больше не станут.
     pub fn leave(&self) {
-        let print = self.inside().print;
-        if self.has_our_note(print) {
-            self.tell(print, true);
+        if self.has_our_note() {
+            self.tell(true);
         }
         self.file.let_go();
     }
@@ -450,15 +408,15 @@ impl KeptCopy {
         self.file.let_go();
     }
 
-    fn has_our_note(&self, print: FilePrint) -> bool {
-        Note::of(&self.path).is_some_and(|note| note.print == print)
+    fn has_our_note(&self) -> bool {
+        Note::of(&self.path).is_some_and(|note| note.print == self.print)
     }
 
-    fn tell(&self, print: FilePrint, is_told: bool) {
+    fn tell(&self, is_told: bool) {
         let note = Note {
             former: self.former.clone(),
             is_told,
-            print,
+            print: self.print,
         };
         // Копия цела и без записки. Но при запуске о ней тогда не скажут.
         if let Err(error) = note.write(&self.path) {
@@ -469,8 +427,8 @@ impl KeptCopy {
         }
     }
 
-    fn forget_note(&self, print: FilePrint) {
-        if self.has_our_note(print) {
+    fn forget_note(&self) {
+        if self.has_our_note() {
             // Не убралась — не беда: без копии она ничего не значит.
             let _ = fs::remove_file(beside(&self.path, NOTE));
         }

@@ -11,8 +11,7 @@ use crate::{
     refusal_words::not_kept_text,
     session::project::{
         Destination, KeptCopy, LOOKS_EVERY, Lifetime, Lost, NotKept, NotWritten,
-        PLACE_ANSWERS_WITHIN, ProjectHome, PutIn, SafePlaces, Work, has_nothing_to_lose, in_time,
-        within,
+        PLACE_ANSWERS_WITHIN, ProjectHome, SafePlaces, Work, has_nothing_to_lose, in_time, within,
     },
     terminal::say,
 };
@@ -129,6 +128,7 @@ impl LastSave {
         };
         let reached = self.home.reached(&self.host);
         let Some(why) = self.save(&time) else {
+            // Беречь нечего — ещё не значит «сохранено»: копии убирают, только когда их работа и правда лежит в файле.
             let home = self.home.clone();
             within(&place_waits, move || home.is_safe_in_file(reached));
             self.is_settled();
@@ -150,10 +150,9 @@ impl LastSave {
 
     /// Пропавшей работы больше нет: она сбережена, или человек решил её судьбу сам.
     pub fn is_settled(&mut self) {
-        if let Some((note, lost)) = self.lost.take()
-            && let Err(error) = SafePlaces::forget_lost(&note, &lost)
-        {
-            say(format_args!("{} stays: {error}", note.display()));
+        if let Some((note, lost)) = self.lost.take() {
+            self.home
+                .chore(move |_| SafePlaces::forget_or_tell(&note, &lost));
         }
     }
 
@@ -252,13 +251,7 @@ impl LastSave {
         wanted: Lifetime,
         patience: &dyn Fn() -> Duration,
     ) -> Result<KeptCopy, NotKept> {
-        let kept = match self.home.put_somewhere(work, wanted, patience)? {
-            PutIn::Former(copy) => copy,
-            PutIn::Fresh(copy) => {
-                self.home.is_kept_in(copy.clone(), work.turn);
-                copy
-            }
-        };
+        let kept = self.home.put_somewhere(work, wanted, patience)?;
         if wanted == Lifetime::Lasting {
             // Записи, ждать которых перестали, узнают об этом, когда проснутся.
             work.is_safe();

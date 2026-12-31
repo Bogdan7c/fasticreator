@@ -1,12 +1,11 @@
 //! Расставание с проектом: закрыть окно, открыть другой, начать новый. Спрашивают, только когда без ответа работа
 //! пропала бы. Если проект и так сохраняется сам, вопрос был бы лишним.
 use super::{
-    InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice, Verdict,
+    super::Wanted, InFile, PendingIntent, Person, ProjectDesk, SaveEvent, Unsaved, UnsavedChoice, Verdict,
     has_nothing_to_lose, judge, writing::Purpose,
 };
 use crate::editor::SaveState;
 use kernel::{NoEdits, Parting};
-use std::path::PathBuf;
 
 /// Вопрос о несохранённых правках.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,15 +37,15 @@ pub(super) struct Waiting {
 pub(super) enum Leftover {
     /// Записать и их: человек выбрал «Save» или включил автосохранение.
     Write,
-    /// Спросить: согласия на запись никто не давал.
-    Ask,
+    /// Рассудить заново, как будто попросили только что. Ждали чужой записи или одного счёта номеров, и согласия записать документ в этом нет.
+    JudgeAgain,
 }
 
 /// Чем хотели заменить проект.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replacement {
     New,
-    File(PathBuf),
+    File(Wanted),
 }
 
 impl Waiting {
@@ -57,10 +56,10 @@ impl Waiting {
         }
     }
 
-    const fn asking(intent: PendingIntent) -> Self {
+    pub(super) const fn judging(intent: PendingIntent) -> Self {
         Self {
             intent,
-            leftover: Leftover::Ask,
+            leftover: Leftover::JudgeAgain,
         }
     }
 }
@@ -134,7 +133,7 @@ impl ProjectDesk {
     ) {
         // Человек уже хочет другого: то, что открывали до этого или собирались открыть, больше не нужно.
         self.to_take = None;
-        self.stop_opening();
+        self.stop_opening(events);
         self.host.refuse_edits(NoEdits::Parting);
         // Чужая правка могла выйти после прошлого взгляда окна: решать по нему — значит потерять её молча.
         person.look();
@@ -149,7 +148,7 @@ impl ProjectDesk {
                 self.after_write = Some(match allowed {
                     Unsaved::Save => Waiting::writing(intent),
                     Unsaved::Refuse | Unsaved::Discard(_) | Unsaved::KeepCopy => {
-                        Waiting::asking(intent)
+                        Waiting::judging(intent)
                     }
                 });
             }
@@ -207,8 +206,14 @@ impl ProjectDesk {
                 self.after_write = None;
                 self.request(waiting.intent, person, events);
             }
+            SaveState::Dirty | SaveState::SaveFailed
+                if waiting.leftover == Leftover::JudgeAgain =>
+            {
+                self.after_write = None;
+                self.request(waiting.intent, person, events);
+            }
             // Документ успел измениться: без ещё одной записи пропали бы правки, сделанные во время этой.
-            SaveState::Dirty if has_work && waiting.leftover == Leftover::Write => {
+            SaveState::Dirty if has_work => {
                 if !self.start_write(person, events, Purpose::User) {
                     self.return_to_question();
                 }

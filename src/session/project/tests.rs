@@ -36,6 +36,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+mod copies;
 mod late;
 mod meanwhile;
 mod opening;
@@ -378,7 +379,7 @@ fn a_program_does_not_change_how_the_project_is_looked_at() {
     let view = WindowView {
         preview_quality: PreviewQuality::Draft,
     };
-    let to = Destination::FreeFile(&film);
+    let to = Destination::free(&film);
     let saving = desk.home.begin_save(
         &desk.host,
         to,
@@ -497,10 +498,7 @@ impl Desk {
     /// То же, а потом начинает запись прямо поверх копии.
     fn saving_over_the_rescued_copy(&self) -> (PathBuf, usize, Saving) {
         let (path, marks) = self.open_the_rescued_copy();
-        let to = Destination::Replacing {
-            path: &path,
-            seen: FilePrint::on_disk(&path).unwrap().unwrap(),
-        };
+        let to = Destination::replacing(&path, FilePrint::on_disk(&path).unwrap().unwrap());
         let saving = self
             .home
             .begin_save(
@@ -555,10 +553,7 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
     let work = Work::of(&desk.host, &desk.home);
     let turn = work.turn;
     let copy = desk.home.safe_places().keep_calmly(work).unwrap();
-    let to = Destination::Replacing {
-        path: copy.path(),
-        seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
-    };
+    let to = Destination::replacing(copy.path(), FilePrint::on_disk(copy.path()).unwrap().unwrap());
     write(
         &desk.host,
         &desk.home,
@@ -568,8 +563,6 @@ fn a_copy_told_of_after_it_became_the_file_is_still_the_file() {
     )
     .unwrap();
     desk.home.is_kept_in(copy.clone(), turn);
-    let work = Work::of(&desk.host, &desk.home);
-    assert_eq!(desk.home.take_in(&copy, &work), None);
     desk.clean_up();
     assert_eq!(markers_in(copy.path()), desk.markers());
 }
@@ -597,7 +590,7 @@ fn a_copy_that_is_being_opened_is_not_cleaned_away() {
     let (path, _) = desk.open_the_rescued_copy();
     let read = desk.home.read(path.clone()).unwrap();
     let film = desk.file("film.fcreator");
-    let to = Destination::FreeFile(&film);
+    let to = Destination::free(&film);
     write(
         &desk.host,
         &desk.home,
@@ -650,51 +643,34 @@ fn the_end_of_a_save_and_the_cleaning_do_not_race_for_the_file() {
     }
 }
 
-/// Работу взяли вместе с её копиями, а пишут позже. Копию тем временем записывают своим файлом или проект уже сменили — в неё не кладут.
+/// Работа уже в своём файле, а копию прямо сейчас держит другое дело: пишет её или читает. Уборка его не ждёт и копии не забывает: убирает
+/// в следующий раз.
 #[test]
-fn a_copy_takes_only_the_work_of_its_own_project() {
+fn a_copy_in_use_is_cleaned_away_later() {
     let desk = Desk::of_service();
     desk.home
         .keep_copies_in(SafePlaces::within(desk.folder.path()));
     desk.mark(1.0);
-    let first = Work::of(&desk.host, &desk.home);
-    assert!(first.copies().is_empty());
-    let turn = first.turn;
-    let copy = desk.home.safe_places().keep_calmly(first).unwrap();
-    desk.home.is_kept_in(copy.clone(), turn);
-    desk.mark(2.0);
-    let marks = desk.markers();
     let work = Work::of(&desk.host, &desk.home);
-    assert_eq!(work.copies().len(), 1);
-    let place = Destination::Replacing {
-        path: copy.path(),
-        seen: FilePrint::on_disk(copy.path()).unwrap().unwrap(),
-    };
-    let saving = desk.home.begin_save(
-        &desk.host,
-        place,
-        desk.host.project_turn(),
-        None,
-        Cause::kernel(),
-    );
-    let saving = saving.ok().unwrap();
-    assert_eq!(desk.home.take_in(&copy, &work), None, "её пишут файлом");
-    let failed = Err(StoreError::Superseded);
-    assert!(desk.home.finish(&desk.host, &saving, &failed));
+    assert!(work.copies().is_empty());
+    let turn = work.turn;
+    let copy = desk.home.safe_places().keep_calmly(work).unwrap();
+    desk.home.is_kept_in(copy.clone(), turn);
+    assert_eq!(Work::of(&desk.host, &desk.home).copies().len(), 1);
     let busy = desk.home.take_turn(copy.file().real());
-    assert_eq!(
-        desk.home.take_in(&copy, &work),
-        None,
-        "её пишут или убирают"
-    );
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     desk.clean_up();
-    assert!(copy.path().exists(), "и убрать её сейчас нельзя");
+    assert!(copy.path().exists(), "убрать её сейчас нельзя");
     drop(busy);
-    assert_eq!(desk.home.take_in(&copy, &work), Some(Ok(())));
-    assert_eq!(markers_in(copy.path()), marks);
-    let discard = json!({ "unsaved": "discard", "work": desk.work() });
-    desk.act(NEW, discard).unwrap();
-    assert_eq!(desk.home.take_in(&copy, &work), None, "проект уже другой");
+    // Файл, в котором та же работа, тем временем унесли. Подтвердить её больше нечем, и копия остаётся.
+    let aside = desk.file("carried away.fcreator");
+    std::fs::rename(&film, &aside).unwrap();
+    desk.clean_up();
+    assert!(copy.path().exists(), "она последняя");
+    std::fs::rename(&aside, &film).unwrap();
+    desk.clean_up();
+    assert!(!copy.path().exists());
     assert!(Work::of(&desk.host, &desk.home).copies().is_empty());
 }
 
@@ -859,10 +835,10 @@ fn the_window_answers_the_one_who_asked() {
         let asking = scope.spawn(|| desk.act(NEW, discard));
         wakes.recv_timeout(PATIENCE).unwrap();
         let errand = errands.take().unwrap();
-        let Wish::Project { next, parting } = &errand.wish else {
+        let Wish::Project { next, leaving } = &errand.wish else {
             panic!("просили о проекте, а не об окне");
         };
-        assert_eq!(*parting, desk.host.parting_with_all());
+        assert_eq!(leaving.parting, desk.host.parting_with_all());
         assert!(matches!(next, Next::New(_)));
         let refusal = Refusal::new(RefusalCode::Busy).because(reasons::WINDOW_BUSY);
         errand.answer.give(Err(refusal.clone()));

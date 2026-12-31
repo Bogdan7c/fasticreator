@@ -113,7 +113,7 @@ fn the_same_file_is_opened_again_as_ones_own() {
     save(&mut app);
     app.apply_file_choice(FileMenuChoice::Open);
     film.while_it_is_read(|| {
-        app.save.stop_opening();
+        app.save.stop_opening(&mut app.save_events);
         app.apply_file_choice(FileMenuChoice::Open);
         assert!(is_opening(&app, &film.path));
     });
@@ -183,7 +183,7 @@ fn a_copy_made_for_nothing_is_cleared_away() {
         }
         app.pump_save();
         if is_given_up {
-            app.save.stop_opening();
+            app.save.stop_opening(&mut app.save_events);
         }
         app.wait_for_opening();
         assert_eq!(app.document().markers().len(), 2, "своё на месте");

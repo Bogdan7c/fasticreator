@@ -209,7 +209,7 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     let made = app.controller.make_variant("Bright").unwrap();
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
-    let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
+    let (to, cause) = (Destination::free(&film), Cause::kernel());
     let slow = home
         .begin_save(&host, to, host.project_turn(), None, cause)
         .ok()
@@ -254,7 +254,7 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     let made = app.controller.make_variant("Bright").unwrap();
     edit_document(&mut app, 1.0);
     let (host, home) = (app.controller.host().clone(), app.controller.home().clone());
-    let (to, cause) = (Destination::FreeFile(&film), Cause::kernel());
+    let (to, cause) = (Destination::free(&film), Cause::kernel());
     let slow = home
         .begin_save(&host, to, host.project_turn(), None, cause)
         .ok()

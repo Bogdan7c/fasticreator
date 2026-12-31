@@ -41,6 +41,7 @@ use super::tests::{raw_input, run_frame, run_frame_output, run_headless_click, t
 const SAVE_WAIT_STEPS: usize = 2_000;
 
 // Путь старого проекта через меню открытия, отрисовку и Save As под новым брендом.
+mod any_life;
 mod asked;
 mod branding;
 mod close;
@@ -48,6 +49,7 @@ mod consent;
 mod foreign;
 mod identity;
 mod kept_view;
+mod last_copy;
 mod left_over;
 mod mid_gesture;
 mod numbers;

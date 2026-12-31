@@ -18,26 +18,33 @@ fn save_as(desk: &Desk, name: &str) {
     desk.act(SAVE_AS, json!({ "path": path })).unwrap();
 }
 
-/// Первая запись в копию стоит ещё до очереди файла, вторая, свежее, проходит. Первую отпустили — в копии остаётся вторая.
+/// Копию пишут один раз. Новая работа ложится рядом, а прежняя копия цела, пока вторая не легла и не сверена.
 #[test]
-fn a_late_copy_does_not_cover_a_newer_one() {
+fn a_copy_is_written_once() {
     let desk = Desk::of_service();
-    let (path, _) = desk.open_the_rescued_copy();
-    let copy = desk.home.rescued_from().unwrap();
-    let late = Work::of(&desk.host, &desk.home);
-    desk.mark(3.0);
-    let fresh = Work::of(&desk.host, &desk.home);
-    let marks = desk.markers();
-    assert_eq!(desk.home.take_in(&copy, &fresh), Some(Ok(())));
-    // Всё, что в ней было, в копии и так лежит.
-    assert_eq!(desk.home.take_in(&copy, &late), Some(Ok(())));
-    assert_eq!(markers_in(&path), marks);
-    // И убирают её по тому, что в ней есть, а не по тому, что опоздало.
-    assert!(copy.holds(&fresh) && !copy.holds(&late));
-    // Копию убрали мимо нас. Старое вместо неё не воскрешают и сбережённым не называют.
-    fs::remove_file(&path).unwrap();
-    assert_eq!(desk.home.take_in(&copy, &late), None);
-    assert!(!path.exists());
+    let (path, marks) = desk.open_the_rescued_copy();
+    let before = fs::read(&path).unwrap();
+    let work = Arc::new(Work::of(&desk.host, &desk.home));
+    let keep = || {
+        let kept = desk
+            .home
+            .put_somewhere(&work, Lifetime::Lasting, &|| PATIENCE);
+        kept.unwrap()
+    };
+    let kept = keep();
+    assert_ne!(kept.path(), path);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(markers_in(kept.path()), marks);
+    // Лежит уже ровно эта работа: второй раз её не пишут.
+    assert!(keep().is_same(&kept));
+    // Новую копию унесли мимо нас, и прежняя — последнее, что есть.
+    fs::remove_file(kept.path()).unwrap();
+    desk.home.is_safe_in_copy(&work, &kept);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let again = keep();
+    assert_eq!(markers_in(again.path()), marks);
+    desk.home.is_safe_in_copy(&work, &again);
+    assert!(!path.exists() && again.path().exists());
 }
 
 /// Проснулся тот, кто собирался завести новую копию, а работа новее уже в своём файле. Старой копии рядом не появится.
