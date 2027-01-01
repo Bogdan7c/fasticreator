@@ -18,6 +18,7 @@ mod wanted_works;
 #[path = "window_works.rs"]
 mod works;
 pub(super) use variants::NotShown;
+pub(super) use wanted_works::CutShort;
 use wanted_works::WantedWorks;
 pub(super) use works::DoneWork;
 

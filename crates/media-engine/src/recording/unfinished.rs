@@ -3,7 +3,7 @@
 //! Весь подтверждённый звук в таком файле есть, а размеры в заголовке отстали. Их берут из длины самого файла, и запись становится обычной.
 use super::{
     draft,
-    shelf::{give_name, is_working},
+    shelf::{give_name, is_named_by_us, is_working, take_name_away},
     wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header, is_marked, rate_in},
 };
 use crate::{
@@ -242,6 +242,29 @@ pub fn restore(path: &Path) -> Result<PathBuf> {
 /// То же, но имя остаётся прежним: файл уже стоит в проекте, и под новым проект его не нашёл бы.
 pub fn restore_in_place(path: &Path) -> Result<()> {
     with_dead_recording(path, mend)
+}
+
+/// Снова считает возвращённую запись незаконченной: ни один проект её так и не взял. Меняется одно имя, по нему её и найдут: [`look_for_unfinished`]. Звук и так целый. Чужого файла не трогает.
+pub fn set_aside(path: &Path) -> Result<PathBuf> {
+    if is_working(path) {
+        // Имени ей и не меняли.
+        return Ok(path.to_owned());
+    }
+    let mut file = File::open(path).map_err(|error| EngineError::open(path, error))?;
+    let mut found = Vec::new();
+    let read = (&mut file)
+        .take(u64::from(HEADER_BYTES))
+        .read_to_end(&mut found);
+    let named = read.and_then(|_| {
+        if !is_named_by_us(path) || !is_marked(&found) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
+        }
+        take_name_away(path)
+    });
+    named.map_err(|error| EngineError::Output {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    })
 }
 
 /// Отдаёт незаконченную запись `away`, который её убирает. Свою, никем не записываемую и ту самую, которую показывали: остального эта дорога не трогает.

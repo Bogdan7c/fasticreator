@@ -4,7 +4,7 @@ use crate::{
     model::media::{MediaKind, MediaSourceSpec, MediaStreams},
     session::services::media::{
         fake::thrown,
-        unfinished::{DISCARD, FIND, FoundVoice, RESTORE, found_in, restored_in},
+        unfinished::{DISCARD, FIND, FoundVoice, RESTORE, SET_ASIDE, found_in, restored_in},
     },
     test_support::TempDir,
 };
@@ -115,4 +115,40 @@ fn a_recording_the_project_holds_keeps_its_name_and_place() {
     let found = found_in(told(bench.ended(bench.orders(bench.owner, FIND, folders))).as_ref());
     told(bench.ended(bench.orders(bench.owner, DISCARD, unwanted(&found[0]))));
     assert!(!path.exists() && thrown(&path).exists());
+}
+
+/// Запись вернули, а в проект не взяли: её откладывают, и находится она снова. Ту, что проект уже держит, под другое имя не увести.
+#[test]
+fn a_restored_recording_nobody_took_is_offered_again() {
+    let home = TempDir::new("nobody-took");
+    let folder = home.file("Voice recordings");
+    let path = leave_unfinished(&folder, 2);
+    let named = |path: &std::path::Path| path.to_str().unwrap().to_owned();
+    let bench = Bench::new();
+    let asks = |action: &str, input: Value| bench.ended(bench.orders(bench.owner, action, input));
+    let of = |state: JobState| restored_in(told(state).as_ref()).unwrap();
+    let finds = || {
+        let folders = json!({ "folders": [named(&folder)] });
+        found_in(told(asks(FIND, folders)).as_ref())
+    };
+    let restored = of(asks(RESTORE, json!({ "file": named(&path) })));
+    assert!(finds().is_empty());
+    assert_eq!(
+        of(asks(SET_ASIDE, json!({ "file": restored }))),
+        named(&path)
+    );
+    assert_eq!(finds()[0].file, named(&path));
+
+    let restored = of(asks(RESTORE, json!({ "file": named(&path) })));
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let length = crate::model::time::Time::from_ticks(1);
+    let spec = MediaSourceSpec::new("Voice 1", streams, length);
+    bench.person(EditorCommand::AddMediaSource {
+        spec: spec.with_path(&restored),
+    });
+    let JobState::Failed { refusal } = asks(SET_ASIDE, json!({ "file": restored })) else {
+        panic!("имя сменили у файла, который держит проект");
+    };
+    assert_eq!(refusal.reason.as_deref(), Some("media.in_use"));
+    assert!(std::path::Path::new(&restored).exists() && finds().is_empty());
 }

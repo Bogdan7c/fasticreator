@@ -1,12 +1,12 @@
 //! Сравнение и подгонка в живом окне. Образец меряет видеокарта по настоящему кадру, а план, который подгоняют, служба: её видеокарта подставная.
 use super::super::{
-    editing_tests::Window,
+    editing_tests::{PATIENCE, Window},
     random_edits_tests::drag,
     scope_desk::tests::{painted, show_pictures, window as window_on_gpu},
 };
 use super::*;
 use crate::{
-    app::frame_looks::LookPurpose,
+    app::{Closing, frame_looks::LookPurpose},
     editor::{EditorCommand, color_match::MATCH_NAME},
     engine::FrameLook,
     library::CardKey,
@@ -291,6 +291,30 @@ fn a_minimized_window_still_gets_its_match() {
     });
     finish_work(&mut window);
     assert_eq!(effects(&window, clip).len(), 2);
+}
+
+/// Нажали «Match color», свернули окно и закрыли его с панели задач. О несохранённом спрашивают уже про монтаж с коррекцией.
+#[test]
+fn a_match_ordered_right_before_closing_is_done_first() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.app().controller.holds_works(true);
+    window.click("Match color");
+    assert_eq!(window.app().close_is_asked(), Closing::Underway);
+    measures(&mut window, COLD);
+    let app = window.app();
+    app.controller.holds_works(false);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while app.save.question().is_none() {
+        let closing = app.follow_closing();
+        assert!(!matches!(closing, Closing::Done | Closing::NotAsked));
+        assert!(std::time::Instant::now() < deadline, "так и не спросили");
+        std::thread::sleep(app.config.background.poll_interval);
+    }
+    assert_eq!(app.follow_closing(), Closing::PersonDecides);
+    let made = effects(&window, clip);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].title(), MATCH_NAME);
 }
 
 /// То же, что делают и рука, и программа в проверке равенства дорог.

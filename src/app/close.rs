@@ -1,22 +1,105 @@
 //! Подтверждённое закрытие: документ уже защищён SaveFlow, но окно нельзя разрушать,
 //! пока потоки движка держат кадры видеокарты.
+//!
+//! Свёрнутому окну система кадров не даёт, а закрыть его могут и тогда. Поэтому закрытие ведёт не кадр: [`EditorApp::close_is_asked`] и [`EditorApp::follow_closing`] зовёт цикл
+//! событий. Кадр нужен только для вопроса, и тогда окно показывают.
+mod finishing;
+#[cfg(test)]
+mod tests;
+
 use super::EditorApp;
 use crate::{
     session::project::PLACE_ANSWERS_WITHIN,
     ui::confirm::{self, ExportCloseAnswer},
     workspace::SettingsHome,
 };
+use finishing::Finishing;
+use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(super) enum CloseState {
     Open,
     /// Идёт экспорт: пользователь решает, бросить его или остаться.
     AsksAboutExport,
+    /// Доделывают то, что закрытие оборвало бы.
+    FinishesWorks(Finishing),
     /// Движок остановлен, окну отправлена команда закрыться.
     Complete,
 }
 
+/// Что стало с просьбой закрыть окно.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "без взгляда на итог окно не закроется"]
+pub(crate) enum Closing {
+    /// Никто не просил, или человек решил остаться.
+    NotAsked,
+    /// Пишут проект, доделывают начатое. Человек для этого не нужен.
+    Underway,
+    /// Без него не решить: в окне вопрос или слова о том, что сорвалось.
+    PersonDecides,
+    /// Всё сбережено и остановлено: окну пора исчезнуть.
+    Done,
+}
+
 impl EditorApp {
+    /// Закрыть окно попросила система: крестиком или из меню на панели задач. Кадра для этого не нужно.
+    pub(crate) fn close_is_asked(&mut self) -> Closing {
+        if self.close != CloseState::Complete {
+            self.follow_others();
+            self.request_close();
+        }
+        self.follow_closing()
+    }
+
+    /// Двигает начатое закрытие. Кадры, если они есть, делают то же самое.
+    pub(crate) fn follow_closing(&mut self) -> Closing {
+        if self.close == CloseState::Complete {
+            return Closing::Done;
+        }
+        if !self.is_closing() {
+            return Closing::NotAsked;
+        }
+        self.follow_others();
+        if matches!(self.close, CloseState::FinishesWorks(_)) {
+            // Итог работы и ответ полки ставит на место окно, и слова о неудаче — тоже его.
+            self.follow_ended_works();
+            self.follow_shelves();
+        }
+        self.pump_save();
+        if self.close_if_allowed() {
+            return Closing::Done;
+        }
+        let is_called_off = std::mem::take(&mut self.closing_is_called_off);
+        if is_called_off || self.asks_before_closing() {
+            Closing::PersonDecides
+        } else if self.is_closing() {
+            Closing::Underway
+        } else {
+            Closing::NotAsked
+        }
+    }
+
+    /// Через сколько заглянуть в [`Self::follow_closing`] снова. Вопрос решается и без ответа: доделалась работа, проект записала другая программа.
+    pub(crate) fn looks_at_closing_in(&self, closing: Closing) -> Option<Duration> {
+        let pace = &self.config.background;
+        match closing {
+            Closing::NotAsked | Closing::Done => None,
+            Closing::Underway => Some(pace.poll_interval),
+            Closing::PersonDecides => Some(pace.question_check_interval),
+        }
+    }
+
+    fn is_closing(&self) -> bool {
+        self.close != CloseState::Open || self.closing_is_called_off || self.save.is_closing()
+    }
+
+    fn asks_before_closing(&self) -> bool {
+        self.close == CloseState::AsksAboutExport
+            || self.asks_about_works()
+            || self.save.question().is_some()
+            || self.save.asks_now()
+    }
+
     /// Настройки, которые последний раз пишет тот, кто уже убрал окно: [`SettingsHome::write_last`].
     pub(crate) fn settings_home(&self) -> SettingsHome {
         self.workspace.home().clone()
@@ -26,11 +109,22 @@ impl EditorApp {
     /// экспорт живёт до настоящего закрытия: от вопроса о правках ещё можно отказаться.
     pub(super) fn request_close(&mut self) {
         self.keep_voice_take_now();
-        // Вопрос о правках уже на экране: второй поверх него только запутал бы.
-        if self.has_exports() && self.save.question().is_none() {
-            self.close = CloseState::AsksAboutExport;
+        if matches!(self.close, CloseState::FinishesWorks(_)) {
+            // Просьба повторилась: окно и так закроется, как только доделает начатое.
             return;
         }
+        // Вопрос о правках уже на экране: второй поверх него только запутал бы.
+        if self.save.question().is_some() {
+            self.part_with_the_project();
+        } else if self.has_exports() {
+            self.close = CloseState::AsksAboutExport;
+        } else {
+            self.close_after_works();
+        }
+    }
+
+    /// Всё, что могло изменить проект, кончилось: пора решать, что делать с несохранённым.
+    fn part_with_the_project(&mut self) {
         self.save
             .request_close(&mut self.controller, &mut self.save_events);
     }
@@ -54,8 +148,7 @@ impl EditorApp {
         };
         self.close = CloseState::Open;
         if answer == ExportCloseAnswer::StopAndClose {
-            self.save
-                .request_close(&mut self.controller, &mut self.save_events);
+            self.close_after_works();
             // Разрешение на закрытие читается в начале следующего кадра.
             ui.ctx().request_repaint();
         }
@@ -64,6 +157,16 @@ impl EditorApp {
     /// Разрешение читается до нового ввода: иначе успешная запись могла бы разрешить
     /// закрытие, а тот же кадр интерфейса успел бы внести несохранённую правку.
     pub(super) fn follow_close_approval(&mut self, context: &egui::Context) -> bool {
+        let is_closed = self.close_if_allowed();
+        if is_closed {
+            context.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        is_closed
+    }
+
+    /// Разрешили закрыть — останавливает всё и отвечает `true`.
+    fn close_if_allowed(&mut self) -> bool {
+        self.follow_works_before_close();
         if !self.save.take_close_approval() {
             return false;
         }
@@ -84,7 +187,6 @@ impl EditorApp {
         self.controller.home().part_with_copies();
         self.last_work.is_settled();
         self.shut_down();
-        context.send_viewport_cmd(egui::ViewportCommand::Close);
         true
     }
 
