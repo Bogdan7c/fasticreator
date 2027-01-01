@@ -1,0 +1,372 @@
+//! Клип бросили на картинку: место ему находит одна работа, путь цели ищет вторая, а отменяется всё вместе.
+use super::{
+    objects::{Street, told},
+    *,
+};
+use crate::{
+    model::{
+        effects::BuiltInEffect,
+        ids::{ClipId, EffectId},
+        mask::MaskShape,
+        project::{ClipEdge, ClipSpec, LinkPolicy, Place},
+        time::{TICKS_PER_SECOND, TimeRange},
+    },
+    session::services::objects::{
+        aim::{attach::ATTACH, fake::FakeSight},
+        masks::cut_out::CUT_OUT,
+        search::SEARCH,
+    },
+};
+use projection::Quad;
+
+/// Лицо правее и выше середины: угол и размер в долях сторон картинки.
+const FACE: ([f32; 2], [f32; 2]) = ([0.6, 0.5], [0.1, 0.2]);
+/// Точка на нём, в пикселях проекта 1920×1080 от середины кадра.
+const ON_FACE: [f32; 2] = [0.15 * 1920.0, 0.1 * 1080.0];
+/// Точка, где лица нет, а предмет есть.
+const ON_THING: [f32; 2] = [-200.0, 60.0];
+
+/// Кадр, на котором видны одно лицо и один предмет.
+fn sight() -> FakeSight {
+    let sight = FakeSight::default();
+    sight.faces.will_find(&[FACE]);
+    sight.things.will_find(&[0.3], 0);
+    sight
+}
+
+fn seconds(count: i64) -> Time {
+    Time::from_ticks(count * TICKS_PER_SECOND)
+}
+
+impl Street {
+    /// Просьба о титре, который отпустили в этой точке.
+    fn attaching(&self, [x, y]: [f32; 2]) -> Value {
+        json!({ "clip": self.name_of(self.title), "at": "1s", "point": { "x": x, "y": y } })
+    }
+
+    /// Бросает новый титр: появился он этой правкой, и к ней потом допишут остальное. Вместе с ним — просьба о нём.
+    fn drops(&self, at: [f32; 2]) -> (ClipId, Value) {
+        let whole = TimeRange::new(Time::ZERO, seconds(8)).unwrap();
+        let spec = ClipSpec::text("dropped", "Привет", whole);
+        let session = self.bench.host.session();
+        let command = EditorCommand::ConnectClip { spec };
+        let done = session.apply(self.bench.owner, Place::MAIN, command);
+        let document = self.bench.document();
+        let mut clips = document.clips_everywhere();
+        let clip = clips.find(|clip| clip.name() == "dropped").unwrap().id();
+        let mut input = self.attaching(at);
+        input["clip"] = json!(self.name_of(clip));
+        input["completes"] = json!(PriorEdit::of(&done.unwrap()).unwrap());
+        (clip, input)
+    }
+
+    fn name_of(&self, clip: ClipId) -> String {
+        format!("clip:{}", clip.value())
+    }
+
+    fn attaches(&self, input: Value) -> Value {
+        let job = self.bench.orders(self.bench.owner, ATTACH, input);
+        told(self.bench.ended(job))
+    }
+
+    fn place_of(&self, clip: ClipId) -> [f32; 2] {
+        let document = self.bench.document();
+        let style = document.clip(clip).unwrap().style();
+        [style.pos_x, style.pos_y]
+    }
+
+    /// Кладёт эффект на ролик.
+    fn puts_effect(&self) -> EffectId {
+        self.bench.person(EditorCommand::AddClipEffect {
+            clip: self.clip,
+            kind: BuiltInEffect::GaussianBlur.into(),
+            placement: crate::model::creative::EffectPlacement::Last,
+        });
+        let document = self.bench.document();
+        let effects = document.clip(self.clip).unwrap().effects().instances();
+        effects.last().unwrap().id()
+    }
+
+    fn masks_of_effect(&self) -> Vec<MaskShape> {
+        let document = self.bench.document();
+        let effects = document.clip(self.clip).unwrap().effects().instances();
+        let masks = effects.last().unwrap().masks().masks().iter();
+        masks.map(|mask| mask.shape()).collect()
+    }
+
+    fn splits(&self, clip: ClipId, at: Time) {
+        self.bench.person(EditorCommand::SplitClips {
+            clips: vec![clip],
+            at,
+            links: LinkPolicy::IgnoreLinks,
+        });
+    }
+
+    fn trims(&self, clip: ClipId, at: Time) {
+        let edge = ClipEdge::End;
+        self.bench
+            .person(EditorCommand::TrimClip { clip, edge, at });
+    }
+}
+
+/// Итог поиска дописывают к правке, которой титр встал на место.
+fn search_of(told: &Value) -> Value {
+    let mut search = told["search"].clone();
+    if search["attach"]["completes"].is_null() {
+        search["attach"]["completes"] = told["revision"].clone();
+    }
+    search
+}
+
+/// Программа двумя просьбами делает то же, что рука броском: титр встаёт над лицом сразу, потом едет за ним, а одна отмена снимает всё до самого броска.
+#[test]
+fn a_title_stands_at_the_face_and_then_follows_it_in_one_undo() {
+    let street = Street::seeing(&sight());
+    let before = street.bench.document();
+    let (title, input) = street.drops(ON_FACE);
+    let told_of_place = street.attaches(input);
+    assert_eq!(told_of_place["found"], "face");
+    let [x, y] = street.place_of(title);
+    assert!((x - ON_FACE[0]).abs() < 2.0, "{x}");
+    assert!(y < ON_FACE[1] - 108.0, "титр не над лицом: {y}");
+
+    let search = search_of(&told_of_place);
+    assert_eq!(search["subject"], "face");
+    assert_eq!(search["attach"]["who"]["clip"], street.name_of(title));
+    let job = street.searches(search);
+    street.finds(240, Some(Ok(())));
+    assert_eq!(told(street.bench.ended(job))["attached"], true);
+    assert_eq!(street.objects(), ["Face 1"]);
+    assert!(street.follows(title));
+    street.bench.undoes();
+    let after = street.bench.document();
+    assert_eq!(after.tracks(), before.tracks(), "снялось не всё");
+    assert!(after.tracked_objects().iter().next().is_none());
+}
+
+/// На лице эффект накрыт овалом и поедет за лицом, на предмете обрезан по нему, и путь ему не нужен: предмет вырезает другая служба.
+#[test]
+fn an_effect_is_limited_by_what_is_there() {
+    for (at, found, shape) in [
+        (ON_FACE, "face", MaskShape::Ellipse),
+        (ON_THING, "object", MaskShape::Object),
+    ] {
+        let street = Street::seeing(&sight());
+        let effect = street.puts_effect();
+        let mut input = street.attaching(at);
+        input["clip"] = json!(street.name_of(street.clip));
+        input["effect"] = json!(format!("effect:{}", effect.value()));
+        let told = street.attaches(input.clone());
+        assert_eq!(told["found"], found);
+        assert_eq!(street.masks_of_effect(), [shape]);
+        let mask = told["mask"].as_str().unwrap();
+        match shape {
+            MaskShape::Ellipse => {
+                assert_eq!(told["search"]["attach"]["who"]["mask"]["mask"], mask);
+            }
+            _ => assert!(told.get("search").is_none(), "{told}"),
+        }
+        // Эффект на поверхность не кладут.
+        input["to"] = json!("surface");
+        let refused = street.bench.acts(street.bench.owner, ATTACH, input);
+        assert_eq!(refused.unwrap_err().field.as_deref(), Some("to"));
+        street.bench.quiet(CUT_OUT);
+    }
+}
+
+/// На поверхность титр ляжет вместе с привязкой, поэтому двигать его рано: правки нет, а поиск допишут к самому броску. Не скачана сеть — сказано какая.
+#[test]
+fn a_surface_waits_for_its_path() {
+    let sight = sight();
+    let label = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
+    sight.surfaces.will_find(&[label], 0);
+    let street = Street::seeing(&sight);
+    let (_, mut input) = street.drops([0.0, 0.0]);
+    input["to"] = json!("surface");
+    let completes = input["completes"].clone();
+    let refused = street
+        .bench
+        .orders(street.bench.owner, ATTACH, input.clone());
+    let JobState::Failed { refusal } = street.bench.ended(refused) else {
+        panic!("сети нет, а поверхность нашлась");
+    };
+    assert_eq!(reason(&refusal), reasons::TRACKING_SURFACES_ABSENT);
+    assert!(refusal.details["fetch"]["models"].is_array());
+
+    street.downloads_surfaces();
+    let before = street.bench.document();
+    let told = street.attaches(input);
+    assert_eq!(told["found"], "surface");
+    assert_eq!(street.bench.document(), before);
+    let search = &told["search"];
+    assert!(search["surface"].is_array());
+    assert_eq!(search["attach"]["completes"], completes);
+}
+
+/// Ничего не нашлось — отказ, и титр стоит, где стоял. Лицо просили, а там предмет, — тоже.
+#[test]
+fn nothing_at_the_point_changes_nothing() {
+    let sight = sight();
+    let street = Street::seeing(&sight);
+    let before = street.bench.document();
+    let fails = |input: Value| {
+        let job = street.bench.orders(street.bench.owner, ATTACH, input);
+        let JobState::Failed { refusal } = street.bench.ended(job) else {
+            panic!("нашлось: {:?}", street.bench.job(job).state);
+        };
+        reason(&refusal).to_owned()
+    };
+    let mut only_face = street.attaching(ON_THING);
+    only_face["to"] = json!("face");
+    assert_eq!(fails(only_face), reasons::TRACKING_NOTHING_HERE);
+    sight.things.will_find(&[], 0);
+    assert_eq!(
+        fails(street.attaching(ON_THING)),
+        reasons::TRACKING_NOTHING_HERE
+    );
+    // Стена во всю картинку — не предмет.
+    sight.things.will_find(&[1.0], 0);
+    assert_eq!(
+        fails(street.attaching(ON_THING)),
+        reasons::TRACKING_NOTHING_HERE
+    );
+    // Мимо картинки нет ничего, сколько на неё ни смотри.
+    sight.things.will_find(&[0.3], 0);
+    assert_eq!(
+        fails(street.attaching([-5_000.0, 0.0])),
+        reasons::TRACKING_NOTHING_HERE
+    );
+    assert_eq!(street.bench.document(), before);
+}
+
+/// Дорожку заперли: титр с места не сдвинуть, и сказано почему.
+#[test]
+fn on_a_locked_track_nothing_moves() {
+    let street = Street::seeing(&sight());
+    let document = street.bench.document();
+    let track = document.track_of_clip(street.title).unwrap();
+    street.bench.person(EditorCommand::SetTrackState {
+        track: track.id(),
+        state: TrackState::Lock(true),
+    });
+    let before = street.bench.document();
+    let owner = street.bench.owner;
+    let job = street
+        .bench
+        .orders(owner, ATTACH, street.attaching(ON_FACE));
+    let JobState::Failed { refusal } = street.bench.ended(job) else {
+        panic!("титр сдвинули на запертой дорожке");
+    };
+    assert_eq!(reason(&refusal), operations::reasons::TRACK_LOCKED);
+    assert_eq!(street.bench.document(), before);
+}
+
+/// Что под рукой, заказчик уже знает: на кадр больше не смотрят, и ждать нечего. Взят при этом тот предмет, который он выбрал.
+#[test]
+fn what_is_seen_already_is_not_looked_for() {
+    let sight = sight();
+    let street = Street::seeing(&sight);
+    let effect = street.puts_effect();
+    let mut input = street.attaching(ON_THING);
+    input["clip"] = json!(street.name_of(street.clip));
+    input["effect"] = json!(format!("effect:{}", effect.value()));
+    input["seen"] = json!({
+        "subject": "object",
+        "corners": [
+            { "x": -0.2, "y": -0.1 }, { "x": 0.0, "y": -0.1 },
+            { "x": 0.0, "y": 0.1 }, { "x": -0.2, "y": 0.1 },
+        ],
+        "reading": 2,
+    });
+    street.attaches(input);
+    assert_eq!(sight.looks(), 0, "смотрели зря");
+    let document = street.bench.document();
+    let effects = document.clip(street.clip).unwrap().effects().instances();
+    let object = effects.last().unwrap().masks().masks()[0].object().unwrap();
+    assert_eq!(object.reading, Some(2));
+    street.bench.quiet(CUT_OUT);
+}
+
+/// Пока на кадр смотрят, титр убрали, отменили бросок или разрезали — ставить больше нечего. Подрезали край — это всё тот же титр.
+#[test]
+fn a_clip_gone_or_cut_meanwhile_is_left_alone() {
+    type Meanwhile = fn(&Street, ClipId);
+    let deeds: [(Meanwhile, bool); 4] = [
+        (|street, clip| street.deletes(clip), false),
+        (|street, _| street.bench.undoes(), false),
+        (|street, clip| street.splits(clip, seconds(3)), false),
+        (|street, clip| street.trims(clip, seconds(3)), true),
+    ];
+    for (number, (meanwhile, stays)) in deeds.into_iter().enumerate() {
+        let sight = sight();
+        sight.faces.state().is_slow = true;
+        let street = Street::seeing(&sight);
+        let (title, input) = street.drops(ON_FACE);
+        let job = street.bench.orders(street.bench.owner, ATTACH, input);
+        street.bench.wait(job, "взгляда", |_| sight.looks() == 1);
+        meanwhile(&street, title);
+        let before = street.bench.document();
+        sight.faces.state().is_slow = false;
+        let ended = street.bench.ended(job);
+        if stays {
+            assert!(
+                matches!(ended, JobState::Done { .. }),
+                "{number}: {ended:?}"
+            );
+            continue;
+        }
+        assert_eq!(ended, JobState::Outdated, "{number}");
+        assert_eq!(street.bench.document(), before, "{number}");
+    }
+}
+
+/// То же, пока ищут путь. К отменённому броску ничего не дописывают, разрезанному путь не достаётся, а подрезанный титр едет за целью.
+#[test]
+fn a_path_finds_only_the_clip_it_was_sought_for() {
+    type Meanwhile = fn(&Street, ClipId);
+    let deeds: [(Meanwhile, bool); 4] = [
+        (|street, clip| street.deletes(clip), false),
+        (|street, _| street.bench.undoes(), false),
+        (|street, clip| street.splits(clip, seconds(3)), false),
+        (|street, clip| street.trims(clip, seconds(3)), true),
+    ];
+    for (number, (meanwhile, follows)) in deeds.into_iter().enumerate() {
+        let street = Street::seeing(&sight());
+        let (title, input) = street.drops(ON_FACE);
+        let job = street.searches(search_of(&street.attaches(input)));
+        street.finds(60, None);
+        meanwhile(&street, title);
+        if follows {
+            street.finds(240, Some(Ok(())));
+            assert_eq!(told(street.bench.ended(job))["attached"], true);
+            assert!(street.follows(title));
+            continue;
+        }
+        assert_eq!(street.bench.ended(job), JobState::Outdated, "{number}");
+        assert!(street.objects().is_empty(), "{number}");
+    }
+}
+
+/// Сеть занята чужим поиском, а брошенное встаёт сразу: рука у этой службы своя. Остановили её — кадр отпускают.
+#[test]
+fn it_neither_waits_for_a_search_nor_outlives_a_stop() {
+    let sight = sight();
+    let street = Street::seeing(&sight);
+    let search = street.searches(street.input());
+    let told = street.attaches(street.attaching(ON_FACE));
+    assert_eq!(told["found"], "face");
+    assert!(!street.bench.job(search).state.is_over());
+
+    sight.faces.state().is_slow = true;
+    let owner = street.bench.owner;
+    let job = street
+        .bench
+        .orders(owner, ATTACH, street.attaching(ON_FACE));
+    street.bench.wait(job, "взгляда", |_| sight.looks() == 2);
+    let session = street.bench.host.session();
+    session.cancel_job(owner, job).unwrap();
+    assert_eq!(street.bench.ended(job), JobState::Cancelled);
+    street.bench.quiet(ATTACH);
+    session.cancel_job(owner, search).unwrap();
+    street.bench.quiet(SEARCH);
+}

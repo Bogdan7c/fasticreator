@@ -11,6 +11,7 @@ use super::{
     networks::{Called, NetworkInput},
     path,
     seeking::Seeking,
+    uncut::Uncut,
 };
 use crate::{
     editor::{DocumentChange, EditorCommand},
@@ -186,11 +187,47 @@ impl SearchInput {
         Self { attach, ..self }
     }
 
+    /// Найденное допишут к этой правке, если другая не названа.
+    #[must_use]
+    pub fn completing(mut self, edit: Option<PriorEdit>) -> Self {
+        if let Some(attach) = &mut self.attach {
+            attach.completes = attach.completes.or(edit);
+        }
+        self
+    }
+
+    /// Что, где и ради кого просят искать, словами этого монтажа. `None` — чего-то из названного в нём уже нет.
+    pub fn read_in(&self, document: &Project, knowledge: &Knowledge) -> Option<Read> {
+        let names = input::no_names();
+        let around = Around::new(document, &names, knowledge);
+        let part = self.span.clone()?.read(&around).ok()?;
+        Some(Read {
+            sought: Sought {
+                source: self.source.clone().read(&around).ok()?,
+                drawn_at: self.drawn_at.clone().read(&around).ok()?,
+                outline: self.outline.clone().read(&around).ok()?,
+                span: part,
+            },
+            subject: self.subject,
+            surface: self.surface.clone().and_then(|own| own.read(&around).ok()),
+            followed: self.attach.clone().and_then(|own| own.read(&around).ok()),
+        })
+    }
+
     /// Искать, только если ролик тот же, что смотрела эта работа.
     #[must_use]
     pub fn repeating(self, repeats: Option<JobId>) -> Self {
         Self { repeats, ..self }
     }
+}
+
+/// Просьба, прочитанная своим кодом.
+#[derive(Clone, Copy, Debug)]
+pub struct Read {
+    pub sought: Sought,
+    pub subject: Subject,
+    pub surface: Option<Corners>,
+    pub followed: Option<Followed>,
 }
 
 /// Что вышло: предмет и поехало ли за ним то, что просили. `None` — вести никого не просили.
@@ -218,6 +255,8 @@ pub struct SearchErrand {
     name: Option<String>,
     network: Option<Called>,
     followed: Option<Followed>,
+    /// Каким он был в миг просьбы. `None` — путь нужен не только ради него.
+    uncut: Option<Uncut>,
     /// Где он стоит.
     place: Place,
     variant: VariantId,
@@ -293,7 +332,10 @@ impl Craft for Search {
             &asking.settings.objects.searching,
             asking.models,
         )?;
+        let only_for = followed.filter(|own| own.completes.is_some());
+        let uncut = only_for.and_then(|own| Uncut::of(&seen, own.who.clip()));
         let errand = SearchErrand {
+            uncut,
             sought: Sought {
                 source,
                 drawn_at,
@@ -319,6 +361,8 @@ impl Craft for Search {
         let source = errand.sought.source;
         let whose = errand.followed.filter(|own| own.completes.is_some());
         let whose = whose.filter(|own| is_anywhere(document, own.who));
+        // Разрезали — путь доехал бы до одной половины, а вторая осталась бы стоять.
+        let whose = whose.filter(|_| !errand.uncut.is_some_and(|own| own.is_cut(document)));
         let whose = whose.map(|own| ("follower".to_owned(), print_of(&own.who)));
         // Формат или графику, где он стоит, убрали: вести его там больше негде, и заказчик решает, что дальше.
         let place = errand.followed.map(|_| errand.place);

@@ -1,28 +1,34 @@
 //! Бросок на картинку: найти, что под рукой, поставить брошенное и пустить его следом.
 //!
-//! Клип встаёт на таймлайн сразу, а цель под ним могли ещё не разглядеть: тогда бросок ждёт ответа. Место, путь и
-//! привязка дописываются к той же правке, поэтому отменяется всё вместе.
-use super::{
-    EditorApp,
-    object_desk::on_frame,
-    search_desk::{NO_FILE, Quest},
-    surface_desk::surfaces_here,
-};
+//! Клип встаёт на таймлайн сразу. Возле цели его ставит служба [`tracking.attach`](crate::session::services::objects::aim::attach), а путь следом ищет
+//! [`tracking.object.search`](crate::session::services::objects::search). Обе правки дописываются к броску, поэтому отменяется всё вместе. Просят обе сразу, и кадров окна им не
+//! нужно: его можно и свернуть. Под рукой, пока мышь не отпустили, на кадр смотрит само окно, и если цель уже подсвечена, служба берёт её готовой.
+use super::{EditorApp, object_desk::on_frame, surface_desk::surfaces_here};
 use crate::model::simulation::ParticlePreset;
 use crate::{
-    editor::{CommandOutcome, DocumentRevision, EditorCommand},
+    editor::{DocumentChange, EditorCommand},
     engine::{face_finding::FaceFinding, to_media_time},
     library::CreativeEntry,
     model::{
-        clip_style::ClipStyle,
-        ids::{ClipId, EffectId},
+        ids::ClipId,
         mask::{ClueSide, MaskVector},
-        project::{Follower, LaidArea, LinkPolicy, PictureSpot, Project, SourceEdit, TrackFor},
-        settings::FrameSize,
+        project::{LaidArea, LinkPolicy, PictureSpot, SourceEdit},
         time::Time,
-        tracking::{Corners, Outline, WhenHidden},
     },
-    session::services::objects::search::Subject,
+    session::{
+        services::objects::{
+            aim::{
+                attach::{
+                    ATTACH, Aimed, AttachInput, Attached, Dropped, Stance, Wished, spot_among,
+                },
+                beside::Stand,
+                target::Target,
+            },
+            search::{SEARCH, Subject},
+            uncut::Uncut,
+        },
+        works::{PriorEdit, Ticket},
+    },
     state::{
         aim::{Aim, Cargo, FoundFace, Hand},
         client_view::Seat,
@@ -30,65 +36,52 @@ use crate::{
         object_search::{ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
     },
-    workspace::{DropPlace, TrackingSettings},
 };
+use kernel::{ProjectTurn, reasons};
 use media_engine::{
     cutouts::{Clue, Hint, Side},
     faces::FaceOrder,
     facets::Study,
 };
+use protocol::{JobState, Refusal, Value};
 
 const NOTHING_FLAT: &str = "No flat surface here, so it stays where you dropped it.";
-/// Сеть обводит лицо от бровей до подбородка, а титр не должен лечь на лоб и волосы. Доля высоты рамки.
-const FOREHEAD: f32 = 0.35;
+/// Разрезанному клипу путь не доехал бы: он достался бы одной половине.
+pub(super) const WAS_CUT: &str = "The clip was cut while its target was being tracked, so nothing follows it now. Select a part and use Track an object.";
 
-/// Чем кончилось дописывание прежней правки.
-pub(super) struct Completed {
-    /// `None` — отказ, и причина уже на экране.
-    pub outcome: Option<CommandOutcome>,
-    /// Версия, до которой дописанная правка остаётся последней.
-    pub since: DocumentRevision,
-}
-
-/// Что встало в монтаж после броска.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Dropped {
-    Clip(ClipId),
-    /// Эффект на клипе, который уже был.
-    Effect {
-        clip: ClipId,
-        effect: EffectId,
-    },
-}
-
-/// Брошенное, цель которого ещё ищут.
-#[derive(Clone)]
-pub(super) struct Pending {
-    pub(super) dropped: Dropped,
-    pub(super) hand: Hand,
+/// Брошенное, которому ищут цель.
+struct Pending {
+    dropped: Dropped,
+    hand: Hand,
     /// На каком кадре монтажа целились: плеер могли уже увести.
-    pub(super) moment: Time,
-    /// Ревизия, до которой бросок — последняя правка.
-    pub(super) since: DocumentRevision,
+    moment: Time,
     /// Куда бросили: в какой ветке, монтаже, виде и формате. Рука целилась в этот кадр, что бы ни открыли с тех пор.
-    pub(super) seat: Seat,
+    seat: Seat,
     /// На каком ходу выбора бросили.
-    pub(super) asked: ChoiceTurn,
+    asked: ChoiceTurn,
+    /// Правка, которой брошенное встало: к ней допишут остальное.
+    completes: Option<PriorEdit>,
+    /// Каким был клип: разрежут — ждать больше нечего.
+    uncut: Option<Uncut>,
+    /// Что было под рукой, если это успели разглядеть.
+    seen: Option<Target>,
+    project: ProjectTurn,
+    work: Ticket,
+    /// Поиск пути. Его попросили вместе с первой работой, а начнётся он по её итогу.
+    path: Ticket,
 }
 
-/// Предмет, путь которого пора искать.
-pub(super) struct Quarry {
-    pub(super) follower: Follower,
-    pub(super) called: Subject,
-    pub(super) outline: Outline,
-    /// Углы поверхности на картинке, если кладут на неё.
-    pub(super) surface: Option<Corners>,
-    pub(super) when_hidden: WhenHidden,
+/// Что под рукой, по мнению окна.
+enum UnderHand {
+    Seen(Target),
+    Nothing,
+    /// Разглядеть не успели или нечем: пусть смотрит служба.
+    Unknown,
 }
 
 pub(super) struct AimDesk {
     finder: Box<dyn FaceFinding>,
-    pub(super) pending: Option<Pending>,
+    pending: Vec<Pending>,
     /// Последний вопрос о предмете.
     asked: Option<(Pointing, Hint)>,
     /// Проверено ли в этот заход, какие сети лежат на диске.
@@ -99,75 +92,31 @@ impl AimDesk {
     pub(super) fn new(finder: Box<dyn FaceFinding>) -> Self {
         Self {
             finder,
-            pending: None,
+            pending: Vec::new(),
             asked: None,
             knows_networks: false,
         }
     }
 
+    /// Другой проект: прежние работы ядро остановило само.
     pub(super) fn forget_project(&mut self) {
-        self.pending = None;
-    }
-}
-
-/// За чем поедет брошенное.
-struct Goal {
-    called: Subject,
-    outline: Outline,
-    /// Углы поверхности на картинке, если кладут на неё.
-    surface: Option<Corners>,
-    /// Где цель на кадре проекта и как встать рядом. На поверхность клип ложится сам.
-    beside: Option<Beside>,
-}
-
-#[derive(Clone, Copy)]
-struct Beside {
-    target: Bounds,
-    place: DropPlace,
-    /// Просвет до титра в долях его высоты.
-    gap: f32,
-    /// Во сколько раз клип больше лица, которое закрывает. `None` — цель не лицо, закрывать её не надо.
-    cover: Option<f32>,
-}
-
-/// Прямоугольник в пикселях проекта от середины кадра.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Bounds {
-    first: MaskVector,
-    last: MaskVector,
-}
-
-impl Bounds {
-    /// `None` — точек нет.
-    fn around(points: impl IntoIterator<Item = MaskVector>) -> Option<Self> {
-        points.into_iter().fold(None, |known, at| {
-            let known = known.unwrap_or(Self {
-                first: at,
-                last: at,
-            });
-            Some(Self {
-                first: MaskVector::new(known.first.x.min(at.x), known.first.y.min(at.y)),
-                last: MaskVector::new(known.last.x.max(at.x), known.last.y.max(at.y)),
-            })
-        })
+        self.pending.clear();
     }
 
-    fn middle(self) -> MaskVector {
-        self.first.plus(self.last).times(0.5)
-    }
-
-    fn size(self) -> MaskVector {
-        self.last.minus(self.first)
+    /// Всему ли брошенному уже нашли место.
+    #[cfg(test)]
+    pub(super) const fn is_settled(&self) -> bool {
+        self.pending.is_empty()
     }
 }
 
 impl EditorApp {
-    /// Занят ли кадр броском: тогда маски и слежение его не трогают.
+    /// Занят ли кадр рукой с плиткой: тогда маски и слежение его не трогают.
     pub(super) const fn is_aiming(&self) -> bool {
-        self.aim.pending.is_some() || self.state.aim.hand().is_some()
+        self.state.aim.hand().is_some()
     }
 
-    /// Раз в кадр: ищет цели под рукой, ставит брошенное и пускает его следом.
+    /// Раз в кадр: ищет цели под рукой, ставит брошенное и следит, как его устраивают.
     pub(super) fn follow_aim(&mut self) {
         let settings = &self.workspace.settings().tracking;
         self.state.aim.prefers_surfaces = settings.prefers_surfaces;
@@ -177,39 +126,12 @@ impl EditorApp {
                 Cargo::Text(_) | Cargo::Picture(_) => self.drop_clip(hand),
             }
         }
-        let seat = self.aim.pending.as_ref().map(|pending| pending.seat);
-        let document = match self
-            .controller
-            .read_from(seat.unwrap_or_else(|| self.controller.seat()))
-        {
-            Ok(document) => document,
-            Err(_) => {
-                // Ветку, вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
-                self.aim.pending = None;
-                return;
-            }
-        };
-        // Бросок отменили раньше, чем нашли цель.
-        let is_alive = |pending: &Pending| match pending.dropped {
-            Dropped::Clip(clip) => document.clip(clip).is_some(),
-            Dropped::Effect { clip, effect } => document
-                .clip(clip)
-                .is_some_and(|clip| clip.effects().instance(effect).is_some()),
-        };
-        if !self.aim.pending.as_ref().is_none_or(is_alive) {
-            self.aim.pending = None;
-        }
-        let wish = match (&self.aim.pending, self.state.aim.hand()) {
-            (Some(pending), _) => Some((pending.moment, pending.hand)),
-            // Под едущим плеером картинка всё время новая.
-            (None, Some(hand)) if !self.state.player.is_playing() => {
-                Some((self.shown_moment(), hand))
-            }
-            (None, _) => None,
-        };
-        let spot = wish.and_then(|(moment, hand)| self.spot_under(&document, moment, &hand));
-        let (Some((_, hand)), Some(spot)) = (wish, spot) else {
-            self.aim.pending = None;
+        self.follow_drops();
+        // Под едущим плеером картинка всё время новая.
+        let hand = self.state.aim.hand();
+        let hand = hand.filter(|_| !self.state.player.is_playing());
+        let spot = hand.and_then(|hand| self.spot_under(&hand));
+        let (Some(hand), Some(spot)) = (hand, spot) else {
             self.aim.finder.look(None);
             self.aim.asked = None;
             self.aim.knows_networks = false;
@@ -232,42 +154,21 @@ impl EditorApp {
             Aim::Surface => self.look_for_surface(&spot, hand.at),
             Aim::Nothing => {}
         }
-        if let Some(pending) = self.aim.pending.clone()
-            && !self.controller.gesture_active()
-            // Из другого монтажа брошенного не видно: оно подождёт возвращения.
-            && self.controller.seat().sees_montage_of(pending.seat)
-        {
-            match pending.dropped {
-                Dropped::Clip(clip) => self.settle(clip, &pending, &spot),
-                Dropped::Effect { clip, effect } => {
-                    self.settle_effect(clip, effect, &pending, &spot);
-                }
-            }
-        }
     }
 
-    /// Картинка, на которой ищут цель.
-    fn spot_under(&self, document: &Project, moment: Time, hand: &Hand) -> Option<PictureSpot> {
-        let dropped = self.aim.pending.as_ref().map(|pending| pending.dropped);
+    /// Картинка, на которой ищут цель, пока плитку несут.
+    fn spot_under(&self, hand: &Hand) -> Option<PictureSpot> {
+        let document = self.controller.document();
+        let knowledge = self.controller.knowledge();
+        let under = (self.shown_moment(), hand.at);
         if matches!(hand.cargo, Cargo::Effect(_)) {
             // Эффект меняет тот самый клип, что под рукой, даже если искать на нём нечего.
-            let clip = match dropped {
-                Some(Dropped::Effect { clip, .. }) => Some(clip),
-                _ => document.picture_under(moment, hand.at, self.controller.knowledge()),
-            }?;
+            let clip = document.picture_under(under.0, hand.at, knowledge)?;
             let is_moving = document.is_trackable(document.clip(clip)?);
-            return document
-                .own_picture(clip, moment, self.controller.knowledge())
-                .filter(|_| is_moving);
+            let spot = document.own_picture(clip, under.0, knowledge);
+            return spot.filter(|_| is_moving);
         }
-        let mut spots = document.pictures_shown(moment, self.controller.knowledge());
-        // Только что брошенное лежит выше всех, но целились не в него.
-        spots.retain(|spot| Some(Dropped::Clip(spot.clip)) != dropped);
-        // Мимо всех картинок — верхняя: лица на ней видно и издалека.
-        let under = spots
-            .iter()
-            .position(|spot| spot.on_picture(hand.at).is_some());
-        (!spots.is_empty()).then(|| spots.swap_remove(under.unwrap_or(0)))
+        spot_among(document, under, knowledge, None)
     }
 
     fn look_for_faces(&mut self, spot: &PictureSpot) {
@@ -333,20 +234,13 @@ impl EditorApp {
         if answer.hint != hint || search.has_answer_about(asked) {
             return;
         }
-        // Стена и небо тоже получают силуэт, но целятся не в них.
-        let settings = &self.workspace.settings().tracking;
-        let is_thing = |number: usize| {
-            let silhouette = &answer.found[number].silhouette;
-            let sides = silhouette.extent().zip(silhouette.bounds());
-            sides.is_some_and(|(extent, sides)| !settings.is_background(extent.area, sides))
-        };
-        let things: Vec<usize> = (0..answer.found.len()).filter(|it| is_thing(*it)).collect();
-        let likely = things.iter().rposition(|it| *it <= answer.likely);
-        let found = things.iter().map(|it| on_frame(&answer.found[*it], spot));
+        let what_is_wall = self.workspace.settings().tracking.aiming().background;
+        let (things, likely) = what_is_wall.things_of(&answer);
+        let found = things.into_iter().map(|own| on_frame(own, spot));
         search.answer(Some(ObjectsHere {
             asked,
             found: found.collect(),
-            likely: likely.unwrap_or(0),
+            likely,
         }));
     }
 
@@ -397,7 +291,6 @@ impl EditorApp {
                 done.map_or_else(Vec::new, |done| done.change().placed_clips())
             }
         };
-        let since = self.controller.revision();
         let placed = self.controller.document().sole_subject(&placed);
         let Some(clip) = placed.map(|clip| clip.id()) else {
             return;
@@ -412,8 +305,7 @@ impl EditorApp {
             return;
         }
         let share = self.workspace.settings().tracking.dropped_size();
-        let seat = self.controller.seat();
-        let since = self.stand(clip, (since, seat), moment, |area| Stand {
+        self.stand(clip, moment, |area| Stand {
             middle: hand.at,
             scale: if matches!(hand.cargo, Cargo::Picture(_)) {
                 share
@@ -422,221 +314,245 @@ impl EditorApp {
             },
             area,
         });
-        if hand.aim == Aim::Nothing {
+        self.attach(Dropped::Clip(clip), hand, moment);
+    }
+
+    /// Ставит только что брошенный клип под руку, дописывая последнюю правку.
+    fn stand(&mut self, clip: ClipId, at: Time, stand: impl FnOnce(LaidArea) -> Stand) {
+        let document = self.controller.document();
+        let style = document.clip(clip).map(|it| it.style().clone());
+        let (Some(area), Some(style)) = (self.laid_area(clip, at), style) else {
             return;
-        }
-        self.wait_for_target(Pending {
-            dropped: Dropped::Clip(clip),
+        };
+        let edits = Stand::of(&style, area, stand).edits_since(&style);
+        let command = EditorCommand::EditClipStyle { clip, edits };
+        let (since, seat) = (self.controller.revision(), self.controller.seat());
+        self.complete_command(since, seat, command);
+    }
+
+    /// Просит устроить брошенное: поставить возле цели и повести за ней. Оно уже стоит, и это последняя правка окна.
+    pub(super) fn attach(&mut self, dropped: Dropped, hand: Hand, moment: Time) {
+        let Some(to) = wished(&dropped, hand.aim) else {
+            return;
+        };
+        let seat = self.controller.seat();
+        let document = self.controller.document();
+        let under = (moment, hand.at);
+        let spot = dropped.spot_under(document, under, self.controller.knowledge());
+        let uncut = Uncut::of(document, dropped.clip());
+        let seen = spot.map_or(UnderHand::Nothing, |spot| self.under_hand(&spot, &hand, to));
+        let seen = match seen {
+            UnderHand::Seen(target) => Some(target),
+            UnderHand::Unknown => None,
+            UnderHand::Nothing => {
+                self.tell_nothing_here(to);
+                return;
+            }
+        };
+        let completes = self.controller.own_edit(self.controller.revision());
+        let asked = self.turn_of_request();
+        let request = Aimed {
+            dropped,
+            at: moment,
+            point: hand.at,
+            to,
+            seen,
+            stance: Some(stance_of(hand.cargo)),
+            completes,
+        };
+        let (work, path) = self.ask_to_attach(seat, &request);
+        self.aim.pending.push(Pending {
+            dropped,
             hand,
             moment,
-            since,
             seat,
-            asked: self.turn_of_request(),
+            asked,
+            completes,
+            uncut,
+            seen,
+            project: self.controller.project_turn(),
+            work,
+            path,
         });
     }
 
-    /// Бросок ждёт, пока о его точке всё узнают.
-    pub(super) fn wait_for_target(&mut self, pending: Pending) {
+    /// Обе просьбы сразу: вторая начнётся по итогу первой, даже если окно к тому мигу свернут.
+    fn ask_to_attach(&self, seat: Seat, request: &Aimed) -> (Ticket, Ticket) {
+        let input = AttachInput::of((seat.variant, seat.place), request);
+        let work = self.controller.order(ATTACH, &input);
+        let next = |told: &Value| Attached::of(told)?.search;
+        let path = self.controller.order_with_result_of(&work, SEARCH, next);
+        (work, path)
+    }
+
+    /// Что из подсвеченного берёт рука. Выбор колесом при ней: предмет берут тот, что светился.
+    fn under_hand(&mut self, spot: &PictureSpot, hand: &Hand, to: Wished) -> UnderHand {
+        let asked = self.turn_of_request();
         let aim = &mut self.state.aim;
-        let hand = Pointing {
-            at: pending.hand.at,
+        let seen = |target: Option<Target>| target.map_or(UnderHand::Nothing, UnderHand::Seen);
+        if to == Wished::Surface {
+            aim.surfaces.pick(hand.at);
+            return aim
+                .surfaces
+                .take_picked()
+                .map_or(UnderHand::Unknown, |surface| {
+                    seen(surface.map(|surface| Target {
+                        subject: Subject::Surface,
+                        on_picture: surface.on_picture,
+                        reading: None,
+                    }))
+                });
+        }
+        if aim.faces_phase != SurfacePhase::Ready {
+            return UnderHand::Unknown;
+        }
+        if let Some(face) = aim.face_at(hand.at) {
+            return UnderHand::Seen(Target {
+                subject: Subject::Face,
+                on_picture: face.on_picture,
+                reading: None,
+            });
+        }
+        if to == Wished::Face {
+            return UnderHand::Nothing;
+        }
+        let pointing = Pointing {
+            at: hand.at,
             side: ClueSide::Object,
         };
-        aim.objects.pick(hand, pending.asked);
-        aim.surfaces.pick(pending.hand.at);
-        self.aim.pending = Some(pending);
+        aim.objects.pick(pointing, asked);
+        let shown = aim.objects.current().cloned();
+        match (aim.objects.take_picked(), shown) {
+            (None, _) => UnderHand::Unknown,
+            (Some(PickedObject::Point(..)), Some(object)) => {
+                let outline = object.outline.iter().flatten().copied();
+                seen(Target::outlined(spot, outline, object.reading))
+            }
+            _ => UnderHand::Nothing,
+        }
     }
 
-    /// Ставит клип на кадр места `seat`, дописывая последнюю правку. Отдаёт ревизию, до которой она последняя.
-    fn stand(
-        &mut self,
-        clip: ClipId,
-        (since, seat): (DocumentRevision, Seat),
-        at: Time,
-        stand: impl FnOnce(LaidArea) -> Stand,
-    ) -> DocumentRevision {
-        let Ok(document) = self.controller.read_from(seat) else {
-            return since;
-        };
-        let style = document.clip(clip).map(|it| it.style().clone());
-        let area = self.laid_area_in(&document, clip, at);
-        let (Some(area), Some(style)) = (area, style) else {
-            return since;
-        };
-        // Шаблон приходит уже нужного размера, поэтому рост считают от того, какой клип есть.
-        let own = style.scale / 100.0;
-        let seen = LaidArea {
-            center: area.center.times(own),
-            size: area.size.times(own),
-        };
-        let edits = stand(seen).worn_by(style.clone()).edits_since(&style);
-        let command = EditorCommand::EditClipStyle { clip, edits };
-        self.complete(since, seat, command).since
+    /// Смотрит, как устраивают брошенное. Правит документ служба, а окно показывает вышедшее и ждёт путь.
+    fn follow_drops(&mut self) {
+        for own in std::mem::take(&mut self.aim.pending) {
+            if own.project != self.controller.project_turn() {
+                continue;
+            }
+            match self.controller.work_state(&own.work) {
+                JobState::Done { result } => self.show_attached(own, result.as_ref()),
+                JobState::Failed { refusal } => self.tell_unattached(&own, &refusal),
+                JobState::Outdated => self.attach_again(own),
+                JobState::Cancelled => {}
+                _ => self.aim.pending.push(own),
+            }
+        }
     }
 
-    /// Дописывает правку, сделанную в месте `seat` к версии `since`.
-    pub(super) fn complete(
-        &mut self,
-        since: DocumentRevision,
-        seat: Seat,
-        command: EditorCommand,
-    ) -> Completed {
-        let was_last = self.controller.revision() == since;
-        let outcome = self.complete_command(since, seat, command);
-        // Если между ними была чужая правка, эта уже сама по себе и чужую за собой не тянет.
-        let since = if was_last {
-            self.controller.revision()
+    /// Пока искали, картинку под точкой подвинули или брошенное убрали. Оно на месте — ищут заново.
+    fn attach_again(&mut self, own: Pending) {
+        self.follow_others();
+        let Ok(document) = self.controller.read_from(own.seat) else {
+            // Ветку, вид или формат, в который бросили, убрали: кадра, где искать, больше нет.
+            return;
+        };
+        if !own.dropped.is_here(&document) {
+            return;
+        }
+        if own.uncut.is_some_and(|uncut| uncut.is_cut(&document)) {
+            self.state.notify(WAS_CUT);
+            return;
+        }
+        let request = Aimed {
+            dropped: own.dropped,
+            at: own.moment,
+            point: own.hand.at,
+            to: wished(&own.dropped, own.hand.aim).unwrap_or_default(),
+            seen: own.seen,
+            stance: Some(stance_of(own.hand.cargo)),
+            completes: own.completes,
+        };
+        let (work, path) = self.ask_to_attach(own.seat, &request);
+        self.aim.pending.push(Pending { work, path, ..own });
+    }
+
+    fn show_attached(&mut self, own: Pending, told: Option<&Value>) {
+        self.follow_others();
+        let Some(attached) = told.and_then(Attached::of) else {
+            return;
+        };
+        if let (Subject::Object, Some(mask)) = (attached.found, attached.mask()) {
+            let clip = own.dropped.clip();
+            // Смотреть могли уйти в другую ветку, а поставленное — сразу отменить.
+            let is_here = self.controller.seat().sees_montage_of(own.seat)
+                && self.controller.document().clip(clip).is_some();
+            if is_here {
+                // Предмет обычно поправляют, и ручки его маски открыты сразу. Овал на лице поправлять нечего: выбранным остаётся сам эффект.
+                self.answering(own.asked, |app| {
+                    app.follow_change(&DocumentChange::MaskAdded { clip, mask });
+                });
+            }
+        }
+        let Some(search) = &attached.search else {
+            return;
+        };
+        let document = self.controller.read_near(own.seat);
+        let is_cut = document.is_ok_and(|document| {
+            let uncut = own.uncut;
+            uncut.is_some_and(|uncut| uncut.is_cut(&document))
+        });
+        if is_cut {
+            // Разрезать успели между двумя работами, и поиск целого клипа уже не застал.
+            self.controller.stop_work(&own.path);
+            self.state.notify(WAS_CUT);
+            return;
+        }
+        self.await_path(search, own.path, (own.seat, own.asked, own.uncut));
+    }
+
+    /// Устроить не вышло, и брошенное осталось там, где его отпустили.
+    fn tell_unattached(&mut self, own: &Pending, refusal: &Refusal) {
+        let to = wished(&own.dropped, own.hand.aim).unwrap_or_default();
+        let reason = refusal.reason.as_deref();
+        let is_plain = [
+            reasons::TRACKING_NOTHING_HERE,
+            reasons::TRACKING_SURFACES_ABSENT,
+            reasons::MASKS_MODEL_ABSENT,
+        ];
+        if reason.is_some_and(|reason| is_plain.contains(&reason)) {
+            // Чего не хватало, подсказка говорила, ещё пока плитку несли.
+            self.tell_nothing_here(to);
         } else {
-            since
-        };
-        Completed { outcome, since }
+            self.state.notify(self.controller.refusal_text(refusal));
+        }
     }
 
-    /// Решает судьбу брошенного, когда о его месте всё известно.
-    fn settle(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot) {
-        let goal = match pending.hand.aim {
-            Aim::Nothing => Some(None),
-            Aim::Surface => self.surface_goal(spot),
-            Aim::Things => self.thing_goal(spot, pending.hand.at),
-        };
-        // Ответа ещё нет.
-        let Some(goal) = goal else { return };
-        self.aim.pending = None;
-        if let Some(goal) = goal {
-            self.follow_goal(clip, pending, spot, goal);
-        } else if pending.hand.aim == Aim::Surface {
+    /// Мимо лица и предмета бросают и нарочно, а поверхность просят отдельно.
+    fn tell_nothing_here(&mut self, to: Wished) {
+        if to == Wished::Surface {
             self.state.notify(NOTHING_FLAT);
         }
     }
+}
 
-    /// Снаружи `None` — ответа ещё ждут, внутри — под рукой ничего нет.
-    fn surface_goal(&mut self, spot: &PictureSpot) -> Option<Option<Goal>> {
-        let search = &mut self.state.aim.surfaces;
-        if matches!(search.phase, SurfacePhase::Off | SurfacePhase::Failed) {
-            return Some(None);
-        }
-        let surface = search.take_picked()?;
-        Some(surface.and_then(|surface| {
-            Some(Goal {
-                called: Subject::Surface,
-                outline: spot.outline_of(surface.on_picture)?,
-                surface: Some(surface.on_picture),
-                beside: None,
-            })
-        }))
+/// Чего хотел человек. `None` — брошенное просто встаёт на место.
+fn wished(dropped: &Dropped, aim: Aim) -> Option<Wished> {
+    match (aim, dropped) {
+        (Aim::Nothing, _) => None,
+        (Aim::Things, _) => Some(Wished::Thing),
+        (Aim::Surface, Dropped::Clip(_)) => Some(Wished::Surface),
+        // Эффект на поверхность не кладут.
+        (Aim::Surface, Dropped::Effect { .. }) => Some(Wished::Face),
     }
+}
 
-    fn thing_goal(&mut self, spot: &PictureSpot, at: MaskVector) -> Option<Option<Goal>> {
-        let settings: &TrackingSettings = &self.workspace.settings().tracking;
-        let (on_face, on_object) = (settings.title_on_face, settings.title_on_object);
-        let (gap, cover) = (settings.gap(), settings.cover());
-        let aim = &mut self.state.aim;
-        if matches!(aim.faces_phase, SurfacePhase::Looking { .. }) {
-            return None;
-        }
-        if let Some(face) = aim.face_at(at) {
-            let mut target = Bounds::around(face.on_frame.0)?;
-            target.first.y -= target.size().y * FOREHEAD;
-            let outline = spot.outline_of(face.on_picture);
-            return Some(outline.map(|outline| Goal {
-                called: Subject::Face,
-                outline,
-                surface: None,
-                beside: Some(Beside {
-                    target,
-                    place: on_face,
-                    gap,
-                    cover: Some(cover),
-                }),
-            }));
-        }
-        let search = &mut aim.objects;
-        if matches!(search.phase, SurfacePhase::Off | SurfacePhase::Failed) {
-            return Some(None);
-        }
-        let shown = search.current().cloned();
-        let picked = search.take_picked()?;
-        let object = shown.filter(|_| matches!(picked, PickedObject::Point(..)));
-        Some(object.and_then(|object| {
-            let points = || object.outline.iter().flatten().copied();
-            let shares = points().map(|point| spot.share_near(point));
-            let shares = Bounds::around(shares.map(|[x, y]| MaskVector::new(x, y)))?;
-            let (first, size) = (shares.first, shares.size());
-            let on_picture = spot.corners_of([first.x, first.y], [size.x, size.y]);
-            Some(Goal {
-                called: Subject::Object,
-                outline: spot.outline_of(on_picture)?,
-                surface: None,
-                beside: Some(Beside {
-                    target: Bounds::around(points())?,
-                    place: on_object,
-                    gap,
-                    cover: None,
-                }),
-            })
-        }))
-    }
-
-    /// Ставит брошенное рядом с целью и заказывает её путь.
-    fn follow_goal(&mut self, clip: ClipId, pending: &Pending, spot: &PictureSpot, goal: Goal) {
-        let mut since = pending.since;
-        // Фигура остаётся там, куда её бросили: ею обводят и закрывают. Титр у лица встаёт рядом.
-        let keeps_place = matches!(
-            pending.hand.cargo,
-            Cargo::Text(
-                CreativeEntry::Shape(_) | CreativeEntry::Particles(_) | CreativeEntry::World(_)
-            )
-        );
-        if let Some(beside) = goal.beside.filter(|_| !keeps_place) {
-            let Ok(document) = self.controller.read_from(pending.seat) else {
-                return;
-            };
-            let frame = document.settings().frame_size();
-            since = self.stand(clip, (since, pending.seat), pending.moment, |area| {
-                if matches!(pending.hand.cargo, Cargo::Picture(_)) {
-                    picture_over(beside, area, pending.hand.at)
-                } else {
-                    title_beside(beside, area, pending.hand.at, frame)
-                }
-            });
-        }
-        let quarry = Quarry {
-            follower: Follower::Clip(clip),
-            called: goal.called,
-            outline: goal.outline,
-            surface: goal.surface,
-            when_hidden: WhenHidden::default(),
-        };
-        self.chase(quarry, spot, pending, since);
-    }
-
-    /// Заказывает путь предмета, на который бросили `pending`. Найденное допишется к правке `since`.
-    pub(super) fn chase(
-        &mut self,
-        quarry: Quarry,
-        spot: &PictureSpot,
-        pending: &Pending,
-        since: DocumentRevision,
-    ) {
-        let Ok(document) = self.controller.read_from(pending.seat) else {
-            return;
-        };
-        let subject = TrackFor::Follower(quarry.follower);
-        let Some(place) = document.place_on(subject, spot, quarry.outline) else {
-            self.state.notify(NO_FILE);
-            return;
-        };
-        self.search(Quest {
-            subject,
-            seen_from: pending.seat,
-            at: pending.moment,
-            place,
-            called: quarry.called,
-            surface: quarry.surface,
-            dropped_at: Some(since),
-            when_hidden: quarry.when_hidden,
-            asked: pending.asked,
-        });
+/// Фигура остаётся там, куда её бросили: ею обводят и закрывают. Титр у лица встаёт рядом, картинка — поверх.
+fn stance_of(cargo: Cargo) -> Stance {
+    match cargo {
+        Cargo::Text(
+            CreativeEntry::Shape(_) | CreativeEntry::Particles(_) | CreativeEntry::World(_),
+        ) => Stance::Stays,
+        Cargo::Text(_) | Cargo::Effect(_) => Stance::Beside,
+        Cargo::Picture(_) => Stance::Over,
     }
 }
 
@@ -647,80 +563,6 @@ fn phase_of(study: &Study) -> SurfacePhase {
         Study::Ready => SurfacePhase::Ready,
         // Почему — движок уже записал.
         Study::Failed(_) => SurfacePhase::Failed,
-    }
-}
-
-/// Где и каким встанет клип, который своим нынешним размером занимает `area`.
-struct Stand {
-    middle: MaskVector,
-    /// Во сколько раз он станет больше.
-    scale: f32,
-    area: LaidArea,
-}
-
-impl Stand {
-    fn worn_by(&self, mut style: ClipStyle) -> ClipStyle {
-        let own = style.scale / 100.0;
-        style.grow(self.scale);
-        // Точка вращения бывает не посередине клипа: куда встала середина, знает сам вид.
-        let landed = style.on_frame(self.area.center.times(1.0 / own));
-        let shift = self.middle.minus(landed);
-        style.pos_x += shift.x;
-        style.pos_y += shift.y;
-        style
-    }
-}
-
-/// Титр возле цели. Над ней не помещается — встаёт под ней, а совсем за край кадра не уходит.
-fn title_beside(beside: Beside, area: LaidArea, dropped: MaskVector, frame: FrameSize) -> Stand {
-    let Bounds { first, last } = beside.target;
-    let half = area.size.times(0.5);
-    let away = half.y + area.size.y * beside.gap;
-    let edge = MaskVector::new(frame.width() as f32 / 2.0, frame.height() as f32 / 2.0);
-    let middle = beside.target.middle().x;
-    let above = MaskVector::new(middle, first.y - away);
-    let below = MaskVector::new(middle, last.y + away);
-    let fits = |at: MaskVector| at.y.abs() + half.y <= edge.y;
-    let wanted = match beside.place {
-        DropPlace::Dropped => dropped,
-        DropPlace::Above if fits(above) || !fits(below) => above,
-        DropPlace::Below if fits(below) || !fits(above) => below,
-        DropPlace::Above => below,
-        DropPlace::Below => above,
-    };
-    let kept = |at: f32, half: f32, edge: f32| {
-        let room = (edge - half).max(0.0);
-        at.clamp(-room, room)
-    };
-    let middle = match beside.place {
-        DropPlace::Dropped => wanted,
-        DropPlace::Above | DropPlace::Below => MaskVector::new(
-            kept(wanted.x, half.x, edge.x),
-            kept(wanted.y, half.y, edge.y),
-        ),
-    };
-    Stand {
-        middle,
-        scale: 1.0,
-        area,
-    }
-}
-
-/// Картинка на лице закрывает его, а на предмете ложится там, где отпустили, и не больше самого предмета.
-fn picture_over(beside: Beside, area: LaidArea, dropped: MaskVector) -> Stand {
-    let target = beside.target.size();
-    let ratios = [
-        target.x / area.size.x.max(1.0),
-        target.y / area.size.y.max(1.0),
-    ];
-    let (middle, scale) = match beside.cover {
-        Some(cover) => (beside.target.middle(), ratios[0].max(ratios[1]) * cover),
-        None => (dropped, ratios[0].min(ratios[1])),
-    };
-    Stand {
-        middle,
-        scale,
-        area,
     }
 }
 

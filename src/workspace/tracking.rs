@@ -1,8 +1,17 @@
 //! Как искать предметы: раздел `[tracking]` файла настроек.
-use crate::{preferences::described::described, session::services::objects::networks::Searching};
+use crate::{
+    model::tracking::WhenHidden,
+    preferences::described::described,
+    session::services::objects::{
+        aim::{Aiming, target::Background},
+        networks::Searching,
+    },
+};
 use media_engine::tracking::LookPace;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU32, ops::RangeInclusive};
+
+pub use crate::session::services::objects::aim::beside::DropPlace;
 
 described! {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,16 +77,6 @@ pub enum HiddenFace {
     Fade,
 }
 
-/// Где встаёт титр, брошенный на картинку.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DropPlace {
-    /// Там, где его отпустили.
-    Dropped,
-    Above,
-    Below,
-}
-
 /// Когда нейросеть помогает обычному трекеру. Чем чаще, тем дольше ждать.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -111,33 +110,26 @@ impl TrackingSettings {
         share(self.face_confidence, &Self::CONFIDENCES)
     }
 
-    /// Фон ли это. `area` — доля картинки, `sides` — левый, верхний, правый и нижний край в её долях.
-    pub fn is_background(&self, area: f64, sides: [f32; 4]) -> bool {
-        /// Так близко к краю картинки очертания уже считаются доходящими до него: сеть недотягивает на клетку-другую.
-        const NEAR_EDGE: f32 = 0.015;
-        let [left, top, right, bottom] = sides;
-        let low = [left, top].map(|side| side <= NEAR_EDGE);
-        let high = [right, bottom].map(|side| side >= 1.0 - NEAR_EDGE);
-        let touched = low.into_iter().chain(high).filter(|it| *it).count();
-        // Человек крупным планом тоже доходит до низа и до обоих боков, а до верха вместе с ними — только фон.
-        let surrounds = low[1] && touched >= 3;
-        let is_huge = area > f64::from(share(self.background_from, &Self::BACKGROUNDS));
-        self.skips_background && (is_huge || surrounds)
-    }
-
-    /// Мягкость края эффекта в долях ширины лица.
-    pub fn feather(&self) -> f32 {
-        share(self.face_feather, &Self::FEATHERS)
-    }
-
-    /// Просвет до титра в долях его высоты.
-    pub fn gap(&self) -> f32 {
-        share(self.title_gap, &Self::GAPS)
-    }
-
-    /// Во сколько раз клип больше лица, которое закрывает.
-    pub fn cover(&self) -> f32 {
-        share(self.face_cover, &Self::COVERS)
+    /// Как целиться: это нужно и подсветке под рукой, и службам.
+    pub fn aiming(&self) -> Aiming {
+        Aiming {
+            least_sure_face: self.least_sure_face(),
+            surfaces: self.surfaces.clone(),
+            background: Background {
+                is_skipped: self.skips_background,
+                from: share(self.background_from, &Self::BACKGROUNDS),
+            },
+            beside_face: self.title_on_face,
+            beside_object: self.title_on_object,
+            gap: share(self.title_gap, &Self::GAPS),
+            cover: share(self.face_cover, &Self::COVERS),
+            feather: share(self.face_feather, &Self::FEATHERS),
+            hidden_face: match self.effect_on_hidden_face {
+                HiddenFace::Keep => WhenHidden::Continue,
+                HiddenFace::Wait => WhenHidden::Wait,
+                HiddenFace::Fade => WhenHidden::Fade,
+            },
+        }
     }
 
     /// Во сколько раз уменьшить картинку, брошенную мимо цели.
@@ -218,19 +210,37 @@ mod tests {
     fn walls_are_background_and_people_are_not() {
         let settings = TrackingSettings::default();
         // Стена слева от человека: сверху донизу и до левого края, но это лишь треть картинки.
-        assert!(settings.is_background(0.33, [0.004, 0.004, 0.5, 0.996]));
-        assert!(settings.is_background(0.7, [0.1, 0.1, 0.9, 0.9]));
-        let close_up = [0.0, 0.2, 1.0, 1.0];
-        assert!(!settings.is_background(0.5, close_up));
         assert!(
-            !settings.is_background(0.2, [0.0, 0.0, 0.3, 0.8]),
+            settings
+                .aiming()
+                .background
+                .is_it(0.33, [0.004, 0.004, 0.5, 0.996])
+        );
+        assert!(
+            settings
+                .aiming()
+                .background
+                .is_it(0.7, [0.1, 0.1, 0.9, 0.9])
+        );
+        let close_up = [0.0, 0.2, 1.0, 1.0];
+        assert!(!settings.aiming().background.is_it(0.5, close_up));
+        assert!(
+            !settings
+                .aiming()
+                .background
+                .is_it(0.2, [0.0, 0.0, 0.3, 0.8]),
             "вещь в углу"
         );
         let everything = TrackingSettings {
             skips_background: false,
             ..settings
         };
-        assert!(!everything.is_background(0.9, [0.0, 0.0, 1.0, 1.0]));
+        assert!(
+            !everything
+                .aiming()
+                .background
+                .is_it(0.9, [0.0, 0.0, 1.0, 1.0])
+        );
     }
 
     #[test]
@@ -241,11 +251,11 @@ mod tests {
         assert!(settings.least_sure_face() >= 0.3);
         let small = [0.4, 0.4, 0.5, 0.5];
         assert!(
-            !settings.is_background(0.01, small),
+            !settings.aiming().background.is_it(0.01, small),
             "мелочь остаётся предметом"
         );
         assert!((settings.dropped_size() - 1.0).abs() < 1e-6);
-        assert!(settings.cover() >= 0.5);
+        assert!(settings.aiming().cover >= 0.5);
     }
 
     #[test]

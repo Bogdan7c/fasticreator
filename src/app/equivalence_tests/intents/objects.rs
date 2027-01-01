@@ -1,13 +1,19 @@
 //! Предметы на картинке: рука щёлкает по поверхности, программа называет её углы.
 use super::*;
-use crate::app::equivalence_tests::start::{CAR, STREET, WORDS, id};
-use crate::{engine::mask_making::fake::MakingProgress, state::object_search::CutoutView};
+use crate::app::{
+    aim_desk::tests::{ON_FACE, drop_tile},
+    equivalence_tests::start::{CAR, STREET, WORDS, id},
+};
+use crate::{
+    engine::mask_making::fake::MakingProgress, library::LibraryTab,
+    state::object_search::CutoutView,
+};
 use media_engine::error::EngineError;
 use model_store::Presence;
 use protocol::VariantId;
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &LOST_CAR, &FORGOTTEN_CAR, &CUT_AGAIN];
+pub(super) const ALL: &[&Intent] = &[&ON_LABEL, &ON_A_FACE, &LOST_CAR, &FORGOTTEN_CAR, &CUT_AGAIN];
 
 /// Этикетка вокруг середины картинки. Числа — доли двойки: у руки и у программы они совпадают до бита.
 const LABEL: [[f64; 2]; 4] = [
@@ -52,6 +58,48 @@ const ON_LABEL: Intent = Intent {
             "attach": { "who": { "clip": id(start.title) }, "at": "2s" },
         });
         speaker.work("tracking.object.search", input).map(drop)
+    },
+    ends: DONE,
+};
+
+/// Размытие бросают на лицо: оно встаёт сразу, его ограничивает овал, и за лицом оно едет. Отменяется всё вместе. У программы это три просьбы, и каждая следующая дописывает прежнюю.
+const ON_A_FACE: Intent = Intent {
+    name: "размытие на лице",
+    covers: &["tracking.attach"],
+    start: Start::with_street,
+    hand: |window, _| {
+        window.app().puts_model("edgetam", Presence::Ready);
+        window.app().state.library.select_tab(LibraryTab::Effects);
+        playhead_at_second(window, 3);
+        drop_tile(window, "Gaussian blur", ON_FACE, Modifiers::NONE);
+        wait_until(window, "за лицом едут", |window| {
+            let mut objects = window.app().document().tracked_objects().iter();
+            objects.next().is_some()
+        });
+    },
+    program: |speaker, start| {
+        let street = start.clip_of_street();
+        let kind = json!({ "named": { "name": "gaussian_blur" } });
+        let blur = ("effect.add", json!({ "clip": id(street), "kind": kind }));
+        // Номера раздаёт проект, и на таком же проекте выйдет тот же.
+        let after = start.after(std::slice::from_ref(&blur));
+        let effects = after.clip(street).expect("видео").effects().instances();
+        let effect = effects.last().expect("размытие").id();
+        ask(speaker, blur.0, blur.1)?;
+        let main = |own: &protocol::Variant| own.id == VariantId::MAIN;
+        let placed = speaker.variants().into_iter().find(main).expect("ветка");
+        let [x, y] = ON_FACE;
+        let input = json!({
+            "clip": id(street),
+            "effect": format!("effect:{}", effect.value()),
+            "at": "3s",
+            "point": { "x": x, "y": y },
+            "completes": placed.revision,
+        });
+        let told = speaker.work("tracking.attach", input)?.remove(0);
+        let mut search = told["search"].clone();
+        search["attach"]["completes"] = told["revision"].clone();
+        speaker.work("tracking.object.search", search).map(drop)
     },
     ends: DONE,
 };

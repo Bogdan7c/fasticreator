@@ -25,7 +25,7 @@ mod space;
 mod tests;
 mod worker;
 
-pub use worker::{FacetScout, FacetView, Study};
+pub use worker::{FacetScout, FacetView, Study, facets_at};
 
 use crate::time::MediaTime;
 use color::Profile;

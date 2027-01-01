@@ -1,6 +1,8 @@
 //! Предметы на картинке: поиск по просьбе программы, путь, который растёт на глазах, и всё, что может случиться, пока ищут.
 use super::*;
 use crate::{
+    engine::cache_gate::CacheGates,
+    engine::models::ModelLibrary as _,
     engine::object_tracking::fake::{FakeObjectTracking, TrackingProgress},
     model::{
         ids::ClipId,
@@ -10,7 +12,7 @@ use crate::{
         time::{TICKS_PER_SECOND, TimeRange},
         tracking::{MotionPath, Trust as SeenTrust},
     },
-    session::services::objects::{repair::REPAIR, search::SEARCH},
+    session::services::objects::{Objects, aim::fake::FakeSight, repair::REPAIR, search::SEARCH},
     test_support::TempDir,
 };
 use media_engine::{
@@ -27,8 +29,9 @@ pub(super) struct Street {
     pub(super) bench: Bench,
     tracker: FakeObjectTracking,
     pub(super) video: MediaId,
-    clip: ClipId,
-    title: ClipId,
+    pub(super) clip: ClipId,
+    pub(super) title: ClipId,
+    library: FakeModels,
 }
 
 impl Street {
@@ -43,6 +46,26 @@ impl Street {
             change(tools);
         });
         Self::on(bench, tracker)
+    }
+
+    /// То же, но есть кому посмотреть на кадр и чем увидеть на нём предмет.
+    pub(super) fn seeing(sight: &FakeSight) -> Self {
+        let (tracker, library) = (FakeObjectTracking::default(), fake::library_for_masks());
+        let bench = Bench::with(|tools| {
+            let means = fake::object_means(&tracker).seen_by(sight.means());
+            tools.objects = Objects::new(means, &CacheGates::default());
+            tools.models = ModelShelf::new(Arc::new(library.clone()));
+        });
+        Self {
+            library,
+            ..Self::on(bench, tracker)
+        }
+    }
+
+    /// Скачали сеть, которая видит поверхности.
+    pub(super) fn downloads_surfaces(&self) {
+        let surfaces = &self.library.catalogue().surfaces[0];
+        self.library.put(&surfaces.id, Presence::Ready);
     }
 
     /// Видео лежит вот здесь: на диске оно и правда есть.
@@ -79,6 +102,7 @@ impl Street {
             video,
             clip,
             title,
+            library: FakeModels::default(),
         }
     }
 
@@ -131,12 +155,12 @@ impl Street {
         objects.map(|object| object.name().to_owned()).collect()
     }
 
-    fn follows(&self, clip: ClipId) -> bool {
+    pub(super) fn follows(&self, clip: ClipId) -> bool {
         let document = self.bench.document();
         document.clip(clip).unwrap().follow().is_some()
     }
 
-    fn deletes(&self, clip: ClipId) {
+    pub(super) fn deletes(&self, clip: ClipId) {
         self.bench.person(EditorCommand::DeleteClips {
             clips: vec![clip],
             gap: GapPolicy::Keep,
@@ -321,7 +345,7 @@ fn what_was_to_follow_may_be_gone() {
     input["attach"]["completes"] = json!(PriorEdit::of(&own.unwrap()));
     let job = street.searches(input);
     street.deletes(street.title);
-    street.finds(60, None);
+    // Трекер тут ничего не отвечает: пропажу ведомого служба замечает сама и уходит, забрав свой заказ.
     assert_eq!(street.bench.ended(job), JobState::Outdated);
     assert!(street.objects().is_empty());
 }

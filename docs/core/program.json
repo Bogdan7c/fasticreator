@@ -6478,6 +6478,232 @@
       "acts_on": "one_variant",
       "can_cancel": true,
       "history": "one_step",
+      "id": "tracking.attach",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "Момент монтажа, в который на кадр смотрят.",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?(/[0-9]+)?s$",
+            "type": "string",
+            "x-clock": "timeline",
+            "x-unit": "seconds"
+          },
+          "clip": {
+            "description": "Клип, который поставили. С `effect` — клип, на котором этот эффект лежит.",
+            "oneOf": [
+              {"pattern":"^clip:[0-9]+$","type":"string","x-object":"clip"},
+              {
+                "additionalProperties": false,
+                "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                "required": ["$created"],
+                "type": "object"
+              }
+            ],
+            "x-object": "clip"
+          },
+          "completes": {
+            "description": "Правка, которой клип или эффект поставили: отменятся они вместе.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": ["integer","null"]
+          },
+          "effect": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"pattern":"^effect:[0-9]+$","type":"string","x-object":"effect"},
+                  {
+                    "additionalProperties": false,
+                    "properties": {"$created":{"type":"string"},"which":{"default":0,"minimum":0,"type":"integer"}},
+                    "required": ["$created"],
+                    "type": "object"
+                  }
+                ],
+                "x-object": "effect"
+              },
+              {"type":"null"}
+            ],
+            "description": "Эффект, который ограничат: на лице он поедет за лицом, на предмете будет обрезан по его очертаниям."
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "Где это: ветка, монтаж, вид и формат кадра. Не названо — главный монтаж ветки, которую вы показываете, в основном кадре.",
+            "properties": {
+              "format": {
+                "description": "`None` — основной формат кадра.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": ["string","null"]
+              },
+              "look": {"description":"`None` — основной вид.","maxLength":128,"minLength":1,"type":["string","null"]},
+              "sequence": {
+                "default": "root",
+                "description": "В каком монтаже действует правка.",
+                "oneOf": [
+                  {"const":"root","description":"Главный монтаж проекта.","type":"string"},
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность составного клипа или графики.",
+                    "properties": {"compound":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["compound"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Внутренность графики, которую создала бы проба: счёт тот же, что в её имени «compound:new-1».",
+                    "properties": {"new":{"format":"uint64","minimum":0,"type":"integer"}},
+                    "required": ["new"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "variant": {"format":"uint64","minimum":0,"type":"integer"}
+            },
+            "required": ["variant"],
+            "type": ["object","null"]
+          },
+          "point": {
+            "additionalProperties": false,
+            "description": "Точка кадра: в пикселях проекта от его середины.",
+            "properties": {
+              "x": {
+                "description": "Вправо.",
+                "maximum": 10000000.0,
+                "minimum": -10000000.0,
+                "type": "number",
+                "x-unit": "project_pixels"
+              },
+              "y": {
+                "description": "Вниз.",
+                "maximum": 10000000.0,
+                "minimum": -10000000.0,
+                "type": "number",
+                "x-unit": "project_pixels"
+              }
+            },
+            "required": ["x","y"],
+            "type": "object"
+          },
+          "seen": {
+            "additionalProperties": false,
+            "description": "Что под точкой, если это уже известно. Тогда на кадр не смотрят.",
+            "properties": {
+              "corners": {
+                "description": "Углы на картинке файла, в долях её ширины от середины.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Место или размер. Меру называет поле, в котором он стоит.",
+                  "properties": {
+                    "x": {
+                      "description": "Вправо.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "none"
+                    },
+                    "y": {
+                      "description": "Вниз.",
+                      "maximum": 10000000.0,
+                      "minimum": -10000000.0,
+                      "type": "number",
+                      "x-unit": "none"
+                    }
+                  },
+                  "required": ["x","y"],
+                  "type": "object"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "reading": {
+                "description": "Какое из прочтений сети это было. Нужно, только чтобы вырезать по предмету эффект.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": ["integer","null"]
+              },
+              "subject": {
+                "description": "За чем следят. По этому предмет называют, если заказчик имени не дал: «Face 1».",
+                "enum": ["object","face","surface"],
+                "type": "string"
+              }
+            },
+            "required": ["subject","corners"],
+            "type": ["object","null"]
+          },
+          "stance": {
+            "anyOf": [
+              {
+                "description": "Как клип встаёт возле лица или предмета. На поверхность он ложится всегда одинаково.",
+                "oneOf": [
+                  {
+                    "const": "beside",
+                    "description": "Рядом: над целью, под ней или где поставили, как выбрал человек в настройках. Так встают титры.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "over",
+                    "description": "Поверх: лицо закрывает целиком, на предмет ложится и больше него не становится. Так встают видео и картинки.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "stays",
+                    "description": "Остаётся там и таким, каким поставили. Так встают фигуры и частицы: ими обводят и закрывают.",
+                    "type": "string"
+                  }
+                ]
+              },
+              {"type":"null"}
+            ],
+            "description": "Не названо — по клипу: титр и графика встают рядом, видео и картинка — поверх, остальное не сдвинется."
+          },
+          "to": {
+            "default": "thing",
+            "description": "К чему привязывают.",
+            "oneOf": [
+              {"const":"thing","description":"К лицу под точкой, а нет его — к предмету.","type":"string"},
+              {"const":"face","description":"Только к лицу.","type":"string"},
+              {
+                "const": "surface",
+                "description": "К плоской поверхности: клип ляжет на неё с наклоном. Эффект на поверхность не кладут.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["clip","at","point"],
+        "type": "object"
+      },
+      "kind": "job",
+      "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
+      "refusals": [
+        "clip.not_found",
+        "effect.not_found",
+        "value.out_of_range",
+        "track.locked",
+        "media.has_no_picture",
+        "tracking.nothing_here",
+        "tracking.surfaces_absent",
+        "masks.model_absent",
+        "media.file_missing",
+        "media.file_changed",
+        "engine.not_available_here",
+        "engine.failed",
+        "kernel.crashed",
+        "project.replaced",
+        "works.stuck",
+        "session.closing",
+        "job.silent"
+      ],
+      "rights": ["edit_directly"],
+      "summary": "Привязывает клип или эффект к тому, что видно в точке кадра. Клип встаёт возле лица или предмета, эффект ограничивается им. Итог называет найденное и готовый вход поиска пути, search: закажите с ним tracking.object.search, и привязанное поедет за целью."
+    },
+    {
+      "acts_on": "one_variant",
+      "can_cancel": true,
+      "history": "one_step",
       "id": "tracking.object.repair",
       "input": {
         "additionalProperties": false,

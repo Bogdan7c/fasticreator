@@ -20,6 +20,34 @@ impl Corners {
         Self(self.0.map(change))
     }
 
+    /// Самый маленький из тех, чей вписанный овал накрывает точку: рамки вокруг лиц в обнимку перекрываются, а углы рамки — уже фон. Ищут среди вторых, отвечают первым из пары.
+    pub fn smallest_around<Named>(
+        all: impl IntoIterator<Item = (Named, Self)>,
+        at: MaskVector,
+    ) -> Option<Named> {
+        let under = all.into_iter().filter(|(_, own)| own.embraces(at));
+        let smallest = under.min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()));
+        smallest.map(|(named, _)| named)
+    }
+
+    fn embraces(&self, at: MaskVector) -> bool {
+        let [first, second, third, fourth] = self.0;
+        let middle = first.plus(third).times(0.5);
+        let across = second.minus(first).times(0.5);
+        let down = fourth.minus(first).times(0.5);
+        let away = at.minus(middle);
+        let share = |axis: MaskVector| {
+            let length = axis.x * axis.x + axis.y * axis.y;
+            (away.x * axis.x + away.y * axis.y) / length.max(f32::MIN_POSITIVE)
+        };
+        share(across).hypot(share(down)) <= 1.0
+    }
+
+    fn area(&self) -> f32 {
+        let [first, second, _, fourth] = self.0;
+        second.minus(first).length() * fourth.minus(first).length()
+    }
+
     fn with(self, other: Self, join: impl Fn(MaskVector, MaskVector) -> MaskVector) -> Self {
         Self(std::array::from_fn(|index| {
             join(self.0[index], other.0[index])

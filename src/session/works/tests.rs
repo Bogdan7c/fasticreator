@@ -1,4 +1,5 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod attaching;
 mod cache_lab;
 mod caches;
 mod captions;

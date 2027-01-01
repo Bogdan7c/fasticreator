@@ -312,6 +312,7 @@ macOS отвечает «connection refused» и живому редактору
 | `masks.cut_out` | `clip`, `mask`, `variant` | `edit_directly` |
 | `stabilize.study` | `clip`, `variant` | `read_project` |
 | `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
+| `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
@@ -492,6 +493,12 @@ macOS отвечает «connection refused» и живому редактору
   Слои коррекции над планами в счёт не идут. Выходит обычная коррекция «Color match», одной правкой; повторная подгонка меняет её же, а переименованную не трогает. В итоге — `effect` и
   `lacking`: чего не хватило кадрам, по которым мерили. План выключен, скрыт или стоит в другое время — `color.no_shot`, кадр чёрный — `color.nothing_to_match`. Поменяли картинку монтажа,
   пока считали, — `outdated`: попросите снова.
+- **`tracking.attach`** ставит клип возле того, что видно в точке кадра, или ограничивает этим эффект: то, что рука делает броском на картинку. Сам клип или эффект сначала ставят обычной
+  командой, а её версию присылают в `completes` — тогда отменятся они вместе. `to` — `thing` (лицо, а нет его — предмет; так и по умолчанию), `face` или `surface`. `stance` говорит, встать рядом
+  (`beside`), поверх (`over`) или не сдвигаться (`stays`); не назван — решает содержимое клипа. Знаете, что под точкой, — пришлите в `seen`, и на кадр смотреть не станут. В итоге `found` и `search` — готовый
+  вход для `tracking.object.search`: закажите его, дописав в `attach.completes` версию `revision` из этого же итога, и привязанное поедет за целью. Сама собой вторая работа не начинается. Предмету под
+  эффектом она не нужна: его очертания вырезает `masks.cut_out`. Ничего под точкой — `tracking.nothing_here`, и клип остаётся, где стоял. Сетей нет на диске — `masks.model_absent` или
+  `tracking.surfaces_absent`, скачивают их по `fetch` из отказа. Клип тем временем убрали, разрезали или подвинули картинку под точкой — `outdated`.
 - Не путайте с командой `tracking.follow`: она привязывает клип к предмету, который уже есть.
 
 #### Работа впрок и видео
