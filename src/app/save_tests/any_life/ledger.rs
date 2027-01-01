@@ -237,6 +237,11 @@ impl Ledger {
         self.declined.extend(copied.map(|(_, work)| work.clone()));
     }
 
+    /// От этой работы отказались, когда копия её ещё не легла.
+    pub fn declines_late(&mut self, late: Late) {
+        self.declined.insert(late.work);
+    }
+
     /// Работа, от которой отказались и которой никому больше не должны.
     pub fn declined(&self) -> HashSet<Work> {
         let is_owed = |work: &&Work| self.owed.iter().any(|owed| owed.work == **work);

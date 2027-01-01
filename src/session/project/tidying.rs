@@ -261,14 +261,18 @@ impl ProjectHome {
     /// Работа легла в свой файл. Копии прошлых запусков, от которых она пошла, больше не нужны ни одна, в какой бы папке они ни лежали: и те, что убрать не успели, потому что
     /// программу убили. Чужое на их месте, изменённое и открытое в другом окне остаётся.
     pub(super) fn clear_line(&self, confirmed: &Confirmed) {
+        let places = self.safe_places();
+        // Файл в памяти копий не заменит, и случай прибрать этим не тратят.
+        if confirmed.lifetime(&places) != Lifetime::Lasting {
+            return;
+        }
         {
             let mut place = whole(&self.0.place);
             if place.turn != confirmed.turn || !place.has_line_to_clear() {
                 return;
             }
         }
-        let places = self.safe_places();
-        if confirmed.lifetime(&places) == Lifetime::Lasting && confirmed.is_in_place(&places) {
+        if confirmed.is_in_place(&places) {
             let beside = self.places_visited();
             places.clears(&confirmed.work, &beside, PLACE_ANSWERS_WITHIN);
         }

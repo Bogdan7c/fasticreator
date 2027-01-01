@@ -29,6 +29,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Во сколько раз дольше, чем при поиске, здесь ждут файл проекта. Не настройка: ни один человек этого не ждёт, а большой проект читается дольше первых строк копии.
+/// Не дождались бы — лишнюю копию предлагали бы при каждом запуске.
+const WAITS_LONGER: u32 = 40;
+
 /// Картина всех мест сразу. Какой ответ отслужил, видно, только когда ответили все.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Rest(Arc<Mutex<Seen>>);
@@ -182,7 +186,12 @@ fn is_in_lasting_file(known: &Identity, places: &SafePlaces, files: &BTreeSet<Pa
         let places = places.clone();
         move |file: &Path| places.lifetime_of(file) == Lifetime::Lasting
     };
-    is_in_a_file(files, mark, places.files_answer_within, lasts)
+    is_in_a_file(
+        files,
+        mark,
+        places.files_answer_within * WAITS_LONGER,
+        lasts,
+    )
 }
 
 /// Прежняя сборка записала отказ рядом с копией. Отсюда он живёт там же, где и остальные: иначе срок ему считать не от чего.

@@ -416,9 +416,12 @@ fn copies_hang(life: &mut Life) {
         let lies = disk
             .iter()
             .any(|found| found.is_copy && found.work == *late.work());
-        // Новее её надёжной копии у этого проекта нет — теперь предложить должны её. Остальным опоздавшим здесь не место: лежать они не останутся.
-        if lies && late.line() == life.line {
-            life.ledger.owes_late(late);
+        match late.line() == life.line {
+            _ if !lies => {}
+            // Новее её надёжной копии у этого проекта нет — теперь предложить должны её.
+            true => life.ledger.owes_late(late),
+            // С проектом расстались раньше, чем она легла: она часть того, от чего отказались, и лежит свой срок.
+            false => life.ledger.declines_late(late),
         }
     }
 }

@@ -12,7 +12,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Desk {
     /// Вышел срок страховочной копии.
-    fn copy_is_due(&self) -> Result<PathBuf, NotSafe> {
+    pub(super) fn copy_is_due(&self) -> Result<PathBuf, NotSafe> {
         let work = Arc::new(Work::of(&self.host, &self.home));
         let kept = self.home.keep_safe(&work, &|| PATIENCE);
         kept.map(|copy| copy.path().to_owned())
@@ -295,6 +295,36 @@ fn a_copy_beside_a_project_in_memory_is_not_safe() {
         "{kept:?}"
     );
     assert!(on_disk.exists(), "перезагрузка сотрёт всё");
+}
+
+/// Спасённую работу записали в файл, а лежит он в памяти компьютера. Копия на диске остаётся: перезагрузка файл сотрёт, и тогда о ней спросят. Запишут на диск — уйдёт и она.
+#[test]
+fn a_project_saved_in_memory_does_not_replace_its_copy() {
+    let desk = Desk::of_service();
+    let in_memory = desk.file("in-memory");
+    fs::create_dir(&in_memory).unwrap();
+    let copy = desk.open_the_rescued_copy_as_it_is();
+    let places = desk.home.safe_places();
+    let places = places.that_answer(|folder| folder.ends_with("in-memory"));
+    desk.home.keep_copies_in(places.clone());
+    desk.mark(2.0);
+    let film = in_memory.join("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.home.let_go();
+    assert!(
+        places.untold(std::slice::from_ref(&film)).is_empty(),
+        "пока файл цел, спрашивать не о чем"
+    );
+    assert!(copy.exists());
+    fs::remove_file(&film).unwrap();
+    assert_eq!(
+        places.untold(&[film]),
+        std::slice::from_ref(&copy),
+        "перезагрузили"
+    );
+    desk.act(SAVE_AS, json!({ "path": desk.file("film.fcreator") }))
+        .unwrap();
+    assert!(!copy.exists());
 }
 
 /// Личная папка закрыта, и копия легла рядом с проектом. Недавние проекты человек помнить запретил. Следующий запуск о ней всё равно знает.

@@ -250,6 +250,30 @@ fn a_copy_that_is_wholly_in_its_file_is_not_offered() {
     }
 }
 
+/// Вся работа копии в файле, но отвечает его диск не сразу. Прибирают без человека и ждут дольше, чем при поиске: иначе о лишней копии спрашивали бы при каждом запуске.
+#[test]
+fn a_spare_copy_goes_even_when_its_file_answers_slowly() {
+    let desk = Desk::of_service();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    desk.home
+        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+    desk.mark(1.0);
+    let copy = desk.copy_is_due().unwrap();
+    let survivor = Survivor::of(&copy);
+    desk.act(SAVE, Value::Null).unwrap();
+    survivor.is_still_there();
+    desk.home.let_go();
+    let places = desk.home.safe_places().that_answer(|_| {
+        std::thread::sleep(Duration::from_millis(400));
+        false
+    });
+    desk.home.keep_copies_in(places.clone());
+    assert!(offered(&desk.home).is_empty());
+    places.wait_until_tidied();
+    assert!(!copy.exists());
+}
+
 /// Закрытая папка: убрать из неё копию нельзя.
 struct ClosedFolder {
     desk: Desk,
