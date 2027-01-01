@@ -1,12 +1,12 @@
 //! Работа впрок в настоящем окне: начать, уступить видеокарту, показать итог.
 use super::super::{
-    cache_stand::{calm, ends, until},
+    cache_stand::{calm, does, ends, until, working},
     editing_tests::Window,
     steadiness::tests::{reply, wanted},
     tracking_desk::tests::opened,
 };
 use crate::{
-    cache_making::{CacheEvent, CacheTask, Stop, fake::FakeState},
+    cache_making::{CacheTask, Stop, fake::FakeState},
     engine::format_trials::{Broken, Verdict},
     engine::steady_making::fake::SteadyProgress,
     model::steadiness::EdgeCover,
@@ -47,6 +47,15 @@ fn lacks_edges(window: &mut Window) -> EdgePart {
     part
 }
 
+/// Ждёт покоя, а за ним и помощника, который взялся за края.
+fn begun(window: &mut Window) -> CacheTask {
+    calm(window);
+    let is_about_edges = |task: &CacheTask| matches!(task, CacheTask::Edges(_));
+    working(window, "краёв", |task| {
+        is_about_edges(task).then(|| task.clone())
+    })
+}
+
 #[test]
 fn edges_are_made_when_edits_calm_down_and_the_clip_says_so() {
     let (mut window, _, part) = lacking();
@@ -58,19 +67,18 @@ fn edges_are_made_when_edits_calm_down_and_the_clip_says_so() {
         .harness
         .get_by_label("Zoomed in 20% to hide the edges");
     window.harness.get_by_label("Filling the edges… 0%");
-    calm(&mut window);
     let task = CacheTask::edges(&part, FilmStyle::default());
-    assert_eq!(maker(&mut window).started, [task]);
-    maker(&mut window).events = vec![CacheEvent::Progress(0.43)];
-    window.settle();
-    window.harness.get_by_label("Filling the edges… 43%");
+    assert_eq!(begun(&mut window), task);
+    does(&mut window, 0.43);
+    until(&mut window, "доли", |window| {
+        let told = window.harness.query_by_label("Filling the edges… 43%");
+        told.is_some()
+    });
     window.app().fake_steady.state().lacking.clear();
-    maker(&mut window).events = vec![CacheEvent::Ended(Ok(()))];
-    window.settle();
-    assert!(
-        lacking_edges(&mut window).is_empty(),
-        "движок знает о куске"
-    );
+    ends(&mut window, Ok(()));
+    until(&mut window, "края: о куске знают", |window| {
+        lacking_edges(window).is_empty()
+    });
     assert!(window.harness.query_by_label_contains("Filling").is_none());
     calm(&mut window);
     assert_eq!(maker(&mut window).started.len(), 1);
@@ -79,12 +87,11 @@ fn edges_are_made_when_edits_calm_down_and_the_clip_says_so() {
 #[test]
 fn playback_makes_the_work_wait() {
     let (mut window, ..) = lacking();
-    calm(&mut window);
+    begun(&mut window);
     assert!(!maker(&mut window).is_held);
     let play = TransportAction::TogglePlayback;
     window.app().apply_transport_action(play);
-    window.settle();
-    assert!(maker(&mut window).is_held);
+    until(&mut window, "паузы", |window| maker(window).is_held);
 }
 
 #[test]
@@ -94,7 +101,7 @@ fn an_export_takes_the_card_for_itself() {
     window.app().state.select_clip(clip);
     window.settle();
     lacks_edges(&mut window);
-    calm(&mut window);
+    begun(&mut window);
     assert_eq!(maker(&mut window).started.len(), 1);
     let folder = TempDir::new("edges-export");
     let output = folder.path().join("film.mp4");
@@ -103,8 +110,9 @@ fn an_export_takes_the_card_for_itself() {
     window.app().export_ui.accept();
     window.click("Export video");
     window.app().waits_for_exports();
-    window.settle();
-    assert_eq!(maker(&mut window).dropped, 1);
+    until(&mut window, "места для экспорта", |window| {
+        maker(window).dropped == 1
+    });
     calm(&mut window);
     assert_eq!(
         maker(&mut window).started.len(),
@@ -116,7 +124,7 @@ fn an_export_takes_the_card_for_itself() {
 #[test]
 fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
     let (mut window, ..) = lacking();
-    calm(&mut window);
+    begun(&mut window);
     ends(&mut window, Err(Stop::from("No space".to_owned())));
     // Виноват мог быть формат, поэтому его пробуют. Он исправен — значит, дело в самом куске.
     let trial = CacheTask::Trial {
@@ -134,7 +142,7 @@ fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
     assert_eq!(maker(&mut window).started.len(), 2);
 
     let (mut window, clip, _) = lacking();
-    calm(&mut window);
+    begun(&mut window);
     let switch = window
         .harness
         .get_by_role_and_label(Role::CheckBox, "Fill edges");
@@ -147,8 +155,11 @@ fn a_part_that_failed_is_not_tried_again_and_an_unwanted_one_is_dropped() {
     until(&mut window, "ответа без краёв", |window| {
         lacking_edges(window).is_empty()
     });
-    window.settle();
-    assert_eq!(maker(&mut window).dropped, 1);
+    until(
+        &mut window,
+        "конца ненужного дела",
+        |window| maker(window).dropped == 1,
+    );
 }
 
 /// Кончает идущее задание так, как если бы помощник не справился.
@@ -159,7 +170,7 @@ fn fail(window: &mut Window) {
 #[test]
 fn a_format_the_card_cannot_write_gives_way_to_the_next_one() {
     let (mut window, _, part) = lacking();
-    calm(&mut window);
+    begun(&mut window);
     // Не вышел кусок, а следом и проба формата: значит, дело в нём.
     fail(&mut window);
     window.harness.get_by_label("Filling the edges… 0%");
@@ -167,13 +178,11 @@ fn a_format_the_card_cannot_write_gives_way_to_the_next_one() {
     until(&mut window, "ответа о формате", |window| {
         !window.app().engine_ports.ahead().films.is_in_doubt()
     });
-    calm(&mut window);
     let next = FilmStyle {
         format: FilmFormat::Av1,
         ..FilmStyle::default()
     };
-    let last = maker(&mut window).started.last().cloned();
-    assert_eq!(last, Some(CacheTask::edges(&part, next)));
+    assert_eq!(begun(&mut window), CacheTask::edges(&part, next));
 }
 
 fn open_page(window: &mut Window) {
@@ -240,13 +249,11 @@ fn frames_are_made_the_way_the_page_says() {
         !window.app().awaits_trials()
     });
     window.app().state.settings.close();
-    calm(&mut window);
     let style = FilmStyle {
         format: FilmFormat::Apv,
         quality: FilmQuality::High,
     };
-    let last = maker(&mut window).started.last().cloned();
-    assert_eq!(last, Some(CacheTask::edges(&part, style)));
+    assert_eq!(begun(&mut window), CacheTask::edges(&part, style));
 }
 
 #[test]

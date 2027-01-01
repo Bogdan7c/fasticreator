@@ -5,6 +5,7 @@
 //! [`Choice`]. Сама она берётся за дело, только когда монтаж показывает окно: без него готовое не нужно никому, пока о нём не попросят.
 use super::{
     choice::{Choice, pace_of},
+    edges::EdgesTally,
     helper::Helper,
     making::{Ended, do_everything, do_one},
     measure::HAND,
@@ -27,6 +28,7 @@ use crate::{
     },
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use media_engine::films::FilmStyle;
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -128,16 +130,17 @@ impl Prepare {
     }
 
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
-    fn keep_plans_fresh(&self, now: &Situation<'_>) {
+    fn keep_plans_fresh(&self, now: &Situation<'_>) -> Option<FilmStyle> {
         let known = &now.memory.ahead;
         known.opens(now.open.project);
         known.preparing.limits_cache(now.settings.media.cache.limit);
-        known.writes_with(&now.settings.ahead);
+        let style = known.writes_with(&now.settings.ahead);
         let grown = now.memory.objects.masks().grown();
         let mut before = self.grown.lock().unwrap_or_else(PoisonError::into_inner);
         if std::mem::replace(&mut *before, grown) != grown {
             known.frames.sources_arrived();
         }
+        style
     }
 }
 
@@ -148,7 +151,7 @@ impl Craft for Prepare {
     fn described(&self) -> Described {
         Described {
             id: PREPARE,
-            summary: "Готовит заранее то, без чего монтаж играет с заминками: файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
+            summary: "Готовит заранее то, без чего монтаж играет с заминками: края кадров, у которых убирают тряску, файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
                       копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Не хватило места в кеше или масок, которые ещё делают, — работа кончается и говорит об этом в waits_for, а просьба ждёт дальше под номером request: служба вернётся к ней сама (cache.waiting, cache.forget). Открытое окно готовит нужное само, когда рука спокойна; \
                       просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог.",
             doing: "Preparing the montage",
@@ -209,7 +212,7 @@ impl Craft for Prepare {
             ..
         } = now.memory;
         self.urgent.tells(attention);
-        self.keep_plans_fresh(now);
+        let style = self.keep_plans_fresh(now);
         let mut documents = now.open.documents.iter();
         let Some(shown) = documents.find(|own| own.variant == now.open.shown) else {
             return Vec::new();
@@ -221,6 +224,11 @@ impl Craft for Prepare {
         {
             return Vec::new();
         }
+        // Сами берутся, только когда монтаж показывает окно.
+        let lacking_edges = match obstacles.shows {
+            Some(_) => now.memory.objects.steady().lacking_edges(),
+            None => Vec::new(),
+        };
         let is_cache_full = known.preparing.is_cache_full(&now.memory.media.cache);
         let again = self.postponed(now, is_cache_full);
         let choice = Choice {
@@ -230,6 +238,8 @@ impl Craft for Prepare {
             is_cache_full,
             drops: self.urgent.drops(),
             playhead: to_media_time(attention.looked_at().moment),
+            lacking_edges: &lacking_edges,
+            style,
         };
         let begun = known.preparing.running();
         let begun = begun.map(|running| Piece::clone(&running.piece));
@@ -318,7 +328,13 @@ impl Craft for Prepare {
             CLIPS => clips_of(&footage, &known.preparing),
             FRAMES => frames_of(&known.frames.plan(), &known.preparing, &memory.media.cache),
             _ => {
-                let mut totals = totals_of(&footage, &known.proxies.plan());
+                let steady = memory.objects.steady();
+                let asked = steady.edges();
+                let edges = EdgesTally {
+                    undecided: asked.undecided,
+                    ..known.edges.tally(&asked.parts, &steady.lacking_edges())
+                };
+                let mut totals = totals_of(&edges, &footage, &known.proxies.plan());
                 totals.push(frames_total(&known.frames.plan()));
                 totals
             }

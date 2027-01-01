@@ -7,6 +7,7 @@
 //! | [`tries`] | `proxy.try`: проба записи, выбранной для лёгких копий |
 //! | [`prepare`], [`choice`] | `cache.prepare` и за что взяться сейчас |
 //! | [`making`] | Как это делают: одно дело и всё, чего не хватает монтажу |
+//! | [`edges`] | Края кадров: сколько их нужно и что не вышло |
 //! | [`pieces`] | Одно дело: задание помощнику и имя, под которым его помнят |
 //! | [`told`] | Чтения `cache.progress`, `cache.clips` и `cache.frames` |
 //! | [`range`] | Кадры отрезка, о котором попросили |
@@ -19,6 +20,7 @@
 //!
 //! Чем эти службы работают, лежит в [`Ahead`], одном поле общих инструментов, а что помнят — в [`KnownAhead`]. Окно спрашивает память отсюда же, без диска и без замка ядра.
 mod choice;
+pub mod edges;
 pub mod effects;
 pub mod films;
 mod helper;
@@ -48,7 +50,7 @@ use crate::{
     session::works::{Served, attention::Attention, underway::Underway},
 };
 use kernel::ProjectTurn;
-use media_engine::playback::Wake;
+use media_engine::{films::FilmStyle, playback::Wake};
 use physics::{place::Homestead, recorder::Recorder};
 use protocol::{Place, Refusal};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -101,6 +103,8 @@ pub struct KnownAhead {
     pub films: films::KnownFilms,
     /// Каким файлам монтажа нужны лёгкие копии и чего ещё нет.
     pub proxies: KnownProxies,
+    /// Сколько краёв нужно клипам, которым убирают тряску, и что не вышло.
+    pub edges: edges::KnownEdges,
     /// Чего не хватает клипам, которые просили улучшить кадры файлов.
     pub footage: KnownFootage,
     /// Какие куски монтажа готовы и каких не хватает.
@@ -123,6 +127,7 @@ impl KnownAhead {
             effects: KnownEffects::default(),
             films: films::KnownFilms::default(),
             proxies,
+            edges: edges::KnownEdges::default(),
             footage: KnownFootage::default(),
             frames,
             detail_pace: pace::KnownDetailPace::default(),
@@ -145,6 +150,7 @@ impl KnownAhead {
         *opened = Some(project);
         if before.is_some() {
             self.proxies.forget_project();
+            self.edges.forget();
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
@@ -169,14 +175,15 @@ impl KnownAhead {
     }
 
     /// Чем пишут недостающее: формат выбирают настройки и пробы, и без кадра окна он тоже бывает другим.
-    fn writes_with(&self, rules: &AheadRules) {
-        let Some(trials) = self.films.trials() else {
-            return;
-        };
+    /// `None` — о видеокарте ещё ничего не известно.
+    fn writes_with(&self, rules: &AheadRules) -> Option<FilmStyle> {
+        let trials = self.films.trials()?;
         let style = rules.style(&trials);
+        self.edges.writes_with(style.format);
         self.footage.writes_with(style.format);
         self.frames.writes_with(style);
         self.proxies.writes_with(trials.best());
+        Some(style)
     }
 
     /// Кого звать, когда узнали новое.
@@ -211,12 +218,13 @@ impl KnownAhead {
             CacheKind::CleanFootage | CacheKind::DetailedFootage | CacheKind::SmoothFrames => {
                 self.footage.look_at_disk();
             }
+            // Чего на ней теперь нет, посмотрит стабилизация.
+            CacheKind::Edges => self.edges.forget(),
             // О том, что лежит на этих полках, службы впрок не помнят.
             CacheKind::CleanVoices
             | CacheKind::Cutouts
             | CacheKind::Covers
             | CacheKind::CameraMotion
-            | CacheKind::Edges
             | CacheKind::Transcripts => {}
         }
     }

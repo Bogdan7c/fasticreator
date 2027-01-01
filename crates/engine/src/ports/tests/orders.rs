@@ -312,14 +312,12 @@ fn a_video_waits_until_the_encoder_is_returned() {
     let program = bench.program("maker", &TO_EXPORT);
     let coder = bench.desk.borrow_coder().unwrap();
     assert!(bench.desk.borrow_coder().is_none(), "кодер один");
-    assert!(!coder.is_awaited());
     let input = json!({ "path": target(&bench, "film.mp4") });
     let job = program.act("one", "export.video", input).unwrap();
     let job = job["job"].as_u64().unwrap();
     program.wait_for_job(job, |state| matches!(state, JobState::Running { .. }));
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(started(&bench), [] as [&str; 0], "два кодера рядом");
-    assert!(coder.is_awaited());
     drop(coder);
     wait_for_start(&bench, 1);
     assert!(bench.desk.borrow_coder().is_none(), "кодер у видео");

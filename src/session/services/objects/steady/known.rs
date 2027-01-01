@@ -67,9 +67,18 @@ struct State {
 /// Одно дело и все, кто о нём спрашивает. Вопросов бывает несколько: сила у штатива ничего не меняет, и две ветки с разной силой ждут одного и того же.
 #[derive(Clone, Debug)]
 pub(super) struct Named {
+    pub ask: PrintedAsk,
     pub print: Print,
     pub motion: Option<Print>,
     pub questions: Vec<SteadyQuestion>,
+}
+
+/// О каких краях просят.
+#[derive(Debug, Default, PartialEq)]
+pub struct AskedEdges {
+    pub parts: Vec<EdgePart>,
+    /// У скольких просьб пути ещё нет.
+    pub undecided: usize,
 }
 
 /// Чем кончилось: готовый путь или почему его нет.
@@ -285,6 +294,32 @@ impl KnownSteady {
             }
         }
         lacking
+    }
+
+    /// Все края, о которых просят, готовы они или нет. Просят о них, только когда путь уже есть: пока его ищут, неизвестно и то, чего ему не хватает.
+    pub fn edges(&self) -> AskedEdges {
+        let era = self.era();
+        let state = self.state();
+        let mut asked = AskedEdges::default();
+        for own in &state.asked {
+            let Some(filmed) = &own.ask.need().fill else {
+                continue;
+            };
+            let answer = state.answers.get(&own.print);
+            match answer.filter(|known| known.era == era) {
+                None => asked.undecided += 1,
+                // Убрать тряску не вышло, и края ни к чему.
+                Some(known) if known.outcome.outcome.is_err() => {}
+                Some(_) => {
+                    for part in EdgePart::covering(filmed) {
+                        if !asked.parts.contains(&part) {
+                            asked.parts.push(part);
+                        }
+                    }
+                }
+            }
+        }
+        asked
     }
 
     /// Кусок лёг на диск. Ответ — пришло ли для какой-нибудь просьбы всё, чего ей не хватало: тогда служб пора спросить снова.

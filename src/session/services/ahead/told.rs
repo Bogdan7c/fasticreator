@@ -1,5 +1,5 @@
 //! Что служба `cache.prepare` рассказывает клиентам о готовом: чтения `cache.progress`, `cache.clips` и `cache.frames`.
-use super::turns::Preparing;
+use super::{edges::EdgesTally, turns::Preparing};
 use crate::{
     engine::{
         ahead::{
@@ -28,9 +28,14 @@ pub const FRAMES: &str = "cache.frames";
 
 const KINDS: [FootageKind; 3] = [FootageKind::Clean, FootageKind::Detail, FootageKind::Smooth];
 
-/// По строке на каждый вид.
-pub(super) fn totals_of(footage: &FootagePlan, proxies: &ProxyPlan) -> Vec<Value> {
-    let mut totals = totals_of_footage(footage);
+/// По строке на каждый вид, по порядку работы.
+pub(super) fn totals_of(
+    edges: &EdgesTally,
+    footage: &FootagePlan,
+    proxies: &ProxyPlan,
+) -> Vec<Value> {
+    let mut totals = vec![edges_total(edges)];
+    totals.extend(totals_of_footage(footage));
     totals.push(json!({
         "what": CacheKind::Proxies,
         "ready": proxies.ready(),
@@ -38,6 +43,17 @@ pub(super) fn totals_of(footage: &FootagePlan, proxies: &ProxyPlan) -> Vec<Value
         "unmeasured": proxies.unmeasured(),
     }));
     totals
+}
+
+/// Такая же строка о краях кадров, у которых убирают тряску.
+pub(super) fn edges_total(edges: &EdgesTally) -> Value {
+    json!({
+        "what": CacheKind::Edges,
+        "ready": edges.ready,
+        "missing": edges.waiting.len(),
+        "failed": edges.failed,
+        "unmeasured": edges.undecided,
+    })
 }
 
 pub(super) fn totals_of_footage(footage: &FootagePlan) -> Vec<Value> {
@@ -144,6 +160,7 @@ fn kinds() -> Value {
 pub(super) fn progress() -> Telling {
     let mut what = kinds();
     what["enum"] = json!([
+        CacheKind::Edges,
         CacheKind::CleanFootage,
         CacheKind::DetailedFootage,
         CacheKind::SmoothFrames,
@@ -151,7 +168,7 @@ pub(super) fn progress() -> Telling {
         CacheKind::Frames,
     ]);
     what["description"] = json!(
-        "То же, что в cache.clips, и ещё proxies — лёгкие копии файлов, frames — готовые кадры монтажа на экране."
+        "То же, что в cache.clips, и ещё edges — края кадров, у которых убирают тряску, proxies — лёгкие копии файлов, frames — готовые кадры монтажа на экране."
     );
     let kind = json!({
         "type": "object",
@@ -159,10 +176,11 @@ pub(super) fn progress() -> Telling {
             "what": what,
             "ready": { "type": "integer", "description": "Сколько нужно монтажу и уже лежит в кеше: кадров у smooth-frames, кусков монтажа у frames, у остальных — кусков файлов." },
             "missing": { "type": "integer", "description": "Сколько ещё не сделано. То, что не вышло, сюда не входит." },
-            "failed_clips": { "type": "integer", "description": "У скольких клипов не вышло: файл показывают без улучшения. У proxies и frames этого нет." },
+            "failed_clips": { "type": "integer", "description": "У скольких клипов не вышло: файл показывают без улучшения. У edges, proxies и frames этого нет." },
+            "failed": { "type": "integer", "description": "Сколько кусков не вышло. Бывает только у edges: картинку там приближают сильнее." },
             "unmeasured": {
                 "type": "integer",
-                "description": "У proxies — о скольких файлах ещё не решили, нужна ли им копия, у frames — о скольких кусках ещё не известно, успевает ли компьютер показать их вживую.",
+                "description": "У edges — у скольких мест монтажа ещё ищут путь камеры: чего не хватает им, станет известно потом. У proxies — о скольких файлах ещё не решили, нужна ли им копия, у frames — о скольких кусках ещё не известно, успевает ли компьютер показать их вживую.",
             },
         },
         "required": ["what", "ready", "missing"],

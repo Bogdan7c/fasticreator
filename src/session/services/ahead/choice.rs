@@ -12,7 +12,7 @@ use crate::engine::ahead::{
     AheadRules,
     frames::{FrameJob, FramesShelf},
 };
-use media_engine::{films::FilmStyle, time::MediaTime};
+use media_engine::{films::FilmStyle, steady::EdgePart, time::MediaTime};
 use std::time::Duration;
 
 /// Улучшенный файл дорог, и начатый кусок доделывают, что бы ни делала рука. А копия и готовые кадры уступают ей и посреди дела. Отрезок проверяют по исходникам — и файлы, и кадры
@@ -41,6 +41,10 @@ pub(super) struct Choice<'a> {
     pub is_cache_full: bool,
     pub drops: Option<Drops>,
     pub playhead: MediaTime,
+    /// Каких кусков краёв не хватает стабилизации.
+    pub lacking_edges: &'a [EdgePart],
+    /// Чем писать. `None` — о видеокарте ещё ничего не известно.
+    pub style: Option<FilmStyle>,
 }
 
 impl Choice<'_> {
@@ -50,6 +54,9 @@ impl Choice<'_> {
         // Проверку по исходникам просят прямо сейчас: фоновое начнётся заново после неё.
         let is_free = || self.drops.is_none() && self.originals().is_empty();
         match begun {
+            Piece::Edges(part, _) => {
+                self.drops != Some(Drops::Everything) && self.lacking_edges.contains(part)
+            }
             Piece::Footage(job, _) => {
                 let plan = known.footage.of_shown();
                 self.drops != Some(Drops::Everything)
@@ -83,10 +90,13 @@ impl Choice<'_> {
     pub fn pieces(&self) -> Vec<Piece> {
         let obstacles = self.obstacles;
         // От проб форматов зависит, чем писать остальное.
-        let has_to_wait =
-            self.drops.is_some() || self.known.films.is_in_doubt() || obstacles.window_needs_helper;
-        if has_to_wait {
+        if self.drops.is_some() || self.known.films.is_in_doubt() {
             return Vec::new();
+        }
+        // Края экспорт достраивает всегда, и остальное ждёт их, даже если кеш полон: без них другими вышли бы и готовые кадры.
+        let edges = self.edges();
+        if !edges.is_empty() {
+            return edges;
         }
         let mut pieces = if self.is_cache_full {
             Vec::new()
@@ -130,6 +140,15 @@ impl Choice<'_> {
     fn awaits_copies(&self) -> bool {
         let plan = self.known.proxies.settled();
         !self.obstacles.is_being_set_up && plan.is_none_or(|plan| plan.has_work())
+    }
+
+    fn edges(&self) -> Vec<Piece> {
+        let Some(style) = self.style.filter(|_| self.improves_footage()) else {
+            return Vec::new();
+        };
+        let lacking = self.lacking_edges;
+        let waiting = self.known.edges.tally(lacking, lacking).waiting.into_iter();
+        waiting.map(|part| Piece::Edges(part, style)).collect()
     }
 
     fn footage(&self) -> Vec<Piece> {

@@ -440,6 +440,7 @@ fn mark_of(askers: &[&Asker<'_>]) -> u64 {
 impl Need<'_> {
     fn named(&self) -> Named {
         Named {
+            ask: self.ask.clone(),
             print: self.ask.print(),
             motion: self.ask.motion(),
             questions: self.askers.iter().map(|own| own.question.clone()).collect(),
