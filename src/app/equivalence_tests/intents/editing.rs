@@ -3,9 +3,17 @@ use super::*;
 use crate::app::equivalence_tests::start::{TONE, id};
 use serde_json::json;
 
-pub(super) const ALL: &[&Intent] = &[
-    &SPLIT, &DELETE, &FOLD, &DIM, &LOCKED, &OFF, &BACKWARD, &MARKER,
-];
+checked! {
+    a_marker_is_put_by_every_way: MARKER,
+    a_split_is_the_same_by_every_way: SPLIT,
+    a_removal_is_the_same_by_every_way: DELETE,
+    a_reversed_clip_is_the_same_by_every_way: REVERSE,
+    a_graphic_is_the_same_by_every_way: FOLD,
+    an_opacity_is_the_same_by_every_way: DIM,
+    a_clip_is_switched_off_by_every_way: OFF,
+    a_sound_goes_backward_by_every_way: BACKWARD,
+    a_locked_track_refuses_every_way_alike: LOCKED,
+}
 
 /// Монтаж: разрезать фигуру на второй секунде.
 const SPLIT: Intent = Intent {
@@ -155,48 +163,3 @@ pub(super) const LOCKED: Intent = Intent {
     },
     ends: Ends::Refused("track.locked"),
 };
-
-#[test]
-fn a_marker_is_put_by_every_way() {
-    all_ways_agree(&MARKER);
-}
-
-#[test]
-fn a_split_is_the_same_by_every_way() {
-    all_ways_agree(&SPLIT);
-}
-
-#[test]
-fn a_removal_is_the_same_by_every_way() {
-    all_ways_agree(&DELETE);
-}
-
-#[test]
-fn a_reversed_clip_is_the_same_by_every_way() {
-    all_ways_agree(&REVERSE);
-}
-
-#[test]
-fn a_graphic_is_the_same_by_every_way() {
-    all_ways_agree(&FOLD);
-}
-
-#[test]
-fn an_opacity_is_the_same_by_every_way() {
-    all_ways_agree(&DIM);
-}
-
-#[test]
-fn a_clip_is_switched_off_by_every_way() {
-    all_ways_agree(&OFF);
-}
-
-#[test]
-fn a_sound_goes_backward_by_every_way() {
-    all_ways_agree(&BACKWARD);
-}
-
-#[test]
-fn a_locked_track_refuses_every_way_alike() {
-    all_ways_agree(&LOCKED);
-}
