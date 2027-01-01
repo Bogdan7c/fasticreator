@@ -66,7 +66,7 @@ impl Bench {
     }
 
     /// Обход прошёл не один раз, и всё, что из него вышло, сделано.
-    fn rests(&self) {
+    pub(super) fn rests(&self) {
         std::thread::sleep(Duration::from_millis(60));
         self.quiet(tables::REFRESH);
     }

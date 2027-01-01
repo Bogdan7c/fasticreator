@@ -6,9 +6,10 @@
 //! | [`captions`] | `captions.export`: субтитры файлом SRT |
 //! | [`hear`] | `sound.hear`: волны, громкость и частоты файлов и инструментов |
 //! | [`import`] | `media.import`: файлы человека становятся материалом проекта |
+//! | [`renew`], [`known_files`] | `media.source.renew`: файл переписали под прежним именем, и проект узнаёт, что в нём теперь |
 //! | [`clean_voices`], [`voice`] | `voice.clean`: голоса клипов чистятся от шума |
 //! | [`speech`] | `speech.transcribe`, `speech.stop`: речь монтажа текстом |
-//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`: записи голоса, которые никто не дописал |
+//! | [`unfinished`] | `voice.find_unfinished`, `voice.restore`, `voice.discard`: записи голоса, которые никто не дописал |
 //! | [`pages`] | `drawing.*`, `table.*`: рисунки и таблицы из файлов и слежение за ними |
 pub mod cache;
 pub mod captions;
@@ -18,7 +19,9 @@ pub mod fake;
 mod files_input;
 pub mod hear;
 pub mod import;
+mod known_files;
 pub mod pages;
+pub mod renew;
 pub mod speech;
 mod under_import;
 pub mod unfinished;
@@ -37,12 +40,13 @@ use crate::{
 };
 use cache::{CacheRules, CacheShelf};
 use clean_voices::{CleanVoices, Cleaner};
+use known_files::KnownFiles;
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
     tables::Tables,
 };
 use speech::Speech;
-use std::{sync::Arc, time::Duration};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 /// Чем работают эти службы. В наборе инструментов это одно поле: у каждой части служб своё, и друг о друге им знать незачем.
 #[derive(Clone)]
@@ -55,10 +59,15 @@ pub struct Media {
     pub cache: CacheCare,
     /// Кто чистит голоса.
     pub cleaner: Cleaner,
+    /// Корзина системы.
+    pub bin: Bin,
 }
 
 /// Кто слушает речь. Окно и служба без окна только передают его сюда, а распоряжается им служба.
 pub type Ear = Arc<dyn SpeechListening>;
+
+/// Убирает файл в корзину. Своё у проверок: настоящая корзина у человека одна.
+pub type Bin = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
 
 /// Из чего это собирают. Программа даёт настоящее, а проверка подставляет своё.
 pub struct Means {
@@ -66,13 +75,16 @@ pub struct Means {
     pub cache: CacheCare,
     pub cleaner: Cleaner,
     pub ear: Ear,
+    pub bin: Bin,
 }
 
 /// Что эти службы помнят. Диска и видеокарты здесь нет. Копия — та же самая память.
 #[derive(Clone)]
 pub struct MediaMemory {
-    /// Файлы, за которыми идут рисунки и таблицы проекта.
+    /// Файлы проекта, за которыми следят: рисунки, таблицы, источники.
     pub pages: Followed,
+    /// Какими прочитали файлы источников.
+    pub files: KnownFiles,
     /// Сколько занято в кеше и не пора ли его прибрать.
     pub cache: CacheShelf,
     /// Какие голоса уже чистые.
@@ -89,12 +101,14 @@ impl Media {
             cache,
             cleaner,
             ear,
+            bin,
         } = means;
         let texts = cache.folder(CacheKind::Transcripts);
         let shelf = CacheShelf::new(&cache, afresh.clone());
         Self {
             memory: MediaMemory {
                 pages: Followed::new(afresh.clone()),
+                files: KnownFiles::default(),
                 voices: CleanVoices::new(shelf.clone()),
                 speech: Speech::new(ear, texts, afresh.clone()),
                 cache: shelf,
@@ -102,6 +116,7 @@ impl Media {
             fonts,
             cache,
             cleaner,
+            bin,
         }
     }
 }
@@ -113,7 +128,7 @@ pub struct ChosenForMedia {
     pub new_drawing: NewDrawing,
     /// Идёт ли новая таблица за своим файлом.
     pub tables_follow_files: bool,
-    /// Как часто смотреть, не сменились ли файлы рисунков и таблиц.
+    /// Как часто смотреть, не сменились ли файлы проекта.
     pub files_checked_every: Duration,
     /// Сколько кеша держать.
     pub cache: CacheRules,
@@ -140,6 +155,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(cache::Tidy::default()),
         Served::by(hear::Hear::default()),
         Served::by(import::Import::default()),
+        Served::by(renew::Renew),
         Served::by(Importing::<Drawings>::new()),
         Served::by(Refreshing::<Drawings>::new()),
         Served::by(Importing::<Tables>::new()),
@@ -147,6 +163,7 @@ pub(super) fn all() -> Vec<Served> {
         Served::by(voice::CleanVoice),
         Served::by(unfinished::FindUnfinished),
         Served::by(unfinished::Restore),
+        Served::by(unfinished::Discard),
         Served::by(speech::Transcribe),
         Served::by(speech::StopListening),
     ]

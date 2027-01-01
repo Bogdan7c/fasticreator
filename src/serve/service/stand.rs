@@ -68,6 +68,7 @@ impl Headless {
             makers: fake::makers(),
             cleaner: FakeVoices::default().cleaner(),
             ear: Arc::new(FakeSpeech::default()),
+            bin: crate::session::services::media::fake::bin(),
             objects: fake::prompt_objects(),
             cache,
         };

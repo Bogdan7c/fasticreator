@@ -4,7 +4,7 @@
 use super::{
     draft,
     shelf::{give_name, is_working},
-    wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header, rate_in},
+    wav::{HEADER_BYTES, LARGEST_SAMPLES, SAMPLE_BYTES, header, is_marked, rate_in},
 };
 use crate::{
     error::{EngineError, Result},
@@ -77,8 +77,11 @@ fn look(path: &Path) -> io::Result<Option<Unfinished>> {
     let about = file.metadata()?;
     let written_at = about.modified()?;
     if about.len() <= u64::from(HEADER_BYTES) {
-        // Сказать в неё не успели ничего. Только что заведённую ещё не заперли, поэтому свежую не трогают.
-        if written_at.elapsed().is_ok_and(|passed| passed > RECENTLY) {
+        // Сказать в неё не успели ничего. Только что заведённую ещё не заперли, поэтому свежую не трогают. Имя здесь не доказательство: стирают только файл со своей приметой.
+        let is_old = written_at.elapsed().is_ok_and(|passed| passed > RECENTLY);
+        let mut found = Vec::new();
+        file.read_to_end(&mut found)?;
+        if is_old && is_marked(&found) {
             draft::remove(path);
         }
         return Ok(None);
@@ -115,6 +118,31 @@ fn is_alive(file: &File) -> io::Result<bool> {
 
 /// Делает незаконченную запись обычной: размеры в заголовке — по настоящей длине, имя — постоянное. Отдаёт новое место.
 pub fn restore(path: &Path) -> Result<PathBuf> {
+    with_dead_recording(path, |file| {
+        mend(file)?;
+        give_name(path)
+    })
+}
+
+/// То же, но имя остаётся прежним: файл уже стоит в проекте, и под новым проект его не нашёл бы.
+pub fn restore_in_place(path: &Path) -> Result<()> {
+    with_dead_recording(path, mend)
+}
+
+/// Отдаёт незаконченную запись `away`, который её убирает. Свою и никем не записываемую: остального эта дорога не трогает.
+pub fn discard(path: &Path, away: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
+    with_dead_recording(path, |file| {
+        let mut found = Vec::new();
+        file.take(u64::from(HEADER_BYTES)).read_to_end(&mut found)?;
+        if !is_marked(&found) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
+        }
+        away(path)
+    })
+}
+
+/// Берётся за запись, которую никто не пишет, и держит её замок, пока с ней не кончат.
+fn with_dead_recording<T>(path: &Path, deed: impl FnOnce(&mut File) -> io::Result<T>) -> Result<T> {
     let failure = |reason: String| EngineError::Output {
         path: path.to_owned(),
         reason,
@@ -124,29 +152,29 @@ pub fn restore(path: &Path) -> Result<PathBuf> {
     }
     let opened = OpenOptions::new().read(true).write(true).open(path);
     let mut file = opened.map_err(|error| EngineError::open(path, error))?;
-    let mut restored = || -> io::Result<PathBuf> {
-        if is_alive(&file)? {
-            return Err(io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                "still being recorded",
-            ));
+    let done = is_alive(&file).and_then(|is_alive| {
+        if is_alive {
+            let busy = io::ErrorKind::ResourceBusy;
+            return Err(io::Error::new(busy, "still being recorded"));
         }
-        let bytes = file.metadata()?.len();
-        let sound = if bytes > u64::from(HEADER_BYTES) {
-            sound_of(&mut file, bytes)?
-        } else {
-            None
-        };
-        let Some((rate, samples)) = sound else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "no sound inside",
-            ));
-        };
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(&header(rate, samples))?;
-        file.sync_all()?;
-        give_name(path)
+        deed(&mut file)
+    });
+    done.map_err(|error| failure(error.to_string()))
+}
+
+/// Пишет в заголовок настоящие размеры.
+fn mend(file: &mut File) -> io::Result<()> {
+    let bytes = file.metadata()?.len();
+    let sound = if bytes > u64::from(HEADER_BYTES) {
+        sound_of(file, bytes)?
+    } else {
+        None
     };
-    restored().map_err(|error| failure(error.to_string()))
+    let Some((rate, samples)) = sound else {
+        let why = io::ErrorKind::InvalidData;
+        return Err(io::Error::new(why, "no sound inside"));
+    };
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&header(rate, samples))?;
+    file.sync_all()
 }

@@ -299,6 +299,7 @@ macOS отвечает «connection refused» и живому редактору
 | `settings.reset` | `names`, `expected` | то же |
 | `sound.balance` | `loudness`, `variant` | `edit_directly` |
 | `media.source.relink` | `media`, `path`, `variant` | `edit_directly`, `read_files` |
+| `media.source.renew` | `media`, `variant` | `edit_directly`, `read_files` |
 | `models.fetch` | `models` | `network` |
 | `effect.check` | `effect`, `print` | `compile_shaders` |
 | `cache.measure` | `formats` | `engineering` |
@@ -322,6 +323,7 @@ macOS отвечает «connection refused» и живому редактору
 | `voice.clean` | `clip`, `variant` | `edit_directly` |
 | `voice.find_unfinished` | `folders` | `microphone`, `read_files` |
 | `voice.restore` | `file` | `microphone`, `write_files` |
+| `voice.discard` | `file` | `microphone`, `write_files` |
 | `shelf.put` | `shelf`, `name`, `effect`, `content` или `from` с `at` и `variant`, `if_exists`, `expected` | `change_shelves`; с `from` — ещё `read_project` и `read_content`; присланному эффекту — `compile_shaders` |
 | `shelf.rename` | `shelf`, `name`, `effect`, `to`, `expected` | `change_shelves` |
 | `shelf.remove` | `shelf`, `name`, `effect`, `expected` | `change_shelves` |
@@ -394,6 +396,11 @@ macOS отвечает «connection refused» и живому редактору
   `media.has_no_sound`, `media.other_kind`; не прочитался — `media.file_missing`, `media.file_unreadable`; изменился, пока его читали, —
   `media.file_changed`. Итог — `media` и `version`, ревизия файла у источника. Команда языка `media.relink` меняет путь, не глядя
   в файл.
+- **`media.source.renew`** перечитывает файл, который переписали под прежним именем. Служба следит за файлами проекта и берётся за это сама, как только файл перестал меняться; просят о том же,
+  чтобы не ждать обхода. Клипы остаются на местах и своей длины, шага отмены нет. Итог: `version` — ревизия файла, `length_before` и `length` — секунды, `length_is` — `same`, `shorter` или
+  `longer` (меньше кадра не в счёт), `clips_past_end` — сколько клипов берут больше, чем в файле есть, `lost` — каких потоков больше нет. Файл не прочитался — работа всё равно удалась: прежнего
+  под этим именем нет, а причина лежит в `problem`. Файла нет вовсе — `media.file_missing`, и проект не меняется: вернётся — его прочтут сами. Команда языка `media.renew` говорит о новом файле,
+  не открывая его.
 - **`models.fetch`** скачивает модели нейросетей. Ответ сразу называет лицензию и размер каждой: `terms: non_commercial` значит, что на сделанном с ней
   зарабатывать нельзя. Скачанное не пропадает ни при отмене, ни при обрыве, а двое за одной моделью вдвоём не ходят. Какие модели есть и что из них
   здесь, говорит чтение `models.list`, право `read_telemetry`.
@@ -647,8 +654,9 @@ macOS отвечает «connection refused» и живому редактору
 когда нужна.
 
 Программа упала посреди записи — файл остался недописанным. `voice.find_unfinished` (права `microphone` и `read_files`, вход `folders` — полные пути; записи проекта лежат в «Voice recordings» рядом
-с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, он не назовёт. `voice.restore` (права `microphone` и `write_files`, вход `file`) чинит заголовок,
-даёт постоянное имя и отвечает новым путём, а в проект его кладёт `media.import`.
+с его файлом) называет такие в `found`: `file`, `seconds`, `written_at`. Ту, что идёт прямо сейчас, и ту, что уже стоит в открытом проекте, он не назовёт. `voice.restore` (права `microphone` и
+`write_files`, вход `file`) чинит заголовок, даёт постоянное имя и отвечает путём, по которому запись теперь лежит, а в проект его кладёт `media.import`. Записи, которую держит открытый проект, имени
+он не меняет. `voice.discard` (те же права и вход) убирает ненужную в корзину системы; стоящую в открытом проекте не отдаст: `media.in_use`.
 
 ### Что на экране сейчас
 

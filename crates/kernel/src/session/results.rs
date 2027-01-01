@@ -56,6 +56,15 @@ pub enum WhileInHand {
     GoesBeside,
 }
 
+/// Остаётся ли правка в истории.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptInHistory {
+    /// Своим шагом: заказчик его отменит.
+    Step,
+    /// Её нет: служба рассказала документу о перемене в мире, и отменить такую нельзя. Чужие и свои шаги отменяются поверх неё.
+    Nothing,
+}
+
 /// Почему служба не собрала пакет.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotMade {
@@ -86,6 +95,7 @@ pub struct JobEdit<'a> {
     /// Версия, которой кончилась правка, к которой это продолжение: клип бросили на лицо, а путь лица нашёлся потом. Правка всё ещё последняя в своей
     /// ветке и сделал её тот же заказчик — отменяются они вместе. Иначе у итога своя отмена: отказа здесь не бывает.
     pub completes: Option<Revision>,
+    pub kept: KeptInHistory,
     /// Что ответить заказчику вместе с итогом. Рассказывают о документе, каким он выйдет. Версию, `revision`, ядро допишет само.
     pub told: &'a dyn Fn(&Project) -> Map<String, Value>,
     /// Нынешние версии всего, что служба назвала входами. Разошлись с заказанными — считали не о том.
@@ -99,6 +109,7 @@ impl JobEdit<'_> {
         Manner {
             while_in_hand: self.while_in_hand,
             completes: self.completes,
+            kept: self.kept,
         }
     }
 }
@@ -108,6 +119,7 @@ impl JobEdit<'_> {
 struct Manner {
     while_in_hand: WhileInHand,
     completes: Option<Revision>,
+    kept: KeptInHistory,
 }
 
 /// Чем кончилась попытка сдать работу.
@@ -265,10 +277,10 @@ impl Inside {
             .completes
             .is_some_and(|since| self.may_complete(variant, author, since));
         let editor = self.editor(variant)?;
-        let released = if completes {
-            editor.release_completing(ready, &signature)
-        } else {
-            editor.release(ready, &signature)
+        let released = match manner.kept {
+            KeptInHistory::Nothing => editor.release_beside_history(ready, &signature),
+            KeptInHistory::Step if completes => editor.release_completing(ready, &signature),
+            KeptInHistory::Step => editor.release(ready, &signature),
         };
         let Ok(outcome) = released else {
             self.spent.leave((touched, told));

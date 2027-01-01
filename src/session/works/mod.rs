@@ -150,7 +150,7 @@ impl Actions for WorksPort {
     /// Скачанная модель годится любому проекту: просить о ней можно, какой бы ни был открыт, и смена проекта просьбе не помеха.
     fn is_about_project(&self, action: &str, _: &Value) -> bool {
         let service = self.service(action);
-        service.map_or(true, |service| service.about() == About::Project)
+        service.map_or(true, |service| service.about() != About::Beside)
     }
 
     /// Служба идёт на диск сама, в своём потоке: [`underway::Underway::enter`].

@@ -502,7 +502,12 @@ impl Craft for Beats {
 - **Молчание.** Долгое без доли — `underway.step()` на каждом шаге; расчёту движка отдают `underway.steps()`, а не голый флаг: спросят у флага — ядро этого не
   услышит. Ждать чужого потока молча нельзя: пусть он
   хоть изредка звонит. `Unknowable` пишут, когда спросить действительно негде, и тогда зависшую заметит только человек.
-- **О проекте ли она.** `About::Beside` — работа для всех проектов: просят о ней, не называя, что видели, и смена проекта ей не помеха.
+- **О проекте ли она.** `About::Beside` — работа для всех проектов: просят о ней, не называя, что видели, и смена проекта ей не помеха. `About::BesideOpen` — то же, но открытый проект ей
+  показывают в миг просьбы, `asking.everywhere()`: так недописанную запись не убирают из-под монтажа.
+- **Шаг отмены.** Правка ложится своим шагом, `HistoryEffect::OneStep`. Служба, которая рассказывает документу о перемене в мире, а не исполняет просьбу, объявляет `HistoryEffect::None`: версия у документа
+  новая, шага нет, и `Ctrl+Z` проходит мимо (`media.source.renew`: прежнего файла отмена не вернёт).
+- **Посчитанное по файлу** помнят по ревизии источника (`MediaContentKey`) или по самому файлу, каким его застали (`SeenFile`). Ключ из одного пути выдал бы посчитанное по прежнему за нынешнее:
+  файлы переписывают под тем же именем. Неудачи тоже.
 - **Команды.** Пока считали, документ ушёл вперёд. Пакет собирают по `batch.document()` и там же проверяют, что результат ещё подходит; снимок из
   поручения для этого стар: в поручение кладут итог расчёта, а не готовые команды. `place` — где команды исполняют: общий звук принадлежит `Place::MAIN`, а клип внутри составного — его месту.
 - **Рука.** `Waits` — правка о том, что человек может сейчас вести; `GoesBeside` — находка, которой жест не касается.
@@ -628,10 +633,9 @@ impl Craft for Beats {
 | `edit_directly` | расчёт для проекта и его правка | `masks.cut_out`, `masks.pick`, `tracking.surface.cover`, `tracking.attach`, `tracking.object.search`, `tracking.object.repair`, `stabilize.study`, `voice.clean`, `sound.balance`, `project.new` |
 | `edit_directly`, `read_content` | расчёт, чей итог — содержимое | `speech.transcribe` |
 | `edit_directly`, `read_frames` | расчёт по кадрам, чей итог — правка | `color.match` |
-| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `project.open` |
+| `edit_directly`, `read_files` | берут файл в проект | `media.import`, `drawing.import`, `drawing.refresh`, `table.import`, `table.refresh`, `media.source.relink`, `media.source.renew`, `project.open` |
 | — | остановка своего | `job.cancel`, `speech.stop`, `voice.stop`, `cache.forget` |
 | `read_content` | услышать самому | `sound.hear` |
-| `save_project`, `write_files` | файлы рядом с проектом | `physics.keep`, `physics.forget`, `physics.move` |
 | `engineering` | копии, пробы и кеш | `cache.prepare`, `cache.measure`, `cache.clear`, `cache.tidy`, `proxy.try` |
 | `read_project` | ход расчёта | `speech.status`, `voice.status`, `masks.progress`, `tracking.surface.progress`, `stabilize.progress`, `cache.progress`, `cache.clips`, `cache.frames` |
 | `read_project` | какая ветка показана | `variant.choose` |
@@ -650,7 +654,7 @@ impl Craft for Beats {
 | `change_shelves` | личные полки | `shelf.put`, `shelf.rename`, `shelf.remove`, `shelf.import`, `shelf.export` |
 | `microphone`, `edit_directly` | записать голос: дубль встаёт на монтаж | `voice.record` |
 | `microphone`, `read_files` | найти недописанные записи голоса | `voice.find_unfinished` |
-| `microphone`, `write_files` | дописать недописанную | `voice.restore` |
+| `microphone`, `write_files` | дописать недописанную или убрать в корзину | `voice.restore`, `voice.discard` |
 | `control_playback` | плеер и указка | `window.point_at`, `player.play`, `player.pause`, `player.seek` |
 
 **Роль, подключение, сессия.** Откуда берутся слова, которые складывает таблица.

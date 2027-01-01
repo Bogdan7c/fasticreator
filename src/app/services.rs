@@ -24,7 +24,7 @@ use crate::{
         models::{ModelLibrary, StoredModels},
         object_finding::{GpuObjectFinding, ObjectFinding},
         playback::{EnginePlayback, PlaybackDevice},
-        provider::{EngineMediaProvider, ProviderSettings},
+        provider::EngineMediaProvider,
         recorder::{SystemMicrophone, VoiceInput},
         shelves::{FootageLooks, Shelves},
         solids::SolidsWorks,
@@ -39,7 +39,7 @@ use crate::{
     session::{
         services::{
             ahead::Makers,
-            media::{Ear, clean_voices::Cleaner, voice::by_network},
+            media::{Bin, Ear, clean_voices::Cleaner, voice::by_network},
             objects::ObjectMeans,
         },
         works::{DraftBook, Examine, examine_files},
@@ -60,6 +60,8 @@ pub(super) struct EngineServices {
     pub(super) microphone: Box<dyn VoiceInput>,
     /// Кто чистит голоса клипов.
     pub(super) cleaner: Cleaner,
+    /// Корзина системы.
+    pub(super) bin: Bin,
     pub(super) objects: Box<dyn ObjectFinding>,
     pub(super) shelves: Shelves,
     /// Физика. `None` — считать не на чем.
@@ -133,8 +135,7 @@ impl EngineServices {
         sound: SoundChoices,
     ) -> Result<Self> {
         let still_duration = config.media.still_time()?;
-        let settings = ProviderSettings { still_duration };
-        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone(), settings)
+        let media = EngineMediaProvider::new(gpu.gpu.clone(), gpu.wake.clone())
             .context("Не удалось запустить потоки разбора файлов")?;
         let exports = HelperProcess::new(gpu.wake.clone());
         let microphone = SystemMicrophone::new(gpu.wake.clone());
@@ -187,6 +188,7 @@ impl EngineServices {
             card: Some(card),
             microphone: Box::new(microphone),
             cleaner: by_network(),
+            bin: Arc::new(crate::desktop::move_to_trash),
             objects: Box::new(objects),
             shelves: Shelves {
                 sounds,
@@ -298,6 +300,7 @@ impl EngineServices {
             card: None,
             microphone: Box::new(microphone.clone()),
             cleaner: voices.cleaner(),
+            bin: crate::session::services::media::fake::bin(),
             objects: Box::new(objects.clone()),
             shelves: Shelves::within("/nonexistent"),
             solids: None,

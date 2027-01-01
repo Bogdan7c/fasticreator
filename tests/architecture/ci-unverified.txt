@@ -51,6 +51,7 @@ media-engine::proxies::tests::a_weighed_file_does_not_answer_for_the_pauses | в
 media-engine::render::exposure_tests::fast_frames_melt_together_in_video_memory_too | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::exposure_tests::slow_motion_flows_in_video_memory_too | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::nested_tests::copies_of_a_compound_read_a_file_each_in_its_own_place | видеоблок | кадры из файла декодируются только через VAAPI
+media-engine::render::rewritten_tests::a_rewritten_film_is_shown_at_once | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::tests::a_file_of_another_shape_is_never_squashed | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::tests::adjustment_layer_changes_everything_beneath_it | видеоблок | кадры из файла декодируются только через VAAPI
 media-engine::render::tests::adjustment_layer_lasts_only_its_own_time_and_leaves_gaps_black | видеоблок | кадры из файла декодируются только через VAAPI

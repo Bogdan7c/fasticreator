@@ -1,6 +1,7 @@
-//! Фоновая работа с файлами через движок: сведения и миниатюры.
+//! Работа с файлами через движок: сведения и миниатюры.
 //!
-//! У каждого вида работы свой поток: миниатюры не задерживают разбор новых файлов. Миниатюра остаётся в видеопамяти.
+//! Миниатюры рисуются в своём потоке и остаются в видеопамяти. Сведения о файле читает [`examine`] на потоке того, кто
+//! спросил.
 use crate::model::source_color::SourceColor;
 use crate::{
     media::{
@@ -42,13 +43,6 @@ const IDLE_SOURCES: Duration = Duration::from_secs(2);
 /// Причина отказа вместе с подробностями FFmpeg для журнала.
 type Outcome = Result<MediaEvent, EngineError>;
 
-/// Настройки, от которых зависит разбор файла.
-#[derive(Debug, Clone, Copy)]
-pub struct ProviderSettings {
-    /// Длительность, с которой в монтаж попадает неподвижная картинка.
-    pub still_duration: Time,
-}
-
 /// Работа одного запроса. Флаг отмены общий с исполнителем.
 struct Job {
     request: RequestId,
@@ -57,7 +51,6 @@ struct Job {
 }
 
 pub struct EngineMediaProvider {
-    analysis: mpsc::Sender<Job>,
     thumbnails: mpsc::Sender<Job>,
     results: mpsc::Receiver<MediaEvent>,
     /// Запросы, ответа на которые ещё ждут.
@@ -67,19 +60,10 @@ pub struct EngineMediaProvider {
 }
 
 impl EngineMediaProvider {
-    pub fn new(gpu: Gpu, wake: Wake, settings: ProviderSettings) -> std::io::Result<Self> {
+    pub fn new(gpu: Gpu, wake: Wake) -> std::io::Result<Self> {
         let (reply, results) = mpsc::channel();
         let replies = Replies { reply, wake };
         Ok(Self {
-            analysis: spawn(
-                "fasticreator-probe",
-                replies.clone(),
-                move |jobs, replies| {
-                    for job in jobs {
-                        replies.answer(&job, analyze(&job, settings));
-                    }
-                },
-            )?,
             thumbnails: spawn("fasticreator-thumbnails", replies, move |jobs, replies| {
                 run_thumbnails(&jobs, replies, &gpu);
             })?,
@@ -96,17 +80,13 @@ impl MediaProvider for EngineMediaProvider {
     }
 
     fn submit(&mut self, request: &MediaRequest, _now: MediaClock) {
-        let queue = match request.intent() {
-            MediaIntent::AnalyzeSource { .. } => &self.analysis,
-            MediaIntent::Thumbnail { .. } => &self.thumbnails,
-        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let job = Job {
             request: request.id(),
             intent: request.intent().clone(),
             cancelled: cancelled.clone(),
         };
-        if queue.send(job).is_ok() {
+        if self.thumbnails.send(job).is_ok() {
             self.active.insert(request.id(), cancelled);
         } else {
             // Поток завершился из-за паники: её текст уже в stderr.
@@ -197,31 +177,11 @@ impl Job {
     }
 }
 
-fn wrong_queue() -> EngineError {
-    EngineError::InvalidRequest("запрос попал не в свою очередь".into())
-}
-
 fn source_path(source: &ResolvedMediaSource) -> Result<&Path, EngineError> {
     source
         .asset_path()
         .map(|path| Path::new(path.as_str()))
         .ok_or_else(|| EngineError::SourceMissing(Default::default()))
-}
-
-fn analyze(job: &Job, settings: ProviderSettings) -> Outcome {
-    job.check_cancelled()?;
-    let MediaIntent::AnalyzeSource { path } = &job.intent else {
-        return Err(wrong_queue());
-    };
-    Ok(MediaEvent::SourceAnalyzed {
-        request: job.request,
-        path: path.clone(),
-        report: {
-            let cancelled = Arc::clone(&job.cancelled);
-            let should_stop = move || cancelled.load(Ordering::Relaxed);
-            examine_until(path, settings.still_duration, should_stop)?
-        },
-    })
 }
 
 /// Читает, что лежит в файле. `still_duration` — сколько в монтаже длится неподвижная картинка.
@@ -236,23 +196,21 @@ pub fn examine_until(
     should_stop: impl Fn() -> bool + Clone + Send + 'static,
 ) -> Result<SourceReport, EngineError> {
     let info = analysis::probe_until(Path::new(path.as_str()), should_stop)?;
-    source_report(&info, path, ProviderSettings { still_duration })
+    source_report(&info, path, still_duration)
 }
 
 /// Описание для документа: видео без звука остаётся без звука, песня с обложкой — звуком.
 fn source_report(
     info: &MediaInfo,
     path: &MediaPath,
-    settings: ProviderSettings,
+    still_duration: Time,
 ) -> Result<SourceReport, EngineError> {
     let kind = if info.video.is_some() {
         MediaKind::Video
     } else {
         MediaKind::Audio
     };
-    let duration = info
-        .duration
-        .map_or(settings.still_duration, to_project_time);
+    let duration = info.duration.map_or(still_duration, to_project_time);
     if duration <= Time::ZERO {
         return Err(EngineError::Open {
             path: path.as_str().into(),
@@ -318,19 +276,20 @@ fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
 
 fn thumbnail(job: &Job, renderer: &mut FrameRenderer) -> Outcome {
     job.check_cancelled()?;
-    let MediaIntent::Thumbnail { source, at, size } = &job.intent else {
-        return Err(wrong_queue());
-    };
+    let MediaIntent::Thumbnail { source, at, size } = &job.intent;
     let size = PixelSize {
         width: size.width(),
         height: size.height(),
     };
-    let file = Material::File(source_path(source)?.to_owned());
+    let path = source_path(source)?;
     let segment = MediaSegment {
         profile: source.color().profile(),
-        ..MediaSegment::new(file, to_media_time(*at))
+        ..MediaSegment::new(Material::File(path.to_owned()), to_media_time(*at))
     };
-    let timeline = single_frame(source.media().value(), segment, size);
+    let timeline = Timeline {
+        contents: FileContents::of([(path.to_owned(), source.content())]),
+        ..single_frame(source.media().value(), segment, size)
+    };
     let frame = renderer.render(&timeline, MediaTime::ZERO, size)?;
     if let Some(issue) = frame.issues.into_iter().next() {
         return Err(issue.error);

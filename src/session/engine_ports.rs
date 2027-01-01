@@ -99,6 +99,7 @@ impl EnginePorts {
                     cache,
                     cleaner: by_network(),
                     ear: Arc::new(Hearing::default()),
+                    bin: Arc::new(|_| Err(std::io::ErrorKind::Unsupported.into())),
                 },
                 &afresh,
             ),

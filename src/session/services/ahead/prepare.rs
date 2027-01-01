@@ -253,7 +253,7 @@ impl Craft for Prepare {
         let rest = rest.filter(|piece| Some(piece) != begun.as_ref());
         let pieces: Vec<_> = begun.iter().cloned().chain(rest).collect();
         let wanted = pieces.into_iter().enumerate().map(|(place, piece)| {
-            let key = piece.key();
+            let key = known.key_of(&piece);
             let piece = Arc::new(piece);
             let order = move || {
                 // Кадрам нужен монтаж, каким он на экране: внутри графики, в своём виде и формате. Остальному хватит любого.

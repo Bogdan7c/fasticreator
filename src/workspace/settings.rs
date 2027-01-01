@@ -268,7 +268,7 @@ described! {
         /// Готовые форматы кадра и зоны площадок.
         #[setting(section::<FrameFormatSettings>())]
         pub frame_formats: FrameFormatSettings,
-        /// Как часто, в миллисекундах, смотреть на диск: не сменились ли файлы рисунков и таблиц (перемена видна через два взгляда) и сколько занято, пока открыта страница «Storage».
+        /// Как часто, в миллисекундах, смотреть на диск: не сменились ли файлы проекта: видео, звук, картинки, рисунки, таблицы (перемена видна через два взгляда) и сколько занято, пока открыта страница «Storage».
         #[setting(choice().named("files.check_milliseconds").within(Self::FILES_CHECKED))]
         pub files_checked_milliseconds: u32,
         /// Ввоз рисунков SVG.

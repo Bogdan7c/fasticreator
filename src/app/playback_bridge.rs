@@ -345,9 +345,7 @@ impl PlaybackBridge {
     }
 
     fn forget_ready_work(&mut self) {
-        self.shelves.smooth.look_again();
-        self.shelves.clean.look_again();
-        self.shelves.detail.look_again();
+        self.shelves.forget_files();
         self.loaded = None;
     }
 

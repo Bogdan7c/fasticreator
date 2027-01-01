@@ -7,8 +7,6 @@ use super::*;
 use super::capability::{Capability, MediaCapabilities, MediaFeature, UnavailableReason};
 // Импортируем исходы сценария мока.
 use super::mock::MockOutcome;
-// Импортируем полезную нагрузку ответов, которая не является кадром.
-use super::payload::SourceReport;
 // Импортируем запрос, намерения и source descriptor: тесты мока подают запросы напрямую.
 use super::request::{
     MediaIntent, MediaPath, MediaRequest, RequestId, ResolvedMediaSource, SessionGeneration,
@@ -19,8 +17,6 @@ use super::provider::MediaProvider;
 use super::service::{CancelError, IN_FLIGHT_CAPACITY, SubmitError};
 // Импортируем устойчивый идентификатор источника: в тестах он задаётся прямо.
 use crate::model::ids::MediaId;
-// Импортируем вид содержимого источника: отчёт о разборе называет его.
-use crate::model::media::MediaKind;
 // Импортируем размер кадра и качество preview: намерение обязано содержать оба значения проекта.
 use crate::model::settings::FrameSize;
 // Импортируем точное время для намерений.
@@ -57,22 +53,6 @@ fn clock(seconds: f64) -> MediaClock {
 fn media(value: u64) -> MediaId {
     // Значение выдал бы владелец документа; в тесте оно задаётся прямо.
     MediaId::from_value(value)
-}
-
-// Намерение «разобрать файл материала».
-// Разбор идёт по пути: до анализа источника в документе ещё нет.
-fn analyze() -> MediaIntent {
-    // Имя файла в этом тесте не важно.
-    analyze_named("clip.mp4")
-}
-
-// Намерение «разобрать файл с таким именем»: имя решает, что ответит мок.
-fn analyze_named(file_name: &str) -> MediaIntent {
-    // Путь задаётся прямо: мок файл не читает, правило синтетики живёт в имени.
-    MediaIntent::AnalyzeSource {
-        // Путь файла, который нужно разобрать.
-        path: MediaPath::new(&format!("/media/{file_name}")).expect("путь теста не пустой"),
-    }
 }
 
 // Намерение «миниатюра источника».

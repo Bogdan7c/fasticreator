@@ -34,6 +34,7 @@ fn words_of(
         "job.cancel" => ("Stopped its own work", "stop its own work"),
         "sound.balance" => ("Balanced the sound", "balance the sound"),
         "media.source.relink" => ("Located a missing file", "locate a missing file"),
+        "media.source.renew" => ("Read a changed file again", "read a changed file again"),
         "models.fetch" => ("Downloaded a model", "download a model"),
         "effect.check" => ("Checked an effect", "check an effect"),
         "cache.measure" => ("Measured the video formats", "measure the video formats"),
@@ -68,6 +69,10 @@ fn words_of(
         "tracking.attach" => (
             "Attached something to the picture",
             "attach clips and effects to the picture",
+        ),
+        "voice.discard" => (
+            "Moved a voice recording to the trash",
+            "move a voice recording to the trash",
         ),
         "color.match" => ("Matched the color of a clip", "match the color of a clip"),
         "media.import" => ("Added files", "add files"),

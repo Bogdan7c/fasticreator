@@ -334,6 +334,10 @@ pub enum DocumentChange {
         // Источник, который теперь указывает на новый файл.
         media: MediaId,
     },
+    /// Файл под прежним путём теперь другой.
+    MediaSourceRenewed {
+        media: MediaId,
+    },
     /// Файлам назначен профиль цвета.
     SourceColorSet {
         sources: Vec<MediaId>,

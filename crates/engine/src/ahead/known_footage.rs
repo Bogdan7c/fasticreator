@@ -13,7 +13,10 @@ use media_engine::{
     time::{MediaRange, MediaTime},
     timeline::Timeline,
 };
-use std::sync::{Arc, mpsc::Receiver};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::Receiver},
+};
 
 /// Копия указывает на ту же память.
 #[derive(Clone)]
@@ -121,6 +124,12 @@ impl KnownFootage {
         })));
     }
 
+    /// Файл переписали под прежним именем: ни готовое, ни неудачи прежнего к нему не относятся.
+    pub fn file_is_replaced(&self, source: &Path) {
+        self.look_again();
+        self.0.tell(News::Replaced(source.to_owned()));
+    }
+
     /// Кеш чистили: и увиденное на полках, и неудачи забываются.
     pub fn look_at_disk(&self) {
         self.look_again();
@@ -206,6 +215,8 @@ impl PartialEq for Question {
 
 enum News {
     Lost(Box<Lost>),
+    /// Под этим именем теперь другой файл.
+    Replaced(PathBuf),
     /// Кеш чистили.
     Afresh,
     /// Проект закрыли.
@@ -238,6 +249,7 @@ impl Planning for Planner {
         match news {
             News::Lost(lost) if lost.is_about_file => self.hopeless.add_file(&lost.job),
             News::Lost(lost) => self.hopeless.add(lost.job, lost.format),
+            News::Replaced(source) => self.hopeless.forget_file(&source),
             // Причину могли и устранить: в другом проекте с тем же файлом пробуют снова.
             News::Afresh | News::Closed => self.hopeless = Hopeless::default(),
         }

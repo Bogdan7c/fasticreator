@@ -10,6 +10,7 @@ use crate::{
     error::Result,
     journal::{self, Part},
     time::MediaTime,
+    timeline::{Timeline, is_among},
 };
 #[cfg(test)]
 use gpu::Texture;
@@ -179,6 +180,17 @@ impl FrameRenderer {
     #[cfg(test)]
     pub(crate) fn open_files(&self) -> usize {
         self.readers.len()
+    }
+
+    /// Закрывает файлы, которые с прошлого монтажа переписали под прежним именем. Открытый раньше читатель показывал бы то, чего на диске больше нет, а если файл писали поверх — мусор.
+    pub(super) fn close_replaced(&mut self, timeline: &Timeline) {
+        let replaced = self.contents.replaced(&timeline.contents);
+        if replaced.is_empty() {
+            return;
+        }
+        self.readers
+            .retain(|_, open| !is_among(&replaced, &open.path));
+        self.opener.forget_files(&replaced);
     }
 
     fn adopt(&mut self, opened: Vec<Opened>) {

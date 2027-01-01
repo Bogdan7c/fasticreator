@@ -224,6 +224,7 @@ fn only_clip(segment: MediaSegment, size: PixelSize) -> Timeline {
         master: MasterOutput::default(),
         audio_clips: Vec::new(),
         audio_layers: Vec::new(),
+        contents: Default::default(),
         echoes: Vec::new(),
     }
 }

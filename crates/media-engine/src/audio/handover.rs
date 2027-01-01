@@ -21,11 +21,15 @@ impl Heard {
     /// Обрывает ли монтаж `scene` этот клип посреди волны на отсчёте `at`. Клип, который кончился
     /// сам или дозвучал до другого места, никто не обрывал.
     pub(super) fn breaks_off(&self, scene: Scene<'_>, height: usize, at: i64) -> bool {
-        let is_sounding = self.until == at && scene.samples(self.clip.range).1 > at;
         let mut clips = scene.timeline.audio_clips.iter();
-        is_sounding
-            && self.clip.height == height
+        self.is_sounding(scene, height, at)
             && !clips.any(|clip| clip.id == self.clip.id && self.continues_as(clip, scene, at))
+    }
+
+    /// Звучит ли клип на этом отсчёте посреди волны.
+    pub(super) fn is_sounding(&self, scene: Scene<'_>, height: usize, at: i64) -> bool {
+        let goes_on = self.until == at && scene.samples(self.clip.range).1 > at;
+        goes_on && self.clip.height == height
     }
 
     /// Продолжает ли `next` тот же звук с того же места. Смена дорожки звука не рвёт.
