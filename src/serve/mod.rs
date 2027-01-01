@@ -18,7 +18,7 @@ mod tests;
 
 pub use connectors::manage as manage_connectors;
 #[cfg(test)]
-pub(crate) use service::stand::Headless;
+pub(crate) use service::stand::{Headless, grants_of_the_stand};
 
 use crate::{
     black_box::BlackBox,

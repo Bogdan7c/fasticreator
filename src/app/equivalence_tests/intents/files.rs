@@ -18,16 +18,16 @@ use std::{
     sync::OnceLock,
 };
 
-pub(super) const ALL: &[&Intent] = &[
-    &SOURCE,
-    &DRAWING,
-    &TABLE,
-    &OTHER_DRAWING,
-    &OTHER_TABLE,
-    &FOUND,
-    &SUBTITLES,
-    &CUT_OFF,
-];
+checked! {
+    a_file_is_imported_alike: SOURCE,
+    a_drawing_is_imported_alike: DRAWING,
+    a_table_is_imported_alike: TABLE,
+    a_drawing_takes_another_file_alike: OTHER_DRAWING,
+    a_table_takes_another_file_alike: OTHER_TABLE,
+    a_lost_file_is_found_alike: FOUND,
+    subtitles_are_saved_alike: SUBTITLES,
+    a_recording_that_was_cut_off_is_restored_alike: CUT_OFF,
+}
 
 /// Папка, одна на все проверки: все исполнители читают одни и те же файлы.
 fn file(name: &str) -> PathBuf {
@@ -321,44 +321,4 @@ fn take_saved() {
     assert!(saved.contains("00:00:01,000 --> 00:00:02,000"), "{saved}");
     assert!(saved.contains("раз два"), "{saved}");
     std::fs::remove_file(file(SAVED)).unwrap();
-}
-
-#[test]
-fn a_file_is_imported_alike() {
-    all_ways_agree(&SOURCE);
-}
-
-#[test]
-fn a_drawing_is_imported_alike() {
-    all_ways_agree(&DRAWING);
-}
-
-#[test]
-fn a_table_is_imported_alike() {
-    all_ways_agree(&TABLE);
-}
-
-#[test]
-fn a_drawing_takes_another_file_alike() {
-    all_ways_agree(&OTHER_DRAWING);
-}
-
-#[test]
-fn a_table_takes_another_file_alike() {
-    all_ways_agree(&OTHER_TABLE);
-}
-
-#[test]
-fn a_lost_file_is_found_alike() {
-    all_ways_agree(&FOUND);
-}
-
-#[test]
-fn a_recording_that_was_cut_off_is_restored_alike() {
-    all_ways_agree(&CUT_OFF);
-}
-
-#[test]
-fn subtitles_are_saved_alike() {
-    all_ways_agree(&SUBTITLES);
 }

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Имя поля и то, чьи в нём номера.
-const NUMBERED: [(&str, &str); 8] = [
+const NUMBERED: [(&str, &str); 13] = [
     ("revision", VERSION),
     ("operation", OPERATION),
     ("undone", OPERATION),
@@ -15,7 +15,15 @@ const NUMBERED: [(&str, &str); 8] = [
     ("of", CLIENT),
     ("to", CLIENT),
     ("project", "проект"),
+    ("job", JOB),
+    ("jobs", JOB),
+    ("edit", VERSION),
+    ("at", VERSION),
+    ("event", "событие"),
 ];
+/// Этими же именами зовут и другое: момент монтажа, вид новости. Номер там только число.
+const NUMBER_ONLY: [&str; 2] = ["at", "event"];
+const JOB: &str = "работа";
 const VERSION: &str = "версия";
 const OPERATION: &str = "операция";
 const CLIENT: &str = "клиент";
@@ -76,7 +84,9 @@ impl Numbers {
                     fields.remove(clock);
                 }
                 for (name, value) in fields.iter_mut() {
-                    match NUMBERED.iter().find(|(field, _)| field == name) {
+                    let is_number = value.is_u64() || !NUMBER_ONLY.contains(&name.as_str());
+                    let known = NUMBERED.iter().filter(|_| is_number);
+                    match known.into_iter().find(|(field, _)| field == name) {
                         Some((_, kind)) => self.number(kind, value),
                         None => self.translate(value),
                     }
