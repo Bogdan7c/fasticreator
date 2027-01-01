@@ -3,8 +3,8 @@ use super::*;
 use crate::session::project::{Lifetime, Step};
 use std::io;
 
-/// Дольше этого зависшую папку не ждут.
-const GIVES_UP_IN: Duration = Duration::from_millis(5);
+/// Дольше этого зависшую папку не ждут. Столько же дают и соседней, исправной, поэтому запас нужен и на занятую машину.
+const GIVES_UP_IN: Duration = Duration::from_millis(40);
 
 #[derive(Clone, Default)]
 pub(super) struct CopiesDisk(Arc<(Mutex<Now>, Condvar)>);
