@@ -42,6 +42,12 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
+impl essence::Essence for Fingerprint {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.plain(self);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

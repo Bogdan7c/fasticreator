@@ -27,6 +27,8 @@ const PREFIX: &str = "pin-";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PinNumber(u64);
 
+essence::essence! { struct PinNumber(own) }
+
 impl PinNumber {
     /// `None` — номеров с нуля не бывает.
     pub fn new(number: u64) -> Option<Self> {
@@ -137,7 +139,14 @@ struct PinHome {
     label: u64,
 }
 
-/// Без подписи: по этому тексту узнают посчитанную физику, а от подписи она не меняется.
+essence::essence! {
+    struct PinHome { rest }
+    apart {
+        label: "подпись человека",
+    }
+}
+
+/// Без подписи: в сообщении об ошибке она только мешает.
 impl fmt::Debug for PinHome {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.rest.fmt(formatter)
@@ -160,6 +169,10 @@ pub struct Pins {
     rests: BTreeMap<PinNumber, PinHome>,
     values: KnobValues,
     keyframes: KnobKeyframes,
+}
+
+essence::essence! {
+    struct Pins { rests, values, keyframes }
 }
 
 impl Inherit for Pins {

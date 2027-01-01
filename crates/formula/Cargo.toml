@@ -12,5 +12,9 @@ license.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpu = { path = "../gpu" }
 
+[dependencies]
+# Какие слова о формуле входят в отпечаток посчитанной физики.
+essence = { path = "../essence" }
+
 [lints]
 workspace = true

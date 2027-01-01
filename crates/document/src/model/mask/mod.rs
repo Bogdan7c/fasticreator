@@ -56,6 +56,10 @@ pub enum MaskShape {
     Color,
 }
 
+essence::essence! {
+    enum MaskShape { Object, Ellipse, Rectangle, Line, Contour, Color }
+}
+
 impl MaskShape {
     pub const ALL: [Self; 6] = [
         Self::Object,
@@ -115,6 +119,10 @@ pub enum MaskOperation {
     Intersect,
 }
 
+essence::essence! {
+    enum MaskOperation { Add, Subtract, Intersect }
+}
+
 /// К чему приклеена маска.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MaskAnchor {
@@ -123,6 +131,10 @@ pub enum MaskAnchor {
     Clip,
     /// Стоит в кадре: клип двигается под ней.
     Frame,
+}
+
+essence::essence! {
+    enum MaskAnchor { Clip, Frame }
 }
 
 /// Чья это маска.
@@ -142,6 +154,10 @@ pub struct MaskSettings {
     pub anchor: MaskAnchor,
     /// Действует всё, кроме фигуры.
     pub inverted: bool,
+}
+
+essence::essence! {
+    struct MaskSettings { enabled, operation, anchor, inverted }
 }
 
 inherits!(MaskSettings { enabled, operation, anchor, inverted; });
@@ -314,6 +330,10 @@ pub struct Mask {
     follow: Option<Follow>,
     /// Предмет, который вырезан; только у фигуры [`MaskShape::Object`].
     object: Option<MaskObject>,
+}
+
+essence::essence! {
+    struct Mask { id, shape, settings, values, contour, keyframes, poses, follow, object }
 }
 
 compares!(Mask { shape, settings, values, contour, keyframes, poses, follow, object; id });

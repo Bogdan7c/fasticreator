@@ -28,6 +28,13 @@ struct SoundMontage {
     known: KnownLevels,
 }
 
+essence::essence! {
+    struct SoundMontage { pieces }
+    apart {
+        known: "память о посчитанном",
+    }
+}
+
 /// Посчитанное заранее на равенство не влияет: его всегда можно посчитать снова.
 impl PartialEq for SoundMontage {
     fn eq(&self, other: &Self) -> bool {
@@ -40,6 +47,10 @@ struct SoundPiece {
     /// Клип целиком: скорость, обратный ход и громкость знает только он.
     clip: Clip,
     sound: PieceSound,
+}
+
+essence::essence! {
+    struct SoundPiece { clip, sound }
 }
 
 #[derive(PartialEq)]
@@ -63,6 +74,10 @@ pub struct TiedSound {
     /// Составные клипы, через которые движение слышит звук снаружи, от ближнего к дальнему.
     through: Vec<Clip>,
     montage: Arc<SoundMontage>,
+}
+
+essence::essence! {
+    struct TiedSound { start, through, montage }
 }
 
 impl SoundMontage {
@@ -600,8 +615,7 @@ impl Project {
     }
 }
 
-/// По описанию клипа узнают физику, закреплённую за проектом, поэтому звук файла описан так же, как до появления
-/// инструментов.
+/// Файл и то, что сыграл инструмент, описаны по-разному: в сообщении об ошибке видно, что из них что.
 impl fmt::Debug for PieceSound {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut words = match self {
@@ -623,6 +637,29 @@ impl fmt::Debug for PieceSound {
             words.field("levels", levels).field("full", full);
         }
         words.finish()
+    }
+}
+
+impl essence::Essence for PieceSound {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        match self {
+            // Ключ — счётчик нынешнего запуска, после перезапуска он другой. Чей это звук, говорит клип рядом, а каким он стал — громкость.
+            Self::Own {
+                key: _,
+                levels,
+                full,
+            } => {
+                words.word("Own");
+                words.open();
+                words.field("levels", levels);
+                words.field("full", full);
+                words.close();
+            }
+            Self::Montage(montage) => {
+                words.word("Montage");
+                montage.tell(words);
+            }
+        }
     }
 }
 

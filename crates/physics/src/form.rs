@@ -1,6 +1,6 @@
 //! Форма тела: из контура выходит всё, что нужно столкновениям.
 use bytemuck::{Pod, Zeroable};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use essence::Mark;
 
 type Point = [f32; 2];
 
@@ -45,6 +45,16 @@ pub struct Form {
     /// Момент инерции при плотности один.
     pub(crate) inertia: f32,
     middle: Point,
+}
+
+essence::essence! {
+    struct Form { segments, radius, skin, area }
+    apart {
+        kind: "следует из сторон",
+        points: "следуют из сторон",
+        inertia: "следует из сторон",
+        middle: "где предмет стоит, записано в шагах",
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,11 +163,9 @@ impl Form {
 
     /// Отпечаток формы.
     pub fn print(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        let own = [&self.radius, &self.skin, &self.area];
-        let numbers = self.segments.iter().flatten().chain(own);
-        numbers.for_each(|number| number.to_bits().hash(&mut hasher));
-        hasher.finish()
+        let mut mark = Mark::default();
+        mark.tell(self);
+        mark.number()
     }
 
     /// Та же ли это форма. Одинаковые буквы стоят в разных местах строки, и последний знак у них не совпадает.

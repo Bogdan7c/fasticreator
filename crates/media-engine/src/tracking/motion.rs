@@ -10,6 +10,10 @@ pub(crate) struct Motion {
     shift: [f64; 2],
 }
 
+essence::essence! {
+    struct Motion { along, across, shift }
+}
+
 /// Где точка была и где она теперь.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pair {

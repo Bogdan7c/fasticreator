@@ -13,6 +13,10 @@ pub struct TextCounter {
     pub done: f32,
 }
 
+essence::essence! {
+    struct TextCounter { enabled, from, done }
+}
+
 impl Default for TextCounter {
     fn default() -> Self {
         Self {

@@ -8,6 +8,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Отпечатки форм и шагов: они лежат в файле с посчитанной физикой.
+essence = { path = "../essence" }
 # Видеокарта: память, шейдеры и фоновая полоса.
 gpu = { path = "../gpu" }
 # Числа уходят в буферы байтами без ручных преобразований.

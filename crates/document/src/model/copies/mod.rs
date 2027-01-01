@@ -146,6 +146,10 @@ pub struct Copies {
     zones: Marks<ZoneNumber>,
 }
 
+essence::essence! {
+    struct Copies { values, keyframes, guide, zones }
+}
+
 compares!(Copies { guide; values, keyframes, zones });
 
 impl Inherit for Copies {

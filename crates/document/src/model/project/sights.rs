@@ -56,10 +56,18 @@ pub(super) struct Stage {
     pub(super) sights: ClipSights,
 }
 
+essence::essence! {
+    struct Stage { clip, sights }
+}
+
 /// Другой клип вместе со всем, от чего зависит его место. Разрезанный — кусками по порядку времени.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PiecesView {
     pieces: Vec<Stage>,
+}
+
+essence::essence! {
+    struct PiecesView { pieces }
 }
 
 impl PiecesView {
@@ -92,6 +100,10 @@ struct ObjectView {
     is_own: bool,
 }
 
+essence::essence! {
+    struct ObjectView { object, picture_width, stages, is_own }
+}
+
 /// Предметы, за которыми едут один клип и его маски. Считается один раз на правку документа, а
 /// спрашивают на каждый кадр.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +130,15 @@ pub struct ClipSights {
     frame: FrameSize,
     /// Куда упал сам клип. `None` — он не падает.
     pub(super) bodies: Option<SeenBodies>,
+}
+
+essence::essence! {
+    struct ClipSights {
+        carrier, masks, parent, neighbour, wrapped, guide, source, ends, grips, steady, frame,
+    }
+    apart {
+        bodies: "это уже ответ расчёта",
+    }
 }
 
 /// Клип, которого нет: ни предметов, ни стабилизации.

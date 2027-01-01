@@ -10,6 +10,8 @@ use projection::{Projection, Quad};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Corners(pub [MaskVector; 4]);
 
+essence::essence! { struct Corners(own) }
+
 impl Corners {
     /// `None` — плоская поверхность так выглядеть не может.
     pub fn sound(self) -> Option<Self> {

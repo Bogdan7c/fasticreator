@@ -123,6 +123,8 @@ impl Units {
 #[cfg(test)]
 mod basis_tests;
 #[cfg(test)]
+mod essence_tests;
+#[cfg(test)]
 mod failure_tests;
 #[cfg(test)]
 mod form_tests;

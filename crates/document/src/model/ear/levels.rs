@@ -22,6 +22,10 @@ pub struct Levels {
     per_second: f32,
 }
 
+essence::essence! {
+    struct Levels { steps, per_second }
+}
+
 /// Одну и ту же песню слышат сотни клипов, а сверяют её после каждой правки: сама себе она равна без перебора.
 impl PartialEq for Levels {
     fn eq(&self, other: &Self) -> bool {

@@ -18,6 +18,10 @@ pub struct Spring {
     to: f32,
 }
 
+essence::essence! {
+    struct Spring { bounce, from, to }
+}
+
 impl Spring {
     /// Слабее отскока не видно, а сильнее — это уже дребезг.
     pub const BOUNCE: std::ops::RangeInclusive<f32> = 0.05..=0.8;

@@ -36,6 +36,8 @@ pub enum OtherWhisker {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MotionPath(KeyframeTrack<PathPoint>);
 
+essence::essence! { struct MotionPath(own) }
+
 impl Inherit for MotionPath {
     fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         match way {

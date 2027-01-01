@@ -55,12 +55,23 @@ pub enum FolderOrder {
     SideBySide,
 }
 
+essence::essence! {
+    enum FolderOrder { InOrder, SideBySide }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectFolder {
     pub id: FolderId,
     pub name: EffectName,
     pub enabled: bool,
     pub order: FolderOrder,
+}
+
+essence::essence! {
+    struct EffectFolder { id, enabled, order }
+    apart {
+        name: "подпись человека",
+    }
 }
 
 /// Правка самой папки. Содержимое при этом остаётся прежним, кроме `Remove`.
@@ -97,6 +108,10 @@ pub enum StackPart<'a> {
 pub struct EffectStack {
     instances: Vec<EffectInstance>,
     folders: Vec<EffectFolder>,
+}
+
+essence::essence! {
+    struct EffectStack { instances, folders }
 }
 
 /// Найденное место: номер в списке и папка.

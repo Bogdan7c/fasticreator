@@ -13,6 +13,10 @@ pub struct ClipFades {
     fade_out: Time,
 }
 
+essence::essence! {
+    struct ClipFades { fade_in, fade_out }
+}
+
 inherits!(ClipFades { fade_in, fade_out; });
 
 impl ClipFades {

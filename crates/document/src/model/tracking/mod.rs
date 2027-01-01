@@ -44,12 +44,20 @@ pub struct Pose {
     pub rotation: f32,
 }
 
+essence::essence! {
+    struct Pose { place, scale, rotation }
+}
+
 /// Рамка, которой обвели предмет. Единица — ширина картинки, ноль — её середина.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub center: MaskVector,
     pub size: MaskVector,
     pub rotation: f32,
+}
+
+essence::essence! {
+    struct Outline { center, size, rotation }
 }
 
 impl Outline {
@@ -80,6 +88,14 @@ pub struct ObjectSpec {
     pub checked: Vec<Time>,
 }
 
+essence::essence! {
+    struct ObjectSpec { source, drawn_at, outline, surface, path }
+    apart {
+        name: "подпись человека",
+        checked: "что человек уже посмотрел",
+    }
+}
+
 compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked; });
 
 impl ObjectSpec {
@@ -100,6 +116,10 @@ impl ObjectSpec {
 pub struct TrackedObject {
     id: ObjectId,
     spec: ObjectSpec,
+}
+
+essence::essence! {
+    struct TrackedObject { id, spec }
 }
 
 impl Compare for TrackedObject {

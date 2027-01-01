@@ -19,6 +19,10 @@ pub enum ClipMotion {
     Hold,
 }
 
+essence::essence! {
+    enum ClipMotion { Forward, Reverse, Hold }
+}
+
 /// Отрезок клипа, на котором материал идёт с одной скоростью.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpeedStretch {

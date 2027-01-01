@@ -1,8 +1,10 @@
 //! Подтверждённые metadata материала без доступа исполнителя к MediaLibrary.
 use crate::media::request::MediaPathError;
 use crate::media::{MediaPath, ResolvedMediaSource};
+use crate::model::ids::MediaId;
 use crate::model::media::{MediaContentKey, MediaSource, MediaStreams};
 use crate::model::time::Time;
+use std::path::Path;
 
 /// Content identity хранится отдельно: сравнение MediaSource для history
 /// намеренно не учитывает сессионную revision, а runtime должен её различать.
@@ -22,6 +24,16 @@ pub enum SnapshotError {
         source: MediaContentKey,
         reason: MediaPathError,
     },
+}
+
+/// Файл без пути: папки у каждого компьютера свои, а имя едет вместе с проектом.
+pub(super) struct NamedFile {
+    media: MediaId,
+    name: Option<String>,
+}
+
+essence::essence! {
+    struct NamedFile { media, name }
 }
 
 impl PlaybackSource {
@@ -47,6 +59,16 @@ impl PlaybackSource {
             is_still: source.is_still(),
             resolved,
         })
+    }
+
+    /// Файл, каким его знают на любом компьютере.
+    pub(super) fn named(&self) -> NamedFile {
+        let path = self.resolved.asset_path();
+        let name = path.and_then(|path| Path::new(path.as_str()).file_name());
+        NamedFile {
+            media: self.resolved.media(),
+            name: name.map(|name| name.to_string_lossy().into_owned()),
+        }
     }
 
     /// Адрес конкретного содержимого, а не только библиотечного MediaId.
