@@ -414,7 +414,7 @@ impl ShelvesHome {
     }
 
     /// Обходит папку прямо сейчас и отдаёт то, что в ней лежит.
-    fn look_in(&self, folder: &mut EffectFolder, credit: Credit<'_>) -> Arc<Snapshot> {
+    pub(super) fn look_in(&self, folder: &mut EffectFolder, credit: Credit<'_>) -> Arc<Snapshot> {
         if let Some(snapshot) = folder.look_now() {
             self.accept_effects(Arc::new(snapshot), credit);
         }
