@@ -5,7 +5,7 @@
 //! того, кому он звонит.
 mod listening;
 
-use crate::disk_news::{LookPace, Looks};
+use crate::disk_news::{Found, Heard, LookPace, Looks};
 use document::file_stamp::FileStamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -168,6 +168,11 @@ impl Known {
         }
         self.real = real;
         true
+    }
+
+    /// Застали ли файл таким же, каким ему поверили.
+    fn is_settled(&self) -> bool {
+        self.seen == self.settled
     }
 
     fn unsettled(&self) -> Option<Unsettled> {
@@ -337,6 +342,7 @@ fn look_around(shared: &Shared, mut number: u64) {
             let round = files.map(|(path, _)| path.clone()).collect();
             (state.files.keys().cloned().collect(), round)
         };
+        let mut found = Found::Same;
         for path in round {
             {
                 let mut state = shared.state();
@@ -362,10 +368,14 @@ fn look_around(shared: &Shared, mut number: u64) {
                 state.at = None;
             }
             let known = state.files.get_mut(&path);
-            let has_news = known.is_some_and(|own| {
+            let (has_news, is_settled) = known.map_or((false, true), |own| {
                 let is_changed = own.look(now);
-                own.leads_to(now, real) || is_changed
+                let has_news = own.leads_to(now, real) || is_changed;
+                (has_news, own.is_settled())
             });
+            if has_news || !is_settled {
+                found = Found::Change;
+            }
             drop(state);
             if has_news {
                 (shared.ring)();
@@ -380,7 +390,11 @@ fn look_around(shared: &Shared, mut number: u64) {
         }
         let looked = Instant::now();
         looks.set_pace(pace_of(state.every));
-        looks.looked(looked);
+        looks.looked(looked, found);
+        if found == Found::Change {
+            state.listening.check_again();
+            shared.moved.notify_all();
+        }
         let is_calm = |state: &mut State| {
             !state.is_over && state.looker == number && state.files.keys().eq(&known)
         };
@@ -393,12 +407,12 @@ fn look_around(shared: &Shared, mut number: u64) {
             if state.listening.take_news() {
                 looks.hear_news();
             }
-            let until = if state.listening.hears_all_of(&known) {
-                looks.next(looked)
+            looks.rely_on(if state.listening.hears_all_of(&known) {
+                Heard::Everything
             } else {
-                looked + state.every
-            };
-            let left = until.saturating_duration_since(Instant::now());
+                Heard::NotAll
+            });
+            let left = looks.next(looked).saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
@@ -457,6 +471,9 @@ fn guard_lookers(shared: &Arc<Shared>) {
         state = shared.state();
     }
 }
+
+#[cfg(test)]
+mod unheard_tests;
 
 #[cfg(test)]
 mod tests {

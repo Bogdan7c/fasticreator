@@ -97,14 +97,15 @@ impl ShelvesHome {
         if self.known().index.contains_key(&shelf) {
             return;
         }
-        match Layout::of(shelf) {
+        // Не дописано ли ещё увиденное, проверит тот, кто смотрит на полку постоянно.
+        let _maybe_unfinished = match Layout::of(shelf) {
             Some(layout) => self.look_at_list(layout, Glance::AtOnce),
             None => match shelf {
                 ShelfName::Effects | ShelfName::Luts => self.look_at_effects(),
                 ShelfName::Templates => self.meet_templates(),
                 _ => self.look_at_fonts(),
             },
-        }
+        };
     }
 
     /// Таблица цвета с полки.
