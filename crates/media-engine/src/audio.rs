@@ -4,7 +4,7 @@ use crate::{
     journal::CurrentWork,
     render::LayerIssue,
     time::{MediaRange, MediaTime},
-    timeline::{AudioClip, AudioEffect, AudioFormat, AudioTrack, Timeline},
+    timeline::{AudioClip, AudioEffect, AudioFormat, AudioTrack, SeenContents, Timeline},
 };
 use effects::{EffectRun, Request};
 use handover::{Entry, Reach, Tail};
@@ -259,6 +259,8 @@ struct Stack {
     /// Звук клипов, убранных посреди звучания.
     tails: Vec<Tail>,
     reach: Reach,
+    /// Какими файлы были у прошлого монтажа.
+    contents: SeenContents,
 }
 
 impl Stack {
@@ -284,6 +286,11 @@ impl Stack {
     ) {
         if self.reach.is_left_for(start) {
             self.start_over();
+        }
+        let replaced = self.contents.replaced(&scene.timeline.contents);
+        if !replaced.is_empty() {
+            let open = self.clips.values_mut();
+            open.for_each(|open| open.forget_files(&replaced));
         }
         target.fill(0.0);
         let channels = scene.channels();
@@ -495,24 +502,28 @@ impl Stack {
         if scene.edge == 0 {
             return;
         }
-        let heard = self.clips.values().filter_map(|open| open.heard.as_ref());
-        let broken = heard.filter(|heard| heard.breaks_off(scene, height, at));
-        let broken: Vec<AudioClip> = broken.map(|heard| heard.clip.clone()).collect();
+        let open = self.clips.values();
+        let broken = open.filter_map(|open| open.broken_off(scene, height, at));
+        let broken: Vec<AudioClip> = broken.cloned().collect();
         let channels = scene.channels();
         for clip in broken {
             let left = scene.samples(clip.range).1 - at;
             let frames = scene.edge.min(usize::try_from(left).unwrap_or(0));
             let mut sound = vec![0.0; frames * channels];
+            let open = self.clips.get_mut(&clip.id);
+            let is_outdated = open.is_some_and(OpenClip::reads_on);
             // Клип дочитывается таким, каким был: со своей громкостью и эффектами.
             match self.add_clip(scene, &clip, at, Entry::Continues, &mut sound) {
                 Ok(()) => {
                     let tail = Tail::new(height, at, sound, channels, scene.edge);
                     self.tails.push(tail);
                 }
+                // Прежнего файла больше нет, и жаловаться на него не на что.
+                Err(_) if is_outdated => {}
                 Err(error) => faults.record(clip.id, error),
             }
             if let Some(open) = self.clips.get_mut(&clip.id) {
-                open.heard = None;
+                open.leaves(is_outdated);
             }
         }
     }

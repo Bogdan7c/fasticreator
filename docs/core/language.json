@@ -2440,6 +2440,32 @@
         "refusals": ["media.in_use","media.not_found"],
         "summary": "Убирает файл из библиотеки."
       },
+      "media.renew": {
+        "creates": [],
+        "example": {"file":{"duration":"9s","has_audio":true},"media":"media:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "anyOf": [{"$ref":"#/input_types/FileContent"},{"type":"null"}],
+              "default": null,
+              "description": "Что в файле теперь. Не названо — прочесть его не вышло."
+            },
+            "media": {"$ref":"#/input_types/MediaRef"}
+          },
+          "required": ["media"],
+          "type": "object"
+        },
+        "refusals": [
+          "media.frame_without_picture",
+          "media.has_no_length",
+          "media.has_no_streams",
+          "media.not_found",
+          "settings.frame_rate_zero",
+          "settings.frame_size_zero"
+        ],
+        "summary": "Говорит, что файл под прежним путём теперь другой: посчитанное по нему устарело. Клипы остаются на местах и своей длины. Материала источник обещает не меньше, чем они берут,\nдаже если в файле его меньше."
+      },
       "media.set_color": {
         "creates": [],
         "example": {"color":"s_log3","media":["media:1"]},
@@ -7241,6 +7267,19 @@
       "description": "Плавное нарастание и затухание звука.",
       "properties": {"fade_in":{"$ref":"#/input_types/Length"},"fade_out":{"$ref":"#/input_types/Length"}},
       "required": ["fade_in","fade_out"],
+      "type": "object"
+    },
+    "FileContent": {
+      "additionalProperties": false,
+      "description": "Что нашли в файле, который переписали под прежним именем. Команда верит этому описанию и сам файл не открывает.",
+      "properties": {
+        "duration": {"$ref":"#/input_types/Length"},
+        "frame_rate": {"anyOf":[{"$ref":"#/input_types/FrameRate"},{"type":"null"}],"default":null},
+        "frame_size": {"anyOf":[{"$ref":"#/input_types/FrameSize"},{"type":"null"}],"default":null},
+        "has_audio": {"default":false,"description":"Есть ли в файле звук.","type":"boolean"},
+        "has_video": {"default":false,"description":"Есть ли в файле картинка.","type":"boolean"}
+      },
+      "required": ["duration"],
       "type": "object"
     },
     "FineTrim": {

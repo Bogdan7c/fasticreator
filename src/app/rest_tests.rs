@@ -10,8 +10,14 @@ use super::{
 };
 use crate::{
     gpu_textures::{GpuSession, GpuTextures},
+    model::{
+        media::{MediaKind, MediaSourceSpec, MediaStreams},
+        project::{ClipSpec, Speed, TrackKind},
+        time::{TICKS_PER_SECOND, Time, TimeRange},
+    },
     painter::{Finish, Painter},
-    test_support::TempDir,
+    project_file::encode,
+    test_support::{DirectEdits as _, TempDir, tone},
 };
 use egui::Context;
 use gpu::Format;
@@ -29,6 +35,8 @@ const FOLDER: &str = "FASTICREATOR_TEST_RESTING_WINDOW";
 const OPEN: &str = "FASTICREATOR_TEST_RESTING_PROJECT";
 /// Монтаж, у которого файлов на диске нет: делать впрок нечего, а спросить об этом хочется.
 const LOST_FILES: &str = "lost-files";
+/// Проект, у которого файлов сотни и все на месте: за каждым следят.
+const MANY_FILES: &str = "many-files";
 /// Только что открытое окно: проект пуст.
 const NOTHING: &str = "nothing";
 /// Столько окно дочитывает и доигрывает своё после открытия.
@@ -71,7 +79,7 @@ impl Resting {
         let request = StartRequest {
             fixture: (project == LOST_FILES).then_some(FixtureId::MixedMedia),
             workspace_path: Some(settings.clone()),
-            project_path: None,
+            project_path: (project == MANY_FILES).then(|| folder.join(FILM)),
         };
         let black_box = start_black_box(Some(&settings));
         let app = EditorApp::start(AppConfig::default(), request, session, black_box).unwrap();
@@ -165,6 +173,34 @@ fn the_resting_window_itself() {
     );
 }
 
+/// Имя файла проекта с сотнями файлов.
+const FILM: &str = "film.fcreator";
+
+/// Кладёт в папку три сотни звуков и проект, в библиотеке которого они все, а первый ещё и на монтаже.
+fn put_many_files(folder: &TempDir) {
+    const COUNT: usize = 300;
+    let mut film = Project::new(Default::default());
+    let length = Time::from_ticks(TICKS_PER_SECOND);
+    let range = TimeRange::new(Time::ZERO, length).unwrap();
+    let streams = MediaStreams::only(MediaKind::Audio);
+    let sounds = folder.file("sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    let made = (0..COUNT).map(|number| {
+        let name = format!("step {number}.wav");
+        let file = sounds.join(&name);
+        std::fs::write(&file, tone(1.0, 0.5)).unwrap();
+        let spec = MediaSourceSpec::new(&name, streams, length);
+        film.add_source(spec.with_path(file.to_str().unwrap()))
+            .unwrap()
+    });
+    let made: Vec<_> = made.collect();
+    let track = film.add_track(TrackKind::Audio, "A1");
+    let (kind, speed) = (MediaKind::Audio, Speed::NORMAL);
+    let clip = ClipSpec::media_stream("step", made[0], kind, range, Time::ZERO, speed);
+    film.add_clip(track, clip).unwrap();
+    std::fs::write(folder.file(FILM), encode(&film).unwrap()).unwrap();
+}
+
 /// Запускает окно с этим проектом. Всё личное — в папке проверки: ни настроек, ни полок, ни кеша человека оно не видит.
 fn window_with(project: &str, folder: &TempDir) -> Child {
     let mut window = Command::new(std::env::current_exe().unwrap());
@@ -188,9 +224,12 @@ fn window_with(project: &str, folder: &TempDir) -> Child {
 
 #[test]
 fn a_window_without_work_does_not_wake_up() {
-    // Смотрят на оба сразу: спящие друг другу не мешают.
-    let windows = [LOST_FILES, NOTHING].map(|project| {
+    // Смотрят на все сразу: спящие друг другу не мешают.
+    let windows = [LOST_FILES, NOTHING, MANY_FILES].map(|project| {
         let folder = TempDir::new("window-at-rest");
+        if project == MANY_FILES {
+            put_many_files(&folder);
+        }
         (project, window_with(project, &folder), folder)
     });
     let told = windows.map(|(project, window, _folder)| {

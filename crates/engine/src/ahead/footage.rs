@@ -101,6 +101,14 @@ impl Hopeless {
         }
     }
 
+    /// Файл под этим именем теперь другой: прежние неудачи не о нём.
+    pub fn forget_file(&mut self, source: &Path) {
+        self.files.retain(|(_, file)| file != source);
+        self.clean.retain(|(part, _)| part.source != source);
+        self.detail.retain(|(part, _)| part.source != source);
+        self.smooth.retain(|(part, _)| part.source != source);
+    }
+
     fn has_file(&self, kind: FootageKind, source: &Path) -> bool {
         !self.files.is_empty() && self.files.contains(&(kind, source.to_owned()))
     }

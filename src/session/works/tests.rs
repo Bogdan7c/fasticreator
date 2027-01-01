@@ -1,4 +1,5 @@
 //! Ряд служб под настоящей сессией. Здесь стенд, а проверки лежат по смыслу рядом.
+mod attaching;
 mod cache_lab;
 mod caches;
 mod captions;
@@ -27,8 +28,10 @@ mod orders;
 mod own_drafts;
 mod pages;
 mod physics;
+mod picking;
 mod readings;
 mod reads;
+mod renewing;
 mod replacing;
 mod self_ordered;
 mod series;
@@ -38,6 +41,7 @@ mod sound;
 mod speech;
 mod stands;
 mod steady;
+mod switching;
 mod unfinished;
 mod voices;
 

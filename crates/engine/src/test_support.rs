@@ -83,3 +83,26 @@ pub fn engine_knob(effect: &media_engine::timeline::VideoEffect, name: &str) -> 
     let value = settings.value(knob(name)).and_then(|value| value.number());
     value.unwrap_or_else(|| panic!("нет числа {name}: {effect:?}"))
 }
+
+/// Файл WAV: ровный тон такой громкости, один канал.
+pub fn tone(seconds: f64, loudness: f64) -> Vec<u8> {
+    const RATE: u32 = 8000;
+    let samples = (seconds * f64::from(RATE)) as u32;
+    let bytes = samples * 2;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + bytes).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16_u32.to_le_bytes());
+    file.extend([1_u16, 1].map(u16::to_le_bytes).concat());
+    file.extend([RATE, RATE * 2].map(u32::to_le_bytes).concat());
+    file.extend([2_u16, 16].map(u16::to_le_bytes).concat());
+    file.extend(b"data");
+    file.extend(bytes.to_le_bytes());
+    for number in 0..samples {
+        let turn = f64::from(number) / f64::from(RATE) * 220.0 * std::f64::consts::TAU;
+        let sample = (turn.sin() * loudness * f64::from(i16::MAX)) as i16;
+        file.extend(sample.to_le_bytes());
+    }
+    file
+}

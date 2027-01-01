@@ -3,7 +3,7 @@
 //! а не вызывающий код: иначе устаревший ответ можно было бы принять за свежий.
 
 // Импортируем устойчивый идентификатор источника.
-use crate::model::ids::MediaId;
+use crate::model::{ids::MediaId, media::MediaContentKey};
 // Импортируем размер кадра и качество preview из настроек проекта.
 use crate::model::settings::FrameSize;
 use crate::model::source_color::SourceColor;
@@ -104,6 +104,8 @@ pub struct ResolvedMediaSource {
     frame_size: Option<FrameSize>,
     /// Чем проявить картинку.
     color: SourceColor,
+    /// Номер содержимого файла: исполнитель держит файлы открытыми, а человек мог переписать такой под прежним именем.
+    content: u64,
 }
 
 // Реализация owned descriptor материала для thumbnail и waveform provider work.
@@ -119,7 +121,20 @@ impl ResolvedMediaSource {
             // Геометрия добавляется только после подтверждённого video report.
             frame_size: None,
             color: SourceColor::AsRecorded,
+            content: 0,
         }
+    }
+
+    /// То же об источнике документа: какой файл за ним стоит сейчас.
+    pub const fn of_content(content: MediaContentKey) -> Self {
+        let mut source = Self::new(content.media());
+        source.content = content.revision().value();
+        source
+    }
+
+    /// Номер содержимого файла. Другой номер под тем же путём — другой файл.
+    pub const fn content(&self) -> u64 {
+        self.content
     }
 
     pub const fn with_color(mut self, color: SourceColor) -> Self {
@@ -169,15 +184,6 @@ impl ResolvedMediaSource {
 // Что просят у медиасервиса: только намерение, без служебных полей.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaIntent {
-    // Разобрать файл материала: длительность, потоки и пригодность.
-    //
-    // Разбор идёт по **пути**, а не по идентификатору источника: до разбора источника в документе
-    // ещё нет. Так расширение файла не выдаётся за подтверждённый кодек — вид содержимого
-    // и длительность называет исполнитель после настоящей (сегодня — синтетической) проверки.
-    AnalyzeSource {
-        // Путь к файлу материала, выбранному пользователем.
-        path: MediaPath,
-    },
     // Отдать миниатюру разрешённого source на заданном времени.
     Thumbnail {
         // Owned snapshot даёт provider-у путь и intrinsic geometry без доступа к Project.
@@ -195,8 +201,6 @@ impl MediaIntent {
     pub const fn feature(&self) -> MediaFeature {
         // Разбираем намерение по видам: каждое относится к своему разделу.
         match self {
-            // Разбор источника.
-            Self::AnalyzeSource { .. } => MediaFeature::SourceAnalysis,
             // Миниатюры.
             Self::Thumbnail { .. } => MediaFeature::Thumbnails,
         }

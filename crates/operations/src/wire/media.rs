@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{fault::Fault, reasons, refusals::fault_of_model};
 use document::model::{
-    media::{MediaSourceSpec, MediaStreams},
+    media::{FileContent as ModelContent, MediaSourceSpec, MediaStreams},
     settings::{FrameRate as ModelRate, FrameSize as ModelSize},
     source_color::SourceColor as ModelColor,
     speech_fixes::SpeechFix as ModelFix,
@@ -194,6 +194,55 @@ impl Wire for MediaFile {
             frame_rate: Wire::write(&model.frame_rate()),
             is_still: model.is_still(),
             color: SourceColor::write(&model.color()),
+        }
+    }
+}
+
+/// Что нашли в файле, который переписали под прежним именем. Команда верит этому описанию и сам файл не открывает.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileContent {
+    /// Есть ли в файле картинка.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub has_video: bool,
+    /// Есть ли в файле звук.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(skip_serializing_if = "crate::wire::always_named")]
+    pub has_audio: bool,
+    pub duration: Length,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_size: Option<FrameSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<FrameRate>,
+}
+
+impl Wire for FileContent {
+    type Model = ModelContent;
+
+    fn read(self, around: &Around<'_>) -> Result<ModelContent, Fault> {
+        let streams = MediaStreams {
+            video: self.has_video,
+            audio: self.has_audio,
+        };
+        let duration = field!(around, self.duration, "duration");
+        let mut content = ModelContent::new(streams, duration).map_err(fault_of_model)?;
+        if let Some(size) = field!(around, self.frame_size, "frame_size") {
+            content = content.with_frame_size(size).map_err(fault_of_model)?;
+        }
+        if let Some(rate) = field!(around, self.frame_rate, "frame_rate") {
+            content = content.with_frame_rate(rate);
+        }
+        Ok(content)
+    }
+
+    fn write(model: &ModelContent) -> Self {
+        Self {
+            has_video: model.streams().video,
+            has_audio: model.streams().audio,
+            duration: Wire::write(&model.duration()),
+            frame_size: Wire::write(&model.frame_size()),
+            frame_rate: Wire::write(&model.frame_rate()),
         }
     }
 }

@@ -51,7 +51,7 @@ pub(crate) use silhouette::silhouette_timeline;
 use sound_path::{Piece, SoundPath, Studio, has_nodes, sound_path};
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::{Debug, Formatter},
     path::PathBuf,
     sync::Arc,
@@ -128,6 +128,7 @@ pub(super) fn instrument_alone(clip: &PlaybackClip, graphs: &SoundGraphs) -> Opt
         master: MasterOutput::default(),
         audio_clips: vec![sound],
         audio_layers: Vec::new(),
+        contents: Default::default(),
         echoes: Vec::new(),
     })
 }
@@ -137,6 +138,8 @@ pub(super) fn instrument_alone(clip: &PlaybackClip, graphs: &SoundGraphs) -> Opt
 #[derive(Default)]
 pub struct TimelineBuilder {
     previous: Option<Built>,
+    /// Какими файлы были в прошлых сборках.
+    contents: SeenContents,
 }
 
 /// Файл материала и то, чем его проявлять.
@@ -148,6 +151,8 @@ struct SourceFile {
     sides: Option<[f64; 2]>,
     /// Снимок: форму ему может дать его прозрачность.
     is_still: bool,
+    /// Номер содержимого: переписанный под прежним именем файл — другой.
+    content: u64,
 }
 
 /// Прошлая сборка.
@@ -208,6 +213,9 @@ impl TimelineBuilder {
     ) -> Timeline {
         let mut materials = Materials::new(plan, offline, automation, shelves, permits);
         materials.hurries = true;
+        if !self.contents.replaced(&materials.contents).is_empty() {
+            shelves.forget_files();
+        }
         // Спрашивают до сборки: граф, который доспеет посреди неё, и удары, которые в это время досчитаются, соберут следующей.
         let graphs_edition = shelves.sounds.edition();
         let awaits_hits = knocks::awaits(plan);
@@ -314,6 +322,7 @@ fn montage_timeline(
         audio_layers: sounding_clips(montage, PlaybackTrack::contributes_to_output)
             .filter_map(|(height, clip)| audio_layer(height, clip, materials))
             .collect(),
+        contents: materials.contents.clone(),
         echoes: knocks::echoes(montage, materials, &picture.world)
             .chain(music::echoes(
                 montage,
@@ -430,6 +439,8 @@ struct Materials<'plan> {
     plan: &'plan PlaybackPlan,
     /// Файл каждого материала. Недоступные материалы сюда не попадают.
     files: HashMap<MediaId, SourceFile>,
+    /// Какими стоят эти файлы.
+    contents: FileContents,
     automation: &'plan SoundAutomation,
     /// Где лежит посчитанное впрок.
     shelves: &'plan Shelves,
@@ -454,29 +465,38 @@ impl<'plan> Materials<'plan> {
         shelves: &'plan Shelves,
         permits: &'plan EffectPermits,
     ) -> Self {
+        let files: HashMap<MediaId, SourceFile> = plan
+            .sources()
+            .iter()
+            .filter(|source| !offline.contains(&source.resolved().media()))
+            .filter_map(|source| {
+                let path = source.resolved().asset_path()?;
+                let file = SourceFile {
+                    path: PathBuf::from(path.as_str()),
+                    color: source.resolved().color(),
+                    sides: source
+                        .resolved()
+                        .frame_size()
+                        .map(|frame| [frame.width(), frame.height()].map(f64::from)),
+                    is_still: source.is_still(),
+                    content: source.content_key().revision().value(),
+                };
+                Some((source.resolved().media(), file))
+            })
+            .collect();
+        let mut contents: BTreeMap<PathBuf, u64> = BTreeMap::new();
+        for file in files.values() {
+            // Один файл бывает у двух источников. Номера только растут, и переписали его — вырастет и больший.
+            let own = contents.entry(file.path.clone()).or_default();
+            *own = file.content.max(*own);
+        }
         Self {
             plan,
             automation,
             shelves,
             permits,
-            files: plan
-                .sources()
-                .iter()
-                .filter(|source| !offline.contains(&source.resolved().media()))
-                .filter_map(|source| {
-                    let path = source.resolved().asset_path()?;
-                    let file = SourceFile {
-                        path: PathBuf::from(path.as_str()),
-                        color: source.resolved().color(),
-                        sides: source
-                            .resolved()
-                            .frame_size()
-                            .map(|frame| [frame.width(), frame.height()].map(f64::from)),
-                        is_still: source.is_still(),
-                    };
-                    Some((source.resolved().media(), file))
-                })
-                .collect(),
+            files,
+            contents: FileContents::of(contents),
             montages: RefCell::default(),
             dressed: RefCell::default(),
             previous: None,

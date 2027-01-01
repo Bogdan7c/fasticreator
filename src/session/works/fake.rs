@@ -38,6 +38,7 @@ use crate::{
         media::{ChosenForMedia, Means, Media, NewDrawing, cache::CacheRules, fake::FakeVoices},
         objects::{
             ObjectChoices, ObjectMeans, Objects, Seeking,
+            aim::fake::FakeSight,
             masks::{Coverer, Cutter, Hire, MaskTools, cutting::Cutting},
             matching::{ShotEye, ShotMeans},
             networks::Searching,
@@ -46,7 +47,7 @@ use crate::{
     },
     spoken::gaps::GapRules,
     test_support::DirectEdits as _,
-    workspace::{ProxySettings, RenderCacheSettings},
+    workspace::{ProxySettings, RenderCacheSettings, TrackingSettings},
 };
 use color::signal::{ToneStep, Tones, chroma, luma};
 use kernel::reasons;
@@ -409,6 +410,25 @@ pub fn prompt_objects() -> ObjectMeans {
         .masked_by(masks(&making))
         .steadied_by(prompt_steady())
         .measured_by(shots(&prompt_shots()))
+        .seen_by(prompt_sight().means())
+}
+
+/// Взгляд на кадр, где видно одно лицо, а под любой точкой лежит вещь.
+fn prompt_sight() -> FakeSight {
+    let sight = FakeSight::default();
+    show_a_face(&sight.faces);
+    show_a_thing(&sight.things);
+    sight
+}
+
+/// Вещь и её часть. Предлагают вещь целиком.
+pub fn show_a_thing(things: &crate::engine::object_finding::fake::FakeObjectFinding) {
+    things.will_find(&[0.2, 0.6], 1);
+}
+
+/// Одно лицо правее середины картинки: угол и размер в долях её сторон.
+pub fn show_a_face(faces: &crate::engine::face_finding::fake::FakeFaceFinding) {
+    faces.will_find(&[([0.6, 0.4], [0.1, 0.2])]);
 }
 
 /// То же от исполнителя, который уже есть у окна.
@@ -672,6 +692,7 @@ pub fn tools(workshop: Arc<dyn Workshop>, exports: &ExportDesk) -> Tools {
                 cache,
                 cleaner: FakeVoices::default().cleaner(),
                 ear: Arc::new(FakeSpeech::default()),
+                bin: crate::session::services::media::fake::bin(),
             },
             &afresh,
         ),
@@ -713,6 +734,7 @@ pub fn settings() -> Choices {
             },
         },
         objects: ObjectChoices {
+            aiming: TrackingSettings::default().aiming(),
             searching: Searching {
                 network: None,
                 pace: None,

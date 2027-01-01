@@ -1,6 +1,6 @@
 //! Поток микрофона: включает его, забирает звук у карты и отдаёт в запас. Диска здесь нет, поэтому закрыть микрофон можно в любой миг, как бы ни завис файл.
 use super::{
-    PEAKS_PER_SECOND, Shared,
+    PEAKS_PER_SECOND, Shared, cancelled,
     feed::{Feed, Gap, Gauge, Heard},
     stock::Stock,
 };
@@ -53,7 +53,13 @@ pub(super) fn listen<Source>(
         heard: sender,
     };
     let light = Light::on(shared);
-    let opened = open(maker).and_then(|(source, sample_rate)| {
+    // Отменили раньше, чем дошло до устройства: включать его уже незачем.
+    let opened = if shared.is_cancelled() {
+        Err(cancelled())
+    } else {
+        open(maker)
+    };
+    let opened = opened.and_then(|(source, sample_rate)| {
         let heard = receiver.try_recv();
         let heard = heard.map_err(|_| EngineError::Microphone("источник не дал звука".into()))?;
         Ok((source, sample_rate, heard))
@@ -99,14 +105,14 @@ struct Light<'a>(&'a Shared);
 
 impl<'a> Light<'a> {
     fn on(shared: &'a Shared) -> Self {
-        shared.is_microphone_open.store(true, Ordering::Release);
+        shared.is_microphone_open.store(true, Ordering::SeqCst);
         Self(shared)
     }
 }
 
 impl Drop for Light<'_> {
     fn drop(&mut self) {
-        self.0.is_microphone_open.store(false, Ordering::Release);
+        self.0.is_microphone_open.store(false, Ordering::SeqCst);
         (self.0.wake)();
     }
 }

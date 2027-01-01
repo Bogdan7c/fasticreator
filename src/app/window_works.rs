@@ -52,6 +52,25 @@ impl WindowController {
         })
     }
 
+    /// То же, когда вход второй известен только по итогу первой: `next` читает его. Ответил `None` — просить не о чем. Окно может быть и свёрнуто.
+    pub fn order_with_result_of<Input: Serialize>(
+        &self,
+        first: &Ticket,
+        action: &'static str,
+        next: impl FnOnce(&Value) -> Option<Input> + Send + 'static,
+    ) -> Ticket {
+        self.order_with(action, &Value::Null, |clerk, asked| {
+            clerk.ask_with_result_of(first, move |told| {
+                let input = serde_json::to_value(next(told)?);
+                let input = input.inspect_err(|error| eprintln!("Вход {action}: {error}"));
+                Some(Action {
+                    input: input.ok()?,
+                    ..asked
+                })
+            })
+        })
+    }
+
     fn order_with(
         &self,
         action: &str,

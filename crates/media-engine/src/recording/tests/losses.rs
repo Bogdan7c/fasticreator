@@ -1,6 +1,6 @@
 //! Беды диска и карты. Простая модель знает о каждом поданном отсчёте, и каждый обязан либо лежать в файле на своём месте, либо быть посчитан пропавшим.
 use super::*;
-use crate::recording::wav::{HEADER_BYTES, rate_in};
+use crate::recording::wav::{HEADER_BYTES, is_marked, rate_in};
 use std::ops::Range;
 
 /// Тысяча отсчётов в секунду: счёт тот же, а ждать недолго.
@@ -33,7 +33,7 @@ struct Trouble {
 }
 
 #[derive(Clone, Default)]
-struct BadDisk(Arc<(Mutex<Trouble>, std::sync::Condvar)>);
+pub(in crate::recording) struct BadDisk(Arc<(Mutex<Trouble>, std::sync::Condvar)>);
 
 impl BadDisk {
     fn trouble(&self) -> MutexGuard<'_, Trouble> {
@@ -43,6 +43,11 @@ impl BadDisk {
     fn change(&self, change: impl FnOnce(&mut Trouble)) {
         change(&mut self.trouble());
         self.0.1.notify_all();
+    }
+
+    /// Столько раз откажется подтвердить написанное.
+    pub(in crate::recording) fn refuse_to_confirm(&self, times: u32) {
+        self.change(|own| own.refuses_to_confirm = times);
     }
 
     fn answer(&self) -> MutexGuard<'_, Trouble> {
@@ -125,6 +130,14 @@ impl DiskFile for BadFile {
         }
         drop(trouble);
         self.file.confirm()
+    }
+
+    fn length(&mut self) -> io::Result<u64> {
+        self.file.length()
+    }
+
+    fn clear(&mut self) -> io::Result<()> {
+        self.file.clear()
     }
 
     fn identity(&self) -> Option<FileIdentity> {
@@ -237,6 +250,7 @@ impl Bench {
                 is_saved[place] |= sample != 0.0;
             }
         }
+        self.is_kept_once(parts, &is_saved, note);
         let missing = is_saved.iter().filter(|is_saved| !**is_saved).count();
         let lost = self.recorder.lost();
         let told = lost.by_disk.to_samples(SLOW_RATE) + lost.by_card.to_samples(SLOW_RATE);
@@ -250,6 +264,32 @@ impl Bench {
         );
         if let RecordingPhase::Finished(take) = phase {
             assert_eq!(take.lost, lost);
+        }
+    }
+
+    /// Под рабочим именем остаётся только то, чего в дубле нет: остальное предлагали бы вернуть в каждый следующий запуск. И всё оставшееся названо.
+    fn is_kept_once(&self, parts: &[TakePart], is_saved: &[bool], note: &str) {
+        let left = self.recorder.left();
+        for path in self.working() {
+            let bytes = std::fs::read(&path).unwrap();
+            if !is_marked(&bytes) || parts.iter().any(|part| part.path == path) {
+                continue;
+            }
+            let sound = bytes.get(HEADER_BYTES as usize..).unwrap_or_default();
+            let (sound, _) = sound.as_chunks::<4>();
+            let mut places = sound.iter().filter_map(|sample| {
+                let number = f32::from_le_bytes(*sample) * (1 << 23) as f32;
+                (number as usize).checked_sub(1)
+            });
+            let path = path.display();
+            assert!(
+                places.any(|place| !is_saved[place]),
+                "{note}: {path} повторяет дубль"
+            );
+            let is_named = left
+                .iter()
+                .any(|own| own.display().to_string() == path.to_string());
+            assert!(is_named, "{note}: о {path} не сказали");
         }
     }
 
@@ -377,6 +417,26 @@ fn what_the_drive_did_not_confirm_is_written_again() {
             "соседние файлы не заходят друг на друга"
         );
     }
+}
+
+/// Место для продолжения искали дважды: первое приняло звук, но не подтвердило. Всё, что в нём было, лежит в соседних файлах, и возвращать его потом не предлагают.
+#[test]
+fn a_place_that_was_tried_in_vain_leaves_nothing_to_restore() {
+    let mut bench = Bench::new("tried", Duration::from_secs(60));
+    bench.says(300);
+    bench.is_heard();
+    bench.disk.change(|own| own.refuses_to_confirm = 2);
+    let patience = Instant::now() + Duration::from_secs(5);
+    while bench.disk.trouble().refuses_to_confirm > 0 {
+        assert!(Instant::now() < patience, "диск не спрашивали");
+        sleep(Duration::from_millis(3));
+    }
+    bench.says(300);
+    let phase = bench.ends();
+    bench.is_accounted_for(&phase, "искали дважды");
+    assert!(bench.recorder.lost().is_none());
+    assert_eq!(bench.working(), Vec::<PathBuf>::new());
+    assert_eq!(bench.recorder.left(), Vec::<PathBuf>::new());
 }
 
 /// Писать больше некуда. Запись кончается сразу, микрофон закрыт, сказанное до этого цело, а остальное посчитано.

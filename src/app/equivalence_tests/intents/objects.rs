@@ -1,7 +1,14 @@
 //! Предметы на картинке: рука щёлкает по поверхности, программа называет её углы.
 use super::*;
-use crate::app::equivalence_tests::start::{CAR, STREET, WORDS, id};
-use crate::{engine::mask_making::fake::MakingProgress, state::object_search::CutoutView};
+use crate::app::{
+    aim_desk::tests::{ON_FACE, drop_tile},
+    equivalence_tests::start::{CAR, STREET, WORDS, id},
+    object_desk::tests::{click, hover, middle, start_picking},
+};
+use crate::{
+    engine::mask_making::fake::MakingProgress, library::LibraryTab,
+    state::object_search::CutoutView,
+};
 use media_engine::error::EngineError;
 use model_store::Presence;
 use protocol::VariantId;
@@ -12,6 +19,8 @@ checked! {
     an_object_is_cut_out_again_by_every_way: CUT_AGAIN,
     a_lost_part_is_found_the_same_by_every_way: LOST_CAR,
     a_title_lies_on_a_label_the_same_by_every_way: ON_LABEL,
+    a_blur_on_a_face_is_the_same_by_every_way: ON_A_FACE,
+    an_object_is_picked_the_same_by_every_way: SHOWN,
 }
 
 /// Этикетка вокруг середины картинки. Числа — доли двойки: у руки и у программы они совпадают до бита.
@@ -59,6 +68,79 @@ const ON_LABEL: Intent = Intent {
         speaker.work("tracking.object.search", input).map(drop)
     },
     ends: DONE,
+};
+
+/// Размытие бросают на лицо: оно встаёт сразу, его ограничивает овал, и за лицом оно едет. Отменяется всё вместе. У программы это три просьбы, и каждая следующая дописывает прежнюю.
+const ON_A_FACE: Intent = Intent {
+    name: "размытие на лице",
+    covers: &["tracking.attach"],
+    start: Start::with_street,
+    hand: |window, _| {
+        window.app().puts_model("edgetam", Presence::Ready);
+        window.app().state.library.select_tab(LibraryTab::Effects);
+        playhead_at_second(window, 3);
+        drop_tile(window, "Gaussian blur", ON_FACE, Modifiers::NONE);
+        wait_until(window, "за лицом едут", |window| {
+            let mut objects = window.app().document().tracked_objects().iter();
+            objects.next().is_some()
+        });
+    },
+    program: |speaker, start| {
+        let street = start.street_clip();
+        let kind = json!({ "named": { "name": "gaussian_blur" } });
+        ask(
+            speaker,
+            "effect.add",
+            json!({ "clip": id(street), "kind": kind }),
+        )?;
+        let effects = speaker.read("effect.list", json!({ "owner": id(street) }));
+        let blur = effects[0]["effect"].clone();
+        let main = |own: &protocol::Variant| own.id == VariantId::MAIN;
+        let placed = speaker.variants().into_iter().find(main).expect("ветка");
+        let [x, y] = ON_FACE;
+        let input = json!({
+            "clip": id(street),
+            "effect": blur,
+            "at": "3s",
+            "point": { "x": x, "y": y },
+            "completes": placed.revision,
+        });
+        let told = speaker.work("tracking.attach", input)?.remove(0);
+        let mut search = told["search"].clone();
+        search["attach"]["completes"] = told["revision"].clone();
+        speaker.work("tracking.object.search", search).map(drop)
+    },
+    ends: DONE,
+};
+
+/// Предмет отмечают щелчком по середине кадра. Программе щёлкать нечем, и на кадр за неё смотрит служба.
+const SHOWN: Intent = Intent {
+    name: "предмет под щелчком",
+    covers: &["masks.pick"],
+    start: Start::with_street,
+    hand: |window, _| {
+        for model in ["edgetam", "vitmatte-small-composition-1k"] {
+            window.app().puts_model(model, Presence::Ready);
+        }
+        click_chip(window, STREET);
+        playhead_at_second(window, 3);
+        start_picking(window);
+        let middle = middle(window);
+        hover(window, middle);
+        click(window, middle, Modifiers::NONE);
+    },
+    program: |speaker, start| {
+        let input = json!({
+            "clip": id(start.street_clip()),
+            "at": "3s",
+            "points": [{ "at": { "x": 0.0, "y": 0.0 } }],
+        });
+        speaker.work("masks.pick", input).map(drop)
+    },
+    ends: Ends::Done {
+        undo_in: VariantId::MAIN,
+        lacks: &["object_mask"],
+    },
 };
 
 /// Машину потеряли на полсекунды: этот кусок пути ищут заново, а остальной не трогают.

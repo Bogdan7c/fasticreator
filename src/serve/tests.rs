@@ -171,6 +171,7 @@ impl Bench {
             },
             cleaner: crate::session::services::media::fake::FakeVoices::default().cleaner(),
             ear: Arc::new(crate::engine::speech::fake::FakeSpeech::default()),
+            bin: crate::session::services::media::fake::bin(),
             objects,
             cache,
         };

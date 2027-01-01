@@ -7,7 +7,7 @@ use super::{
     choice::{Choice, pace_of},
     edges::EdgesTally,
     helper::Helper,
-    making::{Ended, do_everything, do_one},
+    making::{Ended, Taken, do_everything, do_one},
     measure::HAND,
     pieces::Piece,
     postponed::{Lack, Request},
@@ -28,7 +28,7 @@ use crate::{
     },
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
-use media_engine::films::FilmStyle;
+use media_engine::{films::FilmStyle, time::MediaTime};
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,8 @@ pub enum PrepareErrand {
     Own {
         piece: Arc<Piece>,
         document: Arc<Project>,
+        /// Куда смотрел человек, когда его выбрали.
+        chosen_at: MediaTime,
     },
     /// Попросили приготовить всё, чего не хватает этому монтажу.
     Asked {
@@ -132,10 +134,23 @@ impl Prepare {
         due.collect()
     }
 
+    /// Тот же выбор, что в `wanted`, но посреди работы: на то, что видно теперь.
+    fn choice<'a>(&self, underway: &'a Underway<'_>) -> Choice<'a> {
+        let tools = underway.tools();
+        let known = &tools.ahead.known;
+        Choice {
+            known,
+            rules: underway.settings().ahead,
+            obstacles: known.preparing.obstacles(),
+            is_cache_full: known.preparing.is_cache_full(&tools.media.memory.cache),
+            drops: self.urgent.drops(),
+            playhead: to_media_time(tools.attention.looked_at().moment),
+        }
+    }
+
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
     fn keep_plans_fresh(&self, now: &Situation<'_>) -> Option<FilmStyle> {
         let known = &now.memory.ahead;
-        known.opens(now.open.project);
         known.preparing.limits_cache(now.settings.media.cache.limit);
         let style = known.writes_with(&now.settings.ahead);
         let grown = now.memory.objects.masks().grown();
@@ -234,13 +249,14 @@ impl Craft for Prepare {
         };
         let is_cache_full = known.preparing.is_cache_full(&now.memory.media.cache);
         let again = self.postponed(now, is_cache_full);
+        let playhead = to_media_time(attention.looked_at().moment);
         let choice = Choice {
             known,
             rules: now.settings.ahead,
             obstacles,
             is_cache_full,
             drops: self.urgent.drops(),
-            playhead: to_media_time(attention.looked_at().moment),
+            playhead,
             lacking_edges: &lacking_edges,
             style,
         };
@@ -253,7 +269,7 @@ impl Craft for Prepare {
         let rest = rest.filter(|piece| Some(piece) != begun.as_ref());
         let pieces: Vec<_> = begun.iter().cloned().chain(rest).collect();
         let wanted = pieces.into_iter().enumerate().map(|(place, piece)| {
-            let key = piece.key();
+            let key = known.key_of(&piece);
             let piece = Arc::new(piece);
             let order = move || {
                 // Кадрам нужен монтаж, каким он на экране: внутри графики, в своём виде и формате. Остальному хватит любого.
@@ -262,6 +278,7 @@ impl Craft for Prepare {
                 let errand = PrepareErrand::Own {
                     document: document.unwrap_or_else(|| Arc::new(shown.document.clone())),
                     piece,
+                    chosen_at: playhead,
                 };
                 Ordered::ahead(shown.clone(), errand)
             };
@@ -283,18 +300,19 @@ impl Craft for Prepare {
     }
 
     fn make(&self, errand: &PrepareErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        // Память о готовом переходит на проект работы раньше, чем та в неё напишет. Поток служб узнаёт о новом проекте позже,
-        // и тогда он стёр бы план и отложенную просьбу, записанные этой же работой.
-        if let Some(project) = underway.project() {
-            underway.tools().ahead.known.opens(project);
-        }
         match errand {
-            PrepareErrand::Own { piece, document } => {
+            PrepareErrand::Own {
+                piece,
+                document,
+                chosen_at,
+            } => {
                 let obstacles = underway.tools().ahead.known.preparing.obstacles();
                 let pace = pace_of(piece, obstacles, underway.settings().calm);
+                let has_left = || self.choice(underway).has_left(piece, *chosen_at);
                 let mut say = |share: f32| underway.report(share);
                 let mut helper = Helper::default();
-                match do_one((piece, document), pace, &mut helper, underway, &mut say)? {
+                let how = (pace, Taken::ByItself(&has_left));
+                match do_one((piece, document), how, &mut helper, underway, &mut say)? {
                     Ended::Lost(refusal) => Err(refusal),
                     // О такой неудаче не помнят: понадобится — возьмутся снова.
                     Ended::Swept => Err(Refusal::new(RefusalCode::Busy)),
