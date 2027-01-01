@@ -296,31 +296,11 @@ impl ProcessorTrack {
 
     /// Картинка в памяти процессора.
     fn taken(&self, renderer: &mut FrameRenderer, picture: &gpu::Texture) -> Result<frame::Video> {
-        let surfaces = match &self.hands {
-            Hands::Card(surfaces) => surfaces,
+        match &self.hands {
+            Hands::Card(surfaces) => card_picture(surfaces, renderer, picture),
             #[cfg(any(test, feature = "test-support"))]
-            Hands::Plain => return plain_picture(renderer, picture),
-        };
-        let surface = surfaces.acquire()?;
-        let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
-        // Возвращается, когда видеокарта кадр уже дописала.
-        renderer.picture_for_encoder(picture, &shared)?;
-        let mut taken = frame::Video::empty();
-        taken.set_format(SOURCE);
-        // SAFETY: приёмник пуст, источник — кадр видеокарты с живым пулом.
-        let status =
-            unsafe { ffi::av_hwframe_transfer_data(taken.as_mut_ptr(), surface.as_ptr(), 0) };
-        if status < 0 {
-            return Err(encode_error(Error::from(status)));
+            Hands::Plain => plain_picture(renderer, picture),
         }
-        // NV12: полтора байта на точку. Прокси процессорным кодеком — разрешённый владельцем обход видеопамяти.
-        let bytes = u64::from(self.size.width) * u64::from(self.size.height) * 3 / 2;
-        renderer.gpu().note_transfer(
-            gpu::TransferDirection::FromCard,
-            gpu::TransferReason::Codec,
-            bytes,
-        );
-        Ok(taken)
     }
 
     /// Она же в формате кодера.
@@ -391,6 +371,33 @@ impl PictureCoder for ProcessorTrack {
     fn track(&self) -> (usize, Rational) {
         (self.stream, self.time_base)
     }
+}
+
+/// Та же картинка через поверхность видеоблока: в YUV её переводит видеокарта.
+fn card_picture(
+    surfaces: &EncoderSurfaces,
+    renderer: &mut FrameRenderer,
+    picture: &gpu::Texture,
+) -> Result<frame::Video> {
+    let surface = surfaces.acquire()?;
+    let shared = SharedSurface::import(renderer.gpu(), &surface, gpu::SharedUse::Render)?;
+    // Возвращается, когда видеокарта кадр уже дописала.
+    renderer.picture_for_encoder(picture, &shared)?;
+    let mut taken = frame::Video::empty();
+    taken.set_format(SOURCE);
+    // SAFETY: приёмник пуст, источник — кадр видеокарты с живым пулом.
+    let status = unsafe { ffi::av_hwframe_transfer_data(taken.as_mut_ptr(), surface.as_ptr(), 0) };
+    if status < 0 {
+        return Err(encode_error(Error::from(status)));
+    }
+    // P010: по два байта на яркость точки и ещё половина на цвет. Прокси процессорным кодеком — разрешённый владельцем обход видеопамяти.
+    let bytes = u64::from(taken.width()) * u64::from(taken.height()) * 3;
+    renderer.gpu().note_transfer(
+        gpu::TransferDirection::FromCard,
+        gpu::TransferReason::Codec,
+        bytes,
+    );
+    Ok(taken)
 }
 
 /// Картинка, прочитанная из видеопамяти как есть.

@@ -524,7 +524,8 @@ fn bare_kernel_of(opened: Opened, home: ProjectHome, shelves_home: ShelvesHome) 
     lent.lend(Some(window), &shelves, &trials);
     let settings = SettingsHome::in_memory();
     let beside = Beside::of(home.clone());
-    let workshop = as_asked(&settings, &fake::known_models(), lent, move || home.path());
+    let asked = home.clone();
+    let workshop = as_asked(&settings, &fake::known_models(), lent, move || asked.path());
     let workshop = Arc::new(workshop);
     let runner = HelperProcess::new(Arc::new(|| ()));
     let limits = ClientSettings::default();
