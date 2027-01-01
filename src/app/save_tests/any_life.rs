@@ -19,7 +19,9 @@ mod seats;
 
 use super::{foreign::last_event, *};
 use crate::{
-    app::{Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_within},
+    app::{
+        Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_within,
+    },
     model::project::Project,
     project_file::{FilePrint, FileTrouble, OwnFile, WriteError},
     session::project::SafePlaces,
