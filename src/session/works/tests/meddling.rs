@@ -107,11 +107,12 @@ impl Change {
             },
             Self::Held => {
                 let is_asked = own.about == About::BesideOpen;
-                (!is_asked).then(|| "чьи файлы держит проект, ей не показывают".to_owned())
+                (!is_asked)
+                    .then(|| "с файлами, которые мог взять проект, она дела не имеет".to_owned())
             }
             Self::RestlessGivenUp => {
                 let is_repeated = own.is_about_project();
-                (!is_repeated).then(|| "она не о проекте, и повторять её не из-за чего".to_owned())
+                (!is_repeated).then(|| "она не о проекте, и окно её не повторяет".to_owned())
             }
             Self::Right => {
                 let is_free = own.capability.rights.is_empty();
@@ -205,7 +206,7 @@ fn words(why: &(dyn std::any::Any + Send)) -> String {
 
 /// Что о службах говорит их же монтаж: на всё ли, что переписывает итог, в проверке есть решение рукой, и правду ли службы сказали о себе.
 #[test]
-fn every_service_names_all_it_rewrites() {
+fn every_service_says_how_a_hand_decides_the_same() {
     let mut wrong = Vec::new();
     for service in all() {
         let id = service.capability().id;

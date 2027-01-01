@@ -83,7 +83,7 @@ const REQUIRED: &[Required] = &[
     guard("src/app/equivalence_tests/mod.rs", "mod compare_tests;"),
     guard("src/app/equivalence_tests/mod.rs", "mod process;"),
     // Мир меняется посреди работы каждой службы реестра.
-    meddling("fn every_service_names_all_it_rewrites()"),
+    meddling("fn every_service_says_how_a_hand_decides_the_same()"),
     meddling("fn a_newer_edit_of_the_same_thing_wins()"),
     meddling("fn an_edit_beside_is_kept_and_does_no_harm()"),
     meddling("fn what_was_undone_does_not_come_back()"),

@@ -341,7 +341,9 @@ const MUTANTS: &[Mutant] = &[
             ".by_hand([(Place::MAIN, other)])",
             "",
         )],
-        caught: meddling("session::works::tests::meddling::every_service_names_all_it_rewrites"),
+        caught: meddling(
+            "session::works::tests::meddling::every_service_says_how_a_hand_decides_the_same",
+        ),
     },
     Mutant {
         title: "итог службы ложится поверх решённого рукой",
