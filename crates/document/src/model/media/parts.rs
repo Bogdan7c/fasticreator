@@ -1,5 +1,8 @@
 //! Поля источника. Снаружи виден [`super::MediaSource`] — указатель на них.
-use super::{MediaStreams, content::ContentRevision};
+use super::{
+    MediaStreams,
+    content::{ContentRevision, KnownContent},
+};
 use crate::model::{
     creative::EffectStack,
     difference::compares,
@@ -32,6 +35,7 @@ pub struct MediaSource {
     pub(in crate::model::media) asset_path: Option<String>,
     // Ревизия содержимого: отличает одну привязку к файлу от другой.
     pub(in crate::model::media) revision: ContentRevision,
+    pub(in crate::model::media) content: KnownContent,
     /// Общие правки файла: их получает каждый его клип, в том числе новый.
     pub(in crate::model::media) corrections: EffectStack,
 }
@@ -39,11 +43,13 @@ pub struct MediaSource {
 weighs!(MediaSource {
     heap: [name, asset_path, corrections],
     lists: [],
-    plain: [id, streams, duration, frame_size, frame_rate, still, color],
+    plain: [
+        id, streams, duration, frame_size, frame_rate, still, color, content
+    ],
     shared: [revision],
 });
 
 compares!(MediaSource {
-    name, streams, duration, frame_size, frame_rate, still, color, asset_path, revision;
+    name, streams, duration, frame_size, frame_rate, still, color, asset_path, revision, content;
     id, corrections
 });

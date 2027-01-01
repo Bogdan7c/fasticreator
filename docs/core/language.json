@@ -2413,6 +2413,18 @@
         "refusals": ["media.not_found","range.empty","speech.fix_empty","time.negative"],
         "summary": "Записывает, что на самом деле сказано в этом месте файла."
       },
+      "media.recognize": {
+        "creates": [],
+        "example": {"content":"10485760-00112233445566778899aabbccddeeff","media":"media:1"},
+        "input": {
+          "additionalProperties": false,
+          "properties": {"content":{"$ref":"#/input_types/ContentMark"},"media":{"$ref":"#/input_types/MediaRef"}},
+          "required": ["media","content"],
+          "type": "object"
+        },
+        "refusals": ["media.not_found"],
+        "summary": "Записывает примету содержимого файла, которой в проекте ещё не было: по ней потом видно, что посчитано по другому видео. Известную не меняет. Файл при этом тот же, и\nпосчитанное по нему остаётся верным."
+      },
       "media.relink": {
         "creates": [],
         "example": {"media":"media:1","path":"/project/moved.mp4"},
@@ -3718,7 +3730,7 @@
                   ],
                   "transitions": []
                 },
-                "version": 53
+                "version": 54
               }
             }
           }
@@ -6704,6 +6716,11 @@
         }
       ]
     },
+    "ContentMark": {
+      "description": "Примета содержимого файла: размер в байтах, дефис и 32 шестнадцатеричных знака. У переехавшего файла она та же, у другого под прежним именем — другая.",
+      "pattern": "^[0-9]+-[0-9a-f]{32}$",
+      "type": "string"
+    },
     "Contour": {
       "description": "Замкнутая линия: точки по порядку обхода, не меньше трёх.",
       "items": {"$ref":"#/input_types/ContourPoint"},
@@ -7273,6 +7290,11 @@
       "additionalProperties": false,
       "description": "Что нашли в файле, который переписали под прежним именем. Команда верит этому описанию и сам файл не открывает.",
       "properties": {
+        "content": {
+          "anyOf": [{"$ref":"#/input_types/ContentMark"},{"type":"null"}],
+          "default": null,
+          "description": "Примета содержимого. Не названа — её снимет сам редактор."
+        },
         "duration": {"$ref":"#/input_types/Length"},
         "frame_rate": {"anyOf":[{"$ref":"#/input_types/FrameRate"},{"type":"null"}],"default":null},
         "frame_size": {"anyOf":[{"$ref":"#/input_types/FrameSize"},{"type":"null"}],"default":null},
@@ -8737,6 +8759,11 @@
       "description": "Файл, который уже разобрали: команда верит этому описанию и сам файл не открывает.",
       "properties": {
         "color": {"$ref":"#/input_types/SourceColor","default":"as_recorded"},
+        "content": {
+          "anyOf": [{"$ref":"#/input_types/ContentMark"},{"type":"null"}],
+          "default": null,
+          "description": "Примета содержимого. Не названа — её снимет сам редактор."
+        },
         "duration": {"$ref":"#/input_types/Length"},
         "frame_rate": {"anyOf":[{"$ref":"#/input_types/FrameRate"},{"type":"null"}],"default":null},
         "frame_size": {"anyOf":[{"$ref":"#/input_types/FrameSize"},{"type":"null"}],"default":null},

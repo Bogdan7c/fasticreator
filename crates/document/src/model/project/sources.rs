@@ -16,6 +16,7 @@
 //! поэтому ответ всегда соответствует текущему монтажу.
 
 // Импортируем причину отказа модели: добавление источника проверяется конструктором.
+use crate::file_stamp::ContentMark;
 use crate::model::error::ModelError;
 // Импортируем устойчивые идентификаторы: адресация идёт значениями.
 use crate::model::ids::{ClipId, MediaId, TrackId};
@@ -75,6 +76,7 @@ impl Project {
             // Пути нет: источник описывает материал, файла у которого ещё нет.
             None => built,
         };
+        let source = source.with_content(spec.mark(), None);
         // Кладём источник в реестр документа.
         self.media.add(source)?;
         // Возвращаем идентификатор для привязки клипов.
@@ -115,6 +117,21 @@ impl Project {
         source.ok_or(MediaOpError::SourceNotFound)?.renew(found);
         self.cover_used_material(media);
         Ok(EditOutcome::Changed)
+    }
+
+    /// Записывает примету содержимого файла, которой в проекте ещё не было. Сам файл не меняли, и посчитанное по нему остаётся верным.
+    pub(crate) fn recognize_media_source(
+        &mut self,
+        media: MediaId,
+        mark: ContentMark,
+    ) -> Result<EditOutcome, MediaOpError> {
+        let source = self.media.get_mut(media);
+        let source = source.ok_or(MediaOpError::SourceNotFound)?;
+        Ok(if source.recognize(mark) {
+            EditOutcome::Changed
+        } else {
+            EditOutcome::Unchanged
+        })
     }
 
     /// Источники, файл которых с тех пор стал другим, хотя путь мог остаться прежним. В отличия документа ревизия файла не входит: проект от этого не меняется.
