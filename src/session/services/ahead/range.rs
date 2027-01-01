@@ -5,7 +5,7 @@
 use super::{
     edges::EdgesTally,
     helper::{Helper, Pace},
-    making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
+    making::{Ended, LOOKS_EVERY, Taken, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
     seen_from,
@@ -248,7 +248,14 @@ pub(super) fn do_range(
             Some(number) => Some(Waiting::Again(number)),
             None => Asker::of(underway).map(Waiting::New),
         };
-        let kept = which.and_then(|which| postponed.waits(which, request, lack, course.shown));
+        // Проект успели сменить — просьба прежнего в список нового не встаёт.
+        let mut kept = None;
+        if let Some(which) = which {
+            let known = &underway.tools().ahead.known;
+            known.hears_of(underway.project(), |known| {
+                kept = known.postponed.waits(which, request, lack, course.shown);
+            });
+        }
         if let Some(number) = kept {
             answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
             answer.insert(REQUEST.to_owned(), json!(number));
@@ -506,7 +513,8 @@ impl<'a> Parts<'a> {
         let shelf = self.asked.shelf;
         let mut draw = |piece, helper: &mut Helper| {
             let piece = Arc::new(piece);
-            do_one((&piece, way.document), way.pace, helper, underway, say)
+            let how = (way.pace, Taken::Asked);
+            do_one((&piece, way.document), how, helper, underway, say)
         };
         loop {
             let era = underway.tools().ahead.gates.era(shelf.kind());

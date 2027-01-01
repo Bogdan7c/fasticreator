@@ -6,7 +6,7 @@ use crate::{
     file_watch::{FileWatch, Standing, Stood, Unsettled},
     session::works::tools::Afresh,
 };
-use kernel::{Waker, reasons};
+use kernel::{ProjectTurn, Waker, reasons};
 use protocol::{Refusal, RefusalCode};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,6 +41,8 @@ struct Memory {
     /// Чьи файлы: у каждой службы свои.
     kept: Mutex<BTreeMap<&'static str, BTreeSet<PathBuf>>>,
     troubles: Mutex<BTreeMap<PathBuf, Refusal>>,
+    /// О каком проекте эти неудачи.
+    project: Mutex<Option<ProjectTurn>>,
     /// Кого звать, когда файл сменился: службы решат, что с этим делать.
     services: Afresh,
     /// И окно: беда с файлом видна и там.
@@ -59,6 +61,7 @@ impl Followed {
             watch: OnceLock::new(),
             kept: Mutex::default(),
             troubles: Mutex::default(),
+            project: Mutex::default(),
             services,
             window: OnceLock::new(),
             news: AtomicU64::new(0),
@@ -126,8 +129,30 @@ impl Followed {
         lock(&self.0.troubles).remove(path);
     }
 
-    /// За файлом следят, а прочесть его не вышло. О том, за которым не следят, расскажет сам отказ работы.
-    pub(super) fn is_in_trouble(&self, path: &Path, refusal: &Refusal) {
+    /// Открыт этот проект: с чем не вышло в прежнем, прочитают заново.
+    pub(in crate::session::services::media) fn opens(&self, project: ProjectTurn) {
+        let mut known = lock(&self.0.project);
+        if known.is_none_or(|own| own < project) {
+            if known.is_some() {
+                lock(&self.0.troubles).clear();
+            }
+            *known = Some(project);
+        }
+    }
+
+    /// За файлом следят, а прочесть его не вышло. О том, за которым не следят, расскажет сам отказ работы. `project` — для которого читали: открыт уже другой —
+    /// о нём эта неудача не говорит.
+    pub(super) fn is_in_trouble(
+        &self,
+        project: Option<ProjectTurn>,
+        path: &Path,
+        refusal: &Refusal,
+    ) {
+        // Замок держат до конца: проект не сменят между вопросом и записью.
+        let known = lock(&self.0.project);
+        if known.zip(project).is_some_and(|(known, own)| own < known) {
+            return;
+        }
         let is_followed = lock(&self.0.kept).values().any(|own| own.contains(path));
         if is_followed {
             lock(&self.0.troubles).insert(path.to_owned(), refusal.clone());

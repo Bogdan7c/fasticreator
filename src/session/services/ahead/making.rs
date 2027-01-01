@@ -57,6 +57,16 @@ pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
 struct Seen<'a> {
     preparing: &'a Preparing,
     piece: &'a Arc<Piece>,
+    taken: Taken<'a>,
+}
+
+/// Кто взялся за кусок.
+#[derive(Clone, Copy)]
+pub(super) enum Taken<'a> {
+    /// О нём просят: делают, куда бы человек ни смотрел.
+    Asked,
+    /// Служба взялась сама. Отвечает, выбрала бы она теперь другое.
+    ByItself(&'a dyn Fn() -> bool),
 }
 
 impl Watch for Seen<'_> {
@@ -66,6 +76,13 @@ impl Watch for Seen<'_> {
 
     fn holds(&self, is_held: bool) {
         self.preparing.holds(is_held);
+    }
+
+    fn is_overtaken(&self) -> bool {
+        match self.taken {
+            Taken::Asked => false,
+            Taken::ByItself(has_left) => has_left(),
+        }
     }
 }
 
@@ -92,7 +109,7 @@ pub(super) enum Ended {
 /// Делает одно дело и рассказывает памяти, что вышло. Отказ — работу остановили.
 pub(super) fn do_one(
     (piece, document): (&Arc<Piece>, &Project),
-    pace: Pace,
+    (pace, taken): (Pace, Taken<'_>),
     helper: &mut Helper,
     underway: &Underway<'_>,
     say: &mut dyn FnMut(f32),
@@ -118,6 +135,7 @@ pub(super) fn do_one(
     let seen = Seen {
         preparing: &known.preparing,
         piece,
+        taken,
     };
     loop {
         let before = eras_of(piece, underway);
@@ -425,7 +443,7 @@ impl<'a> Work<'a> {
             let mut helper = Helper::default();
             let _ = do_one(
                 (&piece, self.document),
-                Pace::ASKED,
+                (Pace::ASKED, Taken::Asked),
                 &mut helper,
                 self.underway,
                 &mut say,
@@ -460,6 +478,11 @@ impl<'a> Work<'a> {
         let known = &tools.ahead.known.footage;
         let plan =
             self.answer(&known.plan_of(asked, self.document, &self.shelves, style.format))?;
+        let project = self.underway.project();
+        tools
+            .ahead
+            .known
+            .hears_of(project, |known| known.footage.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         let pieces = jobs.map(|job| Piece::Footage(job, style)).collect();
         Ok((pieces, plan))
@@ -469,6 +492,12 @@ impl<'a> Work<'a> {
         let known = &self.underway.tools().ahead.known.proxies;
         let rules = &self.underway.settings().proxies;
         let plan = self.answer(&known.plan_of(Arc::clone(&self.montage), rules))?;
+        let project = self.underway.project();
+        self.underway
+            .tools()
+            .ahead
+            .known
+            .hears_of(project, |known| known.proxies.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         Ok((jobs.map(Piece::Proxy).collect(), plan))
     }

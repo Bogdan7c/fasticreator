@@ -392,6 +392,7 @@ impl Craft for Search {
         let own_path = tools.objects.memory.paths.begin(Seeker {
             job: underway.job(),
             variant: errand.variant,
+            project: underway.project(),
         });
         let seeking = Seeking {
             underway,

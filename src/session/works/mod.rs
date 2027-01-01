@@ -198,6 +198,8 @@ impl Readings for WorksPort {
         let own = readings.find(|(capability, _)| capability.id == asked.query);
         let (_, service) = own
             .ok_or_else(|| Refusal::new(RefusalCode::UnknownOperation).with("got", asked.query))?;
+        // Поток служб мог ещё не услышать о другом проекте: прежний ответ о нём выдавать нельзя.
+        self.memory.opens(asked.frozen.project);
         service.read(asked, &self.memory)
     }
 }

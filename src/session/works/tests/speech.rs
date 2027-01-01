@@ -627,3 +627,18 @@ fn a_stuck_clearing_does_not_hold_the_hand_for_ever() {
     drop(free);
     clearing.join().unwrap();
 }
+
+/// Речь услышана.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let studio = Studio::new();
+    let job = studio.transcribes();
+    studio.until("заказа", |studio| studio.asked().0 > 0);
+    studio.has_heard(&[("раз", 0.0), ("два", 4.0)]);
+    studio.bench.ended(job);
+    let reads = ["speech.words", "speech.gaps", "speech.status"];
+    let reads = reads.map(|query| (query, json!({})));
+    let [words, gaps, status] = switching.switched(&studio.bench, reads);
+    assert_eq!(words, json!([]), "{gaps} {status}");
+    assert_eq!(gaps, json!({ "refused": "speech.not_heard" }));
+    assert_eq!(status["state"], "idle");
+}

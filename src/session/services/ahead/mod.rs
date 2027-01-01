@@ -146,7 +146,7 @@ impl KnownAhead {
     }
 
     /// Открыт этот проект. Планы и неудачи прежнего забывают: его монтаж ничего больше не просит, а причину неудачи могли и устранить. Говорят об этом и окно, раньше чем показать
-    /// новый монтаж, и служба: окна может и не быть. Говорит и сама работа, прежде чем писать сюда: службу спрашивают не сразу.
+    /// новый монтаж, и службы: окна может и не быть ([`Memory::opens`](crate::session::works::tools::Memory)).
     pub fn opens(&self, project: ProjectTurn) {
         // Замок держат до конца: узнавший вторым не должен показать новый монтаж, пока первый забывает прежний.
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
@@ -161,7 +161,7 @@ impl KnownAhead {
             self.footage.forget_project();
             self.frames.forget_project();
             self.postponed.forget();
-            self.physics.forget_problem();
+            self.physics.forget_project();
         }
     }
 

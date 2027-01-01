@@ -40,6 +40,7 @@ use crate::{
 };
 use cache::{CacheRules, CacheShelf};
 use clean_voices::{CleanVoices, Cleaner};
+use kernel::ProjectTurn;
 use known_files::KnownFiles;
 use pages::{
     drawings::Drawings, followed::Followed, importing::Importing, refreshing::Refreshing,
@@ -91,6 +92,15 @@ pub struct MediaMemory {
     pub voices: CleanVoices,
     /// Что расслышано в речи и чего ещё хотят.
     pub speech: Speech,
+}
+
+impl MediaMemory {
+    /// То, что эти службы помнят о проекте, переходит на этот.
+    pub(in crate::session) fn opens(&self, project: ProjectTurn) {
+        self.pages.opens(project);
+        self.voices.opens(project);
+        self.speech.opens(project);
+    }
 }
 
 impl Media {

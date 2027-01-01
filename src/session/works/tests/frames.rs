@@ -531,3 +531,27 @@ fn a_part_spoiled_by_clearing_is_not_a_failure() {
     assert_ne!(lab.film_at(4).print(), first.print());
     assert!(!lab.known().films.is_in_doubt());
 }
+
+/// Просьба об отрезке ждёт места, а план на экране посчитан.
+pub(super) fn forgets_the_former_project(switching: &mut switching::Switching) {
+    let lab = Lab::with_three_clips();
+    lab.wants(WhichFrames::OnlyAsked);
+    lab.shows();
+    lab.gets_clean(1);
+    lab.shows();
+    lab.fills_cache(true);
+    let order = lab
+        .bench
+        .orders(lab.bench.owner, PREPARE, range("1s", "5s"));
+    lab.bench.ended(order);
+    until("полосы", || !lab.reads(FRAMES).is_empty());
+    let reads = [
+        "cache.waiting",
+        "cache.frames",
+        "cache.progress",
+        "cache.clips",
+    ];
+    let reads = reads.map(|query| (query, json!({})));
+    let [waiting, frames, _, clips] = switching.switched(&lab.bench, reads);
+    assert_eq!([waiting, frames, clips], [json!([]), json!([]), json!([])]);
+}

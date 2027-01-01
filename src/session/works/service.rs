@@ -382,6 +382,10 @@ impl<Own: Craft> Service for Of<Own> {
             let _ = host.finish_job(run, Outcome::Failed(crashed()), &InputVersions::new());
             return None;
         };
+        if let Some((project, _)) = parcel.about {
+            // Раньше, чем работа напишет в память: поток служб узнаёт о новом проекте позже и стёр бы написанное.
+            desk.tools.memory().opens(project);
+        }
         let inputs = |document: &Project, knowledge: &Knowledge| {
             self.0
                 .inputs(&parcel.errand, document, knowledge)
