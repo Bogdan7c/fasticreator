@@ -1,17 +1,18 @@
-//! Во что обходятся готовые кадры долгого падения: когда все куски подряд рисует один помощник и когда на каждый кусок заводят нового.
+//! Во что обходятся готовые кадры долгого падения.
 //!
-//! Печатает строку JSON на каждое падение. Физика отдельно, без записи роликов, — где угодно:
+//! Печатает строку JSON на каждое падение. Физика отдельно, без записи роликов, — где угодно: сколько ждут её куски подряд и сколько стоило бы считать падение с начала для каждого:
 //!
-//! `cargo test --release -p engine fall_cost_of_physics -- --ignored --nocapture`
+//! `cargo test --release -p engine --lib fall_cost_of_physics -- --ignored --nocapture`
 //!
-//! Целиком, вместе с записью, — на видеокарте с кодером. Ролики ложатся во временную папку, и второй раз подряд мерить можно, только очистив её:
+//! Целиком, вместе с записью, — на видеокарте с кодером. Кодер в процессе один, поэтому за раз мерят одно падение. Ролики ложатся во временную папку кеша, и второй раз мерить можно,
+//! только очистив её:
 //!
-//! `cargo test --release -p engine fall_cost_of_films -- --ignored --nocapture`
+//! `FASTICREATOR_FALL_SECONDS=60 cargo test --release -p engine --lib fall_cost_of_films -- --ignored --nocapture`
 //!
 //! `FASTICREATOR_FALL_SECONDS=10,60` — сколько секунд падают, `FASTICREATOR_FALL_LETTERS=200` — сколько букв.
 #![allow(clippy::unwrap_used)]
 use super::{
-    frames::{Scene, assembled, make},
+    frames::{assembled, make},
     helper::Orders,
     task::{FramesTask, OpenMontage},
 };
@@ -27,9 +28,9 @@ use crate::{
     test_support::DirectEdits as _,
 };
 use media_engine::{
-    Gpu,
     films::{FilmQuality, FilmStyle},
     stacks::StackGrid,
+    timeline::Timeline,
 };
 use std::time::{Duration, Instant};
 
@@ -59,45 +60,18 @@ fn falling(seconds: f64) -> Project {
     film
 }
 
-/// Сколько занял каждый кусок. `forgets` — перед каждым всё собирают и считают заново.
-fn spent(
-    montage: &OpenMontage,
-    gpu: &Gpu,
-    forgets: bool,
-    draws: &mut dyn FnMut(i64, &mut Option<Scene>),
-) -> Vec<Duration> {
-    let mut kept = None;
-    let timeline = assembled(gpu, montage, &Orders::default())
-        .unwrap()
-        .timeline;
-    let parts = StackGrid::of(&timeline).count(timeline.duration);
-    drop(timeline);
-    let times = (0..parts).map(|part| {
-        let started = Instant::now();
-        if forgets {
-            kept = None;
-        }
-        draws(part, &mut kept);
-        started.elapsed()
-    });
-    times.collect()
+fn parts_of(timeline: &Timeline) -> std::ops::Range<i64> {
+    0..StackGrid::of(timeline).count(timeline.duration)
 }
 
-fn told(what: &str, seconds: f64, times: [Vec<Duration>; 2]) {
-    let whole = times.each_ref().map(|times| {
-        let whole: Duration = times.iter().sum();
-        whole.as_secs_f64()
-    });
-    let parts = times.map(|times| {
-        let times = times
-            .iter()
-            .map(|time| format!("{:.3}", time.as_secs_f64()));
-        times.collect::<Vec<_>>().join(",")
-    });
-    println!(
-        r#"{{"what":"{what}","fall_s":{seconds},"one_helper_s":{:.3},"new_helpers_s":{:.3},"one_helper":[{}],"new_helpers":[{}]}}"#,
-        whole[0], whole[1], parts[0], parts[1]
-    );
+fn listed(times: &[Duration]) -> String {
+    let times = times.iter();
+    let times = times.map(|time| format!("{:.3}", time.as_secs_f64()));
+    times.collect::<Vec<_>>().join(",")
+}
+
+fn whole(times: &[Duration]) -> f64 {
+    times.iter().sum::<Duration>().as_secs_f64()
 }
 
 fn montages() -> impl Iterator<Item = (f64, OpenMontage)> {
@@ -115,47 +89,65 @@ fn montages() -> impl Iterator<Item = (f64, OpenMontage)> {
 fn fall_cost_of_physics() {
     let gpu = media_engine::test_support::gpu();
     for (seconds, montage) in montages() {
-        let times = [false, true].map(|forgets| {
-            spent(&montage, &gpu, forgets, &mut |part, kept| {
-                let orders = Orders::default();
-                let scene = Scene::of(&gpu, &montage, kept, &orders).unwrap();
-                while !scene.is_counted(part) {
+        let orders = Orders::default();
+        let assemble = || assembled(&gpu, &montage, &orders).unwrap();
+        // `forgets` — перед каждым куском всё собирают и считают заново.
+        let [one, every] = [false, true].map(|forgets| {
+            let mut kept = assemble();
+            let parts = parts_of(&kept.timeline);
+            let times = parts.map(|part| {
+                let started = Instant::now();
+                if forgets {
+                    kept = assemble();
+                }
+                let timeline = &kept.timeline;
+                let part = StackGrid::of(timeline).range(part, timeline.duration);
+                let physics = kept.physics_over(part);
+                while !physics.is_counted() {
                     std::thread::sleep(Duration::from_millis(1));
                 }
-            })
+                started.elapsed()
+            });
+            times.collect::<Vec<_>>()
         });
-        told("physics", seconds, times);
+        println!(
+            r#"{{"what":"physics","fall_s":{seconds},"once_s":{:.3},"every_part_s":{:.3},"once":[{}],"every_part":[{}]}}"#,
+            whole(&one),
+            whole(&every),
+            listed(&one),
+            listed(&every)
+        );
     }
 }
 
-/// То же, что делает «Prepare now»: физика, рисование и запись роликов.
+/// То же, что делает «Prepare now»: физика, рисование и запись роликов одним кодером.
 #[test]
-#[ignore = "замер: нужен кодер видеокарты"]
+#[ignore = "замер: нужен кодер видеокарты, и процесс свой"]
 fn fall_cost_of_films() {
     let gpu = media_engine::test_support::gpu();
-    let format = FormatTrials::of_card(&gpu.card()).best();
     let style = FilmStyle {
-        format,
+        format: FormatTrials::of_card(&gpu.card()).best(),
         quality: FilmQuality::High,
     };
-    for (seconds, montage) in montages() {
-        let size = assembled(&gpu, &montage, &Orders::default())
-            .unwrap()
-            .timeline
-            .canvas;
-        let times = [false, true].map(|forgets| {
-            // Готовый кусок второй раз не пишут, поэтому полки у двух способов разные.
-            let shelf = if forgets {
-                FramesShelf::Originals
-            } else {
-                FramesShelf::Playback
-            };
-            spent(&montage, &gpu, forgets, &mut |part, kept| {
-                let task = FramesTask::of_part(montage.clone(), shelf, part, (size, style));
-                let orders = Orders::default();
-                make(&gpu, &task, kept, &orders, &mut |_| ()).unwrap();
-            })
-        });
-        told("films", seconds, times);
-    }
+    let (seconds, montage) = montages().last().unwrap();
+    let orders = Orders::default();
+    let (size, parts) = {
+        let timeline = assembled(&gpu, &montage, &orders).unwrap().timeline;
+        (timeline.canvas, parts_of(&timeline))
+    };
+    let mut studio = None;
+    let times = parts.map(|part| {
+        let started = Instant::now();
+        let look = (size, style);
+        let task = FramesTask::of_part(montage.clone(), FramesShelf::Playback, part, look);
+        make(&gpu, &task, &mut studio, &orders, &mut |_| ()).unwrap();
+        started.elapsed()
+    });
+    let times: Vec<_> = times.collect();
+    studio.unwrap().finish().unwrap();
+    println!(
+        r#"{{"what":"films","fall_s":{seconds},"whole_s":{:.3},"parts":[{}]}}"#,
+        whole(&times),
+        listed(&times)
+    );
 }

@@ -71,11 +71,6 @@ impl PhysicsWatch {
         Self::of_film(timeline, &frames, whole)
     }
 
-    /// Не стоит отрезок ни на каком расчёте.
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Кончились ли все эти расчёты, чем бы они ни кончились.
     pub fn is_counted(&self) -> bool {
         self.0.iter().all(Leaning::is_done)

@@ -1,5 +1,6 @@
 //! Связь с помощником. Вместо него сценарии оболочки: видеокарта не нужна.
 use super::*;
+use crate::cache_making::OpenMontage;
 use crate::journal::{HELPER, HELPER_FAILED, Helper as Kind, heard};
 use crate::{
     ahead::frames::FramesShelf,

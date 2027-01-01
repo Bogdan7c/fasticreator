@@ -371,7 +371,7 @@ impl<'a> Parts<'a> {
         begun: Begun,
         say: &mut dyn FnMut(f32),
     ) -> Result<Drawn, Refusal> {
-        // Где что-то падает, все куски подряд рисует один помощник: иначе каждый считал бы падение с начала.
+        // Все куски рисует один помощник: падение считают один раз, а второго кодера в одном процессе не бывает.
         let mut helper = Helper::default();
         let drawn = self.draw_with(&mut helper, (document, underway), begun, say);
         helper.leaves(underway);

@@ -1,7 +1,7 @@
 //! Сторона того, кто просит: запускает помощника и ведёт его до конца.
 use super::{
     HELPER_FLAG,
-    task::{CacheTask, OpenMontage},
+    task::{CacheTask, FramesTask},
 };
 use crate::{
     cache_folder::share_cache_home,
@@ -137,8 +137,9 @@ pub fn make(
 
 /// Помощник одной работы, от дела к делу.
 ///
-/// На каждое дело заводят новый процесс, и, доделав его, он уходит. Кроме одного случая: рисуя кусок, где что-то падает, он посчитал падение с самого начала, и следующему куску оно
-/// нужно всё целиком. Поэтому такой помощник остаётся и ждёт следующего куска того же монтажа ([`is_resting`](Self::is_resting)): видеокарта пока свободна, занята только её память.
+/// На каждое дело заводят новый процесс, и, доделав его, он уходит. Кроме одного случая: готовые кадры отрезка рисует один. Падение, которое он посчитал, нужно следующему куску с самого
+/// начала, а второй кодер в том же процессе открывать нельзя. Поэтому такой помощник остаётся и ждёт следующего куска ([`is_resting`](Self::is_resting)) с открытым кодером: видеокарта
+/// пока свободна, занята только её память.
 ///
 /// Кодер всё это время у помощника. Брошенное значение убивает его: между делами он ничего не пишет.
 pub struct Helper {
@@ -149,8 +150,8 @@ pub struct Helper {
 
 struct Resting {
     talk: Talk,
-    /// Монтаж, который он собрал и для которого всё посчитал.
-    montage: OpenMontage,
+    /// Кусок, который он нарисовал последним. По нему видно, ляжет ли следующий на ту же катушку.
+    drawn: FramesTask,
 }
 
 impl Default for Helper {
@@ -169,7 +170,7 @@ impl Helper {
         }
     }
 
-    /// Ждёт ли он следующего куска с посчитанным падением в памяти.
+    /// Ждёт ли он следующего куска.
     pub const fn is_resting(&self) -> bool {
         self.resting.is_some()
     }
@@ -181,7 +182,7 @@ impl Helper {
         }
     }
 
-    /// Выполняет задание. Кто уже помнит падение этого монтажа, тому его и отдают.
+    /// Выполняет задание. Кусок того же отрезка отдают тому, кто рисовал прежний. Другой монтаж, размер или запись — другой процесс.
     pub fn make(
         &mut self,
         task: &CacheTask,
@@ -205,8 +206,11 @@ impl Helper {
         progress: &mut dyn FnMut(f32),
     ) -> Result<(), Stop> {
         let line = to_line(task)?;
-        let montage = task.drawn_montage();
-        if self.resting.as_ref().map(|own| &own.montage) != montage {
+        let goes_on = |own: &Resting| {
+            let next = task.frames();
+            next.is_some_and(|next| next.shares_a_coder_with(&own.drawn))
+        };
+        if !self.resting.as_ref().is_some_and(goes_on) {
             self.leaves(minder.nurse());
         }
         let mut talk = match self.resting.take() {
@@ -214,10 +218,10 @@ impl Helper {
             None => self.starts(minder.nurse())?,
         };
         talk.asks(&line);
-        match (talk.follow(minder, progress), montage) {
-            (Ended::Rests(made), Some(montage)) => {
-                let montage = montage.clone();
-                self.resting = Some(Resting { talk, montage });
+        match (talk.follow(minder, progress), task.frames()) {
+            (Ended::Rests(made), Some(drawn)) => {
+                let drawn = drawn.clone();
+                self.resting = Some(Resting { talk, drawn });
                 made
             }
             (Ended::Rests(made) | Ended::Leaves(made), _) => {

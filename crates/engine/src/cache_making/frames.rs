@@ -17,8 +17,7 @@ use crate::{
 };
 use media_engine::{
     Gpu,
-    films::may_write_again,
-    stacks::{ShownAs, StackGrid, StackShelf, Survey, SurveyedPart, make_stack, weigh_parts},
+    stacks::{ShownAs, StackGrid, StackMaker, StackShelf, Survey, SurveyedPart, weigh_parts},
     time::{MediaTime, TICKS_PER_SECOND},
     timeline::{PixelSize, Timeline},
 };
@@ -30,59 +29,76 @@ use std::{
     time::Duration,
 };
 
-/// Собранный монтаж вместе с падениями, которые для него уже посчитали. Состояние тел живёт в видеопамяти помощника, и пока он цел, следующий кусок рисуют без нового счёта.
-pub(super) struct Scene {
-    about: OpenMontage,
-    whole: WholeMontage,
-    /// Хоть один нарисованный кусок стоял на расчёте физики.
-    has_counted: bool,
+/// Всё, что помощник держит, пока рисует отрезок: монтаж вместе с падениями, которые для него посчитаны, и один кодер на все куски. Состояние тел живёт в видеопамяти, и пока оно цело,
+/// следующий кусок рисуют без нового счёта.
+pub(super) struct Studio {
+    // Порядок важен: сперва кодер, потом читатели файлов, потом сам монтаж.
+    maker: StackMaker,
+    montage: WholeMontage,
+    /// Первый кусок. Остальные обязаны лечь на ту же катушку.
+    first: FramesTask,
 }
 
-impl Scene {
-    /// Монтаж другой — прежний сперва отпускают: двум в видеопамяти тесно.
+impl Studio {
     pub(super) fn of<'a>(
         gpu: &Gpu,
-        montage: &OpenMontage,
+        task: &FramesTask,
         kept: &'a mut Option<Self>,
         orders: &Orders,
     ) -> Result<&'a mut Self, Failure> {
-        if kept.as_ref().is_some_and(|own| own.about != *montage) {
-            *kept = None;
-        }
-        Ok(match kept {
-            Some(scene) => scene,
+        let studio = match kept {
+            Some(studio) => studio,
             None => kept.insert(Self {
-                about: montage.clone(),
-                whole: assembled(gpu, montage, orders)?,
-                has_counted: false,
+                // Кодер — прежде всего: монтаж собирают вместе с физикой, а она открывает видео сама, чтобы снять силуэты.
+                maker: StackMaker::open(gpu, task.size(), task.style)?,
+                montage: assembled(gpu, &task.montage, orders)?,
+                first: task.clone(),
             }),
-        })
+        };
+        if studio.first.shares_a_coder_with(task) {
+            Ok(studio)
+        } else {
+            // Второй кодер здесь не открывают никогда: просить об этом должны были другого помощника.
+            Err("This helper is busy with another film.".to_owned().into())
+        }
     }
 
-    /// Стоит ли ждать с ним следующего куска: собрать монтаж заново недолго, а посчитать падение — долго. Но если под падением было видео, писать дальше обязан новый процесс.
-    pub(super) fn is_worth_waiting(&self) -> bool {
-        self.has_counted && may_write_again()
+    /// Закрывает кодер раньше, чем закроются читатели файлов.
+    pub(super) fn finish(self) -> Result<(), Failure> {
+        let Self { maker, montage, .. } = self;
+        let finished = maker.finish();
+        drop(montage);
+        Ok(finished?)
+    }
+
+    /// То же, но пишет процессор.
+    #[cfg(test)]
+    pub(super) fn plain(gpu: &Gpu, task: &FramesTask, orders: &Orders) -> Result<Self, Failure> {
+        Ok(Self {
+            maker: StackMaker::plain(gpu, task.size(), task.style, "ffv1")?,
+            montage: assembled(gpu, &task.montage, orders)?,
+            first: task.clone(),
+        })
     }
 
     /// Посчитана ли физика этого куска.
     #[cfg(test)]
     pub(super) fn is_counted(&self, part: i64) -> bool {
-        let timeline = &self.whole.timeline;
+        let timeline = &self.montage.timeline;
         let part = StackGrid::of(timeline).range(part, timeline.duration);
-        self.whole.physics_over(part).is_counted()
+        self.montage.physics_over(part).is_counted()
     }
 }
 
-/// `kept` — что осталось от прошлого куска.
+/// `kept` — чем рисовали прошлый кусок.
 pub(super) fn make(
     gpu: &Gpu,
     task: &FramesTask,
-    kept: &mut Option<Scene>,
+    kept: &mut Option<Studio>,
     orders: &Orders,
     report: &mut dyn FnMut(f32),
 ) -> Result<(), Failure> {
-    let scene = Scene::of(gpu, &task.montage, kept, orders)?;
-    let montage = &scene.whole;
+    let Studio { maker, montage, .. } = Studio::of(gpu, task, kept, orders)?;
     let timeline = &montage.timeline;
     let print = match task.print() {
         Some(print) => print,
@@ -103,12 +119,11 @@ pub(super) fn make(
     shelf.accept_from_width(order.size.width);
     let part = StackGrid::of(timeline).range(order.part, timeline.duration);
     let physics = montage.physics_over(part);
-    scene.has_counted |= !physics.is_empty();
     let cancel = &orders.is_cancelled;
     wait_for_fall(&physics, cancel, report);
     // Кадр, где предметы повисли, лежал бы на полке и после того, как причина исчезла.
     let mut guard = PhysicsGuard::new(&physics, cancel);
-    let made = make_stack(gpu, &shelf, timeline, &order, cancel, &mut |done| {
+    let made = maker.make(&shelf, timeline, &order, cancel, &mut |done| {
         if guard.may_go_on() {
             report(done);
         }
@@ -215,6 +230,10 @@ pub(super) fn assembled(
     });
     Ok(whole.map_err(|error| error.to_string())?)
 }
+
+#[cfg(test)]
+#[path = "studio_tests.rs"]
+mod studio_tests;
 
 #[cfg(test)]
 mod tests {

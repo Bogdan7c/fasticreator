@@ -199,14 +199,14 @@ fn read_task() -> Result<(CacheTask, Arc<Orders>), Failure> {
     Ok((task, orders))
 }
 
-/// Делает дело и, если нарисованное стоило долгого расчёта, ждёт следующего куска с ним в памяти.
+/// Делает дело. Кто рисует кадры, тот не уходит, а ждёт следующего куска: падение у них общее, и кодер в процессе один.
 fn serve(first: CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
     let gpu = Gpu::headless(Validation::from_environment()).map_err(EngineError::from)?;
-    let mut scene = None;
+    let mut studio = None;
     let mut task = first;
     loop {
-        let made = perform(&gpu, &task, &mut scene, orders);
-        if !scene.as_ref().is_some_and(frames::Scene::is_worth_waiting) {
+        let made = perform(&gpu, &task, &mut studio, orders);
+        if !matches!(task, CacheTask::Frames(_)) {
             return made;
         }
         let why = match made {
@@ -217,7 +217,7 @@ fn serve(first: CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
         send(&HelperMessage::Rests(why))?;
         let Some(next) = orders.wait_for_task() else {
             // Всё, о чём просили, сделано.
-            return Err(Failure::Cancelled);
+            return studio.map_or(Ok(()), frames::Studio::finish);
         };
         task = next;
     }
@@ -226,7 +226,7 @@ fn serve(first: CacheTask, orders: &Arc<Orders>) -> Result<(), Failure> {
 fn perform(
     gpu: &Gpu,
     task: &CacheTask,
-    scene: &mut Option<frames::Scene>,
+    studio: &mut Option<frames::Studio>,
     orders: &Arc<Orders>,
 ) -> Result<(), Failure> {
     let mut spoken = Spoken::default();
@@ -265,7 +265,7 @@ fn perform(
             )?)
         }
         CacheTask::Smooth { part, style } => draw_smooth(gpu, part, *style, orders, &mut report),
-        CacheTask::Frames(task) => frames::make(gpu, task, scene, orders, &mut report),
+        CacheTask::Frames(task) => frames::make(gpu, task, studio, orders, &mut report),
         CacheTask::Weigh(task) => frames::weigh(gpu, task, orders, &mut report),
         CacheTask::Trial { format } => measure(gpu, *format),
         CacheTask::Check { recipe } => check(gpu, recipe),
