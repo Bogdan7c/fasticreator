@@ -215,6 +215,35 @@ fn an_unwanted_recording_goes_to_the_trash_after_a_second_question() {
     assert!(!booth.window.app().unfinished_voices.is_asked());
 }
 
+/// Пока человек отвечал, под тем же именем легла другая запись. Её он не видел, и в корзину она не уходит: о ней спрашивают заново.
+#[test]
+fn a_recording_that_was_never_shown_is_not_removed() {
+    let mut booth = Booth::new();
+    let home = TempDir::new("voice-another");
+    let folder = home.path().join("Voice recordings");
+    let path = leave_unfinished(&folder, 65);
+    booth.window.app().data_folder = Some(home.path().to_owned());
+    let is_asked = |window: &mut Window| window.app().unfinished_voices.is_asked();
+    booth.window.wait_until("вопроса", is_asked);
+    booth.window.settle();
+    booth.window.click(notices::DISCARD_VOICES);
+    booth.window.settle();
+    std::fs::remove_file(&path).unwrap();
+    leave_unfinished(&folder, 7);
+    booth.window.click("Move to trash");
+    booth.window.wait_until("нового вопроса", is_asked);
+    booth.window.settle();
+    assert!(path.exists() && !thrown(&path).exists());
+    booth.window.harness.get_by_label_contains("0:07");
+    // А эту он видел.
+    booth.window.click(notices::DISCARD_VOICES);
+    booth.window.settle();
+    booth.window.click("Move to trash");
+    booth
+        .window
+        .wait_until("корзины", |_| thrown(&path).exists());
+}
+
 /// Человек закрывает проект, а диск молчит. Окно ждёт не дольше, чем ему осталось, а дубль, который дописался уже при другом проекте, остаётся файлом.
 #[test]
 fn a_take_of_a_closed_project_is_kept_aside() {

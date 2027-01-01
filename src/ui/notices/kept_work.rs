@@ -45,6 +45,8 @@ pub const DISCARD_VOICES: &str = "Remove\u{2026}";
 pub const UNWANTED_VOICES_TITLE: &str = "Move to the trash?";
 pub const VOICES_TO_TRASH: &str = "Move to trash";
 pub const VOICE_IN_TRASH: &str = "The recording is in the trash.";
+pub const ANOTHER_VOICE_IN_PLACE: &str =
+    "Another recording is in its place now, so nothing was removed.";
 pub const VOICE_NOT_IN_TRASH: &str =
     "The recording could not be moved to the trash. Its file is still in place.";
 

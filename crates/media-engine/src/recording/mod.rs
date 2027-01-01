@@ -24,7 +24,9 @@ pub use shelf::TakeFolders;
 pub use shelf::is_working as is_unfinished_name;
 #[cfg(any(test, feature = "test-support"))]
 pub use unfinished::leave_unfinished;
-pub use unfinished::{Unfinished, discard, restore, restore_in_place, unfinished_in};
+pub use unfinished::{
+    Discarded, RecordingSign, Unfinished, discard, restore, restore_in_place, unfinished_in,
+};
 
 use crate::{
     error::{EngineError, Result},

@@ -9,13 +9,15 @@ use super::{
 use crate::{
     engine::recorder::folders_for,
     session::services::media::unfinished::{
-        DISCARD, FIND, FindInput, FoundVoice, RESTORE, VoiceFile, found_in, restored_in,
+        DISCARD, FIND, FindInput, FoundVoice, RESTORE, UnwantedVoice, VoiceFile, found_in,
+        restored_in,
     },
     ui::{
         confirm::{self, UnfinishedAnswer, UnwantedAnswer},
         notices,
     },
 };
+use kernel::reasons;
 use protocol::JobState;
 use std::{
     collections::BTreeSet,
@@ -145,7 +147,7 @@ impl EditorApp {
             UnwantedAnswer::Keep => self.unfinished_voices.asking = Asking::WhatToDo,
             UnwantedAnswer::ToTrash => {
                 for own in self.take_unfinished_voices() {
-                    let input = VoiceFile::of(own.file);
+                    let input = UnwantedVoice::of(own);
                     self.ask_work(DISCARD, &input, AskedFor::DiscardedVoice);
                 }
             }
@@ -173,8 +175,14 @@ impl EditorApp {
     }
 
     pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {
+        let another = reasons::VOICE_ANOTHER_RECORDING;
         self.state.notify(match &ending.state {
             JobState::Done { .. } => notices::VOICE_IN_TRASH,
+            JobState::Failed { refusal } if refusal.reason.as_deref() == Some(another) => {
+                // Этой записи человек не видел: о ней спросят, как о любой другой.
+                self.unfinished_voices.looked_in.clear();
+                notices::ANOTHER_VOICE_IN_PLACE
+            }
             _ => notices::VOICE_NOT_IN_TRASH,
         });
     }

@@ -45,8 +45,10 @@ fn a_recording_in_use_is_mended_under_its_own_name() {
 fn a_recording_is_handed_over_to_be_thrown_away() {
     let home = scratch("away");
     let bin = home.join("bin");
-    let throws = |path: &Path| discard(path, |own| fs::rename(own, &bin));
     let path = leave_unfinished(&home, 1);
+    let sign = || unfinished_in(&home).unwrap()[0].sign.clone();
+    let shown = sign();
+    let throws = |path: &Path| discard(path, &shown, |own| fs::rename(own, &bin));
     let other = home.join("Voice 2 (unfinished).wav");
     fs::write(&other, [1; 90]).unwrap();
     assert!(throws(&other).is_err() && other.exists());
@@ -59,11 +61,22 @@ fn a_recording_is_handed_over_to_be_thrown_away() {
         assert!(throws(&path).is_err() && path.exists(), "её ещё пишут");
     }
     drop(writer);
-    throws(&path).unwrap();
+    assert_eq!(throws(&path).unwrap(), Discarded::Away);
     assert!(!path.exists() && bin.exists());
-    // Не убралась — осталась на месте, и об этом сказано.
+    fs::remove_file(&bin).unwrap();
+    // Такая же с виду, но не та: её не показывали.
     let path = leave_unfinished(&home, 1);
+    assert_eq!(throws(&path).unwrap(), Discarded::AnotherIsThere);
+    // Та самая, но с тех пор в ней другой звук.
+    let shown = sign();
+    let mut sound = fs::read(&path).unwrap();
+    sound[60] ^= 1;
+    fs::write(&path, sound).unwrap();
+    let throws = |path: &Path| discard(path, &shown, |own| fs::rename(own, &bin));
+    assert_eq!(throws(&path).unwrap(), Discarded::AnotherIsThere);
+    assert!(path.exists() && !bin.exists());
+    // Не убралась — осталась на месте, и об этом сказано.
     let refuses = |_: &Path| Err(io::ErrorKind::PermissionDenied.into());
-    assert!(discard(&path, refuses).is_err() && path.exists());
+    assert!(discard(&path, &sign(), refuses).is_err() && path.exists());
     fs::remove_dir_all(home).unwrap();
 }

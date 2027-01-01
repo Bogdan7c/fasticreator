@@ -10,6 +10,9 @@ use crate::{
     error::{EngineError, Result},
     time::MediaTime,
 };
+use free_place::FileIdentity;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use std::{
     fs::{File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -20,10 +23,46 @@ use std::{
 /// Там, где замка нет, живой считают запись, которую правили недавно. Заголовок меняют каждые несколько секунд, поэтому минуты хватает с запасом. Не настройка: ошибка здесь стоит чужой записи.
 const RECENTLY: Duration = Duration::from_secs(60);
 
+/// Сколько от начала файла входит в примету. Не настройка: в мегабайт помещается первая пятёрка секунд речи, а двух одинаковых пятёрок микрофон не слышит.
+const SIGN_BYTES: u64 = 1024 * 1024;
+
+/// Примета записи: который это файл, какого размера и с чего начинается. Имя для этого не годится: под него к ответу человека может лечь и другая запись. Снаружи это строка, которую
+/// незачем разбирать: её только возвращают.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecordingSign(String);
+
+impl RecordingSign {
+    fn of(file: &mut File) -> io::Result<Self> {
+        let mut print = Sha256::new();
+        let identity = serde_json::to_vec(&FileIdentity::of(file));
+        print.update(identity.map_err(io::Error::other)?);
+        print.update(file.metadata()?.len().to_le_bytes());
+        file.seek(SeekFrom::Start(0))?;
+        let mut start = Vec::new();
+        file.take(SIGN_BYTES).read_to_end(&mut start)?;
+        print.update(&start);
+        let bytes = print.finalize();
+        Ok(Self(
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+        ))
+    }
+}
+
+/// Чем кончилась просьба убрать запись.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Discarded {
+    Away,
+    /// Под этим именем лежит уже другая запись. Её не тронули.
+    AnotherIsThere,
+}
+
 /// Запись, которую никто не дописал.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     pub path: PathBuf,
+    /// По ней узнают, эту ли запись показывали, когда просят её убрать.
+    pub sign: RecordingSign,
     pub length: MediaTime,
     /// Когда в неё писали последний раз.
     pub written_at: SystemTime,
@@ -86,9 +125,12 @@ fn look(path: &Path) -> io::Result<Option<Unfinished>> {
         }
         return Ok(None);
     }
-    let found = sound_of(&mut file, about.len())?;
-    Ok(found.map(|(rate, samples)| Unfinished {
+    let Some((rate, samples)) = sound_of(&mut file, about.len())? else {
+        return Ok(None);
+    };
+    Ok(Some(Unfinished {
         path: path.to_owned(),
+        sign: RecordingSign::of(&mut file)?,
         length: MediaTime::from_samples(samples as i64, rate),
         written_at,
     }))
@@ -129,15 +171,25 @@ pub fn restore_in_place(path: &Path) -> Result<()> {
     with_dead_recording(path, mend)
 }
 
-/// Отдаёт незаконченную запись `away`, который её убирает. Свою и никем не записываемую: остального эта дорога не трогает.
-pub fn discard(path: &Path, away: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
+/// Отдаёт незаконченную запись `away`, который её убирает. Свою, никем не записываемую и ту самую, которую показывали: остального эта дорога не трогает.
+pub fn discard(
+    path: &Path,
+    shown: &RecordingSign,
+    away: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<Discarded> {
     with_dead_recording(path, |file| {
         let mut found = Vec::new();
         file.take(u64::from(HEADER_BYTES)).read_to_end(&mut found)?;
         if !is_marked(&found) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not ours"));
         }
-        away(path)
+        // Убирают по имени, а сверяли открытый файл: под именем он и должен лежать.
+        let is_shown =
+            RecordingSign::of(file)? == *shown && FileIdentity::at(path) == FileIdentity::of(file);
+        if !is_shown {
+            return Ok(Discarded::AnotherIsThere);
+        }
+        away(path).map(|()| Discarded::Away)
     })
 }
 
