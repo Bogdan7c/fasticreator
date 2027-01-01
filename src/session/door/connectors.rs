@@ -433,13 +433,19 @@ impl Connectors {
         folders: Vec<String>,
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
+            let is_step = connector.role.is_none()
+                && Access::read(&roles::own(connector))
+                    .is_some_and(|own| own.level > Level::NoAccess);
             let is_added = folders
                 .iter()
                 .any(|folder| !connector.folders.contains(folder));
             roles::move_to(connector, folders);
-            // Только добавление: убранная папка ничего открыть не может.
-            if is_added {
-                open_files_to_a_step(connector);
+            // У ступени файлы идут вместе с нею: выключенное уборкой папки помнить незачем, добавленная папка открывает их заново, а убранная не открывает ничего.
+            if is_step {
+                connector.lost_with_folder.clear();
+                if is_added {
+                    open_unsaid_files(connector);
+                }
             }
         })
     }
@@ -627,27 +633,23 @@ fn dress(connector: &mut Connector, role: Option<RoleId>) {
     connector.lost_with_folder.clear();
 }
 
-/// Ступень без папок файловых выдач не заводит, поэтому добавленную папку открывает здесь. Сказанное о файлах раньше — запрет, свои пределы — не трогают; у роли и прав по-своему решают они сами.
-fn open_files_to_a_step(connector: &mut Connector) {
-    let has_a_word = connector
-        .grants
-        .iter()
-        .any(|own| roles::needs_folders(own.right));
-    let is_step = connector.role.is_none()
-        && Access::read(&roles::own(connector)).is_some_and(|own| own.level > Level::NoAccess);
-    if has_a_word || !is_step || connector.folders.is_empty() {
-        return;
-    }
+/// Ступень без папок файловых выдач не заводит, поэтому добавленная папка открывает их здесь. То из чтения и записи, о чём у программы уже есть своя строка, — запрет, свои пределы — не трогают.
+fn open_unsaid_files(connector: &mut Connector) {
     let scope = Scope {
         folders: connector.folders.clone(),
         ..Scope::default()
     };
-    let files = [Right::ReadFiles, Right::WriteFiles].map(|right| Grant {
-        right,
-        decision: Decision::Allow,
-        scope: scope.clone(),
-    });
-    connector.grants.extend(files);
+    for right in [Right::ReadFiles, Right::WriteFiles] {
+        if !connector.grants.iter().any(|own| own.right == right) {
+            let scope = scope.clone();
+            let decision = Decision::Allow;
+            connector.grants.push(Grant {
+                right,
+                decision,
+                scope,
+            });
+        }
+    }
 }
 
 fn keeping_denials(former: &[Grant], grants: Vec<Grant>) -> Vec<Grant> {

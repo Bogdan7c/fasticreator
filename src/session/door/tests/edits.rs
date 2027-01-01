@@ -223,6 +223,22 @@ fn only_an_added_folder_opens_files_to_a_step() {
     program.let_do(&id, Access::usual(Level::Edit));
     set(&[&second]);
     assert!(!may_write());
+
+    // «No» чтению не уносит с собой запись: она уходит с последней папкой и с новой возвращается, а чтение — нет.
+    set(&[&first, &second]);
+    let (connector, right, choice) = (id.clone(), Right::ReadFiles, RightChoice::Deny);
+    done(
+        &program,
+        DoorAction::SetRight {
+            connector,
+            right,
+            choice,
+        },
+    );
+    set(&[]);
+    set(&[&first]);
+    assert!(may_write());
+    assert!(!has(&program.rights_in_the_core(&id), Right::ReadFiles));
 }
 
 /// Удалить роль — то же, что снять её: что под нею выключило удаление папки, не возвращается вместе с новой папкой.

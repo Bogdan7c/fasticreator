@@ -163,7 +163,7 @@ fn is_placed(grant: &Grant) -> bool {
 }
 
 /// Прочитанное из файла: своё разрешение на файлы действует только внутри папок программы, а папки вне их человек на карточке не видит. Их убирают при чтении: иначе следующая правка прав
-/// списала бы список папок с выдач и открыла их. Что после этого осталось без единой папки, выключается так же, как при удалении папки руками.
+/// списала бы список папок с выдач и открыла их. Что после этого осталось без единой папки, выключают насовсем: это не уборка папки человеком, и возвращать с новой папкой нечего.
 pub fn drop_unseen_folders(connector: &mut Connector) {
     let shown = &connector.folders;
     let mut emptied = Vec::new();
@@ -179,7 +179,7 @@ pub fn drop_unseen_folders(connector: &mut Connector) {
         grant.scope.folders = seen;
         true
     });
-    remember_lost(connector, emptied);
+    switch_off_gone(connector, &emptied);
 }
 
 /// Общее у двух списков папок, как его складывает ядро: из вложенных одна в другую остаётся внутренняя.
@@ -224,11 +224,7 @@ fn off(right: Right) -> Grant {
 /// Запоминает ответы о правах, от которых после удаления папки не осталось ни одной строки. Осталась другая своя строка об
 /// этом праве — право решает она, и возвращать нечего.
 fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
-    let gone: BTreeSet<Right> = emptied
-        .iter()
-        .map(|grant| grant.right)
-        .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
-        .collect();
+    let gone = switch_off_gone(connector, &emptied);
     connector
         .lost_with_folder
         .retain(|lost| !gone.contains(&lost.right));
@@ -236,9 +232,19 @@ fn remember_lost(connector: &mut Connector, emptied: Vec<Grant>) {
     connector
         .lost_with_folder
         .extend(lost.filter(|grant| gone.contains(&grant.right)));
+}
+
+/// Права, о которых своих строк не осталось. У программы с ролью на их место встаёт запрет: иначе заговорила бы роль — там, где у самой программы права не было.
+fn switch_off_gone(connector: &mut Connector, emptied: &[Grant]) -> BTreeSet<Right> {
+    let gone: BTreeSet<Right> = emptied
+        .iter()
+        .map(|grant| grant.right)
+        .filter(|right| !connector.grants.iter().any(|own| own.right == *right))
+        .collect();
     if connector.role.is_some() {
-        connector.grants.extend(gone.into_iter().map(off));
+        connector.grants.extend(gone.iter().copied().map(off));
     }
+    gone
 }
 
 /// Человек добавил папку: то, что выключило удаление последней, возвращается с прежним ответом и пределами, но только в
