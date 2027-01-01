@@ -340,7 +340,7 @@ macOS отвечает «connection refused» и живому редактору
 | `color.match` | `clip`, `at`, `sample`, `place` | `edit_directly`, `read_frames` |
 | `tracking.attach` | `clip`, `effect`, `at`, `point`, `to`, `seen`, `stance`, `completes`, `place`, `repeats` | `edit_directly` |
 | `tracking.object.repair` | `object`, `at`, `pose`, `within`, `network`, `variant` | `edit_directly` |
-| `tracking.object.track_again` | `object`, `within`, `network`, `variant` | `edit_directly` |
+| `tracking.object.track_again` | `object`, `within`, `network`, `variant`, `repeats` | `edit_directly` |
 | `tracking.surface.cover` | `clip`, `variant` | `edit_directly` |
 | `tracking.object.search` | `source`, `drawn_at`, `outline`, `surface`, `span`, `subject`, `name`, `network`, `attach`, `place`, `repeats` | `edit_directly` |
 | `diagnostics.capture` | `points`, `clip`, `before_frames`, `after_frames`, `longest_side`, `own_frames` | `read_deep`, `engineering` |
