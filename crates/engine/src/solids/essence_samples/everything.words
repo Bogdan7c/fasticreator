@@ -1,4 +1,4 @@
-8041dc1ec7256d4e
+2b6643567a8990c1
 {
   frame:{
     width:1920,
@@ -100,16 +100,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:480,
-        y:270
-      }
-    },
     bare:{
       plan:{
         settings:{
@@ -135,7 +125,7 @@
           after_end:LastFrame,
           visual:{
             tracks:[{
-              id:113,
+              id:4398046511104,
               kind:Text,
               layer_order:0,
               visible:yes,
@@ -170,10 +160,10 @@
                   ends:ByKind,
                   blur:ByProject,
                   style:{
-                    scale:376,
-                    scale_y:376,
-                    pos_x:-0,
-                    pos_y:-0,
+                    scale:100,
+                    scale_y:100,
+                    pos_x:0,
+                    pos_y:0,
                     pivot:{
                       x:0,
                       y:0
@@ -229,14 +219,14 @@
               }]
             },
             {
-              id:114,
+              id:4398046511105,
               kind:Text,
               layer_order:1,
               visible:yes,
               effects:{},
               clips:[{
                 clip:{
-                  id:115,
+                  id:4398046511106,
                   content:Shape({
                     kind:Rectangle,
                     values:[corner_radii=Vector4([0,0,0,0]),corners=Number(0),dash=Number(30),dash_gap=Number(24),dash_shift=Number(0),dashed=Flag(no),draw_from=Number(0),draw_to=Number(100),each_corner=Flag(no),fill=Choice(color),fill_color=Color([1,1,1,1]),fill_gradient=Gradient({
@@ -681,28 +671,7 @@
             width:1920,
             height:1080
           }
-        }],
-        sources:[{
-          media:1,
-          name:"interview.mp4"
-        },
-        {
-          media:2,
-          name:"music.wav"
-        },
-        {
-          media:3,
-          name:"photo.png"
-        },
-        {
-          media:4,
-          name:"unused.wav"
         }]
-      },
-      zoom:3.76,
-      middle:{
-        x:0,
-        y:0
       },
       is_alive:no
     },
@@ -907,16 +876,6 @@
       shutter:{
         angle:180,
         samples:96
-      }
-    },
-    area:{
-      center:{
-        x:0,
-        y:422.70117
-      },
-      size:{
-        x:497.43164,
-        y:72.59766
       }
     },
     part:Takes
@@ -1483,16 +1442,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:494.1211,
-        y:130.67578
-      }
-    },
     part:Takes
   },
   {
@@ -1696,16 +1645,6 @@
       shutter:{
         angle:180,
         samples:96
-      }
-    },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:320,
-        y:320
       }
     },
     part:Takes
@@ -2018,16 +1957,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:320,
-        y:320
-      }
-    },
     part:Takes
   },
   {
@@ -2222,16 +2151,6 @@
       shutter:{
         angle:180,
         samples:96
-      }
-    },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:400,
-        y:120
       }
     },
     part:Takes
@@ -2451,16 +2370,6 @@
       shutter:{
         angle:180,
         samples:96
-      }
-    },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:480,
-        y:270
       }
     },
     part:Takes
@@ -2866,16 +2775,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:348.78906,
-        y:96.796875
-      }
-    },
     part:Takes
   },
   {
@@ -3094,16 +2993,6 @@
       shutter:{
         angle:180,
         samples:96
-      }
-    },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:320,
-        y:320
       }
     },
     part:Takes
@@ -3429,16 +3318,6 @@
         }
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:1920,
-        y:1080
-      }
-    },
     bare:{
       plan:{
         settings:{
@@ -3464,7 +3343,7 @@
           after_end:Empty,
           visual:{
             tracks:[{
-              id:113,
+              id:4398046511104,
               kind:Text,
               layer_order:0,
               visible:yes,
@@ -3499,10 +3378,10 @@
                   ends:ByKind,
                   blur:ByProject,
                   style:{
-                    scale:94,
-                    scale_y:94,
-                    pos_x:-0,
-                    pos_y:-0,
+                    scale:100,
+                    scale_y:100,
+                    pos_x:0,
+                    pos_y:0,
                     pivot:{
                       x:0,
                       y:0
@@ -3688,14 +3567,14 @@
               }]
             },
             {
-              id:114,
+              id:4398046511105,
               kind:Text,
               layer_order:1,
               visible:yes,
               effects:{},
               clips:[{
                 clip:{
-                  id:115,
+                  id:4398046511106,
                   content:Shape({
                     kind:Rectangle,
                     values:[corner_radii=Vector4([0,0,0,0]),corners=Number(0),dash=Number(30),dash_gap=Number(24),dash_shift=Number(0),dashed=Flag(no),draw_from=Number(0),draw_to=Number(100),each_corner=Flag(no),fill=Choice(color),fill_color=Color([1,1,1,1]),fill_gradient=Gradient({
@@ -3811,24 +3690,7 @@
         sources:[{
           media:1,
           name:"interview.mp4"
-        },
-        {
-          media:2,
-          name:"music.wav"
-        },
-        {
-          media:3,
-          name:"photo.png"
-        },
-        {
-          media:4,
-          name:"unused.wav"
         }]
-      },
-      zoom:0.94,
-      middle:{
-        x:0,
-        y:0
       },
       is_alive:yes
     },
@@ -3949,16 +3811,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:1920,
-        y:1080
-      }
-    },
     part:Takes
   },
   {
@@ -4071,16 +3923,6 @@
         samples:96
       }
     },
-    area:{
-      center:{
-        x:0,
-        y:0
-      },
-      size:{
-        x:1440,
-        y:1080
-      }
-    },
     bare:{
       plan:{
         settings:{
@@ -4106,7 +3948,7 @@
           after_end:Empty,
           visual:{
             tracks:[{
-              id:113,
+              id:4398046511104,
               kind:Text,
               layer_order:0,
               visible:yes,
@@ -4141,10 +3983,10 @@
                   ends:ByKind,
                   blur:ByProject,
                   style:{
-                    scale:94,
-                    scale_y:94,
-                    pos_x:-0,
-                    pos_y:-0,
+                    scale:100,
+                    scale_y:100,
+                    pos_x:0,
+                    pos_y:0,
                     pivot:{
                       x:0,
                       y:0
@@ -4213,14 +4055,14 @@
               }]
             },
             {
-              id:114,
+              id:4398046511105,
               kind:Text,
               layer_order:1,
               visible:yes,
               effects:{},
               clips:[{
                 clip:{
-                  id:115,
+                  id:4398046511106,
                   content:Shape({
                     kind:Rectangle,
                     values:[corner_radii=Vector4([0,0,0,0]),corners=Number(0),dash=Number(30),dash_gap=Number(24),dash_shift=Number(0),dashed=Flag(no),draw_from=Number(0),draw_to=Number(100),each_corner=Flag(no),fill=Choice(color),fill_color=Color([1,1,1,1]),fill_gradient=Gradient({
@@ -4334,26 +4176,9 @@
           }
         },
         sources:[{
-          media:1,
-          name:"interview.mp4"
-        },
-        {
-          media:2,
-          name:"music.wav"
-        },
-        {
           media:3,
           name:"photo.png"
-        },
-        {
-          media:4,
-          name:"unused.wav"
         }]
-      },
-      zoom:0.94,
-      middle:{
-        x:0,
-        y:0
       },
       is_alive:no
     },

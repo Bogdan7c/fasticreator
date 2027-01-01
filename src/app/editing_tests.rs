@@ -17,12 +17,15 @@ use crate::state::player::TransportAction;
 use crate::state::timeline::TimelineTool;
 use crate::test_support::DirectEdits;
 use crate::workspace::SettingsHome;
+use after_press::AfterPress;
 use egui::{Key, Modifiers, Pos2, Vec2};
 use egui_kittest::{
     Harness, Node,
     kittest::{NodeT as _, Queryable as _},
 };
 use std::time::{Duration, Instant};
+
+mod after_press;
 
 /// Дольше этого ничего здесь не ждут: проверка обязана упасть, а не зависнуть.
 pub(super) const PATIENCE: Duration = Duration::from_secs(60);
@@ -44,6 +47,8 @@ enum Waits {
 pub(super) struct Window {
     pub(super) harness: Harness<'static, EditorApp>,
     waits: Waits,
+    /// Стережёт кадры после нажатия, пока окно сворачивают.
+    after_press: AfterPress,
 }
 
 /// Сколько всё должно простоять, чтобы считать это концом: служба берётся за своё не в тот же миг, когда её позвали.
@@ -51,19 +56,30 @@ const CALM: Duration = Duration::from_millis(100);
 
 impl Window {
     pub(super) fn around(harness: Harness<'static, EditorApp>) -> Self {
-        let waits = Waits::default();
-        Self { harness, waits }
+        let (waits, after_press) = (Waits::default(), AfterPress::default());
+        Self {
+            harness,
+            waits,
+            after_press,
+        }
     }
 
     /// С этих пор окно, пока чего-нибудь ждут, стоит свёрнутым. Заказанное начинают только тогда: быстрая работа успела бы кончиться и при окне.
     pub(super) fn minimizes_to_wait(&mut self) {
         self.waits = Waits::Minimized(0);
+        self.after_press.watch();
         self.app().controller.holds_works(true);
+    }
+
+    /// Правку того, что сейчас делают, кладёт само окно: см. [`AfterPress::expect_edit`].
+    pub(super) fn expects_own_edit(&mut self) {
+        self.after_press.expect_edit();
     }
 
     /// Больше его не сворачивают.
     pub(super) fn stays_open(&mut self) {
         self.waits = Waits::Drawing;
+        self.after_press.stop();
         self.app().controller.holds_works(false);
     }
 
@@ -96,6 +112,7 @@ impl Window {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.app().controller.holds_works(true);
+        self.after_press.restored();
         Some(self.app().controller.asked_times())
     }
 
@@ -163,13 +180,19 @@ impl Window {
         app.replace_document(document, DocumentOrigin::New);
         // Настоящее окно читает настройки кадра при запуске.
         app.follow_path_settings();
+        let after_press = AfterPress::default();
+        let watched = after_press.clone();
+        let draw = move |ui: &mut egui::Ui, app: &mut EditorApp| watched.draw(ui, app);
         let harness = Harness::builder()
             // Видеокарту он займёт, только если картинку попросят.
             .renderer(crate::painter::snapshots::renderer())
             .with_size(Vec2::new(1360.0, 780.0))
-            .build_ui_state(|ui, app: &mut EditorApp| app.compose(ui), app);
+            .build_ui_state(draw, app);
         crate::theme::fonts::install(&harness.ctx);
-        let mut window = Self::around(harness);
+        let mut window = Self {
+            after_press,
+            ..Self::around(harness)
+        };
         window.settle();
         window
     }
@@ -242,6 +265,13 @@ impl Window {
     pub(super) fn press(&mut self, modifiers: Modifiers, key: Key) {
         self.harness.key_press_modifiers(modifiers, key);
         self.settle();
+    }
+
+    /// Щелчок, сразу после которого окно сворачивают: последний его кадр — тот, где отпустили кнопку.
+    pub(super) fn click_and_minimize(&mut self, label: &str) {
+        self.harness.get_by_label(label).click();
+        // Один шаг раздаёт щелчок по кадрам и ни одного не добавляет.
+        self.harness.step();
     }
 
     pub(super) fn click(&mut self, label: &str) {
@@ -782,6 +812,19 @@ fn escape_leaves_the_crop_opened_from_the_keyboard() {
     assert_eq!(window.app().state.canvas.mode(), CanvasMode::Transform);
     assert!(!window.app().controller.gesture_active());
     assert!(!window.app().controller.can_undo());
+}
+
+/// Окно потеряло фокус или свернулось. Открытую обрезку это не принимает: подтвердить за человека наполовину натянутую рамку нельзя.
+#[test]
+fn a_lost_window_does_not_accept_the_open_crop() {
+    use crate::state::canvas::CanvasMode;
+    let mut window = Window::new();
+    let clip = window.video(0);
+    window.app().state.select_clip(clip);
+    window.press(Modifiers::SHIFT, Key::C);
+    window.app().finish_abandoned_drag();
+    assert_eq!(window.app().state.canvas.mode(), CanvasMode::Crop);
+    assert!(window.app().controller.gesture_active());
 }
 
 /// Пока открыта обрезка, чужая правка не попадает в её жест: обрезка заканчивается первой.
