@@ -94,10 +94,13 @@ fn find_coders() -> Vec<ProcessorCoder> {
     coders
 }
 
-/// Контейнер для кодека: первый, за который ручается сам FFmpeg. MKV берёт почти любой кодек, но
+/// Контейнер для кодека: первый, за который ручается сам FFmpeg и который вправду его пишет. MKV берёт почти любой кодек, но
 /// заранее этого не обещает, поэтому остальное достаётся ему, а не вышло ли, покажет запись.
 fn container_for(codec: ffi::AVCodecID) -> Container {
     let fits = |container: &Container| {
+        if container.refuses(codec) {
+            return false;
+        }
         let Ok(name) = std::ffi::CString::new(container.muxer()) else {
             return false;
         };
@@ -446,12 +449,20 @@ fn is_rgb(format: Pixel) -> bool {
 fn matrix_of(codec: Codec, format: Pixel) -> color::Space {
     if is_rgb(format) {
         color::Space::RGB
-    } else if codec.id() == codec::Id::MJPEG {
-        // Матрица у JPEG одна, BT.601, и читают его по ней, что бы ни стояло в пометке.
+    } else if is_always_bt601(codec.id()) {
         color::Space::BT470BG
     } else {
         color::Space::BT709
     }
+}
+
+/// Матрица у этих кодеков одна, и читают их по ней, что бы ни стояло в пометке: иначе ролик верно показал бы только наш редактор.
+fn is_always_bt601(codec: codec::Id) -> bool {
+    use codec::Id;
+    matches!(
+        codec,
+        Id::MJPEG | Id::LJPEG | Id::AMV | Id::VP8 | Id::SPEEDHQ
+    )
 }
 
 /// Какие коды занимает картинка. У JPEG и RGB — все: так их прочтёт любой, что бы ни стояло в
@@ -716,5 +727,15 @@ mod tests {
         let container = |name: &str| ProcessorTrack::container(name).unwrap();
         assert_eq!(container("dnxhd"), Container::Mov);
         assert_eq!(container("utvideo"), Container::Mkv);
+        // MOV за них ручается, а писать отказывается.
+        for (name, wanted) in [
+            ("libsvtav1", Container::Mp4),
+            ("libvpx-vp9", Container::Mp4),
+            ("libvpx", Container::Mkv),
+        ] {
+            if processor_coders().iter().any(|own| own.name == name) {
+                assert_eq!(container(name), wanted, "{name}");
+            }
+        }
     }
 }

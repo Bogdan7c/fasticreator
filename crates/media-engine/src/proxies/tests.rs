@@ -317,7 +317,7 @@ fn any_ffmpeg_coder_can_write_a_copy() {
     }
 }
 
-/// То же, что на видеокарте, но без видеоблока: и ролик, и копию читает процессор. JPEG пишут в BT.601, остальное — в BT.709, а пометке в самом ролике верить нельзя: SpeedHQ и его называет BT.601.
+/// То же, что на видеокарте, но без видеоблока: и ролик, и копию читает процессор. JPEG и SpeedHQ пишут в BT.601, остальное — в BT.709.
 #[test]
 fn a_copy_by_a_coder_of_the_processor_keeps_the_colours() {
     let quality = FilmRate::Quality(FilmQuality::High);
@@ -352,6 +352,32 @@ scale=out_color_matrix=bt709:out_range=tv,format=yuv444p \
         proxy_part(&gpu(), (&shelf, &part), &open, &cancel, &mut |_| {}).unwrap();
         compare(&shelf, &montage(source.clone(), None), 0.5);
     }
+}
+
+/// Прежние копии в MJPEG лежат в BT.709, хотя декодер называет их BT.601. Показывают их так, как записали.
+#[test]
+fn an_old_copy_is_not_read_by_the_tag_of_its_decoder() {
+    let flat = |name: &str, color: &str, coded: &str| {
+        media(
+            name,
+            &format!("-f lavfi -i color={color}:s=640x360:r=30:d=0.2,{coded}"),
+        )
+    };
+    let source = flat(
+        "flat-red.mkv",
+        "0xFF0000",
+        "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p -c:v ffv1 -colorspace bt709 -color_range tv",
+    );
+    // Тот же красный, уложенный для копии: с запасом по краям.
+    let film = flat(
+        "flat-red-copy.avi",
+        "0xEA1515",
+        "scale=out_color_matrix=bt709:out_range=pc,format=yuvj422p -c:v mjpeg -q:v 2",
+    );
+    let folder = Folder::new("old-matrix");
+    let shelf = folder.shelf();
+    put_film(&shelf, &source, &film, 0, &[0.0], None);
+    compare(&shelf, &montage(source, None), 0.1);
 }
 
 /// Матрица записана рядом с роликом. В описаниях, сделанных до этого, её нет, и такие копии лежат в BT.709: выбрасывать их не за что.

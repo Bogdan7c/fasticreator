@@ -44,7 +44,7 @@ pub(crate) fn film_moment(index: usize) -> MediaTime {
     MediaTime::from_ticks(i64::midpoint(start.ticks(), end.ticks()))
 }
 
-/// В какой матрице лежит цвет своего ролика. Её помнят рядом с роликом, а пометке внутри не верят: декодеры VP8, SpeedHQ и JPEG называют BT.601, что бы ни записал кодер.
+/// В какой матрице лежит цвет своего ролика. Её помнят рядом с роликом, а пометке внутри не верят: декодеры VP8, SpeedHQ и JPEG называют BT.601 всегда, а прежние копии в них лежат в BT.709.
 ///
 /// По умолчанию — BT.709: так записаны ролики, про которые ничего не сказано.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
