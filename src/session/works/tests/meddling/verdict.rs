@@ -44,12 +44,29 @@ impl Ended {
 
 impl World<'_> {
     pub fn judges(&self, told: &Told, ended: &Ended) {
+        self.comes_to_rest();
         self.expects(told, ended);
         self.is_kept(told, ended);
         self.leaves_no_trace(told, ended);
         self.keeps_what_was_put(told, ended);
         self.is_undone_at_once(told, ended);
         self.is_made_once(ended);
+    }
+
+    /// Окну о снятой просьбе отвечают сразу, а работа узнаёт об этом на своём потоке чуть позже. Мир сверяют, когда кончилась и она: иначе сделанного напоследок никто не увидел бы.
+    fn comes_to_rest(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.still_going().is_empty() {
+            let left = self.still_going();
+            assert!(Instant::now() < deadline, "не кончается: {left:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Незаконченные работы этой службы, у которых есть заказчик.
+    fn still_going(&self) -> Vec<Job> {
+        let left = self.bench.host.unfinished_jobs(&[&self.own.capability.id]);
+        left.into_iter().filter(|job| job.owner.is_some()).collect()
     }
 
     /// Исход назван, и это тот исход, который здесь возможен.
@@ -235,9 +252,8 @@ impl World<'_> {
             may_repeat || count == 1,
             "одна просьба, а работ {count}: {state:?}"
         );
-        let left = self.bench.host.unfinished_jobs(&[&self.own.capability.id]);
-        let left: Vec<_> = left.iter().filter(|job| job.owner.is_some()).collect();
-        assert!(left.is_empty(), "после конца что-то ещё идёт: {left:?}");
+        let left = self.still_going();
+        assert!(left.is_empty(), "после конца началось снова: {left:?}");
     }
 }
 
