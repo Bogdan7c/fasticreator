@@ -13,12 +13,15 @@ use crate::{
     engine::{plan::PlaybackPlan, ports::input},
     model::{
         knowledge::Knowledge,
-        project::{Place, Project, SequenceId},
+        project::{Place, Project, SequenceId, TrackKind},
+        sound_care::{RoleChoice, SoundRole},
+        sound_mix::TrackMix,
     },
     project_file::unresolved_sources,
     sound_balance::{Balanced, Montage, Unbalanced, Watch, balance},
 };
 use kernel::{ProjectTurn, WhileInHand, reasons};
+use operations::wire::ids::Numbered as _;
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -132,12 +135,36 @@ impl Craft for Balance {
         Inputs::of(sound.into_iter().chain(locks))
     }
 
-    /// Громкость и потолок общего выхода. Громкости дорожек он тоже ставит, но повтор их не бережёт: подвинули дорожку — баланс ждут уже для неё, и выравнивают её вместе со всеми.
+    /// Громкость и потолок общего выхода, громкость и приглушение дорожек, ровность голосов. Чем дорожка занята, узнают, только прослушав её, поэтому названы все, кроме отданных звукам: тех баланс не ставит.
     fn replaces(&self, _: &BalanceErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
         let audio = document.project_settings().audio();
-        let output = [audio.master(), audio.ceiling()];
-        let output = output.map(|own| own.db().to_bits());
-        vec![Replaced::of("output", &output)]
+        let output = format!("{:?} {:?}", audio.master(), audio.ceiling());
+        let output = Replaced::of("output", &output);
+        let Ok(root) = root_of(document) else {
+            return vec![output];
+        };
+        let tracks = root.tracks().iter();
+        let placed = tracks.filter(|track| {
+            let role = track.mix().role;
+            track.kind() == TrackKind::Audio && role != RoleChoice::Chosen(SoundRole::Effects)
+        });
+        let placed = placed.map(|track| {
+            let set = |mix: TrackMix| (mix.volume, mix.ducking);
+            let (name, now) = (track.id().name(), set(track.mix()));
+            match now == set(TrackMix::default()) {
+                true => Replaced::as_new(name),
+                false => Replaced::of(name, &format!("{now:?}")),
+            }
+        });
+        let clips = root.tracks().iter().flat_map(|track| track.clips());
+        let voices = clips.filter(|clip| clip.has_own_voice()).map(|clip| {
+            let (name, care) = (clip.id().name(), clip.voice_care());
+            match care.is_even_needed() {
+                false => Replaced::as_new(name),
+                true => Replaced::of(name, &care.evenness().to_bits()),
+            }
+        });
+        placed.chain(voices).chain([output]).collect()
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {

@@ -467,6 +467,7 @@ pub(super) const SHOWN: &[(&str, &[&str])] = &[
             "checked_ticks",
             "path",
             "made_from",
+            "shown_on",
         ],
     ),
     ("FitKeyFile", &["at_ticks", "corners"]),

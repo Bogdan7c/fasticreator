@@ -6,7 +6,7 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
-    firsts::{First, Firsts},
+    firsts::{First, Firsts, Stood},
     footage::{Footage, Part, Witnessed, file_changed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
@@ -22,7 +22,7 @@ use crate::{
         ports::input,
     },
     model::{
-        ids::{MediaId, ObjectId},
+        ids::{ClipId, MediaId, ObjectId},
         knowledge::Knowledge,
         project::{Follower, Place, Project, TrackingEdit},
         time::Time,
@@ -148,6 +148,9 @@ pub struct SearchInput {
     network: Option<NetworkInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attach: Option<Attach>,
+    /// Клип, на котором предмет показали. Одно видео бывает в кадре дважды, и ведут тогда за этой копией. Не назван — за ближайшей.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shown_on: Option<Ref<ClipId>>,
     /// Ключ прежней просьбы, operation, которую эта повторяет или продолжает: пока ту исполняли, монтаж поменялся. Ищут уже по нынешнему, но в том же ролике и ради целого клипа:
     /// переехал ролик — ищут, стал другим — ответ `media.file_changed`, разрезали клип из `attach` — `tracking.clip_cut`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,8 +171,16 @@ impl SearchInput {
             name: None,
             network: None,
             attach: None,
+            shown_on: None,
             repeats: None,
         }
+    }
+
+    /// Клип, на который показывали.
+    #[must_use]
+    pub fn shown_on(self, clip: ClipId) -> Self {
+        let shown_on = Some(Ref::write(&clip));
+        Self { shown_on, ..self }
     }
 
     /// Углы поверхности, по которой щёлкнули.
@@ -215,6 +226,7 @@ impl SearchInput {
             subject: self.subject,
             surface: self.surface.clone().and_then(|own| own.read(&around).ok()),
             followed: self.attach.clone().and_then(|own| own.read(&around).ok()),
+            shown_on: (self.shown_on.clone()).and_then(|own| own.read(&around).ok()),
         })
     }
 
@@ -233,6 +245,8 @@ pub struct Read {
     pub subject: Subject,
     pub surface: Option<Corners>,
     pub followed: Option<Followed>,
+    /// Клип, на который показывали, если он ещё есть.
+    pub shown_on: Option<ClipId>,
 }
 
 /// Что вышло: предмет и поехало ли за ним то, что просили. `None` — вести никого не просили.
@@ -266,6 +280,9 @@ pub struct SearchErrand {
     first: Arc<First>,
     /// За чем ехал ведомый в миг просьбы: [`tie_of`]. `None` — вести некого.
     tied: Option<u64>,
+    /// Правка, к которой найденное допишут: отменятся они вместе.
+    joins: Option<PriorEdit>,
+    shown_on: Option<ClipId>,
 }
 
 pub(super) struct Search(pub Firsts);
@@ -344,6 +361,14 @@ impl Craft for Search {
         let seen = seen.map_err(|error| gone(operations::fault_of_place(error)))?;
         let around = Around::new(&seen, &names, &frozen.knowledge);
         let followed = input.attach.map(|own| own.read(&around)).transpose()?;
+        let shown_on = input
+            .shown_on
+            .map(|own| input::field(own, &around, "shown_on"));
+        let shown_on = match shown_on.transpose() {
+            // Пока искали, эту копию убрали. Предмет всё равно нужен, а поедут за той, что осталась.
+            Err(_) if input.repeats.is_some() => None,
+            shown_on => shown_on?,
+        };
         let network = Called::of(
             input.network,
             &asking.settings.objects.searching,
@@ -356,13 +381,16 @@ impl Craft for Search {
             return Err(refusal.in_field("attach.who"));
         }
         let first = first.unwrap_or_else(|| {
-            let uncut = only_for.and_then(|own| Uncut::of(&seen, own.who.clip()));
-            Arc::new(First::about(footage.file.clone(), uncut))
+            let uncut = followed.and_then(|own| Uncut::of(&seen, own.who.clip()));
+            let stood = followed.and_then(|own| seen.clip(own.who.clip()));
+            let first = First::about(footage.file.clone(), uncut);
+            Arc::new(first.standing(stood.map(Stood::of)))
         });
         if only_for.is_some() {
             first.check_uncut(&frozen.document)?;
         }
         self.0.remember(asked, &first);
+        let completes = followed.and_then(|own| own.completes);
         let errand = SearchErrand {
             sought: Sought {
                 source,
@@ -379,13 +407,16 @@ impl Craft for Search {
             followed,
             place,
             variant: frozen.variant,
+            shown_on,
+            joins: completes.filter(|edit| first.may_join(*edit)),
             first,
             tied: followed.and_then(|own| tie_of(&frozen.document, own.who)),
         };
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному.
+    /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному. Где он стоит, не вход вовсе: искать из-за этого минуты заново незачем, место
+    /// сверяют, когда найденное ложится.
     fn inputs(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.sought.source;
         let whose = errand.followed.filter(|own| own.completes.is_some());
@@ -411,6 +442,14 @@ impl Craft for Search {
             Replaced::of("follow", &now)
         });
         own.into_iter().collect()
+    }
+
+    /// Место того, что бросили на поверхность. Не тронули — ляжет на неё, а сдвинули, пока искали, — останется, где поставили.
+    fn keeps(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Option<u64> {
+        let own = errand.followed.filter(|_| errand.surface.is_some())?;
+        let mut clips = document.clips_everywhere();
+        let clip = clips.find(|clip| clip.id() == own.who.clip())?;
+        Some(Stood::of(clip).print())
     }
 
     fn make(&self, errand: &SearchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -466,13 +505,15 @@ impl SearchErrand {
     fn edit(&self, own_path: OwnPath, file: Witnessed) -> Edit {
         let (sought, surface, followed) = (self.sought, self.surface, self.followed);
         let (subject, name) = (self.subject, self.name.clone());
+        let shown_on = self.shown_on;
+        let first = Arc::clone(&self.first);
         let laid = Arc::<Mutex<Option<FoundObject>>>::default();
         let told = Arc::clone(&laid);
         Edit {
             // Предмет один на все монтажи ветки. Место важно только тому, кого ведут.
             place: followed.map_or(Place::MAIN, |_| self.place),
             while_in_hand: WhileInHand::Waits,
-            completes: followed.and_then(|own| own.completes),
+            completes: self.joins,
             told: Box::new(move |_| {
                 let laid = *told.lock().unwrap_or_else(PoisonError::into_inner);
                 let object = laid.map(|own| json!(own.object.name()));
@@ -493,10 +534,16 @@ impl SearchErrand {
                 };
                 let name = name.clone();
                 let name = name.unwrap_or_else(|| subject.free_name(is_taken));
-                // Пока искали, ведомого могли и убрать. Предмета это не отменяет.
-                let still = followed.filter(|own| is_here(document, own.who));
+                // Пока искали, ведомого могли и убрать. Предмета это не отменяет. А разрезали — путь достался бы одной половине, и на другой размытие молча встало бы: не ведут ни одну и говорят об этом.
+                let is_cut = first.uncut().is_some_and(|own| own.is_cut(document));
+                let still = followed.filter(|own| !is_cut && is_here(document, own.who));
+                // На поверхность кладут то, что стоит, где отпустили. Место, выбранное рукой, важнее: оттуда и поедет.
+                let to_lay = still.filter(|own| {
+                    let clip = document.clip(own.who.clip());
+                    clip.is_some_and(|clip| !first.is_moved(clip))
+                });
                 let lay =
-                    still.and_then(|own| laid_area(document, own.who.clip(), own.at, &knowledge));
+                    to_lay.and_then(|own| laid_area(document, own.who.clip(), own.at, &knowledge));
                 let object = Box::new(ObjectSpec {
                     name,
                     source: sought.source,
@@ -508,6 +555,7 @@ impl SearchErrand {
                     path,
                     checked: Vec::new(),
                     made_from: None,
+                    shown_on,
                 });
                 let edit = TrackingEdit::Add {
                     object,

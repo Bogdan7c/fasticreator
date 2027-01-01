@@ -321,6 +321,33 @@ fn a_title_is_attached_to_an_object_boxed_on_the_video_under_it() {
     );
 }
 
+/// Пока искали предмет для титра, титр разрезали. Одной половине путь не отдают, иначе другая молча осталась бы стоять: предмет найден, не едет ни одна, и человеку сказано, что делать.
+#[test]
+fn a_title_cut_during_the_search_is_not_half_attached() {
+    let (mut window, title) = titled();
+    choose(&mut window, NOTHING, "Track an object…");
+    draw_box(&mut window);
+    window
+        .app()
+        .apply_command(crate::editor::EditorCommand::SplitClips {
+            clips: vec![title],
+            at: seconds(3.0),
+            links: crate::model::project::LinkPolicy::IgnoreLinks,
+        });
+    finish(&mut window);
+    assert_eq!(objects(&window).len(), 1);
+    let titles = window.clips(TrackKind::Text);
+    assert_eq!(titles.len(), 2);
+    assert!(titles.iter().all(|clip| clip.follow().is_none()));
+    let said = window.app().state.last_notice.clone().unwrap();
+    assert!(said.contains("the clip was cut meanwhile"), "{said}");
+    // Показывали на видео под титром: за этой его копией и поедут.
+    let video = window.video(0);
+    let object = objects(&window)[0].0;
+    let objects = window.app().document().tracked_objects();
+    assert_eq!(objects.get(object).unwrap().shown_on(), Some(video));
+}
+
 #[test]
 fn the_follow_section_changes_what_is_taken_from_the_object() {
     let (mut window, title) = titled();

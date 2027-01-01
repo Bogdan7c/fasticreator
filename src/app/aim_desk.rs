@@ -73,7 +73,8 @@ enum UnderHand {
 #[derive(Clone, PartialEq)]
 struct LookedAt {
     spot: PictureSpot,
-    on: SeenOn,
+    /// `None` — каким файл был, ещё не узнали.
+    on: Option<SeenOn>,
 }
 
 impl LookedAt {
@@ -369,7 +370,8 @@ impl EditorApp {
             Some(_) => UnderHand::Unknown,
         };
         let seen = match seen {
-            UnderHand::Seen(target) => now.map(|now| (target, now.on)),
+            // Без приметы файла службе не сказать, та ли это ещё картинка: пусть смотрит сама.
+            UnderHand::Seen(target) => now.and_then(|now| now.on).map(|on| (target, on)),
             UnderHand::Unknown => None,
             UnderHand::Nothing => {
                 self.tell_nothing_here(to);

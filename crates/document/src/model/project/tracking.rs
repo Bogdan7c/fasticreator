@@ -336,6 +336,17 @@ impl Project {
             .ok_or(ClipOpError::ObjectNotFound)
     }
 
+    /// Может ли этот клип ехать за предметом из файла `source`. Спрашивают и раньше, чем предмет нашли: искать его минуты, чтобы потом отказать, незачем.
+    pub fn may_follow(&self, clip: ClipId, source: MediaId) -> Result<(), ClipOpError> {
+        let clip = self.clip(clip).ok_or(ClipOpError::ClipNotFound)?;
+        // Клип, едущий за предметом на самом себе, — это уже стабилизация, а не привязка.
+        let is_itself = clip.media_source() == Some(source);
+        if is_itself || !clip.can_follow() {
+            return Err(ClipOpError::FollowRejected);
+        }
+        Ok(())
+    }
+
     /// Привязывает клип к предмету или отпускает его. Отпущенный остаётся там, где его видят в
     /// момент `seen_at`.
     fn set_clip_follow(
@@ -349,18 +360,14 @@ impl Project {
             self.ensure_object(follow.object)?;
         }
         let sights = self.sights_of(clip, knowledge);
-        let own_media = self.clip(clip).and_then(Clip::media_source);
         let target = follow.and_then(|follow| self.objects.get(follow.object));
-        // Клип, едущий за предметом на самом себе, — это уже стабилизация, а не привязка.
-        let is_itself = target.is_some_and(|object| own_media == Some(object.source()));
+        let may_follow = target.map_or(Ok(()), |object| self.may_follow(clip, object.source()));
         let recounted = follow.and_then(|follow| {
             let follower = Follower::Clip(clip);
             self.counted_from_here(follower, follow, seen_at, knowledge)
         });
         let clip = self.editable_clip_mut(clip)?;
-        if is_itself || (follow.is_some() && !clip.can_follow()) {
-            return Err(ClipOpError::FollowRejected);
-        }
+        may_follow?;
         if clip.follow == follow {
             return Ok(EditOutcome::Unchanged);
         }

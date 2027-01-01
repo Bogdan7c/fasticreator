@@ -3,7 +3,7 @@ use super::numbers::Number;
 use super::read::mark_of;
 use super::{error::LoadError, schema::is_default};
 use crate::model::{
-    ids::{MediaId, ObjectId},
+    ids::{ClipId, MediaId, ObjectId},
     mask::MaskVector,
     time::Time,
     tracking::{
@@ -35,6 +35,9 @@ pub struct TrackedObjectFile {
     /// Примета содержимого файла, по которому найден путь. В старых проектах её нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_from: Option<String>,
+    /// Клип, на котором предмет показали: с версии 55.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_on: Option<Number>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +109,7 @@ pub(super) fn object_file(object: &TrackedObject) -> TrackedObjectFile {
         checked_ticks: object.checked().iter().map(|at| at.ticks()).collect(),
         path: points.collect::<Vec<_>>().join(";"),
         made_from: object.made_from().map(|mark| mark.to_string()),
+        shown_on: object.shown_on().map(Number::from),
     }
 }
 
@@ -192,6 +196,7 @@ pub(super) fn object_of(file: &TrackedObjectFile) -> Result<(ObjectId, ObjectSpe
         checked,
         path: points.and_then(MotionPath::new).ok_or_else(broken)?,
         made_from: mark_of(file.made_from.as_deref()),
+        shown_on: file.shown_on.map(ClipId::from),
     };
     Ok((ObjectId::from(file.id), spec))
 }
