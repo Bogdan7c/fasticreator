@@ -141,6 +141,11 @@ impl WindowController {
         self.as_seen(work.state(&self.session, self.link))
     }
 
+    /// Вышло ли у неё. Спрашивают само ядро: окну её итог может быть ещё не виден.
+    pub fn has_done(&self, work: &Ticket) -> bool {
+        matches!(work.state(&self.session, self.link), JobState::Done { .. })
+    }
+
     /// Как дела у работы заказа с этим местом.
     pub fn look_at_nth_work(&self, work: &Ticket, at: usize) -> JobState {
         self.as_seen(work.look_at_nth(&self.session, self.link, at))

@@ -956,6 +956,7 @@ impl EditorApp {
             Next::New(_) => Vec::new(),
         };
         self.controller.replace_project(next, leaving.into())?;
+        self.set_voices_of_the_former_project_aside();
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();

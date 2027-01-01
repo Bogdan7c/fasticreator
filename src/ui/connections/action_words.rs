@@ -75,6 +75,10 @@ fn words_of(
             "Moved a voice recording to the trash",
             "move a voice recording to the trash",
         ),
+        "voice.set_aside" => (
+            "Set a restored voice recording aside",
+            "set a restored voice recording aside",
+        ),
         "color.match" => ("Matched the color of a clip", "match the color of a clip"),
         "media.import" => ("Added files", "add files"),
         "drawing.import" => ("Added a drawing", "add a drawing"),
