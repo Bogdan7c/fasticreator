@@ -19,6 +19,12 @@ fn seconds(value: f64) -> Time {
 #[derive(Debug)]
 struct Still;
 
+impl essence::Essence for Still {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.word("Still");
+    }
+}
+
 impl SteadyPath for Still {
     fn place(&self, _: Time, point: MaskVector) -> MaskVector {
         point

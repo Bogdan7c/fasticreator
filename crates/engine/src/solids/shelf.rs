@@ -13,6 +13,7 @@ use crate::{
     model::ids::ClipId,
     plan::{Purpose, World},
 };
+use essence::{Essence as _, Words};
 use sha2::{Digest as _, Sha256};
 use std::{
     fmt::Write as _,
@@ -32,19 +33,18 @@ pub struct KeptShelf {
     pub(super) health: Health,
 }
 
+/// Какой по счёту состав у отпечатка. Число растёт, когда сам перечень слов становится другим: поле стали называть, перестали или назвали иначе. Тогда у всех людей закреплённая физика окажется
+/// «для прежнего вида», и посчитать её придётся заново, поэтому делают это только сознательно. Записанные образцы — `essence_tests`.
+const COMPOSITION: u32 = 1;
+
 /// Отпечаток падения по его словам. Черновик и чистовик различают не здесь: файл всегда чистовой.
 pub(super) fn key_of(world: &World) -> Key {
-    struct Digesting(Sha256);
-    impl std::fmt::Write for Digesting {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0.update(text.as_bytes());
-            Ok(())
-        }
-    }
-    let mut mark = Digesting(Sha256::new());
-    // Запись в память не бывает неудачной.
-    let _ = write!(mark, "{:?}", world.essence());
-    mark.0.finalize().into()
+    let mut mark = Sha256::new();
+    let mut sink = |word: &str| mark.update(word.as_bytes());
+    let mut words = Words::new(&mut sink);
+    words.plain(COMPOSITION);
+    world.tell(&mut words);
+    mark.finalize().into()
 }
 
 pub(super) fn short(bytes: &[u8]) -> String {

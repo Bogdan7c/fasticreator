@@ -21,6 +21,10 @@ pub enum WhenHidden {
     Continue,
 }
 
+essence::essence! {
+    enum WhenHidden { Fade, Wait, Continue }
+}
+
 /// Привязка к предмету. Собственные место, размер и поворот привязанного остаются его ручками, а
 /// движение предмета прибавляется к ним.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +48,13 @@ pub struct Follow {
     /// Сглаживание пути в процентах.
     pub smoothing: f32,
     pub when_hidden: WhenHidden,
+}
+
+essence::essence! {
+    struct Follow {
+        object, home, home_corners, position, size, rotation, surface, goes_behind, matches_footage,
+        smoothing, when_hidden,
+    }
 }
 
 inherits!(Follow { object, home, home_corners, position, size, rotation, surface, goes_behind, matches_footage, smoothing, when_hidden; });

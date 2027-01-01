@@ -15,12 +15,20 @@ pub enum End {
     Anchor(usize),
 }
 
+essence::essence! {
+    enum End { Body { body, arm }, Anchor(place) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TieKind {
     /// Держит расстояние между точками. Нулевое — это шарнир.
     Holds,
     /// Вертит тела друг относительно друга.
     Turns,
+}
+
+essence::essence! {
+    enum TieKind { Holds, Turns }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +41,10 @@ pub struct Tie {
     pub length: f32,
     /// Запись шага, которая связью правит.
     pub bond: usize,
+}
+
+essence::essence! {
+    struct Tie { body, arm, other, kind, length, bond }
 }
 
 /// Узелки одного предмета. Стоят среди тел подряд и после всех твёрдых.

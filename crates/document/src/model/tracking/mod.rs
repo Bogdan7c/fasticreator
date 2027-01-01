@@ -35,7 +35,7 @@ use crate::model::{
     time::Time,
     wanted::{Picked, Wanted},
 };
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Место, размер и поворот. Единицы зависят от того, чьё это положение.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,12 +45,20 @@ pub struct Pose {
     pub rotation: f32,
 }
 
+essence::essence! {
+    struct Pose { place, scale, rotation }
+}
+
 /// Рамка, которой обвели предмет. Единица — ширина картинки, ноль — её середина.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub center: MaskVector,
     pub size: MaskVector,
     pub rotation: f32,
+}
+
+essence::essence! {
+    struct Outline { center, size, rotation }
 }
 
 impl Outline {
@@ -66,7 +74,7 @@ impl Outline {
 }
 
 /// Предмет без номера: его ещё нет в документе.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectSpec {
     pub name: String,
     pub source: MediaId,
@@ -83,30 +91,12 @@ pub struct ObjectSpec {
     pub made_from: Option<ContentMark>,
 }
 
-/// По этому виду зовут файлы посчитанной физики, которые лежат рядом с проектами: лишнее слово здесь — и у всех людей она посчитается заново.
-impl fmt::Debug for ObjectSpec {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            name,
-            source,
-            drawn_at,
-            outline,
-            surface,
-            path,
-            checked,
-            // Картинку не меняет: это память о том, по какому видео посчитано.
-            made_from: _,
-        } = self;
-        formatter
-            .debug_struct("ObjectSpec")
-            .field("name", name)
-            .field("source", source)
-            .field("drawn_at", drawn_at)
-            .field("outline", outline)
-            .field("surface", surface)
-            .field("path", path)
-            .field("checked", checked)
-            .finish()
+essence::essence! {
+    struct ObjectSpec { source, drawn_at, outline, surface, path }
+    apart {
+        name: "подпись человека",
+        checked: "что человек уже посмотрел",
+        made_from: "память о том, по какому содержимому посчитано",
     }
 }
 
@@ -130,6 +120,10 @@ impl ObjectSpec {
 pub struct TrackedObject {
     id: ObjectId,
     spec: ObjectSpec,
+}
+
+essence::essence! {
+    struct TrackedObject { id, spec }
 }
 
 impl Compare for TrackedObject {

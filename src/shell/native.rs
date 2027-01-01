@@ -269,6 +269,10 @@ impl WindowRuntime {
             anyhow::bail!("GPU device lost: {reason}");
         }
         let mut input = self.input.take_egui_input(&self.window);
+        input.events = self.wheel.whole(input.events);
+        if self.wheel.awaits_frame() {
+            self.window.request_redraw();
+        }
         let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
         egui_winit::update_viewport_info(
             viewport,

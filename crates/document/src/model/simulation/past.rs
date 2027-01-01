@@ -16,9 +16,15 @@ pub struct PastSpan {
     pub before: Time,
 }
 
+essence::essence! {
+    struct PastSpan { keyframes, before }
+}
+
 /// Отрезанные части, от самой старой к последней.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PastKeys(Vec<PastSpan>);
+
+essence::essence! { struct PastKeys(own) }
 
 impl PastKeys {
     pub fn restored(spans: impl IntoIterator<Item = PastSpan>) -> Self {

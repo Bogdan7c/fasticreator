@@ -12,6 +12,10 @@ pub enum TextAlignment {
     Right,
 }
 
+essence::essence! {
+    enum TextAlignment { Left, Center, Right }
+}
+
 /// Цвет текста в sRGB. Отдельный тип не даёт перепутать его с цветом панели или источника.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextColor {
@@ -19,6 +23,10 @@ pub struct TextColor {
     green: u8,
     blue: u8,
     alpha: u8,
+}
+
+essence::essence! {
+    struct TextColor { red, green, blue, alpha }
 }
 
 impl TextColor {
@@ -78,6 +86,10 @@ pub struct TextFont {
     pub italic: bool,
 }
 
+essence::essence! {
+    struct TextFont { family, weight, italic }
+}
+
 impl Default for TextFont {
     fn default() -> Self {
         Self {
@@ -97,6 +109,10 @@ pub struct TextGradient {
     pub angle: f32,
 }
 
+essence::essence! {
+    struct TextGradient { enabled, color, angle }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextOutline {
     pub enabled: bool,
@@ -104,11 +120,19 @@ pub struct TextOutline {
     pub width: f32,
 }
 
+essence::essence! {
+    struct TextOutline { enabled, color, width }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextGlow {
     pub enabled: bool,
     pub color: TextColor,
     pub radius: f32,
+}
+
+essence::essence! {
+    struct TextGlow { enabled, color, radius }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,12 +145,20 @@ pub struct TextShadow {
     pub blur: f32,
 }
 
+essence::essence! {
+    struct TextShadow { enabled, color, distance, angle, blur }
+}
+
 /// На что делится подложка.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlateShape {
     Block,
     Line,
     Word,
+}
+
+essence::essence! {
+    enum PlateShape { Block, Line, Word }
 }
 
 impl PlateShape {
@@ -152,6 +184,10 @@ pub struct TextPlate {
     pub roundness: f32,
 }
 
+essence::essence! {
+    struct TextPlate { enabled, color, shape, padding, roundness }
+}
+
 /// Чем выделяется звучащее слово.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpokenShape {
@@ -161,6 +197,10 @@ pub enum SpokenShape {
     Said,
     /// Подложкой под словом.
     Plate,
+}
+
+essence::essence! {
+    enum SpokenShape { Letters, Said, Plate }
 }
 
 impl SpokenShape {
@@ -186,6 +226,10 @@ pub struct TextSpoken {
     pub roundness: f32,
 }
 
+essence::essence! {
+    struct TextSpoken { enabled, color, shape, padding, roundness }
+}
+
 /// Оформление букв. Выключенная часть помнит свои настройки: её можно включить обратно.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextLook {
@@ -197,6 +241,10 @@ pub struct TextLook {
     pub shadow: TextShadow,
     pub plate: TextPlate,
     pub spoken: TextSpoken,
+}
+
+essence::essence! {
+    struct TextLook { color, gradient, blur, outline, glow, shadow, plate, spoken }
 }
 
 impl Default for TextLook {
@@ -257,6 +305,10 @@ pub struct TextFormat {
     pub alignment: TextAlignment,
 }
 
+essence::essence! {
+    struct TextFormat { font, size, letter_spacing, line_spacing, alignment }
+}
+
 impl Default for TextFormat {
     fn default() -> Self {
         Self {
@@ -276,6 +328,10 @@ pub struct TextStyle {
     pub look: TextLook,
     pub room: TextRoom,
     pub counter: TextCounter,
+}
+
+essence::essence! {
+    struct TextStyle { format, look, room, counter }
 }
 
 /// Часть оформления, которую включают отдельно.

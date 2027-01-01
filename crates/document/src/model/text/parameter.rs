@@ -31,6 +31,15 @@ pub enum TextParameter {
     SpokenOpacity,
 }
 
+essence::essence! {
+    enum TextParameter {
+        Size, LetterSpacing, LineSpacing, Longest, Smallest, MostLines, Counted, FillOpacity, Blur,
+        GradientAngle, OutlineWidth, OutlineOpacity, GlowRadius, GlowOpacity, ShadowDistance,
+        ShadowAngle, ShadowBlur, ShadowOpacity, PlatePadding, PlateRoundness, PlateOpacity,
+        SpokenPadding, SpokenRoundness, SpokenOpacity,
+    }
+}
+
 impl TextParameter {
     pub const ALL: [Self; 24] = [
         Self::Size,

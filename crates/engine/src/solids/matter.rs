@@ -16,12 +16,9 @@ use crate::{
     },
     plan::{Purpose, track::PlaybackClip},
 };
+use essence::Mark;
 use physics::{Basin, Build, Form, Hold, Laid, Source, Stuff};
-use std::{
-    hash::{Hash, Hasher},
-    ops::Range,
-    sync::Arc,
-};
+use std::{ops::Range, sync::Arc};
 
 /// На сколько единиц сетка заходит за край кадра: четверть его высоты. Дальше вещества нет: оттуда на картинку оно уже
 /// не вернётся, а считать его пришлось бы.
@@ -54,6 +51,16 @@ pub(super) struct Pour {
     object: Option<usize>,
 }
 
+essence::essence! {
+    struct Pour { grains, object, from }
+    apart {
+        link: "как оно льётся, записано в шагах",
+        kind: "какое оно, записано в шагах",
+        group: "следует из места среди остальных",
+        poured: "сколько его появилось, записано в шагах",
+    }
+}
+
 /// Откуда вещество берётся. Длины — в единицах расчёта.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Spring {
@@ -70,6 +77,10 @@ enum Spring {
         /// Заливают ли предмет понемногу и держит ли он вещество в себе.
         is_vessel: bool,
     },
+}
+
+essence::essence! {
+    enum Spring { Stream, Box { sides, row }, Form { form, corner, sides, row, is_vessel } }
 }
 
 /// Сколько вещества выльется и как его раскладывать.
@@ -528,13 +539,9 @@ impl Cast {
         self.basin.as_ref().map_or(0, |basin| basin.grains)
     }
 
-    pub(super) fn note_matter(&self, hasher: &mut impl Hasher) {
-        // Запись словами различает любые два числа.
-        format!("{:?}", self.basin).hash(hasher);
-        for pour in &self.pours {
-            (&pour.grains, pour.object).hash(hasher);
-            format!("{:?}", pour.from).hash(hasher);
-        }
+    pub(super) fn note_matter(&self, mark: &mut Mark) {
+        mark.tell(&self.basin);
+        mark.tell(&self.pours);
     }
 }
 

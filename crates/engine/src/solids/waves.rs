@@ -17,12 +17,9 @@ use crate::{
     },
     plan::track::PlaybackClip,
 };
+use essence::Mark;
 use physics::{Banks, Drops, Pond, Ripples, STEPS_PER_SECOND};
-use std::{
-    hash::{Hash, Hasher},
-    ops::Range,
-    sync::Arc,
-};
+use std::{ops::Range, sync::Arc};
 
 /// Скорость обычной волны: половину кадра она проходит за полторы секунды.
 const SPEED: f32 = 3.5;
@@ -212,9 +209,8 @@ impl Cast {
             .collect()
     }
 
-    pub(super) fn note_waves(&self, hasher: &mut impl Hasher) {
-        // Запись словами различает любые два числа.
-        format!("{:?}", self.pond).hash(hasher);
+    pub(super) fn note_waves(&self, mark: &mut Mark) {
+        mark.tell(&self.pond);
     }
 }
 

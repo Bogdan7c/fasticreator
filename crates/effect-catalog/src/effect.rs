@@ -35,6 +35,16 @@ impl PartialEq for Effect {
     }
 }
 
+/// Отпечаток эффекта снят со всего его описания и со всех шейдеров, поэтому остальных полей не называют.
+impl essence::Essence for Effect {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.open();
+        words.field("id", &self.id);
+        words.field("fingerprint", &self.fingerprint);
+        words.close();
+    }
+}
+
 impl Effect {
     pub const fn id(&self) -> Id {
         self.id

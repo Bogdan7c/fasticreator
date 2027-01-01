@@ -246,6 +246,10 @@ pub enum TrackKind {
     Audio,
 }
 
+essence::essence! {
+    enum TrackKind { Video, Text, Audio }
+}
+
 // Реализация чтения вида дорожки: подпись нужна предпросмотру переноса.
 impl TrackKind {
     // Подпись вида дорожки для подсказок: она совпадает с колонкой заголовков.
@@ -335,6 +339,10 @@ pub struct Speed {
     ratio: Rational,
 }
 
+essence::essence! {
+    struct Speed { ratio }
+}
+
 // Реализация создания и чтения скорости.
 impl Speed {
     // Обычная скорость: секунда источника равна секунде таймлайна.
@@ -417,6 +425,13 @@ pub enum ClipContent {
         /// Спрятаны ли на таймлайне дорожки её клипов.
         is_folded: bool,
     },
+}
+
+essence::essence! {
+    enum ClipContent {
+        Media(part), Text { text }, Shape(part), Simulation(part), Matter, Force, Adjustment,
+        Compound(part), Instrument(part), Group { is_folded },
+    }
 }
 
 // Описание нового клипа: то, что команда вставки передаёт владельцу документа.
@@ -764,6 +779,8 @@ impl ClipSpec {
 /// документа общее, пока один из них его не изменит.
 #[derive(Clone, PartialEq)]
 pub struct Clip(Shared<parts::Clip, ties::AsksOthers>);
+
+essence::essence! { struct Clip(own) }
 
 points_to_shared!(Clip => parts::Clip);
 

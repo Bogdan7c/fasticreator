@@ -1,0 +1,13 @@
+# Слова отпечатка: из них складывают имя того, что лежит у людей на дисках дольше, чем живёт версия редактора.
+# Крейт не знает ни о монтаже, ни о физике, поэтому свои поля называет сам владелец каждого типа, в каком бы крейте он ни жил.
+[package]
+name = "essence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

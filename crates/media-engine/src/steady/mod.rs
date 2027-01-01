@@ -175,6 +175,25 @@ pub(crate) struct SteadyFrame {
     pub(crate) rim: Option<RimFrame>,
 }
 
+impl essence::Essence for SteadyFrame {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let Self {
+            from,
+            turn,
+            bends,
+            // Края рисуют вокруг кадра, а сам он от них не двигается.
+            rim: _,
+        } = self;
+        words.open();
+        words.field("from", from);
+        words.field("turn", turn);
+        words.close();
+        // Сдвигов десятки на кадр, а кадров тысячи: байтами короче.
+        let shifts = bends.iter().flatten();
+        words.bytes(shifts.flat_map(|shift| shift.to_le_bytes()));
+    }
+}
+
 /// Готовый путь камеры по всем кадрам отрезка.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Steadied {
@@ -184,6 +203,13 @@ pub struct Steadied {
     zoom: f64,
     hold_zoom: Option<f64>,
     unseen: f64,
+}
+
+essence::essence! {
+    struct Steadied { aspect, frames, zoom, hold_zoom }
+    apart {
+        unseen: "сколько кадров держаться было не за что: места от этого не меняются",
+    }
 }
 
 impl Steadied {

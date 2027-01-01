@@ -14,6 +14,8 @@ const PREFIX: &str = "zone-";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ZoneNumber(u64);
 
+essence::essence! { struct ZoneNumber(own) }
+
 impl ZoneNumber {
     /// `None` — номеров с нуля не бывает.
     pub fn new(number: u64) -> Option<Self> {

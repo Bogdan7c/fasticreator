@@ -47,6 +47,10 @@ pub enum ParticlePicture {
     Clips(Vec<ClipId>),
 }
 
+essence::essence! {
+    enum ParticlePicture { Media(part), Clips(part) }
+}
+
 /// Как частицы встречаются с чужим клипом.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MeetingKind {
@@ -74,6 +78,10 @@ pub struct Simulation {
     lands_on: Vec<ClipId>,
     behind: Vec<ClipId>,
     forces: Marks<ForceNumber>,
+}
+
+essence::essence! {
+    struct Simulation { preset, values, keyframes, past, source, picture, lands_on, behind, forces }
 }
 
 compares!(Simulation {

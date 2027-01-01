@@ -41,6 +41,10 @@ pub struct Brittle {
     pub seed: u32,
 }
 
+essence::essence! {
+    struct Brittle { whole, shards, grain, seed }
+}
+
 /// Как ложатся трещины.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grain {
@@ -50,6 +54,10 @@ pub enum Grain {
     Stone,
     /// Длинные щепки вдоль предмета.
     Wood,
+}
+
+essence::essence! {
+    enum Grain { Glass, Stone, Wood }
 }
 
 #[repr(C)]

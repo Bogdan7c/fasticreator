@@ -174,6 +174,10 @@ fn perform(
     open_coder: OpenCoder<'_>,
 ) -> Result<(), Stop> {
     let cancel = &control.cancel;
+    let settings = settings(task);
+    // Раньше всего долгого и раньше видеокарты: занятое место или пропавшая папка не ждут ни кодера, ни копий.
+    let errand = ExportErrand::default();
+    ExportCoder::check_destination(&errand, &settings)?;
     let project = with_contents_seen_now(task.montage()?);
     // Движения под звук нужны уже первому снимку монтажа: по нему видно, что показать.
     let (project, knowledge) = hear_for_motions(project, &Knowledge::default(), cancel)?;
@@ -216,7 +220,6 @@ fn perform(
         cancel,
     );
     let shelves = &backstage.shelves;
-    let settings = settings(task);
     let mut timeline = backstage.without_falls()?;
     // Кадры отсчитываются так, как пойдут в файл: у него бывает своя частота.
     timeline.frame_rate = settings.frame_rate;
@@ -258,7 +261,6 @@ fn perform(
     }
     let cleaned = prepared;
     // Готовое сделали другие процессы, и в этом ещё не открывали ни одного видео. Теперь — кодер, и только за ним монтаж с физикой: см. `Backstage::with_falls`.
-    let errand = ExportErrand::default();
     let coder = open_coder(&errand, &settings)?;
     let go_on = || !cancel.load(Ordering::Relaxed);
     let (timeline, physics) = {

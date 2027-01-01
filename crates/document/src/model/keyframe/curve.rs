@@ -12,6 +12,10 @@ pub struct CurveHandle {
     value: f32,
 }
 
+essence::essence! {
+    struct CurveHandle { time, value }
+}
+
 impl CurveHandle {
     /// Время прижимается к отрезку: иначе кривая пошла бы назад. `None` — не число.
     pub fn new(time: f32, value: f32) -> Option<Self> {
@@ -42,6 +46,10 @@ pub struct Curve {
     pub finish: CurveHandle,
 }
 
+essence::essence! {
+    struct Curve { start, finish }
+}
+
 /// Как значение идёт от ключа к следующему.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Easing {
@@ -50,6 +58,10 @@ pub enum Easing {
     Curve(Curve),
     /// Перелетает цель, качается и успокаивается.
     Spring(Spring),
+}
+
+essence::essence! {
+    enum Easing { Hold, Curve(part), Spring(part) }
 }
 
 /// Готовые виды плавности.

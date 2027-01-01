@@ -95,10 +95,22 @@ impl<N> Default for Marks<N> {
     }
 }
 
-/// Без подписей: по этому тексту узнают посчитанную физику, а от подписи она не меняется.
+/// Без подписей: в сообщении об ошибке они только мешают.
 impl<N: fmt::Debug> fmt::Debug for Marks<N> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_set().entries(self.labels.keys()).finish()
+    }
+}
+
+/// Без подписей: их видит только человек.
+impl<N: essence::Essence> essence::Essence for Marks<N> {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        let Self { labels } = self;
+        words.list(labels.keys());
+    }
+
+    fn is_absent(&self) -> bool {
+        self.labels.is_empty()
     }
 }
 

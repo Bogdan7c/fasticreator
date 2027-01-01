@@ -6,6 +6,8 @@ use std::ops::RangeInclusive;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShutterAngle(u16);
 
+essence::essence! { struct ShutterAngle(own) }
+
 impl ShutterAngle {
     /// Больше полного оборота — смаз длиннее самого кадра: так подчёркивают скорость.
     pub const LIMITS: RangeInclusive<u16> = 1..=720;
@@ -41,6 +43,8 @@ impl Default for ShutterAngle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlurSamples(u16);
 
+essence::essence! { struct BlurSamples(own) }
+
 impl BlurSamples {
     /// Меньше — след рассыпается на отдельные картинки, больше — разницы уже не видно.
     pub const LIMITS: RangeInclusive<u16> = 8..=128;
@@ -68,6 +72,10 @@ pub struct MotionBlur {
     pub samples: BlurSamples,
 }
 
+essence::essence! {
+    struct MotionBlur { enabled, angle, samples }
+}
+
 inherits!(MotionBlur { enabled, angle, samples; });
 
 impl Default for MotionBlur {
@@ -88,6 +96,10 @@ pub enum ClipBlur {
     ByProject,
     Off,
     Own(ShutterAngle),
+}
+
+essence::essence! {
+    enum ClipBlur { ByProject, Off, Own(part) }
 }
 
 impl ClipBlur {

@@ -43,6 +43,13 @@ pub struct TiedKnob {
     course: OnceLock<TiedCourse>,
 }
 
+essence::essence! {
+    struct TiedKnob { start, pieces }
+    apart {
+        course: "память о посчитанном",
+    }
+}
+
 impl Weight for TiedKnob {
     fn heap(&self) -> usize {
         let pieces = self.pieces.capacity() * size_of::<(Clip, KeyframeParameter)>();

@@ -11,6 +11,12 @@ pub struct Rational {
     denominator: u64,
 }
 
+impl essence::Essence for Rational {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.plain(format_args!("{}/{}", self.numerator, self.denominator));
+    }
+}
+
 // Реализация создания и чтения дроби.
 impl Rational {
     // Создаём целое число как дробь со знаменателем один.

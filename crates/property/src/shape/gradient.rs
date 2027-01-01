@@ -9,10 +9,18 @@ pub struct GradientStop {
     pub color: [f32; 4],
 }
 
+essence::essence! {
+    struct GradientStop { at, color }
+}
+
 /// Цвета слева направо. Два на одном месте дают резкую границу.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gradient {
     stops: Vec<GradientStop>,
+}
+
+essence::essence! {
+    struct Gradient { stops }
 }
 
 impl Gradient {

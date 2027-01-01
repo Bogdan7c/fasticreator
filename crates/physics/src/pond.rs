@@ -43,6 +43,10 @@ pub struct Pond {
     pub clips: Vec<usize>,
 }
 
+essence::essence! {
+    struct Pond { corner, cell, size, shown, clips }
+}
+
 /// Вода одного клипа на одном шаге. Длины — в единицах расчёта, время — в секундах.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ripples {
@@ -60,6 +64,10 @@ pub struct Ripples {
     pub is_gone: bool,
 }
 
+essence::essence! {
+    struct Ripples { edges, drops, speed, lasts, pushes, banks, is_gone }
+}
+
 /// Чем тело служит волне.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Banks {
@@ -67,6 +75,10 @@ pub enum Banks {
     Stop,
     /// Ничем: волна проходит под ним.
     Pass,
+}
+
+essence::essence! {
+    enum Banks { Stop, Pass }
 }
 
 /// Капли: куда и как часто они падают.
@@ -89,6 +101,10 @@ pub struct Drops {
     pub uneven: f32,
     /// Другое число — другой дождь.
     pub seed: u32,
+}
+
+essence::essence! {
+    struct Drops { place, turn, sides, fallen, pace, rings, radius, depth, uneven, seed }
 }
 
 #[repr(C)]

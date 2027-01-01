@@ -20,6 +20,13 @@ pub enum KnobValue {
     Form(Form),
 }
 
+essence::essence! {
+    enum KnobValue {
+        Number(part), Flag(part), Choice(part), Color(part), Vector2(part), Vector3(part),
+        Vector4(part), Curve(part), Gradient(part), Grid(part), Form(part),
+    }
+}
+
 impl KnobValue {
     pub const fn number(&self) -> Option<f32> {
         match self {

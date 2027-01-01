@@ -1,7 +1,7 @@
 //! Записи, которыми процессор задаёт мир, а видеокарта отвечает.
 use crate::{gas::Gas, matter::Stuff, pond::Ripples, tie::Bond};
 use bytemuck::{Pod, Zeroable};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use essence::Mark;
 
 /// Больше сил на шаг не читают. То же число — в `solids.wgsl`.
 pub const MOST_FORCES: usize = 32;
@@ -32,11 +32,23 @@ pub struct Knot {
     pub around: [Option<usize>; 4],
 }
 
+essence::essence! {
+    struct Knot { spot, puff, is_pinned }
+    apart {
+        depth: "следует из вида куска",
+        around: "следует из места в куске",
+    }
+}
+
 /// Держит ли узелок анимация и после того, как предмет отпустили.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pinned {
     Yes,
     No,
+}
+
+essence::essence! {
+    enum Pinned { Yes, No }
 }
 
 /// Может ли узелок уйти из плоскости кадра.
@@ -108,6 +120,10 @@ pub struct Force {
 pub struct Hold {
     pub place: [f32; 2],
     pub turn: f32,
+}
+
+essence::essence! {
+    struct Hold { place, turn }
 }
 
 /// Как тело отпускают.
@@ -325,28 +341,43 @@ pub(crate) struct MomentRecord {
 }
 
 impl Step {
-    /// Отпечаток записи: одинаковые шаги после одинакового состояния дают одно и то же.
+    /// Отпечаток записи: одинаковые шаги после одинакового состояния дают одно и то же. Он лежит в файле с посчитанной физикой, и по нему узнают, докуда прежний расчёт ещё годится.
     pub fn print(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        bytemuck::bytes_of(&self.record()).hash(&mut hasher);
-        for moment in &self.moments {
-            bytemuck::bytes_of(&moment.record()).hash(&mut hasher);
+        // Без `..`: о новом поле надо решить, доходит ли оно до карты с самой записью.
+        let Self {
+            gravity: _,
+            wind: _,
+            drag: _,
+            edges: _,
+            forces: _,
+            swirl: _,
+            is_stirred: _,
+            moments,
+            bonds,
+            anchors,
+            stuffs,
+            gases,
+            ripples,
+            age,
+        } = self;
+        let mut mark = Mark::default();
+        mark.write(bytemuck::bytes_of(&self.record()));
+        mark.tell(&[moments.len(), bonds.len(), anchors.len()]);
+        for moment in moments {
+            mark.write(bytemuck::bytes_of(&moment.record()));
         }
-        for bond in &self.bonds {
-            bytemuck::bytes_of(&bond.record()).hash(&mut hasher);
+        for bond in bonds {
+            mark.write(bytemuck::bytes_of(&bond.record()));
         }
-        bytemuck::cast_slice::<_, u8>(&self.anchors).hash(&mut hasher);
-        for stuff in &self.stuffs {
-            // Клетки сетки шагу неизвестны, а запись словами различает любые два числа.
-            format!("{stuff:?}").hash(&mut hasher);
+        mark.write(bytemuck::cast_slice(anchors));
+        // Этим для записи нужны клетки сетки, а их шаг не знает.
+        mark.tell(stuffs);
+        mark.tell(ripples);
+        mark.tell(gases);
+        if !gases.is_empty() {
+            mark.tell(age);
         }
-        if !self.gases.is_empty() {
-            format!("{:?} {}", self.gases, self.age).hash(&mut hasher);
-        }
-        if !self.ripples.is_empty() {
-            format!("{:?}", self.ripples).hash(&mut hasher);
-        }
-        hasher.finish()
+        mark.number()
     }
 
     pub(crate) fn record(&self) -> StepRecord {

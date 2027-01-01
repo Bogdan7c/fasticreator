@@ -1,9 +1,11 @@
 //! Подтверждённые metadata материала без доступа исполнителя к MediaLibrary.
 use crate::media::request::MediaPathError;
 use crate::media::{MediaPath, ResolvedMediaSource};
+use crate::model::ids::MediaId;
 use crate::model::media::{MediaContentKey, MediaSource, MediaStreams};
 use crate::model::time::Time;
 use document::file_stamp::ContentMark;
+use std::path::Path;
 
 /// Content identity хранится отдельно: сравнение MediaSource для history
 /// намеренно не учитывает сессионную revision, а runtime должен её различать.
@@ -25,6 +27,18 @@ pub enum SnapshotError {
         source: MediaContentKey,
         reason: MediaPathError,
     },
+}
+
+/// Файл без пути: папки у каждого компьютера свои, а имя едет вместе с проектом.
+pub(super) struct NamedFile {
+    media: MediaId,
+    name: Option<String>,
+    /// Пока в файле то же, что увидели в первый раз, в отпечатке одно имя. А под прежним именем лежит другое — меняется и силуэт.
+    replaced_by: Option<ContentMark>,
+}
+
+essence::essence! {
+    struct NamedFile { media, name, replaced_by }
 }
 
 impl PlaybackSource {
@@ -53,6 +67,17 @@ impl PlaybackSource {
         })
     }
 
+    /// Файл, каким его знают на любом компьютере.
+    pub(super) fn named(&self) -> NamedFile {
+        let path = self.resolved.asset_path();
+        let name = path.and_then(|path| Path::new(path.as_str()).file_name());
+        NamedFile {
+            media: self.resolved.media(),
+            name: name.map(|name| name.to_string_lossy().into_owned()),
+            replaced_by: self.replaced_by,
+        }
+    }
+
     /// Адрес конкретного содержимого, а не только библиотечного MediaId.
     pub fn content_key(&self) -> MediaContentKey {
         self.content_key
@@ -68,10 +93,6 @@ impl PlaybackSource {
     /// Снимок ли это: у него один кадр на всё время.
     pub fn is_still(&self) -> bool {
         self.is_still
-    }
-    /// Каким стал файл, который подменили под прежним именем. `None` — в нём то же, что и в первый раз, или его ещё не смотрели.
-    pub(super) fn replaced_by(&self) -> Option<ContentMark> {
-        self.replaced_by
     }
     /// Provider-safe metadata с явно отсутствующими path/video geometry.
     pub fn resolved(&self) -> &ResolvedMediaSource {

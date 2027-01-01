@@ -1,0 +1,4629 @@
+{
+  "format": "fasticreator-project",
+  "version": 54,
+  "project": {
+    "next_number": 113,
+    "settings": {
+      "frame_size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "frame_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "audio": {
+        "sample_rate_hz": 48000,
+        "channels": 2
+      }
+    },
+    "formats": [
+      {
+        "id": "format-74",
+        "name": "Вертикальный",
+        "size": {
+          "width": 1080,
+          "height": 1920
+        }
+      }
+    ],
+    "sources": [
+      {
+        "id": 1,
+        "name": "interview.mp4",
+        "kind": "video",
+        "streams": {
+          "video": true,
+          "audio": true
+        },
+        "duration_ticks": 2116800000,
+        "frame_size": {
+          "width": 1920,
+          "height": 1080
+        },
+        "frame_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "path": "/project/interview.mp4"
+      },
+      {
+        "id": 2,
+        "name": "music.wav",
+        "kind": "audio",
+        "streams": {
+          "video": false,
+          "audio": true
+        },
+        "duration_ticks": 1587600000,
+        "frame_size": null,
+        "path": "/project/music.wav"
+      },
+      {
+        "id": 3,
+        "name": "photo.png",
+        "kind": "video",
+        "streams": {
+          "video": true,
+          "audio": false
+        },
+        "duration_ticks": 176400000,
+        "frame_size": {
+          "width": 1600,
+          "height": 1200
+        },
+        "still": true,
+        "path": "/project/photo.png"
+      },
+      {
+        "id": 4,
+        "name": "unused.wav",
+        "kind": "audio",
+        "streams": {
+          "video": false,
+          "audio": true
+        },
+        "duration_ticks": 141120000,
+        "frame_size": null,
+        "path": "/project/unused.wav"
+      }
+    ],
+    "tracks": [
+      {
+        "id": 63,
+        "kind": "text",
+        "name": "T14",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": []
+      },
+      {
+        "id": 44,
+        "kind": "text",
+        "name": "T13",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 69,
+            "name": "Graphic 1",
+            "content": {
+              "kind": "compound",
+              "compound": 68
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {},
+            "repaint": {
+              "values": {
+                "paint-ffffff": {
+                  "color": [
+                    0.0,
+                    1.0,
+                    0.0,
+                    1.0
+                  ]
+                }
+              }
+            },
+            "outside": {
+              "words": {
+                "words-62-1": "Гость"
+              }
+            },
+            "link": null
+          },
+          {
+            "id": 70,
+            "name": "Graphic 1",
+            "content": {
+              "kind": "compound",
+              "compound": 68
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 882000000,
+              "end_ticks": 1058400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {
+              "values": {
+                "acts": "inside"
+              }
+            },
+            "repaint": {
+              "values": {
+                "paint-ffffff": {
+                  "color": [
+                    0.0,
+                    1.0,
+                    0.0,
+                    1.0
+                  ]
+                }
+              }
+            },
+            "link": null
+          },
+          {
+            "id": 45,
+            "name": "Caption",
+            "content": {
+              "kind": "text",
+              "text": "Привет, это речь"
+            },
+            "text_presentation": {
+              "kind": {
+                "kind": "subtitle",
+                "origin": "automatic"
+              },
+              "style": {
+                "font_size_points": 60,
+                "color": {
+                  "red": 255,
+                  "green": 255,
+                  "blue": 255,
+                  "alpha": 255
+                },
+                "alignment": "center"
+              }
+            },
+            "timeline": {
+              "start_ticks": 1058400000,
+              "end_ticks": 1128960000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {},
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 38,
+        "kind": "text",
+        "name": "T11",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 39,
+            "name": "Табличка",
+            "content": {
+              "kind": "text",
+              "text": "Табличка"
+            },
+            "text_presentation": {
+              "kind": {
+                "kind": "title"
+              },
+              "style": {
+                "font_size_points": 108,
+                "color": {
+                  "red": 255,
+                  "green": 255,
+                  "blue": 255,
+                  "alpha": 255
+                },
+                "alignment": "center"
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 141120000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 115.2,
+              "scale_y": 115.2,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "follow": {
+              "object": 94,
+              "home": [
+                0.0,
+                0.0,
+                1.0,
+                0.0
+              ],
+              "home_corners": [
+                -192.0,
+                -96.0,
+                192.0,
+                -96.0,
+                192.0,
+                96.0,
+                -192.0,
+                96.0
+              ],
+              "lies_on_surface": true,
+              "smoothing": 10.0
+            },
+            "physics": {},
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 36,
+        "kind": "text",
+        "name": "T10",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 37,
+            "name": "Star",
+            "content": {
+              "kind": "shape",
+              "shape": "star",
+              "values": {
+                "corners": 0,
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "fill": "color",
+                "fill_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "fill_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "gradient_angle": 90,
+                "gradient_course": "linear",
+                "height": 320,
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "notch_corners": 0,
+                "outline": false,
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                },
+                "outline_corners": "sharp",
+                "outline_scales": false,
+                "outline_side": "inside",
+                "outline_width": 8,
+                "tips": 5,
+                "waist": 45,
+                "width": 320
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "path": [
+              {
+                "at_ticks": 0,
+                "place": [
+                  0.0,
+                  0.0
+                ],
+                "bend": {
+                  "free": {
+                    "arriving": [
+                      0.0,
+                      0.0
+                    ],
+                    "leaving": [
+                      0.0,
+                      33.333332
+                    ]
+                  }
+                }
+              },
+              {
+                "at_ticks": 35280000,
+                "place": [
+                  0.0,
+                  100.0
+                ],
+                "bend": {
+                  "free": {
+                    "arriving": [
+                      -0.0,
+                      -33.333336
+                    ],
+                    "leaving": [
+                      0.0,
+                      99.999954
+                    ]
+                  }
+                }
+              },
+              {
+                "at_ticks": 70560000,
+                "place": [
+                  0.0,
+                  400.0
+                ],
+                "bend": {
+                  "free": {
+                    "arriving": [
+                      0.0,
+                      -99.99994
+                    ],
+                    "leaving": [
+                      0.0,
+                      0.0
+                    ]
+                  }
+                }
+              }
+            ],
+            "effects": [],
+            "physics": {
+              "on_keys_from_ticks": 0
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 34,
+        "kind": "text",
+        "name": "T9",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 35,
+            "name": "Line",
+            "content": {
+              "kind": "shape",
+              "shape": "line",
+              "values": {
+                "bend": {
+                  "vector": [
+                    0.0,
+                    0.0
+                  ]
+                },
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "from": {
+                  "vector": [
+                    -200.0,
+                    60.0
+                  ]
+                },
+                "line_cap": "round",
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "outline_corners": "round",
+                "outline_scales": false,
+                "outline_width": 10,
+                "taper_end": 0,
+                "taper_start": 0,
+                "tip_end": "none",
+                "tip_size": 100,
+                "tip_start": "none",
+                "to": {
+                  "vector": [
+                    200.0,
+                    -60.0
+                  ]
+                }
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {
+              "grips": {
+                "0": {
+                  "pieces": [
+                    21
+                  ],
+                  "spot": [
+                    -196.96155,
+                    34.729637
+                  ]
+                }
+              },
+              "values": {
+                "acts": "rope"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 32,
+        "kind": "text",
+        "name": "T8",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 33,
+            "name": "Hinge",
+            "content": {
+              "kind": "force"
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {
+              "grips": {
+                "0": {
+                  "pieces": [
+                    21
+                  ],
+                  "spot": [
+                    -196.96155,
+                    34.729637
+                  ]
+                }
+              },
+              "values": {
+                "acts": "hinge"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 30,
+        "kind": "text",
+        "name": "T7",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 31,
+            "name": "Ellipse",
+            "content": {
+              "kind": "shape",
+              "shape": "ellipse",
+              "values": {
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "fill": "color",
+                "fill_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "fill_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "gradient_angle": 90,
+                "gradient_course": "linear",
+                "height": 320,
+                "hole": 0,
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline": false,
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                },
+                "outline_corners": "sharp",
+                "outline_scales": false,
+                "outline_side": "inside",
+                "outline_width": 8,
+                "padding": {
+                  "vector": [
+                    26.0,
+                    18.0
+                  ]
+                },
+                "start": 0,
+                "sweep": 360,
+                "width": 320
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "animation": [
+              {
+                "parameter": "rotation",
+                "keys": [
+                  {
+                    "at_ticks": 70560000,
+                    "value": 40.0
+                  },
+                  {
+                    "at_ticks": 105840000,
+                    "value": 90.0
+                  }
+                ]
+              }
+            ],
+            "blur": {
+              "shutter": 270
+            },
+            "effects": [],
+            "belongs_to": {
+              "pieces": [
+                21
+              ],
+              "home": [
+                200.0,
+                0.0,
+                1.0,
+                1.0,
+                10.0
+              ]
+            },
+            "physics": {
+              "sound": 2
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 28,
+        "kind": "text",
+        "name": "T6",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 29,
+            "name": "Wind",
+            "content": {
+              "kind": "force"
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {
+              "values": {
+                "acts": "wind",
+                "direction": 0
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 26,
+        "kind": "text",
+        "name": "T5",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 27,
+            "name": "Water",
+            "content": {
+              "kind": "matter"
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "physics": {
+              "grips": {
+                "0": {
+                  "pieces": [
+                    21
+                  ],
+                  "spot": [
+                    0.0,
+                    0.0
+                  ]
+                }
+              },
+              "values": {
+                "acts": "water"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 24,
+        "kind": "text",
+        "name": "T4",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 25,
+            "name": "Confetti",
+            "content": {
+              "kind": "particles",
+              "preset": "confetti",
+              "forces": [
+                61
+              ],
+              "force_labels": [
+                [
+                  61,
+                  1
+                ]
+              ],
+              "values": {
+                "bounce": 15,
+                "burst": 700,
+                "catch": 60,
+                "coloring": "mixed",
+                "colors": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.42745098,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 0.25,
+                      "color": [
+                        1.0,
+                        0.7176471,
+                        0.011764706,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 0.5,
+                      "color": [
+                        0.2627451,
+                        0.81960785,
+                        0.47843137,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 0.75,
+                      "color": [
+                        0.23921569,
+                        0.64705884,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        0.7058824,
+                        0.41960785,
+                        1.0,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "course": -90,
+                "depth": 700,
+                "depth_blur": 2,
+                "drag": 140,
+                "fade_in": 0,
+                "fade_out": 12,
+                "flutter": 40,
+                "flutter_size": 200,
+                "force-61-radius": 200,
+                "gravity": 620,
+                "grip": 38,
+                "kind": "square",
+                "life": 8,
+                "own_size": 20,
+                "own_speed": 1500,
+                "place": {
+                  "vector": [
+                    0.0,
+                    562.0
+                  ]
+                },
+                "rate": 0,
+                "sides": {
+                  "vector": [
+                    960.0,
+                    0.0
+                  ]
+                },
+                "speed_random": 60,
+                "spin": 260,
+                "spread": 70,
+                "trail": true,
+                "tumble": 100
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 127008000000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 22,
+        "kind": "text",
+        "name": "T3",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 23,
+            "name": "Arrow",
+            "content": {
+              "kind": "shape",
+              "shape": "arrow",
+              "values": {
+                "bend": {
+                  "vector": [
+                    0.0,
+                    0.0
+                  ]
+                },
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "from": {
+                  "vector": [
+                    -200.0,
+                    60.0
+                  ]
+                },
+                "line_cap": "round",
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "outline_corners": "round",
+                "outline_scales": false,
+                "outline_width": 10,
+                "taper_end": 0,
+                "taper_start": 0,
+                "tip_end": "arrow",
+                "tip_size": 100,
+                "tip_start": "none",
+                "to": {
+                  "vector": [
+                    200.0,
+                    -60.0
+                  ]
+                }
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "path": [
+              {
+                "at_ticks": 0,
+                "place": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "at_ticks": 35280000,
+                "place": [
+                  200.0,
+                  100.0
+                ]
+              },
+              {
+                "at_ticks": 141120000,
+                "place": [
+                  400.0,
+                  0.0
+                ]
+              }
+            ],
+            "effects": [],
+            "physics": {
+              "values": {
+                "acts": "soft"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 42,
+        "kind": "text",
+        "name": "T12",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 43,
+            "name": "Group",
+            "content": {
+              "kind": "group"
+            },
+            "timeline": {
+              "start_ticks": 705600000,
+              "end_ticks": 846720000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 20,
+        "kind": "text",
+        "name": "T2",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 21,
+            "name": "Rectangle",
+            "content": {
+              "kind": "shape",
+              "shape": "rectangle",
+              "values": {
+                "corner_radii": {
+                  "vector": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                "corners": 40,
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "each_corner": false,
+                "fill": "color",
+                "fill_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "fill_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "gradient_angle": 90,
+                "gradient_course": "linear",
+                "height": 200,
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline": false,
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                },
+                "outline_corners": "sharp",
+                "outline_scales": false,
+                "outline_side": "inside",
+                "outline_width": 8,
+                "padding": {
+                  "vector": [
+                    26.0,
+                    18.0
+                  ]
+                },
+                "width": 400
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "motions": [
+              {
+                "id": 112,
+                "kind": "cycle",
+                "cycle": "pulse",
+                "unit": "whole",
+                "strength": 50.0,
+                "period_ticks": 35280000
+              }
+            ],
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 200.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "animation": [
+              {
+                "parameter": "rotation",
+                "keys": [],
+                "link": {
+                  "from": "formula",
+                  "text": "time * 10",
+                  "language": 1,
+                  "seed": 871267,
+                  "gives": "number",
+                  "way": "instead",
+                  "scale": "copy"
+                }
+              }
+            ],
+            "effects": [],
+            "pins": {
+              "rests": {
+                "60": [
+                  0.0,
+                  0.0
+                ]
+              },
+              "labels": [
+                [
+                  60,
+                  1
+                ]
+              ]
+            },
+            "copies": {
+              "zones": [
+                59
+              ],
+              "zone_labels": [
+                [
+                  59,
+                  1
+                ]
+              ],
+              "values": {
+                "columns": 3,
+                "count": 4,
+                "radius": 432,
+                "spacing": {
+                  "vector": [
+                    500.0,
+                    250.0
+                  ]
+                },
+                "zone-59-sides": {
+                  "vector": [
+                    600.0,
+                    600.0
+                  ]
+                }
+              }
+            },
+            "link": null
+          },
+          {
+            "id": 41,
+            "name": "Callout",
+            "content": {
+              "kind": "shape",
+              "shape": "callout",
+              "values": {
+                "corners": 24,
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "fill": "color",
+                "fill_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "fill_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "gradient_angle": 90,
+                "gradient_course": "linear",
+                "height": 270,
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline": false,
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                },
+                "outline_corners": "sharp",
+                "outline_scales": false,
+                "outline_side": "inside",
+                "outline_width": 8,
+                "padding": {
+                  "vector": [
+                    26.0,
+                    18.0
+                  ]
+                },
+                "tail": {
+                  "vector": [
+                    -140.0,
+                    230.0
+                  ]
+                },
+                "tail_width": 70,
+                "width": 480
+              }
+            },
+            "timeline": {
+              "start_ticks": 705600000,
+              "end_ticks": 846720000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "belongs_to": {
+              "pieces": [
+                43
+              ],
+              "home": [
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                0.0
+              ]
+            },
+            "physics": {},
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 17,
+        "kind": "text",
+        "name": "T1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 18,
+            "name": "Hello 100",
+            "content": {
+              "kind": "text",
+              "text": "Hello 100"
+            },
+            "text_presentation": {
+              "kind": {
+                "kind": "title"
+              },
+              "style": {
+                "font_size_points": 80,
+                "color": {
+                  "red": 255,
+                  "green": 255,
+                  "blue": 255,
+                  "alpha": 255
+                },
+                "alignment": "center"
+              },
+              "parts": [
+                {
+                  "start": 6,
+                  "end": 9,
+                  "color": {
+                    "red": 255,
+                    "green": 0,
+                    "blue": 0,
+                    "alpha": 255
+                  }
+                }
+              ]
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 176400000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "motions": [
+              {
+                "id": 19,
+                "kind": "move",
+                "edge": "in",
+                "pose": {
+                  "x": 0.0,
+                  "y": 30.0,
+                  "scale": 100.0,
+                  "rotation": 0.0,
+                  "blur": 0.0,
+                  "opacity": 0.0
+                },
+                "unit": "word",
+                "order": "forward",
+                "duration_ticks": 17640000,
+                "overlap": 50.0
+              }
+            ],
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "beside": {
+              "pieces": [
+                21
+              ],
+              "side": "below",
+              "gap": 20.0
+            },
+            "physics": {},
+            "link": null
+          },
+          {
+            "id": 40,
+            "name": "Polygon",
+            "content": {
+              "kind": "shape",
+              "shape": "polygon",
+              "values": {
+                "corners": 0,
+                "dash": 30,
+                "dash_gap": 24,
+                "dash_shift": 0,
+                "dashed": false,
+                "draw_from": 0,
+                "draw_to": 100,
+                "fill": "color",
+                "fill_color": {
+                  "color": [
+                    1.0,
+                    0.47843137,
+                    0.23921569,
+                    1.0
+                  ]
+                },
+                "fill_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "gradient_angle": 90,
+                "gradient_course": "linear",
+                "height": 320,
+                "line_gradient": {
+                  "gradient": [
+                    {
+                      "at": 0.0,
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    {
+                      "at": 1.0,
+                      "color": [
+                        1.0,
+                        0.3019608,
+                        0.5529412,
+                        1.0
+                      ]
+                    }
+                  ]
+                },
+                "line_ink": "color",
+                "outline": false,
+                "outline_color": {
+                  "color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ]
+                },
+                "outline_corners": "sharp",
+                "outline_scales": false,
+                "outline_side": "inside",
+                "outline_width": 8,
+                "sides": 6,
+                "width": 320
+              }
+            },
+            "timeline": {
+              "start_ticks": 705600000,
+              "end_ticks": 846720000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "belongs_to": {
+              "pieces": [
+                43
+              ],
+              "home": [
+                0.0,
+                0.0,
+                1.0,
+                1.0,
+                0.0
+              ]
+            },
+            "physics": {
+              "values": {
+                "acts": "cloth"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "kind": "video",
+        "name": "V1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 6,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 141120000
+            },
+            "source_start_ticks": 70560000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "animation": [
+              {
+                "parameter": "opacity",
+                "keys": [
+                  {
+                    "at_ticks": 0,
+                    "value": 100.0
+                  },
+                  {
+                    "at_ticks": 35280000,
+                    "value": 50.0
+                  }
+                ]
+              }
+            ],
+            "effects": [
+              {
+                "id": 46,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "gaussian_blur",
+                  "values": {
+                    "mix": 100,
+                    "radius": 30
+                  },
+                  "copy": "16fd16c4c8d0340e9bdb48975e558954ffd17fdfc3b99270c0858e99e450451a"
+                },
+                "enabled": true
+              },
+              {
+                "id": 47,
+                "kind": {
+                  "kind": "lut",
+                  "table": "8c06ccf3ad6e5034",
+                  "input": "screen",
+                  "strength": 100
+                },
+                "enabled": true
+              },
+              {
+                "id": 48,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "vignette",
+                  "values": {
+                    "mix": 100,
+                    "strength": 50
+                  },
+                  "copy": "5c96d78deadc779f8ad99161eee6037845b3d5c4345a47f9ea0ef401d1953ead"
+                },
+                "enabled": true,
+                "folder": 49
+              }
+            ],
+            "effect_folders": [
+              {
+                "id": 49,
+                "name": "Folder",
+                "enabled": true,
+                "order": "in_order"
+              }
+            ],
+            "masks": [
+              {
+                "id": 54,
+                "shape": "contour",
+                "values": {
+                  "expansion": 0.0,
+                  "feather": 0.0,
+                  "opacity": 100.0,
+                  "position_x": 0.0,
+                  "position_y": 0.0,
+                  "rotation": 0.0,
+                  "scale": 100.0
+                },
+                "contour": [
+                  [
+                    [
+                      -100.0,
+                      -100.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ]
+                  ],
+                  [
+                    [
+                      100.0,
+                      -100.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ]
+                  ],
+                  [
+                    [
+                      0.0,
+                      100.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      0.0
+                    ]
+                  ]
+                ]
+              },
+              {
+                "id": 55,
+                "shape": "object",
+                "values": {
+                  "calm_edge": 100.0,
+                  "clean_color": 100.0,
+                  "expansion": 0.0,
+                  "feather": 0.0,
+                  "opacity": 100.0
+                },
+                "object": {
+                  "shown_at": 35280000,
+                  "points": [
+                    [
+                      0.5,
+                      0.5
+                    ]
+                  ],
+                  "edge": "soft"
+                }
+              }
+            ],
+            "physics": {
+              "values": {
+                "acts": "obstacle"
+              }
+            },
+            "steadiness": {
+              "mode": {
+                "kind": "smooth"
+              },
+              "strength": 40.0,
+              "most_zoom": 10.0,
+              "edges": "neighbors"
+            },
+            "formats": [
+              {
+                "format": "format-74",
+                "parts": [
+                  "position"
+                ],
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 40.0,
+                  "pos_y": 0.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                }
+              }
+            ],
+            "link": 9
+          },
+          {
+            "id": 10,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 141120000,
+              "end_ticks": 282240000
+            },
+            "source_start_ticks": 282240000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [
+              {
+                "id": 50,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "vignette",
+                  "values": {
+                    "mix": 100,
+                    "strength": 50
+                  },
+                  "copy": "5c96d78deadc779f8ad99161eee6037845b3d5c4345a47f9ea0ef401d1953ead"
+                },
+                "enabled": true,
+                "shared": {
+                  "id": 51,
+                  "scope": "clips"
+                }
+              }
+            ],
+            "link": 12
+          },
+          {
+            "id": 13,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 282240000,
+              "end_ticks": 352800000
+            },
+            "source_start_ticks": 493920000,
+            "speed": {
+              "numerator": 2,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [
+              {
+                "id": 52,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "vignette",
+                  "values": {
+                    "mix": 100,
+                    "strength": 50
+                  },
+                  "copy": "5c96d78deadc779f8ad99161eee6037845b3d5c4345a47f9ea0ef401d1953ead"
+                },
+                "enabled": true,
+                "shared": {
+                  "id": 51,
+                  "scope": "clips"
+                }
+              }
+            ],
+            "matte": {
+              "pieces": [
+                10
+              ],
+              "reading": "shape"
+            },
+            "physics": {},
+            "link": 15
+          },
+          {
+            "id": 16,
+            "name": "photo.png",
+            "content": {
+              "kind": "media",
+              "source": 3
+            },
+            "stream": "video",
+            "timeline": {
+              "start_ticks": 493920000,
+              "end_ticks": 635040000
+            },
+            "source_start_ticks": 0,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "motion": "hold",
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [
+              {
+                "id": 57,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "flat_red",
+                  "values": {
+                    "mix": 100
+                  },
+                  "copy": "0a7c59e7c354db9894af0462e30b56535b71b367e39c5dc2d3ba3b83f8fa4971"
+                },
+                "enabled": true
+              }
+            ],
+            "physics": {
+              "values": {
+                "acts": "brittle"
+              }
+            },
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "kind": "audio",
+        "name": "A1",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "effects": [
+          {
+            "id": 53,
+            "kind": {
+              "kind": "built_in",
+              "effect": "compressor",
+              "values": {
+                "ratio": 4,
+                "threshold": -20
+              }
+            },
+            "enabled": true
+          }
+        ],
+        "clips": [
+          {
+            "id": 8,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "audio",
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 141120000
+            },
+            "source_start_ticks": 70560000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": 9
+          },
+          {
+            "id": 11,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "audio",
+            "timeline": {
+              "start_ticks": 141120000,
+              "end_ticks": 282240000
+            },
+            "source_start_ticks": 282240000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": 12
+          },
+          {
+            "id": 14,
+            "name": "interview.mp4",
+            "content": {
+              "kind": "media",
+              "source": 1
+            },
+            "stream": "audio",
+            "timeline": {
+              "start_ticks": 282240000,
+              "end_ticks": 423360000
+            },
+            "source_start_ticks": 493920000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": 15
+          }
+        ]
+      },
+      {
+        "id": 100,
+        "kind": "audio",
+        "name": "A2",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 101,
+            "name": "Pad",
+            "content": {
+              "kind": "instrument",
+              "instrument": 95,
+              "plays": {
+                "notes": {
+                  "pattern": 96
+                }
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 141120000
+            },
+            "source_start_ticks": 127008000000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [
+              {
+                "id": 102,
+                "kind": {
+                  "kind": "built_in",
+                  "effect": "reverb",
+                  "values": {
+                    "damping": 40,
+                    "decay": 2.8,
+                    "delay": 0.02,
+                    "low_cut": 120,
+                    "mix": 30,
+                    "size": 60
+                  }
+                },
+                "enabled": true
+              }
+            ],
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 106,
+        "kind": "audio",
+        "name": "A3",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 107,
+            "name": "Bell",
+            "content": {
+              "kind": "instrument",
+              "instrument": 103,
+              "plays": {
+                "hits": {
+                  "of": [
+                    31
+                  ],
+                  "pitch": 72.0,
+                  "length": {
+                    "beat": 604800
+                  }
+                }
+              },
+              "resting": {
+                "pattern": 104
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 141120000
+            },
+            "source_start_ticks": 127008000000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      },
+      {
+        "id": 110,
+        "kind": "audio",
+        "name": "A4",
+        "visible": true,
+        "locked": false,
+        "muted": false,
+        "clips": [
+          {
+            "id": 111,
+            "name": "Лид",
+            "content": {
+              "kind": "instrument",
+              "instrument": 108,
+              "plays": {
+                "notes": {
+                  "pattern": 109
+                }
+              }
+            },
+            "timeline": {
+              "start_ticks": 0,
+              "end_ticks": 70560000
+            },
+            "source_start_ticks": 127008000000,
+            "speed": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "style": {
+              "scale": 100.0,
+              "scale_y": 100.0,
+              "pos_x": 0.0,
+              "pos_y": 0.0,
+              "rotation": 0.0,
+              "opacity": 100.0,
+              "uniform_scale": true,
+              "crop_left": 0.0,
+              "crop_right": 0.0,
+              "crop_top": 0.0,
+              "crop_bottom": 0.0,
+              "volume": 100.0,
+              "blend": true,
+              "stabilize": false,
+              "auto_reframe": false
+            },
+            "effects": [],
+            "link": null
+          }
+        ]
+      }
+    ],
+    "markers": [
+      {
+        "id": 58,
+        "at_ticks": 70560000
+      }
+    ],
+    "transitions": [
+      {
+        "id": 56,
+        "outgoing": 6,
+        "incoming": 10,
+        "duration_ticks": 28224000,
+        "kind": {
+          "kind": "built_in",
+          "effect": "cross_dissolve",
+          "values": {
+            "pace": {
+              "curve": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ]
+            }
+          },
+          "copy": "0017cf1def2b209cf2ee3c257bae452a59e2795891c56ee402ccfac41614fecb"
+        }
+      }
+    ],
+    "compounds": [
+      {
+        "id": 68,
+        "name": "Graphic 1",
+        "length_ticks": 176400000,
+        "streams": {
+          "video": true,
+          "audio": false
+        },
+        "outside": [
+          {
+            "id": "words-62-1",
+            "sockets": [
+              {
+                "words": 62
+              }
+            ]
+          },
+          {
+            "id": "knob-62-71",
+            "sockets": [
+              {
+                "knob": {
+                  "clip": 62,
+                  "owner": "style",
+                  "knob": "opacity"
+                }
+              }
+            ]
+          }
+        ],
+        "looks": [
+          {
+            "id": "look-72",
+            "name": "Look 1"
+          },
+          {
+            "id": "look-73",
+            "name": "Look 2",
+            "clips": [
+              {
+                "id": 62,
+                "name": "Имя",
+                "content": {
+                  "kind": "text",
+                  "text": "Имя"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 108,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 0.0,
+                  "pos_y": 0.0,
+                  "rotation": 0.0,
+                  "opacity": 50.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          }
+        ],
+        "tracks": [
+          {
+            "id": 65,
+            "kind": "text",
+            "name": "T2",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 64,
+                "name": "Rectangle",
+                "content": {
+                  "kind": "shape",
+                  "shape": "rectangle",
+                  "values": {
+                    "corner_radii": {
+                      "vector": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ]
+                    },
+                    "corners": 0,
+                    "dash": 30,
+                    "dash_gap": 24,
+                    "dash_shift": 0,
+                    "dashed": false,
+                    "draw_from": 0,
+                    "draw_to": 100,
+                    "each_corner": false,
+                    "fill": "color",
+                    "fill_color": {
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    "fill_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "gradient_angle": 90,
+                    "gradient_course": "linear",
+                    "height": 270,
+                    "line_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "line_ink": "color",
+                    "outline": false,
+                    "outline_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "outline_corners": "sharp",
+                    "outline_scales": false,
+                    "outline_side": "inside",
+                    "outline_width": 8,
+                    "padding": {
+                      "vector": [
+                        26.0,
+                        18.0
+                      ]
+                    },
+                    "width": 480
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 0.0,
+                  "pos_y": 0.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 66,
+            "kind": "text",
+            "name": "T1",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 62,
+                "name": "Имя",
+                "content": {
+                  "kind": "text",
+                  "text": "Имя"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 108,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 0.0,
+                  "pos_y": 0.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 67,
+            "kind": "video",
+            "name": "V1",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": []
+          }
+        ]
+      },
+      {
+        "id": 78,
+        "name": "Логотип",
+        "length_ticks": 176400000,
+        "streams": {
+          "video": true,
+          "audio": false
+        },
+        "drawing": {
+          "path": "/project/logo.svg",
+          "print": 161,
+          "follows": true,
+          "scale_millionths": 1000000,
+          "names": [
+            "круг"
+          ]
+        },
+        "tracks": [
+          {
+            "id": 76,
+            "kind": "text",
+            "name": "T1",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 77,
+                "name": "круг",
+                "content": {
+                  "kind": "shape",
+                  "shape": "drawing",
+                  "values": {
+                    "dash": 30,
+                    "dash_gap": 24,
+                    "dash_shift": 0,
+                    "dashed": false,
+                    "draw_from": 0,
+                    "draw_to": 100,
+                    "fill": "color",
+                    "fill_color": {
+                      "color": [
+                        1.0,
+                        0.47843137,
+                        0.23921569,
+                        1.0
+                      ]
+                    },
+                    "fill_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "gradient_angle": 90,
+                    "gradient_course": "linear",
+                    "height": 200,
+                    "line_cap": "flat",
+                    "line_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "line_ink": "color",
+                    "outline": false,
+                    "outline_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "outline_corners": "sharp",
+                    "outline_scales": false,
+                    "outline_side": "inside",
+                    "outline_width": 8,
+                    "width": 200
+                  },
+                  "drawing": [
+                    {
+                      "tracks": [
+                        {
+                          "closed": true,
+                          "knots": [
+                            [
+                              [
+                                0.0,
+                                -100.0
+                              ],
+                              [
+                                -55.0,
+                                0.0
+                              ],
+                              [
+                                55.0,
+                                0.0
+                              ]
+                            ],
+                            [
+                              [
+                                100.0,
+                                0.0
+                              ],
+                              [
+                                0.0,
+                                -55.0
+                              ],
+                              [
+                                0.0,
+                                55.0
+                              ]
+                            ],
+                            [
+                              [
+                                0.0,
+                                100.0
+                              ],
+                              [
+                                55.0,
+                                0.0
+                              ],
+                              [
+                                -55.0,
+                                0.0
+                              ]
+                            ],
+                            [
+                              [
+                                -100.0,
+                                0.0
+                              ],
+                              [
+                                0.0,
+                                55.0
+                              ],
+                              [
+                                0.0,
+                                -55.0
+                              ]
+                            ]
+                          ]
+                        }
+                      ]
+                    }
+                  ],
+                  "origin": {
+                    "name": "круг",
+                    "values": {
+                      "dash": 30,
+                      "dash_gap": 24,
+                      "dash_shift": 0,
+                      "dashed": false,
+                      "draw_from": 0,
+                      "draw_to": 100,
+                      "fill": "color",
+                      "fill_color": {
+                        "color": [
+                          1.0,
+                          0.47843137,
+                          0.23921569,
+                          1.0
+                        ]
+                      },
+                      "fill_gradient": {
+                        "gradient": [
+                          {
+                            "at": 0.0,
+                            "color": [
+                              1.0,
+                              0.47843137,
+                              0.23921569,
+                              1.0
+                            ]
+                          },
+                          {
+                            "at": 1.0,
+                            "color": [
+                              1.0,
+                              0.3019608,
+                              0.5529412,
+                              1.0
+                            ]
+                          }
+                        ]
+                      },
+                      "form": {
+                        "form": "drawing"
+                      },
+                      "gradient_angle": 90,
+                      "gradient_course": "linear",
+                      "height": 200,
+                      "line_cap": "flat",
+                      "line_gradient": {
+                        "gradient": [
+                          {
+                            "at": 0.0,
+                            "color": [
+                              1.0,
+                              0.47843137,
+                              0.23921569,
+                              1.0
+                            ]
+                          },
+                          {
+                            "at": 1.0,
+                            "color": [
+                              1.0,
+                              0.3019608,
+                              0.5529412,
+                              1.0
+                            ]
+                          }
+                        ]
+                      },
+                      "line_ink": "color",
+                      "outline": false,
+                      "outline_color": {
+                        "color": [
+                          1.0,
+                          1.0,
+                          1.0,
+                          1.0
+                        ]
+                      },
+                      "outline_corners": "sharp",
+                      "outline_scales": false,
+                      "outline_side": "inside",
+                      "outline_width": 8,
+                      "width": 200
+                    },
+                    "place": [
+                      0.0,
+                      0.0
+                    ]
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 0.0,
+                  "pos_y": 0.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 79,
+        "name": "Продажи",
+        "length_ticks": 176400000,
+        "streams": {
+          "video": true,
+          "audio": false
+        },
+        "chart": {
+          "kind": "columns",
+          "table": 75,
+          "names": "Месяц",
+          "values": "Продажи",
+          "order": "as_in_table",
+          "most": 10,
+          "labels": "values",
+          "number": {
+            "mark": "dot"
+          },
+          "width": 1200.0,
+          "height": 600.0,
+          "thickness": 80.0,
+          "gap": 20.0,
+          "text_size": 40.0,
+          "from_zero": true,
+          "series": [
+            [
+              51,
+              136,
+              255
+            ]
+          ],
+          "axis_color": [
+            255,
+            255,
+            255
+          ],
+          "rows": [
+            {
+              "name": "Январь",
+              "value": 10.0
+            },
+            {
+              "name": "Февраль",
+              "value": 20.0
+            }
+          ],
+          "parts": [
+            {
+              "role": "axis",
+              "index": 0,
+              "clip": 80
+            },
+            {
+              "role": "bar",
+              "index": 0,
+              "clip": 82
+            },
+            {
+              "role": "bar",
+              "index": 1,
+              "clip": 84
+            },
+            {
+              "role": "name",
+              "index": 0,
+              "clip": 86
+            },
+            {
+              "role": "name",
+              "index": 1,
+              "clip": 88
+            },
+            {
+              "role": "value",
+              "index": 0,
+              "clip": 90
+            },
+            {
+              "role": "value",
+              "index": 1,
+              "clip": 92
+            }
+          ]
+        },
+        "outside": [
+          {
+            "id": "chart-corners",
+            "name": "Corners",
+            "sockets": [
+              {
+                "knob": {
+                  "clip": 82,
+                  "owner": "shape",
+                  "knob": "corners"
+                }
+              },
+              {
+                "knob": {
+                  "clip": 84,
+                  "owner": "shape",
+                  "knob": "corners"
+                }
+              }
+            ]
+          }
+        ],
+        "tracks": [
+          {
+            "id": 93,
+            "kind": "text",
+            "name": "T7",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 92,
+                "name": "20",
+                "content": {
+                  "kind": "text",
+                  "text": "20"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 40,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  },
+                  "design": {
+                    "family": "Inter Variable",
+                    "weight": 700,
+                    "values": {
+                      "blur": 0.0,
+                      "counted": 100.0,
+                      "glow_radius": 40.0,
+                      "gradient_angle": 90.0,
+                      "letter_spacing": 0.0,
+                      "line_spacing": 100.0,
+                      "longest": 4.947917,
+                      "most_lines": 1.0,
+                      "outline_width": 6.0,
+                      "plate_padding": 25.0,
+                      "plate_roundness": 35.0,
+                      "shadow_angle": 45.0,
+                      "shadow_blur": 12.0,
+                      "shadow_distance": 8.0,
+                      "size": 40.0,
+                      "smallest": 50.0,
+                      "spoken_padding": 14.0,
+                      "spoken_roundness": 35.0
+                    },
+                    "colors": {
+                      "glow": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "gradient": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "outline": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 255
+                      },
+                      "plate": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 178
+                      },
+                      "shadow": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 166
+                      },
+                      "spoken": {
+                        "red": 255,
+                        "green": 214,
+                        "blue": 10,
+                        "alpha": 255
+                      }
+                    },
+                    "plate": "line",
+                    "spoken": "letters",
+                    "overflow": "shrink",
+                    "hold": [
+                      0,
+                      0
+                    ],
+                    "counts_from": 0.0
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 50.0,
+                  "pos_y": -268.5,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "beside": {
+                  "pieces": [
+                    84
+                  ],
+                  "side": "above",
+                  "gap": 11.0
+                },
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 91,
+            "kind": "text",
+            "name": "T6",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 90,
+                "name": "10",
+                "content": {
+                  "kind": "text",
+                  "text": "10"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 40,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  },
+                  "design": {
+                    "family": "Inter Variable",
+                    "weight": 700,
+                    "values": {
+                      "blur": 0.0,
+                      "counted": 100.0,
+                      "glow_radius": 40.0,
+                      "gradient_angle": 90.0,
+                      "letter_spacing": 0.0,
+                      "line_spacing": 100.0,
+                      "longest": 4.947917,
+                      "most_lines": 1.0,
+                      "outline_width": 6.0,
+                      "plate_padding": 25.0,
+                      "plate_roundness": 35.0,
+                      "shadow_angle": 45.0,
+                      "shadow_blur": 12.0,
+                      "shadow_distance": 8.0,
+                      "size": 40.0,
+                      "smallest": 50.0,
+                      "spoken_padding": 14.0,
+                      "spoken_roundness": 35.0
+                    },
+                    "colors": {
+                      "glow": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "gradient": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "outline": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 255
+                      },
+                      "plate": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 178
+                      },
+                      "shadow": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 166
+                      },
+                      "spoken": {
+                        "red": 255,
+                        "green": 214,
+                        "blue": 10,
+                        "alpha": 255
+                      }
+                    },
+                    "plate": "line",
+                    "spoken": "letters",
+                    "overflow": "shrink",
+                    "hold": [
+                      0,
+                      0
+                    ],
+                    "counts_from": 0.0
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": -50.0,
+                  "pos_y": -37.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "beside": {
+                  "pieces": [
+                    82
+                  ],
+                  "side": "above",
+                  "gap": 11.0
+                },
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 89,
+            "kind": "text",
+            "name": "T5",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 88,
+                "name": "Февраль",
+                "content": {
+                  "kind": "text",
+                  "text": "Февраль"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 40,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  },
+                  "design": {
+                    "family": "Inter Variable",
+                    "weight": 500,
+                    "values": {
+                      "blur": 0.0,
+                      "counted": 100.0,
+                      "glow_radius": 40.0,
+                      "gradient_angle": 90.0,
+                      "letter_spacing": 0.0,
+                      "line_spacing": 100.0,
+                      "longest": 4.947917,
+                      "most_lines": 1.0,
+                      "outline_width": 6.0,
+                      "plate_padding": 25.0,
+                      "plate_roundness": 35.0,
+                      "shadow_angle": 45.0,
+                      "shadow_blur": 12.0,
+                      "shadow_distance": 8.0,
+                      "size": 40.0,
+                      "smallest": 50.0,
+                      "spoken_padding": 14.0,
+                      "spoken_roundness": 35.0
+                    },
+                    "colors": {
+                      "glow": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "gradient": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "outline": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 255
+                      },
+                      "plate": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 178
+                      },
+                      "shadow": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 166
+                      },
+                      "spoken": {
+                        "red": 255,
+                        "green": 214,
+                        "blue": 10,
+                        "alpha": 255
+                      }
+                    },
+                    "plate": "line",
+                    "spoken": "letters",
+                    "overflow": "shrink",
+                    "hold": [
+                      0,
+                      0
+                    ]
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 50.0,
+                  "pos_y": 274.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 87,
+            "kind": "text",
+            "name": "T4",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 86,
+                "name": "Январь",
+                "content": {
+                  "kind": "text",
+                  "text": "Январь"
+                },
+                "text_presentation": {
+                  "kind": {
+                    "kind": "title"
+                  },
+                  "style": {
+                    "font_size_points": 40,
+                    "color": {
+                      "red": 255,
+                      "green": 255,
+                      "blue": 255,
+                      "alpha": 255
+                    },
+                    "alignment": "center"
+                  },
+                  "design": {
+                    "family": "Inter Variable",
+                    "weight": 500,
+                    "values": {
+                      "blur": 0.0,
+                      "counted": 100.0,
+                      "glow_radius": 40.0,
+                      "gradient_angle": 90.0,
+                      "letter_spacing": 0.0,
+                      "line_spacing": 100.0,
+                      "longest": 4.947917,
+                      "most_lines": 1.0,
+                      "outline_width": 6.0,
+                      "plate_padding": 25.0,
+                      "plate_roundness": 35.0,
+                      "shadow_angle": 45.0,
+                      "shadow_blur": 12.0,
+                      "shadow_distance": 8.0,
+                      "size": 40.0,
+                      "smallest": 50.0,
+                      "spoken_padding": 14.0,
+                      "spoken_roundness": 35.0
+                    },
+                    "colors": {
+                      "glow": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "gradient": {
+                        "red": 255,
+                        "green": 138,
+                        "blue": 61,
+                        "alpha": 255
+                      },
+                      "outline": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 255
+                      },
+                      "plate": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 178
+                      },
+                      "shadow": {
+                        "red": 0,
+                        "green": 0,
+                        "blue": 0,
+                        "alpha": 166
+                      },
+                      "spoken": {
+                        "red": 255,
+                        "green": 214,
+                        "blue": 10,
+                        "alpha": 255
+                      }
+                    },
+                    "plate": "line",
+                    "spoken": "letters",
+                    "overflow": "shrink",
+                    "hold": [
+                      0,
+                      0
+                    ]
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": -50.0,
+                  "pos_y": 274.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 85,
+            "kind": "text",
+            "name": "T3",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 84,
+                "name": "Bar 2",
+                "content": {
+                  "kind": "shape",
+                  "shape": "rectangle",
+                  "values": {
+                    "corner_radii": {
+                      "vector": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ]
+                    },
+                    "corners": 10,
+                    "dash": 30,
+                    "dash_gap": 24,
+                    "dash_shift": 0,
+                    "dashed": false,
+                    "draw_from": 0,
+                    "draw_to": 100,
+                    "each_corner": false,
+                    "fill": "color",
+                    "fill_color": {
+                      "color": [
+                        0.2,
+                        0.53333336,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "fill_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "gradient_angle": 90,
+                    "gradient_course": "linear",
+                    "height": 463,
+                    "line_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "line_ink": "color",
+                    "outline": false,
+                    "outline_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "outline_corners": "sharp",
+                    "outline_scales": false,
+                    "outline_side": "inside",
+                    "outline_width": 8,
+                    "padding": {
+                      "vector": [
+                        26.0,
+                        18.0
+                      ]
+                    },
+                    "width": 80
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 50.0,
+                  "pos_y": -5.5,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "beside": {
+                  "pieces": [
+                    80
+                  ],
+                  "side": "above",
+                  "gap": 0.0
+                },
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 83,
+            "kind": "text",
+            "name": "T2",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 82,
+                "name": "Bar 1",
+                "content": {
+                  "kind": "shape",
+                  "shape": "rectangle",
+                  "values": {
+                    "corner_radii": {
+                      "vector": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ]
+                    },
+                    "corners": 10,
+                    "dash": 30,
+                    "dash_gap": 24,
+                    "dash_shift": 0,
+                    "dashed": false,
+                    "draw_from": 0,
+                    "draw_to": 100,
+                    "each_corner": false,
+                    "fill": "color",
+                    "fill_color": {
+                      "color": [
+                        0.2,
+                        0.53333336,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "fill_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "gradient_angle": 90,
+                    "gradient_course": "linear",
+                    "height": 231.5,
+                    "line_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "line_ink": "color",
+                    "outline": false,
+                    "outline_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "outline_corners": "sharp",
+                    "outline_scales": false,
+                    "outline_side": "inside",
+                    "outline_width": 8,
+                    "padding": {
+                      "vector": [
+                        26.0,
+                        18.0
+                      ]
+                    },
+                    "width": 80
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": -50.0,
+                  "pos_y": 110.25,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "beside": {
+                  "pieces": [
+                    80
+                  ],
+                  "side": "above",
+                  "gap": 0.0
+                },
+                "link": null
+              }
+            ]
+          },
+          {
+            "id": 81,
+            "kind": "text",
+            "name": "T1",
+            "visible": true,
+            "locked": false,
+            "muted": false,
+            "clips": [
+              {
+                "id": 80,
+                "name": "Axis 1",
+                "content": {
+                  "kind": "shape",
+                  "shape": "rectangle",
+                  "values": {
+                    "corner_radii": {
+                      "vector": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0
+                      ]
+                    },
+                    "corners": 0,
+                    "dash": 30,
+                    "dash_gap": 24,
+                    "dash_shift": 0,
+                    "dashed": false,
+                    "draw_from": 0,
+                    "draw_to": 100,
+                    "each_corner": false,
+                    "fill": "color",
+                    "fill_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "fill_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "gradient_angle": 90,
+                    "gradient_course": "linear",
+                    "height": 3,
+                    "line_gradient": {
+                      "gradient": [
+                        {
+                          "at": 0.0,
+                          "color": [
+                            1.0,
+                            0.47843137,
+                            0.23921569,
+                            1.0
+                          ]
+                        },
+                        {
+                          "at": 1.0,
+                          "color": [
+                            1.0,
+                            0.3019608,
+                            0.5529412,
+                            1.0
+                          ]
+                        }
+                      ]
+                    },
+                    "line_ink": "color",
+                    "outline": false,
+                    "outline_color": {
+                      "color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0
+                      ]
+                    },
+                    "outline_corners": "sharp",
+                    "outline_scales": false,
+                    "outline_side": "inside",
+                    "outline_width": 8,
+                    "padding": {
+                      "vector": [
+                        26.0,
+                        18.0
+                      ]
+                    },
+                    "width": 220
+                  }
+                },
+                "timeline": {
+                  "start_ticks": 0,
+                  "end_ticks": 176400000
+                },
+                "source_start_ticks": 0,
+                "speed": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "style": {
+                  "scale": 100.0,
+                  "scale_y": 100.0,
+                  "pos_x": 0.0,
+                  "pos_y": 226.0,
+                  "rotation": 0.0,
+                  "opacity": 100.0,
+                  "uniform_scale": true,
+                  "crop_left": 0.0,
+                  "crop_right": 0.0,
+                  "crop_top": 0.0,
+                  "crop_bottom": 0.0,
+                  "volume": 100.0,
+                  "blend": true,
+                  "stabilize": false,
+                  "auto_reframe": false
+                },
+                "effects": [],
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "objects": [
+      {
+        "id": 94,
+        "name": "Вывеска",
+        "source": 1,
+        "drawn_at_ticks": 105840000,
+        "outline": [
+          0.0,
+          0.0,
+          0.2,
+          0.1,
+          0.0
+        ],
+        "fit": {
+          "main_ticks": 105840000,
+          "keys": [
+            {
+              "at_ticks": 105840000,
+              "corners": [
+                -0.1,
+                -0.05,
+                0.1,
+                -0.05,
+                0.1,
+                0.05,
+                -0.1,
+                0.05
+              ]
+            }
+          ]
+        },
+        "path": "105840000 0 0 1 0 s -0.1 -0.05 0.1 -0.05 0.1 0.05 -0.1 0.05 s"
+      }
+    ],
+    "tables": [
+      {
+        "id": 75,
+        "name": "Продажи",
+        "columns": [
+          "Месяц",
+          "Продажи"
+        ],
+        "rows": [
+          [
+            "Январь",
+            "10"
+          ],
+          [
+            "Февраль",
+            "20"
+          ]
+        ]
+      }
+    ],
+    "instruments": [
+      {
+        "id": 95,
+        "name": "Pad",
+        "provider": "fasticreator",
+        "kind": "pad",
+        "values": {
+          "attack": 0.8,
+          "brightness": 45,
+          "detune": 40,
+          "level": 50,
+          "motion": 50,
+          "release": 1.5,
+          "voices": 5,
+          "width": 70
+        }
+      },
+      {
+        "id": 103,
+        "name": "Bell",
+        "provider": "fasticreator",
+        "kind": "bell",
+        "values": {
+          "brightness": 45,
+          "decay": 2.5,
+          "drop": 0,
+          "level": 45,
+          "metal": 35,
+          "width": 60
+        }
+      },
+      {
+        "id": 108,
+        "name": "Лид",
+        "provider": "vst3",
+        "kind": "Serum 3",
+        "values": {
+          "cutoff": 0.7
+        },
+        "state": "AAECAw==",
+        "output": "Bus 1"
+      }
+    ],
+    "patterns": [
+      {
+        "id": 96,
+        "name": "Pad",
+        "length": {
+          "beat": 9676800
+        },
+        "parts": [
+          {
+            "instrument": 95,
+            "notes": [
+              {
+                "id": 97,
+                "from": {
+                  "beat": 0
+                },
+                "to": {
+                  "beat": 1209600
+                },
+                "pitch": 60.0,
+                "strength": 1.0
+              },
+              {
+                "id": 98,
+                "from": {
+                  "beat": 1209600
+                },
+                "to": {
+                  "beat": 1814400
+                },
+                "pitch": 63.0,
+                "strength": 1.0
+              },
+              {
+                "id": 99,
+                "from": {
+                  "beat": 2419200
+                },
+                "to": {
+                  "ticks": 26460000
+                },
+                "pitch": 67.0,
+                "strength": 0.5,
+                "expression": {
+                  "pan": -20
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 104,
+        "name": "Bell",
+        "length": {
+          "beat": 9676800
+        },
+        "parts": [
+          {
+            "instrument": 103,
+            "notes": [
+              {
+                "id": 105,
+                "from": {
+                  "beat": 0
+                },
+                "to": {
+                  "beat": 1209600
+                },
+                "pitch": 72.0,
+                "strength": 1.0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 109,
+        "name": "Лид",
+        "length": {
+          "beat": 4838400
+        },
+        "parts": [
+          {
+            "instrument": 108
+          }
+        ]
+      }
+    ],
+    "music": {
+      "tempos": [
+        {
+          "bpm": 120.0
+        }
+      ],
+      "meters": [
+        {
+          "beats": 4,
+          "unit": 4
+        }
+      ],
+      "key": {
+        "tonic": 0,
+        "scale": [
+          0,
+          3,
+          5,
+          7,
+          10
+        ]
+      }
+    },
+    "luts": [
+      {
+        "id": "8c06ccf3ad6e5034",
+        "name": "Тёплая плёнка",
+        "cube": {
+          "side": 2,
+          "low": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "high": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "colors": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/"
+        }
+      }
+    ],
+    "effects": [
+      {
+        "id": "0017cf1def2b209cf2ee3c257bae452a59e2795891c56ee402ccfac41614fecb",
+        "description": "format_version = 1\nid = \"cross_dissolve\"\nname = \"Cross dissolve\"\nabout = \"One clip melts into the next\"\ncategory = \"Dissolve\"\napplies_to = \"cut\"\ntags = [\"crossfade\", \"fade\", \"mix\"]\n\n[[pass]]\nshader = \"dissolve.wgsl\"\nwith = [\"incoming\"]\n",
+        "shaders": {
+          "dissolve.wgsl": "// Один клип растворяется в другом.\nfn pixel(outgoing: Screen, incoming: Screen, at: Place) -> Screen {\n    return mix(outgoing, incoming, at.progress);\n}\n"
+        }
+      },
+      {
+        "id": "0a7c59e7c354db9894af0462e30b56535b71b367e39c5dc2d3ba3b83f8fa4971",
+        "description": "format_version = 1\nid = \"flat_red\"\nname = \"Flat red\"\nabout = \"One color\"\ncategory = \"Light\"\ntags = []\n\n[[pass]]\nshader = \"main.wgsl\"\n",
+        "shaders": {
+          "main.wgsl": "fn effect(at: vec2f) -> vec4f {\n    return vec4f(0.5, 0.0, 0.0, 1.0);\n}\n"
+        }
+      },
+      {
+        "id": "16fd16c4c8d0340e9bdb48975e558954ffd17fdfc3b99270c0858e99e450451a",
+        "description": "format_version = 1\nid = \"gaussian_blur\"\nname = \"Gaussian blur\"\nabout = \"Blurs the picture evenly in all directions\"\ncategory = \"Blur\"\ntags = [\"soft\", \"defocus\", \"out of focus\"]\n\n[[knob]]\nid = \"radius\"\nname = \"Radius\"\nabout = \"The higher the value, the blurrier the picture\"\ntype = \"float\"\nunit = \"pixels\"\ndefault = 20\nslider = [0, 200]\nlimits = [0, 1000]\n\n[[pass]]\nshader = \"blur.wgsl\"\ncanvas = { knob = \"radius\", most = 24 }\nvalues = { direction = [1, 0] }\n\n[[pass]]\nshader = \"blur.wgsl\"\ncanvas = { knob = \"radius\", most = 24 }\nvalues = { direction = [0, 1] }\n\n[tile]\nvalues = { radius = 45 }\n",
+        "shaders": {
+          "blur.wgsl": "// Размытие вдоль одной оси. Смешивается свет, как в объективе: огни дают яркие пятна. Полное\n// размытие — два таких прохода, поэтому цена растёт линейно, а не квадратично.\nstruct Params {\n    // Ось: по горизонтали или по вертикали.\n    direction: vec2f,\n    radius: f32,\n}\n\nfn bell(distance: f32, sigma: f32) -> f32 {\n    return exp(-0.5 * distance * distance / (sigma * sigma));\n}\n\nfn area(picture: LightPicture, at: Place, p: Params) -> Light {\n    // Радиус охватывает три сигмы.\n    let sigma = max(p.radius / 3.0, 0.01);\n    let reach = ceil(p.radius);\n    let ahead = p.direction * at.texel;\n    var total = look(picture, at.uv);\n    var weight_sum = 1.0;\n    // Выборка между двумя пикселями отдаёт их смесь, поэтому за раз читаются оба.\n    for (var near = 1.0; near <= reach; near += 2.0) {\n        let near_weight = bell(near, sigma);\n        let far_weight = select(0.0, bell(near + 1.0, sigma), near + 1.0 <= reach);\n        let weight = near_weight + far_weight;\n        let shift = ahead * (near + far_weight / max(weight, 1e-20));\n        total += (look(picture, at.uv + shift) + look(picture, at.uv - shift)) * weight;\n        weight_sum += 2.0 * weight;\n    }\n    return total / weight_sum;\n}\n"
+        }
+      },
+      {
+        "id": "5c96d78deadc779f8ad99161eee6037845b3d5c4345a47f9ea0ef401d1953ead",
+        "description": "format_version = 1\nid = \"vignette\"\nname = \"Vignette\"\nabout = \"Darkens the corners to draw the eye to the center\"\ncategory = \"Light\"\ntags = [\"dark edges\", \"corners\", \"cinematic\"]\n\n[[knob]]\nid = \"strength\"\nname = \"Amount\"\nabout = \"The higher the value, the darker the corners\"\ntype = \"float\"\nunit = \"percent\"\ndefault = 50\nslider = [0, 100]\n\n[[pass]]\nshader = \"vignette.wgsl\"\n\n[tile]\nvalues = { strength = 80 }\n",
+        "shaders": {
+          "vignette.wgsl": "// Затемнение к краям. В шкале глаза умножение — точное ослабление света, как в объективе.\nstruct Params { strength: f32 }\n\nfn pixel(color: Grade, at: Place, p: Params) -> Grade {\n    let from_center = length((at.uv - 0.5) * vec2f(1.0, 0.85)) * 1.45;\n    return vec4f(color.rgb * (1.0 - p.strength * smoothstep(0.35, 1.0, from_center)), color.a);\n}\n"
+        }
+      }
+    ]
+  }
+}

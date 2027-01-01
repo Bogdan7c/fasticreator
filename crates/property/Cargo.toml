@@ -9,6 +9,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Какие слова о ручках входят в отпечаток посчитанной физики.
+essence = { path = "../essence" }
 serde = { version = "1", features = ["derive"] }
 # Описание пишет человек или агент: формат настроек у редактора тот же.
 toml = "0.9"

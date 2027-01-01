@@ -220,3 +220,24 @@ fn cancel_and_failure_keep_the_previous_file() {
     );
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// Занятое место и пропавшую папку видно без видеокарты и без кодера, а сама проверка ничего после себя не оставляет.
+#[test]
+fn a_place_is_checked_before_any_encoder() {
+    let folder = folder("place");
+    let path = folder.join("movie.mp4");
+    let mut settings = settings(path.clone(), VideoCodec::H264, Container::Mp4);
+    let check =
+        |settings: &ExportSettings| ExportCoder::check_destination(&Default::default(), settings);
+    assert_eq!(check(&settings), Ok(()));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+
+    std::fs::write(&path, "прежний файл").unwrap();
+    settings.publishing.if_taken = IfTaken::Refuse;
+    assert_eq!(check(&settings), Err(EngineError::PlaceTaken(path.clone())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "прежний файл");
+
+    settings.path = folder.join("missing").join("movie.mp4");
+    assert!(matches!(check(&settings), Err(EngineError::Output { .. })));
+    std::fs::remove_dir_all(folder).unwrap();
+}
