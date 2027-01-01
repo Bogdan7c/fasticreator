@@ -135,8 +135,9 @@ impl Watch {
     }
 
     fn ask_all(&mut self, host: &Host) {
-        let settings = self.settings.now();
+        // Сперва проекты, потом настройки: более свежие настройки к чуть более старому монтажу безвредны, а наоборот нет.
         let open = host.everywhere();
+        let settings = self.settings.now();
         let now = Situation {
             open: &open,
             settings: &settings,

@@ -119,7 +119,7 @@ fn page_of(door: &Shared, request: &Request, port: u16) -> Result<Option<Origin>
     let page = Origin::new(named).ok();
     if page
         .as_ref()
-        .is_some_and(|page| door.is_let_in(|passes| passes.knows_page(page)))
+        .is_some_and(|page| door.is_expected(|passes| passes.knows_page(page)))
     {
         return Ok(page);
     }
