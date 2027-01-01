@@ -2,16 +2,21 @@
 use super::{
     copies::KeptCopy,
     home::{At, Lives, Look},
+    in_time::within,
     names::Wanted,
 };
 use crate::{
     editor::DocumentOrigin,
     model::{identity::ProjectIdentity, window_view::WindowView},
-    project_file::{LoadError, Locks, LostFile, OwnFile},
+    project_file::{FilePrint, LoadError, Locks, LostFile, OwnFile, WorkMarks},
 };
 use kernel::{Opened, Whole};
 use protocol::VariantId;
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 #[derive(Debug)]
 pub struct ProjectFile {
@@ -30,9 +35,19 @@ pub struct ProjectFile {
     pub written_at: Option<SystemTime>,
     /// Источники, файлы которых недоступны.
     pub lost: Vec<LostFile>,
+    /// Что там лежало, когда этот файл выбрали: открыть обещали именно это.
+    pub seen: Option<FilePrint>,
+    /// Какая работа в нём лежит.
+    pub marks: WorkMarks,
+    /// Файл, где спасённая работа жила, записали уже после неё: предлагать его под сохранение нельзя.
+    pub is_older_than_its_file: bool,
     /// Прежние файлы проекта, рядом с которыми осталась его посчитанная физика.
     pub physics_left_at: Vec<PathBuf>,
 }
+
+/// Сколько ждать файла, где спасённая работа жила. Не настройка: спрашивают одно время записи, а диск под ним, может быть, и завис, и открыть копию это
+/// не мешает.
+const FORMER_ANSWERS_WITHIN: Duration = Duration::from_millis(500);
 
 impl ProjectFile {
     /// `locks` — файлы, которые программа держит сейчас. Открывают проекты через [`ProjectHome::read`](super::ProjectHome::read): он это знает.
@@ -45,8 +60,20 @@ impl ProjectFile {
             return Err(LoadError::NotTheChosen { path });
         }
         let place = Arc::new(place);
+        let copy = KeptCopy::at(&path, &place);
+        let is_older_than_its_file = copy.as_ref().is_some_and(|copy| {
+            let copy = copy.clone();
+            let asked = within(&|| FORMER_ANSWERS_WITHIN, move || {
+                copy.is_older_than_its_file()
+            });
+            asked.unwrap_or(false)
+        });
+        let marks = copy.as_ref().map(|copy| copy.marks().clone());
         Ok(Self {
-            copy: KeptCopy::at(&path, &place),
+            seen,
+            marks: marks.unwrap_or(loaded.marks),
+            is_older_than_its_file,
+            copy,
             path,
             place,
             document: Whole {
@@ -59,6 +86,14 @@ impl ProjectFile {
             lost: loaded.lost_files,
             physics_left_at: loaded.physics_left_at,
         })
+    }
+
+    /// Какой проект просили открыть: попросить его можно ещё раз, и это будет по-прежнему он.
+    pub fn wanted(&self) -> Wanted {
+        Wanted {
+            path: self.path.clone(),
+            seen: self.seen,
+        }
     }
 
     /// Документ — сессии, а место файла и взгляд — программе. Копия спасённой работы проекту не место.
@@ -89,6 +124,7 @@ impl ProjectFile {
             lives,
             look,
             in_file,
+            marks: self.marks,
             physics_left_at: self.physics_left_at,
         };
         (opened, at)

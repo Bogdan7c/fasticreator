@@ -53,3 +53,4 @@ pub(crate) mod editor_request;
 pub(crate) mod source_color;
 mod source_path;
 mod waveform;
+mod when;

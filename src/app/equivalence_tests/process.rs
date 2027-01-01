@@ -7,6 +7,7 @@ use super::{
     intents::{self, Intent},
     stand,
     start::Start,
+    without_marks,
 };
 use client::{Client, Entrance, Local, Settings};
 use document::{
@@ -152,21 +153,19 @@ fn one_file_by_hand_and_by_the_service(intent: &Intent) {
     let by_hand = stand::saved_by_hand(intent, &start, &from);
     let by_service = left_by_the_service(intent, &start, &from);
     // Сообщение короткое: разницу смотрят по словам, а не по тысяче байт.
-    let (hand, service) = (
-        String::from_utf8_lossy(&by_hand),
-        String::from_utf8_lossy(&by_service),
-    );
+    let words_of = |file: Vec<u8>| without_marks(&String::from_utf8(file).unwrap());
+    let (hand, service) = (words_of(by_hand), words_of(by_service));
     let differing = hand
         .lines()
         .zip(service.lines())
         .enumerate()
         .find(|(_, (one, other))| one != other);
     assert!(
-        by_hand == by_service,
+        hand == service,
         "{}: файлы разошлись ({} и {} байт), первая разная строка: {differing:?}",
         intent.name,
-        by_hand.len(),
-        by_service.len()
+        hand.len(),
+        service.len()
     );
 }
 

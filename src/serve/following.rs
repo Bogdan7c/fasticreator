@@ -25,6 +25,7 @@ pub(super) struct Obeys {
 impl Obeys {
     fn obey(&mut self, settings: &WorkspaceSettings) {
         self.scribe.save_itself(settings.autosaving());
+        self.scribe.keep_copies(settings.unsaved_work.copies());
         let recorder = settings.black_box.recorder(usual_diagnostics_folder());
         if let Some(black_box) = &mut self.black_box {
             black_box.apply(recorder);

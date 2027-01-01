@@ -9,14 +9,12 @@ use crate::{
     engine::file_paces::FileNote,
     model::{
         media::{MediaKind, MediaSourceSpec, MediaStreams},
+        per_row::Whereabouts,
         project::{ClipSpec, Speed, TrackKind},
         settings::FrameSize,
         time::TimeRange,
     },
-    session::services::{
-        ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
-        media::pages::followed::Whereabouts,
-    },
+    session::services::ahead::{prepare::PREPARE, told::PROGRESS, tries::TRY, turns::Obstacles},
     test_support::DirectEdits as _,
 };
 use kernel::Opened;

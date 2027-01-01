@@ -8,6 +8,24 @@ pub struct Autosaving {
     pub every: Duration,
 }
 
+/// Кладёт ли программа страховочные копии работы, которой нет в её файле, и как часто. Выбирает человек, хранят настройки.
+///
+/// С автосохранением это не одно и то же. То пишет в файл человека, и отказаться от него — право человека. А копия лежит в стороне: отказавшись
+/// писать в файл, терять работу никто не соглашался.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SafetyCopies {
+    pub is_on: bool,
+    pub every: Duration,
+}
+
+impl SafetyCopies {
+    /// Их не кладут вовсе.
+    pub const OFF: Self = Self {
+        is_on: false,
+        every: Duration::MAX,
+    };
+}
+
 // Почему началась запись: от этого зависит, показывать ли подтверждение.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveReason {
