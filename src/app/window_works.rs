@@ -318,6 +318,12 @@ impl WindowController {
         self.clerk.holds(is_held);
     }
 
+    /// О чём окно просило после стольких просьб.
+    #[cfg(test)]
+    pub fn asked_after(&self, times: u64) -> Vec<String> {
+        self.wanted.asked_after(times)
+    }
+
     /// Сколько раз окно о чём-нибудь просило.
     #[cfg(test)]
     pub fn asked_times(&self) -> u64 {
