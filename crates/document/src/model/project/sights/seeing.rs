@@ -26,7 +26,7 @@ use std::{
 ///
 /// Копия начинает с чистого листа: её заводят ради других ответов служб, а взгляд от них зависит.
 #[derive(Default)]
-pub(in crate::model) struct Sighted(Mutex<Option<SightedProject>>);
+pub(in crate::model) struct Sighted(Mutex<Option<Box<SightedProject>>>);
 
 struct SightedProject {
     /// Тот самый документ: пока он здесь, место его клипов в памяти никто другой не займёт.
@@ -66,10 +66,12 @@ impl Sighted {
         {
             *kept = None;
         }
-        let kept = kept.get_or_insert_with(|| SightedProject {
-            document: document.clone(),
-            gathered: Gathered::default(),
-            sights: HashMap::new(),
+        let kept = kept.get_or_insert_with(|| {
+            Box::new(SightedProject {
+                document: document.clone(),
+                gathered: Gathered::default(),
+                sights: HashMap::new(),
+            })
         });
         if let Some(known) = kept.sights.get(&clip.id()) {
             return Some(known.clone());

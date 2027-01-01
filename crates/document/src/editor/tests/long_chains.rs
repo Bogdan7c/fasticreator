@@ -90,6 +90,9 @@ fn a_thousand_plates_open_stand_in_a_row_and_move_together() {
     assert!(reopened(editor.document()).unwrap() == *editor.document());
 }
 
+/// Стек, которого хватает на работу с одним клипом, но не с тысячей сразу.
+const SMALL_STACK: usize = 64 << 10;
+
 /// Взгляд на тысячу плашек сравнивают, печатают и отпускают, не кончив стека.
 #[test]
 fn a_look_at_a_thousand_plates_is_compared_printed_and_let_go() {
@@ -119,6 +122,14 @@ fn a_look_at_a_thousand_plates_is_compared_printed_and_let_go() {
         "и отпечаток падения тоже"
     );
     assert!(told != format!("{moved:?}"), "и отпечаток картинки тоже");
+    // Вызовом в вызове тысяча плашек сюда бы не поместилась.
+    let small = std::thread::Builder::new().stack_size(SMALL_STACK);
+    let compared = small.spawn(move || {
+        let is_same = one == other;
+        drop((one, other, moved));
+        is_same
+    });
+    assert!(compared.unwrap().join().unwrap());
 }
 
 /// План монтажа сверяют с прежним клип за клипом. Цепочка у них одна, и каждую плашку сверяют один раз, нашлась разница или нет.

@@ -116,8 +116,8 @@ impl Questions {
                 if asked == from {
                     return Some(clips_on_the_way(&came, question));
                 }
-                if !came.contains_key(&asked) {
-                    came.insert(asked, question);
+                if let Entry::Vacant(place) = came.entry(asked) {
+                    place.insert(question);
                     waiting.push_back(asked);
                 }
             }
