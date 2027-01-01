@@ -210,6 +210,7 @@ mod edit_operations;
 mod editor_actions;
 mod families;
 mod filmstrip;
+mod hand_wishes;
 mod history_steps;
 /// Окно как клиент документа: своё место и готовое чтение.
 mod window_controller;
@@ -1192,7 +1193,6 @@ impl EditorApp {
         self.follow_motion_sound();
         self.remember_key_panel();
         self.remember_notes();
-        self.follow_curve_requests();
         self.follow_compare(ui.ctx());
         self.follow_scopes(ui.ctx());
         self.follow_voice_cleaning();
@@ -1271,6 +1271,8 @@ impl EditorApp {
         self.state.forget_placed();
         self.settle_choice();
         self.end_choice_put_out_of_sight();
+        // Нажатое в этом кадре уходит исполнителю здесь же: следующего кадра у свёрнутого окна не будет.
+        self.send_off_hand_wishes(ui.ctx());
         // Запись могла начаться прямо сейчас: применяем её последствия в этом же кадре.
         self.flush_save_events();
         if let Some(left) = self.state.fade_notice(frame_time) {
@@ -2185,23 +2187,10 @@ impl EditorApp {
 
     // Закрываем жест, который панель не подтвердила: подтверждение важнее зависшего предпросмотра.
     fn close_orphan_gesture(&mut self, ui: &egui::Ui) {
-        // Закрывать нечего, если жест уже подтверждён или отменён панелью.
-        if !self.controller.gesture_active() {
-            // Панель распорядилась жестом сама.
-            return;
-        }
-        // Crop — явная многокадровая transaction: её завершает только Apply, Cancel или Escape.
-        if self.state.canvas.mode() == crate::state::canvas::CanvasMode::Crop {
-            return;
-        }
-        // Окно потеряло фокус: отпускание кнопки мыши могло не дойти до панели.
-        // Мышь отпущена: подтверждения не было, значит объект жеста мог исчезнуть из кадра.
-        let (window_lost_focus, pointer_released) =
-            ui.input(|input| (!input.focused, !input.pointer.any_down()));
-        // Разбираем оба случая одним подтверждением: значение, до которого довели, остаётся.
-        if window_lost_focus || pointer_released {
-            // Подтверждаем жест: пользователь не теряет результат перетаскивания.
-            self.apply_actions(vec![EditorAction::CommitGesture]);
+        // Окно потеряло фокус — отпускание кнопки мыши могло не дойти до панели. Мышь отпущена, а панель жест не подтвердила — его предмет мог исчезнуть из кадра.
+        let is_abandoned = ui.input(|input| !input.focused || !input.pointer.any_down());
+        if is_abandoned {
+            self.finish_abandoned_drag();
         }
     }
 

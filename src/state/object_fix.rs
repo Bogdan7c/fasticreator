@@ -151,6 +151,11 @@ impl ObjectFixing {
         }
     }
 
+    /// Есть мазки, которые ещё не забрали.
+    pub const fn has_done(&self) -> bool {
+        !self.done.is_empty()
+    }
+
     /// Готовые мазки: каждый забирают один раз.
     pub fn take_done(&mut self) -> Vec<FixStroke> {
         std::mem::take(&mut self.done)

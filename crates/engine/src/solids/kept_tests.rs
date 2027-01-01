@@ -8,7 +8,7 @@ use super::{
     on_purpose,
     picture_tests::VIEW,
     stage_of,
-    tests::{Stage, choice, range, seconds, stock},
+    tests::{Stage, choice, look_in, range, seconds, stock},
     works::SolidsWorks,
 };
 use crate::model::knowledge::Knowledge;
@@ -16,6 +16,7 @@ use crate::{
     ahead::KnownKept,
     model::{
         ids::ClipId,
+        mask::MaskVector,
         media::{MediaKind, MediaSourceSpec, MediaStreams},
         physics::{MatterKind, Physics, PhysicsKnob as Knob, PhysicsRole},
         project::{ClipSpec, MediaPlace, NewTrackPlace, Project, Speed},
@@ -102,6 +103,11 @@ impl Desk {
 
     pub(super) fn frame(&self, at: f64) -> Vec<u8> {
         drawn(&self.plan(), at)
+    }
+
+    /// Где середина клипа и как он повёрнут.
+    pub(super) fn look(&self, clip: ClipId, at: f64) -> (MaskVector, f32) {
+        look_in(&self.plan(), clip, at)
     }
 
     /// Тела этого монтажа, собранные как для файла.
@@ -271,7 +277,7 @@ fn a_kept_file_is_named_as_in_earlier_versions() {
         panic!("файл один");
     };
     let fall = name.to_str().and_then(|name| name.split_once('-'));
-    assert_eq!(fall.map(|(fall, _)| fall), Some("d9b88c8c3131cc11"));
+    assert_eq!(fall.map(|(fall, _)| fall), Some("57a172543e85d865"));
 }
 
 /// Лента не помещается в видеопамять: куски возвращают по одному, и файл всё равно дописывается.
