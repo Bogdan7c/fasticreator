@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     app::voice_recording::StartedBy,
-    engine::recorder::{VoiceRun as _, fake::FakeMicrophone},
+    engine::recorder::fake::FakeMicrophone,
     session::door::{Access, Level},
     test_support::TempDir,
 };

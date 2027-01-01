@@ -7,7 +7,7 @@ use super::voice_recording::{
 use crate::editor::EditorAction;
 use crate::engine::recorder::{VoiceOrder, folders_for};
 use crate::model::ids::TrackId;
-use crate::model::project::{MediaPlace, Project};
+use crate::model::project::{MediaPlace, OtherTakes, Project};
 use crate::model::time::TimeRange;
 use crate::state::player::{PlayOrder, TransportAction};
 use crate::state::voice::VoiceView;
@@ -55,6 +55,7 @@ impl EditorApp {
         let rate = self.controller.document().settings().frame_rate();
         let cutoff = by.cutoff(self.controller.host());
         let begun = VoiceStart {
+            turn: self.take_turns.next(),
             project: self.controller.project_turn(),
             seat: self.controller.seat(),
             at: rate.frame_start_at(self.state.player.playhead()),
@@ -301,7 +302,11 @@ impl EditorApp {
 fn shown_track(document: &Project, view: &VoiceView) -> Option<TrackId> {
     let end = view.start.checked_add(view.elapsed).ok()?;
     let range = TimeRange::new(view.start, end).ok()?;
-    match document.place_for_voice(range, &document.voice_takes(is_take)) {
+    let takes = OtherTakes {
+        older: document.voice_takes(is_take),
+        newer: Vec::new(),
+    };
+    match document.place_for_voice(range, &takes) {
         MediaPlace::Track(track) => Some(track),
         MediaPlace::NewTrack(_) => None,
     }

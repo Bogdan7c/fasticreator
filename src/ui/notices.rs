@@ -310,6 +310,8 @@ pub(crate) const VOICE_PROJECT_CLOSED: &str = "The project of this recording is 
 pub(crate) const VOICE_PLACE_GONE: &str = "The place this recording was made for has been removed.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
+pub(crate) const NEWER_TAKE_SOUNDS: &str =
+    " A newer take was recorded over this spot, so this one is silent under it.";
 pub(crate) const OLDER_TAKE_SOUNDS: &str =
     " An older take still sounds here: it is on a locked track or inside a compound clip.";
 

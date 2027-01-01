@@ -120,6 +120,44 @@ fn a_take_the_disk_holds_lands_later_where_it_was_said() {
     assert_eq!(booth.voices().len(), 1);
 }
 
+/// Первый дубль диск дописал последним, а на том же месте успели сказать второй. Звучит второй: сказан он позже, что бы ни делал диск.
+#[test]
+fn a_take_that_lands_late_does_not_silence_the_newer_one() {
+    let mut booth = Booth::new();
+    booth.window.seek(1.0);
+    let (opened, started) = booth.roll();
+    booth.speak(3.0, 0.5);
+    let late = booth.take(opened, started - opened + 3.0);
+    let app = booth.window.app();
+    let other = app.controller.make_variant("Other").unwrap();
+    app.show_variant(other);
+    booth.window.settle();
+    assert_eq!(booth.notice(), notices::RECORDING_STILL_SAVED);
+    booth.window.app().show_variant(VariantId::MAIN);
+    booth.window.settle();
+    booth.record(2.0, 1.0);
+    assert_eq!(booth.pieces(true), [part("Voice 2", 2.0, 3.0)]);
+    booth
+        .microphone
+        .state()
+        .former
+        .insert(1, RecordingPhase::Finished(late));
+    booth.window.wait_until("дубль встал", |window| {
+        window.app().leaving_voices.is_empty()
+    });
+    let mut heard = booth.pieces(true);
+    heard.sort_by_key(|(_, from, _)| *from);
+    let expected = [
+        part("Voice 1", 1.0, 2.0),
+        part("Voice 2", 2.0, 3.0),
+        part("Voice 1", 3.0, 4.0),
+    ];
+    assert_eq!(heard, expected);
+    assert_eq!(booth.pieces(false), [part("Voice 1", 2.0, 3.0)]);
+    let notice = booth.notice();
+    assert!(notice.contains("newer take"), "{notice}");
+}
+
 /// Отсчёт прервали, или микрофон ещё только включался, а устройство не отпускает. Слушать оно не перестало, и окно говорит об этом до конца: индикатор горит, вторую запись рядом не
 /// начать. Отпустило — всё как обычно.
 #[test]

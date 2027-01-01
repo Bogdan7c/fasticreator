@@ -688,12 +688,12 @@ fn run_command(
         EditorCommand::AddVoiceTake {
             source,
             place,
-            older,
+            takes,
         } => {
             let mut attempt = document.clone();
             let media = attempt.add_source(source).map_err(CommandError::Model)?;
             let inserted = attempt
-                .insert_voice_take(media, place, &older)
+                .insert_voice_take(media, place, &takes)
                 .map_err(CommandError::Clip)?;
             *document = attempt;
             let added = DocumentChange::MediaSourceAdded { media };

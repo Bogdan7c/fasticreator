@@ -301,6 +301,7 @@ pub struct EditorApp {
     voice: Option<voice_recording::VoiceRecording>,
     /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
     leaving_voices: Vec<voice_recording::VoiceRecording>,
+    take_turns: voice_takes::TakeTurns,
     /// Сколько пропало в последней.
     voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
@@ -778,6 +779,7 @@ impl EditorApp {
             microphone: services.microphone,
             voice: None,
             leaving_voices: Vec::new(),
+            take_turns: voice_takes::TakeTurns::default(),
             voice_lost: Default::default(),
             voice_end: None,
             hand: record_desk::Hand::default(),
