@@ -232,6 +232,38 @@ fn what_an_export_needs_is_not_cleared_under_it() {
     assert_eq!(bench.engine.cache().era(CacheKind::Cutouts), 0);
 }
 
+/// Очистку нескольких полок начали раньше, чем попросили видео, и до нужных ему она ещё не дошла. Заказ занимает их сам, в тот же миг, и она их обходит.
+#[test]
+fn a_clearing_begun_before_an_export_gives_way_to_it() {
+    let mut desk = None;
+    let cache = Cache::beside(1_000, |tools| {
+        let gates = tools.media.cache.gates().clone();
+        let own = ExportDesk::new(Box::new(FakeRunner::default()), 1, gates);
+        tools.attention = attention::Attention::new(own.clone());
+        desk = Some(own);
+    });
+    let bench = &cache.bench;
+    let needed = [CacheKind::Cutouts, CacheKind::Covers].map(|kind| puts_old(&cache.folder, kind));
+    let gates = bench.engine.works.tools().media.cache.gates().clone();
+    let writing = gates.write(CacheKind::Frames, &|| false).unwrap();
+    let kinds = json!({ "kinds": ["frames", "cutouts", "veils"] });
+    let job = bench.orders(bench.owner, CLEAR, kinds);
+    bench.wait(job, "очистки", is_running);
+    cache.until("полку закрыли", |_| {
+        gates.write(CacheKind::Frames, &|| true).is_none()
+    });
+    exports(desk.as_ref().unwrap());
+    drop(writing);
+    let ended = bench.ended(job);
+    let JobState::Done { result } = ended else {
+        panic!("разрешённое не стёрто: {ended:?}");
+    };
+    let result = result.unwrap();
+    assert_eq!(result[FREED], json!(1_000));
+    assert_eq!(result[AFTER_EXPORT], json!(["cutouts", "veils"]));
+    assert!(!cache.is_kept() && needed.iter().all(|own| own.exists()));
+}
+
 /// Кладёт на полку готовое, которым давно не пользовались: такое уборка берёт первым.
 fn puts_old(folder: &TempDir, kind: CacheKind) -> std::path::PathBuf {
     let own = Cache::file_in(folder, kind, "00000000000000bb");

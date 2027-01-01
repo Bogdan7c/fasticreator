@@ -53,9 +53,17 @@ struct Studio {
 
 impl Studio {
     fn new() -> Self {
+        Self::beside(|_| ())
+    }
+
+    /// То же, но и остальные инструменты нужны не обычные.
+    fn beside(change: impl FnOnce(&mut Tools)) -> Self {
         let voices = FakeVoices::default();
         let cleaner = voices.cleaner();
-        let bench = Bench::with(|tools| tools.media.cleaner = cleaner);
+        let bench = Bench::with(|tools| {
+            tools.media.cleaner = cleaner;
+            change(tools);
+        });
         let (film, clips) = film();
         bench.host.open(Opened::new(film)).unwrap();
         Self {
@@ -197,6 +205,116 @@ fn a_failed_voice_waits_until_it_is_asked_for_again() {
     assert_eq!(studio.status(0), None);
     studio.cleans(0, true);
     studio.until("включили снова", |own| own.is(0, "ready"));
+}
+
+/// До самой чистки дело не дошло: полок не дали. Клип говорит о неудаче, а не о вечном нуле процентов.
+#[test]
+fn a_voice_that_could_not_even_start_says_so() {
+    let studio = Studio::beside(|tools| {
+        tools.workshop = Arc::new(NoCard {
+            has_no_shelves: true,
+            ..NoCard::default()
+        });
+    });
+    studio.cleans(0, true);
+    studio.until("неудача", |own| own.is(0, "failed"));
+    let reason = studio.status(0).unwrap().2.unwrap();
+    assert_eq!(reason, reasons::ENGINE_NOT_HERE);
+}
+
+/// Работа упала, или её остановил человек. Сами за неё больше не возьмутся, и ждать её никто не зовёт. Включили очистку заново — пробуют ещё раз.
+#[test]
+fn a_voice_whose_work_is_over_is_never_left_waiting() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    studio.voices.answer(VoiceAnswer::Crashes);
+    studio.cleans(0, true);
+    studio.until("упала", |own| own.is(0, "failed"));
+    assert_eq!(studio.status(0).unwrap().2.unwrap(), reasons::CRASHED);
+
+    studio.voices.answer(VoiceAnswer::Stuck(0.5));
+    studio.cleans(1, true);
+    studio.until("второй чистят", |own| own.minutes().len() == 2);
+    let situation = |kind: &str| {
+        let session = bench.host.session();
+        let told = session.handle(bench.owner, RequestId(9), Request::Situation);
+        let ServerMessage::Situation { situation, .. } = told else {
+            panic!("ждали состояния: {told:?}");
+        };
+        let mut jobs = situation.jobs.into_iter();
+        let own = jobs.find(|job| job.kind == kind && !job.state.is_over());
+        own.map(|job| job.id)
+    };
+    let job = situation(CLEAN).unwrap();
+    bench.host.session().cancel_job(bench.owner, job).unwrap();
+    studio.until("остановили", |own| own.is(1, "failed"));
+
+    studio.voices.answer(VoiceAnswer::Cleaned);
+    for (clip, left) in [(0, 1), (1, 0)] {
+        studio.cleans(clip, false);
+        studio.until("забыли", |own| own.status(clip).is_none());
+        // Служба видит не каждую правку: ей дают заметить и эту.
+        studio.until("и служба тоже", |own| {
+            own.bench.engine.voices().failures() == left
+        });
+        studio.cleans(clip, true);
+        studio.until("вычищен", |own| own.is(clip, "ready"));
+    }
+}
+
+/// Один файл у двух клипов, и очистка сорвалась. Человек выключает и включает её у одного, а второй просит о ней по-прежнему — это всё равно новая попытка.
+#[test]
+fn switching_one_of_two_clips_of_a_file_tries_again() {
+    let studio = Studio::new();
+    let bench = &studio.bench;
+    studio
+        .voices
+        .answer(VoiceAnswer::Failed(EngineError::Neural(
+            "нет памяти".into(),
+        )));
+    studio.cleans(0, true);
+    studio.until("неудача", |own| own.is(0, "failed"));
+    // Второй клип того же файла: слышно ту же первую минуту.
+    let document = bench.document();
+    let (track, source) = (document.tracks()[0].id(), document.media_sources()[0].id());
+    let range = TimeRange::new(second(330), second(350)).unwrap();
+    let (kind, speed) = (MediaKind::Audio, Speed::NORMAL);
+    let spec = ClipSpec::media_stream("again", source, kind, range, Time::ZERO, speed);
+    let place = crate::model::project::MediaPlace::Track(track);
+    bench.person(EditorCommand::InsertMedia { spec, place });
+    let second_clip = {
+        let document = bench.document();
+        document
+            .clips_everywhere()
+            .find(|clip| clip.name() == "again")
+            .unwrap()
+            .id()
+    };
+    let cleans_second = |percent| {
+        bench.person(EditorCommand::SetClipVoiceCare {
+            clip: second_clip,
+            care: VoiceCare::default().with_cleaning(percent),
+        });
+    };
+    let notices = |clips: usize, what: &str| {
+        studio.until(what, |own| own.bench.engine.voices().clips_seen() == clips);
+    };
+    cleans_second(100.0);
+    notices(2, "о втором узнали");
+    assert!(
+        studio.is(0, "failed"),
+        "сам по себе второй клип ничего не меняет"
+    );
+    assert_eq!(studio.minutes(), [0]);
+
+    studio.voices.answer(VoiceAnswer::Cleaned);
+    cleans_second(0.0);
+    notices(1, "выключили");
+    assert!(studio.is(0, "failed"));
+    cleans_second(100.0);
+    studio.until("попробовали снова", |own| {
+        own.is(0, "ready")
+    });
 }
 
 /// Очистку выключили на полуслове: начатая минута не нужна никому, и рука достаётся следующему голосу.

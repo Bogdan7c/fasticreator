@@ -683,7 +683,12 @@ mod tests {
             ("DejaVu Sans", "\u{644}\u{627}", 1),
         ] {
             if !fonts.has_family(family) {
-                eprintln!("пропущено: в системе нет {family}");
+                // Мимо захвата libtest: прогон соберёт такие строки в список «НЕ ПРОВЕРЕНО».
+                std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("НЕ ПРОВЕРЕНО: лигатура «{text}» — в системе нет {family}\n"),
+                )
+                .expect("поток ошибок открыт");
                 continue;
             }
             let mut block = block(text, 1000.0);

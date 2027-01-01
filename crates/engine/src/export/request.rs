@@ -6,6 +6,7 @@ use crate::model::time::TimeRange;
 use media_engine::{
     export::{FolderMark, Publishing},
     reshape::SpareSpace,
+    time::{Frames, MediaRange, MediaTime},
 };
 use property::Id;
 use schemars::JsonSchema;
@@ -218,6 +219,21 @@ pub(crate) fn stands_on(project: &Project, existing: &Path) -> bool {
 }
 
 impl ExportRequest {
+    /// Сколько кадров будет в файле. Помощник отсчитывает их из того же отрезка и той же частоты тем же счётом.
+    pub fn frames_in_file(&self) -> u64 {
+        let ratio = self.frame_rate.ratio();
+        let part = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+        let rate = media_engine::time::FrameRate {
+            numerator: part(ratio.numerator()),
+            denominator: part(ratio.denominator()),
+        };
+        let range = MediaRange::new(
+            MediaTime::from_ticks(self.range.start().ticks()),
+            MediaTime::from_ticks(self.range.end().ticks()),
+        );
+        u64::try_from(Frames::of_film(range, rate).count()).unwrap_or_default()
+    }
+
     /// Проверка по документу, без обращения к диску.
     pub fn validate(&self, project: &Project) -> Result<(), ExportValidationError> {
         if self.output.file_name().is_none() {

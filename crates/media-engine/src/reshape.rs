@@ -80,7 +80,7 @@ impl Timeline {
             fall: None,
             copies: None,
             matte: None,
-            steady: None,
+            steady: Default::default(),
             blend: BlendMode::Normal,
             shutter: None,
             reckoning: None,

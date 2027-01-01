@@ -476,3 +476,57 @@ fn a_take_saved_late_does_not_take_the_choice_away() {
         assert_eq!(last, expected);
     }
 }
+
+/// Беда случилась ещё на отсчёте: микрофон выдернули или кончилось место. Дубля нет, но записанное не выбрасывают, и человек знает, где оно.
+#[test]
+fn a_take_interrupted_before_the_start_stays_on_the_disk() {
+    let causes = [
+        EngineError::Microphone("unplugged".to_owned()),
+        EngineError::Output {
+            path: "/full".into(),
+            reason: "no space left".to_owned(),
+        },
+    ];
+    for cause in causes {
+        let mut booth = Booth::new();
+        let opened = booth.count_down();
+        let mut take = booth.take(opened, 1.0);
+        take.interrupted = Some(cause);
+        booth.microphone.state().phase = RecordingPhase::Finished(take);
+        booth.window.settle();
+        assert_eq!((booth.stage(), booth.voices().len()), (None, 0));
+        assert!(booth.file().exists(), "записанное выбросили");
+        let notice = booth.notice();
+        assert!(notice.contains("Voice recordings"), "{notice}");
+    }
+}
+
+/// Открывают другой проект, пока человек говорит. Сказанное сначала встаёт в прежний, и только потом его закрывают.
+#[test]
+fn another_project_waits_for_the_take() {
+    let mut booth = Booth::new();
+    let (opened, started) = booth.roll();
+    booth.speak(1.0, 0.5);
+    booth.will_give(opened, started - opened + 1.0);
+    let choice = crate::ui::file_menu::FileMenuChoice::New;
+    booth.window.app().apply_file_choice(choice);
+    assert_eq!((booth.stage(), booth.voices().len()), (None, 1));
+    assert!(booth.window.app().save.question().is_some());
+    assert!(booth.file().exists());
+}
+
+/// Папку записей завести не вышло: на её месте файл. Причина названа, а микрофон свободен.
+#[test]
+fn a_folder_that_cannot_be_made_is_explained() {
+    let mut booth = Booth::new();
+    std::fs::write(booth._folder.file("Voice recordings"), b"").unwrap();
+    booth.key(Key::R);
+    booth.window.settle();
+    assert_eq!(booth.stage(), None);
+    let notice = booth.notice();
+    assert!(
+        notice.starts_with("Cannot create a file for the recording"),
+        "{notice}"
+    );
+    assert!(booth.microphone.state().started.is_empty());
+}

@@ -13,6 +13,7 @@ use crate::{
     model::ids::ClipId,
 };
 use kernel::{Errand, Host, JobRun, Outcome, ProjectTurn, Report, Waker, WeakHost};
+use media_engine::journal::{EXPORT_FAILED, EXPORT_FINISHED, EXPORT_STARTED};
 use operations::wire::ids::Numbered as _;
 use protocol::Revision;
 use serde_json::{Value, json};
@@ -124,6 +125,8 @@ struct Carried {
     /// Именно та попытка, которую заказали: строку могут повторить снова.
     attempt: Attempt,
     revision: Revision,
+    /// Сколько кадров будет в файле: для записей в общий журнал.
+    frames: u64,
     /// Файл, который видео займёт.
     output: PathBuf,
     heard: Heard,
@@ -193,10 +196,14 @@ impl Carrier {
                 if !left.is_empty() {
                     output[UNIMPROVED] = told_of(&left);
                 }
+                trace::event(&EXPORT_FINISHED)
+                    .about(journal_job(&carried.run))
+                    .value(trace::Value::count(carried.frames))
+                    .send();
                 Some(Outcome::Done(Some(output)))
             }
             ExportPhase::Failed(reason) => {
-                self.tell_the_owner(&reason);
+                self.tell_the_owner(&reason, journal_job(&carried.run));
                 Some(Outcome::Failed(not_written(&reason)))
             }
             ExportPhase::Cancelled => Some(Outcome::Stopped),
@@ -225,13 +232,11 @@ impl Carrier {
 
     /// Подробности провала — владельцу, а не заказчику: в них бывают пути и имена чужих файлов. В чёрный ящик провал заносят отсюда: журнал
     /// помощника туда не попадает, а кадра, который сделал бы это за нас, у свёрнутого окна нет.
-    fn tell_the_owner(&self, reason: &HelperFailure) {
+    fn tell_the_owner(&self, reason: &HelperFailure, job: trace::JobId) {
         if self.owner == OwnerReads::TheTerminal {
             eprintln!("Видео не записалось: {reason:?}");
         }
-        trace::event(&media_engine::journal::EXPORT_FAILED)
-            .about(trace::JobId::fresh())
-            .send();
+        trace::event(&EXPORT_FAILED).about(job).send();
     }
 
     fn begin(&mut self, host: &Host, mut run: JobRun) {
@@ -276,7 +281,16 @@ impl Carrier {
             drop(queue);
             return end(host, run, Outcome::Stopped);
         }
+        // Помощник пишет свой журнал, и в общий он не попадает. Без этой записи и записи о готовом файле путь от правки до файла
+        // обрывался бы: работа в ядре связана с просьбой, а не с версией монтажа, которую она выводит.
+        let frames = enlisted.snapshot().request().frames_in_file();
+        trace::event(&EXPORT_STARTED)
+            .about(journal_job(&run))
+            .caused_by(trace::RevisionId::new(revision.0))
+            .value(trace::Value::count(frames))
+            .send();
         self.carried = Some(Carried {
+            frames,
             run,
             attempt: enlisted.attempt().clone(),
             revision: *revision,
@@ -295,6 +309,11 @@ impl Carrier {
             self.desk.queue().cancel_attempt(&carried.attempt);
         }
     }
+}
+
+/// Номер работы, каким его знает журнал: тот же, что у записей ядра о ней.
+fn journal_job(run: &JobRun) -> trace::JobId {
+    trace::JobId::new(run.id().0)
 }
 
 /// Файл уже лежит на месте или его не будет: опоздать этому итогу некуда, и входы у него те же.

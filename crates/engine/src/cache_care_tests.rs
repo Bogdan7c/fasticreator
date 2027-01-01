@@ -279,6 +279,29 @@ fn a_clearing_gives_way_to_an_export() {
     assert_ne!(care.era(CacheKind::Cutouts), 0, "стёртому больше не верят");
 }
 
+/// То же посреди уборки: с полки, которая понадобилась экспорту, больше не уходит ничего, а место освобождают остальные.
+#[test]
+fn a_tidying_gives_way_to_an_export_too() {
+    let home = Home::new("tidy-gives-way");
+    let masks = ["00000000000000aa", "00000000000000bb"];
+    let masks = masks.map(|name| home.put(CacheKind::Cutouts, name, 100, 50));
+    let frame = home.put(CacheKind::Frames, "00000000000000cc", 100, 40);
+    let care = CacheCare::of(home.0.clone());
+    let kept = std::cell::OnceCell::new();
+    let swept = care.tidy(&limited(10), &|| {
+        if kept.get().is_none() && masks.iter().any(|mask| !mask.exists()) {
+            kept.set(care.keep_for_export()).unwrap();
+        }
+        false
+    });
+    assert_eq!(masks.iter().filter(|mask| mask.exists()).count(), 1);
+    assert!(!frame.exists());
+    assert_eq!(
+        (swept.freed, &*swept.in_export),
+        (200, &[CacheKind::Cutouts][..])
+    );
+}
+
 /// Уборка говорит номером полки, откуда она что-нибудь взяла. Где ничего не стёрто, готовому верят по-прежнему.
 #[test]
 fn a_tidied_shelf_gets_another_number() {
@@ -287,7 +310,7 @@ fn a_tidied_shelf_gets_another_number() {
     home.put(CacheKind::Covers, "00000000000000bb", 100, 40);
     let care = CacheCare::of(home.0.clone());
     assert_eq!(care.tidy(&limited(500), &|| false).freed, 0);
-    assert_eq!(care.gates().eras(), 0);
+    assert_eq!(care.era(CacheKind::Frames), 0);
     assert_eq!(care.tidy(&limited(150), &|| false).freed, 100);
     assert_ne!(care.era(CacheKind::Frames), 0);
     assert_eq!(care.era(CacheKind::Covers), 0);

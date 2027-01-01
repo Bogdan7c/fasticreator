@@ -212,7 +212,10 @@ fn another_project_stops_what_was_about_the_former_one() {
     let gate = Gate::default();
     let bench = Bench::with(|tools| {
         let gate = Some(gate.clone());
-        tools.workshop = Arc::new(NoCard { gate });
+        tools.workshop = Arc::new(NoCard {
+            gate,
+            ..NoCard::default()
+        });
     });
     let balancing = bench.orders(bench.owner, balance::BALANCE, podcast());
     let fetching = bench.orders(bench.owner, models::FETCH, json!({ "models": [HOLDER] }));

@@ -362,6 +362,36 @@ fn a_mask_is_awaited_only_while_somebody_cuts_it() {
     assert_eq!(told(&mut desk), [mask(), mask()]);
 }
 
+/// Голос лежит внутри составного клипа, и монтаж играют. Чего ждать, известно под каждым кадром, а документ ради этого не обходят: он нужен, только когда его поправили.
+#[test]
+fn frames_do_not_search_the_montage_for_voices() {
+    use crate::engine::voice_cleaning::SEARCHES;
+    let mut desk = Desk::new();
+    let voices = desk.app().fake_voices.clone();
+    voices.answer(VoiceAnswer::Stuck(0.5));
+    let voice = desk.bench.window.clips(TrackKind::Audio)[0].id();
+    let care = VoiceCare::default().with_cleaning(100.0);
+    desk.run(EditorCommand::SetClipVoiceCare { clip: voice, care });
+    let fold = crate::editor::CompoundEdit::Fold {
+        clips: vec![voice],
+        links: crate::model::project::LinkPolicy::IgnoreLinks,
+        center: None,
+    };
+    desk.run(EditorCommand::Compound(fold));
+    desk.window().seek(1.0);
+    desk.app().window_reached_screen();
+    desk.app().tell_screen();
+    assert_eq!(desk.shown()["awaits"], json!(["clean_voice"]));
+    SEARCHES.set(0);
+    for _ in 0..40 {
+        desk.window().harness.step();
+        desk.app().window_reached_screen();
+        desk.app().tell_screen();
+    }
+    assert_eq!(SEARCHES.get(), 0, "документ обошли под кадром");
+    assert_eq!(desk.shown()["awaits"], json!(["clean_voice"]));
+}
+
 /// Голос под плейхедом ещё чистят, и программа слышит об этом то же, что человек видит в инспекторе. Вычистили — ждать нечего. Не вышло — тоже нечего: сама служба второй
 /// раз не возьмётся, и вместо ожидания названа причина.
 #[test]

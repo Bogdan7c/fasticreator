@@ -107,6 +107,7 @@ use crate::{
     playback::ViewTag,
     snaps::{FrameSnaps, SnapPoint},
     stacks::Lack,
+    steady::CameraPath,
     surface::SharedSurface,
     time::{Frames, MediaRange, MediaTime},
     timeline::{
@@ -303,6 +304,8 @@ pub struct FrameRenderer {
     lacking: BTreeSet<Lack>,
     /// Кадры останутся, и предмет без своего расчёта в них — ошибка: см. [`Self::demand_counted_physics`].
     demands_physics: bool,
+    /// Кадры останутся, и клип, у которого тряску просили убрать, а путь её не посчитан, в них — тоже ошибка: см. [`Self::demand_everything_ready`].
+    demands_paths: bool,
     /// Ради чего сейчас рисуют.
     trace: FrameTrace,
     /// Сколько раз кадр файла уже лежал в видеопамяти.
@@ -426,6 +429,7 @@ impl FrameRenderer {
             is_rough: false,
             lacking: BTreeSet::new(),
             demands_physics: false,
+            demands_paths: false,
             trace: FrameTrace::UNKNOWN,
             pictures_seen: Lookups::default(),
             snaps: snaps::Snapper::default(),
@@ -433,11 +437,13 @@ impl FrameRenderer {
     }
 
     /// Дальше рисуют кадры, которые останутся: файл или запись впрок. Показ, пока предмет не вырезан, показывает клип целиком, а пока накидки нет — открытым. Здесь это вернуло
-    /// бы фон, который человек убрал, и потеряло бы руку перед наклейкой, поэтому такой кадр — ошибка:
-    /// [`NotCutOut`](EngineError::NotCutOut) или [`NotCovered`](EngineError::NotCovered). Последнее слово за рисованием, что бы ни говорила проверка заранее.
-    pub const fn demand_ready_masks(&mut self) {
+    /// бы фон, который человек убрал, и потеряло бы руку перед наклейкой, а без пути камеры вернулась бы тряска, поэтому такой кадр — ошибка:
+    /// [`NotCutOut`](EngineError::NotCutOut), [`NotCovered`](EngineError::NotCovered) или [`NotSteadied`](EngineError::NotSteadied). Последнее слово за рисованием, что бы ни
+    /// говорила проверка заранее.
+    pub const fn demand_everything_ready(&mut self) {
         self.objects.demand_ready();
         self.veils.demand_ready();
+        self.demands_paths = true;
     }
 
     /// Называет кадр, который будут рисовать дальше: под его номерами пойдут записи журнала о файлах, проходах и
@@ -868,12 +874,19 @@ impl FrameRenderer {
         };
         let moments = source.moments();
         self.passes.note_drawn(&source);
+        let is_filmed = matches!(source, ClipPicture::Decoded(_) | ClipPicture::Exposed(_));
+        if is_filmed && clip.steady == CameraPath::Awaited {
+            self.lacking.insert(Lack::SteadyPath);
+            if self.demands_paths {
+                return Err(EngineError::NotSteadied { clip: clip.id });
+            }
+        }
         let (mut chain, pixels_per_unit) = match source {
             ClipPicture::Decoded(source) => {
                 self.snap_source(assembly, clip.id, &source);
                 let size = placement.picture_size;
                 let rim = self.unnoted(|own| own.rim_picture(assembly, clip, source.from(), false));
-                let chain = match &clip.steady {
+                let chain = match clip.steady.ready() {
                     Some(steadied) => {
                         let graph = &mut assembly.graph;
                         steady::develop(
@@ -914,7 +927,7 @@ impl FrameRenderer {
                     &mut self.passes,
                     assembly,
                     &pictures,
-                    clip.steady.as_deref(),
+                    clip.steady.ready().map(Arc::as_ref),
                     &rims,
                     size,
                 )?
@@ -981,7 +994,7 @@ impl FrameRenderer {
             &mut assembly.graph,
             &needed,
             &moments,
-            clip.steady.as_deref(),
+            clip.steady.ready().map(Arc::as_ref),
             (extent.laid(), placement.picture_size),
         )?;
         if objects.is_unfinished(&needed) {

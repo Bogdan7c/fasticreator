@@ -12,7 +12,7 @@ use crate::{
     },
     session::services::media::pages::{
         CHANGED,
-        tables::{IMPORT, ODDITIES, REFRESH, TABLE, TableRefreshInput},
+        tables::{ODDITIES, REFRESH, TABLE, TableRefreshInput},
     },
     state::{
         last_choice::{ChoiceTurn, LastChoice},
@@ -92,8 +92,9 @@ impl EditorApp {
         let Some(table) = self.note_oddities(variant, &done.told) else {
             return;
         };
-        let is_import = done.kind == IMPORT;
-        if is_import || variant != self.controller.variant() || done.told[CHANGED] != true {
+        // О новой таблице скажет тот, кто о ней просил.
+        let is_new = done.kind != REFRESH;
+        if is_new || variant != self.controller.variant() || done.told[CHANGED] != true {
             return;
         }
         let renewed = self.controller.document().tables().get(table);

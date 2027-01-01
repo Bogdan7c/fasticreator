@@ -5,7 +5,7 @@
 use super::{CELLS, POINTS, flat::Gains, optics::Filming};
 use crate::{
     error::{EngineError, Result},
-    fingerprint::Fingerprint,
+    fingerprint::{Fingerprint, SeenFile},
     time::MediaTime,
     timeline::Veil,
     used_mark::mark_as_used,
@@ -34,21 +34,31 @@ const SAME_LIGHT: u8 = 128;
 /// Столько ступеней плотности хватает краю.
 const STEPS: u8 = 17;
 
-/// Где лежит накидка.
+/// Где лежит накидка по тому файлу, что на месте сейчас. Ходит на диск.
 pub(super) fn path_of(veil: &Veil) -> Result<PathBuf> {
-    let mut name = Fingerprint::of_file(&veil.source)?;
-    name.add(&VERSION.to_le_bytes());
-    veil.add_shape(&mut name);
-    Ok(veil.shelf.folder().join(name.name()))
+    Ok(path_by(&SeenFile::of(&veil.source)?, veil))
 }
 
-/// Где лежит приговор этой поверхности. Имя у него своё: готовой накидки по её имени нет.
+/// Где лежит накидка по файлу, каким его видели раньше.
+pub(super) fn path_by(file: &SeenFile, veil: &Veil) -> PathBuf {
+    let mut name = file.print();
+    name.add(&VERSION.to_le_bytes());
+    veil.add_shape(&mut name);
+    veil.shelf.folder().join(name.name())
+}
+
+/// Где лежит приговор этой поверхности по тому файлу, что на месте сейчас. Ходит на диск.
 fn verdict_of(veil: &Veil) -> Result<PathBuf> {
-    let mut name = Fingerprint::of_file(&veil.source)?;
+    Ok(verdict_by(&SeenFile::of(&veil.source)?, veil))
+}
+
+/// То же по файлу, каким его видели раньше. Имя у приговора своё: готовой накидки по её имени нет.
+fn verdict_by(file: &SeenFile, veil: &Veil) -> PathBuf {
+    let mut name = file.print();
     name.add(&VERSION.to_le_bytes());
     veil.add_shape(&mut name);
     name.add(&HOPELESS_MARK);
-    Ok(veil.shelf.folder().join(name.name()))
+    veil.shelf.folder().join(name.name())
 }
 
 /// Файл, который решает, как выглядит клип над этой поверхностью: накидка или приговор. `None` — её ещё не смотрели.
@@ -63,12 +73,15 @@ const VERDICTS: [(u8, EngineError); 2] = [
     (2, EngineError::SurfaceChanges),
 ];
 
-/// Записывает приговор. Прочие неудачи — не о ролике, и в другой раз выйдет: о них здесь не помнят.
-pub(super) fn condemn(veil: &Veil, why: &EngineError) -> Result<()> {
+/// Записывает приговор ролику, каким его видели. Прочие неудачи — не о нём, и в другой раз выйдет: о них здесь не помнят.
+pub(super) fn condemn((veil, file): (&Veil, &SeenFile), why: &EngineError) -> Result<()> {
     let Some((code, _)) = VERDICTS.iter().find(|(_, known)| known == why) else {
         return Ok(());
     };
-    write_whole(&verdict_of(veil)?, [&HOPELESS_MARK[..], &[*code]].concat())
+    write_whole(
+        &verdict_by(file, veil),
+        [&HOPELESS_MARK[..], &[*code]].concat(),
+    )
 }
 
 fn verdict_on(veil: &Veil) -> Option<EngineError> {

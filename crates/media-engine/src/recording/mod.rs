@@ -83,14 +83,14 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Пишет системный микрофон в новый файл `path`. Готовый файл не перезаписывается.
-    pub fn start(path: PathBuf, wake: Wake) -> Self {
-        Self::start_with(path, wake, microphone::open)
+    /// Пишет системный микрофон в новый файл. Где ему быть, `place` отвечает в потоке записи: папка бывает и на медленном диске. Готовый файл не перезаписывается.
+    pub fn start(place: impl FnOnce() -> Result<PathBuf> + Send + 'static, wake: Wake) -> Self {
+        Self::start_with(place, wake, microphone::open)
     }
 
     /// `open` включает источник звука и отдаёт то, что держит его включённым.
     fn start_with<Source>(
-        path: PathBuf,
+        place: impl FnOnce() -> Result<PathBuf> + Send + 'static,
         wake: Wake,
         open: impl FnOnce(FeedMaker) -> Result<(Source, u32)> + Send + 'static,
     ) -> Self {
@@ -104,7 +104,7 @@ impl Recorder {
         });
         let working = shared.clone();
         let work = move || {
-            let phase = match record(&working, path, &wake, open) {
+            let phase = match record(&working, place, &wake, open) {
                 Ok(take) => RecordingPhase::Finished(take),
                 Err(error) => RecordingPhase::Failed(error),
             };
@@ -142,10 +142,29 @@ impl Recorder {
 }
 
 impl Recorder {
-    /// Бросает запись, ничего не дожидаясь: микрофон может включаться и секунду, и дольше.
+    /// Бросает запись вместе с файлом, ничего не дожидаясь: микрофон может включаться и секунду, и дольше, а диск — думать. Зовут, только когда в ней нечего беречь.
     pub fn abandon(mut self) {
         self.shared.abandoned.store(true, Ordering::Release);
         // Без владельца поток закончит сам.
+        self.thread = None;
+        // Файл уже дописан, и поток записи на него больше не посмотрит.
+        let RecordingPhase::Finished(take) = self.phase() else {
+            return;
+        };
+        let cleaning = std::thread::Builder::new().name("fasticreator-recording".into());
+        let discard = move || {
+            if let Err(error) = std::fs::remove_file(&take.path) {
+                eprintln!("Не удалось убрать {}: {error}", take.path.display());
+            }
+        };
+        if let Err(error) = cleaning.spawn(discard) {
+            eprintln!("Ненужную запись голоса убрать некому: {error}");
+        }
+    }
+
+    /// Больше не ждёт запись: она заканчивает сама и оставляет файл на диске. Так её отпускают, когда диск не отвечает, а ждать дальше нельзя.
+    pub fn leave(mut self) {
+        self.finish();
         self.thread = None;
     }
 }
@@ -187,10 +206,15 @@ fn abandoned() -> EngineError {
 /// Тело потока записи.
 fn record<Source>(
     shared: &Shared,
-    path: PathBuf,
+    place: impl FnOnce() -> Result<PathBuf>,
     wake: &Wake,
     open: impl FnOnce(FeedMaker) -> Result<(Source, u32)>,
 ) -> Result<Take> {
+    // Класть некуда — микрофон не включают вовсе.
+    let path = place()?;
+    if shared.abandoned.load(Ordering::Acquire) {
+        return Err(abandoned());
+    }
     let gauge = Arc::new(Gauge::default());
     let (sender, receiver) = std::sync::mpsc::channel();
     let maker = FeedMaker {

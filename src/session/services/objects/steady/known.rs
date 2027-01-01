@@ -1,15 +1,19 @@
 //! Что служба помнит о стабилизации: какие движения измерены, чем кончилась каждая просьба, каких краёв не хватает и о чём просит то, что сейчас под рукой.
 //!
 //! Самих путей здесь нет: их знает документ. Окно спрашивает эту память в каждом кадре, и ни диска, ни замка ядра за ней нет.
+use super::super::{
+    card::{Card, CardVisit},
+    replaced::Replaced,
+};
 use crate::{
     engine::{
         cache_gate::CacheGates,
         cache_kind::CacheKind,
-        steady_making::{SteadyAsk, path_in},
+        steady_making::{PrintedAsk, SteadyAsk, path_in},
     },
     model::{
-        knowledge::{Knowledge, Told},
-        steadiness::SteadyPicture,
+        knowledge::Knowledge,
+        steadiness::{SteadyPicture, SteadyQuestion},
     },
 };
 use kernel::{ProjectTurn, Waker};
@@ -37,6 +41,7 @@ struct Memory {
     state: Mutex<State>,
     /// Полки замеров и краёв: их очищают, и посчитанное по ним надо считать заново.
     gates: CacheGates,
+    replaced: Replaced,
     /// Кого будить. Окно у программы одно.
     window: OnceLock<Waker>,
 }
@@ -47,25 +52,38 @@ struct State {
     /// Просьбы того, что человек прямо сейчас ведёт рукой. В документе их ещё нет, а показать ответ надо сразу.
     in_hand: Arc<[SteadyAsk]>,
     /// О чём просят открытые ветки и рука, по порядку.
-    asked: Vec<Print>,
+    asked: Vec<Named>,
     /// Измеренные движения. Неудача — тоже итог: по ней отвечают всем, кто этого движения ждал.
     motions: HashMap<Print, Known<Option<EngineError>>>,
     answers: HashMap<Print, Known<Answer>>,
     /// Что делают сейчас и какая часть позади.
     work: Option<(Print, f32)>,
-    /// Считать не на чем: сами не берутся, пока видеокарта не найдётся.
-    lacks_card: bool,
+    /// Сколько кусков краёв легло на диск. Лёг кусок, пока придумывали путь, — путь мог его и не застать.
+    arrived: u64,
+    /// Есть ли на чём считать: нет — сами не берутся.
+    card: Card,
 }
 
+/// Одно дело и все, кто о нём спрашивает. Вопросов бывает несколько: сила у штатива ничего не меняет, и две ветки с разной силой ждут одного и того же.
+#[derive(Clone, Debug)]
+pub(super) struct Named {
+    pub print: Print,
+    pub motion: Option<Print>,
+    pub questions: Vec<SteadyQuestion>,
+}
+
+/// Чем кончилось: готовый путь или почему его нет.
+pub(super) type Outcome = Result<Arc<Steadied>, EngineError>;
+
 /// Узнанное вместе с тем, какими были полки, когда за дело взялись.
-struct Known<Outcome> {
+struct Known<T> {
     era: u64,
-    outcome: Outcome,
+    outcome: T,
 }
 
 struct Answer {
-    /// Что ответили. По этому узнают, дошёл ли ответ до документа.
-    outcome: Result<Arc<Steadied>, EngineError>,
+    /// Что ответили. По этому узнают, до кого ответ ещё не дошёл.
+    outcome: Outcome,
     /// Каких кусков краёв не было. Пришли все — путь приблизил бы картинку меньше, и его считают снова.
     lacks: Vec<EdgePart>,
     /// Который это раз: края приходят и после новой попытки.
@@ -90,6 +108,7 @@ impl KnownSteady {
         Self(Arc::new(Memory {
             state: Mutex::default(),
             gates: gates.clone(),
+            replaced: Replaced::default(),
             window: OnceLock::new(),
         }))
     }
@@ -103,6 +122,16 @@ impl KnownSteady {
     pub(super) fn era(&self) -> u64 {
         let shelves = [CacheKind::CameraMotion, CacheKind::Edges];
         shelves.map(|kind| self.0.gates.era(kind)).iter().sum()
+    }
+
+    /// Ролики, которые заменили посреди замера.
+    pub(super) fn replaced(&self) -> &Replaced {
+        &self.0.replaced
+    }
+
+    /// Полки, на которых лежит то, что здесь помнят.
+    pub(super) fn gates(&self) -> &CacheGates {
+        &self.0.gates
     }
 
     /// Кому рассказывать о ходе.
@@ -139,14 +168,21 @@ impl KnownSteady {
     }
 
     /// О чём просят теперь. Об остальном больше не помнят.
-    pub(super) fn names(&self, project: ProjectTurn, asks: &[&SteadyAsk]) {
+    pub(super) fn names(&self, project: ProjectTurn, named: Vec<Named>) {
         let mut state = self.state();
         state.enter(project);
-        let motions: HashSet<Print> = asks.iter().filter_map(|ask| ask.motion()).collect();
+        let motions: HashSet<Print> = named.iter().filter_map(|own| own.motion).collect();
         state.motions.retain(|motion, _| motions.contains(motion));
-        state.asked = asks.iter().map(|ask| ask.print()).collect();
-        let State { asked, answers, .. } = &mut *state;
-        answers.retain(|print, _| asked.contains(print));
+        let prints: HashSet<Print> = named.iter().map(|own| own.print).collect();
+        state.answers.retain(|print, _| prints.contains(print));
+        state.asked = named;
+    }
+
+    /// Все, кто спрашивает об этом прямо сейчас.
+    pub(super) fn askers_of(&self, print: Print) -> Vec<SteadyQuestion> {
+        let state = self.state();
+        let own = state.asked.iter().filter(|own| own.print == print);
+        own.flat_map(|own| own.questions.clone()).collect()
     }
 
     /// Измерено ли это движение. Неудача — тоже итог.
@@ -162,22 +198,13 @@ impl KnownSteady {
         self.state().motions.get(&motion)?.outcome.clone()
     }
 
-    /// Верен ли ещё ответ, который знает документ. Нет — пришли края, которых не хватало, полку очистили, о просьбе успели забыть вместе с тем, чего ей не хватает, или новый ответ
-    /// посчитан, а до документа ещё не дошёл: пока он в пути, дело не кончено.
-    pub(super) fn is_fresh(&self, ask: Print, told: &Told<SteadyPicture>) -> bool {
+    /// Ответ, которому можно верить. `None` — его ещё нет, пришли края, которых не хватало, или полку с тех пор очистили.
+    pub(super) fn fresh(&self, ask: Print) -> Option<Outcome> {
         let era = self.era();
         let state = self.state();
-        let Some(known) = state.answers.get(&ask) else {
-            return false;
-        };
-        let is_told = match (&known.outcome.outcome, told) {
-            (Ok(own), Told::Exact(Some(picture))) => {
-                path_in(picture).is_some_and(|told| Arc::ptr_eq(own, told))
-            }
-            (Err(_), Told::Exact(None)) => true,
-            _ => false,
-        };
-        is_told && known.era == era && !known.outcome.is_outdated
+        let known = state.answers.get(&ask)?;
+        let is_fresh = known.era == era && !known.outcome.is_outdated;
+        is_fresh.then(|| known.outcome.outcome.clone())
     }
 
     /// Который раз на неё отвечают: у новой попытки и дело новое.
@@ -187,29 +214,41 @@ impl KnownSteady {
         known.map_or(0, |known| known.outcome.turn)
     }
 
-    pub(super) fn lacks_card(&self) -> bool {
-        self.state().lacks_card
+    /// За картой пошли. Откажут — вместе с этим ответом и запомнят.
+    pub(super) fn card_visit(&self) -> CardVisit {
+        self.state().card.visit()
     }
 
-    pub(super) fn has_no_card(&self) {
-        self.state().lacks_card = true;
+    pub(super) fn has_no_card(&self, visit: CardVisit) {
+        self.state().card.refuses(visit);
+    }
+
+    pub(super) fn lacks_card(&self) -> bool {
+        self.state().card.is_lacking()
+    }
+
+    /// Сколько раз не нашлось карты: у новой попытки и дело новое.
+    pub(super) fn card_refusals(&self) -> u64 {
+        self.state().card.refusals()
     }
 
     /// Появилась видеокарта, и за дело снова можно браться.
     pub fn card_is_here(&self) {
-        self.state().lacks_card = false;
+        self.state().card.arrives();
     }
 
     /// Работа взялась за это.
     pub(super) fn begin(&self, print: Print) -> OwnStudy {
-        {
+        let arrived = {
             let mut state = self.state();
-            state.lacks_card = false;
+            state.card.works();
             state.work = Some((print, 0.0));
-        }
+            state.arrived
+        };
         self.wake();
         OwnStudy {
             print,
+            arrived,
             era: self.era(),
             told_at: Instant::now(),
             known: self.clone(),
@@ -217,21 +256,19 @@ impl KnownSteady {
     }
 
     /// Как идёт эта просьба. Ответы на них лежат в самом документе, а сюда смотрят за ходом и за причиной отказа.
-    pub fn state_of(&self, ask: &SteadyAsk, knowledge: &Knowledge) -> SteadyState {
-        let print = ask.print();
+    pub fn state_of(&self, ask: &PrintedAsk, knowledge: &Knowledge) -> SteadyState {
         let state = self.state();
-        let settled = knowledge.steady_pictures().settled(&ask.question);
-        let Some(Told::Exact(answer)) = settled else {
-            let is_own = |work: Print| work == print || Some(work) == ask.motion();
+        let Some(answer) = knowledge.steady_pictures().settled(ask.question()) else {
+            let is_own = |work: Print| work == ask.print() || Some(work) == ask.motion();
             let own = state.work.filter(|(work, _)| is_own(*work));
             return own.map_or(SteadyState::Queued, |(_, share)| {
                 SteadyState::Working(share)
             });
         };
-        if let Some(path) = answer.as_ref().and_then(path_in) {
+        if let Some(path) = answer.and_then(path_in) {
             return SteadyState::Ready(Arc::clone(path));
         }
-        let known = state.answers.get(&print);
+        let known = state.answers.get(&ask.print());
         let failure = known.and_then(|known| known.outcome.outcome.clone().err());
         SteadyState::Failed(failure.unwrap_or(EngineError::NothingToTrack))
     }
@@ -239,7 +276,8 @@ impl KnownSteady {
     /// Куски краёв, без которых картинку приходится приближать сильнее, в том порядке, в каком о них просят.
     pub fn lacking_edges(&self) -> Vec<EdgePart> {
         let state = self.state();
-        let answers = state.asked.iter().filter_map(|ask| state.answers.get(ask));
+        let asked = state.asked.iter();
+        let answers = asked.filter_map(|own| state.answers.get(&own.print));
         let mut lacking: Vec<EdgePart> = Vec::new();
         for part in answers.flat_map(|known| &known.outcome.lacks) {
             if !lacking.contains(part) {
@@ -252,6 +290,7 @@ impl KnownSteady {
     /// Кусок лёг на диск. Ответ — пришло ли для какой-нибудь просьбы всё, чего ей не хватало: тогда служб пора спросить снова.
     pub fn edges_arrived(&self, part: &EdgePart) -> bool {
         let mut state = self.state();
+        state.arrived += 1;
         let mut is_complete = false;
         for known in state.answers.values_mut() {
             let lacks = &mut known.outcome.lacks;
@@ -265,14 +304,16 @@ impl KnownSteady {
         is_complete
     }
 
-    /// Отвечать заново на всё, как после очистки кеша.
+    /// Последнее ли это слово. Окну хватает ответа в документе, а проверке надо знать, что его тут же не пересмотрят.
+    #[cfg(test)]
+    pub fn has_settled(&self, ask: &PrintedAsk) -> bool {
+        self.fresh(ask.print()).is_some()
+    }
+
+    /// Отвечать заново на всё: кеш очистили.
     #[cfg(test)]
     pub fn begins_anew(&self) {
-        let mut state = self.state();
-        state.motions.clear();
-        for known in state.answers.values_mut() {
-            known.outcome.outdate();
-        }
+        self.0.gates.clears(&[CacheKind::Edges], || ());
     }
 }
 
@@ -288,6 +329,17 @@ impl State {
     }
 }
 
+/// Дошёл ли этот ответ до документа, который знает `told`: внешнее `None` — окончательного ответа у него нет вовсе, внутреннее — убрать тряску не вышло.
+pub(super) fn is_told(outcome: &Outcome, told: Option<Option<&SteadyPicture>>) -> bool {
+    match (outcome, told) {
+        (Ok(own), Some(Some(picture))) => {
+            path_in(picture).is_some_and(|told| Arc::ptr_eq(own, told))
+        }
+        (Err(_), Some(None)) => true,
+        _ => false,
+    }
+}
+
 impl Answer {
     fn outdate(&mut self) {
         self.is_outdated = true;
@@ -298,6 +350,8 @@ impl Answer {
 /// Дело в руках одной работы. Отпустили, не сказав, чем кончилось, — о нём забывают: возьмутся снова.
 pub(super) struct OwnStudy {
     print: Print,
+    /// Сколько кусков краёв лежало, когда за дело взялись.
+    arrived: u64,
     /// Какими были полки, когда за дело взялись: очистили их посреди него — узнанному верить нельзя.
     era: u64,
     told_at: Instant,
@@ -330,15 +384,15 @@ impl OwnStudy {
             Err(error) => (Err(error), Vec::new()),
         };
         let mut state = self.known.state();
-        let turn = state
-            .answers
-            .get(&ask)
-            .map_or(0, |known| known.outcome.turn);
+        let former = state.answers.get(&ask);
+        let mut turn = former.map_or(0, |known| known.outcome.turn);
+        let is_outdated = !lacks.is_empty() && state.arrived != self.arrived;
+        turn += u64::from(is_outdated);
         let answer = Answer {
             outcome,
             lacks,
             turn,
-            is_outdated: false,
+            is_outdated,
         };
         let known = Known {
             era: self.era,

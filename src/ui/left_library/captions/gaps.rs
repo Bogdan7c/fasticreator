@@ -63,6 +63,8 @@ pub(super) fn show(
     let shorter = chosen.map(|gap| gap.cut.duration().ticks()).sum();
     let ready = if state.transcript.stage != TranscriptStage::Done {
         Availability::disabled("Transcribe all the speech first.")
+    } else if !gaps.is_heard {
+        Availability::disabled(notices::STILL_LISTENING)
     } else if count == 0 {
         Availability::disabled("Nothing to shorten with these settings.")
     } else {

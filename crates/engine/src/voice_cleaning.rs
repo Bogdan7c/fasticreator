@@ -53,9 +53,17 @@ pub fn is_to_clean(clip: &Clip) -> bool {
     clip.has_own_voice() && clip.voice_care().is_cleaned()
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Сколько раз этот поток обошёл ради этого документ. Проверкам: под каждым кадром обходить его нельзя.
+    pub static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Всё, что велено вычистить в документе. Первым идёт то, что ближе к моменту `near`: его услышат раньше. Последними — голоса внутри графики, которую открытый
 /// монтаж не показывает: её могут как раз править.
 pub fn voices_to_clean(document: &Project, near: Time) -> Vec<VoiceToClean> {
+    #[cfg(any(test, feature = "test-support"))]
+    SEARCHES.with(|searches| searches.set(searches.get() + 1));
     // Почти всегда чистить нечего, и узнают об этом сразу.
     if !document.clips_everywhere().any(is_to_clean) {
         return Vec::new();

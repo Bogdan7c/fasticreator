@@ -9,6 +9,7 @@ use super::{
 use crate::{
     decode::audio::{AudioReader, AudioShape},
     error::{EngineError, Result},
+    fingerprint::SeenFile,
     time::MediaTime,
     timeline::{PlaybackSpeed, VoiceFile, VoiceNeed},
 };
@@ -36,6 +37,8 @@ pub fn is_clean(voice: &VoiceFile, minute: u64) -> bool {
 #[must_use = "минута пропадёт, если не положить её на полку"]
 pub struct CleanMinute {
     voice: VoiceFile,
+    /// Файл, каким его читали.
+    file: SeenFile,
     piece: Piece,
     clean: CleanPiece,
 }
@@ -48,19 +51,22 @@ pub fn clean_minute(
     watch: &mut dyn FnMut(f32) -> bool,
 ) -> Result<CleanMinute> {
     let piece = Piece(minute);
+    let file = SeenFile::of(&voice.source)?;
     let clean = clean_piece(neural, voice, piece, watch)?;
     let voice = voice.clone();
     Ok(CleanMinute {
         voice,
+        file,
         piece,
         clean,
     })
 }
 
 impl CleanMinute {
-    /// Кладёт минуту на полку. `shelf_limit` — сколько байт на диске может занимать чистый звук.
+    /// Кладёт минуту на полку. `shelf_limit` — сколько байт на диске может занимать чистый звук. Файл тем временем заменили — отказ: голос в минуте прежний.
     pub fn keep(self, shelf_limit: u64) -> Result<()> {
-        let folder = VoiceFolder::of(&self.voice)?;
+        self.file.check()?;
+        let folder = VoiceFolder::seen(&self.file, &self.voice);
         folder.claim()?;
         folder.write(self.piece, &self.clean)?;
         if let Err(error) = shelf::tidy(self.voice.shelf.folder(), shelf_limit) {
@@ -96,9 +102,10 @@ pub fn clean_now(
             progress((done as f32 + share) / count);
             !cancel.load(Ordering::Relaxed)
         };
-        let folder = VoiceFolder::of(voice)?;
+        let file = SeenFile::of(&voice.source)?;
         let clean = clean_piece(neural, voice, piece, &mut watch)?;
-        folder.write(piece, &clean)?;
+        file.check()?;
+        VoiceFolder::seen(&file, voice).write(piece, &clean)?;
     }
     Ok(())
 }

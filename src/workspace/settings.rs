@@ -267,7 +267,7 @@ described! {
         /// Готовые форматы кадра и зоны площадок.
         #[setting(section::<FrameFormatSettings>())]
         pub frame_formats: FrameFormatSettings,
-        /// Как часто, в миллисекундах, смотреть, не сменились ли файлы рисунков и таблиц. Перемена видна через два взгляда.
+        /// Как часто, в миллисекундах, смотреть на диск: не сменились ли файлы рисунков и таблиц (перемена видна через два взгляда) и сколько занято, пока открыта страница «Storage».
         #[setting(choice().named("files.check_milliseconds").within(Self::FILES_CHECKED))]
         pub files_checked_milliseconds: u32,
         /// Ввоз рисунков SVG.
@@ -446,6 +446,7 @@ impl WorkspaceSettings {
                 searching: self.tracking.searching(),
                 cutting: self.object_masks.cutting(self.tracking.model.as_deref()),
                 shelf_limit: self.storage.limit(),
+                files_checked_every: self.files_checked_every(),
             },
         }
     }

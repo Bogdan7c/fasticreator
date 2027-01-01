@@ -42,7 +42,7 @@ pub use creative::{
 // Отдаём наружу то, что переносят из библиотеки на таймлайн.
 pub use drag::DraggedMaterial;
 // Отдаём наружу очередь импорта и её строку.
-pub use import::{ImportId, ImportJob, ImportQueue};
+pub use import::{ImportId, ImportJob, ImportPurpose, ImportQueue};
 // Отдаём наружу запрос показа: панель хранит его в состоянии интерфейса.
 pub use query::{CardFilter, CardSort, CardView, LibraryQuery};
 // Отдаём наружу вкладки и подразделы панели.

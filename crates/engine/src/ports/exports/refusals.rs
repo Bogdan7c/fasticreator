@@ -117,6 +117,10 @@ pub(super) fn not_written(reason: &HelperFailure) -> Refusal {
                     | EngineRefusal::NotCovered {
                         number: Some(number),
                         ..
+                    }
+                    | EngineRefusal::NotSteadied {
+                        number: Some(number),
+                        ..
                     },
                 ) => failed.with("clip", ClipId::from_value(*number).name()),
                 _ => failed,
