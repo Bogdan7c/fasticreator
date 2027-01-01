@@ -5,6 +5,7 @@ use crate::{
     config::AppConfig,
     session::door::DoorQuestion,
     theme::{fonts, shape::CONTROL_RADIUS},
+    ui::variants::name_of,
     widgets::{
         button::{ButtonLook, labelled_button},
         control::Availability,
@@ -12,6 +13,7 @@ use crate::{
 };
 use egui::{Align2, Area, Frame, Id, Margin, Order, Stroke, Ui, Vec2};
 use kernel::Answer;
+use protocol::Variant;
 use std::time::Duration;
 
 const FROM_TOP: f32 = 54.0;
@@ -22,6 +24,7 @@ pub fn show(
     ui: &mut Ui,
     config: &AppConfig,
     questions: &[DoorQuestion],
+    variants: &[Variant],
     allow_for: Duration,
 ) -> Option<(protocol::QuestionId, Answer)> {
     let asked = questions.first()?;
@@ -44,12 +47,20 @@ pub fn show(
             .inner_margin(Margin::same(12));
         frame.show(ui, |ui| {
             ui.set_max_width(WIDTH);
-            let title = format!("{} {}", asked.name, words::wish(&asked.question));
+            let branch = variants
+                .iter()
+                .find(|own| Some(own.id) == asked.question.variant);
+            let wish = words::wish(&asked.question, branch.map(name_of));
+            let title = format!("{} {wish}", asked.name);
             ui.label(fonts::strong(&title, 13.0, theme.text_primary));
             // Разовое согласие достаётся только этому делу, поэтому называют и его, а не одно лишь право.
             let action = asked.question.action.as_deref();
             if let Some(wanted) = action.and_then(words::wanted) {
                 ui.colored_label(theme.text_secondary, format!("To {wanted}"));
+            }
+            let minutes = allow_for.as_secs() / 60;
+            if let Some(more) = words::consent(&asked.question, minutes) {
+                ui.colored_label(theme.text_secondary, more);
             }
             let left = Duration::from_millis(asked.question.expires_in_ms).as_secs();
             let more = match questions.len() - 1 {
@@ -66,7 +77,6 @@ pub fn show(
                 if button("Allow once", ButtonLook::Contrast) {
                     answer = Some(Answer::Once);
                 }
-                let minutes = allow_for.as_secs() / 60;
                 if button(&format!("Allow for {minutes} min"), ButtonLook::Raised) {
                     answer = Some(Answer::For(allow_for));
                 }

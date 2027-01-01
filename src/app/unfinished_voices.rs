@@ -1,7 +1,7 @@
 //! Записи голоса, которые никто не дописал: программа упала, систему выключили или диск не дал закончить.
 //!
-//! Ищет и чинит их служба ([`unfinished`](crate::session::services::media::unfinished)), а окно спрашивает человека: сказанное второй раз не скажешь, но и класть в проект то, о чём
-//! не просили, нельзя. Ищут при запуске и когда открыли проект из другой папки.
+//! Ищет, чинит и убирает их служба ([`unfinished`](crate::session::services::media::unfinished)), а окно спрашивает человека: сказанное второй раз не скажешь, но и класть в проект то, о
+//! чём не просили, нельзя. Ищут при запуске, когда открыли проект из другой папки и когда из записи не вышло дубля.
 use super::{
     EditorApp,
     asked_works::{AskedFor, Ending},
@@ -9,29 +9,44 @@ use super::{
 use crate::{
     engine::recorder::folders_for,
     session::services::media::unfinished::{
-        FIND, FindInput, FoundVoice, RESTORE, RestoreInput, found_in, restored_in,
+        DISCARD, FIND, FindInput, FoundVoice, RESTORE, VoiceFile, found_in, restored_in,
     },
     ui::{
-        confirm::{self, UnfinishedAnswer},
+        confirm::{self, UnfinishedAnswer, UnwantedAnswer},
         notices,
     },
 };
 use protocol::JobState;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+/// Какой вопрос на экране.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Asking {
+    /// Никакого: они ждут, пока освободится место.
+    #[default]
+    Nothing,
+    WhatToDo,
+    /// Точно ли убрать.
+    WhetherToDiscard,
+}
 
 #[derive(Debug, Default)]
 pub(super) struct UnfinishedVoices {
     found: Vec<FoundVoice>,
-    /// Вопрос уже на экране.
-    is_shown: bool,
+    asking: Asking,
     /// Где уже искали: вопрос о папке задают один раз за запуск.
     looked_in: Vec<PathBuf>,
+    /// О чём ответили «потом»: до следующего запуска не переспрашивают.
+    put_off: BTreeSet<String>,
 }
 
 impl UnfinishedVoices {
     /// Занят ли человек этим вопросом.
-    pub(super) const fn is_asked(&self) -> bool {
-        self.is_shown && !self.found.is_empty()
+    pub(super) fn is_asked(&self) -> bool {
+        self.asking != Asking::Nothing && !self.found.is_empty()
     }
 }
 
@@ -58,43 +73,89 @@ impl EditorApp {
         self.ask_work(FIND, &input, AskedFor::UnfinishedVoices);
     }
 
+    /// Из записи не вышло дубля, а сказанное лежит на диске. Предлагают его сразу: до следующего запуска о нём забыли бы.
+    pub(super) fn offer_what_is_left(&mut self, left: &[PathBuf]) {
+        let folders: BTreeSet<&Path> = left.iter().filter_map(|own| own.parent()).collect();
+        let known = &mut self.unfinished_voices.looked_in;
+        known.retain(|own| !folders.contains(own.as_path()));
+    }
+
     /// Поиск кончился. Не вышло — человек о нём и не просил: причина остаётся в журнале, а в следующий запуск поищут снова.
     pub(super) fn end_voice_search(&mut self, ending: Ending) {
-        match ending.state {
-            JobState::Done { result } => self
-                .unfinished_voices
-                .found
-                .extend(found_in(result.as_ref())),
-            state => eprintln!("Незаконченных записей голоса не искали: {state:?}"),
+        let JobState::Done { result } = ending.state else {
+            return eprintln!("Незаконченных записей голоса не искали: {:?}", ending.state);
+        };
+        let UnfinishedVoices { found, put_off, .. } = &mut self.unfinished_voices;
+        let new = found_in(result.as_ref()).into_iter();
+        let new = new.filter(|own| !put_off.contains(&own.file));
+        for own in new {
+            if found.iter().all(|known| known.file != own.file) {
+                found.push(own);
+            }
         }
     }
 
     pub(super) fn show_unfinished_voices(&mut self, ui: &mut egui::Ui) {
-        let is_covered = !self.unfinished_voices.is_shown && self.modal_blocks_editor_input();
+        let own = &mut self.unfinished_voices;
+        let is_waiting = own.asking == Asking::Nothing;
         // Говорящего не перебивают: вопрос забрал бы клавиши, и запись на нём кончилась бы.
-        if self.unfinished_voices.found.is_empty() || is_covered || self.voice.is_some() {
+        if own.found.is_empty() || self.voice.is_some() {
             return;
         }
-        self.unfinished_voices.is_shown = true;
-        let text = notices::unfinished_voices_text(&self.unfinished_voices.found);
+        if is_waiting && self.modal_blocks_editor_input() {
+            return;
+        }
+        if is_waiting {
+            self.unfinished_voices.asking = Asking::WhatToDo;
+        }
+        let found = &self.unfinished_voices.found;
+        if self.unfinished_voices.asking == Asking::WhetherToDiscard {
+            let text = notices::unwanted_voices_text(found);
+            if let Some(answer) = confirm::show_unwanted_voices(ui, &self.config, &text) {
+                self.answer_unwanted_voices(answer);
+            }
+            return;
+        }
+        let text = notices::unfinished_voices_text(found);
         if let Some(answer) = confirm::show_unfinished_voices(ui, &self.config, &text) {
             self.answer_unfinished_voices(answer);
         }
     }
 
-    pub(super) fn answer_unfinished_voices(&mut self, answer: UnfinishedAnswer) {
-        self.unfinished_voices.is_shown = false;
-        let found = std::mem::take(&mut self.unfinished_voices.found);
+    fn answer_unfinished_voices(&mut self, answer: UnfinishedAnswer) {
+        if answer == UnfinishedAnswer::Discard {
+            self.unfinished_voices.asking = Asking::WhetherToDiscard;
+            return;
+        }
+        let found = self.take_unfinished_voices();
+        if answer == UnfinishedAnswer::Later {
+            // Файлы остаются, где лежат, и в следующий запуск о них спросят снова.
+            let put_off = found.into_iter().map(|own| own.file);
+            self.unfinished_voices.put_off.extend(put_off);
+            return;
+        }
+        for own in found {
+            let input = VoiceFile::of(own.file);
+            self.ask_work(RESTORE, &input, AskedFor::RestoredVoice);
+        }
+    }
+
+    fn answer_unwanted_voices(&mut self, answer: UnwantedAnswer) {
         match answer {
-            UnfinishedAnswer::Restore => {
-                for own in found {
-                    let input = RestoreInput::of(own.file);
-                    self.ask_work(RESTORE, &input, AskedFor::RestoredVoice);
+            UnwantedAnswer::Keep => self.unfinished_voices.asking = Asking::WhatToDo,
+            UnwantedAnswer::ToTrash => {
+                for own in self.take_unfinished_voices() {
+                    let input = VoiceFile::of(own.file);
+                    self.ask_work(DISCARD, &input, AskedFor::DiscardedVoice);
                 }
             }
-            // Файлы остаются, где лежат, и в следующий запуск о них спросят снова.
-            UnfinishedAnswer::Later => {}
         }
+    }
+
+    /// Вопрос решён.
+    fn take_unfinished_voices(&mut self) -> Vec<FoundVoice> {
+        self.unfinished_voices.asking = Asking::Nothing;
+        std::mem::take(&mut self.unfinished_voices.found)
     }
 
     /// Запись снова обычная: она ложится в библиотеку открытого проекта, а на монтаж её ставит человек.
@@ -109,5 +170,12 @@ impl EditorApp {
         let file = PathBuf::from(file);
         self.state.notify(notices::voice_restored(&file));
         self.import_files(&[file]);
+    }
+
+    pub(super) fn end_voice_discarding(&mut self, ending: &Ending) {
+        self.state.notify(match &ending.state {
+            JobState::Done { .. } => notices::VOICE_IN_TRASH,
+            _ => notices::VOICE_NOT_IN_TRASH,
+        });
     }
 }

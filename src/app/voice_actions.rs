@@ -53,6 +53,7 @@ impl EditorApp {
         self.voice_end = None;
         let settings = self.workspace.settings().voice;
         let rate = self.controller.document().settings().frame_rate();
+        let cutoff = by.cutoff(self.controller.host());
         let begun = VoiceStart {
             project: self.controller.project_turn(),
             seat: self.controller.seat(),
@@ -61,10 +62,11 @@ impl EditorApp {
             asked: self.turn_of_request(),
             countdown: settings.countdown(),
         };
-        let run = self.microphone.start(VoiceOrder {
+        let order = VoiceOrder {
             folders,
             rules: settings.rules(),
-        });
+        };
+        let run = self.microphone.start(order, cutoff);
         let voice = VoiceRecording::new(run, begun);
         self.state.voice = Some(voice.view());
         self.voice = Some(voice);
@@ -95,9 +97,8 @@ impl EditorApp {
 
     /// Отсчёт прервали: сказано ещё ничего не было, файл не нужен.
     fn cancel_voice_recording(&mut self) {
-        self.state.voice = None;
-        if let Some(voice) = self.voice.take() {
-            voice.abandon();
+        if let Some(voice) = self.end_voice_recording() {
+            self.let_voice_go(voice);
         }
         self.voice_end = Some(VoiceRecordingEnd::Cancelled);
         self.state.notify(notices::RECORDING_CANCELLED);

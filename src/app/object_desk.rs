@@ -8,11 +8,17 @@ use crate::{
     engine::{cutouts::hint_of, object_finding::ObjectFinding, to_media_time},
     model::{
         ids::{ClipId, MaskId},
-        mask::{Mask, MaskObject, MaskOwner, MaskTemplate, MaskVector, ObjectClue, ObjectEdge},
-        project::{Clip, MaskEdit, PictureSpot},
+        mask::{Mask, MaskObject, MaskOwner},
+        project::{Clip, PictureSpot},
         time::Time,
     },
-    session::{services::objects::masks::cutting::Cutting, works::KnownModels},
+    session::{
+        services::objects::masks::{
+            cutting::Cutting,
+            showing::{self, NotRefined, ShownFor, clue_at, frame_between, refined},
+        },
+        works::KnownModels,
+    },
     state::{
         object_search::{FoundObject, ObjectsHere, PickedObject, Pointing},
         surface_search::SurfacePhase,
@@ -253,7 +259,7 @@ impl EditorApp {
         {
             return;
         }
-        let Some(place) = spot.share_at(hand.at) else {
+        let Some(clue) = clue_at(spot, hand.at, hand.side) else {
             // Рука мимо картинки: спрашивать не о чем.
             self.state.mask_tool.search.answer(Some(ObjectsHere {
                 asked: hand,
@@ -262,34 +268,18 @@ impl EditorApp {
             }));
             return;
         };
-        let clue = ObjectClue {
-            at: place,
-            side: hand.side,
-        };
         let object = match &target.kind {
-            TargetKind::New(_) => MaskObject {
-                shown_at: spot.moment,
-                frame: None,
-                clues: vec![clue],
-                reading: None,
-                edge: ObjectEdge::default(),
-                fixes: Vec::new(),
-            },
+            TargetKind::New(_) => showing::shown(spot, None, vec![clue]),
             TargetKind::Known(mask) => {
                 let Some(known) = mask.object() else {
                     return;
                 };
-                if !self.is_same_frame(known.shown_at, spot.moment) {
-                    self.refuse_pointing(OTHER_FRAME);
-                    return;
+                let rate = self.controller.document().settings().frame_rate();
+                match refined(known, (spot, rate), [clue]) {
+                    Ok(object) => object,
+                    Err(NotRefined::OtherFrame) => return self.refuse_pointing(OTHER_FRAME),
+                    Err(NotRefined::FixedByHand) => return self.refuse_pointing(FIXED_BY_HAND),
                 }
-                if known.is_shown_frame_fixed() {
-                    self.refuse_pointing(FIXED_BY_HAND);
-                    return;
-                }
-                let mut object = known.clone();
-                object.clues.push(clue);
-                object
             }
         };
         if let Some(hint) = hint_of(&object) {
@@ -310,12 +300,6 @@ impl EditorApp {
         if search.take_picked().is_some() {
             self.state.notify(reason);
         }
-    }
-
-    fn is_same_frame(&self, a: Time, b: Time) -> bool {
-        let rate = self.controller.document().settings().frame_rate();
-        let apart = (a.ticks() - b.ticks()).abs();
-        apart < rate.frame_duration().ticks()
     }
 
     fn show_found(&mut self, spot: &PictureSpot) {
@@ -369,35 +353,28 @@ impl EditorApp {
                 object.reading = reading.or(object.reading);
                 Some(object)
             }
-            (PickedObject::Box(from, to), _) => boxed(spot, from, to),
+            (PickedObject::Box(from, to), _) => {
+                let frame = frame_between(spot, from, to);
+                frame.map(|frame| showing::shown(spot, Some(frame), Vec::new()))
+            }
             _ => None,
         };
         let Some(object) = object else {
             self.state.notify(NOTHING_HERE);
             return;
         };
-        let edit = match &target.kind {
+        let whose = match &target.kind {
             TargetKind::New(owner) => {
-                let document = self.controller.document();
-                let stack = document
-                    .clip(target.clip)
-                    .and_then(|clip| clip.masks_of(*owner));
-                let template = MaskTemplate::cut_out(object);
-                let template = match stack {
-                    Some(stack) => template.joining(stack),
-                    None => template,
-                };
                 self.state.mask_tool.close();
-                MaskEdit::Add {
-                    owner: *owner,
-                    template,
-                }
+                ShownFor::New(*owner)
             }
-            TargetKind::Known(mask) => MaskEdit::Object {
-                mask: mask.id(),
-                object,
-            },
+            TargetKind::Known(mask) => ShownFor::Known(mask.id()),
         };
+        // Клип, на котором показывали, на месте: ради него кадр и разглядывали.
+        let Some(shown) = self.controller.document().clip(target.clip) else {
+            return;
+        };
+        let edit = whose.edit(shown, object);
         self.objects.asked = None;
         let clip = target.clip;
         let command = EditorCommand::EditClipMask { clip, edit };
@@ -415,26 +392,6 @@ struct Target {
 enum TargetKind {
     New(MaskOwner),
     Known(Box<Mask>),
-}
-
-/// Предмет в протянутой рамке. `None` — она мимо картинки.
-fn boxed(spot: &PictureSpot, from: MaskVector, to: MaskVector) -> Option<MaskObject> {
-    let [a, b] = [from, to].map(|corner| spot.share_near(corner));
-    let frame = [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[0].max(b[0]),
-        a[1].max(b[1]),
-    ];
-    let is_visible = frame[2] - frame[0] > 0.0 && frame[3] - frame[1] > 0.0;
-    is_visible.then(|| MaskObject {
-        shown_at: spot.moment,
-        frame: Some(frame),
-        clues: Vec::new(),
-        reading: None,
-        edge: ObjectEdge::default(),
-        fixes: Vec::new(),
-    })
 }
 
 /// Найденный предмет на кадре проекта: линия вокруг него и заливка полосками по строкам клеток.

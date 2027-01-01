@@ -23,6 +23,19 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::CLIP_NOT_STEADIED => {
             "Stabilization is off for this clip, so there is nothing to study. Turn it on first."
         }
+        reasons::TRACKING_NOTHING_HERE => {
+            "There is nothing to follow at this point of the picture."
+        }
+        reasons::MASKS_NOTHING_HERE => "There is nothing to cut out at this place of the picture.",
+        reasons::MASKS_OTHER_FRAME => {
+            "The object was picked on another frame. Show the change there."
+        }
+        reasons::MASKS_FIXED_BY_HAND => {
+            "This frame is fixed by hand, so points do not change it. Use the brush."
+        }
+        reasons::TRACKING_SURFACES_ABSENT => {
+            "The network that sees flat surfaces is gone from this computer. Download it again."
+        }
         reasons::COLOR_NO_SHOT => "There is no clip with a picture under the playhead.",
         reasons::COLOR_NOTHING_TO_MATCH => "One of the frames is empty, there is nothing to match.",
         reasons::MASKS_MODEL_ABSENT => {
@@ -49,6 +62,11 @@ mod tests {
             reasons::TRACKING_NOTHING_TO_COVER,
             reasons::MASKS_NOT_SHOWN,
             reasons::CLIP_NOT_STEADIED,
+            reasons::TRACKING_NOTHING_HERE,
+            reasons::MASKS_NOTHING_HERE,
+            reasons::MASKS_OTHER_FRAME,
+            reasons::MASKS_FIXED_BY_HAND,
+            reasons::TRACKING_SURFACES_ABSENT,
             reasons::COLOR_NO_SHOT,
             reasons::COLOR_NOTHING_TO_MATCH,
             reasons::MASKS_MODEL_ABSENT,

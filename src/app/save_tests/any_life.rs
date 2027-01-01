@@ -19,7 +19,7 @@ mod seats;
 
 use super::{foreign::last_event, *};
 use crate::{
-    app::{Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_of},
+    app::{Farewell, UnsavedAnswer, random_edits_tests::Dice, variant_panel_tests::neighbour_within},
     model::project::Project,
     project_file::{FilePrint, FileTrouble, OwnFile, WriteError},
     session::project::SafePlaces,
@@ -203,7 +203,7 @@ impl Life {
         let (disk, hand) = (Disk::default(), Hand::default());
         let (copies, places) = CopiesDisk::under(&folder, has_more_places);
         let mut app = window(&folder, &places, &disk, &hand);
-        let neighbour = neighbour_of(&mut app);
+        let neighbour = neighbour_within(&mut app, &[folder.path()]);
         let open = open_in(&app);
         let mut ledger = Ledger::default();
         let mut life = Self {
@@ -483,7 +483,7 @@ impl Life {
     fn launches(&mut self) {
         (self.copies, self.places) = CopiesDisk::under(&self.folder, self.has_more_places);
         self.app = window(&self.folder, &self.places, &self.disk, &self.hand);
-        self.neighbour = neighbour_of(&mut self.app);
+        self.neighbour = neighbour_within(&mut self.app, &[self.folder.path()]);
         self.context = Context::default();
         self.open = open_in(&self.app);
         self.ledger.is_open(&self.open);

@@ -3,9 +3,9 @@
 //! Ищет служба [`tracking.object.search`](crate::session::services::objects::search), а плохой кусок известного пути —
 //! [`tracking.object.repair`](crate::session::services::objects::repair): о починке говорит [`tracking_repair`](super::tracking_repair), а ждут обеих здесь. До конца поиска документ ничего не знает, а путь, который растёт на глазах, окно
 //! берёт из её памяти.
-use super::EditorApp;
+use super::{EditorApp, aim_desk::WAS_CUT};
 use crate::{
-    editor::{DocumentChange, DocumentRevision},
+    editor::DocumentChange,
     engine::object_tracking::Sought,
     model::{
         ids::ClipId,
@@ -20,8 +20,9 @@ use crate::{
         services::objects::{
             repair::{REPAIR, RepairInput},
             search::{self, Followed, SEARCH, SearchInput, Subject},
+            uncut::Uncut,
         },
-        works::Ticket,
+        works::{PriorEdit, Ticket},
     },
     state::{
         client_view::Seat,
@@ -51,12 +52,21 @@ pub(super) struct Quest {
     pub(super) called: Subject,
     /// Углы поверхности на картинке файла, если предмет выбрали щелчком по ней.
     pub(super) surface: Option<Corners>,
-    /// Версия броска на картинку, частью которого станет найденное: отменятся они вместе. `None` — предмет ищут сам по себе.
-    pub(super) dropped_at: Option<DocumentRevision>,
+    /// Бросок на картинку, частью которого станет найденное: отменятся они вместе. `None` — предмет ищут сам по себе.
+    pub(super) sake: Option<Sake>,
     /// Что делать привязанному, пока предмета не видно.
     pub(super) when_hidden: WhenHidden,
     /// На каком ходу выбора обвели.
     pub(super) asked: ChoiceTurn,
+}
+
+/// Бросок, ради которого ищут.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Sake {
+    /// Правка, к которой допишут путь.
+    pub(super) completes: Option<PriorEdit>,
+    /// Каким был брошенный клип: разрежут — путь ему не доедет.
+    pub(super) uncut: Option<Uncut>,
 }
 
 /// Чего ждут.
@@ -259,7 +269,7 @@ impl EditorApp {
             place,
             called: Subject::Object,
             surface: None,
-            dropped_at: None,
+            sake: None,
             when_hidden: WhenHidden::default(),
             asked: self.turn_of_request(),
         });
@@ -284,8 +294,7 @@ impl EditorApp {
         let footage = source.map(MediaSource::content_key);
         let seat = quest.seen_from;
         let place = (seat.variant, seat.place);
-        let completes = quest.dropped_at;
-        let completes = completes.and_then(|since| self.controller.own_edit(since));
+        let completes = quest.sake.and_then(|own| own.completes);
         let followed = quest.subject.follower().map(|who| Followed {
             who,
             at: quest.at,
@@ -301,6 +310,55 @@ impl EditorApp {
             own.footage = footage;
         }
         true
+    }
+
+    /// Путь брошенного уже ищут: просили о нём вместе с самим броском. Дальше за поиском смотрят здесь.
+    pub(super) fn await_path(
+        &mut self,
+        search: &SearchInput,
+        work: Ticket,
+        (seen_from, asked, uncut): (Seat, ChoiceTurn, Option<Uncut>),
+    ) {
+        let Ok(document) = self.controller.read_near(seen_from) else {
+            return;
+        };
+        let read = search.read_in(&document, self.controller.knowledge());
+        let Some((read, followed)) = read.and_then(|read| Some((read, read.followed?))) else {
+            return;
+        };
+        let knowledge = self.controller.knowledge();
+        let spots = document.pictures_shown(followed.at, knowledge);
+        let host = spots
+            .iter()
+            .find(|spot| spot.source == read.sought.source && spot.clip != followed.who.clip());
+        let quest = Quest {
+            subject: TrackFor::Follower(followed.who),
+            seen_from,
+            at: followed.at,
+            place: TrackPlace {
+                clip: host.map_or(followed.who.clip(), |spot| spot.clip),
+                source: read.sought.source,
+                drawn_at: read.sought.drawn_at,
+                outline: read.sought.outline,
+                span: read.sought.span,
+            },
+            called: read.subject,
+            surface: read.surface,
+            sake: Some(Sake {
+                completes: followed.completes,
+                uncut,
+            }),
+            when_hidden: followed.when_hidden,
+            asked,
+        };
+        let source = document.media_source(read.sought.source);
+        let footage = source.map(MediaSource::content_key);
+        let number = self.searches.next_number();
+        self.await_search(number, work, Wish::Find(quest), None);
+        if let Some(own) = self.searches.awaited.last_mut() {
+            own.footage = footage;
+        }
+        self.show_searches();
     }
 
     /// Дальше за этой работой смотрят здесь. `path` — что показывать, пока ничего не нашли.
@@ -333,6 +391,11 @@ impl EditorApp {
         let Ok(document) = self.controller.read_near(quest.seen_from) else {
             return;
         };
+        let uncut = quest.sake.and_then(|own| own.uncut);
+        if uncut.is_some_and(|own| own.is_cut(&document)) {
+            self.state.notify(WAS_CUT);
+            return;
+        }
         let source = document.media_source(quest.place.source);
         let Some(source) = source.filter(|_| quest.is_needed(&document)) else {
             return;
@@ -540,7 +603,7 @@ fn is_other_video(refusal: &Refusal) -> bool {
 impl Quest {
     /// Ищут ради того, что бросили на картинку, а не сам по себе предмет.
     const fn is_drop(&self) -> bool {
-        self.dropped_at.is_some()
+        self.sake.is_some()
     }
 
     /// Есть ли ещё, где искать и ради чего.

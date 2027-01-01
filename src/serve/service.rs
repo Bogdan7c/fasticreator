@@ -35,7 +35,7 @@ use crate::{
         screen::NoScreen,
         services::{
             ahead::{Ahead, Makers},
-            media::{Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
+            media::{Bin, Ear, Means, Media, clean_voices::Cleaner, voice::by_network},
             objects::{ObjectMeans, Objects},
         },
         window::NoWindow,
@@ -113,6 +113,8 @@ pub(super) struct Hands {
     pub cleaner: Cleaner,
     /// Кто слушает речь.
     pub ear: Ear,
+    /// Корзина системы.
+    pub bin: Bin,
     /// Кеш, на полки которого службы кладут готовое.
     pub cache: CacheCare,
     /// Чем службы ищут предметы.
@@ -134,6 +136,7 @@ impl Service {
             makers: Makers::of_helpers(),
             cleaner: by_network(),
             ear: Arc::new(Hearing::default()),
+            bin: Arc::new(crate::desktop::move_to_trash),
             objects: ObjectMeans::default(),
             cache,
         };
@@ -158,6 +161,7 @@ impl Service {
             makers,
             cleaner,
             ear,
+            bin,
             cache,
             objects,
         } = hands;
@@ -222,6 +226,7 @@ impl Service {
                     cache,
                     cleaner,
                     ear,
+                    bin,
                 },
                 &afresh,
             ),

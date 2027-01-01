@@ -8,6 +8,8 @@ mod handover;
 mod mixing;
 #[path = "pace_tests.rs"]
 mod pace;
+#[path = "rewritten_tests.rs"]
+mod rewritten;
 
 const RATE: usize = 48_000;
 /// Столько отсчётов лимитер уже прочитал вперёд: правка слышна сразу после них.

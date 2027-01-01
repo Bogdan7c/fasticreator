@@ -4,7 +4,7 @@ use document::{
     editor::DocumentChange,
     model::{
         difference::{DocumentObject, ObjectChange, Property, Touched as ModelTouched},
-        ids::{ClipId, CompoundId},
+        ids::{ClipId, CompoundId, MediaId},
         project::{Clip, FoldedPicture, LostOnUnfold, Place as ModelPlace, Project, SequenceId},
     },
 };
@@ -204,9 +204,32 @@ pub(crate) fn touched_name(touched: ModelTouched, variant: VariantId) -> Touched
 /// Чем один снимок отличается от другого.
 pub fn touched_between(before: &Project, after: &Project, variant: VariantId) -> Vec<Touched> {
     let touched = after.touched_since(before).into_iter();
-    touched
+    let mut touched: Vec<_> = touched
         .map(|touched| touched_name(touched, variant))
-        .collect()
+        .collect();
+    for media in after.files_rewritten_since(before) {
+        note_rewritten(&mut touched, media, variant);
+    }
+    touched
+}
+
+/// Файл под прежним путём другой, а проект с виду прежний: в отличиях документа этого нет, а посчитанное по файлу устарело.
+fn note_rewritten(touched: &mut Vec<Touched>, media: MediaId, variant: VariantId) {
+    let object = DocumentObject::Media(media);
+    let path = property_path(object, Property::Field("revision"));
+    let object = object_name(object);
+    match touched.iter_mut().find(|own| own.object == object) {
+        Some(own) if own.change == Change::Changed && !own.properties.contains(&path) => {
+            own.properties.push(path);
+        }
+        Some(_) => {}
+        None => touched.push(Touched {
+            object,
+            place: place_name(ModelPlace::MAIN, variant),
+            change: Change::Changed,
+            properties: vec![path],
+        }),
+    }
 }
 
 /// Всё, что появилось в проекте после одной команды, главное — первым.

@@ -13,6 +13,7 @@
 //! | [`known_frames`] | Последний такой план и то, что известно о цене кадров |
 //! | [`known_physics`] | Какая физика монтажа на экране уже лежит файлом |
 //! | [`planned`] | Поток планов: общее у всех |
+pub mod edges;
 pub mod footage;
 pub mod frames;
 pub mod known_footage;

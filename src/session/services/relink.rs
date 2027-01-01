@@ -169,7 +169,15 @@ impl Craft for Relink {
                 // Клипов за это время могло прибавиться: хватать должно нынешним.
                 check(document, source, &report)?;
                 let path = path.as_str().to_owned();
+                let is_other = source.asset_path() != Some(path.as_str());
                 batch.take(EditorCommand::RelinkMediaSource { media, path })?;
+                // Вместе с файлом своими становятся и его длина, и размер кадра: прежние говорили о потерянном. Нашёлся он там же, где и был, — сменись он, скажет `media.source.renew`.
+                if is_other {
+                    let found = report.content();
+                    let found = found.map_err(|_| refused(reasons::MEDIA_FILE_UNREADABLE))?;
+                    let found = Some(found);
+                    batch.take(EditorCommand::RenewMediaSource { media, found })?;
+                }
                 Ok(())
             }),
         }))

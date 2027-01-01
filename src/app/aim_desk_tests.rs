@@ -19,6 +19,7 @@ use crate::{
         settings::{FrameAspectPreset, FrameSize},
     },
     state::aim::Target,
+    workspace::{DropPlace, TrackingSettings},
 };
 use egui::{Event, Modifiers, Pos2, Vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -92,6 +93,24 @@ pub(in crate::app) fn drop_tile(window: &mut Window, tile: &str, at: [f32; 2], k
         .harness
         .event(Event::ModifiersChanged(Modifiers::NONE));
     window.settle();
+    let is_slow = window.app().fake_faces.state().is_slow;
+    if !is_slow {
+        wait_for_place(window);
+    }
+}
+
+/// Место брошенному нашли, и путь, если он нужен, уже ищут. Делает это служба в своих потоках, и кадрам окна об этом неизвестно.
+pub(in crate::app) fn wait_for_place(window: &mut Window) {
+    window.wait_until("брошенное устроено", |window| {
+        window.app().aim.is_settled()
+    });
+    window.settle();
+}
+
+/// Лица, которых не могли разглядеть, разглядели.
+pub(in crate::app) fn faces_are_seen(window: &mut Window) {
+    window.app().fake_faces.state().is_slow = false;
+    wait_for_place(window);
 }
 
 pub(in crate::app) fn finish(window: &mut Window) {
@@ -101,6 +120,25 @@ pub(in crate::app) fn finish(window: &mut Window) {
         outcome: Some(Ok(())),
     };
     answer(window, found);
+}
+
+/// Самый ранний из поисков кончился, остальные идут.
+fn finish_first(window: &mut Window) {
+    let before = window.app().state.track_tool.searches.len();
+    ordered(window);
+    {
+        let mut state = window.app().fake_tracker.state();
+        let number = *state.orders.keys().next().expect("ищут");
+        let found = TrackingProgress {
+            sightings: sightings(FRAMES),
+            share: 1.0,
+            outcome: Some(Ok(())),
+        };
+        state.progress.insert(number, found);
+    }
+    window.wait_until("первый поиск кончился", |window| {
+        window.app().state.track_tool.searches.len() < before
+    });
 }
 
 /// Титр, которого не было: в сцене уже лежит «Hello».
@@ -140,7 +178,7 @@ fn a_title_dropped_on_a_face_stands_above_it_and_follows_it_in_one_undo() {
         assert_eq!(order.at, to_media_time(seconds(4.0)));
     }
     button(&mut window, to, false, Modifiers::NONE);
-    window.settle();
+    wait_for_place(&mut window);
     let title = dropped(&window).expect("титр стоит сразу");
     assert_eq!(title.start(), seconds(4.0));
     let place = letters(&window, &title);
@@ -207,7 +245,7 @@ fn shift_lays_the_title_on_a_surface() {
         Some(Target::Surface(_))
     ));
     button(&mut window, to, false, Modifiers::SHIFT);
-    window.settle();
+    wait_for_place(&mut window);
     assert_eq!(order_count(&mut window), 1);
     finish(&mut window);
     let follow = *dropped(&window).unwrap().follow().unwrap();
@@ -229,7 +267,8 @@ fn past_any_target_or_with_alt_it_is_an_ordinary_title_at_that_place() {
             "{seen:?}"
         );
         assert_eq!(order_count(&mut window), 0);
-        assert!(!window.app().is_aiming(), "ждать больше нечего");
+        assert!(!window.app().is_aiming());
+        assert!(window.app().aim.is_settled(), "ждать больше нечего");
         undo(&mut window);
         assert!(dropped(&window).is_none(), "место и титр — одна правка");
     }
@@ -256,8 +295,7 @@ fn a_drop_waits_for_a_slow_answer_and_foreign_edits_keep_their_own_undo() {
         .expect("титр стоит, хотя лиц ещё не нашли")
         .id();
     assert_eq!(order_count(&mut window), 0);
-    window.app().fake_faces.state().is_slow = false;
-    window.settle();
+    faces_are_seen(&mut window);
     assert_eq!(order_count(&mut window), 1);
     // Пока ищут путь, человек правит другое.
     let video = window.video(0);
@@ -316,8 +354,7 @@ fn a_late_answer_belongs_to_the_frame_it_was_asked_about() {
             window.settle();
         };
         go(&mut window, leaves[0]);
-        window.app().fake_faces.state().is_slow = false;
-        window.settle();
+        faces_are_seen(&mut window);
         assert_eq!(order_count(&mut window), 1);
         go(&mut window, leaves[1]);
         finish(&mut window);
@@ -345,6 +382,131 @@ fn an_undone_drop_stops_the_search() {
     assert!(dropped(&window).is_none());
     assert_eq!(order_count(&mut window), 0, "искать больше не для кого");
     assert!(objects(&window).is_empty());
+}
+
+/// Лицо разглядели, и путь его уже ищут, а окно за это время не сделало ни кадра.
+fn sought_without_frames(window: &mut Window) {
+    window.app().fake_faces.state().is_slow = false;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while window.app().fake_tracker.state().orders.is_empty() {
+        assert!(std::time::Instant::now() < until, "путь ждёт кадра окна");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Окно свернули сразу после броска, и кадров у него больше нет. Лицо находят, и путь его ищут всё равно.
+#[test]
+fn a_window_without_frames_does_not_hold_the_path() {
+    let mut window = stage();
+    window.app().fake_faces.state().is_slow = true;
+    drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+    sought_without_frames(&mut window);
+    // Вернулись к окну: титр уже над лицом, и поедет он за ним той же правкой.
+    wait_for_place(&mut window);
+    finish(&mut window);
+    assert!(dropped(&window).unwrap().follow().is_some());
+    undo(&mut window);
+    assert!(dropped(&window).is_none());
+}
+
+/// Титр разрезали, когда место ему уже нашли, а окно об этом ещё не слышало. Сказано об этом и тогда, и путь не ищут.
+#[test]
+fn a_cut_before_the_window_hears_is_noticed_too() {
+    let mut window = stage();
+    window.app().fake_faces.state().is_slow = true;
+    drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+    sought_without_frames(&mut window);
+    Fate::Cut.befalls(&mut window);
+    wait_for_place(&mut window);
+    assert_eq!(order_count(&mut window), 0);
+    assert_eq!(window.app().state.last_notice.as_deref(), Some(WAS_CUT));
+    let titles = window.clips(TrackKind::Text);
+    assert!(titles.iter().all(|clip| clip.follow().is_none()));
+}
+
+/// Ещё не разглядели первое, а бросили второе. Каждое встаёт и едет само по себе.
+#[test]
+fn several_drops_wait_together() {
+    let mut window = stage();
+    window.app().fake_faces.state().is_slow = true;
+    for _ in 0..2 {
+        drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+    }
+    faces_are_seen(&mut window);
+    // Сеть одна, и ищут по очереди, а ждут оба.
+    assert_eq!(window.app().state.track_tool.searches.len(), 2);
+    for _ in 0..2 {
+        finish_first(&mut window);
+    }
+    let titles = window.clips(TrackKind::Text).into_iter();
+    let following = titles.filter(|clip| clip.follow().is_some());
+    assert_eq!(following.count(), 2);
+}
+
+/// Что стало с брошенным титром, пока к нему шли место или путь.
+#[derive(Clone, Copy, Debug)]
+enum Fate {
+    Cut,
+    Trimmed,
+    Deleted,
+}
+
+impl Fate {
+    fn befalls(self, window: &mut Window) {
+        let clip = dropped(window).expect("титр стоит").id();
+        let at = seconds(5.5);
+        let links = LinkPolicy::IgnoreLinks;
+        let command = match self {
+            Self::Cut => EditorCommand::SplitClips {
+                clips: vec![clip],
+                at,
+                links,
+            },
+            Self::Trimmed => EditorCommand::TrimClip {
+                clip,
+                edge: crate::model::project::ClipEdge::End,
+                at,
+            },
+            Self::Deleted => EditorCommand::DeleteClips {
+                clips: vec![clip],
+                gap: crate::model::project::GapPolicy::Keep,
+                links,
+            },
+        };
+        window.app().state.last_notice = None;
+        window
+            .app()
+            .apply_actions(vec![EditorAction::Command(command)]);
+    }
+}
+
+/// Разрезанному титру путь не достаётся, и человеку об этом говорят. Удалённому — тоже, но молча. А подрезанный едет за лицом как ни в чём не бывало.
+#[test]
+fn a_cut_clip_gets_no_path_and_the_person_is_told() {
+    for (fate, is_told, follows) in [
+        (Fate::Cut, true, false),
+        (Fate::Deleted, false, false),
+        (Fate::Trimmed, false, true),
+    ] {
+        for is_found in [false, true] {
+            let mut window = stage();
+            window.app().fake_faces.state().is_slow = !is_found;
+            drop_tile(&mut window, "Title", ON_FACE, Modifiers::NONE);
+            if is_found {
+                assert_eq!(order_count(&mut window), 1);
+            }
+            fate.befalls(&mut window);
+            faces_are_seen(&mut window);
+            assert_eq!(order_count(&mut window), usize::from(follows), "{fate:?}");
+            if follows {
+                finish(&mut window);
+            }
+            let titles = window.clips(TrackKind::Text);
+            assert_eq!(titles.iter().any(|clip| clip.follow().is_some()), follows);
+            let said = window.app().state.last_notice.as_deref() == Some(WAS_CUT);
+            assert_eq!(said, is_told, "{fate:?}, нашли: {is_found}");
+        }
+    }
 }
 
 #[test]
@@ -400,6 +562,7 @@ fn a_picture_covers_the_face_it_is_dropped_on() {
     };
     window.app().state.aim.release(hand);
     window.settle();
+    wait_for_place(&mut window);
     let clip = window.clips(TrackKind::Video);
     let clip = clip.iter().find(|clip| clip.media_source() == Some(photo));
     let style = clip.expect("клип поверх").style().clone();
@@ -432,6 +595,7 @@ fn carried_effects_and_an_empty_hand_do_not_disturb_the_picture() {
     };
     window.app().state.aim.release(hand);
     window.settle();
+    wait_for_place(&mut window);
     let title = dropped(&window).unwrap();
     let kind = title.text_presentation().unwrap().kind();
     assert!(matches!(
@@ -461,6 +625,7 @@ fn the_first_clip_dropped_on_an_empty_picture_starts_the_montage() {
     };
     window.app().state.aim.release(hand);
     window.settle();
+    wait_for_place(&mut window);
     let clips = window.clips(TrackKind::Video);
     let [clip] = clips[..] else {
         panic!("клип один: {}", clips.len())

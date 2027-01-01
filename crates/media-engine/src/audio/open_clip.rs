@@ -1,5 +1,6 @@
 //! Клип, который сейчас звучит: чем он читается, где стоит чтение и каким его слышали.
 use super::{
+    Scene,
     effects::{EffectRun, Fed, Request},
     handover::{Entry, Heard},
     nested::Desk,
@@ -15,6 +16,7 @@ use crate::{
     time::MediaTime,
     timeline::{
         AudioClip, AudioFormat, Material, MediaSegment, Pace, Pitch, PlaybackSpeed, StyleSource,
+        is_among,
     },
 };
 use std::{ops::Range, path::PathBuf, sync::Arc};
@@ -146,6 +148,8 @@ pub(super) struct OpenClip {
     pub(super) heard: Option<Heard>,
     /// Отсчёт монтажа, на котором клип зазвучал посреди волны; пока он нарастает.
     arrived: Option<i64>,
+    /// Файл переписали под прежним именем: читатель держит прежний.
+    is_outdated: bool,
 }
 
 impl OpenClip {
@@ -177,12 +181,52 @@ impl OpenClip {
             effects: EffectRun::default(),
             heard: None,
             arrived: None,
+            is_outdated: false,
         })
     }
 
     /// Годится ли открытый читатель для клипа `clip`.
     pub(super) fn accepts(&self, clip: &AudioClip, format: AudioFormat) -> bool {
-        self.kind == VoiceKind::of(&clip.segment, format) && self.material.accepts(clip)
+        !self.is_outdated
+            && self.kind == VoiceKind::of(&clip.segment, format)
+            && self.material.accepts(clip)
+    }
+
+    /// Эти файлы теперь другие. Открытый из них закроют, когда клип понадобится: до тех пор по прежнему видно, как уйти без щелчка.
+    pub(super) fn forget_files(&mut self, replaced: &[PathBuf]) {
+        let file = match &self.material {
+            OpenMaterial::File(path) => path.as_path(),
+            OpenMaterial::Voice(open) => open.source(),
+            OpenMaterial::Montage(_) | OpenMaterial::Silence => return,
+        };
+        self.is_outdated |= is_among(replaced, file);
+    }
+
+    /// Каким клип слышали, если дальше его обрывают: новый монтаж его не продолжает или файл под ним уже другой.
+    pub(super) fn broken_off(
+        &self,
+        scene: Scene<'_>,
+        height: usize,
+        at: i64,
+    ) -> Option<&AudioClip> {
+        let heard = self.heard.as_ref()?;
+        let is_broken = if self.is_outdated {
+            heard.is_sounding(scene, height, at)
+        } else {
+            heard.breaks_off(scene, height, at)
+        };
+        is_broken.then_some(&heard.clip)
+    }
+
+    /// Ещё несколько отсчётов читают прежний файл, чтобы он стих без щелчка. Ответ — переписан ли он: когда дочитают, об этом надо напомнить ([`Self::leaves`]).
+    pub(super) const fn reads_on(&mut self) -> bool {
+        std::mem::replace(&mut self.is_outdated, false)
+    }
+
+    /// Прежний звук дочитан, и клип начнёт заново.
+    pub(super) fn leaves(&mut self, is_outdated: bool) {
+        self.heard = None;
+        self.is_outdated = is_outdated;
     }
 
     /// Перенимает правки клипа. Ему могли сменить место в исходнике или ход: номер отсчёта тот

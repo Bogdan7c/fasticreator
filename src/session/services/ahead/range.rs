@@ -3,11 +3,13 @@
 //! Рисуют кусками по нескольку секунд. Какими они выйдут, знает разбор монтажа, а он есть только у того, что на экране. Поэтому, если просят о другом, помощнику называют номер куска, и
 //! отпечаток узнаёт он сам.
 use super::{
+    edges::EdgesTally,
     helper::{Helper, Pace},
-    making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
+    making::{Ended, LOOKS_EVERY, Taken, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
     seen_from,
+    told::{edges_total, totals_of_footage},
 };
 use crate::{
     engine::{
@@ -246,7 +248,14 @@ pub(super) fn do_range(
             Some(number) => Some(Waiting::Again(number)),
             None => Asker::of(underway).map(Waiting::New),
         };
-        let kept = which.and_then(|which| postponed.waits(which, request, lack, course.shown));
+        // Проект успели сменить — просьба прежнего в список нового не встаёт.
+        let mut kept = None;
+        if let Some(which) = which {
+            let known = &underway.tools().ahead.known;
+            known.hears_of(underway.project(), |known| {
+                kept = known.postponed.waits(which, request, lack, course.shown);
+            });
+        }
         if let Some(number) = kept {
             answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
             answer.insert(REQUEST.to_owned(), json!(number));
@@ -257,7 +266,14 @@ pub(super) fn do_range(
     Ok(Made::told(answer))
 }
 
-/// Рисует кадры отрезка. Сперва готовит файлы, по которым их рисуют, — тоже только этого отрезка.
+/// По строке на всё, из чего рисуют кадры.
+fn rows_of_files(edges: &EdgesTally, footage: &FootagePlan) -> Vec<Value> {
+    let mut rows = vec![edges_total(edges)];
+    rows.extend(totals_of_footage(footage));
+    rows
+}
+
+/// Рисует кадры отрезка. Сперва готовит края и файлы, по которым их рисуют, — тоже только этого отрезка.
 fn one_course(
     (document, asked): (&Project, &AskedRange),
     begun: Option<Begun>,
@@ -265,7 +281,7 @@ fn one_course(
     say: &dyn Fn(f32),
 ) -> Result<Course, Refusal> {
     let Some(work) = Work::of(document, Some(asked.range), underway)? else {
-        let mut rows = super::told::totals_of_footage(&FootagePlan::default());
+        let mut rows = rows_of_files(&EdgesTally::default(), &FootagePlan::default());
         rows.push(row_of(asked.shelf, &[], 0));
         return Ok(Course {
             rows,
@@ -282,12 +298,14 @@ fn one_course(
         known.frames.asks(asked.version, numbers)
     });
     // Сколько труда в файлах, до плана неизвестно: отдаём им первую половину, а кадрам — вторую. Файлов не нужно — вся полоса достаётся кадрам.
-    let (pieces, _) = work.footage()?;
-    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let lacking = || {
-        let (pieces, plan) = work.footage()?;
-        Ok((pieces, super::told::totals_of_footage(&plan)))
+        let (mut pieces, edges) = work.edges()?;
+        let (improved, footage) = work.footage()?;
+        pieces.extend(improved);
+        Ok((pieces, rows_of_files(&edges, &footage)))
     };
+    let (pieces, _) = lacking()?;
+    let share_of_files = if pieces.is_empty() { 0.0 } else { 0.5 };
     let mut rows = work.one_by_one(&lacking, &mut |share| say(share * share_of_files))?;
     let begun = begun.filter(|begun| begun.version == asked.version);
     let begun = begun.unwrap_or_else(|| Begun {
@@ -295,7 +313,7 @@ fn one_course(
         left: parts.numbers.clone(),
         settled: Vec::new(),
     });
-    let (left, _) = work.footage()?;
+    let (left, _) = lacking()?;
     let Drawn { begun, lack } = if !left.is_empty() && is_cache_full(underway) {
         // Файлам не хватило места, а рисовать по неулучшенным незачем: такие кадры никому не нужны.
         Drawn {
@@ -495,7 +513,8 @@ impl<'a> Parts<'a> {
         let shelf = self.asked.shelf;
         let mut draw = |piece, helper: &mut Helper| {
             let piece = Arc::new(piece);
-            do_one((&piece, way.document), way.pace, helper, underway, say)
+            let how = (way.pace, Taken::Asked);
+            do_one((&piece, way.document), how, helper, underway, say)
         };
         loop {
             let era = underway.tools().ahead.gates.era(shelf.kind());

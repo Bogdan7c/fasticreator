@@ -133,6 +133,21 @@ impl Bench {
     }
 }
 
+/// Открыли другой проект: `physics.kept` не отвечает о падении прежнего, пока окно не показало новый монтаж. Остальные чтения служб проверены разом в
+/// `session/works/tests/switching.rs`.
+#[test]
+fn the_fall_of_the_former_project_is_not_told() {
+    let mut bench = Bench::new();
+    bench.window.wait_until("взгляда на диск", |window| {
+        let known = &window.app().engine_ports.ahead().physics;
+        known.kept.standing().is_some()
+    });
+    let app = bench.window.app();
+    app.replace_document(falling_film(), DocumentOrigin::New);
+    // Ни одного кадра с тех пор: ответить о новом монтаже ещё некому.
+    assert!(!app.engine_ports.ahead().physics.kept.is_asked());
+}
+
 /// Кнопку нажали — файл встал рядом с проектом, и показ берёт физику из него. Проект сохранили под другим именем — физика едет за ним. Убрали — файла нет, и считает снова этот
 /// компьютер.
 #[test]

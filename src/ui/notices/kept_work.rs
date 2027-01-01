@@ -53,13 +53,38 @@ pub const RESTORE_VOICES: &str = "Restore";
 pub const VOICE_NOT_RESTORED: &str =
     "The recording could not be restored. Its file is still in place.";
 
-/// Что нашлось и что будет с этим, если вернуть.
-pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
+pub const DISCARD_VOICES: &str = "Remove\u{2026}";
+pub const UNWANTED_VOICES_TITLE: &str = "Move to the trash?";
+pub const VOICES_TO_TRASH: &str = "Move to trash";
+pub const VOICE_IN_TRASH: &str = "The recording is in the trash.";
+pub const VOICE_NOT_IN_TRASH: &str =
+    "The recording could not be moved to the trash. Its file is still in place.";
+
+fn lengths_of(found: &[FoundVoice]) -> Vec<String> {
     let length = |own: &FoundVoice| {
         let whole = own.seconds.max(0.0) as u64;
         format!("{}:{:02}", whole / 60, whole % 60)
     };
-    let lengths: Vec<_> = found.iter().map(length).collect();
+    found.iter().map(length).collect()
+}
+
+/// Что именно уйдёт в корзину.
+pub fn unwanted_voices_text(found: &[FoundVoice]) -> String {
+    match &lengths_of(found)[..] {
+        [one] => format!(
+            "{one} of sound leaves the recordings folder. It can be taken back from the trash."
+        ),
+        many => format!(
+            "{} recordings leave the recordings folder: {}. They can be taken back from the trash.",
+            many.len(),
+            many.join(", ")
+        ),
+    }
+}
+
+/// Что нашлось и что будет с этим, если вернуть.
+pub fn unfinished_voices_text(found: &[FoundVoice]) -> String {
+    let lengths = lengths_of(found);
     let what = match &lengths[..] {
         [one] => format!("{one} of sound was not saved to the end."),
         many => format!(

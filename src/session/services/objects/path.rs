@@ -51,7 +51,12 @@ pub(super) fn described() -> Telling {
 pub(super) fn read(asked: &ReadingAsked<'_>, known: &KnownPaths) -> Result<Reading, Refusal> {
     let PathInput { job, from } = input::read(asked.input)?;
     let variant = asked.frozen.variant;
-    let seeker = Seeker { job, variant };
+    let project = Some(asked.frozen.project);
+    let seeker = Seeker {
+        job,
+        variant,
+        project,
+    };
     let found = known
         .found_by(seeker, from, POINTS_AT_MOST)
         .ok_or_else(|| {

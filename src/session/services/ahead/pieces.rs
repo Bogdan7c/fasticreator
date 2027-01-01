@@ -17,6 +17,7 @@ use media_engine::{
     detail::DetailLook,
     films::{FilmCoder, FilmFormat, FilmStyle},
     stacks::StackOrder,
+    steady::EdgePart,
     timeline::PixelSize,
 };
 use std::path::Path;
@@ -54,6 +55,8 @@ impl Materials<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
+    /// Края кадров, у которых убирают тряску.
+    Edges(EdgePart, FilmStyle),
     /// Кадры файла: без шума, с деталями или плавные.
     Footage(FootageJob, FilmStyle),
     /// Лёгкая копия файла или замер ради неё.
@@ -67,6 +70,7 @@ impl Piece {
     /// Одно и то же дело узнают по этому имени: что, из чего и как. Место в монтаже в него не входит — правка дела не меняет.
     pub fn key(&self) -> String {
         match self {
+            Self::Edges(part, style) => format!("{part:?}:{style:?}"),
             Self::Footage(job, style) => format!("{job:?}:{style:?}"),
             Self::Proxy(ProxyJob::Weigh { source, .. }) => format!("weigh:{}", source.display()),
             Self::Proxy(job @ ProxyJob::Make { .. }) => format!("{job:?}"),
@@ -79,9 +83,20 @@ impl Piece {
         }
     }
 
+    /// Из какого одного файла его делают. `None` — из монтажа: в имя такого дела приметы файлов входят сами.
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Self::Footage(job, _) => Some(job.source()),
+            Self::Proxy(ProxyJob::Weigh { source, .. }) => Some(source),
+            Self::Proxy(ProxyJob::Make { part, .. }) => Some(&part.source),
+            Self::Frames(_) | Self::UnseenFrames(_) => None,
+        }
+    }
+
     /// Задание помощнику. Кадрам нужен весь монтаж, и отказ — о нём: его не записать.
     pub fn task(&self, from: &Materials<'_>) -> Result<CacheTask, String> {
         Ok(match self {
+            Self::Edges(part, style) => CacheTask::edges(part, *style),
             Self::Footage(job, style) => {
                 let style = *style;
                 match job.clone() {
@@ -133,7 +148,7 @@ impl Piece {
     /// Каким форматом видеокарты это пишут. `None` — ничего не пишут или пишет процессор.
     pub const fn written_by(&self) -> Option<FilmFormat> {
         match self {
-            Self::Footage(_, style) => Some(style.format),
+            Self::Edges(_, style) | Self::Footage(_, style) => Some(style.format),
             Self::Proxy(ProxyJob::Make { recipe, .. }) => match recipe.coder {
                 FilmCoder::Card(format) => Some(format),
                 FilmCoder::Processor(_) => None,
@@ -147,6 +162,7 @@ impl Piece {
     /// На какую полку это ляжет. `None` — дело ничего не пишет.
     pub const fn shelf(&self) -> Option<CacheKind> {
         match self {
+            Self::Edges(..) => Some(CacheKind::Edges),
             Self::Footage(job, _) => Some(job.kind().shelf()),
             Self::Proxy(ProxyJob::Make { .. }) => Some(CacheKind::Proxies),
             Self::Frames(FrameJob::Render(shelf, _)) => Some(shelf.kind()),
@@ -162,8 +178,16 @@ impl Piece {
             Self::Footage(FootageJob::Smooth(_), _) => {
                 &[CacheKind::CleanFootage, CacheKind::DetailedFootage]
             }
-            Self::Footage(FootageJob::Clean(_), _) | Self::Proxy(_) => &[],
+            Self::Edges(..) | Self::Footage(FootageJob::Clean(_), _) | Self::Proxy(_) => &[],
             Self::Frames(_) | Self::UnseenFrames(_) => DRAWN_FROM,
+        }
+    }
+
+    /// Какой кусок краёв достраивают. `None` — дело не о них.
+    pub const fn edges(&self) -> Option<&EdgePart> {
+        match self {
+            Self::Edges(part, _) => Some(part),
+            _ => None,
         }
     }
 
@@ -185,10 +209,12 @@ impl Piece {
         }
     }
 
-    /// Уступает ли начатое руке на ползунке и просьбам, которых ждут. Улучшенный файл дорог и нужен самому экспорту: его доделывают. А проверку по исходникам просили сами.
+    /// Уступает ли начатое руке на ползунке и просьбам, которых ждут. Улучшенный файл и края дороги и нужны самому экспорту: их доделывают. А проверку по исходникам просили сами.
     pub const fn is_light(&self) -> bool {
         match self {
-            Self::Footage(..) | Self::Frames(FrameJob::Render(FramesShelf::Originals, _)) => false,
+            Self::Edges(..)
+            | Self::Footage(..)
+            | Self::Frames(FrameJob::Render(FramesShelf::Originals, _)) => false,
             Self::UnseenFrames(own) => matches!(own.shelf, FramesShelf::Playback),
             Self::Proxy(_) | Self::Frames(_) => true,
         }

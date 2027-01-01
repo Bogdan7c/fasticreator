@@ -5,8 +5,9 @@
 //! [`Choice`]. Сама она берётся за дело, только когда монтаж показывает окно: без него готовое не нужно никому, пока о нём не попросят.
 use super::{
     choice::{Choice, pace_of},
+    edges::EdgesTally,
     helper::Helper,
-    making::{Ended, do_everything, do_one},
+    making::{Ended, Taken, do_everything, do_one},
     measure::HAND,
     pieces::Piece,
     postponed::{Lack, Request},
@@ -27,6 +28,7 @@ use crate::{
     },
 };
 use kernel::{Frozen, Reading, ReadingAsked, reasons};
+use media_engine::{films::FilmStyle, time::MediaTime};
 use protocol::{ActsOn, HistoryEffect, Refusal, RefusalCode, Right, Value, VariantId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,8 @@ pub enum PrepareErrand {
     Own {
         piece: Arc<Piece>,
         document: Arc<Project>,
+        /// Куда смотрел человек, когда его выбрали.
+        chosen_at: MediaTime,
     },
     /// Попросили приготовить всё, чего не хватает этому монтажу.
     Asked {
@@ -130,17 +134,31 @@ impl Prepare {
         due.collect()
     }
 
+    /// Тот же выбор, что в `wanted`, но посреди работы: на то, что видно теперь.
+    fn choice<'a>(&self, underway: &'a Underway<'_>) -> Choice<'a> {
+        let tools = underway.tools();
+        let known = &tools.ahead.known;
+        Choice {
+            known,
+            rules: underway.settings().ahead,
+            obstacles: known.preparing.obstacles(),
+            is_cache_full: known.preparing.is_cache_full(&tools.media.memory.cache),
+            drops: self.urgent.drops(),
+            playhead: to_media_time(tools.attention.looked_at().moment),
+        }
+    }
+
     /// Рассказывает планам то, что изменилось не в монтаже: окно могли и свернуть, а кадра от него не дождаться.
-    fn keep_plans_fresh(&self, now: &Situation<'_>) {
+    fn keep_plans_fresh(&self, now: &Situation<'_>) -> Option<FilmStyle> {
         let known = &now.memory.ahead;
-        known.opens(now.open.project);
         known.preparing.limits_cache(now.settings.media.cache.limit);
-        known.writes_with(&now.settings.ahead);
+        let style = known.writes_with(&now.settings.ahead);
         let grown = now.memory.objects.masks().grown();
         let mut before = self.grown.lock().unwrap_or_else(PoisonError::into_inner);
         if std::mem::replace(&mut *before, grown) != grown {
             known.frames.sources_arrived();
         }
+        style
     }
 }
 
@@ -151,7 +169,7 @@ impl Craft for Prepare {
     fn described(&self) -> Described {
         Described {
             id: PREPARE,
-            summary: "Готовит заранее то, без чего монтаж играет с заминками: файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
+            summary: "Готовит заранее то, без чего монтаж играет с заминками: края кадров, у которых убирают тряску, файлы без шума, с прибавленными деталями и с плавными кадрами, если клипы об этом просили, и лёгкие \
                       копии файлов, которые компьютер разбирает с трудом. С полем frames рисует готовые кадры отрезка. Не хватило места в кеше или масок, которые ещё делают, — работа кончается и говорит об этом в waits_for, а просьба ждёт дальше под номером request: служба вернётся к ней сама (cache.waiting, cache.forget). Открытое окно готовит нужное само, когда рука спокойна; \
                       просят об этом, чтобы дождаться конца, и там, где окна нет. То, что не вышло, работы не срывает: сколько осталось, говорит итог.",
             doing: "Preparing the montage",
@@ -212,7 +230,7 @@ impl Craft for Prepare {
             ..
         } = now.memory;
         self.urgent.tells(attention);
-        self.keep_plans_fresh(now);
+        let style = self.keep_plans_fresh(now);
         let mut documents = now.open.documents.iter();
         let Some(shown) = documents.find(|own| own.variant == now.open.shown) else {
             return Vec::new();
@@ -224,15 +242,23 @@ impl Craft for Prepare {
         {
             return Vec::new();
         }
+        // Сами берутся, только когда монтаж показывает окно.
+        let lacking_edges = match obstacles.shows {
+            Some(_) => now.memory.objects.steady().lacking_edges(),
+            None => Vec::new(),
+        };
         let is_cache_full = known.preparing.is_cache_full(&now.memory.media.cache);
         let again = self.postponed(now, is_cache_full);
+        let playhead = to_media_time(attention.looked_at().moment);
         let choice = Choice {
             known,
             rules: now.settings.ahead,
             obstacles,
             is_cache_full,
             drops: self.urgent.drops(),
-            playhead: to_media_time(attention.looked_at().moment),
+            playhead,
+            lacking_edges: &lacking_edges,
+            style,
         };
         let begun = known.preparing.running();
         let begun = begun.map(|running| Piece::clone(&running.piece));
@@ -243,7 +269,7 @@ impl Craft for Prepare {
         let rest = rest.filter(|piece| Some(piece) != begun.as_ref());
         let pieces: Vec<_> = begun.iter().cloned().chain(rest).collect();
         let wanted = pieces.into_iter().enumerate().map(|(place, piece)| {
-            let key = piece.key();
+            let key = known.key_of(&piece);
             let piece = Arc::new(piece);
             let order = move || {
                 // Кадрам нужен монтаж, каким он на экране: внутри графики, в своём виде и формате. Остальному хватит любого.
@@ -252,6 +278,7 @@ impl Craft for Prepare {
                 let errand = PrepareErrand::Own {
                     document: document.unwrap_or_else(|| Arc::new(shown.document.clone())),
                     piece,
+                    chosen_at: playhead,
                 };
                 Ordered::ahead(shown.clone(), errand)
             };
@@ -273,18 +300,19 @@ impl Craft for Prepare {
     }
 
     fn make(&self, errand: &PrepareErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
-        // Память о готовом переходит на проект работы раньше, чем та в неё напишет. Поток служб узнаёт о новом проекте позже,
-        // и тогда он стёр бы план и отложенную просьбу, записанные этой же работой.
-        if let Some(project) = underway.project() {
-            underway.tools().ahead.known.opens(project);
-        }
         match errand {
-            PrepareErrand::Own { piece, document } => {
+            PrepareErrand::Own {
+                piece,
+                document,
+                chosen_at,
+            } => {
                 let obstacles = underway.tools().ahead.known.preparing.obstacles();
                 let pace = pace_of(piece, obstacles, underway.settings().calm);
+                let has_left = || self.choice(underway).has_left(piece, *chosen_at);
                 let mut say = |share: f32| underway.report(share);
                 let mut helper = Helper::default();
-                match do_one((piece, document), pace, &mut helper, underway, &mut say)? {
+                let how = (pace, Taken::ByItself(&has_left));
+                match do_one((piece, document), how, &mut helper, underway, &mut say)? {
                     Ended::Lost(refusal) => Err(refusal),
                     // О такой неудаче не помнят: понадобится — возьмутся снова.
                     Ended::Swept => Err(Refusal::new(RefusalCode::Busy)),
@@ -326,7 +354,13 @@ impl Craft for Prepare {
             CLIPS => clips_of(&footage, &known.preparing),
             FRAMES => frames_of(&known.frames.plan(), &known.preparing, &memory.media.cache),
             _ => {
-                let mut totals = totals_of(&footage, &known.proxies.plan());
+                let steady = memory.objects.steady();
+                let asked = steady.edges();
+                let edges = EdgesTally {
+                    undecided: asked.undecided,
+                    ..known.edges.tally(&asked.parts, &steady.lacking_edges())
+                };
+                let mut totals = totals_of(&edges, &footage, &known.proxies.plan());
                 totals.push(frames_total(&known.frames.plan()));
                 totals
             }

@@ -1,6 +1,7 @@
 //! Как делают то, что готовят впрок: одно дело и всё, чего не хватает монтажу, одно за другим.
 use super::{
     KnownAhead,
+    edges::EdgesTally,
     helper::{self, Done, Helper, MadeFrom, Pace, Watch},
     pieces::{Materials, Piece},
     told::totals_of,
@@ -10,6 +11,7 @@ use super::{
 use crate::{
     engine::{
         ahead::{
+            edges,
             footage::{FileFrames, FootageJob, FootagePlan},
             frames::FrameJob,
             proxies::{ProxyJob, ProxyPlan},
@@ -31,7 +33,8 @@ use crate::{
 use kernel::reasons;
 use media_engine::{
     detail::DetailLook,
-    films::FilmFormat,
+    films::{FilmFormat, FilmStyle},
+    steady::EdgePart,
     time::{MediaRange, MediaTime},
     timeline::Timeline,
 };
@@ -54,6 +57,16 @@ pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(5);
 struct Seen<'a> {
     preparing: &'a Preparing,
     piece: &'a Arc<Piece>,
+    taken: Taken<'a>,
+}
+
+/// Кто взялся за кусок.
+#[derive(Clone, Copy)]
+pub(super) enum Taken<'a> {
+    /// О нём просят: делают, куда бы человек ни смотрел.
+    Asked,
+    /// Служба взялась сама. Отвечает, выбрала бы она теперь другое.
+    ByItself(&'a dyn Fn() -> bool),
 }
 
 impl Watch for Seen<'_> {
@@ -63,6 +76,13 @@ impl Watch for Seen<'_> {
 
     fn holds(&self, is_held: bool) {
         self.preparing.holds(is_held);
+    }
+
+    fn is_overtaken(&self) -> bool {
+        match self.taken {
+            Taken::Asked => false,
+            Taken::ByItself(has_left) => has_left(),
+        }
     }
 }
 
@@ -89,7 +109,7 @@ pub(super) enum Ended {
 /// Делает одно дело и рассказывает памяти, что вышло. Отказ — работу остановили.
 pub(super) fn do_one(
     (piece, document): (&Arc<Piece>, &Project),
-    pace: Pace,
+    (pace, taken): (Pace, Taken<'_>),
     helper: &mut Helper,
     underway: &Underway<'_>,
     say: &mut dyn FnMut(f32),
@@ -115,6 +135,7 @@ pub(super) fn do_one(
     let seen = Seen {
         preparing: &known.preparing,
         piece,
+        taken,
     };
     loop {
         let before = eras_of(piece, underway);
@@ -201,8 +222,16 @@ fn hold_shelf(piece: &Piece, underway: &Underway<'_>) -> Option<Option<Writing>>
 
 /// Рассказывает о готовом всем, кто его ждёт. Ответ — лежит ли оно на самом деле.
 fn arrived(piece: &Piece, kept: &Shelves, underway: &Underway<'_>) -> bool {
-    let known = &underway.tools().ahead.known;
+    let tools = underway.tools();
+    let known = &tools.ahead.known;
     match piece {
+        Piece::Edges(part, _) => {
+            // Пришло всё, чего не хватало, — путь считают заново: с краями картинку приближают меньше.
+            if tools.objects.memory().steady().edges_arrived(part) {
+                tools.afresh.ask_again();
+            }
+            edges::is_ready(part)
+        }
         Piece::Footage(job, _) => {
             known.footage.arrived(job, kept);
             // Кадры рисуют по этим файлам.
@@ -249,6 +278,11 @@ fn lost(piece: &Piece, failure: &HelperFailure, underway: &Underway<'_>) {
 
 fn remember(piece: &Piece, failure: &HelperFailure, known: &KnownAhead) {
     match piece {
+        Piece::Edges(part, style) => {
+            let source = part.source.display();
+            eprintln!("Края {source} не достроены: {failure:?}");
+            known.edges.lost(part, style.format);
+        }
         Piece::Footage(job, style) => {
             let source = job.source().display();
             eprintln!("{:?} для {source} не вышло: {failure:?}", job.kind());
@@ -323,21 +357,24 @@ pub fn effort_of(
     detail_effort(&part.source, part.look)
 }
 
-/// Готовит всё, чего не хватает этому монтажу, одно за другим: сперва улучшенные файлы, потом лёгкие копии.
+/// Готовит всё, чего не хватает этому монтажу, одно за другим: сперва края, потом улучшенные файлы, потом лёгкие копии.
 pub(super) fn do_everything(document: &Project, underway: &Underway<'_>) -> Result<Made, Refusal> {
     let work = Work::of(document, None, underway)?;
     let Some(work) = work.filter(|work| !work.montage.footage().is_empty()) else {
         // Файлов в кадре нет — готовить нечего, и видеокарта ни к чему.
         return Ok(told(totals_of(
+            &EdgesTally::default(),
             &FootagePlan::default(),
             &ProxyPlan::default(),
         )));
     };
     let lacking = || {
-        let (mut pieces, footage) = work.footage()?;
+        let (mut pieces, edges) = work.edges()?;
+        let (improved, footage) = work.footage()?;
         let (copies, proxies) = work.copies()?;
+        pieces.extend(improved);
         pieces.extend(copies);
-        Ok((pieces, totals_of(&footage, &proxies)))
+        Ok((pieces, totals_of(&edges, &footage, &proxies)))
     };
     let totals = work.one_by_one(&lacking, &mut |share| underway.report(share))?;
     Ok(told(totals))
@@ -352,6 +389,8 @@ pub(super) struct Work<'a> {
     pub montage: Arc<Timeline>,
     /// `None` — весь монтаж.
     within: Option<MediaRange>,
+    /// Края, с которыми картинку этого монтажа приближают меньше.
+    edges: Vec<EdgePart>,
     shelves: Shelves,
     underway: &'a Underway<'a>,
 }
@@ -366,12 +405,17 @@ impl<'a> Work<'a> {
         let shelves = underway.tools().workshop.shelves()?;
         let shelves = shelves.improving(underway.settings().looks);
         let montage = timeline_of(document, &shelves);
-        Ok(montage.map(|montage| Self {
-            document,
-            montage: Arc::new(montage),
-            within,
-            shelves,
-            underway,
+        Ok(montage.map(|montage| {
+            let mut seen = montage.footage();
+            seen.retain(|used| within.is_none_or(|within| used.shown.intersects(within)));
+            Self {
+                document,
+                edges: edges::needed_by(document, &seen),
+                montage: Arc::new(montage),
+                within,
+                shelves,
+                underway,
+            }
         }))
     }
 
@@ -399,7 +443,7 @@ impl<'a> Work<'a> {
             let mut helper = Helper::default();
             let _ = do_one(
                 (&piece, self.document),
-                Pace::ASKED,
+                (Pace::ASKED, Taken::Asked),
                 &mut helper,
                 self.underway,
                 &mut say,
@@ -407,15 +451,38 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// Чем пишут плёнки прямо сейчас: посреди работы проба могла забраковать прежний формат.
+    fn style(&self) -> Result<FilmStyle, Refusal> {
+        let trials = self.underway.tools().workshop.for_file()?.trials;
+        Ok(self.underway.settings().ahead.style(&trials))
+    }
+
+    /// Каких краёв ещё нет в кеше. Просят о них прямо сейчас, поэтому пробуют и то, что раньше не вышло.
+    pub fn edges(&self) -> Result<(Vec<Piece>, EdgesTally), Refusal> {
+        let style = self.style()?;
+        let absent = self.edges.iter().filter(|part| !edges::is_ready(part));
+        let absent: Vec<EdgePart> = absent.cloned().collect();
+        let known = &self.underway.tools().ahead.known.edges;
+        known.writes_with(style.format);
+        let tally = known.tally(&self.edges, &absent);
+        let absent = absent.into_iter();
+        let pieces = absent.map(|part| Piece::Edges(part, style)).collect();
+        Ok((pieces, tally))
+    }
+
     /// Каких улучшенных файлов ещё не хватает.
     pub fn footage(&self) -> Result<(Vec<Piece>, Arc<FootagePlan>), Refusal> {
         let tools = self.underway.tools();
-        let style = self.underway.settings().ahead;
-        let style = style.style(&tools.workshop.for_file()?.trials);
+        let style = self.style()?;
         let asked = (Arc::clone(&self.montage), self.within);
         let known = &tools.ahead.known.footage;
         let plan =
             self.answer(&known.plan_of(asked, self.document, &self.shelves, style.format))?;
+        let project = self.underway.project();
+        tools
+            .ahead
+            .known
+            .hears_of(project, |known| known.footage.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         let pieces = jobs.map(|job| Piece::Footage(job, style)).collect();
         Ok((pieces, plan))
@@ -425,6 +492,12 @@ impl<'a> Work<'a> {
         let known = &self.underway.tools().ahead.known.proxies;
         let rules = &self.underway.settings().proxies;
         let plan = self.answer(&known.plan_of(Arc::clone(&self.montage), rules))?;
+        let project = self.underway.project();
+        self.underway
+            .tools()
+            .ahead
+            .known
+            .hears_of(project, |known| known.proxies.planned(&plan));
         let jobs = plan.in_order(self.playhead()).into_iter();
         Ok((jobs.map(Piece::Proxy).collect(), plan))
     }

@@ -86,6 +86,74 @@ impl MediaStreams {
     }
 }
 
+/// Что нашли в файле: всё, что источник знает о нём самом. Имя, путь и профиль цвета сюда не входят: их выбирал человек.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileContent {
+    streams: MediaStreams,
+    duration: Time,
+    frame_size: Option<FrameSize>,
+    frame_rate: Option<FrameRate>,
+}
+
+impl FileContent {
+    /// Отказы те же, что у нового источника.
+    pub fn new(streams: MediaStreams, duration: Time) -> Result<Self, ModelError> {
+        if duration.ticks() <= 0 {
+            return Err(ModelError::ZeroMediaDuration);
+        }
+        if !streams.video && !streams.audio {
+            return Err(ModelError::EmptyStreams);
+        }
+        Ok(Self {
+            streams,
+            duration,
+            frame_size: None,
+            frame_rate: None,
+        })
+    }
+
+    pub fn with_frame_size(self, frame_size: FrameSize) -> Result<Self, ModelError> {
+        if !self.streams.video {
+            return Err(ModelError::FrameSizeWithoutVideo);
+        }
+        Ok(Self {
+            frame_size: Some(frame_size),
+            ..self
+        })
+    }
+
+    #[must_use]
+    pub const fn with_frame_rate(self, frame_rate: FrameRate) -> Self {
+        Self {
+            frame_rate: Some(frame_rate),
+            ..self
+        }
+    }
+
+    pub const fn streams(&self) -> MediaStreams {
+        self.streams
+    }
+
+    pub const fn duration(&self) -> Time {
+        self.duration
+    }
+
+    pub const fn frame_size(&self) -> Option<FrameSize> {
+        self.frame_size
+    }
+
+    pub const fn frame_rate(&self) -> Option<FrameRate> {
+        self.frame_rate
+    }
+}
+
+/// Сколько материала источника берут его клипы и какие потоки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UsedMaterial {
+    pub until: Time,
+    pub streams: MediaStreams,
+}
+
 /// Медиаисточник: файл и его собственные данные, которые не зависят от монтажа. Копируется указателем: библиотека на
 /// тысячи файлов уходит в каждый снимок документа.
 #[derive(Clone, PartialEq)]
@@ -173,6 +241,38 @@ impl MediaSource {
         // Прежние миниатюра и форма волны относятся к другому файлу и больше не актуальны.
         self.revision.advance();
         Ok(true)
+    }
+
+    /// Файл под прежним путём теперь другой: посчитанное по нему больше не о нём, что бы внутри ни оказалось. `found` — что в нём нашли; `None` — прочесть его не вышло,
+    /// и описание остаётся прежним.
+    pub(crate) fn renew(&mut self, found: Option<FileContent>) {
+        self.revision.advance();
+        let Some(found) = found else {
+            return;
+        };
+        self.streams = found.streams;
+        // У картинки это привычная длина её клипа, а не длина файла.
+        if !self.still {
+            self.duration = found.duration;
+        }
+        self.frame_size = found.frame_size;
+        self.frame_rate = found.frame_rate;
+    }
+
+    /// Материала не меньше, чем до этого места, и эти потоки в нём есть.
+    pub(crate) fn reaches(&mut self, used: UsedMaterial) {
+        self.duration = self.duration.max(used.until);
+        self.streams.video |= used.streams.video;
+        self.streams.audio |= used.streams.audio;
+    }
+
+    /// Другой ли это файл: путь, устройство или само содержимое под прежним именем.
+    fn has_other_file_than(&self, other: &Self) -> bool {
+        self.content_key() != other.content_key()
+            || (self.streams, self.duration, self.still)
+                != (other.streams, other.duration, other.still)
+            || (self.frame_size, self.frame_rate) != (other.frame_size, other.frame_rate)
+            || self.asset_path != other.asset_path
     }
 
     #[must_use]
@@ -557,7 +657,8 @@ impl MediaLibrary {
         list + own.sum::<usize>()
     }
 
-    /// Возвращает общими с `before` источники, которые правка не изменила.
+    /// Возвращает общими с `before` источники, которые правка не изменила. Файл, переписанный под прежним именем, с виду равен прежнему, а содержимое у него другое: таким его и
+    /// оставляют.
     pub(crate) fn rejoin(&mut self, before: &Self) {
         if self.sources.is_same(&before.sources) {
             return;
@@ -566,11 +667,16 @@ impl MediaLibrary {
             if let Some(known) = before.sources.get(place)
                 && !self.sources[place].is_same(known)
                 && self.sources[place] == *known
+                && self.sources[place].content_key() == known.content_key()
             {
                 self.sources[place] = known.clone();
             }
         }
-        self.sources.rejoin(&before.sources);
+        let has_all = self.sources.len() == before.sources.len();
+        let mut pairs = self.sources.iter().zip(before.sources.iter());
+        if has_all && pairs.all(|(own, known)| own.is_same(known)) {
+            self.sources = before.sources.clone();
+        }
     }
 
     /// Берёт у `now` выбранное: новые и убранные файлы, имя, общие правки. Остальное приходит от разбора вместе с самим
@@ -606,16 +712,30 @@ impl MediaLibrary {
         self.sources = sources.into();
     }
 
-    /// Файлы двух правок. Имя и общие правки файла меняют порознь, а остальное приходит от разбора вместе с самим файлом.
+    /// Файлы двух правок. Имя, профиль цвета и общие правки файла меняют порознь, а остальное приходит от разбора вместе с самим файлом: его берут у того, кто указал другой путь, а
+    /// если путь прежний — у того, кто застал под ним другое содержимое.
     pub(crate) fn merged(&self, then: &Self, now: &Self) -> Self {
         if self.is_same(then) {
             return now.clone();
         }
         let lists = [self, then, now].map(|library| library.sources.as_slice());
         let merge = |own: &MediaSource, was: &MediaSource, now: &MediaSource| {
-            let own_part = |property: &Property| matches!(property, Property::Field(field) if *field != "name");
-            let is_relinked = own.changed_since(was).iter().any(own_part);
-            let mut merged = if is_relinked { own } else { now }.clone();
+            let is_moved = |side: &MediaSource| side.asset_path != was.asset_path;
+            let is_other = |side: &MediaSource| side.has_other_file_than(was);
+            let takes_own = match (is_moved(own), is_moved(now)) {
+                (true, _) => true,
+                (false, true) => false,
+                // Один и тот же файл застали оба: верят тому, кто смотрел позже.
+                (false, false) if is_other(own) && is_other(now) => {
+                    own.content_key().revision() >= now.content_key().revision()
+                }
+                (false, false) => is_other(own),
+            };
+            let mut merged = if takes_own { own } else { now }.clone();
+            let color = pick(&own.color, &was.color, &now.color);
+            if merged.color != color {
+                merged.color = color;
+            }
             let name = pick(&own.name, &was.name, &now.name);
             let corrections =
                 own.corrections

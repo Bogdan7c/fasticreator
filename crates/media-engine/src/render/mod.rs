@@ -88,6 +88,8 @@ mod pixelate_tests;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
+mod rewritten_tests;
+#[cfg(test)]
 mod side_by_side_tests;
 #[cfg(test)]
 mod table_tests;
@@ -112,8 +114,8 @@ use crate::{
     time::{Frames, MediaRange, MediaTime},
     timeline::{
         BentLine, BlendMode, CopiesLook, DustContent, Fall, FallLook, Level, Material, Matter,
-        MediaSegment, Moment, PartsLook, PixelSize, ShapeContent, ShapeLook, Shot, TextContent,
-        Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
+        MediaSegment, Moment, PartsLook, PixelSize, SeenContents, ShapeContent, ShapeLook, Shot,
+        TextContent, Timeline, VisualClip, VisualContent, VisualStyle, VisualTrack,
     },
 };
 use colour::Picture;
@@ -296,6 +298,8 @@ pub struct FrameRenderer {
     stacks: stack::StackPlan,
     /// Открывает файлы заранее.
     opener: opener::Opener,
+    /// Какими файлы были у прошлого монтажа.
+    contents: SeenContents,
     /// Можно ли облегчать картинку.
     detail: Detail,
     /// Облегчён ли кадр, который сейчас собирают.
@@ -425,6 +429,7 @@ impl FrameRenderer {
             lost_rims: HashSet::new(),
             stacks: stack::StackPlan::default(),
             opener: opener::Opener::default(),
+            contents: SeenContents::default(),
             detail: Detail::Exact,
             is_rough: false,
             lacking: BTreeSet::new(),
@@ -556,6 +561,7 @@ impl FrameRenderer {
     /// Заранее открывает файлы клипов, которые понадобятся в момент `at`,
     /// чтобы склейка не ждала поиска ключевого кадра.
     pub fn prepare(&mut self, timeline: &Timeline, at: MediaTime) {
+        self.close_replaced(timeline);
         self.prepare_montage(timeline, 0, at, MediaTime::ZERO, &[], false);
     }
 
@@ -650,6 +656,7 @@ impl FrameRenderer {
         output: PixelSize,
     ) -> Assembly<'timeline> {
         self.frame_number += 1;
+        self.close_replaced(timeline);
         self.adopt_opened();
         self.is_rough = false;
         self.lacking.clear();

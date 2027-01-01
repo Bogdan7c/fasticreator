@@ -96,6 +96,13 @@ impl Shelves {
         }
     }
 
+    /// Файлы, по которым считали впрок, могли смениться: что для них готово, полки узнают заново. Читает папки, но не сейчас, а когда спросят.
+    pub fn forget_files(&self) {
+        self.smooth.look_again();
+        self.clean.look_again();
+        self.detail.look_again();
+    }
+
     /// Те же полки, но кадры файлов улучшают так, как просят сейчас. Работа, которой полки уже отданы, доделывается по-прежнему.
     pub fn improving(mut self, looks: FootageLooks) -> Self {
         if self.clean.look() != looks.noise {
