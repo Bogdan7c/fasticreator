@@ -13,6 +13,16 @@ use protocol::{
 };
 use serde_json::json;
 
+/// Права на файлы всегда выдают на папку, поэтому соседу названа вся файловая система.
+fn anywhere(right: Right) -> Scope {
+    let mut scope = Scope::default();
+    if kernel::names_a_place(right) {
+        let root = std::path::absolute("/").unwrap();
+        scope.folders = vec![root.display().to_string()];
+    }
+    scope
+}
+
 /// Чужая программа: у неё есть только связь и язык.
 pub(super) struct Neighbour {
     session: Session,
@@ -26,7 +36,7 @@ impl Neighbour {
         let grants = rights.iter().map(|right| Grant {
             right: *right,
             decision: Decision::Allow,
-            scope: Scope::default(),
+            scope: anywhere(*right),
         });
         let host = window.app().controller.host().clone();
         host.load_rights(&connector, Rights::read(&DiskFiles, grants.collect()))

@@ -12,6 +12,12 @@ use protocol::{Page, Read, Refusal};
 
 const READS: [Right; 1] = [Right::ReadSettings];
 const CHANGES: [Right; 2] = [Right::ReadSettings, Right::ChangeSettings];
+/// Менять ещё и то, как и сколько программа считает.
+const TUNES: [Right; 3] = [
+    Right::ReadSettings,
+    Right::ChangeSettings,
+    Right::Engineering,
+];
 
 impl Bench {
     /// Окно, чьи настройки доходят до клиентов и без его кадров, как в настоящей программе.
@@ -259,6 +265,46 @@ fn what_only_the_owner_may_touch_stays_closed() {
     );
 }
 
+/// Настройку хода вычислений одним правом на настройки не поменять: ни саму, ни вместе с обычной, ни возвратом к исходной.
+/// Читать её это не мешает. С инженерным правом она меняется и действует.
+#[test]
+fn how_the_editor_computes_is_changed_only_with_the_engineering_right() {
+    let mut bench = Bench::keeping_settings();
+    let (helper, connector) = bench.helper_with(CHANGES);
+    let usual = WorkspaceSettings::default();
+    let strength = usual.noise.strength - 1;
+    let states = usual.history.states - 1;
+    let asked = json!({ "noise.strength": strength, "history.states": states });
+    let refused = refusal(set(&helper, asked.clone()));
+    assert_eq!(refused.missing_right, Some(Right::Engineering));
+    // Всё или ничего: обычная настройка из той же просьбы тоже на месте.
+    assert_eq!(bench.now().noise.strength, usual.noise.strength);
+    assert_eq!(bench.now().history, usual.history);
+    let names = json!({ "names": ["history.states"] });
+    let refused = refusal(helper.act("settings.reset", names.clone()));
+    assert_eq!(refused.missing_right, Some(Right::Engineering));
+    let seen = get(&helper, &["history.states"]).unwrap();
+    assert_eq!(seen["values"]["history.states"], usual.history.states);
+    let list = read(&helper, "settings.list", json!({})).unwrap();
+    let entry = |name: &str| {
+        let mut all = list.as_array().unwrap().iter();
+        all.find(|entry| entry["name"] == name).unwrap().clone()
+    };
+    assert_eq!(entry("history.states")["engineering"], true);
+    assert!(entry("noise.strength").get("engineering").is_none());
+    // Обычную отдельно менять по-прежнему можно.
+    set(&helper, json!({ "noise.strength": strength })).unwrap();
+    assert_eq!(bench.now().noise.strength, strength);
+
+    let grants = Access::usual(Level::Edit).grants_with(TUNES);
+    let trusted = DoorAction::SetGrants { connector, grants };
+    bench.window.app().door.carry_out(trusted).unwrap();
+    set(&helper, asked).unwrap();
+    assert_eq!(bench.now().history.states, states);
+    helper.act("settings.reset", names).unwrap();
+    assert_eq!(bench.now().history.states, usual.history.states);
+}
+
 /// Нелепое число, чужой вид значения и незнакомое имя — отказ с именем и пределами, и ни одна настройка из просьбы не меняется.
 #[test]
 fn a_wrong_value_changes_nothing_at_all() {
@@ -486,7 +532,7 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
         export: Decision::Allow,
         ..Access::usual(Level::Edit)
     };
-    let grants = access.grants_with(CHANGES);
+    let grants = access.grants_with(TUNES);
     let trusted = DoorAction::SetGrants { connector, grants };
     bench.window.app().door.carry_out(trusted).unwrap();
     let app = bench.window.app();
@@ -533,7 +579,7 @@ fn an_export_keeps_the_settings_it_was_ordered_with() {
 }
 
 /// Надпись, а не файл: потерянный файл остановил бы экспорт раньше помощника.
-fn title_only() -> crate::model::project::Project {
+pub(super) fn title_only() -> crate::model::project::Project {
     use crate::{
         model::{
             project::{ClipSpec, Project, TrackKind},

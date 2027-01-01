@@ -1,6 +1,7 @@
 //! Что интерфейс показывает, пока идёт запись голоса.
 use crate::model::ids::TrackId;
 use crate::model::time::Time;
+use media_engine::recording::LostSound;
 
 /// Столбиков волны в секунде.
 pub const PEAKS_PER_SECOND: u32 = media_engine::recording::PEAKS_PER_SECOND;
@@ -12,7 +13,7 @@ pub enum VoiceStage {
     /// Столько секунд осталось до начала.
     Counting(u32),
     Recording(MicrophoneSound),
-    /// Файл дописывается, дубль сейчас встанет на монтаж.
+    /// Микрофон закрывают, а файл дописывается: дубль сейчас встанет на монтаж.
     Saving,
 }
 
@@ -37,6 +38,8 @@ pub struct VoiceView {
     pub hidden_peaks: usize,
     /// Дорожка, на которую встанет дубль. `None` — для него появится новая внизу.
     pub track: Option<TrackId>,
+    /// Сколько сказанного уже пропало.
+    pub lost: LostSound,
 }
 
 impl VoiceView {

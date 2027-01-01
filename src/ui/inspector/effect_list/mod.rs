@@ -297,7 +297,8 @@ impl EffectList<'_> {
                 self.config,
             )
         };
-        ui.horizontal(|line| {
+        // В узком инспекторе кнопки переходят на новую строку.
+        ui.horizontal_wrapped(|line| {
             // Коррекция правит картинку, у звука её нет.
             if self.has_picture() && button(line, "Correction", self.availability).clicked() {
                 let add = self.clips.add_correction(self.after_chosen());

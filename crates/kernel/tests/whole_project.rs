@@ -31,6 +31,7 @@ impl Actions for Replaces {
     fn list(&self) -> Vec<Capability> {
         let rights = vec![Right::EditDirectly];
         vec![Capability {
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::Whole,
             ..capability(REPLACE, CapabilityKind::Action, rights)
         }]
@@ -51,6 +52,7 @@ impl Readings for Journal {
     fn list(&self) -> Vec<Capability> {
         let rights = vec![Right::ReadTelemetry];
         vec![Capability {
+            rights_by_input: Vec::new(),
             acts_on: ActsOn::Whole,
             ..capability(JOURNAL, CapabilityKind::Query, rights)
         }]

@@ -1,0 +1,206 @@
+//! Роль — именованный набор прав, который надевают на несколько коннекторов и правят в одном месте.
+//!
+//! Здесь только то, что записывает владелец. Что из этого выходит программе, складывает ядро ([`Charter`]): второй раз это
+//! нигде не считают.
+use super::connectors::Connector;
+use kernel::Charter;
+use protocol::{Decision, Grant, Right, Scope};
+use serde::{Deserialize, Serialize};
+
+pub use kernel::names_a_place as needs_folders;
+
+/// Имя роли для программы. Человек видит [`Role::name`], и переименование ссылок не рвёт.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RoleId(pub String);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    pub id: RoleId,
+    pub name: String,
+    pub grants: Vec<Grant>,
+}
+
+/// Что выбирает владелец об одном праве.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightChoice {
+    /// Не говорить своего: решает роль, а без роли права нет.
+    Usual,
+    Deny,
+    Ask,
+    Allow,
+}
+
+impl RightChoice {
+    pub const fn decision(self) -> Option<Decision> {
+        match self {
+            Self::Usual => None,
+            Self::Deny => Some(Decision::Deny),
+            Self::Ask => Some(Decision::Ask),
+            Self::Allow => Some(Decision::Allow),
+        }
+    }
+}
+
+/// Роль, которую носит коннектор. `None` — не носит или такой больше нет: тогда от неё ничего и не достаётся.
+pub fn worn<'a>(connector: &Connector, roles: &'a [Role]) -> Option<&'a Role> {
+    let worn = connector.role.as_ref()?;
+    roles.iter().find(|role| role.id == *worn)
+}
+
+/// Права коннектора, как их получает ядро: своё слово, выдачи роли, общий срок и папки.
+pub fn charter(connector: &Connector, roles: &[Role]) -> Charter {
+    let role = worn(connector, roles).map(|role| role.grants.clone());
+    Charter {
+        own: connector.grants.clone(),
+        role: role.unwrap_or_default(),
+        until: connector.until,
+        folders: Some(connector.folders.clone()),
+    }
+}
+
+/// Свои выдачи коннектора в его сроке, без роли: по ним узнают ступень и папки, которые выбрал человек.
+pub fn own(connector: &Connector) -> Vec<Grant> {
+    let own = connector.grants.iter().cloned();
+    own.map(|grant| bounded(connector, grant)).collect()
+}
+
+/// Накладывает на выдачу срок коннектора: по такой ступень и срок узнают обратно.
+fn bounded(connector: &Connector, mut grant: Grant) -> Grant {
+    if grant.decision != Decision::Deny {
+        let ends = [grant.scope.until, connector.until].into_iter().flatten();
+        grant.scope.until = ends.min();
+    }
+    grant
+}
+
+/// Записывает на сам коннектор срок и папки из его выдач: тогда они действуют и на то, что придёт из роли, и переживают
+/// смену своих ответов.
+pub fn remember_bounds(connector: &mut Connector) {
+    remember_term(connector);
+    remember_folders(connector);
+}
+
+/// Общий срок переезжает на коннектор целиком; разный у разных строк составили руками, и он остаётся на строках.
+pub fn remember_term(connector: &mut Connector) {
+    // Заимствование выдач кончается вместе с этим блоком: дальше их меняют.
+    let (term, is_common) = {
+        let mut terms = allowing(&connector.grants);
+        let term = terms.next().and_then(|grant| grant.scope.until);
+        let is_common = terms.all(|grant| grant.scope.until == term);
+        (term, is_common)
+    };
+    connector.until = term.filter(|_| is_common);
+    for grant in &mut connector.grants {
+        if connector.until.is_some() && grant.scope.until == connector.until {
+            grant.scope.until = None;
+        }
+    }
+}
+
+/// Папки программы — все, что названы на её файловых выдачах. На самих строках они остаются: у чтения и записи они
+/// могут быть разными.
+pub fn remember_folders(connector: &mut Connector) {
+    let file_grants = allowing(&connector.grants);
+    let file_grants = file_grants.filter(|grant| needs_folders(grant.right));
+    let mut folders: Vec<String> = Vec::new();
+    for folder in file_grants.flat_map(|grant| &grant.scope.folders) {
+        if !folders.contains(folder) {
+            folders.push(folder.clone());
+        }
+    }
+    connector.folders = folders;
+}
+
+fn allowing(grants: &[Grant]) -> impl Iterator<Item = &Grant> {
+    grants
+        .iter()
+        .filter(|grant| grant.decision != Decision::Deny)
+}
+
+/// Меняет папки программы: добавленную получают все свои разрешения на файлы, убранную теряют все, а разные списки у чтения и
+/// записи так и остаются разными. Разрешения, которому больше негде действовать, не остаётся: пустой список открыл бы весь диск.
+pub fn move_to(connector: &mut Connector, folders: Vec<String>) {
+    let added: Vec<_> = folders
+        .iter()
+        .filter(|folder| !connector.folders.contains(folder))
+        .collect();
+    connector.grants.retain_mut(|grant| {
+        let is_placed = grant.decision != Decision::Deny
+            && needs_folders(grant.right)
+            && !grant.scope.folders.is_empty();
+        if !is_placed {
+            return true;
+        }
+        let own = &mut grant.scope.folders;
+        own.retain(|folder| folders.contains(folder));
+        for folder in &added {
+            if !own.contains(folder) {
+                own.push((*folder).clone());
+            }
+        }
+        !own.is_empty()
+    });
+    connector.folders = folders;
+}
+
+/// Где открыть файлы тому, кому их разрешают.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Places<'a> {
+    /// В этих папках программы. Пусто — разрешить файлы негде.
+    Folders(&'a [String]),
+    /// Папок не называют: право не о файлах или выдаётся роли, а папки у того, кто её носит.
+    NotNamed,
+}
+
+/// Меняет в списке выдач то, что сказано об одном праве. «No» запрещает всё и без оговорок, `Usual` убирает своё слово.
+/// «Ask» и «Yes» меняют ответ в разрешающих строках и оставляют их пределы и строки-запреты: их владелец выбирал отдельно.
+/// Разрешить файлы, когда папок взять негде, нельзя: вернёт `false`.
+pub fn choose(
+    grants: &mut Vec<Grant>,
+    right: Right,
+    choice: RightChoice,
+    places: Places<'_>,
+) -> bool {
+    let Some(decision) = choice.decision() else {
+        grants.retain(|grant| grant.right != right);
+        return true;
+    };
+    let allows = |grant: &Grant| grant.right == right && grant.decision != Decision::Deny;
+    let mut scope = Scope::default();
+    if decision != Decision::Deny {
+        if grants.iter().any(allows) {
+            for grant in grants.iter_mut().filter(|grant| allows(grant)) {
+                grant.decision = decision;
+            }
+            return true;
+        }
+        if let Places::Folders(folders) = places
+            && needs_folders(right)
+        {
+            if folders.is_empty() {
+                return false;
+            }
+            scope.folders = folders.to_vec();
+        }
+    }
+    let place = grants.iter().position(|grant| grant.right == right);
+    grants.retain(|grant| grant.right != right);
+    let place = place.unwrap_or(grants.len()).min(grants.len());
+    let grant = Grant {
+        right,
+        decision,
+        scope,
+    };
+    grants.insert(place, grant);
+    true
+}
+
+/// Права, у которых есть предел по количеству отданных байт.
+pub const fn counts_bytes(right: Right) -> bool {
+    matches!(
+        right,
+        Right::ReadFrames | Right::ReadSound | Right::ReadSources
+    )
+}

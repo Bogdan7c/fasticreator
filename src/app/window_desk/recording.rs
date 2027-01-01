@@ -7,6 +7,7 @@ use super::super::{
     voice_recording::{StartedBy, VoiceRecording},
 };
 use crate::{
+    engine::to_project_time,
     session::{
         project::Asker,
         window::{busy_with, moment},
@@ -16,6 +17,7 @@ use crate::{
 };
 use egui::Context;
 use kernel::reasons;
+use media_engine::recording::LostSound;
 use protocol::{
     Refusal, RefusalCode,
     window::{VoiceRecordingStage, VoiceRecordingState, WindowBusy},
@@ -36,11 +38,22 @@ impl EditorApp {
         // Отключить коннектор могли, пока просьба ждала.
         let gone = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_ADMITTED);
         let connector = self.door.connector_of(by.client).ok_or_else(gone)?;
-        if self.voice_folder().is_none() {
+        if self.voice_folders().is_none() {
             let nowhere = Refusal::new(RefusalCode::Unavailable);
             return Err(nowhere.because(reasons::VOICE_NO_PLACE));
         }
-        self.start_voice_recording(StartedBy::Program(connector.id));
+        // Запись идёт минутами после ответа. Права сверяют здесь, пока просьба ждала окна, и дальше — каждый кадр и перед дублем.
+        let unasked = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
+        let permit = by.permit.as_deref().ok_or_else(unasked)?;
+        let allowed = self.controller.host().warrant_on(permit)?;
+        self.start_voice_recording(StartedBy::Program {
+            connector: connector.id,
+            allowed,
+        });
+        if self.voice.is_none() {
+            // Прошлая запись ещё не отпустила микрофон.
+            return Err(busy_with(WindowBusy::VoiceRecording));
+        }
         self.state
             .notify(notices::recording_started_by(&connector.name));
         Ok(())
@@ -53,7 +66,7 @@ impl EditorApp {
             return Ok(());
         };
         let own = self.door.connector_of(by.client);
-        let is_own = own.is_some_and(|own| *started_by == StartedBy::Program(own.id));
+        let is_own = own.is_some_and(|own| started_by.is_program(&own.id));
         if !is_own {
             return Err(busy_with(WindowBusy::VoiceRecording));
         }
@@ -65,10 +78,16 @@ impl EditorApp {
     pub(super) fn tell_voice(&self) {
         let now = self.state.voice.as_ref();
         self.window_teller.desk.tell_voice(VoiceRecordingState {
+            is_microphone_open: self.state.microphone_is_open,
             last: self.voice_end.clone(),
+            lost: told_lost(now.map_or(self.voice_lost, |voice| voice.lost)),
             ..now.map(told).unwrap_or_default()
         });
     }
+}
+
+fn told_lost(lost: LostSound) -> Option<String> {
+    (!lost.is_none()).then(|| moment(to_project_time(lost.whole())))
 }
 
 fn told(voice: &VoiceView) -> VoiceRecordingState {
@@ -89,6 +108,6 @@ fn told(voice: &VoiceView) -> VoiceRecordingState {
         length: Some(moment(voice.elapsed)),
         level: latest.copied().reduce(f32::max),
         is_silent: voice.stage == VoiceStage::Recording(MicrophoneSound::Missing),
-        last: None,
+        ..VoiceRecordingState::default()
     }
 }

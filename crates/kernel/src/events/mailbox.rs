@@ -9,6 +9,10 @@ use std::{
 
 pub(crate) struct Mailbox {
     topics: Vec<Topic>,
+    /// Темы, которые закрыты с самой подписки и ещё не открывались: отзывать у них пока нечего.
+    closed: Vec<Topic>,
+    /// Темы, право на которые отозвали при этой подписке. Вернувшееся право их не открывает: подписываются заново.
+    cut: Vec<Topic>,
     important: VecDeque<Posted>,
     /// Нынешнее состояние показа и каждой работы. Молча его не выбрасывают: следующего может и не быть, и клиент
     /// навсегда остался бы с прежним.
@@ -59,9 +63,11 @@ impl Unread {
 }
 
 impl Mailbox {
-    pub fn new(topics: Vec<Topic>) -> Self {
+    pub fn new(topics: Vec<Topic>, closed: Vec<Topic>) -> Self {
         Self {
             topics,
+            closed,
+            cut: Vec::new(),
             important: VecDeque::new(),
             latest: BTreeMap::new(),
             passing: BTreeMap::new(),
@@ -71,8 +77,56 @@ impl Mailbox {
         }
     }
 
-    pub fn topics(&self) -> &[Topic] {
-        &self.topics
+    /// Класть ли клиенту эту весть. Из отозванной темы приходит только своё.
+    pub fn takes(&self, eyes: &Eyes<'_>, posted: &Posted) -> bool {
+        eyes.is_for_him(posted, &self.topics)
+            && (!self.cut.contains(&posted.event.body.topic()) || eyes.is_own(&posted.event))
+    }
+
+    /// Права стали у клиента другими: отозванные темы обрываются, а из очереди уходит всё, чего ему больше не видно.
+    /// Вернувшееся до чтения право этого не возвращает. Отдаёт выброшенное, чтобы его освободили вне замка.
+    pub fn revoke(&mut self, eyes: &Eyes<'_>) -> Vec<Posted> {
+        let shut = eyes.closed_topics(&self.topics);
+        for topic in &shut {
+            if !self.closed.contains(topic) && !self.cut.contains(topic) {
+                self.cut.push(*topic);
+            }
+        }
+        // Открывшаяся позже тема дальше отзывается как все.
+        self.closed.retain(|topic| shut.contains(topic));
+        let cut = &self.cut;
+        let kept = |posted: &Posted| {
+            let is_cut = cut.contains(&posted.event.body.topic());
+            let seen = eyes
+                .view(posted)
+                .filter(|_| !is_cut || eyes.is_own(&posted.event));
+            // Остаётся таким, каким виден сейчас: спрятанное теперь не покажется и потом.
+            seen.map(|seen| Posted {
+                event: seen.into_event(),
+                ..posted.clone()
+            })
+        };
+        let mut dropped = Vec::new();
+        for posted in std::mem::take(&mut self.important) {
+            match kept(&posted) {
+                Some(kept) => self.important.push_back(kept),
+                None => dropped.push(posted),
+            }
+        }
+        for (subject, posted) in std::mem::take(&mut self.latest) {
+            match kept(&posted) {
+                Some(kept) => drop(self.latest.insert(subject, kept)),
+                None => dropped.push(posted),
+            }
+        }
+        for (number, posted) in std::mem::take(&mut self.passing) {
+            match kept(&posted) {
+                Some(kept) => drop(self.passing.insert(number, kept)),
+                None => dropped.push(posted),
+            }
+        }
+        self.weight -= dropped.iter().map(Posted::weight).sum::<usize>();
+        dropped
     }
 
     pub fn is_empty(&self) -> bool {
@@ -96,6 +150,7 @@ impl Mailbox {
         renamings: Vec<Renaming>,
     ) -> Self {
         let topics = self.topics.clone();
+        let cut = self.cut.clone();
         let next = Self {
             gap: Some(Gap {
                 lost: None,
@@ -105,7 +160,8 @@ impl Mailbox {
                 renamed: None,
                 renamings,
             }),
-            ..Self::new(topics)
+            cut,
+            ..Self::new(topics, self.closed.clone())
         };
         std::mem::replace(self, next)
     }

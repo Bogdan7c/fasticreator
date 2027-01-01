@@ -51,14 +51,15 @@ pub use operations::{BasedOn, Fingerprint, Kept, Operation, Recall, Reply};
 pub use owner::{Answer, OwnerDecisions, consult};
 pub use record::operation_number;
 pub use rights::{
-    Because, DiskFiles, Files, FolderProblem, Need, PathProblem, Permit, RealPath, Rights, Verdict,
+    Because, Charter, Deed, DiskFiles, Files, FolderProblem, Need, Origin, PathProblem, Permit,
+    RealPath, Rights, Ruling, Verdict, Warrant, names_a_place,
 };
 pub use session::{
     Acted, Actions, AllowedFile, Asked, AutosaveStart, Everywhere, Finished, Frame, Frozen, Host,
     InputsNow, JobEdit, JobEnd, Joined, Learned, LentBytes, LockCost, MayLose, Moment, NoEdits,
     NotMade, NothingHere, Once, OnceKey, Opened, Package, Parting, Past, Piece, PlacedOrder,
     Placing, Ports, Prepared, ProjectSave, ProjectTurn, Reading, ReadingAsked, Readings, Refused,
-    Remembered, Resources, Session, Settings, Supply, View, Wanted, WeakHost, WhileInHand, Whole,
-    WorkVersion, is_under_lock, own_actions,
+    Remembered, Requester, Resources, Session, Settings, Supply, View, Wanted, WeakHost,
+    WhileInHand, Whole, WorkVersion, is_under_lock, own_actions,
 };
 pub use time::{Clock, Now, SystemClock};

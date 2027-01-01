@@ -1,11 +1,11 @@
 //! Что владелец выдал каждому коннектору и сколько байт по этим выдачам уже ушло.
 use crate::{
-    clients::Standing,
+    clients::{Client, Standing},
     reasons,
-    rights::{Names, Rights, Spending, Toll, Verdict},
+    rights::{Cap, Effective, Names, Personal, Rights, Spending, Toll, Verdict},
     time::Now,
 };
-use protocol::{ConnectorId, ProjectId, Refusal, RefusalCode};
+use protocol::{ConnectorId, ProjectId, Refusal, RefusalCode, Right, RuledRight};
 use std::{collections::BTreeMap, time::Duration};
 
 /// Права принадлежат коннектору, а не подключившемуся, и сам он их не приносит. Поэтому переподключение не
@@ -22,6 +22,9 @@ pub(crate) struct Accounts {
 pub(crate) struct Account {
     pub rights: Rights,
     pub spending: Spending,
+    /// Чем урезаны новые и вернувшиеся подключения коннектора: самым строгим из того, чем владелец урезал хоть одно.
+    /// Мягче это делает только явное снятие.
+    pub newcomers: Personal,
     /// На какое календарное время клиентам рассказан список их прав.
     told_at: u64,
 }
@@ -67,6 +70,32 @@ impl Accounts {
 
     pub fn of(&self, standing: &Standing) -> &Account {
         self.known.get(standing).unwrap_or(&self.nothing)
+    }
+
+    /// Что можно этому клиенту: права коннектора вместе с решениями о нём самом.
+    pub fn effective<'a>(&'a self, client: &'a Client) -> Effective<'a> {
+        Effective {
+            rights: &self.of(&client.standing).rights,
+            personal: &client.personal,
+        }
+    }
+
+    pub fn tighten_newcomers(&mut self, connector: &ConnectorId, right: Right, cap: Cap) {
+        let standing = Standing::Guest(connector.clone());
+        let account = self.known.entry(standing).or_default();
+        account.newcomers.tighten(right, cap);
+    }
+
+    pub fn newcomer_rules(&self, connector: &ConnectorId) -> Vec<RuledRight> {
+        let standing = Standing::Guest(connector.clone());
+        self.of(&standing).newcomers.rules()
+    }
+
+    pub fn lift_newcomers(&mut self, connector: &ConnectorId) {
+        let standing = Standing::Guest(connector.clone());
+        if let Some(account) = self.known.get_mut(&standing) {
+            account.newcomers = Personal::default();
+        }
     }
 
     pub fn issue(&mut self, connector: &ConnectorId, mut rights: Rights, now: Now) {

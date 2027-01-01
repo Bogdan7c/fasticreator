@@ -5,8 +5,11 @@
 //!
 //! Предмет вырезают из файла, а не из клипа. Разрезали клип, показали его в другой ветке — плёнка та же, и работа над ней одна.
 use super::{
+    super::replaced::Rest,
     asks::{Ask, Asks},
+    film_of,
     giving_way::giving_way,
+    is_replaced,
     known_films::{FilmOf, Lack, Named},
     survey::{Cut, Surveys},
 };
@@ -224,6 +227,8 @@ impl Craft for CutOut {
         let memory = now.memory;
         let films = &memory.objects.masks().cutouts;
         self.asks.wakes(&memory.afresh);
+        let replaced = films.replaced();
+        replaced.wakes(&memory.afresh);
         let cutting = &now.settings.objects.cutting;
         let known_models = &memory.models;
         let recipe = cutting.recipe_by_names(known_models.catalogue());
@@ -276,18 +281,26 @@ impl Craft for CutOut {
             let is_ours = !self.asks.is_asked(cut.print) && !films.is_left_to_ask(cut.print);
             known.insert(cut.print) && is_ours
         });
+        let sources = wanted.iter();
+        let sources =
+            sources.filter_map(|(_, frozen, _, cut)| film_of(&frozen.document, cut.source));
+        replaced.only(sources, now.settings.objects.files_checked_every);
         let recipe = Arc::new(recipe);
-        let wanted = wanted.into_iter().map(|(turn, frozen, of, cut)| {
-            let key = format!("{:016x}-{}", cut.print, films.turn_of(cut.print));
+        let wanted = wanted.into_iter().filter_map(|(turn, frozen, of, cut)| {
+            let source = film_of(&frozen.document, cut.source);
+            let rest = source.map_or(Rest::Untouched, |source| replaced.rest_of(source));
+            // Ролик ещё меняют: возьмутся, как только перестанут.
+            let mark = rest.mark()?;
+            let key = format!("{:016x}-{}{mark}", cut.print, films.turn_of(cut.print));
             let recipe = Arc::clone(&recipe);
             let own = Wanted::new(key, move || {
                 let errand = self.errand(frozen, of, cut, (recipe, None));
                 Ordered::ahead(frozen.clone(), errand)
             });
-            match turn {
+            Some(match turn {
                 Turn::LookedAt | Turn::Asked => own.overtaking(),
                 Turn::Ahead => own,
-            }
+            })
         });
         wanted.collect()
     }
@@ -342,7 +355,11 @@ impl Craft for CutOut {
         if outcome.as_ref().err() == Some(&EngineError::Cancelled) {
             return Err(left());
         }
-        film.end(outcome.as_ref());
+        if is_replaced(cutouts, &outcome, underway) {
+            film.leaves();
+        } else {
+            film.end(outcome.as_ref());
+        }
         // О готовом сказали, и полка снова свободна.
         drop(outcome.map_err(|error| {
             // Подробности с путями остаются владельцу.

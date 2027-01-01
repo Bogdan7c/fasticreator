@@ -21,6 +21,7 @@ macro_rules! checked {
 mod ahead;
 mod editing;
 mod files;
+mod matching;
 mod objects;
 mod picture;
 mod project;
@@ -42,6 +43,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Intent> {
         editing::ALL,
         objects::ALL,
         steady::ALL,
+        matching::ALL,
         picture::ALL,
         sound::ALL,
         project::ALL,

@@ -23,6 +23,8 @@ pub(super) fn words_for(reason: &str) -> Option<&'static str> {
         reasons::CLIP_NOT_STEADIED => {
             "Stabilization is off for this clip, so there is nothing to study. Turn it on first."
         }
+        reasons::COLOR_NO_SHOT => "There is no clip with a picture under the playhead.",
+        reasons::COLOR_NOTHING_TO_MATCH => "One of the frames is empty, there is nothing to match.",
         reasons::MASKS_MODEL_ABSENT => {
             "The network that cuts out objects is gone from this computer. Download it again."
         }
@@ -47,6 +49,8 @@ mod tests {
             reasons::TRACKING_NOTHING_TO_COVER,
             reasons::MASKS_NOT_SHOWN,
             reasons::CLIP_NOT_STEADIED,
+            reasons::COLOR_NO_SHOT,
+            reasons::COLOR_NOTHING_TO_MATCH,
             reasons::MASKS_MODEL_ABSENT,
         ] {
             let refusal = Refusal::new(RefusalCode::Failed).because(reason);

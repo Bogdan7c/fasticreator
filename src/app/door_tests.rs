@@ -2,6 +2,9 @@
 //! просьбе человека, а сделанное рядом не пропадает ни при закрытии, ни при открытии другого проекта.
 mod meanwhile;
 mod never_stops;
+mod rights_matrix;
+mod rights_table;
+mod rights_window;
 mod settings;
 mod shelves;
 mod undoing;
@@ -14,7 +17,7 @@ use crate::{
     model::time::Time,
     project_file::AtomicProjectWriter,
     session::door::{Access, DoorAction, DoorAnswer, DoorSettings, GateView, Level, Profile, What},
-    session::project::{PendingIntent, UnsavedChoice},
+    session::project::{PendingIntent, SaveEvent, UnsavedChoice},
     state::settings_window::SettingsPage,
     test_support::TempDir,
     ui::{
@@ -99,17 +102,9 @@ impl Bench {
         &mut self,
         more: impl IntoIterator<Item = Right>,
     ) -> (Client, ConnectorId) {
-        let more: Vec<Right> = more.into_iter().collect();
-        let usual = Access::usual(Level::Edit);
         let access = Access {
             folders: vec![self.folder.path().display().to_string()],
-            // Решает первая выдача права, а на обычной ступени о видео спрашивают владельца: добавленная следом ничего бы не дала.
-            export: if more.contains(&Right::Export) {
-                Decision::Allow
-            } else {
-                usual.export
-            },
-            ..usual
+            ..Access::usual(Level::Edit)
         };
         let (connector, secret) = self.connector("Helper", access.grants_with(more));
         let client = self.enter(&connector, &secret);
@@ -124,13 +119,18 @@ impl Bench {
 
     /// Программа входит через уже заведённый коннектор.
     pub(super) fn enter(&mut self, connector: &str, secret: &str) -> Client {
+        self.enter_as("Helper", connector, secret)
+    }
+
+    /// То же под этим именем: им программа называет себя сама.
+    pub(super) fn enter_as(&mut self, name: &str, connector: &str, secret: &str) -> Client {
         let entrance = Entrance::knock(connector, secret).unwrap();
         let settings = Settings {
             answer_within: PATIENCE,
             reconnect_for: PATIENCE,
             // «Занято» хотят увидеть сразу, а не после повторов.
             retry_for: Duration::ZERO,
-            ..Settings::named("Helper").unwrap()
+            ..Settings::named(name).unwrap()
         };
         Client::connect(Local::at(self.address()), entrance, settings).unwrap()
     }
@@ -600,9 +600,16 @@ fn an_edit_confirmed_just_before_the_replacement_is_not_lost() {
             PendingIntent::OpenProject => app.save.request_open(controller, events),
             _ => app.save.request_new(controller, events),
         }
-        // Файл уже прочитан, и замена решена, но окно её ещё не исполнило.
-        while app.save_events.is_empty() {
+        // Файл уже прочитан, и замена решена, но окно её ещё не исполнило. Первое же событие — не она: новый стол сперва говорит, где проект лежит.
+        let is_decided = |event: &SaveEvent| {
+            matches!(
+                event,
+                SaveEvent::ProjectOpened { .. } | SaveEvent::ProjectCreated { .. }
+            )
+        };
+        while !app.save_events.iter().any(is_decided) {
             app.save.pump(&mut app.controller, &mut app.save_events);
+            std::thread::yield_now();
         }
         let before = app.document().markers().len();
         let refused = mark(&helper, "4s").unwrap_err();

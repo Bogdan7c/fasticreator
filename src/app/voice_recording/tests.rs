@@ -1,4 +1,6 @@
 //! Запись голоса глазами человека: клавиша, отсчёт, дубль на монтаже и в проигрывателе.
+mod troubles;
+
 use super::super::editing_tests::{Window, seconds};
 use crate::app::Farewell;
 use crate::editor::EditorCommand;
@@ -95,12 +97,8 @@ impl Booth {
 
     fn take(&mut self, captured_at: f64, length: f64) -> Take {
         let epoch = self.window.app().fake_playback().state().epoch;
-        Take {
-            path: self.file(),
-            length: MediaTime::from_secs_f64(length),
-            captured_at: epoch + Duration::from_secs_f64(captured_at),
-            interrupted: None,
-        }
+        let captured_at = epoch + Duration::from_secs_f64(captured_at);
+        Take::whole(self.file(), MediaTime::from_secs_f64(length), captured_at)
     }
 
     /// Что микрофон отдаст, когда его попросят закончить.

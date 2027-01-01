@@ -1,4 +1,4 @@
-//! Сравнение и подгонка в живом окне: кадры настоящие, считает их видеокарта.
+//! Сравнение и подгонка в живом окне. Образец меряет видеокарта по настоящему кадру, а план, который подгоняют, служба: её видеокарта подставная.
 use super::super::{
     editing_tests::Window,
     random_edits_tests::drag,
@@ -7,12 +7,19 @@ use super::super::{
 use super::*;
 use crate::{
     app::frame_looks::LookPurpose,
+    editor::color_match::MATCH_NAME,
     engine::FrameLook,
     library::CardKey,
+    model::{
+        creative::{EffectInstance, EffectKind, EffectPlacement},
+        effects::BuiltInEffect,
+    },
+    session::services::objects::matching::MATCH,
     state::{compare::CompareView, effect_choice::ChosenEffect, last_choice::LastChoice},
 };
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
+use media_engine::test_support::gpu;
 use property::KnobValue;
 use std::time::{Duration, Instant};
 
@@ -34,6 +41,11 @@ fn comparing() -> (Window, ClipId) {
 fn deliver(window: &mut Window, seen: [[u8; 3]; 2], itself: [[u8; 3]; 2]) {
     let views = vec![(LookPurpose::ShotItself, painted(itself))];
     show_pictures(window, painted(seen), views);
+}
+
+/// Видеокарта отвечает службе: план, который подгоняют, вот такой.
+fn measures(window: &mut Window, painted: [[u8; 3]; 2]) {
+    window.app().fake_shots.state().painted = Some(painted);
 }
 
 fn finish_work(window: &mut Window) {
@@ -110,10 +122,10 @@ fn a_shot_is_matched_to_the_sample_in_one_step() {
     assert!(window.app().state.compare.is_against_sample());
     assert_eq!(look_for(&window, LookPurpose::ShotItself), None);
     window.click("Match color");
-    // Старый кадр тоже нёс картинку клипа, но другого: ответ ждут от нового.
+    // Старый кадр тоже нёс картинку клипа, но другого: ответ ждут от службы.
     window.settle();
     assert_eq!(effects(&window, clip), []);
-    deliver(&mut window, COLD, COLD);
+    measures(&mut window, COLD);
     finish_work(&mut window);
     let made = effects(&window, clip);
     assert_eq!(made.len(), 1);
@@ -138,16 +150,21 @@ fn matching_again_replaces_the_earlier_match() {
     let (mut window, clip) = comparing();
     take_sample(&mut window);
     window.click("Match color");
-    deliver(&mut window, COLD, COLD);
+    measures(&mut window, COLD);
     finish_work(&mut window);
     let first = effects(&window, clip).remove(0);
+    window.app().fake_shots.state().painted = None;
     window.click("Match color");
-    let look = look_for(&window, LookPurpose::ShotItself);
-    let Some(FrameLook::ToolInput(input)) = look else {
-        panic!("нужна картинка до прежней подгонки: {look:?}");
-    };
-    assert_eq!(input.effect, Some(first.id()));
-    deliver(&mut window, WARM, WARM);
+    window.wait_until("второй подгонки", |window| {
+        window.app().fake_shots.state().asked.len() == 2
+    });
+    let (_, _, before) = window.app().fake_shots.state().asked[1];
+    assert_eq!(
+        before,
+        Some(first.id()),
+        "нужна картинка до прежней подгонки"
+    );
+    measures(&mut window, WARM);
     finish_work(&mut window);
     let again = effects(&window, clip);
     assert_eq!(again.len(), 1);
@@ -155,16 +172,57 @@ fn matching_again_replaces_the_earlier_match() {
     assert_ne!(again[0].kind(), first.kind());
 }
 
+/// Пока службу ждали, человек поправил картинку. Подгонки он всё ещё ждёт, и меряют заново.
+#[test]
+fn an_edit_meanwhile_makes_it_measure_again() {
+    let (mut window, clip) = comparing();
+    take_sample(&mut window);
+    window.click("Match color");
+    window.wait_until("подгонки", |window| {
+        !window.app().fake_shots.state().asked.is_empty()
+    });
+    let blur = EffectKind::from(BuiltInEffect::GaussianBlur);
+    window
+        .app()
+        .place_effect(clip, blur, EffectPlacement::First)
+        .unwrap();
+    measures(&mut window, COLD);
+    finish_work(&mut window);
+    let made = effects(&window, clip);
+    let titles: Vec<_> = made.iter().map(EffectInstance::title).collect();
+    assert_eq!(titles.last().copied(), Some(MATCH_NAME));
+    assert_eq!(titles.len(), 2);
+    assert_eq!(window.app().fake_shots.state().asked.len(), 2);
+}
+
+/// То же, что делают и рука, и программа в проверке равенства дорог.
+pub(in crate::app) fn matches_to_warm(window: &mut Window) {
+    // Образец берут с кадра, а кадры в таком окне даёт только проверка.
+    show_pictures(window, painted(WARM), Vec::new());
+    window.click("Compare");
+    take_sample(window);
+    window.click("Match color");
+    finish_work(window);
+    window.click("Compare");
+}
+
+/// Образец, каким его измеряет окно.
+pub(in crate::app) fn warm_portrait() -> Portrait {
+    let tones = ScopePainter::new(gpu()).tones(&painted(WARM)).unwrap();
+    Portrait::of(&tones.wait().unwrap()).unwrap()
+}
+
 #[test]
 fn nothing_to_match_changes_nothing() {
     let (mut window, clip) = comparing();
     take_sample(&mut window);
     window.click("Match color");
-    deliver(&mut window, COLD, [[0; 3]; 2]);
+    measures(&mut window, [[0; 3]; 2]);
     finish_work(&mut window);
     assert_eq!(effects(&window, clip), []);
     let notice = window.app().state.last_notice.clone();
-    assert_eq!(notice.as_deref(), Some(NOTHING_TO_MATCH));
+    let expected = "One of the frames is empty, there is nothing to match.";
+    assert_eq!(notice.as_deref(), Some(expected));
 }
 
 #[test]
@@ -172,9 +230,14 @@ fn a_closed_comparison_drops_unfinished_work_but_keeps_the_sample() {
     let (mut window, clip) = comparing();
     take_sample(&mut window);
     window.click("Match color");
+    window.wait_until("подгонки", |window| {
+        !window.app().fake_shots.state().asked.is_empty()
+    });
     window.click("Compare");
-    deliver(&mut window, COLD, COLD);
-    window.settle();
+    measures(&mut window, COLD);
+    window.wait_until("брошенной подгонки", |window| {
+        !window.app().engine_ports.works().is_making(MATCH)
+    });
     assert_eq!(effects(&window, clip), []);
     window.click("Compare");
     assert!(window.app().state.compare.is_against_sample());
@@ -192,7 +255,7 @@ fn a_late_match_does_not_take_the_choice_away() {
         if chooses {
             window.app().state.choose_card(card);
         }
-        deliver(&mut window, COLD, COLD);
+        measures(&mut window, COLD);
         finish_work(&mut window);
         let made = effects(&window, clip);
         assert_eq!(made.len(), 1);

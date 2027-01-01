@@ -11,7 +11,7 @@ use super::{
         Carried, Case, Closing, Entry, Halt, Means, Order, Since, Unready, moves_on,
         report_by_snapshots,
     },
-    sent::{mismatch, questions_of},
+    sent::{mismatch, of_hand, questions_of},
     state::{Inside, Where, told},
     waiting::{Awaited, Wanted},
 };
@@ -19,7 +19,7 @@ use crate::{
     clients::Link,
     operations::{BasedOn, Fingerprint, Reply},
     reasons,
-    rights::Permit,
+    rights::{Deed, Permit},
     time::Now,
 };
 use document::{
@@ -178,7 +178,7 @@ impl Session {
         package: &Package,
         commands: impl Fn(&mut Batch) -> Result<T, E>,
     ) -> Result<(CommandOutcome, T), Refused<E>> {
-        let case = Case::unnamed(link, self.name_an_operation()?);
+        let case = Case::unnamed(link, self.name_an_operation()?, own_edit());
         match self.run_case(case, package, commands)? {
             Once::Done(outcome, told) => Ok((outcome, told)),
             // Повторов у безымянной не бывает.
@@ -198,7 +198,7 @@ impl Session {
         let variant = self.within(|inside, _| inside.variant_at(link, place))?;
         let package = &package.clone().in_variant(variant);
         let based_on = Since::Seen(BasedOn::Revision(variant, told(key.seen)));
-        let case = Case::sent(link, &key.operation, key.fingerprint, based_on);
+        let case = Case::sent(link, &key.operation, key.fingerprint, based_on, own_edit());
         self.run_case(case, package, commands)
     }
 
@@ -312,7 +312,7 @@ impl Session {
         direction: Direction,
     ) -> Result<HistoryOutcome, Refusal> {
         let turn = Turn {
-            case: Case::unnamed(link, self.name_an_operation()?),
+            case: Case::unnamed(link, self.name_an_operation()?, Deed::new("history", &())),
             variant: Where::Chosen,
             expected: None,
             direction,
@@ -436,7 +436,7 @@ impl Session {
             return Ok(GestureOutcome::AlreadyClosed);
         };
         let commit = Commit {
-            case: Case::unnamed(link, self.name_an_operation()?),
+            case: Case::unnamed(link, self.name_an_operation()?, of_hand(gesture)),
             gesture,
             number,
             // Человек видит то, что подтверждает, и отпускает мышь один раз. Помощник на картинку не смотрит: у него спросят и
@@ -495,7 +495,10 @@ impl Inside {
         // Пробу собирает код, который видит документ целиком, и держится она на всех этих правах сразу.
         let variant = self.variant_at(link, Where::Chosen)?;
         let site = self.site(link, variant, now)?;
-        let permits = self.hub.authorize_all(link, &site.own_code(), now)?;
+        let deed = Deed::new("gesture.own", &());
+        let needs = site.own_code().into_iter();
+        let needs: Vec<_> = needs.map(|need| need.for_deed(&deed)).collect();
+        let permits = self.hub.authorize_all(link, &needs, now)?;
         let permit = Permit::of_all(permits).ok_or_else(unexpected)?;
         let new = NewHand {
             link,
@@ -571,4 +574,9 @@ fn refusal_in(reply: Reply) -> Refusal {
 /// Такого ответа здесь не бывает. Молчать об этом нельзя, а падать из-за этого незачем.
 pub(super) fn unexpected() -> Refusal {
     Refusal::new(RefusalCode::Failed).because(reasons::CRASHED)
+}
+
+/// Правка своего кода: окно и встроенные части видят документ целиком.
+fn own_edit() -> Deed {
+    Deed::new("edit.own", &())
 }

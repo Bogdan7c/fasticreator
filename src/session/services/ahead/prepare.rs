@@ -114,14 +114,17 @@ impl Prepare {
                 known.is_over(due.number);
                 return None;
             };
-            Some(Wanted::new(due.key, move || {
+            let number = due.number;
+            let order = move || {
                 let errand = PrepareErrand::Again {
-                    number: due.number,
+                    number,
                     frozen: Box::new(frozen.clone()),
                     waits: self.urgent.waits(Drops::LightWork),
                 };
                 Ordered::ahead(frozen.clone(), errand)
-            }))
+            };
+            // Продолжают по прежней просьбе — значит, и на праве того, кто просил.
+            Some(Wanted::new(due.key, order).on_behalf(due.on_behalf))
         });
         due.collect()
     }

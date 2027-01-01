@@ -85,7 +85,60 @@ fn settle(harness: &mut Harness<'_, EditorApp>) {
     }
 }
 
+/// Какой на картинке должна быть полоса работ внизу окна.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorksStrip {
+    Shown,
+    Hidden,
+}
+
+/// Картинка окна, где ничего не ждут: полосы работ на ней нет.
 fn evidence(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
+    wait_for_strip(harness, name, WorksStrip::Hidden);
+    capture(harness, name, mode);
+}
+
+/// Картинка окна, где идёт работа: полоса о ней уже показана.
+fn evidence_at_work(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
+    // Срок полосы выжидают без кадров, а потом рисуют всегда поровну: число кадров не должно зависеть от скорости машины,
+    // иначе мигающая чёрточка набора выходит на снимке то видна, то нет.
+    std::thread::sleep(harness.state().config.layout.works.appears_after);
+    settle(harness);
+    wait_for_strip(harness, name, WorksStrip::Shown);
+    capture(harness, name, mode);
+}
+
+/// Полоса показывает работу не сразу, а спустя `layout.works.appears_after` по настоящим часам. Без ожидания одна и та же
+/// картинка выходит то с полосой, то без неё.
+fn wait_for_strip(harness: &mut Harness<'_, EditorApp>, name: &str, wanted: WorksStrip) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let app = harness.state();
+        let appears_after = app.config.layout.works.appears_after;
+        let works = &app.state.works;
+        let is_ready = match wanted {
+            WorksStrip::Hidden => works.is_empty(),
+            WorksStrip::Shown => {
+                !works.is_empty() && works.iter().all(|work| work.age >= appears_after)
+            }
+        };
+        if is_ready {
+            return;
+        }
+        let expected = match wanted {
+            WorksStrip::Hidden => "работ быть не должно",
+            WorksStrip::Shown => "полоса работ должна быть видна",
+        };
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{name}: {expected}, а работы такие: {works:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        settle(harness);
+    }
+}
+
+fn capture(harness: &mut Harness<'_, EditorApp>, name: &str, mode: Evidence) {
     match mode {
         Evidence::CaptureCandidates => {
             let directory = Path::new("/tmp/fasticreator-golden-candidates");

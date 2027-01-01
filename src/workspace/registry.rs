@@ -54,7 +54,15 @@ fn all_of<T: Described>() -> Vec<Setting> {
         for mut field in fields {
             let key = within.with(field.name);
             match field.how.inside.take() {
-                Some(fields) => collect(&key, fields, all),
+                Some(mut fields) => {
+                    // Сказанное о разделе целиком относится к каждой его настройке.
+                    if field.how.is_engineering {
+                        fields
+                            .iter_mut()
+                            .for_each(|own| own.how.is_engineering = true);
+                    }
+                    collect(&key, fields, all);
+                }
                 None => all.push(Setting {
                     name: field.how.outer_name.map_or(key.to_string(), str::to_owned),
                     key,
@@ -189,6 +197,48 @@ mod tests {
         }
     }
 
+    /// Что менять можно только с инженерным правом: то, как и сколько программа считает, но не то, что получится в ролике.
+    /// Новая настройка сама сюда не попадёт: решает тот, кто её заводит, рядом с полем.
+    #[test]
+    fn only_the_course_of_computation_asks_for_the_engineering_right() {
+        let marked = settings().iter().filter(|own| own.field.how.is_engineering);
+        let sections: BTreeSet<_> = marked.map(|own| own.key.0[0].as_str()).collect();
+        let expected = [
+            "history",
+            "object_masks",
+            "proxies",
+            "render_cache",
+            "sound_graphs",
+        ];
+        assert_eq!(sections, BTreeSet::from(expected));
+        let is_marked = |name: &str| find(name).unwrap().field.how.is_engineering;
+        // Разделы, отмеченные целиком.
+        let whole = ["history.", "proxies.", "render_cache."];
+        for own in settings() {
+            if whole.iter().any(|section| own.name.starts_with(section)) {
+                assert!(is_marked(&own.name), "{}", own.name);
+            }
+        }
+        for name in [
+            "sound_graphs.live_block",
+            "sound_graphs.file_patience_seconds",
+            "object_masks.start_at_once",
+            "object_masks.order",
+        ] {
+            assert!(is_marked(name), "{name}");
+        }
+        for name in [
+            "sound_graphs.quiet_db",
+            "sound_graphs.when_late",
+            "object_masks.edge_size",
+            "noise.frames",
+            "smooth_motion.samples",
+            "matter.seconds",
+        ] {
+            assert!(!is_marked(name), "{name}");
+        }
+    }
+
     #[test]
     fn the_memory_of_a_window_is_told_to_nobody() {
         let is_window = |own: &Setting| own.field.how.audience == Audience::Window;
@@ -211,6 +261,7 @@ mod tests {
                 "project.autosave",
                 "project.autosave_seconds",
                 "speech.model",
+                "voice.countdown_seconds",
                 "tracking.model",
                 "tracking.surfaces",
                 "object_masks.model",

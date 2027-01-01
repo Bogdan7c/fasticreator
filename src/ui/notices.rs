@@ -22,7 +22,7 @@ pub(crate) use variants::*;
 pub(crate) use crate::refusal_words::*;
 
 // Импортируем путь и время: подсказка сохранения называет файл и время записи.
-use media_engine::error::EngineError;
+use media_engine::{error::EngineError, recording::LostSound, time::MediaTime};
 use std::path::Path;
 // Импортируем системное время: подсказка считает, сколько прошло с успешной записи.
 use std::time::SystemTime;
@@ -299,8 +299,13 @@ pub(crate) const RECORDING_FIRST: &str = "Stop the recording first.";
 pub(crate) const NOTHING_RECORDED: &str = "Nothing was recorded.";
 pub(crate) const RECORDING_CANCELLED: &str = "Recording cancelled.";
 
-pub(crate) const RECORDING_STILL_SAVED: &str =
-    "The disk is slow: the recording is still being saved to the Voice recordings folder.";
+pub(crate) const RECORDING_RIGHT_TAKEN: &str =
+    "The program lost its right to record, so the recording stopped.";
+pub(crate) const RECORDING_STILL_SAVED: &str = "The disk is slow: the recording is still being saved. It will take its place when it is ready.";
+pub(crate) const MICROPHONE_STILL_CLOSES: &str =
+    "The microphone is still closing after the last recording. Try again in a moment.";
+pub(crate) const VOICE_PROJECT_CLOSED: &str = "The project of this recording is closed.";
+pub(crate) const VOICE_PLACE_GONE: &str = "The place this recording was made for has been removed.";
 pub(crate) const RECORDING_STUTTERED: &str =
     " Playback stuttered while recording: check that the voice is in time.";
 pub(crate) const OLDER_TAKE_SOUNDS: &str =
@@ -312,8 +317,31 @@ pub(crate) fn recording_started_by(name: &str) -> String {
 }
 
 /// Дубля на монтаже нет, а записанное цело: человек знает, где его искать.
-pub(crate) fn voice_kept_aside(name: &str, why: &str) -> String {
-    format!("{why} {name} is kept in the Voice recordings folder.")
+pub(crate) fn voice_kept_aside(names: &str, folder: &Path, why: &str) -> String {
+    format!("{why} {names} is kept in {}.", folder.display())
+}
+
+/// Сколько сказанного пропало и почему. Пусто — не пропало ничего.
+pub(crate) fn voice_lost(lost: LostSound) -> String {
+    let seconds = |time: MediaTime| {
+        // Меньше сотой не бывает: «пропало 0.00 с» звучало бы как «ничего».
+        format!("{:.2} s", time.as_secs_f64().max(0.01))
+    };
+    let causes = [
+        (lost.by_disk, "the disk did not keep up"),
+        (lost.by_card, "the sound card skipped"),
+    ];
+    let causes = causes.iter().filter(|(time, _)| *time > MediaTime::ZERO);
+    let causes = causes.map(|(time, why)| format!(" {} of sound is lost: {why}.", seconds(*time)));
+    causes.collect()
+}
+
+/// Обычная папка записей не приняла дубль или потеряла его.
+pub(crate) fn voice_rescued(folder: &Path) -> String {
+    format!(
+        " The usual folder failed, so it is in {}.",
+        folder.display()
+    )
 }
 
 /// Почему записи негде появиться.
@@ -479,6 +507,10 @@ pub fn elapsed_text(
 
 // Переводим событие работы с файлом в текст для служебной полосы.
 // Молчание допустимо только там, где пользователю сообщать нечего.
+/// Своя версия открыта, а копия её уже лежит: что с ней станет дальше.
+const COPY_STAYS: &str =
+    "Your version is still open. A copy of it is kept until you save the project.";
+
 pub fn save_event_text(
     // Событие потока работы с файлом.
     event: &SaveEvent,
@@ -511,18 +543,26 @@ pub fn save_event_text(
         // Открытый проект называет файл и, если нужно, число недоступных источников.
         SaveEvent::ProjectOpened { file, .. } => Some(open_notice(&file.path, file.lost.len())),
         SaveEvent::VersionKept { .. } => Some("Your version is kept as a copy.".to_string()),
+        SaveEvent::CopyStays { .. } => Some(COPY_STAYS.to_string()),
         SaveEvent::VersionNotKept { why } => Some(format!(
             "Your version could not be kept as a copy: {}. Nothing was changed.",
             not_kept_text(why)
         )),
         // Отказ чтения называет путь и причину.
-        SaveEvent::OpenFailed { path, error } => Some(format!(
-            "Could not open {}: {}",
-            // Путь, по которому читали файл.
-            path.display(),
-            // Причина отказа словами.
-            load_error_text(error)
-        )),
+        SaveEvent::OpenFailed { path, error, kept } => {
+            let failure = format!(
+                "Could not open {}: {}",
+                // Путь, по которому читали файл.
+                path.display(),
+                // Причина отказа словами.
+                load_error_text(error)
+            );
+            // Своя версия открыта по-прежнему, но её успели отложить: о копии говорят тут же, вторым сообщением первое бы стёрли.
+            Some(match kept {
+                Some(_) => format!("{}. {COPY_STAYS}", failure.trim_end_matches('.')),
+                None => failure,
+            })
+        }
         // Новый проект готов к работе.
         SaveEvent::ProjectCreated { .. } => Some("New project.".to_string()),
     }

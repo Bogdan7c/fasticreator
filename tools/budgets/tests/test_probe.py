@@ -96,6 +96,9 @@ class Probe(unittest.TestCase):
         self.assertGreater(polling.wakes, 30)
         self.assertLess(sleeping.wakes, 1)
         self.assertGreater(polling.processor_ms, sleeping.processor_ms)
+        name, often = next(iter(polling.awake.items()))
+        self.assertTrue(name.startswith("python"), name)
+        self.assertGreater(often, 30)
 
     def test_the_driver_is_asked_once_per_client(self):
         """Два дескриптора одного клиента не удваивают ни времени, ни памяти, а уменьшившийся счётчик времени не отнимает."""

@@ -49,7 +49,7 @@ fn opacity(window: &mut Window, clip: ClipId) -> f32 {
 }
 
 /// Убрать ветку в той версии, какая у неё сейчас: окно о своих же правках узнаёт только со следующим кадром.
-fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
+pub(super) fn removal(session: &Session, link: Link, variant: VariantId) -> RemoveVariant {
     let known = session.variants(link).unwrap().into_iter();
     let mut found = known.filter(|own| own.id == variant);
     let at = found.next().expect("ветка на месте").revision;
@@ -360,14 +360,14 @@ fn branches_and_the_shown_one_survive_the_file() {
         every: std::time::Duration::MAX,
     };
     app.save.save_itself(off);
-    let save = |window: &mut Window, to: Destination<'_>| {
+    let save = |window: &mut Window, to: Destination| {
         let controller = &mut window.app().controller;
         let saving = controller.begin_save(to).ok().unwrap();
         let writer = AtomicProjectWriter::new();
         saving.carry_out(controller.host(), &writer).unwrap();
         controller.look();
     };
-    save(&mut window, Destination::FreeFile(&path));
+    save(&mut window, Destination::free(&path));
     assert!(!window.app().controller.home().has_unkept_view());
     window.app().controller.show_variant(made).unwrap();
     assert!(window.app().controller.home().has_unkept_view());

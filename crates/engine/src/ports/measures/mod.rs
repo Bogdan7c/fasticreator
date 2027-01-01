@@ -128,6 +128,7 @@ pub(super) fn described<Input: JsonSchema, Answer: JsonSchema>(
         input: input::schema_of::<Input>(),
         output: input::answer_schema_of::<Answer>(),
         rights: vec![right],
+        rights_by_input: Vec::new(),
         acts_on: ActsOn::OneVariant,
         history: HistoryEffect::None,
         can_cancel: false,

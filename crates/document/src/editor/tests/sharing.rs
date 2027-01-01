@@ -8,7 +8,8 @@ use crate::{
         fixtures::{Fixture, FixtureId},
         keyframe::StyleParameter,
         knowledge::Knowledge,
-        project::{Clip, ClipEdge, GapPolicy, LinkPolicy, MaskEdit, Place, SequenceId},
+        project::{Clip, ClipEdge, FrameEdit, GapPolicy, LinkPolicy, MaskEdit, Place, SequenceId},
+        settings::FrameAspectPreset,
         shared::parts_copied,
     },
 };
@@ -55,6 +56,41 @@ fn parted(before: &Project, after: &Project) -> (usize, usize) {
 fn effect(name: &str) -> EffectKind {
     let effect = built_in::effect(Id::new(name).unwrap()).unwrap();
     EffectKind::Catalog(effect_catalog::Settings::new(std::sync::Arc::clone(effect)))
+}
+
+/// В другом формате правка раскладывает заново только свой клип — и в хранимом документе, и в показанном. Ползунок ведут именно там, глядя на
+/// вертикальный кадр.
+#[test]
+fn an_edit_in_another_format_lays_out_one_clip_out_of_thousands() {
+    let mut controller = thousands_of_clips();
+    let add = FrameEdit::Add {
+        size: FrameAspectPreset::Portrait.frame_size(),
+        name: String::new(),
+    };
+    let added = apply_ok(&mut controller, EditorCommand::Frames(add));
+    let DocumentChange::FormatAdded { format } = added else {
+        panic!("формат не появился: {added:?}");
+    };
+    controller.wear_format(Some(format)).unwrap();
+    let clip = controller.document().tracks()[0].clips()[1500].id();
+    for step in 1..=4_u8 {
+        let mut style = controller.document().clip(clip).unwrap().style().clone();
+        style.opacity = 90.0 - f32::from(step);
+        style.pos_x += 10.0;
+        let command = EditorCommand::SetClipStyle { clip, style };
+        let stored = controller.confirmed_document().clone();
+        let shown = controller.document().clone();
+        let copied = parts_copied(|| drop(apply_ok(&mut controller, command)));
+        assert_eq!(parted(&stored, controller.confirmed_document()), (1, 1));
+        let mut now = controller.document().tracks().iter().zip(shown.tracks());
+        let laid_anew = now.try_fold(0, |known, (now, was)| {
+            let pairs = now.clips().iter().zip(was.clips());
+            (now.clips().len() == was.clips().len())
+                .then(|| known + pairs.filter(|(now, was)| !now.is_same(was)).count())
+        });
+        assert_eq!(laid_anew, Some(1), "шаг {step}: разложено заново");
+        assert!(copied < 60, "шаг {step}: скопировано частей {copied}");
+    }
 }
 
 #[test]

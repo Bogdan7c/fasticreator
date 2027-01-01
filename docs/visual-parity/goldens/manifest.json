@@ -227,7 +227,7 @@
     },
     {
       "file": "export-close-question.png",
-      "sha256": "44ad806049d8a592bf8b16a93e1b022234a424a294535d75704bf6b8c5d9d572",
+      "sha256": "d5246691e7ae2e73ca0be30bc1e4fe9c3763b74bdde6c6f152c1806ea09f0697",
       "pixels": "1360x780"
     },
     {
@@ -237,7 +237,7 @@
     },
     {
       "file": "export-running.png",
-      "sha256": "d235424823223219d770d8d7fde058f8d93e5110d1b54de1ee4e44b23c050685",
+      "sha256": "1a767512cd76382e431e00ca91b2c975092aec8452b4b7638cdd8bfcf5fd4405",
       "pixels": "1360x780"
     },
     {
@@ -307,7 +307,7 @@
     },
     {
       "file": "light-speech-cut.png",
-      "sha256": "49405d1b5e820672b0527bf6a05296e7b4db93127843545c5dce9461d28038c2",
+      "sha256": "ee212b6d2e3fb7da1e489457b9a85b21c967b3e90a5faa9bc9d99204d51ee0d3",
       "pixels": "1360x780"
     },
     {
@@ -322,7 +322,7 @@
     },
     {
       "file": "light-transcript.png",
-      "sha256": "0b7da9f929aa81a2a0e5ba430eb70a8d004503a053246b5a9e2730cc585bcf29",
+      "sha256": "0585e0b50e3aca15ecd1d40f58f312fd97c2dd600ef1020aa8f1cb0f7ed3baff",
       "pixels": "1360x780"
     },
     {
@@ -362,17 +362,17 @@
     },
     {
       "file": "speech-correction.png",
-      "sha256": "0c663674357572ddfa21b8b81d8f7219c7675e49178a61baebaa0f3ba5d952d6",
+      "sha256": "4bb14e9a4f33a9045bda22332d176ae7760721b8b8515be69bb1ff80b0b36144",
       "pixels": "1360x780"
     },
     {
       "file": "speech-cut.png",
-      "sha256": "46edd9cfd0f0385afd60bcf1ca9649d301f724d47eabfd987c173e6ab3199533",
+      "sha256": "63dc5737649c8975f836b43ebb864125d68fefafc2b11325a6def6032668e795",
       "pixels": "1360x780"
     },
     {
       "file": "speech-model-menu.png",
-      "sha256": "ce435d0111c107cc6991fbc17177279ba7c3fba4c1e15a816426813f28abba80",
+      "sha256": "46da8ad8136572eb90640d2a24442f445f59abfe2465052f0fb121e59c86a477",
       "pixels": "1360x780"
     },
     {
@@ -402,7 +402,7 @@
     },
     {
       "file": "transcript-download.png",
-      "sha256": "6bf3cc389336ba4356e2830f6edb3378f00dea9ee72c0a8f4798b4cd9426cec1",
+      "sha256": "a8bc3e611a39b7770fbe8d3db806c791aeef4092209b679631addb52a32202d0",
       "pixels": "1360x780"
     },
     {
@@ -412,7 +412,7 @@
     },
     {
       "file": "transcript.png",
-      "sha256": "cc95b71d751b3c9af2b7e1d4a6fe26ff021441b89fbf50bca58b9c6546cdef2e",
+      "sha256": "16b958ec370489d046b2fd2fc5f978c4c8b5dfd247580c9e27d2d7d0766b3768",
       "pixels": "1360x780"
     },
     {

@@ -29,7 +29,7 @@ pub(crate) enum Found {
     Nothing,
     Waiting { id: QuestionId, until: Duration },
     AllowedOnce,
-    AllowedForNow,
+    AllowedForNow(QuestionId),
     Refused,
 }
 
@@ -82,9 +82,18 @@ impl Questions {
 
     fn find(&self, need: &Need, now: Duration) -> Option<usize> {
         let fits = |entry: &Entry| {
-            entry.stage != Stage::Spent && entry.until > now && need.is_answered_by(&entry.need)
+            entry.stage != Stage::Spent
+                && entry.until > now
+                && need.is_answered_by(&entry.need)
+                && entry.serves(need)
         };
         self.0.iter().position(fits)
+    }
+
+    /// Действует ли ещё ответ на срок.
+    pub fn stands(&self, id: QuestionId, now: Duration) -> bool {
+        let own = |entry: &Entry| entry.id == id && entry.stage == Stage::ForNow;
+        self.0.iter().any(|entry| own(entry) && entry.until > now)
     }
 
     /// На что владелец разрешил смотреть и дальше, не спрашивая.
@@ -163,6 +172,14 @@ impl Entry {
         self.stage == Stage::Spent && self.need.operation.as_ref() == Some(operation)
     }
 
+    /// Разовое согласие и сам вопрос принадлежат своему делу. Ответ на срок и отказ — о праве и месте.
+    fn serves(&self, need: &Need) -> bool {
+        match self.stage {
+            Stage::Waiting | Stage::Once => self.need.has_same_deed(need),
+            Stage::Spent | Stage::ForNow | Stage::Refused => true,
+        }
+    }
+
     fn found(&self) -> Found {
         match self.stage {
             Stage::Waiting => Found::Waiting {
@@ -170,7 +187,7 @@ impl Entry {
                 until: self.until,
             },
             Stage::Once => Found::AllowedOnce,
-            Stage::ForNow => Found::AllowedForNow,
+            Stage::ForNow => Found::AllowedForNow(self.id),
             Stage::Refused => Found::Refused,
             // `find` потраченного не находит.
             Stage::Spent => Found::Nothing,

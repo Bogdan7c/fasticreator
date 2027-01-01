@@ -267,6 +267,7 @@ impl Recorder {
         lanes
             .refusals()
             .count(place, role, || lanes.moment(|| self.now()));
+        lanes.bell().ring();
     }
 
     /// Под этим замком только читают и дополняют список: упавший поток не мог оставить его испорченным.

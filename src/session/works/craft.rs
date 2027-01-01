@@ -15,7 +15,7 @@ use crate::model::{
     project::{Place, Project},
 };
 use document::editor::{Batch, CommandOutcome};
-use kernel::{Asked, Frozen, NotMade, Reading, ReadingAsked, WhileInHand, reasons};
+use kernel::{Asked, Frozen, NotMade, Reading, ReadingAsked, Warrant, WhileInHand, reasons};
 use model_store::Catalogue;
 use protocol::{
     ActsOn, HistoryEffect, InputVersions, Priority, Refusal, RefusalCode, Revision, Right, Value,
@@ -224,6 +224,8 @@ pub struct Wanted<'a, Errand> {
     pub key: String,
     /// Ради него бросают то, за что эта служба уже взялась.
     pub overtakes: bool,
+    /// Продолжение чьей-то просьбы идёт на её праве: пропало оно — продолжать некому. `None` — дело самого редактора.
+    pub on_behalf: Option<Warrant>,
     /// Составляет просьбу. Зовут, только когда до дела дошла очередь.
     pub order: Box<dyn FnOnce() -> Ordered<Errand> + 'a>,
 }
@@ -233,7 +235,16 @@ impl<'a, Errand> Wanted<'a, Errand> {
         Self {
             key: key.into(),
             overtakes: false,
+            on_behalf: None,
             order: Box::new(order),
+        }
+    }
+
+    /// Это продолжение просьбы, на чьём праве оно идёт.
+    pub fn on_behalf(self, warrant: Option<Warrant>) -> Self {
+        Self {
+            on_behalf: warrant,
+            ..self
         }
     }
 

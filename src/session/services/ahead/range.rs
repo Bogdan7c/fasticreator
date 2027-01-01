@@ -6,7 +6,7 @@ use super::{
     helper::Pace,
     making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
-    postponed::{Lack, Request},
+    postponed::{Lack, Request, Waiting},
 };
 use crate::{
     engine::{
@@ -23,6 +23,7 @@ use crate::{
     },
     model::project::Project,
     session::works::{
+        asker::Asker,
         craft::Made,
         tools::Chosen,
         underway::{Underway, left},
@@ -208,6 +209,7 @@ const WAITS_FOR: &str = "waits_for";
 const REQUEST: &str = "request";
 
 /// Исполняет просьбу об отрезке. Не хватило места или масок — работа кончается, а просьба остаётся ждать. `number` — под каким номером её уже помнят.
+/// Ждущая держится на праве того, кто просил: отобрали — за неё больше не берутся.
 pub(super) fn do_range(
     (document, asked): (&Project, &AskedRange),
     (number, request): (Option<u64>, &Request),
@@ -240,7 +242,12 @@ pub(super) fn do_range(
             begun,
             ..request.clone()
         };
-        if let Some(number) = postponed.waits(number, request, lack, course.shown) {
+        let which = match number {
+            Some(number) => Some(Waiting::Again(number)),
+            None => Asker::of(underway).map(Waiting::New),
+        };
+        let kept = which.and_then(|which| postponed.waits(which, request, lack, course.shown));
+        if let Some(number) = kept {
             answer.insert(WAITS_FOR.to_owned(), json!(lack.name()));
             answer.insert(REQUEST.to_owned(), json!(number));
         }

@@ -113,6 +113,28 @@ pub struct Grant {
     pub scope: Scope,
 }
 
+/// Что владелец решил об одном подключении поверх прав его коннектора. Клиент такого о себе сказать не может: в языке нет
+/// такой просьбы.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientRule {
+    /// Как у коннектора.
+    #[default]
+    AsConnector,
+    /// Спрашивать, даже если коннектору можно и так.
+    Ask,
+    Deny,
+    /// Можно, пока он не отключится.
+    AllowWhileHere,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuledRight {
+    pub right: Right,
+    pub rule: ClientRule,
+}
+
 /// Чего клиент просит у владельца. Владелец решает ровно об этом: ответ не открывает ни соседней папки, ни
 /// другого варианта.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -120,6 +142,9 @@ pub struct Question {
     pub id: QuestionId,
     pub client: ClientId,
     pub right: Right,
+    /// Ради чего спрашивают: действие или чтение по имени. Согласие «один раз» достаётся только ему и тому же входу.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<VariantId>,
     /// Файл или папка после раскрытия ссылок.

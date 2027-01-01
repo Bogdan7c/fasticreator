@@ -289,9 +289,17 @@ fn source_report(
 
 fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
     let mut renderer: Option<FrameRenderer> = None;
+    let mut are_files_open = false;
     loop {
-        match jobs.recv_timeout(IDLE_SOURCES) {
+        let next = if are_files_open {
+            jobs.recv_timeout(IDLE_SOURCES)
+        } else {
+            // Закрывать нечего, и до следующей просьбы просыпаться незачем.
+            jobs.recv().map_err(Into::into)
+        };
+        match next {
             Ok(job) => {
+                are_files_open = true;
                 let renderer = renderer
                     .get_or_insert_with(|| FrameRenderer::new(gpu.clone(), RenderPace::Offline));
                 replies.answer(&job, thumbnail(&job, renderer));
@@ -301,6 +309,7 @@ fn run_thumbnails(jobs: &mpsc::Receiver<Job>, replies: &Replies, gpu: &Gpu) {
                 if let Some(renderer) = &mut renderer {
                     renderer.close_sources();
                 }
+                are_files_open = false;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }

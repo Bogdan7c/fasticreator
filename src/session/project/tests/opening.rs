@@ -11,8 +11,8 @@ struct PersonIsQuicker {
 }
 
 impl ReplacesProject for PersonIsQuicker {
-    fn replace(&self, next: Next, parting: Parting) -> Result<(), Refusal> {
-        self.own.replace(next, parting)?;
+    fn replace(&self, next: Next, leaving: Leaving) -> Result<(), Refusal> {
+        self.own.replace(next, leaving)?;
         let waiting = self.then.lock().unwrap().take();
         if let Some((host, path)) = waiting {
             let host = host.upgrade().unwrap();

@@ -1,7 +1,10 @@
 //! Часть записи, которая живёт внутри вызова звуковой карты: не ждёт и не выделяет память.
+//!
+//! Счёт идёт в отсчётах с первого принятого куска. Чего не довезли, о том говорит дыра с точным местом и точной длиной, поэтому сказанное после неё стоит там же, где стояло бы без
+//! неё.
 use crate::error::EngineError;
 use cpal::{FromSample, Sample};
-use rtrb::Producer;
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     sync::{
         Arc, OnceLock,
@@ -9,6 +12,12 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// Сколько звука помещается между вызовом карты и потоком, который его забирает. Не настройка: поток этот ничего не ждёт и приходит каждую сотую секунды, а запас на медленный диск
+/// лежит за ним, в [`Stock`](super::stock::Stock).
+const QUEUE_SECONDS: usize = 4;
+/// Сколько дыр помещается там же. Кончится место — дыра растёт, пока о ней не скажут.
+const QUEUE_GAPS: usize = 256;
 
 /// Что вызов карты сообщает потоку записи.
 #[derive(Debug, Default)]
@@ -19,6 +28,12 @@ pub(super) struct Gauge {
     earlier_by: AtomicU64,
     /// Карта потеряла кусок звука: сколько именно, покажет время следующего куска.
     skipped: AtomicBool,
+    /// Сколько отсчётов не довезли за всю запись.
+    lost: AtomicU64,
+    /// Дыра в самом конце: звука после неё не было.
+    tail: AtomicU64,
+    /// Когда источник велели закрыть.
+    closing: OnceLock<Instant>,
     failure: OnceLock<EngineError>,
 }
 
@@ -51,17 +66,46 @@ impl Gauge {
     pub(super) fn note_failure(&self, error: EngineError) {
         let _ = self.failure.set(error);
     }
+
+    pub(super) fn lost(&self) -> u64 {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Источник сейчас закроют. Карта могла потерять и самый последний кусок, а следующего, по которому видно, сколько пропало, уже не будет.
+    pub(super) fn is_closing(&self) {
+        let _ = self.closing.set(Instant::now());
+    }
+
+    pub(super) fn tail(&self) -> u64 {
+        self.tail.load(Ordering::Acquire)
+    }
 }
 
-/// Сводит звук карты в один канал и складывает в буфер. Голос — это один источник, а у многих
+/// Дыра: столько отсчётов пропало сразу за отсчётом номер `at` из тех, что довезли.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Gap {
+    pub at: u64,
+    pub length: u64,
+}
+
+/// Что вызов карты передаёт дальше.
+pub(super) struct Heard {
+    pub sound: Consumer<f32>,
+    pub gaps: Consumer<Gap>,
+}
+
+/// Сводит звук карты в один канал и складывает в очередь. Голос — это один источник, а у многих
 /// карт микрофон слышен только слева: в стерео он и на монтаже звучал бы в одно ухо.
 pub(super) struct Feed {
-    producer: Producer<f32>,
+    sound: Producer<f32>,
+    gaps: Producer<Gap>,
     gauge: Arc<Gauge>,
     sample_rate: u32,
     channels: usize,
-    /// Сколько отсчётов потеряно и ещё не заменено тишиной.
-    missed: usize,
+    /// Сколько отсчётов уже в очереди.
+    sent: u64,
+    /// Дыра, о которой ещё не сказано.
+    gap: u64,
     /// Сколько отсчётов уже пришло, пока начало записи ещё уточняется.
     settling: Option<u32>,
     /// Когда должен прозвучать следующий отсчёт.
@@ -69,21 +113,35 @@ pub(super) struct Feed {
 }
 
 impl Feed {
-    pub(super) fn new(
-        producer: Producer<f32>,
+    pub(super) fn new(gauge: Arc<Gauge>, sample_rate: u32, channels: u16) -> (Self, Heard) {
+        let room = sample_rate as usize * QUEUE_SECONDS;
+        Self::with_room(room, gauge, sample_rate, channels)
+    }
+
+    pub(super) fn with_room(
+        room: usize,
         gauge: Arc<Gauge>,
         sample_rate: u32,
         channels: u16,
-    ) -> Self {
-        Self {
-            producer,
+    ) -> (Self, Heard) {
+        let (sound, heard_sound) = RingBuffer::new(room);
+        let (gaps, heard_gaps) = RingBuffer::new(QUEUE_GAPS);
+        let feed = Self {
+            sound,
+            gaps,
             gauge,
             sample_rate,
             channels: usize::from(channels.max(1)),
-            missed: 0,
+            sent: 0,
+            gap: 0,
             settling: Some(0),
             expected: None,
-        }
+        };
+        let heard = Heard {
+            sound: heard_sound,
+            gaps: heard_gaps,
+        };
+        (feed, heard)
     }
 
     /// Принимает кусок, первый отсчёт которого прозвучал в `captured`.
@@ -96,36 +154,60 @@ impl Feed {
         if frames == 0 {
             return;
         }
-        let rate = f64::from(self.sample_rate);
-        self.settle(frames, captured);
-        if self.gauge.skipped.swap(false, Ordering::AcqRel)
-            && let Some(expected) = self.expected
-        {
+        // До первого куска терять было нечего: счёт начинается с него, и начало записи даёт он же.
+        let is_after_skip = self.gauge.skipped.swap(false, Ordering::AcqRel);
+        self.settle(frames, captured, is_after_skip);
+        if is_after_skip && let Some(expected) = self.expected {
             // Без замены пропуска весь звук после него уехал бы раньше картинки.
-            let gap = captured.saturating_duration_since(expected);
-            self.missed += (gap.as_secs_f64() * rate).round() as usize;
+            self.lose(self.samples_between(expected, captured));
         }
-        self.expected = Some(captured + Duration::from_secs_f64(frames as f64 / rate));
-
-        while self.missed > 0 && self.producer.push(0.0).is_ok() {
-            self.missed -= 1;
-        }
+        let length = Duration::from_secs_f64(frames as f64 / f64::from(self.sample_rate));
+        self.expected = Some(captured + length);
         for frame in input.chunks_exact(self.channels) {
-            // Порядок важен: пока не вписана вся тишина, новый звук тоже считается потерянным.
-            if self.missed > 0 || self.producer.push(mono(frame)).is_err() {
-                self.missed += 1;
+            if !self.send(mono(frame)) {
+                self.lose(1);
             }
         }
     }
 
+    /// `false` — очередь полна. Сперва говорят о дыре, и только потом кладут звук, который за ней.
+    fn send(&mut self, sample: f32) -> bool {
+        if self.sound.is_full() {
+            return false;
+        }
+        if self.gap > 0 {
+            let gap = Gap {
+                at: self.sent,
+                length: self.gap,
+            };
+            if self.gaps.push(gap).is_err() {
+                return false;
+            }
+            self.gap = 0;
+        }
+        let is_sent = self.sound.push(sample).is_ok();
+        self.sent += u64::from(is_sent);
+        is_sent
+    }
+
+    fn lose(&mut self, samples: u64) {
+        self.gap += samples;
+        self.gauge.lost.fetch_add(samples, Ordering::AcqRel);
+    }
+
+    fn samples_between(&self, from: Instant, to: Instant) -> u64 {
+        let passed = to.saturating_duration_since(from).as_secs_f64();
+        (passed * f64::from(self.sample_rate)).round() as u64
+    }
+
     /// Уточняет начало записи по кускам первой секунды. Дальше нельзя: часы карты и компьютера
     /// понемногу расходятся, и за час набежала бы заметная разница.
-    fn settle(&mut self, frames: usize, captured: Instant) {
+    fn settle(&mut self, frames: usize, captured: Instant, is_after_skip: bool) {
         let Some(known) = self.settling else {
             return;
         };
         // После потерянного куска счёт отсчётов уже не говорит о времени.
-        if known >= self.sample_rate || self.gauge.skipped.load(Ordering::Acquire) {
+        if known >= self.sample_rate || (known > 0 && is_after_skip) {
             self.settling = None;
             return;
         }
@@ -134,6 +216,19 @@ impl Feed {
             self.gauge.refine_start(estimate);
         }
         self.settling = Some(known.saturating_add(u32::try_from(frames).unwrap_or(u32::MAX)));
+    }
+}
+
+/// Источник закрыли: больше звука не будет, и о последней дыре говорят отдельно.
+impl Drop for Feed {
+    fn drop(&mut self) {
+        let is_after_skip = self.gauge.skipped.swap(false, Ordering::AcqRel);
+        if is_after_skip && let Some(expected) = self.expected {
+            let closed = self.gauge.closing.get().copied();
+            let closed = closed.unwrap_or_else(Instant::now);
+            self.lose(self.samples_between(expected, closed));
+        }
+        self.gauge.tail.store(self.gap, Ordering::Release);
     }
 }
 

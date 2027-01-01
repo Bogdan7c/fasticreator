@@ -8,7 +8,7 @@ use crate::{
         OwnJob, Report, SeriesLook, Settled, StopFlag, Unawaited,
     },
     reasons, record,
-    rights::{Need, Permit},
+    rights::{Need, Permit, Warrant, forbidden},
     time::Now,
 };
 use protocol::{ClientId, EventBody, InputVersions, Job, JobId, Refusal, RefusalCode};
@@ -133,15 +133,77 @@ impl Hub {
     /// То же для того, кто готовит впрок: чем работа кончилась, он узнаёт от неё самой. Не взяли из-за полной очереди — позвонят, когда в ней освободится место.
     pub(crate) fn order_ahead(&mut self, order: JobOrder, now: Now) -> Result<OwnJob, Refusal> {
         let now = self.advance(now);
+        self.queue_ahead(order, None, now)
+    }
+
+    /// Служба продолжает по прежней просьбе клиента: работа идёт на его праве и кончается вместе с ним.
+    pub(crate) fn order_ahead_for(
+        &mut self,
+        order: JobOrder,
+        warrant: &Warrant,
+        now: Now,
+    ) -> Result<OwnJob, Refusal> {
+        let now = self.advance(now);
+        if warrant.is_void() {
+            return Err(forbidden(&warrant.permit().need, reasons::EXPIRED));
+        }
+        self.confirm(warrant.permit(), now)?;
+        self.queue_ahead(order, Some(warrant.permit().clone()), now)
+    }
+
+    fn queue_ahead(
+        &mut self,
+        order: JobOrder,
+        permit: Option<Permit>,
+        now: Now,
+    ) -> Result<OwnJob, Refusal> {
         let admitted = self.jobs.admits(&order, None, &self.limits.jobs);
         self.owes_followers_a_ring |= admitted.is_err();
         admitted?;
         let waits_for = self.jobs.unfinished(&order.after)?;
         let stop = StopFlag::default();
         let ordered = (order, stop.clone());
-        let id = self.jobs.add(ordered, None, None, waits_for, now.running);
+        let id = self.jobs.add(ordered, None, permit, waits_for, now.running);
         self.settle_up();
         Ok(OwnJob::of(id, &stop))
+    }
+
+    /// Разрешение, на котором идёт эта работа: его берёт тот, кто после неё продолжит дело сам. `None` — права под ней уже нет или она их не требовала.
+    pub(crate) fn warrant_of(&mut self, run: &JobRun, now: Now) -> Option<Warrant> {
+        let now = self.advance(now);
+        let permit = self.jobs.permit_of(run)?;
+        self.warrant_on(permit, now).ok()
+    }
+
+    /// Разрешение дела на проверенном праве. Дальше ядро помнит его и пометит, когда право отберут или выйдет срок.
+    pub(crate) fn warrant_on(&mut self, permit: Permit, now: Now) -> Result<Warrant, Refusal> {
+        self.confirm(&permit, now)?;
+        let warrant = Warrant::new(permit);
+        let closed = || Refusal::new(RefusalCode::Forbidden).because(reasons::CONNECTION_CLOSED);
+        let client = self.clients.get_mut(warrant.client()).ok_or_else(closed)?;
+        client.warrants.retain(Warrant::is_held);
+        client.warrants.push(warrant.clone());
+        Ok(warrant)
+    }
+
+    /// Чем кончилось разрешение дела. `None` — оно в силе.
+    pub(crate) fn lapse_of(&mut self, warrant: &Warrant, now: Now) -> Option<Refusal> {
+        let now = self.advance(now);
+        if !warrant.is_void() {
+            return None;
+        }
+        // Право могли уже вернуть: прежнему делу оно не достаётся, а причина тогда общая.
+        let returned = || Refusal::new(RefusalCode::Forbidden).because(reasons::NOT_GRANTED);
+        Some(
+            self.confirm(warrant.permit(), now)
+                .err()
+                .unwrap_or_else(returned),
+        )
+    }
+
+    /// Кто заказал эту работу. `None` — служба взялась сама.
+    pub(crate) fn customer_of(&mut self, run: &JobRun) -> Option<ClientId> {
+        self.jobs.customer_of(run)
     }
 
     /// Работа перешла из очереди в руки, и там освободилось место.
@@ -258,8 +320,8 @@ impl Hub {
         let (clients, accounts) = (&self.clients, &self.accounts);
         let permitted = |permit: &Permit| match clients.get(permit.client) {
             Some(client) => {
-                let rights = &accounts.of(&client.standing).rights;
-                rights.honours(permit, now.unix_seconds)
+                let rights = accounts.effective(client);
+                rights.holds(permit, &client.questions, now)
             }
             // Заказчика отключили насовсем, и его работы уже остановлены.
             None => Err(Refusal::new(RefusalCode::Forbidden)),
@@ -294,7 +356,10 @@ impl Hub {
         begun
     }
 
-    pub(crate) fn begin_next_file(&mut self, run: &JobRun) -> Result<(), NotPublished> {
+    pub(crate) fn begin_next_file(&mut self, run: &JobRun, now: Now) -> Result<(), NotPublished> {
+        // Срок мог выйти между файлами: тогда работу останавливают раньше, чем ставят следующий.
+        self.advance(now);
+        self.settle_up();
         self.jobs.begin_next_file(run)
     }
 
@@ -406,7 +471,7 @@ impl Hub {
         let now = self.advance(now);
         let client = self.clients.here(link)?;
         let found = self.jobs.find(job, now.running)?;
-        let rights = &self.accounts.of(&client.standing).rights;
+        let rights = self.accounts.effective(client);
         client
             .eyes(rights, now)
             .job(found)

@@ -15,46 +15,46 @@ described! {
     #[serde(default, deny_unknown_fields)]
     pub struct SoundGraphSettings {
         /// Отсчётов в одном блоке, пока слушают. Меньше — ручка отзывается быстрее, больше — меньше отправок видеокарте.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub live_block: u32,
         /// Сколько блоков посчитано вперёд: запас на случай, когда видеокарта занята.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub live_blocks_ahead: u32,
         /// Сколько ждать опоздавший блок. Дольше — вместо него звучит запасной путь.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub patience_ms: f32,
         /// Сколько поток звука может сразу отдать процессору, который догоняет опоздавшую видеокарту.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub catch_up_patience_ms: f32,
         /// Какую долю сыгранного звука можно потратить на ожидание, в процентах.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub waiting_share: f32,
         /// Сколько ждать первый звук после пуска.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub start_patience_ms: f32,
         /// Через сколько после сбоя звать видеокарту снова.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub return_after_ms: f32,
         /// Сколько видеокарта вправе подряд вспоминать прошлый звук: столько самое большее подождёт из-за этого кадр.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub warm_up_slice_ms: f32,
         /// Как часто запоминать состояние звука с долгим хвостом: по нему прыжок назад сразу звучит точно.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub snapshot_every_seconds: f32,
         /// Сколько видеопамяти отдать этой памяти у одного графа, в мегабайтах. Ноль — не запоминать.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub snapshot_megabytes: u32,
         /// Сколько прошлого звука вспоминать при пуске с середины.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub longest_catch_up_seconds: f32,
         /// Отсчётов в одном блоке, когда пишут файл.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub file_block: u32,
         /// Сколько блоков посчитано вперёд, когда пишут файл.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub file_blocks_ahead: u32,
         /// Дольше этого видеокарта, которая пишет файл, не молчит: она зависла.
-        #[setting(choice().after_restart())]
+        #[setting(choice().after_restart().engineering())]
         pub file_patience_seconds: f32,
         /// Тише этого звук считается неслышным, в децибелах: по нему отмеряют хвосты.
         #[setting(choice().after_restart())]

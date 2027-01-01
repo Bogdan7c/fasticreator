@@ -100,6 +100,9 @@ pub struct How {
     pub audience: Audience,
     pub limits: Option<Limits>,
     pub applies: Applies,
+    /// Меняет то, как и сколько программа считает (скорость, память, запас), но не то, что получится в готовом ролике. Чужой
+    /// программе мало права менять настройки: нужно ещё инженерное. У раздела это слово о всех его настройках.
+    pub is_engineering: bool,
     /// На какой странице ручка. `None` — своей ручки нет: правят в файле.
     pub page: Option<SettingsPage>,
     /// Как настройку зовут снаружи, если не по месту в файле.
@@ -116,6 +119,7 @@ impl How {
             audience,
             limits: None,
             applies: Applies::default(),
+            is_engineering: false,
             page: None,
             outer_name: None,
             words: None,
@@ -133,6 +137,14 @@ impl How {
     pub fn after_restart(self) -> Self {
         Self {
             applies: Applies::AfterRestart,
+            ..self
+        }
+    }
+
+    /// Настройка хода вычислений: см. [`is_engineering`](Self::is_engineering).
+    pub fn engineering(self) -> Self {
+        Self {
+            is_engineering: true,
             ..self
         }
     }

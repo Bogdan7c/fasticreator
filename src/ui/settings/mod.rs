@@ -35,7 +35,7 @@ use crate::{
     workspace::{
         DetailSettings, NoiseSettings, ObjectMaskSettings, OccupiedSettings, OriginalsSettings,
         ProxySettings, RenderCacheSettings, SmoothSettings, StorageSettings, TrackingSettings,
-        WorkspaceAction, WorkspaceSettings,
+        VoiceSettings, WorkspaceAction, WorkspaceSettings,
     },
 };
 use egui::{
@@ -50,6 +50,12 @@ const PAGES_WIDTH: f32 = 150.0;
 const PAGE_ROW: f32 = 32.0;
 const GAP: f32 = 22.0;
 
+/// Ширина окна настроек: правее неё не должно выходить ничего.
+#[cfg(test)]
+pub const fn width() -> f32 {
+    SIZE.x
+}
+
 /// Просьбы окна настроек.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingsAction {
@@ -63,6 +69,7 @@ pub enum SettingsAction {
     ToggleFrameSnap,
     /// Длина новых появлений и уходов; `None` — у каждого движения своя.
     SetMotionSeconds(Option<f32>),
+    SetVoice(Touched<VoiceSettings>),
     SetTracking(Touched<TrackingSettings>),
     SetObjectMasks(Touched<ObjectMaskSettings>),
     SetDetail(Touched<DetailSettings>),

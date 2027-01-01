@@ -12,8 +12,11 @@
 //! Ответу перестают верить, когда очистили кеш или легли края, которых не хватало. Прежний путь тогда остаётся на экране, но не последним словом: подтвердить по нему правку
 //! нельзя, пока не посчитают новый.
 //!
+//! Ролик заменили посреди замера — это не неудача клипа, а другое дело. Берутся за него сами, как только он перестал меняться ([`Replaced`](super::super::replaced)).
+//!
 //! Показу она не уступает: без пути клип не показать таким, каким он выйдет.
 use super::{
+    super::replaced::Rest,
     KnownSteady, Student,
     known::{Named, Outcome, OwnStudy, Print, is_told},
     progress::PathNumbers,
@@ -194,7 +197,7 @@ impl Craft for Study {
             occupation: Occupation::Ahead("steady"),
             signs: SignsOfLife::Given,
             about: About::Project,
-            rights: &[Right::ReadProject],
+            rights: &[Right::EditDirectly],
             acts_on: ActsOn::OneVariant,
             history: HistoryEffect::None,
             answer: Map::new(),
@@ -235,6 +238,13 @@ impl Craft for Study {
         let every: Arc<[_]> = askers.map(|asker| asker.question.clone()).collect();
         // Полку очистили или карты не нашлось — попытка уже другая.
         let tries = format!("{}-{}", steady.era(), steady.card_refusals());
+        let replaced = steady.replaced();
+        replaced.wakes(&now.memory.afresh);
+        let films = needs.iter().filter_map(|need| filmed(&need.ask));
+        replaced.only(
+            films.map(|film| film.source.as_path()),
+            now.settings.objects.files_checked_every,
+        );
         let (mut news, mut answers, mut motions) = (Vec::new(), Vec::new(), Vec::new());
         let mut measured = HashSet::new();
         for need in needs {
@@ -265,18 +275,24 @@ impl Craft for Study {
                 news.push(need.wanted(first.frozen, key, Task::Doubt(earlier), whose));
                 continue;
             }
+            let rest =
+                filmed(&need.ask).map_or(Rest::Untouched, |film| replaced.rest_of(&film.source));
+            // Ролик ещё меняют: возьмутся, как только перестанут.
+            let Some(mark) = rest.mark() else {
+                continue;
+            };
             let first = need.askers[0].frozen;
             let motion = need.ask.motion().zip(filmed(&need.ask));
             let motion = motion.filter(|(motion, _)| !steady.is_measured(*motion));
             if let Some((motion, filmed)) = motion {
                 // Одно и то же движение ждут и разные просьбы: мерят его один раз.
                 if measured.insert(motion) {
-                    let key = format!("measure-{motion:016x}-{tries}");
-                    let task = Task::Measure(motion, filmed);
+                    let key = format!("measure-{motion:016x}-{tries}{mark}");
+                    let task = Task::Measure(motion, filmed.clone());
                     motions.push(need.wanted(first, key, task, whose));
                 }
             } else {
-                let key = format!("answer-{attempt}");
+                let key = format!("answer-{attempt}{mark}");
                 answers.push(need.wanted(first, key, Task::Answer, whose));
             }
         }
@@ -330,7 +346,12 @@ impl Craft for Study {
         let mut student = student.inspect_err(|_| steady.has_no_card(visit))?;
         if let Task::Measure(motion, filmed) = &errand.task {
             let mut work = steady.begin(*motion);
-            let measured = measure(&mut *student, (*motion, filmed), &mut work, underway);
+            let measured = measure(
+                &mut *student,
+                (*motion, filmed),
+                (steady, &mut work),
+                underway,
+            );
             is_over(&measured)?;
             return Ok(Made::told(errand.told(measured.err().as_ref())));
         }
@@ -457,7 +478,7 @@ impl StudyErrand {
         let motion = self.ask.motion().zip(filmed(&self.ask));
         match (motion, &self.whose) {
             (Some((motion, filmed)), Whose::Asked) => {
-                measure(student, (motion, &filmed), work, underway)?;
+                measure(student, (motion, filmed), (steady, &mut *work), underway)?;
             }
             (Some((motion, _)), Whose::Own { .. }) => {
                 if let Some(failure) = steady.why_not_measured(motion) {
@@ -472,8 +493,11 @@ impl StudyErrand {
         tell_owner(studied.as_ref().err());
         let outcome = studied.as_ref().map(|own| Arc::clone(&own.steadied));
         let outcome = outcome.map_err(Clone::clone);
-        // Велели бросить — это не итог.
-        if outcome != Err(EngineError::Cancelled) {
+        if outcome
+            .as_ref()
+            .err()
+            .is_none_or(|why| is_final(why, steady, underway))
+        {
             work.answered(self.ask.print(), studied);
         }
         outcome
@@ -541,15 +565,28 @@ impl StudyErrand {
 fn measure(
     student: &mut dyn Student,
     (motion, filmed): (Print, &Filmed),
-    work: &mut OwnStudy,
+    (steady, work): (&KnownSteady, &mut OwnStudy),
     underway: &Underway<'_>,
 ) -> Result<(), EngineError> {
     let measured = student.measure(filmed, &mut |share| goes_on(work, underway, share));
-    if measured != Err(EngineError::Cancelled) {
-        tell_owner(measured.as_ref().err());
-        work.measured(motion, measured.clone().err());
+    let failure = measured.as_ref().err();
+    if failure.is_none_or(|why| is_final(why, steady, underway)) {
+        tell_owner(failure);
+        work.measured(motion, failure.cloned());
     }
     measured
+}
+
+/// Итог ли это. Велели бросить — нет. Ролик заменили посреди дела — тоже нет: перестанут его менять, и за него возьмутся снова.
+fn is_final(why: &EngineError, steady: &KnownSteady, underway: &Underway<'_>) -> bool {
+    match why {
+        EngineError::Cancelled => false,
+        EngineError::SourceChanged(film) => {
+            let every = underway.settings().objects.files_checked_every;
+            !steady.replaced().note(film, every)
+        }
+        _ => true,
+    }
 }
 
 /// Рассказывает о доле и отвечает, нужно ли дело ещё.
@@ -559,18 +596,19 @@ fn goes_on(work: &mut OwnStudy, underway: &Underway<'_>, share: f32) -> bool {
     !underway.should_stop()
 }
 
-/// Велели бросить — это не итог, и помнить о нём нечего.
+/// Дело не кончено, и помнить о нём нечего: велели бросить или заменили ролик.
 fn is_over<T>(outcome: &Result<T, EngineError>) -> Result<(), Refusal> {
     match outcome {
         Err(EngineError::Cancelled) => Err(left()),
+        Err(why @ EngineError::SourceChanged(_)) => Err(input::engine_failed(why)),
         _ => Ok(()),
     }
 }
 
 /// Что надо измерить по кадрам. `None` — нечего: где был предмет, уже известно.
-fn filmed(ask: &PrintedAsk) -> Option<Filmed> {
+fn filmed(ask: &PrintedAsk) -> Option<&Filmed> {
     match &ask.need().by {
-        SteadyBy::Camera(filmed) => Some(filmed.clone()),
+        SteadyBy::Camera(filmed) => Some(filmed),
         SteadyBy::Object { .. } => None,
     }
 }

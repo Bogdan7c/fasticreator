@@ -1,5 +1,5 @@
 //! Счёт отданных байт. Он переживает правку выдачи: иначе, убавив предел, владелец выдал бы его ещё раз.
-use super::{Entry, Folders, RealPath, Rights, Verdict};
+use super::{Rights, Verdict, entry::Entry};
 
 /// Сколько байт ушло по выдачам с пределом. Без предела владелец считать не просил.
 #[derive(Clone, Debug, Default)]
@@ -86,30 +86,5 @@ impl Entry {
         self.grant.right == other.grant.right
             && is_variant_shared
             && self.folders.overlap(&other.folders)
-    }
-}
-
-impl Folders {
-    fn overlap(&self, other: &Self) -> bool {
-        let (
-            Self::Inside {
-                known: ours,
-                some_unreadable: ours_unclear,
-            },
-            Self::Inside {
-                known: theirs,
-                some_unreadable: theirs_unclear,
-            },
-        ) = (self, other)
-        else {
-            return true;
-        };
-        // Непрочитанная папка могла быть любой.
-        let is_unclear = *ours_unclear || *theirs_unclear;
-        let is_nested = |our: &RealPath| {
-            let mut theirs = theirs.iter();
-            theirs.any(|their| our.is_inside(their) || their.is_inside(our))
-        };
-        is_unclear || ours.iter().any(is_nested)
     }
 }

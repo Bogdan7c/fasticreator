@@ -17,7 +17,7 @@ use crate::{
 };
 use kernel::{
     Acted, Errand, Finished, Host, JobEdit, JobEnd, JobOrder, JobRun, JobSeries, Learned,
-    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, reasons,
+    NotPublished, Outcome, ProjectTurn, Reading, ReadingAsked, ResultIs, Settled, Warrant, reasons,
 };
 use protocol::{
     Capability, CapabilityKind, HistoryEffect, InputVersions, JobInput, Refusal, RefusalCode,
@@ -59,6 +59,7 @@ pub(super) trait Service: Send + Sync {
 pub(super) struct WantedOrder<'a> {
     pub key: String,
     pub overtakes: bool,
+    pub on_behalf: Option<Warrant>,
     pub order: Box<dyn FnOnce() -> JobOrder + 'a>,
 }
 
@@ -140,6 +141,7 @@ fn capability_of(telling: Telling) -> Capability {
         input: telling.input,
         output: telling.output,
         rights: telling.rights.to_vec(),
+        rights_by_input: Vec::new(),
         acts_on: telling.acts_on,
         history: HistoryEffect::None,
         can_cancel: false,
@@ -290,6 +292,7 @@ impl<Own: Craft> Service for Of<Own> {
             input: input::schema_of::<Own::Input>(),
             output: json!({ "type": "object", "properties": answer, "required": required }),
             rights: own.rights.to_vec(),
+            rights_by_input: Vec::new(),
             acts_on: own.acts_on,
             history: own.history,
             can_cancel: true,
@@ -354,6 +357,7 @@ impl<Own: Craft> Service for Of<Own> {
             WantedOrder {
                 key: own.key,
                 overtakes: own.overtakes,
+                on_behalf: own.on_behalf,
                 order: Box::new(move || job_of(&self.0, (own.order)(), origin, settings)),
             }
         });

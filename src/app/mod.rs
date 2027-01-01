@@ -192,9 +192,11 @@ mod title_actions;
 mod tracking_desk;
 mod tracking_network;
 mod tracking_repair;
+mod unfinished_voices;
 mod voice_actions;
 mod voice_cleaning;
 mod voice_recording;
+mod voice_takes;
 // Общий маршрут кнопок, shortcut-ов и context menu к существующим владельцам состояния.
 pub(crate) mod cache_desk;
 mod edit_operations;
@@ -238,8 +240,8 @@ use crate::session::{
     EnginePorts, Keeper,
     door::{DoorDesk, OwnerIs},
     project::{
-        Errands, KeptCopy, Next, ProjectActions, ProjectHome, Replacement, SafePlaces, SaveEvent,
-        UnsavedChoice,
+        Errands, KeptCopy, Leaving, Next, ProjectActions, ProjectHome, Replacement, SafePlaces,
+        SaveEvent, UnsavedChoice,
     },
     screen::ScreenPort,
     services::ahead::Ahead,
@@ -248,7 +250,7 @@ use crate::session::{
     window::WindowPort,
     works::{Afresh, ModelShelf, Tools, attention::Attention},
 };
-use kernel::{Opened, Parting, Refused};
+use kernel::{Opened, Refused};
 use lettering::Fonts;
 use protocol::Refusal;
 use std::{
@@ -262,6 +264,8 @@ pub struct EditorApp {
     last_work: ending::LastWork,
     /// Что осталось с прошлых запусков: о копиях и о пропавшем человеку ещё не сказали.
     left_over: kept_work::AskedAboutLeftOver,
+    /// Записи голоса, которые остались недописанными.
+    unfinished_voices: unfinished_voices::UnfinishedVoices,
     /// Система просит закончить, а работу не положить никуда: что с ней делать, решает человек.
     homeless: Option<crate::ending::NotSafe>,
     /// Версия всей работы, при которой об этом спросили впервые.
@@ -291,6 +295,10 @@ pub struct EditorApp {
     microphone: Box<dyn crate::engine::recorder::VoiceInput>,
     /// Идущая запись голоса.
     voice: Option<voice_recording::VoiceRecording>,
+    /// Законченные записи, чьи файлы ещё дописываются: диск не ответил вовремя, и окно их не ждёт.
+    leaving_voices: Vec<voice_recording::VoiceRecording>,
+    /// Сколько пропало в последней.
+    voice_lost: media_engine::recording::LostSound,
     /// Чем кончилась прошлая запись голоса в этом проекте: об этом спрашивает программа, которая её начала.
     voice_end: Option<protocol::window::VoiceRecordingEnd>,
     /// Движение, которое сейчас ведут рукой.
@@ -313,6 +321,8 @@ pub struct EditorApp {
     fake_objects: crate::engine::object_finding::fake::FakeObjectFinding,
     #[cfg(test)]
     fake_steady: crate::engine::steady_making::fake::FakeSteadyMaking,
+    #[cfg(test)]
+    fake_shots: crate::session::works::fake::FakeShots,
     #[cfg(test)]
     fake_judge: crate::effect_trial::fake::FakeJudge,
     #[cfg(test)]
@@ -614,6 +624,8 @@ impl EditorApp {
             &workspace.settings().black_box,
         ));
         let home = ProjectHome::default();
+        // Поток окна диска не ждёт: прибирают за проектом в стороне.
+        home.does_chores_aside();
         // Документ монтажа вместе с ревизией живёт у контроллера.
         let clients = workspace.settings().clients;
         let errands = Arc::<Errands>::default();
@@ -719,6 +731,7 @@ impl EditorApp {
                 exports.clone(),
             ),
             left_over: Default::default(),
+            unfinished_voices: Default::default(),
             homeless: None,
             homeless_asked_at: None,
             #[cfg(test)]
@@ -754,6 +767,8 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
+            leaving_voices: Vec::new(),
+            voice_lost: Default::default(),
             voice_end: None,
             hand: record_desk::Hand::default(),
             #[cfg(test)]
@@ -774,6 +789,8 @@ impl EditorApp {
             fake_objects: services.fake_objects,
             #[cfg(test)]
             fake_steady: services.fake_steady,
+            #[cfg(test)]
+            fake_shots: services.fake_shots,
             #[cfg(test)]
             fake_judge: services.fake_judge,
             #[cfg(test)]
@@ -875,7 +892,12 @@ impl EditorApp {
             } => Next::File(Box::new(crate::session::project::ProjectFile {
                 // Записать сюда нельзя: такой папки нет.
                 path: "/no-such-folder/opened.fcreator".into(),
-                place: OwnFile::at("/no-such-folder/opened.fcreator".as_ref()).into(),
+                place: OwnFile::at(
+                    "/no-such-folder/opened.fcreator".as_ref(),
+                    &Default::default(),
+                )
+                .into(),
+                copy: None,
                 document: document.into(),
                 identity,
                 view: WindowView::USUAL,
@@ -889,12 +911,12 @@ impl EditorApp {
 
     /// Открывает другой проект: документ, история и медиасессия начинаются заново. Документ заменяется целиком или не
     /// заменяется вовсе, и пока ядро не согласилось, в окне не меняется ничего.
-    fn replace_project(&mut self, next: Next, parting: Parting) -> Result<(), Refusal> {
+    fn replace_project(&mut self, next: Next, leaving: impl Into<Leaving>) -> Result<(), Refusal> {
         let lost = match &next {
             Next::File(file) => file.lost.clone(),
             Next::New(_) => Vec::new(),
         };
-        self.controller.replace_project(next, parting)?;
+        self.controller.replace_project(next, leaving.into())?;
         self.save.is_settled(&self.controller, lost);
         // Всё, что человек выбрал и открыл, было в прежнем проекте.
         self.state.forget_project();
@@ -914,6 +936,7 @@ impl EditorApp {
         // Запись закончена раньше, вместе с просьбой открыть другой проект.
         self.voice = None;
         self.voice_end = None;
+        self.voice_lost = Default::default();
         self.shelves.forget_project();
         self.samples.forget_project();
         // Расчёты прежнего проекта к новому не относятся: очередь начинается с нового поколения.
@@ -1136,6 +1159,7 @@ impl EditorApp {
         self.follow_surfaces(ui.ctx());
         self.follow_objects(ui.ctx());
         self.follow_transcript();
+        self.look_for_unfinished_voices();
         self.follow_voice_recording(ui.ctx());
         self.follow_cache(ui.ctx());
         self.follow_kept_physics(ui.ctx());
@@ -1177,6 +1201,7 @@ impl EditorApp {
         self.show_file_question(ui);
         self.show_homeless_question(ui);
         self.show_left_over(ui);
+        self.show_unfinished_voices(ui);
         // Export modal рисуется последним: он блокирует ввод в панели и показывает общий task list.
         self.show_export_dialog(ui);
         // Вопрос о закрытии стоит выше окна экспорта, из которого его могли вызвать.
@@ -1448,9 +1473,12 @@ impl EditorApp {
         // Разбираем события по одному.
         for event in events.drain(..) {
             let wanted = match &event {
-                SaveEvent::ProjectOpened { file, .. } => Replacement::File(file.path.clone()),
+                SaveEvent::ProjectOpened { file, .. } => {
+                    Replacement::File(file.path.clone().into())
+                }
                 _ => Replacement::New,
             };
+            let kept = event.kept_copy().map(std::path::Path::to_owned);
             let Err(refusal) = self.apply_save_event(event) else {
                 continue;
             };
@@ -1459,6 +1487,8 @@ impl EditorApp {
             if !(self.save).is_refused(wanted, &refusal, controller, &mut later) {
                 self.state.notify(notices::core_refusal_text(&refusal));
             }
+            // Проект прежний, а копию ради него уже отложили.
+            later.extend(kept.map(|copy| SaveEvent::CopyStays { copy }));
         }
         events.append(&mut later);
         if events.is_empty() {
@@ -1468,14 +1498,23 @@ impl EditorApp {
 
     /// Отказать может только замена проекта: тогда в окне всё по-прежнему.
     fn apply_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
+        let kept = event.kept_copy().map(std::path::Path::to_owned);
+        self.carry_out_save_event(event)?;
+        // Открыт уже другой проект, а где прежняя работа, человек должен знать, кто бы об этом ни просил.
+        kept.map_or(Ok(()), |copy| {
+            self.carry_out_save_event(SaveEvent::VersionKept { copy })
+        })
+    }
+
+    fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
-            SaveEvent::ProjectOpened { file, parting } => {
+            SaveEvent::ProjectOpened { file, leaving } => {
                 let opened_from = file.path.clone();
-                self.replace_project(Next::File(file), parting)?;
+                self.replace_project(Next::File(file), leaving)?;
                 let rescued = self.controller.home().rescued_from();
                 let former = rescued.as_ref().and_then(KeptCopy::former);
                 let name = picker::project_name_from_path(former.unwrap_or(&opened_from));
@@ -1508,9 +1547,9 @@ impl EditorApp {
                 }
             }
             // Новый проект тоже заменяет документ: файла у него нет.
-            SaveEvent::ProjectCreated { document, parting } => {
+            SaveEvent::ProjectCreated { document, leaving } => {
                 // Документ появляется с настройками по умолчанию.
-                self.replace_project(Next::New(document), parting)?;
+                self.replace_project(Next::New(document), leaving)?;
                 // У нового проекта имени файла нет: возвращаем название по умолчанию.
                 self.state
                     .set_project_name(self.config.copy.project_name.clone());
@@ -1522,7 +1561,11 @@ impl EditorApp {
                 self.state
                     .set_project_name(picker::project_name_from_path(&path));
             }
-            SaveEvent::VersionKept { copy } => {
+            SaveEvent::VersionKept { copy }
+            | SaveEvent::CopyStays { copy }
+            | SaveEvent::OpenFailed {
+                kept: Some(copy), ..
+            } => {
                 if let Some(text) = text {
                     // Путь бывает длиннее самой полосы.
                     let path = copy.display().to_string();
@@ -2314,6 +2357,8 @@ mod track_drag_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod still_frame_tests;
+#[cfg(test)]
 mod window_cost_tests;
 // Сквозная provider boundary проверка: UI sync передаёт source metadata сервису без Project.
 #[cfg(test)]
@@ -2367,6 +2412,8 @@ mod outside_tests;
 #[cfg(test)]
 mod own_lut_tests;
 #[cfg(test)]
+mod panel_width_tests;
+#[cfg(test)]
 mod picking_tests;
 #[cfg(test)]
 mod pin_tests;
@@ -2394,6 +2441,8 @@ mod icon_sheet_tests;
 // Окно, которое закрывает система: настоящий соседний процесс и настоящий сигнал.
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod rest_tests;
 // Тесты работы с файлом проекта: запись, чтение, предупреждение и autosave.
 #[cfg(test)]
 mod save_tests;

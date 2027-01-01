@@ -9,7 +9,6 @@ use crate::{
         notices,
     },
 };
-use std::path::PathBuf;
 
 /// Вопрос о том, что осталось от прошлых запусков.
 #[derive(Debug, Default)]
@@ -95,19 +94,21 @@ impl EditorApp {
             if confirm::show_lost_work(ui, &self.config, &notices::lost_work_text(&lost)) {
                 self.lost_work_is_told();
             }
-        } else if let Some(answer) =
-            confirm::show_kept_copy(ui, &self.config, &self.left_over.found.copies)
-        {
-            self.answer_copy_question(answer);
+        } else {
+            let copies = self.left_over.found.copies.iter();
+            let copies: Vec<_> = copies.map(|copy| copy.path.clone()).collect();
+            if let Some(answer) = confirm::show_kept_copy(ui, &self.config, &copies) {
+                self.answer_copy_question(answer);
+            }
         }
     }
 
     pub(super) fn lost_work_is_told(&mut self) {
-        for (note, lost) in std::mem::take(&mut self.left_over.found.lost) {
-            if let Err(error) = SafePlaces::forget_lost(&note, &lost) {
-                eprintln!("О пропавшей работе скажут ещё раз: {error}");
-            }
-        }
+        let told = std::mem::take(&mut self.left_over.found.lost);
+        self.controller.home().chore(move |_| {
+            told.iter()
+                .for_each(|(note, lost)| SafePlaces::forget_or_tell(note, lost));
+        });
     }
 
     pub(super) fn answer_copy_question(&mut self, answer: CopyAnswer) {
@@ -125,10 +126,12 @@ impl EditorApp {
                 self.flush_save_events();
             }
             CopyAnswer::ShowInFolder => {
-                let folder = newest.parent().unwrap_or(newest);
+                let folder = newest.path.parent().unwrap_or(&newest.path);
                 // Копии бывают и в других папках: их человек сейчас не увидит, и о них ещё спросят.
-                let is_seen = |copy: &&PathBuf| copy.parent() == Some(folder);
-                let seen: Vec<_> = copies.iter().filter(is_seen).cloned().collect();
+                let copies = copies.iter().map(|copy| copy.path.clone());
+                let seen: Vec<_> = copies
+                    .filter(|copy| copy.parent() == Some(folder))
+                    .collect();
                 let on_shown = Box::new(move || {
                     seen.iter().for_each(|copy| KeptCopy::is_told(copy));
                 });

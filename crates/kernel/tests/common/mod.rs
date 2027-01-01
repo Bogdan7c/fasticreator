@@ -155,11 +155,17 @@ pub fn allow(right: Right) -> Grant {
     grant(right, Decision::Allow)
 }
 
+/// Выдача без ограничений. Права на файлы всегда выдают на папку, поэтому им названа вся файловая система.
 pub fn grant(right: Right, decision: Decision) -> Grant {
+    let mut scope = Scope::default();
+    if names_a_place(right) && decision != Decision::Deny {
+        let root = std::path::absolute("/").unwrap();
+        scope.folders = vec![root.display().to_string()];
+    }
     Grant {
         right,
         decision,
-        scope: Scope::default(),
+        scope,
     }
 }
 

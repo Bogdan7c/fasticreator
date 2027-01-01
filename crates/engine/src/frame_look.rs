@@ -58,6 +58,23 @@ pub enum Unapplied {
 }
 
 impl FrameLook {
+    /// План сам по себе, без слоёв коррекции над ним: по нему подгоняют цвет. С ними общий слой над обоими планами сработал бы дважды: сначала внутри подгонки, потом сам.
+    /// `before` — правка, до которой на него смотрят: прежнюю подгонку заменяют, и в счёт она не идёт.
+    pub fn shot_itself(document: &Project, clip: ClipId, before: Option<EffectId>) -> Self {
+        match before {
+            Some(effect) => {
+                let not_yet_applied = Unapplied::WholeEffect;
+                Self::ToolInput(ToolInput::new(
+                    document,
+                    clip,
+                    Some(effect),
+                    not_yet_applied,
+                ))
+            }
+            None => Self::WithoutLayers(layers_above(document, clip)),
+        }
+    }
+
     /// Отличается ли вид от самого кадра хоть чем-нибудь.
     pub fn is_different(&self) -> bool {
         match self {

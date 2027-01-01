@@ -242,3 +242,21 @@ fn a_corrected_clock_does_not_spoil_the_rights() {
     let restored = clock(HOUR + 2, START + HOUR + 2);
     assert!(hub.authorize(late, &export, restored).is_ok());
 }
+
+/// Право забрали, пока ресурс для аренды делали, и тут же вернули: прежняя просьба от этого не оживает.
+#[test]
+fn a_returned_right_does_not_revive_a_lease_being_made() {
+    let mut hub = hub();
+    let owner = join_owner(&mut hub, at(0));
+    let frames = || vec![allow(Right::ReadFrames)];
+    let link = join_guest(&mut hub, "watcher", frames(), at(0));
+    let need = Need::new(Right::ReadFrames);
+    let reserved = hub.reserve(link, &need, 10, at(0)).unwrap();
+    hub.set_rights(owner, &connector("watcher"), Rights::default(), at(1))
+        .unwrap();
+    hub.set_rights(owner, &connector("watcher"), rights(frames()), at(2))
+        .unwrap();
+    let frame = picture(10, seconds(5));
+    let refusal = hub.lend_reserved(link, reserved, frame, at(3)).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Forbidden);
+}

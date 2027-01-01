@@ -26,7 +26,7 @@ use crate::{
     events::{Cause, News},
     operations::{BasedOn, Kept, Reply},
     reasons,
-    rights::Permit,
+    rights::{Deed, Permit},
     time::Now,
 };
 use protocol::{
@@ -73,6 +73,7 @@ pub(super) fn capabilities() -> Vec<Capability> {
                 input,
                 output,
                 rights: rights.to_vec(),
+                rights_by_input: Vec::new(),
                 acts_on: ActsOn::OneVariant,
                 history: HistoryEffect::None,
                 can_cancel: false,
@@ -346,7 +347,7 @@ impl Session {
         link: Link,
         work: impl FnOnce(&Case) -> Result<T, Halted>,
     ) -> Result<T, Refusal> {
-        let case = Case::unnamed(link, self.name_an_operation()?);
+        let case = Case::unnamed(link, self.name_an_operation()?, Deed::new("variants", &()));
         let done = self.conclude(&case, work(&case), |never| match never {});
         done.map_err(|reply| match reply {
             Reply::Refused(refusal) => Arc::unwrap_or_clone(refusal),

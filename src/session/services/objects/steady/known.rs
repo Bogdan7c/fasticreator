@@ -1,7 +1,10 @@
 //! Что служба помнит о стабилизации: какие движения измерены, чем кончилась каждая просьба, каких краёв не хватает и о чём просит то, что сейчас под рукой.
 //!
 //! Самих путей здесь нет: их знает документ. Окно спрашивает эту память в каждом кадре, и ни диска, ни замка ядра за ней нет.
-use super::super::card::{Card, CardVisit};
+use super::super::{
+    card::{Card, CardVisit},
+    replaced::Replaced,
+};
 use crate::{
     engine::{
         cache_gate::CacheGates,
@@ -38,6 +41,7 @@ struct Memory {
     state: Mutex<State>,
     /// Полки замеров и краёв: их очищают, и посчитанное по ним надо считать заново.
     gates: CacheGates,
+    replaced: Replaced,
     /// Кого будить. Окно у программы одно.
     window: OnceLock<Waker>,
 }
@@ -54,6 +58,8 @@ struct State {
     answers: HashMap<Print, Known<Answer>>,
     /// Что делают сейчас и какая часть позади.
     work: Option<(Print, f32)>,
+    /// Сколько кусков краёв легло на диск. Лёг кусок, пока придумывали путь, — путь мог его и не застать.
+    arrived: u64,
     /// Есть ли на чём считать: нет — сами не берутся.
     card: Card,
 }
@@ -102,6 +108,7 @@ impl KnownSteady {
         Self(Arc::new(Memory {
             state: Mutex::default(),
             gates: gates.clone(),
+            replaced: Replaced::default(),
             window: OnceLock::new(),
         }))
     }
@@ -115,6 +122,11 @@ impl KnownSteady {
     pub(super) fn era(&self) -> u64 {
         let shelves = [CacheKind::CameraMotion, CacheKind::Edges];
         shelves.map(|kind| self.0.gates.era(kind)).iter().sum()
+    }
+
+    /// Ролики, которые заменили посреди замера.
+    pub(super) fn replaced(&self) -> &Replaced {
+        &self.0.replaced
     }
 
     /// Полки, на которых лежит то, что здесь помнят.
@@ -227,14 +239,16 @@ impl KnownSteady {
 
     /// Работа взялась за это.
     pub(super) fn begin(&self, print: Print) -> OwnStudy {
-        {
+        let arrived = {
             let mut state = self.state();
             state.card.works();
             state.work = Some((print, 0.0));
-        }
+            state.arrived
+        };
         self.wake();
         OwnStudy {
             print,
+            arrived,
             era: self.era(),
             told_at: Instant::now(),
             known: self.clone(),
@@ -276,6 +290,7 @@ impl KnownSteady {
     /// Кусок лёг на диск. Ответ — пришло ли для какой-нибудь просьбы всё, чего ей не хватало: тогда служб пора спросить снова.
     pub fn edges_arrived(&self, part: &EdgePart) -> bool {
         let mut state = self.state();
+        state.arrived += 1;
         let mut is_complete = false;
         for known in state.answers.values_mut() {
             let lacks = &mut known.outcome.lacks;
@@ -289,14 +304,16 @@ impl KnownSteady {
         is_complete
     }
 
-    /// Отвечать заново на всё, как после очистки кеша.
+    /// Последнее ли это слово. Окну хватает ответа в документе, а проверке надо знать, что его тут же не пересмотрят.
+    #[cfg(test)]
+    pub fn has_settled(&self, ask: &PrintedAsk) -> bool {
+        self.fresh(ask.print()).is_some()
+    }
+
+    /// Отвечать заново на всё: кеш очистили.
     #[cfg(test)]
     pub fn begins_anew(&self) {
-        let mut state = self.state();
-        state.motions.clear();
-        for known in state.answers.values_mut() {
-            known.outcome.outdate();
-        }
+        self.0.gates.clears(&[CacheKind::Edges], || ());
     }
 }
 
@@ -333,6 +350,8 @@ impl Answer {
 /// Дело в руках одной работы. Отпустили, не сказав, чем кончилось, — о нём забывают: возьмутся снова.
 pub(super) struct OwnStudy {
     print: Print,
+    /// Сколько кусков краёв лежало, когда за дело взялись.
+    arrived: u64,
     /// Какими были полки, когда за дело взялись: очистили их посреди него — узнанному верить нельзя.
     era: u64,
     told_at: Instant,
@@ -365,15 +384,15 @@ impl OwnStudy {
             Err(error) => (Err(error), Vec::new()),
         };
         let mut state = self.known.state();
-        let turn = state
-            .answers
-            .get(&ask)
-            .map_or(0, |known| known.outcome.turn);
+        let former = state.answers.get(&ask);
+        let mut turn = former.map_or(0, |known| known.outcome.turn);
+        let is_outdated = !lacks.is_empty() && state.arrived != self.arrived;
+        turn += u64::from(is_outdated);
         let answer = Answer {
             outcome,
             lacks,
             turn,
-            is_outdated: false,
+            is_outdated,
         };
         let known = Known {
             era: self.era,

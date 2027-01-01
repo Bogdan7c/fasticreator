@@ -7,14 +7,15 @@ use document::{
     editor::Basis,
     model::{
         knowledge::Knowledge,
-        project::{Place, Project},
+        project::{Clip, Place, Project},
         time::Time,
     },
+    project_file::{ProjectRecord, encode, encode_fragment},
 };
 use operations::{
     Aim, Operation, Query, Stage, access_of, availability, capabilities, field_path, label_of,
     language::{DESCRIPTIVE, UNDERSTOOD, description, fits_input},
-    probe, rights_of,
+    probe, rights_of, settle_files,
 };
 use protocol::{Availability, CapabilityKind, Command, ObjectId, Right};
 use serde_json::{Value, json};
@@ -520,6 +521,78 @@ fn a_right_to_a_file_names_the_file() {
     );
     let edit = access_of("clip.delete", &json!({ "clips": ["clip:1"] }));
     assert!(edit.iter().all(|access| access.path.is_none()));
+}
+
+/// Шаблон везёт запись проекта, а в ней пути. Право нужно на каждый: на материал, на рисунок и на таблицу. Запись без файлов
+/// чтения файлов не просит вовсе, кусок монтажа тоже. Настоящий путь встаёт на место присланного.
+#[test]
+fn a_record_names_the_files_it_brings() {
+    let demo = Demo::new();
+    let template = |project: &Project| {
+        let file = encode(ProjectRecord::excerpt(project)).unwrap();
+        let file: Value = serde_json::from_slice(&file).unwrap();
+        let mark = json!({ "key": "00000000000000b1", "edition": "0000000000000001" });
+        json!({
+            "template": { "parcel": { "file": file }, "mark": mark },
+            "delivery": { "place": { "at": "0s" } },
+        })
+    };
+    let files = |op: &str, input: &Value| {
+        let access = access_of(op, input).into_iter();
+        let files = access.filter(|access| access.right == Right::ReadFiles);
+        files.map(|access| access.path).collect::<Vec<_>>()
+    };
+    let paths = |paths: &[&str]| -> Vec<Option<String>> {
+        paths.iter().map(|path| Some((*path).to_owned())).collect()
+    };
+
+    let empty = template(&Demo::empty());
+    assert_eq!(files("template.accept", &empty), paths(&[]));
+
+    let added = |op: &str| {
+        let own = Operation::all().find(|own| own.name == op).unwrap();
+        demo.example(own)
+    };
+    let table = command(
+        "table.set_file",
+        json!({ "table": { "$created": "guests" }, "file": { "path": "/lists/guests.csv", "is_followed": false } }),
+    );
+    let mut guests = added("table.add");
+    guests.created_as = Some("guests".to_owned());
+    let commands = [
+        added("media.add"),
+        added("graphic.add_drawing"),
+        guests,
+        table,
+    ];
+    let filled = run(&Demo::empty(), &commands).unwrap().document;
+    let all = [
+        "/lists/guests.csv",
+        "/project/beach.mp4",
+        "/project/logo.svg",
+    ];
+    let mut input = template(&filled);
+    assert_eq!(files("template.accept", &input), paths(&all));
+    let group = json!({ "commands": [{ "op": "template.accept", "input": input }] });
+    assert_eq!(files("edit.group", &group), paths(&all));
+
+    settle_files("template.accept", &mut input, &mut |sent| {
+        Some(format!("/real{sent}"))
+    });
+    let settled = all.map(|path| format!("/real{path}"));
+    let settled: Vec<&str> = settled.iter().map(String::as_str).collect();
+    assert_eq!(files("template.accept", &input), paths(&settled));
+
+    // Кусок монтажа называет материал номерами из документа: читать ему с диска нечего.
+    let tracks = demo.project.tracks().iter();
+    let clips: Vec<_> = tracks
+        .flat_map(|track| track.clips())
+        .map(Clip::id)
+        .collect();
+    let copied = demo.project.copy_clip_fragment(&clips).unwrap();
+    let recorded: Value = serde_json::from_slice(&encode_fragment(&copied).unwrap()).unwrap();
+    let pasted = json!({ "fragment": { "recorded": recorded }, "at": "0s" });
+    assert_eq!(files("clip.paste", &pasted), paths(&[]));
 }
 
 /// Подпись правки — имена её операций: у окна и у клиента они одни и те же.
