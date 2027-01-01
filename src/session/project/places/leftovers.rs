@@ -10,11 +10,13 @@ use super::Step;
 use super::{
     Kind, LOST, LeftCopy, Lost, Place, SafePlaces,
     answers::{Answer, answers_in},
+    folders::folders_in,
+    old_note::UnreadNote,
     sweep::Rest,
 };
 use crate::{
     project_file::{WorkMark, WorkMarks, file_covers},
-    session::project::copies::Identity,
+    session::project::copies::{Contents, Identity},
     terminal::say,
 };
 use document::file_lock::{FileLock, NoLock};
@@ -22,6 +24,7 @@ use std::{
     cmp::Reverse,
     collections::BTreeSet,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     time::{Duration, Instant, SystemTime},
@@ -91,6 +94,8 @@ pub struct Search {
     found: Vec<Found>,
     answers: Vec<Answer>,
     lost: Vec<(PathBuf, Lost)>,
+    /// Что не прочлось: место, копия в нём или запись о папке. Там могла найтись и работа поновее.
+    unread: Vec<PathBuf>,
     patience: Duration,
 }
 
@@ -101,6 +106,7 @@ enum News {
     Copy(Found),
     Lost(PathBuf, Lost),
     Answer(Answer),
+    Unread(PathBuf),
     /// Место осмотрели целиком.
     Over,
 }
@@ -184,6 +190,7 @@ impl Search {
             found: Vec::new(),
             answers: Vec::new(),
             lost: Vec::new(),
+            unread: Vec::new(),
             patience: places.places_answer_within,
         };
         // О первых местах уже рассказали: без них поиск показался бы законченным.
@@ -224,6 +231,11 @@ impl Search {
         self.silent
     }
 
+    /// Что ответило, но не прочлось.
+    pub fn unread(&self) -> &[PathBuf] {
+        &self.unread
+    }
+
     /// Сказали ли что-нибудь.
     fn hear_all(&mut self) -> bool {
         let mut has_heard = false;
@@ -240,6 +252,7 @@ impl Search {
             News::Copy(found) => self.found.push(found),
             News::Lost(note, lost) => self.lost.push((note, lost)),
             News::Answer(answer) => self.answers.push(answer),
+            News::Unread(path) => self.unread.push(path),
             News::Over => self.silent -= 1,
         }
     }
@@ -277,27 +290,68 @@ impl Place {
         if self.disk.comes_to(Step::Search, &self.folder).is_err() {
             return;
         }
-        let Ok(names) = self.names() else {
-            return;
+        let unread = |path: &Path| {
+            say(format_args!(
+                "{} was not read: a copy may be there",
+                path.display()
+            ));
+            let _ = tell.send(News::Unread(path.to_owned()));
+        };
+        let names = match self.names() {
+            Ok(names) => names,
+            // Копий сюда ещё не клали, или диск вынут: прочесть его нельзя, но и молчит не он.
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            Err(_) => return unread(&self.folder),
         };
         // Каждую отдают сразу: на следующей диск может и зависнуть.
         for copy in self.copies_among(&names) {
-            if let Some(found) = self.untold(copy, files) {
-                let _ = tell.send(News::Copy(found));
+            match Contents::at(&copy) {
+                Contents::Copy(known) => {
+                    if let Some(found) = self.untold(copy, known, files) {
+                        let _ = tell.send(News::Copy(found));
+                    }
+                }
+                Contents::NotACopy => {}
+                // Пустое место завели под копию, которую пишут прямо сейчас.
+                Contents::Unknown if fs::metadata(&copy).is_ok_and(|file| file.len() == 0) => {}
+                Contents::Unknown => unread(&copy),
             }
         }
         if self.kind == Kind::BesideProject {
             return;
         }
-        for (_, answer) in answers_in(&self.folder) {
+        folders_in(&self.folder)
+            .unread
+            .iter()
+            .for_each(|record| unread(record));
+        for (_, answer) in answers_in(&self.folder).known {
             let _ = tell.send(News::Answer(answer));
         }
         for name in names.iter().filter(|name| name.ends_with(LOST)) {
             let note = self.folder.join(name);
-            if let Some((note, lost)) = lost_at(note, files, self.files_answer_within) {
-                let _ = tell.send(News::Lost(note, lost));
+            match Lost::at(&note) {
+                Ok(Some(lost)) if self.is_still_lost(&note, &lost, files) => {
+                    let _ = tell.send(News::Lost(note, lost));
+                }
+                Ok(_) => {}
+                Err(UnreadNote) => unread(&note),
             }
         }
+    }
+
+    /// Пропало ли это до сих пор. Работа нашлась — записка своё отслужила.
+    fn is_still_lost(&self, note: &Path, lost: &Lost, files: &BTreeSet<PathBuf>) -> bool {
+        let is_here = lost.copy.as_ref().is_some_and(|copy| copy.exists());
+        let is_in_file = || {
+            let mark = lost.marks.own();
+            let patience = self.files_answer_within;
+            mark.is_some_and(|mark| is_in_a_file(files.iter(), mark, patience, |_| true))
+        };
+        let is_found = is_here || is_in_file();
+        if is_found {
+            SafePlaces::forget_or_tell(note, lost);
+        }
+        !is_found
     }
 
     #[cfg(not(test))]
@@ -311,8 +365,10 @@ impl Place {
     }
 
     /// Стоит ли спросить о том, что здесь лежит. Самого проекта для этого не читают: хватает первых строк, сколько бы копия ни весила.
-    fn untold(&self, path: PathBuf, files: &BTreeSet<PathBuf>) -> Option<Found> {
-        let known = Identity::of(&path).filter(|known| known.former_answer.is_none())?;
+    fn untold(&self, path: PathBuf, known: Identity, files: &BTreeSet<PathBuf>) -> Option<Found> {
+        if known.former_answer.is_some() {
+            return None;
+        }
         // Копию могли и убрать.
         let written_at = fs::metadata(&path).ok()?.modified().ok()?;
         let mark = known.work.own()?;
@@ -360,23 +416,4 @@ pub(super) fn is_in_a_file<'a>(
     let until = Instant::now() + patience;
     let left = || until.saturating_duration_since(Instant::now());
     std::iter::from_fn(|| told.recv_timeout(left()).ok()).any(|is_there| is_there)
-}
-
-/// Записка о пропавшей работе. Компьютер не перезагружали и копия на месте, или работа уже в файле — пропажи никакой нет, и записка ни к чему.
-fn lost_at(
-    note: PathBuf,
-    files: &BTreeSet<PathBuf>,
-    patience: Duration,
-) -> Option<(PathBuf, Lost)> {
-    let lost = Lost::at(&note)?;
-    let is_here = lost.copy.as_ref().is_some_and(|copy| copy.exists());
-    let is_in_file = || {
-        let mark = lost.marks.own();
-        mark.is_some_and(|mark| is_in_a_file(files.iter(), mark, patience, |_| true))
-    };
-    if is_here || is_in_file() {
-        SafePlaces::forget_or_tell(&note, &lost);
-        return None;
-    }
-    Some((note, lost))
 }

@@ -52,6 +52,8 @@ pub enum SaveEvent {
     NothingToSave,
     /// Начать запись прямо сейчас нельзя.
     SaveUnavailable,
+    /// Сохранить просили, а диск всё ещё держит прежнюю запись. Отпустит — начнётся и эта.
+    StillWriting,
     /// Проект прочитан и проверен: пора сменить на него открытый.
     ProjectOpened {
         file: Box<ProjectFile>,

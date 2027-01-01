@@ -10,9 +10,13 @@
 //! Копии при этом не копятся: легла и сверена новая — прежняя своя уходит. А спасённую, с которой проект открыли, вторая копия не заменяет: убирает
 //! её только запись в файл проекта. Открывали её запуск за запуском и каждый раз не сохраняли — первая же запись в файл убирает все такие копии, в какой бы папке они ни лежали.
 //!
+//! Основания проверяет тот, кто убирает, и последним: копия уже заперта и прочитана, ждать больше нечего. Проверили раньше — пока ждали, файл с той же работой могли и
+//! подменить.
+//!
 //! Диск при этом бывает и зависшим. Поэтому окно само не убирает ничего: оно просит ([`ProjectHome::chore`]), а делает это другой поток.
 use super::{
     KeptCopy, Lifetime, Offered, PLACE_ANSWERS_WITHIN, PutAside, Reached, SafePlaces,
+    copies::TakenAway,
     home::{Place, ProjectHome, whole},
     in_time::within,
     places::Decided,
@@ -32,6 +36,7 @@ use std::{
 };
 
 /// Место, где лежит вся работа `work` проекта `turn`. Что она там и правда лежит, сверяют с диском ещё раз, прежде чем убирать.
+#[derive(Debug, Clone)]
 pub(super) struct Confirmed {
     turn: ProjectTurn,
     work: WorkMarks,
@@ -39,6 +44,7 @@ pub(super) struct Confirmed {
 }
 
 /// Чем это место приходится проекту.
+#[derive(Debug, Clone)]
 enum Where {
     /// Его собственный файл: сюда работу просили записать, и копии отслужили все.
     OwnFile(Arc<OwnFile>),
@@ -82,7 +88,7 @@ impl Confirmed {
     fn is_in_place(&self, places: &SafePlaces) -> bool {
         match &self.place {
             Where::OwnFile(file) => file.is_as_we_left(),
-            Where::Copy(copy, _) => copy.is_in_place() && !places.is_answered(copy.work()),
+            Where::Copy(copy, _) => copy.is_in_place() && places.is_unanswered(copy.work()),
         }
     }
 
@@ -101,10 +107,32 @@ impl Confirmed {
             return Fate::Stays;
         }
         // То, что лежит на диске, не заменит то, что сотрёт перезагрузка, чем бы оно ни было: копией или самим файлом проекта.
+        // А о чём диск не ответил, то не заменяет ничего.
         match (self.lifetime(places), places.lifetime_of(copy.path())) {
-            (Lifetime::UntilRestart, Lifetime::Lasting) => Fate::Stays,
-            _ => Fate::Goes,
+            (Lifetime::Lasting, _) | (Lifetime::UntilRestart, Lifetime::UntilRestart) => Fate::Goes,
+            _ => Fate::Stays,
         }
+    }
+
+    /// Есть ли работа этой копии здесь до сих пор. Спрашивают, уже держа копию, поэтому дольше срока не ждут: зависший диск — это не «есть».
+    pub fn still_replaces(&self, copy: &KeptCopy, places: &SafePlaces) -> bool {
+        let (confirmed, copy, places) = (self.clone(), copy.clone(), places.clone());
+        let asked = within(&|| PLACE_ANSWERS_WITHIN, move || {
+            confirmed.fate_of(&copy, &places) == Fate::Goes && confirmed.is_in_place(&places)
+        });
+        asked.unwrap_or(false)
+    }
+
+    /// То же о работе `known`, копии которой у проекта нет: её оставил один из прошлых запусков или ещё не положили. До перезагрузки — это мало.
+    pub fn still_holds(&self, known: &WorkMarks, places: &SafePlaces) -> bool {
+        if !self.work.cover_all(known) {
+            return false;
+        }
+        let (confirmed, places) = (self.clone(), places.clone());
+        let asked = within(&|| PLACE_ANSWERS_WITHIN, move || {
+            confirmed.lifetime(&places) == Lifetime::Lasting && confirmed.is_in_place(&places)
+        });
+        asked.unwrap_or(false)
     }
 }
 
@@ -225,37 +253,43 @@ impl ProjectHome {
             .iter()
             .map(|copy| (copy, confirmed.fate_of(copy, &places)));
         let spare: Vec<_> = spare.filter(|(_, fate)| *fate != Fate::Stays).collect();
-        // Место, где та же работа, читают и сверяют, только когда и правда есть что убирать.
-        if spare.is_empty() || !confirmed.is_in_place(&places) {
-            return Vec::new();
-        }
         #[cfg(test)]
         spare
             .iter()
             .for_each(|(copy, _)| places.comes_to_tidy(copy.path()));
-        let gone = spare.into_iter().filter(|(copy, _)| self.remove(copy));
+        let gone = spare
+            .into_iter()
+            .filter(|(copy, _)| self.remove(copy, confirmed));
         gone.map(|(copy, _)| copy.clone()).collect()
     }
 
     /// Очередь у файла одна и у того, кто его пишет, и у того, кто убирает. Что он — всё ещё копия, а не дом проекта, смотрят, уже заняв её: начали писать в него проект
     /// раньше — это видно, начнут позже — подождут, пока его уберут, и заведут заново.
-    fn remove(&self, copy: &KeptCopy) -> bool {
+    fn remove(&self, copy: &KeptCopy, confirmed: &Confirmed) -> bool {
         let Some(_turn) = self.0.queue.try_take(copy.file().real()) else {
             return false;
         };
         let is_free = whole(&self.0.place).is_free_of(copy);
-        is_free && self.take_away(copy)
+        is_free && self.take_away(copy, confirmed)
     }
 
     /// Всё, что есть в этой копии, лежит и в другом месте: её убирают. Папку закрыли — копию из неё не убрать, и запоминают, что спрашивать о ней незачем: иначе человек отказался
     /// бы от новой работы, а ему предложили бы старую. Вышел срок — её уберёт один из следующих запусков.
-    pub(super) fn take_away(&self, copy: &KeptCopy) -> bool {
-        let is_gone = copy.remove();
+    /// `false` — помнить о ней ещё надо.
+    pub(super) fn take_away(&self, copy: &KeptCopy, confirmed: &Confirmed) -> bool {
         let places = self.safe_places();
-        if !is_gone && !places.is_answered(copy.work()) {
-            places.remembers(copy.work(), Decided::Settled);
+        let is_spare = || confirmed.still_replaces(copy, &places);
+        match copy.remove(&is_spare) {
+            TakenAway::Gone => true,
+            TakenAway::StillNeeded => false,
+            TakenAway::NotYet => {
+                // «Не спрашивать» прячет копию не хуже уборки, и основания нужны те же.
+                if !places.is_answered(copy.work()) && is_spare() {
+                    places.remembers(copy.work(), Decided::Settled);
+                }
+                false
+            }
         }
-        is_gone
     }
 
     /// Работа легла в свой файл. Копии прошлых запусков, от которых она пошла, больше не нужны ни одна, в какой бы папке они ни лежали: и те, что убрать не успели, потому что
@@ -272,10 +306,10 @@ impl ProjectHome {
                 return;
             }
         }
-        if confirmed.is_in_place(&places) {
-            let beside = self.places_visited();
-            places.clears(&confirmed.work, &beside, PLACE_ANSWERS_WITHIN);
-        }
+        let (confirmed, known) = (confirmed.clone(), places.clone());
+        // Место отвечает когда угодно, и файл сверяют у каждой копии заново.
+        let is_spare = move |work: &WorkMarks| confirmed.still_holds(work, &known);
+        places.clears(&self.places_visited(), PLACE_ANSWERS_WITHIN, is_spare);
     }
 
     /// Проект сменили. Его файл отпускают сразу, даже если его ещё допишут: ждать его могут уже сейчас. Копии остаются лежать.

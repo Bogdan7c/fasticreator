@@ -77,11 +77,11 @@ impl ProjectHome {
         Search::begin(&self.safe_places(), &self.places_visited(), wake)
     }
 
-    /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — сколько мест не ответило.
+    /// То же по просьбе программы: ей нужен один ответ, и ждут всех, кто ответит вовремя. Второе — сколько мест не ответило или не прочлось.
     pub fn left_over(&self) -> (LeftOver, usize) {
         let mut search = self.seek_left_over(|| ());
         let found = search.waits(PLACE_ANSWERS_WITHIN);
-        (found, search.silent())
+        (found, search.silent() + search.unread().len())
     }
 
     /// Всё, что нашлось, насколько известно сейчас. Копии, которые за это время положили мы сами, — не от прошлого запуска. `None` — с прошлого раза новостей нет.
@@ -176,7 +176,7 @@ impl ProjectHome {
         let kept = self.put_somewhere(work, wanted, patience)?;
         if wanted == Lifetime::Lasting {
             // Записи, ждать которых перестали, узнают об этом, когда проснутся.
-            work.is_safe();
+            work.is_safe_in(&kept);
         }
         let (home, work, copy) = (self.clone(), work.clone(), kept.clone());
         within(patience, move || {
@@ -188,15 +188,17 @@ impl ProjectHome {
     /// Место, которого не дождались, всё-таки ответило, и копия легла. Такая же работа или поновее уже в надёжном месте — её забирают: о ней никто
     /// не помнит, и человеку потом предложили бы старое. А нет — это первая надёжная копия, и дальше она у проекта одна из его копий.
     fn copy_came_late(&self, copy: KeptCopy, work: &Work, lives: Lifetime) {
-        let is_needed = match lives {
-            Lifetime::Lasting => work.is_safe_at_last(),
-            Lifetime::UntilRestart => !work.is_safe_by_now(),
+        let newest = work.newest();
+        let is_first = match lives {
+            Lifetime::Lasting => work.is_safe_in(&copy),
+            Lifetime::UntilRestart | Lifetime::Unknown => !work.is_safe_by_now(),
         };
-        if is_needed {
+        // Лежит ли та работа на месте до сих пор, спрашивают заново: с тех пор её могли и стереть.
+        let is_taken_back =
+            !is_first && newest.is_some_and(|newest| self.take_away(&copy, &newest));
+        if !is_taken_back {
             self.has_been_at(copy.path());
             self.is_kept_in(copy, work.turn);
-        } else {
-            self.take_away(&copy);
         }
     }
 
@@ -208,7 +210,7 @@ impl ProjectHome {
         // С этой версией расстаются насовсем: копия до перезагрузки её не заменит. А зависшее место не держит ни
         // человека, который ждёт чужую версию, ни окно, которое закрывают.
         let copy = self.put_somewhere(&work, Lifetime::Lasting, &|| PLACE_ANSWERS_WITHIN)?;
-        work.is_safe();
+        work.is_safe_in(&copy);
         Ok(PutAside { copy, work })
     }
 

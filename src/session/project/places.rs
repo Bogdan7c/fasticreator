@@ -26,13 +26,13 @@ pub(super) use answers::Decided;
 pub use disk::Step;
 use leftovers::PLACES_ANSWER_WITHIN;
 pub use leftovers::{LeftOver, Offered, Search};
-pub(super) use old_note::OldNote;
+pub(super) use old_note::{OldNote, UnreadNote};
 
 #[cfg(test)]
 use disk::{Clock, DiskUnderCopies, Unfinished, WaitsAtMost};
 
 use super::{
-    copies::{BESIDE_ROOM, KeptCopy, NotKept, Work},
+    copies::{BESIDE_ROOM, KeptCopy, NotKept, TakenAway, Work},
     in_time::within_or,
     names::Wanted,
 };
@@ -70,6 +70,18 @@ pub enum Lifetime {
     Lasting,
     /// До перезагрузки: папка лежит в памяти, а не на диске.
     UntilRestart,
+    /// Диск не ответил, где она лежит. Надёжной такую не считают, а копию в ней не убирают ради ненадёжной.
+    Unknown,
+}
+
+impl Lifetime {
+    /// Годится ли место, когда просили прожить `wanted`. Не узнать, сколько оно проживёт, — значит, надёжным его не назвать.
+    fn suits(self, wanted: Self) -> bool {
+        match wanted {
+            Self::Lasting => self == Self::Lasting,
+            Self::UntilRestart | Self::Unknown => self != Self::Lasting,
+        }
+    }
 }
 
 /// Одно место для копий.
@@ -77,7 +89,7 @@ pub enum Lifetime {
 struct Place {
     folder: PathBuf,
     kind: Kind,
-    is_in_memory: fn(&Path) -> bool,
+    lives: fn(&Path) -> Lifetime,
     keeps_discarded: KeepsDiscarded,
     files_answer_within: Duration,
     #[cfg(test)]
@@ -111,12 +123,8 @@ impl Place {
     }
 
     /// Решает само место, а не то, чья это папка: в память кладут и проекты, а живая система держит в ней и личную папку.
-    ///
     fn lifetime(&self) -> Lifetime {
-        match (self.is_in_memory)(&self.folder) {
-            true => Lifetime::UntilRestart,
-            false => Lifetime::Lasting,
-        }
+        (self.lives)(&self.folder)
     }
 
     /// Кладёт копию под именем проекта. Прежних копий не затирает: занято — рядом встаёт «имя 2».
@@ -124,7 +132,7 @@ impl Place {
     /// Диск мог ответить и тогда, когда ждать его перестали и сберегли уже более новое. Прежней копии рядом не оставляют.
     fn keep(&self, work: &Work, places: &SafePlaces) -> Result<KeptCopy, NotKept> {
         self.prepare()?;
-        if work.is_outdated() {
+        if work.is_needless(places) {
             return Err(NotKept::Outdated);
         }
         // Не собралась — и места не занимают.
@@ -141,8 +149,10 @@ impl Place {
         }
         #[cfg(test)]
         work.is_written();
-        if work.is_outdated() {
-            copy.withdraw();
+        // Более новая работа была в надёжном месте. Там ли она до сих пор, спрашивают заново: стёрли её — и эта копия последнее, что есть.
+        if let Some(newest) = work.newest().filter(|_| work.is_outdated())
+            && copy.remove(&|| newest.still_replaces(&copy, places)) == TakenAway::Gone
+        {
             return Err(NotKept::Outdated);
         }
         Ok(copy)
@@ -213,10 +223,12 @@ impl Place {
         }
     }
 
-    /// Можно ли верить тому, что здесь лежит.
-    fn is_trusted(&self) -> bool {
-        let ours = self.folder.parent();
-        self.kind != Kind::Temporary || ours.is_some_and(|ours| is_private(ours).unwrap_or(false))
+    /// Можно ли верить тому, что здесь лежит. Ошибка — не узнать.
+    fn is_trusted(&self) -> io::Result<bool> {
+        match self.folder.parent() {
+            Some(ours) if self.kind == Kind::Temporary => is_private(ours),
+            _ => Ok(true),
+        }
     }
 }
 
@@ -252,31 +264,47 @@ fn make_private(folder: &Path) -> io::Result<()> {
     }
 }
 
-/// Лежит ли папка в памяти: перезагрузка её сотрёт. Самой папки может ещё не быть, тогда смотрят на ту, где её заведут.
+/// Сколько проживёт папка: на диске она или в памяти, которую сотрёт перезагрузка. Самой папки может ещё не быть, тогда смотрят на ту, где её заведут.
 #[cfg(target_os = "linux")]
-fn is_in_memory(folder: &Path) -> bool {
+fn lifetime_on_disk(folder: &Path) -> Lifetime {
     /// Номера файловых систем в памяти: tmpfs и ramfs. Их назначило ядро Linux.
     const IN_MEMORY: [u32; 2] = [0x0102_1994, 0x8584_58f6];
-    let found = folder
-        .ancestors()
-        .find_map(|folder| rustix::fs::statfs(folder).ok());
-    found.is_some_and(|disk| u32::try_from(disk.f_type).is_ok_and(|kind| IN_MEMORY.contains(&kind)))
+    for folder in folder.ancestors() {
+        match rustix::fs::statfs(folder) {
+            Ok(disk) => {
+                let kind = u32::try_from(disk.f_type);
+                return match kind.is_ok_and(|kind| IN_MEMORY.contains(&kind)) {
+                    true => Lifetime::UntilRestart,
+                    false => Lifetime::Lasting,
+                };
+            }
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => return Lifetime::Unknown,
+        }
+    }
+    Lifetime::Unknown
 }
 
 /// Узнать это мы умеем только под Linux. Здесь ненадёжной считают любую временную папку, и общую, и свою: систему, которая её чистит, не переспоришь, а лишнее предупреждение
 /// дешевле пропавшей работы.
 #[cfg(not(target_os = "linux"))]
-fn is_in_memory(folder: &Path) -> bool {
+fn lifetime_on_disk(folder: &Path) -> Lifetime {
     // Ссылок среди временных папок хватает: в macOS это и сама `/tmp`.
-    let real = |folder: &Path| {
-        let mut upwards = folder.ancestors();
-        upwards.find_map(|folder| fs::canonicalize(folder).ok())
+    let real = folder
+        .ancestors()
+        .find_map(|folder| match fs::canonicalize(folder) {
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            found => Some(found),
+        });
+    let Some(Ok(real)) = real else {
+        return Lifetime::Unknown;
     };
     let temporary = ["/tmp", "/var/tmp"].map(PathBuf::from);
     let mut temporary = temporary.into_iter().chain([std::env::temp_dir()]);
-    real(folder).is_some_and(|folder| {
-        temporary.any(|own| fs::canonicalize(own).is_ok_and(|own| folder.starts_with(own)))
-    })
+    match temporary.any(|own| fs::canonicalize(own).is_ok_and(|own| real.starts_with(own))) {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    }
 }
 
 /// Наша ли это папка. В общей под нашим именем её мог завести и чужой.
@@ -310,8 +338,15 @@ pub struct Lost {
 }
 
 impl Lost {
-    fn at(note: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(note).ok()?).ok()
+    /// `None` — записки уже нет.
+    fn at(note: &Path) -> Result<Option<Self>, UnreadNote> {
+        match fs::read(note) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| UnreadNote),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(UnreadNote),
+        }
     }
 }
 
@@ -326,7 +361,7 @@ pub struct SafePlaces {
     keeps_discarded: KeepsDiscarded,
     files_answer_within: Duration,
     places_answer_within: Duration,
-    is_in_memory: fn(&Path) -> bool,
+    lives: fn(&Path) -> Lifetime,
     #[cfg(test)]
     disk: DiskUnderCopies,
     #[cfg(test)]
@@ -375,7 +410,7 @@ impl SafePlaces {
             keeps_discarded: KeepsDiscarded::FOREVER,
             files_answer_within: leftovers::FILES_ANSWER_WITHIN,
             places_answer_within: leftovers::PLACES_ANSWER_WITHIN,
-            is_in_memory,
+            lives: lifetime_on_disk,
             #[cfg(test)]
             disk: DiskUnderCopies::default(),
             #[cfg(test)]
@@ -426,7 +461,7 @@ impl SafePlaces {
         Place {
             folder,
             kind,
-            is_in_memory: self.is_in_memory,
+            lives: self.lives,
             keeps_discarded: self.keeps_discarded,
             files_answer_within: self.files_answer_within,
             #[cfg(test)]
@@ -480,7 +515,10 @@ impl SafePlaces {
         let mut first = None;
         for place in self.in_order(work) {
             let (work, places) = (work.clone(), self.clone());
-            let put = move || (place.lifetime() == wanted).then(|| place.keep(&work, &places));
+            let put = move || {
+                let suits = place.lifetime().suits(wanted);
+                suits.then(|| place.keep(&work, &places))
+            };
             let late = late.clone();
             #[cfg(test)]
             let (putting, hearing) = (self.unfinished.begin(), self.unfinished.begin());
@@ -542,9 +580,11 @@ impl SafePlaces {
 
     /// Убирает записку о пропаже, если в ней сказано именно это.
     pub fn forget_lost(note: &Path, lost: &Lost) -> io::Result<()> {
-        match Lost::at(note).as_ref() == Some(lost) {
-            true => fs::remove_file(note),
-            false => Ok(()),
+        match Lost::at(note) {
+            Ok(Some(now)) if now == *lost => fs::remove_file(note),
+            Ok(_) => Ok(()),
+            // О той ли она пропаже, теперь не узнать.
+            Err(UnreadNote) => Err(ErrorKind::InvalidData.into()),
         }
     }
 }

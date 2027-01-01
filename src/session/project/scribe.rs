@@ -7,12 +7,19 @@
 //! изменён снаружи или не писаться, а автосохранение человек мог и выключить. Тогда работа ложится страховочной копией в сторону, и вылет или обрыв
 //! питания стоит человеку не больше одного срока. Зависший файл этому не мешает: пишет его рука ([`Hand`]), а писарь, пока её ждёт, продолжает
 //! беречь.
+mod next;
+
+pub use next::NotNext;
+
+use next::Waiting;
+
 use super::{
     PLACE_ANSWERS_WITHIN,
     aside::{NotSafe, PutAside},
     copies::{NotKept, Work},
     home::{ProjectHome, Reached, whole},
     in_time::within,
+    in_turn::NextSave,
     names::Spot,
     saving::{Saving, StoreError},
 };
@@ -24,6 +31,7 @@ use crate::{
 };
 use kernel::{Host, ProjectTurn};
 use std::{
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -36,6 +44,9 @@ use std::{
 /// Насколько страховочная копия уступает записи в файл. Сроки у неё и автосохранения обычно одни, и без этого одну и ту же работу писали бы дважды: сперва
 /// в сторону, а мгновением позже в файл. Не настройка: срок этим удлиняется на секунду, а дольше пишет только больной диск.
 const AUTOSAVE_GOES_FIRST: Duration = Duration::from_secs(1);
+
+/// Как часто писарь, пока ждёт руку, вспоминает о копиях и о том, кто просил сохранить. Не настройка: дольше этого пишет только большой проект или больной диск.
+const LOOKS_UP_EVERY: Duration = Duration::from_millis(200);
 
 /// Что рассказывает писарь. Ядро обо всём этом уже знает.
 #[derive(Debug)]
@@ -50,6 +61,12 @@ pub enum Told {
     NotSafe(NotSafe),
     /// Место нашлось: работа снова в безопасности.
     SafeAgain,
+    /// Сохранить просили, пока шла другая запись, и в неё вошло всё: писать больше нечего.
+    AllInFile(PathBuf),
+    /// Просьба дождалась своей очереди, а запись не началась.
+    NotNext(NotNext),
+    /// Прежняя запись держит просьбу дольше, чем положено. Отпустит её диск — запись начнётся.
+    StillWriting,
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
@@ -67,6 +84,8 @@ pub struct Ended {
 
 enum Job {
     Write(Box<Saving>, SaveReason),
+    /// Сохранить, когда кончится нынешняя запись.
+    SaveNext(Box<NextSave>),
     /// Человек спрашивает, что с файлом.
     LookAgain,
     /// Человек расстаётся со своей работой, но просит её не терять.
@@ -87,6 +106,7 @@ pub struct Scribe {
     thread: Option<JoinHandle<()>>,
     /// Сколько дел взято и ещё не рассказано, чем они кончились.
     unfinished: Arc<AtomicUsize>,
+    waiting: Waiting,
 }
 
 impl Scribe {
@@ -98,7 +118,7 @@ impl Scribe {
         tell: impl FnMut(Told) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (jobs, asked) = channel();
-        let unfinished = Arc::<AtomicUsize>::default();
+        let (unfinished, waiting) = (Arc::<AtomicUsize>::default(), Waiting::default());
         let desk = Desk {
             unfinished: unfinished.clone(),
             hand: Hand {
@@ -110,6 +130,8 @@ impl Scribe {
             home: home.clone(),
             tell: Box::new(tell),
             told: None,
+            waiting: waiting.clone(),
+            refused_the_person_at: None,
             safety: Safety::default(),
         };
         let thread = std::thread::Builder::new()
@@ -120,6 +142,7 @@ impl Scribe {
             jobs: Some(jobs),
             thread: Some(thread),
             unfinished,
+            waiting,
         })
     }
 
@@ -127,6 +150,13 @@ impl Scribe {
     pub fn write(&self, saving: Saving, reason: SaveReason) {
         self.unfinished.fetch_add(1, Ordering::AcqRel);
         self.send(Job::Write(Box::new(saving), reason));
+    }
+
+    /// Отдаёт просьбу, которая ждёт конца нынешней записи. Дальше окно ей не нужно.
+    pub fn save_next(&self, next: NextSave) {
+        self.unfinished.fetch_add(1, Ordering::AcqRel);
+        self.waiting.begins();
+        self.send(Job::SaveNext(Box::new(next)));
     }
 
     /// Проверяет, не прошла ли беда с файлом. Не прошла — расскажет о ней.
@@ -225,6 +255,9 @@ struct Desk {
     tell: Box<dyn FnMut(Told) + Send>,
     /// О чём человеку уже сказали, и в котором проекте.
     told: Option<(ProjectTurn, FileTrouble)>,
+    waiting: Waiting,
+    /// Когда сорвалась запись, о которой просил человек. `None` — последняя не сорвалась или просил не он.
+    refused_the_person_at: Option<Instant>,
     safety: Safety,
 }
 
@@ -262,6 +295,10 @@ impl Desk {
             match job {
                 Ok(Job::Write(saving, reason)) => {
                     self.write(saving, reason);
+                    self.unfinished.fetch_sub(1, Ordering::AcqRel);
+                }
+                Ok(Job::SaveNext(next)) => {
+                    self.save_next(*next);
                     self.unfinished.fetch_sub(1, Ordering::AcqRel);
                 }
                 Ok(Job::NewChoice) => {}
@@ -395,15 +432,17 @@ impl Desk {
         };
         let began = Instant::now();
         loop {
-            // Исправный диск отвечает раньше, и копия записанного уже не нужна.
-            let hopes = AUTOSAVE_GOES_FIRST.saturating_sub(began.elapsed());
-            let done = match self.until_copy(Instant::now()) {
-                Some(left) => told.recv_timeout(left.max(hopes)),
-                None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            match done {
+            match told.recv_timeout(LOOKS_UP_EVERY) {
                 Ok(done) => return done,
-                Err(RecvTimeoutError::Timeout) => self.keep_safe_in_time(),
+                Err(RecvTimeoutError::Timeout) => {
+                    // Исправный диск отвечает раньше, и копия записанного уже не нужна.
+                    if began.elapsed() >= AUTOSAVE_GOES_FIRST {
+                        self.keep_safe_in_time();
+                    }
+                    if self.waiting.is_too_long() {
+                        (self.tell)(Told::StillWriting);
+                    }
+                }
                 // Рука упала, и писарь падает вместе с ней: о проекте, который так не записать, надо узнать сразу.
                 Err(RecvTimeoutError::Disconnected) => match working.join() {
                     Err(why) => std::panic::resume_unwind(why),
@@ -429,6 +468,8 @@ impl Desk {
             self.told = why.trouble().map(|trouble| (self.home.turn(), trouble));
         }
         let is_stored = stored.is_ok();
+        let is_refused = !is_stored && !is_counter && reason == SaveReason::User;
+        self.refused_the_person_at = is_refused.then(Instant::now);
         (self.tell)(Told::Ended(Ended {
             spot,
             is_at_home,

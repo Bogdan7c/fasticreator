@@ -16,7 +16,7 @@ use serde::{
 use std::{
     fmt,
     fs::File,
-    io::BufReader,
+    io::{BufReader, ErrorKind},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -98,16 +98,40 @@ pub struct Head {
     copy: Option<CopyLabel>,
 }
 
+/// Почему начало файла не прочлось. Ни одна из причин не значит «это не копия».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// Файла нет.
+    Gone,
+    /// Диск его не отдал.
+    Refused(ErrorKind),
+    /// Он оборван или это вовсе не проект.
+    Damaged,
+}
+
 impl Head {
-    /// Читает первые строки файла, сколько бы он ни весил. Не прочлись — в нём ничего и не сказано.
-    pub fn of(path: &Path) -> Self {
-        let mut found = Self::default();
-        if let Ok(file) = File::open(path) {
-            let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
-            // До конца не дочитывают нарочно, и разбор на этом обрывается: ответ уже в руках.
-            let _ = reader.deserialize_map(Top(&mut found));
+    /// Читает первые строки файла, сколько бы он ни весил.
+    pub fn read(path: &Path) -> Result<Self, Unread> {
+        let file = File::open(path).map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Unread::Gone,
+            kind => Unread::Refused(kind),
+        })?;
+        let mut reader = serde_json::Deserializer::from_reader(BufReader::new(file));
+        let (mut found, mut is_read) = (Self::default(), false);
+        // До конца не дочитывают нарочно, и разбор на этом обрывается: ответ уже в руках.
+        let ended = reader.deserialize_map(Top(&mut found, &mut is_read));
+        match ended {
+            _ if is_read => Ok(found),
+            Err(error) => Err(error
+                .io_error_kind()
+                .map_or(Unread::Damaged, Unread::Refused)),
+            Ok(()) => Err(Unread::Damaged),
         }
-        found
+    }
+
+    /// То же для того, кому непрочитанное — всё равно что пустое: он от этого только осторожнее.
+    pub fn of(path: &Path) -> Self {
+        Self::read(path).unwrap_or_default()
     }
 
     /// Пометка, если она об этом самом месте: копия лежит там, где её положили. Спрашивает диск, куда ведёт путь.
@@ -118,7 +142,11 @@ impl Head {
 }
 
 /// Читает файл до самого проекта.
-struct Top<'a>(&'a mut Head);
+struct Top<'a>(
+    &'a mut Head,
+    /// Дошли ли до самого проекта или до конца файла.
+    &'a mut bool,
+);
 
 impl<'de> Visitor<'de> for Top<'_> {
     type Value = ();
@@ -132,10 +160,14 @@ impl<'de> Visitor<'de> for Top<'_> {
             match name.as_str() {
                 MARKS => self.0.marks = map.next_value()?,
                 COPY => self.0.copy = map.next_value()?,
-                PROJECT => return Err(Map::Error::custom("the rest is not needed")),
+                PROJECT => {
+                    *self.1 = true;
+                    return Err(Map::Error::custom("the rest is not needed"));
+                }
                 _ => _ = map.next_value::<IgnoredAny>()?,
             }
         }
+        *self.1 = true;
         Ok(())
     }
 }
@@ -213,6 +245,26 @@ mod tests {
         assert!(load_document(&path).is_err());
         assert!(!file_covers(&path, &marks().own().unwrap()));
         assert!(Head::of(&folder.file("no such")).marks.is_empty());
+    }
+
+    /// Оборванный файл и чужой файл — это не «пометки нет»: что в них было, неизвестно.
+    #[test]
+    fn an_unread_head_is_not_an_empty_one() {
+        let folder = TempDir::new("copy-unread-head");
+        let path = folder.file("one.fcreator");
+        assert_eq!(Head::read(&path).unwrap_err(), Unread::Gone);
+        let whole = copy_at(&path, None);
+        fs::write(&path, &whole).unwrap();
+        assert!(Head::read(&path).unwrap().label_at(&path).is_some());
+        for cut in [0, 1, 40] {
+            fs::write(&path, &whole[..cut]).unwrap();
+            assert_eq!(Head::read(&path).unwrap_err(), Unread::Damaged, "{cut}");
+        }
+        fs::write(&path, "someone's letter").unwrap();
+        assert_eq!(Head::read(&path).unwrap_err(), Unread::Damaged);
+        let ordinary = encode(&Project::new(ProjectSettings::default())).unwrap();
+        fs::write(&path, ordinary).unwrap();
+        assert!(Head::read(&path).unwrap().label_at(&path).is_none());
     }
 
     /// Копия не подтверждает сама себя: файл проекта — это не она.

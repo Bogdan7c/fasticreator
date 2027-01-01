@@ -560,6 +560,11 @@ pub fn save_event_text(
         )),
         // Писать нечего: документ совпадает с файлом.
         SaveEvent::NothingToSave => Some("No changes to save.".to_string()),
+        SaveEvent::StillWriting => Some(
+            "The disk is still busy with the previous save. Your latest changes will be saved \
+             right after it."
+                .to_string(),
+        ),
         // Записать прямо сейчас нельзя.
         SaveEvent::SaveUnavailable => {
             Some("The project file cannot be written right now.".to_string())

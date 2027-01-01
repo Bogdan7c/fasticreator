@@ -47,10 +47,6 @@ pub struct ProjectDesk {
     location: Option<PathBuf>,
     /// Место, которое человек выбрал ещё не записанному проекту, каким окно видело его в последний раз. Хозяин у него тот же.
     chosen: Option<ChosenFile>,
-    /// Место выбрали, пока шла другая запись: эта начнётся сразу после неё.
-    late: Option<ChosenFile>,
-    /// Человек просил сохранить, пока проект сохранял себя сам. Своей записи он дожидается, а не слышит «занято».
-    asked_meanwhile: bool,
     /// Пишет файл и считает срок автосохранения.
     scribe: Scribe,
     /// Что писарь рассказал с прошлого кадра.
@@ -96,8 +92,6 @@ impl ProjectDesk {
             home: home.clone(),
             location: None,
             chosen: None,
-            late: None,
-            asked_meanwhile: false,
             told,
             question: None,
             stuck: None,
@@ -165,11 +159,7 @@ impl ProjectDesk {
 
     /// Нужен ли окну следующий кадр: дело ещё не кончено, а ждёт оно не человека.
     pub fn is_waiting(&self) -> bool {
-        self.after_write.is_some()
-            || self.late.is_some()
-            || self.asked_meanwhile
-            || self.is_writing()
-            || self.reader.is_reading()
+        self.after_write.is_some() || self.is_writing() || self.reader.is_reading()
     }
 
     /// Открывает проект, который человек выберет в диалоге.
@@ -229,12 +219,13 @@ impl ProjectDesk {
                 Told::NotSafe(why) => events.push(SaveEvent::NoSafetyCopy { why }),
                 // Строка в шапке уйдёт сама: окно для этого и разбудили.
                 Told::SafeAgain => {}
+                Told::AllInFile(path) => events.push(SaveEvent::saved_for_person(path)),
+                Told::NotNext(why) => self.has_not_begun(why, person, events),
+                Told::StillWriting => events.push(SaveEvent::StillWriting),
             }
         }
         if !is_writing {
             self.follow_home(events);
-            self.write_late(person);
-            self.save_what_was_asked_for(person, events);
             self.follow_waiting(person, events);
         }
         self.drop_settled_question(person, events);
@@ -296,8 +287,6 @@ impl ProjectDesk {
         self.location = self.home.path();
         self.reader.is_not_needed(&self.home);
         self.chosen = None;
-        self.late = None;
-        self.asked_meanwhile = false;
         self.stuck = None;
         self.to_take = None;
         self.parted_at = None;

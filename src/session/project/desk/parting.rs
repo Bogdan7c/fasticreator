@@ -191,7 +191,7 @@ impl ProjectDesk {
             return;
         };
         let is_writing = person.view().is_writing || person.view().is_counting;
-        if is_writing || self.late.is_some() || person.is_choosing() {
+        if is_writing || person.is_choosing() {
             return;
         }
         // Чего нет в файле, кроме недотянутого рукой: его не записать, сколько ни пиши.

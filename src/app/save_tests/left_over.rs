@@ -207,6 +207,7 @@ fn rescued_work_goes_back_to_its_place() {
     assert_eq!(next.save.question(), Some(PendingIntent::CloseWindow));
     next.apply_unsaved_answer(UnsavedAnswer::Cancel);
     save(&mut next);
+    next.controller.home().wait_until_tidy();
     assert_eq!(*offered.lock().unwrap(), std::slice::from_ref(&path));
     assert_eq!(next.controller.save_state(), SaveState::Saved);
     assert_eq!(next.save.location(), Some(&*path));
@@ -339,6 +340,7 @@ fn a_late_save_does_not_remove_a_newer_copy() {
         kernel::Cause::kernel(),
     )
     .unwrap();
+    home.wait_until_tidy();
     assert_eq!(markers_in(&film), 2);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
@@ -411,6 +413,7 @@ fn a_temporary_copy_goes_when_the_work_is_saved() {
     app.answer_homeless(HomelessAnswer::Stay);
     edit_document(&mut app, 2.0);
     save(&mut app);
+    app.controller.home().wait_until_tidy();
     assert_eq!(markers_in(&film), 2);
     assert!(places.untold(&[]).is_empty());
     assert!(places.lost().is_empty());

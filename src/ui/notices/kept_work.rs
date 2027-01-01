@@ -178,16 +178,41 @@ pub const SHOW_IN_FOLDER: &str = "Show in folder";
 pub const COPY_LATER: &str = "Later";
 
 /// Какие это копии и когда их оставили. Открывают первую, самую свежую. `silent` — сколько мест ещё не ответило: там может найтись и новее.
-pub fn kept_copy_text(copies: &[Offered], silent: usize, now: SystemTime) -> String {
-    let found = found_copies_text(copies, now);
-    let still = match silent {
-        0 => return found,
-        1 => "Still looking in one more folder: a newer copy may turn up there.".to_owned(),
-        silent => {
-            format!("Still looking in {silent} more folders: a newer copy may turn up there.")
-        }
+pub fn kept_copy_text(copies: &[Offered], missed: Missed, now: SystemTime) -> String {
+    let still = match missed.silent {
+        0 => None,
+        1 => Some("Still looking in one more folder: a newer copy may turn up there.".to_owned()),
+        silent => Some(format!(
+            "Still looking in {silent} more folders: a newer copy may turn up there."
+        )),
     };
-    format!("{found} {still}")
+    let unread = (missed.unread > 0).then(|| unread_copies_text(missed.unread));
+    let found = found_copies_text(copies, now);
+    let parts: Vec<_> = [Some(found), still, unread].into_iter().flatten().collect();
+    parts.join(" ")
+}
+
+/// Чего поиск не увидел.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Missed {
+    /// Места, которые ещё не ответили.
+    pub silent: usize,
+    /// Места и копии, которые не прочлись.
+    pub unread: usize,
+}
+
+/// О том, что не прочлось. Копию это не тронуло, и «её нет» не значит.
+pub fn unread_copies_text(count: usize) -> String {
+    match count {
+        1 => {
+            "One place with safety copies could not be read: a copy may still be there.".to_owned()
+        }
+        count => {
+            format!(
+                "{count} places with safety copies could not be read: a copy may still be there."
+            )
+        }
+    }
 }
 
 fn found_copies_text(copies: &[Offered], now: SystemTime) -> String {
@@ -237,17 +262,20 @@ mod tests {
         let moment = when(now, now);
         assert!(moment.starts_with("today at "), "{moment}");
         let newest = format!("\u{201c}Trip 2\u{201d}, {moment}");
-        assert_eq!(kept_copy_text(&copies[..1], 0, now), format!("{newest}."));
+        assert_eq!(
+            kept_copy_text(&copies[..1], Missed::default(), now),
+            format!("{newest}.")
+        );
         for (silent, words) in [(1, "in one more folder"), (3, "in 3 more folders")] {
-            let text = kept_copy_text(&copies[..1], silent, now);
+            let text = kept_copy_text(&copies[..1], Missed { silent, unread: 0 }, now);
             assert!(text.starts_with(&newest) && text.contains(words), "{text}");
         }
         assert_eq!(
-            kept_copy_text(&copies[..2], 0, now),
+            kept_copy_text(&copies[..2], Missed::default(), now),
             format!("{newest}, is the latest. One older copy is in the folder.")
         );
         assert_eq!(
-            kept_copy_text(&copies, 0, now),
+            kept_copy_text(&copies, Missed::default(), now),
             format!("{newest}, is the latest. 2 older copies are in the folder.")
         );
     }

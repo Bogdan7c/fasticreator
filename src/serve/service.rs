@@ -500,7 +500,12 @@ fn tell(told: Told) {
             say(format_args!("A safety copy of the work is kept again"));
             return;
         }
-        Told::Ended(_) | Told::PutAside { .. } => return,
+        // Остальное — ответы окну, в котором нажимают Ctrl+S: у службы его нет.
+        Told::Ended(_)
+        | Told::PutAside { .. }
+        | Told::AllInFile(_)
+        | Told::NotNext(_)
+        | Told::StillWriting => return,
     };
     say(format_args!("The project was not saved: {}", words(&why)));
 }

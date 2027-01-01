@@ -55,6 +55,7 @@ pub use errands::{Asker, Errand, Errands, Reply, Wish};
 pub use file::ProjectFile;
 pub use home::{Look, Next, NotBegun, ProjectHome, Reached};
 pub use in_time::{LOOKS_EVERY, in_time, within};
+pub use in_turn::{NextSave, Where};
 pub use names::{ChosenFile, Destination, Spot, Wanted};
 #[cfg(test)]
 pub use places::Step;
@@ -62,7 +63,7 @@ pub use places::{
     LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
 };
 pub use saving::{NotWritten, Saving, StoreError, write};
-pub use scribe::{Ended, Scribe, Told};
+pub use scribe::{Ended, NotNext, Scribe, Told};
 
 use crate::project_file::{FilePrint, FileTrouble, WriteError};
 use described::{

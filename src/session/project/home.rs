@@ -731,8 +731,10 @@ impl ProjectHome {
                 // Записали прямо в копию: домом она становится под тем же замком, под которым перестаёт быть копией.
                 let is_home_now = |copy: &mut KeptCopy| copy.file().real() == saving.file.real();
                 moved_in = place.copies.extract_if(.., is_home_now).collect();
-                kept = Some(place.lineage.up_to(begin.at));
-                place.newest_safe.reach(saving.number);
+                let saved = place.lineage.up_to(begin.at);
+                let saved = Confirmed::in_file(saving.turn, saved, &saving.file);
+                place.newest_safe.reach(saving.number, saved.clone());
+                kept = Some(saved);
                 place.is_homeless = false;
                 place.choices_in_file = begin.at.choices;
                 if !place.is_in(&saving.file) {
@@ -780,9 +782,8 @@ impl ProjectHome {
         }
         moved_in.iter().for_each(KeptCopy::is_a_project_now);
         // Работа всех веток легла в свой файл. Копия, в которой за это время появилось что-то новее, остаётся.
-        if let Some(saved) = kept {
+        if let Some(confirmed) = kept {
             self.has_been_at(&saving.path);
-            let confirmed = Confirmed::in_file(saving.turn, saved, &saving.file);
             // Файл уже записан, и просившему об этом пора знать: папка с копиями могла и зависнуть.
             self.chore(move |home| {
                 home.tidy(&confirmed);

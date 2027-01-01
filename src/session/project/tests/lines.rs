@@ -273,9 +273,12 @@ fn a_copy_beside_a_project_in_memory_is_not_safe() {
     });
     desk.act(SAVE_AS, json!({ "path": memory.join("film.fcreator") }))
         .unwrap();
-    let is_memory = |place: &Path| place.components().any(|part| part.as_os_str() == "memory");
+    let lives = |place: &Path| match place.components().any(|part| part.as_os_str() == "memory") {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    };
     let is_full = Arc::<AtomicBool>::default();
-    let places = SafePlaces::within(&own).that_answer(is_memory);
+    let places = SafePlaces::within(&own).that_answer(lives);
     let places = places.on_disk(|| PATIENCE, {
         let (is_full, own) = (is_full.clone(), own.clone());
         move |step, path| match step {
@@ -306,7 +309,10 @@ fn a_project_saved_in_memory_does_not_replace_its_copy() {
     fs::create_dir(&in_memory).unwrap();
     let copy = desk.open_the_rescued_copy_as_it_is();
     let places = desk.home.safe_places();
-    let places = places.that_answer(|folder| folder.ends_with("in-memory"));
+    let places = places.that_answer(|folder| match folder.ends_with("in-memory") {
+        true => Lifetime::UntilRestart,
+        false => Lifetime::Lasting,
+    });
     desk.home.keep_copies_in(places.clone());
     desk.mark(2.0);
     let film = in_memory.join("film.fcreator");

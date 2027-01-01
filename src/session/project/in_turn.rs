@@ -1,9 +1,10 @@
 //! Запись по просьбе ждёт записи, которую проект начал сам, и что делать, когда работе негде лежать.
 use super::{
     home::{NotBegun, Place, ProjectHome, whole},
-    names::Destination,
+    names::{ChosenFile, Destination},
     saving::Saving,
 };
+use crate::model::window_view::WindowView;
 use kernel::{Cause, Host, ProjectTurn};
 use protocol::FileState;
 use std::{
@@ -11,9 +12,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Просьба сохранить, которую нажали, пока проект пишут. Отдают её писарю сразу: окно могут свернуть в тот же миг, и кадра, который о ней вспомнил бы, уже не будет.
+#[derive(Debug)]
+pub struct NextSave {
+    pub to: Where,
+    /// О каком проекте просили.
+    pub about: ProjectTurn,
+    /// Как на него смотрели.
+    pub view: WindowView,
+    pub cause: Cause,
+    pub asked_at: Instant,
+}
+
+/// Куда сохранить, когда кончится нынешняя запись.
+#[derive(Debug)]
+pub enum Where {
+    /// Туда, где проект будет жить к тому мигу.
+    Home,
+    /// Сюда: место человек уже назвал.
+    Chosen(ChosenFile),
+}
+
 /// Сколько просьба сохранить ждёт записи, которую проект начал сам. Не настройка: исправный диск пишет и большой проект за секунды, а зависший не отпустил бы просившего
 /// никогда.
-const OWN_WRITE_ENDS_WITHIN: Duration = Duration::from_secs(10);
+pub(super) const OWN_WRITE_ENDS_WITHIN: Duration = Duration::from_secs(10);
 
 impl ProjectHome {
     /// Начинает запись, а своей же прежней дожидается: «занято» от собственного автосохранения просившему ничего не говорит. Диск под ней завис — ждут не дольше срока.
@@ -22,12 +44,13 @@ impl ProjectHome {
         host: &Host,
         to: &Destination,
         about: ProjectTurn,
+        view: Option<WindowView>,
         cause: &Cause,
     ) -> Result<Saving, NotBegun> {
         let until = Instant::now() + OWN_WRITE_ENDS_WITHIN;
         loop {
             let seen = whole(&self.0.place).ended;
-            match self.begin_save(host, to.clone(), about, None, cause.clone()) {
+            match self.begin_save(host, to.clone(), about, view, cause.clone()) {
                 Err(NotBegun::Busy) if self.waits_for_write(about, seen, until) => {}
                 done => return done,
             }

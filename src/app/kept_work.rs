@@ -22,6 +22,8 @@ pub(super) struct AskedAboutLeftOver {
     is_shown: bool,
     /// Места, которые ещё не ответили. `None` — осмотрены все.
     search: Option<Search>,
+    /// Места и копии, которые не прочлись. Там могла лежать и работа поновее.
+    unread: Vec<PathBuf>,
     /// Что ответило позже: об этом спросят отдельно. Вопрос, который уже на экране, под рукой не меняется.
     late: LeftOver,
     /// Копии, о которых в этом запуске уже ответили.
@@ -58,9 +60,13 @@ impl AskedAboutLeftOver {
         };
     }
 
-    /// Сколько мест ещё молчит.
-    fn silent(&self) -> usize {
-        self.search.as_ref().map_or(0, Search::silent)
+    /// О чём спросят: какие копии нашлись и чего поиск не увидел.
+    pub(super) fn question_text(&self) -> String {
+        let missed = notices::Missed {
+            silent: self.search.as_ref().map_or(0, Search::silent),
+            unread: self.unread.len(),
+        };
+        notices::kept_copy_text(&self.found.copies, missed, SystemTime::now())
     }
 
     /// Что предложат, самое свежее первым. `None` — какое-то место ещё не ответило.
@@ -138,9 +144,26 @@ impl EditorApp {
         let mut search = self.seek_left_over();
         self.left_over = AskedAboutLeftOver {
             found: search.in_time(),
+            unread: search.unread().to_vec(),
             search: Some(search).filter(|search| !search.is_over()),
             ..Default::default()
         };
+        self.tell_unread();
+    }
+
+    /// Обыскали всё, спросить не о чем, а что-то не прочлось: «копий нет» это не значит, и человеку говорят об этом словами. Есть о чём спросить — скажет сам вопрос.
+    fn tell_unread(&mut self) {
+        let asked = &self.left_over;
+        if asked.search.is_some() || asked.unread.is_empty() || !asked.found.copies.is_empty() {
+            return;
+        }
+        let paths: Vec<_> = asked
+            .unread
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        let text = notices::unread_copies_text(paths.len());
+        self.state.notify_with(text, paths.join("\n"));
     }
 
     fn seek_left_over(&self) -> Search {
@@ -165,11 +188,16 @@ impl EditorApp {
             return;
         };
         let found = self.controller.home().found_so_far(search);
-        if search.is_over() {
+        self.left_over.unread = search.unread().to_vec();
+        let is_over = search.is_over();
+        if is_over {
             self.left_over.search = None;
         }
         if let Some(found) = found {
             self.left_over.follow(found);
+        }
+        if is_over {
+            self.tell_unread();
         }
     }
 
@@ -202,8 +230,7 @@ impl EditorApp {
                 self.lost_work_is_told();
             }
         } else {
-            let (copies, silent) = (&self.left_over.found.copies, self.left_over.silent());
-            let text = notices::kept_copy_text(copies, silent, SystemTime::now());
+            let text = self.left_over.question_text();
             if let Some(answer) = confirm::show_kept_copy(ui, &self.config, &text) {
                 self.answer_copy_question(answer);
             }

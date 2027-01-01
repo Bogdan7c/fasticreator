@@ -131,16 +131,20 @@ impl Drop for Counted {
 impl SafePlaces {
     /// Папки самих проверок бывают и на диске, и в памяти: здесь прямо говорят, сколько живёт временная папка системы. Остальные живут долго.
     pub fn that_live(mut self, lifetime: Lifetime) -> Self {
-        self.is_in_memory = match lifetime {
-            Lifetime::Lasting => |_| false,
-            Lifetime::UntilRestart => is_shared,
+        self.lives = match lifetime {
+            Lifetime::Lasting => |_| Lifetime::Lasting,
+            Lifetime::UntilRestart => |folder| match is_shared(folder) {
+                true => Lifetime::UntilRestart,
+                false => Lifetime::Lasting,
+            },
+            Lifetime::Unknown => |_| Lifetime::Unknown,
         };
         self
     }
 
-    /// То же, а о временной папке отвечает `ask`: проверка сама решает, когда диск ответит.
-    pub fn that_answer(mut self, ask: fn(&Path) -> bool) -> Self {
-        self.is_in_memory = ask;
+    /// То же, а о каждой папке отвечает `ask`: проверка сама решает, что и когда ответит диск.
+    pub fn that_answer(mut self, ask: fn(&Path) -> Lifetime) -> Self {
+        self.lives = ask;
         self
     }
 

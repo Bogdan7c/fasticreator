@@ -25,9 +25,9 @@ fn copy_is_due(app: &mut EditorApp) {
 }
 
 /// Диск, который не отвечает, пока не разрешат.
-struct HungDisk {
-    reached: mpsc::Sender<()>,
-    may_go_on: mpsc::Receiver<()>,
+pub(super) struct HungDisk {
+    pub reached: mpsc::Sender<()>,
+    pub may_go_on: mpsc::Receiver<()>,
 }
 
 impl ProjectWriter for HungDisk {
@@ -88,6 +88,8 @@ fn work_without_a_name_is_copied_aside_while_it_changes() {
         media: Vec::new(),
     }));
     save(&mut app);
+    // Прибирают в стороне: окно этого не ждёт.
+    app.controller.home().wait_until_tidy();
     assert!(files_in(&own).is_empty());
     copy_is_due(&mut app);
     assert!(files_in(&own).is_empty(), "всё уже в файле");

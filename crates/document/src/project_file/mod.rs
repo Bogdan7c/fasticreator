@@ -87,7 +87,7 @@ pub use counter::{CounterError, InFile, raise_counter};
 pub use effects::as_opened;
 // Отдаём наружу причины отказа при работе с файлом.
 pub use error::{LoadError, WriteError};
-pub use label::{CopyLabel, Head, PreparedCopy, file_covers};
+pub use label::{CopyLabel, Head, PreparedCopy, Unread, file_covers};
 pub use locks::Locks;
 pub use marks::{Opening, WorkMark, WorkMarks};
 pub use own_file::{Consent, FileTrouble, NotStored, OwnFile, Removal, WriteRight, real_place};

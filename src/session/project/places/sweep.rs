@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     project_file::WorkMarks,
-    session::project::copies::{FormerAnswer, Identity},
+    session::project::copies::{Contents, FormerAnswer, Identity},
     terminal::say,
 };
 use document::file_lock::FileLock;
@@ -64,20 +64,20 @@ impl Rest {
 }
 
 impl SafePlaces {
-    /// Вся эта работа легла в файл: копии с нею не нужны, сколько бы запусков их ни оставило. Ждёт не дольше `patience`: зависшее место приберёт следующий запуск.
+    /// Работа легла в файл: копии, о чьей работе `is_spare` говорит «она там», не нужны, сколько бы запусков их ни оставило. Ждёт не дольше `patience`, а зависшее место
+    /// прибирает, когда проснётся, и `is_spare` спросит тогда же.
     pub(in super::super) fn clears(
         &self,
-        work: &WorkMarks,
         beside: &[PathBuf],
         patience: Duration,
+        is_spare: impl Fn(&WorkMarks) -> bool + Send + Sync + 'static,
     ) {
         let (busy, over) = channel::<()>();
-        let work = work.clone();
         // Билет — право говорить. Отвечать им нечего: кончились места — кончились и билеты.
         self.tour(
             beside,
             move || busy.clone(),
-            move |place, _ticket| place.clears(|known| work.cover_all(&known.work)),
+            move |place, _ticket| place.clears(|known| is_spare(&known.work)),
         );
         let until = Instant::now() + patience;
         while let Err(RecvTimeoutError::Timeout) | Ok(()) =
@@ -91,7 +91,10 @@ impl SafePlaces {
 
     /// Ответы, которые не касаются больше ни одной копии.
     fn forgets_spare_answers(&self, left: &[WorkMarks]) {
-        for (path, answer) in self.known().flat_map(|place| answers_in(&place.folder)) {
+        for (path, answer) in self
+            .known()
+            .flat_map(|place| answers_in(&place.folder).known)
+        {
             if !left.iter().any(|work| answer.covers(work))
                 && let Err(error) = fs::remove_file(path)
             {
@@ -144,12 +147,16 @@ impl Place {
             }
             Err(_) => return None,
         };
-        let copies = self.copies_among(&names);
-        Some(
-            copies
-                .filter_map(|copy| Some(Identity::of(&copy)?.work))
-                .collect(),
-        )
+        let mut left = Vec::new();
+        for copy in self.copies_among(&names) {
+            match Contents::at(&copy) {
+                Contents::Copy(known) => left.push(known.work),
+                Contents::NotACopy => {}
+                // Копия это или нет, скажет тот запуск, который её прочтёт.
+                Contents::Unknown => return None,
+            }
+        }
+        Some(left)
     }
 
     /// Убирает копии, которые `is_spare`. Открытую, поправленную и чужую на её месте не трогают.
@@ -165,7 +172,11 @@ impl Place {
             };
             // Пока шли к замку, на этом месте могло оказаться что угодно.
             let now = Identity::of(copy).filter(|now| now.work == known.work);
-            if !now.is_some_and(|now| is_spare(&now)) {
+            let Some(now) = now.filter(&is_spare) else {
+                return;
+            };
+            // О файле с той же работой диск отвечает не сразу, а замок останавливает только свои программы. Поэтому последним, когда ждать уже нечего, смотрят на саму копию.
+            if Identity::of(copy).as_ref() != Some(&now) {
                 return;
             }
             match fs::remove_file(copy) {

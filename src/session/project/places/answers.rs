@@ -14,6 +14,7 @@ use document::atomic_file::replace_private;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -85,10 +86,6 @@ impl Answer {
         };
         (fresh != *self).then_some(fresh)
     }
-
-    fn read(path: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(path).ok()?).ok()
-    }
 }
 
 /// Имя называет место работы, и второй ответ о том же ложится поверх первого.
@@ -96,20 +93,65 @@ fn name_of(mark: &WorkMark) -> String {
     format!(".{mark}{ANSWER}")
 }
 
-/// Ответы, которые лежат в этой папке.
-pub(super) fn answers_in(folder: &Path) -> impl Iterator<Item = (PathBuf, Answer)> + use<> {
-    let entries = fs::read_dir(folder).into_iter().flatten();
-    entries.filter_map(|entry| {
-        let path = entry.ok()?.path();
-        let is_answer = path.to_str().is_some_and(|name| name.ends_with(ANSWER));
-        let answer = is_answer.then(|| Answer::read(&path)).flatten()?;
-        Some((path, answer))
-    })
+/// Ответы, которые лежат в одной папке.
+#[derive(Debug, Default)]
+pub(super) struct Answers {
+    pub known: Vec<(PathBuf, Answer)>,
+    /// Испорченные: что в них было сказано, уже не узнать никому.
+    damaged: Vec<PathBuf>,
+    /// Не прочлась папка или какой-то ответ в ней.
+    is_partial: bool,
 }
 
-/// Сверяет ответы этой папки с часами и отмечает, с каких пор вышел их срок.
+impl Answers {
+    /// Известно ли всё, что здесь сказано. Спросить лишний раз можно и не зная, а прятать и убирать копию — нет.
+    fn are_whole(&self) -> bool {
+        !self.is_partial && self.damaged.is_empty()
+    }
+}
+
+pub(super) fn answers_in(folder: &Path) -> Answers {
+    let mut answers = Answers::default();
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            answers.is_partial = error.kind() != ErrorKind::NotFound;
+            return answers;
+        }
+    };
+    for entry in entries {
+        let Ok(path) = entry.map(|entry| entry.path()) else {
+            answers.is_partial = true;
+            continue;
+        };
+        if !path.to_str().is_some_and(|name| name.ends_with(ANSWER)) {
+            continue;
+        }
+        match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(answer) => answers.known.push((path, answer)),
+                Err(_) => answers.damaged.push(path),
+            },
+            // Его только что убрали.
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => answers.is_partial = true,
+        }
+    }
+    answers
+}
+
+/// Сверяет ответы этой папки с часами и отмечает, с каких пор вышел их срок. Испорченный ответ не скажет уже ничего, а уборке мешал бы всегда: о копии просто спросят ещё раз.
 pub(super) fn look_at_the_clock(folder: &Path, now: SystemTime, keeps: KeepsDiscarded) {
-    for (path, answer) in answers_in(folder) {
+    let answers = answers_in(folder);
+    for path in &answers.damaged {
+        say(format_args!(
+            "A damaged answer about a kept copy is forgotten: it will be asked about again"
+        ));
+        if let Err(error) = fs::remove_file(path) {
+            say(format_args!("It stays: {error}"));
+        }
+    }
+    for (path, answer) in answers.known {
         if let Some(fresh) = answer.looked_at(seconds(now), keeps) {
             write(&path, &fresh);
         }
@@ -145,14 +187,23 @@ impl SafePlaces {
         }
     }
 
-    /// Решили ли уже что-нибудь об этой работе. Спрашивает диск.
+    /// Решили ли уже что-нибудь об этой работе. Спрашивает диск. Ответ не прочёлся — говорит «нет»: лишний вопрос лучше молчания.
     pub(in super::super) fn is_answered(&self, work: &WorkMarks) -> bool {
-        self.answers().iter().any(|answer| answer.covers(work))
+        self.answers().0.iter().any(|answer| answer.covers(work))
+    }
+
+    /// Точно ли об этой работе ещё не решили: тогда копию с нею предложат. Какой-то ответ не прочёлся — точно не узнать.
+    pub(in super::super) fn is_unanswered(&self, work: &WorkMarks) -> bool {
+        let (answers, are_whole) = self.answers();
+        are_whole && !answers.iter().any(|answer| answer.covers(work))
     }
 
     /// Работа снова лежит только в копии, и прежние ответы о ней больше не верны.
     pub(in super::super) fn forgets_answers_about(&self, work: &WorkMarks) {
-        for (path, answer) in self.known().flat_map(|place| answers_in(&place.folder)) {
+        for (path, answer) in self
+            .known()
+            .flat_map(|place| answers_in(&place.folder).known)
+        {
             if answer.covers(work)
                 && let Err(error) = fs::remove_file(path)
             {
@@ -161,20 +212,27 @@ impl SafePlaces {
         }
     }
 
-    pub(super) fn answers(&self) -> Vec<Answer> {
-        let known = self.known();
-        let all = known.flat_map(|place| answers_in(&place.folder));
-        all.map(|(_, answer)| answer).collect()
+    /// Все ответы и все ли прочлись.
+    fn answers(&self) -> (Vec<Answer>, bool) {
+        let (mut all, mut are_whole) = (Vec::new(), true);
+        for place in self.known() {
+            let here = answers_in(&place.folder);
+            are_whole &= here.are_whole();
+            all.extend(here.known.into_iter().map(|(_, answer)| answer));
+        }
+        (all, are_whole)
     }
 
-    /// Вышел ли срок этой работы по одному из ответов. Если хоть один о ней говорит «показали», распоряжается ею человек.
+    /// Вышел ли срок этой работы по одному из ответов. Если хоть один о ней говорит «показали», распоряжается ею человек. А не прочёлся хоть один, сказано это могло быть в нём.
     pub(super) fn has_expired(&self, work: &WorkMarks) -> bool {
         let now = seconds(self.now());
-        let about_it = self.answers().into_iter();
-        let about_it: Vec<_> = about_it.filter(|answer| answer.covers(work)).collect();
-        !about_it
-            .iter()
-            .any(|answer| answer.decided == Decided::Shown)
+        let (answers, are_whole) = self.answers();
+        let about_it = answers.into_iter().filter(|answer| answer.covers(work));
+        let about_it: Vec<_> = about_it.collect();
+        are_whole
+            && !about_it
+                .iter()
+                .any(|answer| answer.decided == Decided::Shown)
             && about_it
                 .iter()
                 .any(|answer| answer.is_over(now, self.keeps_discarded))

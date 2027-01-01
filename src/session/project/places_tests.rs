@@ -62,7 +62,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
-    assert!(first.remove());
+    assert_eq!(first.remove(&|| true), TakenAway::Gone);
     assert!(places.untold(&[]).is_empty() && !first.path().exists());
 }
 
@@ -97,12 +97,12 @@ fn a_copy_in_other_hands_is_left_alone() {
     let reader = opened(copy.path());
     let seen_beside = places.untold_now(&[]);
     assert!(seen_beside.is_empty(), "человек уже смотрит на неё");
-    copy.remove();
+    copy.remove(&|| true);
     assert_eq!(markers_in(copy.path()), 1);
     reader.let_go();
     let theirs = work(5, None).project.document;
     save_document(&theirs, copy.path(), &AtomicProjectWriter::new()).unwrap();
-    copy.remove();
+    copy.remove(&|| true);
     assert_eq!(markers_in(copy.path()), 5);
 }
 
@@ -117,10 +117,10 @@ fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
     let name = copy.path().file_name().unwrap().to_str().unwrap();
     let lock = copy.path().with_file_name(format!(".{name}.lock"));
     std::fs::create_dir(&lock).unwrap();
-    assert!(!copy.remove());
+    assert_eq!(copy.remove(&|| true), TakenAway::NotYet);
     assert!(copy.path().exists());
     std::fs::remove_dir(&lock).unwrap();
-    assert!(copy.remove());
+    assert_eq!(copy.remove(&|| true), TakenAway::Gone);
     assert!(!copy.path().exists());
 }
 
@@ -251,8 +251,49 @@ fn a_copy_that_outlived_the_restart_is_not_lost() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_folder_in_memory_is_told_from_a_folder_on_a_disk() {
-    assert!(is_in_memory(Path::new("/dev/shm/there is no such folder")));
-    assert!(!is_in_memory(Path::new(env!("CARGO_MANIFEST_DIR"))));
+    let lives = |folder: &str| lifetime_on_disk(Path::new(folder));
+    assert_eq!(
+        lives("/dev/shm/there is no such folder"),
+        Lifetime::UntilRestart
+    );
+    assert_eq!(lives(env!("CARGO_MANIFEST_DIR")), Lifetime::Lasting);
+}
+
+/// Система об этой папке не ответила. «Живёт долго» из этого не следует.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_the_system_is_silent_about_is_not_lasting() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let closed = TempDir::new("copies-silent");
+    let inside = closed.file("inside");
+    fs::create_dir(&inside).unwrap();
+    let allow =
+        |mode| fs::set_permissions(closed.path(), fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let lives = lifetime_on_disk(&inside);
+    allow(0o700);
+    assert_eq!(lives, Lifetime::Unknown);
+}
+
+/// Записка о пропаже не прочлась. Молчать об этом нельзя: пропала чья-то работа.
+#[test]
+fn an_unread_note_of_lost_work_is_counted() {
+    let own = TempDir::new("copies-unread-lost");
+    let places = SafePlaces::within(own.path());
+    let lost = Lost {
+        project: "Trip".to_owned(),
+        why: "the disk is full".to_owned(),
+        copy: None,
+        marks: WorkMarks::none(),
+    };
+    let note = places.note_lost(&lost).unwrap();
+    let whole = fs::read(&note).unwrap();
+    fs::write(&note, &whole[..whole.len() / 2]).unwrap();
+    let mut search = Search::begin(&places, &[], || ());
+    assert!(search.in_time().is_empty());
+    assert_eq!(search.unread(), std::slice::from_ref(&note));
+    assert!(SafePlaces::forget_lost(&note, &lost).is_err());
+    assert!(note.exists());
 }
 
 /// Испорченный ответ — как будто его и не было: спросят лишний раз, но не промолчат.
@@ -273,6 +314,8 @@ fn a_damaged_answer_is_no_answer() {
     assert!(!text.contains('/'), "в ответе назван путь: {text}");
     fs::write(&answer[0], "{").unwrap();
     assert_eq!(places.untold(&[]), [copy.path()]);
+    // Не сказал бы он уже ничего, а уборке мешал бы всегда.
+    assert!(!answer[0].exists());
 }
 
 /// Закрытая личная папка, проект рядом и временная папка, которая помнит, где он.
@@ -337,9 +380,81 @@ fn a_folder_is_remembered_until_it_surely_has_no_copies() {
     fs::remove_dir(apart.project.path()).unwrap();
     fs::rename(&away, apart.project.path()).unwrap();
     assert_eq!(apart.places.untold(&[]), [copy.path()]);
-    assert!(copy.remove());
+    assert_eq!(copy.remove(&|| true), TakenAway::Gone);
     assert!(apart.places.untold(&[]).is_empty());
     assert_eq!(apart.remembered(), 0);
+}
+
+/// Копия на месте, а прочесть её не вышло: закрыта или испорчена. «Копий здесь нет» это не значит, и папку помнят.
+#[cfg(unix)]
+#[test]
+fn a_folder_with_an_unread_copy_is_not_forgotten() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let apart = Apart::new("copies-unread");
+    let copy = apart.copy();
+    copy.let_go();
+    let allow = |mode| fs::set_permissions(copy.path(), fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    assert!(apart.places.untold(&[]).is_empty());
+    assert_eq!(apart.remembered(), 1, "закрытую копию забыли");
+    allow(0o600);
+    assert_eq!(apart.places.untold(&[]), [copy.path()]);
+    let whole = fs::read(copy.path()).unwrap();
+    fs::write(copy.path(), &whole[..40]).unwrap();
+    assert!(apart.places.untold(&[]).is_empty());
+    assert_eq!(apart.remembered(), 1, "испорченную копию забыли");
+    assert!(copy.path().exists());
+}
+
+/// Запись о папке испорчена: какая это была папка и что в ней лежит, неизвестно. Об этом говорят, и запись не трогают.
+#[cfg(unix)]
+#[test]
+fn an_unread_record_of_a_folder_is_counted() {
+    let apart = Apart::new("copies-unread-folder");
+    let _copy = apart.copy();
+    let ours = fs::read_dir(apart.shared.path()).unwrap();
+    let ours = ours.map(|entry| entry.unwrap().path().join(FOLDER));
+    let files = ours.flat_map(|ours| fs::read_dir(ours).unwrap());
+    let mut files = files.map(|entry| entry.unwrap().path());
+    let is_record = |path: &PathBuf| path.to_str().unwrap().ends_with(".folder");
+    let record = files.find(is_record).unwrap();
+    fs::write(&record, "{").unwrap();
+    let mut search = Search::begin(&apart.places, &[], || ());
+    assert!(search.in_time().is_empty());
+    assert_eq!(search.unread(), [record]);
+    assert_eq!(apart.remembered(), 1);
+}
+
+/// Копию показали человеку в папке, и распоряжается ею он. Потом отказались и от более новой работы, а первый ответ не читается. Срок вышел, но убирать нельзя: что в том ответе,
+/// неизвестно.
+#[cfg(unix)]
+#[test]
+fn an_unread_answer_stops_the_sweeping() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let own = TempDir::new("copies-unread-answer");
+    let places = SafePlaces::within(own.path());
+    let copy = places.keep_calmly(work(1, None)).unwrap();
+    copy.let_go();
+    places.remembers(copy.work(), Decided::Shown);
+    let entries = fs::read_dir(own.file(FOLDER)).unwrap();
+    let mut entries = entries.map(|entry| entry.unwrap().path());
+    let shown = entries.find(|path| path.to_str().unwrap().ends_with(".answer"));
+    let shown = shown.unwrap();
+    let opening = copy.work().own().unwrap().opening;
+    let newer = WorkMarks::none().continued(WorkMark::whole(opening));
+    places.remembers(&newer, Decided::Settled);
+    fs::set_permissions(&shown, fs::Permissions::from_mode(0o000)).unwrap();
+    for days in [40, 50, 60] {
+        let keeps = KeepsDiscarded {
+            for_at_least: Duration::from_secs(30 * 86_400),
+            then_waits: Duration::from_secs(86_400),
+        };
+        let later = Duration::from_secs(days * 86_400);
+        let next = places.clone().keeping_discarded(keeps);
+        next.at(move || SystemTime::now() + later).untold(&[]);
+        assert!(copy.path().exists(), "убрали, не зная ответа");
+    }
+    fs::set_permissions(&shown, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// Две программы сразу: одна решила, что копий в папке нет, и забывает её, а другая кладёт туда копию. Чем бы они ни разминулись, папку помнят.
@@ -349,13 +464,13 @@ fn a_folder_is_not_forgotten_while_a_copy_lands_in_it() {
     let apart = Apart::new("copies-race");
     for _ in 0..30 {
         let first = apart.copy();
-        assert!(first.remove());
+        assert_eq!(first.remove(&|| true), TakenAway::Gone);
         let landed = std::thread::scope(|scope| {
             scope.spawn(|| apart.places.untold(&[]));
             apart.copy()
         });
         assert_eq!(apart.places.untold(&[]), [landed.path()]);
-        assert!(landed.remove());
+        assert_eq!(landed.remove(&|| true), TakenAway::Gone);
     }
 }
 
@@ -369,7 +484,7 @@ fn a_spare_answer_goes_with_its_copy() {
     copy.let_go();
     assert!(apart.places.untold(&[]).is_empty());
     assert!(apart.places.is_answered(copy.work()));
-    assert!(copy.remove());
+    assert_eq!(copy.remove(&|| true), TakenAway::Gone);
     apart.places.untold(&[]);
     assert!(!apart.places.is_answered(copy.work()));
 }
@@ -401,7 +516,7 @@ fn a_copy_with_an_old_note_is_still_a_copy() {
         let copy = opened(&path);
         assert_eq!(copy.former(), Some(Path::new("/films/Trip.fcreator")));
         assert_eq!(places.is_answered(copy.work()), is_discarded);
-        assert!(copy.remove());
+        assert_eq!(copy.remove(&|| true), TakenAway::Gone);
         assert!(!beside.exists(), "записка уходит вместе с копией");
     }
 }

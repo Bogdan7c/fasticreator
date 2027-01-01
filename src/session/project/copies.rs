@@ -13,13 +13,14 @@
 use super::{
     ProjectHome,
     home::{Reached, Taken},
-    places::OldNote,
+    places::{Lifetime, OldNote, SafePlaces, UnreadNote},
     queue::{NewestSafe, SnapshotNumber},
+    tidying::Confirmed,
 };
 use crate::{
     project_file::{
         AtomicProjectWriter, Consent, DEFAULT_FILE_NAME, FilePrint, Head, LoadedProject, Locks,
-        NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, WorkMarks, WriteError,
+        NotStored, OwnFile, PreparedCopy, ProjectRecord, Removal, Unread, WorkMarks, WriteError,
     },
     terminal::say,
 };
@@ -173,14 +174,15 @@ impl Work {
         }
     }
 
-    /// Она лежит там, где переживёт и перезагрузку.
-    pub fn is_safe(&self) {
-        self.newest_safe.reach(self.number);
+    /// Она лежит в этой копии, и перезагрузку та переживёт. Впервые ли: нет — значит, лежит она в надёжном месте уже или лежит и более новая, и ещё одна копия ни к чему.
+    pub(super) fn is_safe_in(&self, copy: &KeptCopy) -> bool {
+        let confirmed = Confirmed::in_copy(self.turn, copy, Lifetime::Lasting);
+        self.newest_safe.reach(self.number, confirmed)
     }
 
-    /// То же, и впервые ли. Нет — значит, лежит она там уже или лежит и более новая, и ещё одна копия ни к чему.
-    pub(super) fn is_safe_at_last(&self) -> bool {
-        self.newest_safe.reach(self.number)
+    /// Где лежит самая новая работа этого проекта. Там ли она до сих пор, надо ещё спросить.
+    pub(super) fn newest(&self) -> Option<Confirmed> {
+        self.newest_safe.place()
     }
 
     /// Лежит ли в надёжном месте она сама или более новая.
@@ -188,9 +190,15 @@ impl Work {
         self.newest_safe.is_at(self.number)
     }
 
-    /// Более новая работа того же проекта уже в надёжном месте, и беречь эту незачем.
+    /// Более новая работа того же проекта уже ложилась в надёжное место.
     pub(super) fn is_outdated(&self) -> bool {
         self.newest_safe.is_past(self.number)
+    }
+
+    /// Она и сейчас там, и беречь эту незачем. Спрашивает диск: стёрли ту — и эта снова последнее, что есть.
+    pub(super) fn is_needless(&self, places: &SafePlaces) -> bool {
+        let newest = self.newest().filter(|_| self.is_outdated());
+        newest.is_some_and(|newest| newest.still_holds(&self.marks, places))
     }
 
     pub(super) fn former(&self) -> Option<&Path> {
@@ -239,7 +247,7 @@ impl From<io::Error> for NotKept {
 }
 
 /// Что за копия лежит в файле.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Identity {
     /// Файл, в котором проект жил.
     pub former: Option<PathBuf>,
@@ -256,17 +264,45 @@ pub(super) enum FormerAnswer {
     Discarded,
 }
 
-impl Identity {
-    /// `None` — здесь ничего нет, или лежит обычный проект. Самого проекта не читает: хватает первых строк.
-    pub fn of(path: &Path) -> Option<Self> {
-        let head = Head::of(path);
-        match head.label_at(path) {
-            Some(label) => Some(Self {
+/// Что лежит по этому пути.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Contents {
+    Copy(Identity),
+    /// Ничего, или обычный проект: место человека, и убирать здесь нечего.
+    NotACopy,
+    /// Файл есть, а что в нём, не узнать: он закрыт, испорчен или не читается записка о нём. Копий здесь нет — так об этом не говорят.
+    Unknown,
+}
+
+impl Contents {
+    /// Самого проекта не читает: хватает первых строк.
+    pub fn at(path: &Path) -> Self {
+        let head = match Head::read(path) {
+            Ok(head) => head,
+            Err(Unread::Gone) => return Self::NotACopy,
+            Err(Unread::Refused(_) | Unread::Damaged) => return Self::Unknown,
+        };
+        if let Some(label) = head.label_at(path) {
+            return Self::Copy(Identity {
                 former: label.clone().into_former(),
                 work: head.marks,
                 former_answer: None,
-            }),
-            None => OldNote::about(path).map(Self::from),
+            });
+        }
+        match OldNote::beside_of(path) {
+            Ok(Some(note)) => Self::Copy(note.into()),
+            Ok(None) => Self::NotACopy,
+            Err(UnreadNote) => Self::Unknown,
+        }
+    }
+}
+
+impl Identity {
+    /// Для того, кто копию ищет, чтобы убрать или открыть: неизвестное для него — не копия.
+    pub fn of(path: &Path) -> Option<Self> {
+        match Contents::at(path) {
+            Contents::Copy(known) => Some(known),
+            Contents::NotACopy | Contents::Unknown => None,
         }
     }
 }
@@ -293,6 +329,17 @@ pub struct KeptCopy {
     former: Option<PathBuf>,
     work: WorkMarks,
     whose: Whose,
+}
+
+/// Чем кончилась уборка копии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TakenAway {
+    /// Её больше нет, или она теперь чужая: помнить о ней незачем.
+    Gone,
+    /// Диск её не отдал, и убирать придётся снова.
+    NotYet,
+    /// Работы её в другом месте больше нет: она снова последнее, что есть.
+    StillNeeded,
 }
 
 /// Откуда у проекта эта копия.
@@ -409,26 +456,21 @@ impl KeptCopy {
         written_at(former).is_some_and(|file| written_at(&self.path).is_some_and(|own| file > own))
     }
 
-    /// Только что положенная копия не пригодилась: более новая работа того же проекта уже в надёжном месте.
-    pub(super) fn withdraw(&self) {
-        self.remove();
-    }
-
-    /// Убирает копию, если в ней лежит то самое, что мы оставили, и никто её не открыл. `false` — помнить о ней ещё надо: диск её не отдал, и
-    /// убирать придётся снова.
+    /// Убирает копию, если в ней лежит то самое, что мы оставили, и никто её не открыл.
     ///
-    /// Нужна ли она ещё, решает не она: зовут отсюда только того, кто подтвердил её работу в другом месте.
-    pub(super) fn remove(&self) -> bool {
-        match self.file.remove() {
+    /// Нужна ли она ещё, решает не она: `is_spare` подтверждает, что её работа есть в другом месте, и спрашивают его последним, когда копия уже в руках.
+    pub(super) fn remove(&self, is_spare: &dyn Fn() -> bool) -> TakenAway {
+        match self.file.remove(is_spare) {
             Removal::Removed => OldNote::forget(&self.path),
             // Открыли её или поправили: теперь она того, кто это сделал.
             Removal::NotOurs => {}
+            Removal::StillNeeded => return TakenAway::StillNeeded,
             Removal::Refused(why) => {
                 say(format_args!("{} stays for now: {why}", self.path.display()));
-                return false;
+                return TakenAway::NotYet;
             }
         }
-        true
+        TakenAway::Gone
     }
 
     /// Проект записали прямо сюда: теперь это его файл, а не копия.

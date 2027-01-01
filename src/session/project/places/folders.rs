@@ -9,6 +9,7 @@ use crate::{project_file::FilePrint, session::project::within, terminal::say};
 use document::atomic_file::replace_private;
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -20,15 +21,35 @@ fn name_of(folder: &Path) -> String {
     format!(".{print}{FOLDER}")
 }
 
-/// Папки, которые помнят в этом месте.
-pub(super) fn folders_in(place: &Path) -> impl Iterator<Item = PathBuf> + use<> {
-    let entries = fs::read_dir(place).into_iter().flatten();
-    entries.filter_map(|entry| {
-        let path = entry.ok()?.path();
-        let is_record = path.to_str().is_some_and(|name| name.ends_with(FOLDER));
-        let bytes = is_record.then(|| fs::read(path).ok()).flatten()?;
-        serde_json::from_slice(&bytes).ok()
-    })
+/// Папки, которые помнят в одном месте.
+#[derive(Debug, Default)]
+pub(super) struct Folders {
+    pub known: Vec<PathBuf>,
+    /// Записи, которые не прочлись: о каких папках они, неизвестно.
+    pub unread: Vec<PathBuf>,
+}
+
+pub(super) fn folders_in(place: &Path) -> Folders {
+    let mut folders = Folders::default();
+    // Не читается само место — об этом скажет тот, кто его осматривает.
+    let entries = fs::read_dir(place).into_iter().flatten().flatten();
+    for path in entries.map(|entry| entry.path()) {
+        if !path.to_str().is_some_and(|name| name.ends_with(FOLDER)) {
+            continue;
+        }
+        match fs::read(&path) {
+            // Её только что убрали: копий там больше нет.
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            read => match read
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            {
+                Some(folder) => folders.known.push(folder),
+                None => folders.unread.push(path),
+            },
+        }
+    }
+    folders
 }
 
 /// Запись о папке. Пока копию кладут, соседняя программа могла решить, что копий здесь нет, и убрать её.

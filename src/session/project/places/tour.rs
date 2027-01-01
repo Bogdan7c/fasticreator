@@ -58,8 +58,8 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
             .spawn(move || {
                 #[cfg(test)]
                 let _busy = busy;
-                if place.kind != Kind::BesideProject && place.is_trusted() {
-                    for folder in folders_in(&place.folder) {
+                if place.kind != Kind::BesideProject && place.is_trusted().unwrap_or(false) {
+                    for folder in folders_in(&place.folder).known {
                         if tour.is_new(&folder) {
                             tour.send(tour.places.beside(&folder));
                         }
@@ -79,14 +79,17 @@ impl<Arrives, Looks> Tour<Arrives, Looks> {
 }
 
 impl Place {
-    /// Имена всего, что здесь лежит. Чужой папке не верят.
+    /// Имена всего, что здесь лежит. Чужой папке не верят. Не прочлась хоть одна строка — не прочлась вся папка: чего в ней не хватает, не узнать.
     pub(super) fn names(&self) -> io::Result<BTreeSet<String>> {
-        if !self.is_trusted() {
+        if !self.is_trusted()? {
             return Ok(BTreeSet::new());
         }
-        let entries = fs::read_dir(&self.folder)?;
-        let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-        Ok(names.collect())
+        let mut names = BTreeSet::new();
+        for entry in fs::read_dir(&self.folder)? {
+            // Имя, которого не записать текстом, дали не мы.
+            names.extend(entry?.file_name().into_string().ok());
+        }
+        Ok(names)
     }
 
     /// Файлы, которые могли бы быть копиями. В личных местах это все проекты подряд, а рядом с проектом человека — те, что так названы, и те, о которых есть записка от

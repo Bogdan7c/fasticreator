@@ -127,6 +127,25 @@ fn a_program_is_told_about_silent_places() {
     assert!(!newest().details.contains_key("silent_places"));
 }
 
+/// Место ответило, а копия в нём не читается. Программе это говорят тем же числом: «копий нет» было бы неправдой.
+#[test]
+fn a_program_is_told_about_unread_copies() {
+    let desk = Desk::of_service();
+    let places = SafePlaces::within(desk.folder.path());
+    desk.home.keep_copies_in(places.clone());
+    desk.mark(1.0);
+    let copy = desk.copy_is_due().unwrap();
+    desk.home.let_go();
+    let whole = fs::read(&copy).unwrap();
+    fs::write(&copy, &whole[..60]).unwrap();
+    let next = Desk::of_service();
+    next.home.keep_copies_in(places);
+    let newest = || next.act_as(next.owner, OPEN, json!({ "copy": "newest" }));
+    assert_eq!(newest().unwrap_err().details["silent_places"], 1);
+    fs::write(&copy, whole).unwrap();
+    assert_eq!(newest().unwrap().get("silent_places"), None);
+}
+
 /// Диск под первым местом завис, и копия легла во второе. Первый проснулся и дописал ту же работу: она уже сбережена, и вторую такую же он
 /// забирает. Иначе о ней никто бы не помнил, и её предлагали бы после любой новой записи.
 #[test]
@@ -266,7 +285,7 @@ fn a_spare_copy_goes_even_when_its_file_answers_slowly() {
     desk.home.let_go();
     let places = desk.home.safe_places().that_answer(|_| {
         std::thread::sleep(Duration::from_millis(400));
-        false
+        Lifetime::Lasting
     });
     desk.home.keep_copies_in(places.clone());
     assert!(offered(&desk.home).is_empty());

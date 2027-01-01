@@ -17,8 +17,9 @@ use crate::{
     project_file::{FileTrouble, LostFile, ProjectWriter},
     saving::{Autosaving, SafetyCopies},
     session::project::{
-        Choice, Destination, FileChoice, NotBegun, Opening, PendingIntent, Person, ProjectDesk,
-        ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
+        Choice, Destination, FileChoice, NextSave, NotBegun, Opening, PendingIntent, Person,
+        ProjectDesk, ProjectHome, Replacement, SaveEvent, Saving, UnsavedChoice, Urgency, Wanted,
+        Where,
     },
 };
 use kernel::{Host, View};
@@ -60,6 +61,10 @@ impl Person for AtWindow<'_> {
 
     fn begin_save(&mut self, to: Destination) -> Result<Saving, NotBegun> {
         self.controller.begin_save(to)
+    }
+
+    fn save_next(&mut self, to: Where) -> NextSave {
+        self.controller.save_next(to)
     }
 
     fn begin_autosave(&mut self, scope: AutosaveScope) -> Option<Saving> {

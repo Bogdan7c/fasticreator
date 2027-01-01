@@ -268,6 +268,7 @@ pub fn write(
     about: ProjectTurn,
     cause: Cause,
 ) -> Result<(), NotWritten> {
-    let saving = home.begin_save_in_turn(host, &to, about, &cause)?;
+    // Взгляда у программы нет: в файле остаётся прежний.
+    let saving = home.begin_save_in_turn(host, &to, about, None, &cause)?;
     Ok(saving.carry_out(host, home.writer())?)
 }
