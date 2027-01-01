@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{editor::AutosaveScope, project_file::LoadError, terminal::say};
 use kernel::{Acted, Asked, Host, Parting, ProjectTurn, reasons};
-use protocol::{Refusal, RefusalCode};
+use protocol::{ProjectOpened, Refusal, RefusalCode};
 use std::path::Path;
 
 /// Что станет с работой, которой нет в файле.
@@ -23,19 +23,31 @@ enum WayOut {
 
 impl ProjectActions {
     pub(super) fn open(&self, asked: &Asked, input: &OpenInput) -> Result<Acted, Refusal> {
-        let wanted = match input.source()? {
-            Source::File(path) => Wanted::from(real(asked, path)?.to_owned()),
-            Source::NewestCopy => self.newest_allowed_copy(asked)?.into(),
+        let (wanted, silent) = match input.source()? {
+            Source::File(path) => (Wanted::from(real(asked, path)?.to_owned()), 0),
+            Source::NewestCopy => {
+                let (copy, silent) = self.newest_allowed_copy(asked)?;
+                (copy.into(), silent)
+            }
         };
         // Записывают раньше, чем читают: открыть могли попросить и этот же файл, и прочитанное до записи было бы уже вчерашним.
         let way = self.way_out(asked, input.unsaved.with(input.work))?;
         let file = self.home.read(wanted).map_err(|why| not_read(&why))?;
-        self.replace(asked, way, Next::File(Box::new(file)))
+        let (opened, kept) = self.replace(asked, way, Next::File(Box::new(file)))?;
+        told(ProjectOpened {
+            silent_places: u32::try_from(silent).ok().filter(|silent| *silent > 0),
+            kept_copy: kept,
+            ..opened
+        })
     }
 
     pub(super) fn start_new(&self, asked: &Asked, input: &NewInput) -> Result<Acted, Refusal> {
         let way = self.way_out(asked, input.unsaved.with(input.work))?;
-        self.replace(asked, way, Next::New(Box::new(blank())))
+        let (opened, kept_copy) = self.replace(asked, way, Next::New(Box::new(blank())))?;
+        told(ProjectOpened {
+            kept_copy,
+            ..opened
+        })
     }
 
     /// Самая свежая из оставшихся копий, о которых человеку ещё не сказали.
@@ -48,15 +60,16 @@ impl ProjectActions {
     }
 
     /// Она же, но только если на неё и давали право: пока его сверяли, рядом могла лечь ещё одна. Помнит и то, что в ней лежит: до самого чтения
-    /// ещё пишут нынешний проект, и под её именем успел бы оказаться другой.
-    fn newest_allowed_copy(&self, asked: &Asked) -> Result<LeftCopy, Refusal> {
+    /// ещё пишут нынешний проект, и под её именем успел бы оказаться другой. Второе — сколько мест так и не ответило.
+    fn newest_allowed_copy(&self, asked: &Asked) -> Result<(LeftCopy, usize), Refusal> {
         let (found, silent) = self.home.left_over();
         let copies = found.copies.into_iter().map(|found| found.copy);
         let mut allowed = copies.filter_map(|copy| {
             let path = asked.real(copy.path.to_str()?)?.as_path().to_owned();
             Some(LeftCopy { path, ..copy })
         });
-        allowed.next().ok_or_else(|| no_kept_copy(silent))
+        let newest = allowed.next().ok_or_else(|| no_kept_copy(silent))?;
+        Ok((newest, silent))
     }
 
     /// Чем программа расплатится за смену проекта. Отказывают раньше, чем станут зря читать файл, а последнее слово всё равно у самой замены.
@@ -65,15 +78,23 @@ impl ProjectActions {
     /// просьбу ни повторяли.
     fn way_out(&self, asked: &Asked, unsaved: Unsaved) -> Result<WayOut, Refusal> {
         let host = self.host()?;
-        let now = host.work_version();
+        let look = || {
+            let now = host.work_version();
+            (now, judge(host.file_state().into(), now, unsaved))
+        };
+        let (mut now, mut verdict) = look();
+        // Проект пишет себя сам: кончит — терять, скорее всего, будет уже нечего.
+        if matches!(verdict, Verdict::Wait) && self.home.waits_for_any_write(&host, asked.project) {
+            (now, verdict) = look();
+        }
         let nothing = Parting::losing_nothing(asked.project);
-        match judge(host.file_state().into(), now, unsaved) {
+        match verdict {
             Verdict::NothingToLose => {
                 self.keep_the_count(&host);
                 Ok(WayOut::Losing(nothing))
             }
             Verdict::Agreed => Ok(WayOut::Losing(Parting::losing(asked.project, now))),
-            // Мгновение, и терять будет нечего.
+            // Диск не отпускает эту запись, или уже началась следующая. Просьбу повторят.
             Verdict::Wait => Err(busy()),
             // Не записалось — отвечают так же, как на `project.save`, и открыт прежний проект.
             Verdict::SaveFirst => self.save(asked).map(|_| WayOut::Losing(nothing)),
@@ -103,8 +124,13 @@ impl ProjectActions {
     }
 
     /// Меняет проект. Порядок один: сперва копия, потом замена, и расстаются ровно с тем, что в копию попало. Не сменился — копия
-    /// остаётся при проекте вместе с прежними: их приберут, когда работа ляжет в свой файл.
-    fn replace(&self, asked: &Asked, way: WayOut, next: Next) -> Result<Acted, Refusal> {
+    /// остаётся при проекте вместе с прежними: их приберут, когда работа ляжет в свой файл. Отвечает, что открылось и где лежит отложенное.
+    fn replace(
+        &self,
+        asked: &Asked,
+        way: WayOut,
+        next: Next,
+    ) -> Result<(ProjectOpened, Option<String>), Refusal> {
         let leaving = match way {
             WayOut::Losing(parting) => Leaving::from(parting),
             WayOut::KeepingACopy => {
@@ -131,24 +157,22 @@ impl ProjectActions {
                     self.home.stays_with(&aside);
                 }
             })?;
-        self.opened_instead_of(asked.project, kept.as_deref())
+        let kept = kept.map(|copy| copy.display().to_string());
+        Ok((self.opened_instead_of(asked.project)?, kept))
     }
 
     /// Ответ о смене, которую просил клиент. Её номер берут не из «нынешнего события»: пока ответ составляют, человек мог
     /// открыть третий проект, и клиент принял бы его за свой. Замена удалась — значит, проект `former` сменила именно она.
-    fn opened_instead_of(
-        &self,
-        former: ProjectTurn,
-        kept: Option<&Path>,
-    ) -> Result<Acted, Refusal> {
+    fn opened_instead_of(&self, former: ProjectTurn) -> Result<ProjectOpened, Refusal> {
         let opened = self.host()?.replaced_with(former);
-        let output = opened.and_then(|mut opened| {
-            opened.kept_copy = kept.map(|copy| copy.display().to_string());
-            serde_json::to_value(opened).ok()
-        });
-        let unknown = || Refusal::new(RefusalCode::OutcomeUnknown);
-        output.map(Acted::Done).ok_or_else(unknown)
+        opened.ok_or_else(|| Refusal::new(RefusalCode::OutcomeUnknown))
     }
+}
+
+fn told(opened: ProjectOpened) -> Result<Acted, Refusal> {
+    let output = serde_json::to_value(opened);
+    let unknown = |_| Refusal::new(RefusalCode::OutcomeUnknown);
+    output.map(Acted::Done).map_err(unknown)
 }
 
 /// `silent` — сколько мест, где она могла бы лежать, так и не ответило: стоит спросить ещё раз.
@@ -164,10 +188,12 @@ fn no_kept_copy(silent: usize) -> Refusal {
 fn not_read(why: &LoadError) -> Refusal {
     let refusal = Refusal::new(RefusalCode::Failed).because(reasons::FILE_NOT_READ);
     match why {
-        // Такое бывает только с копией: файл просят по имени, что бы в нём ни лежало.
-        LoadError::NotTheChosen { .. } => Refusal::new(RefusalCode::Conflict)
-            .because(reasons::FILE_CHANGED_OUTSIDE)
-            .in_field("copy"),
+        // Такое бывает только с копией: файл просят по имени, что бы в нём ни лежало. Повторят — получат ту, что самая свежая теперь.
+        LoadError::NotTheChosen { .. } | LoadError::ChosenIsGone { .. } => {
+            Refusal::new(RefusalCode::Conflict)
+                .because(reasons::FILE_CHANGED_OUTSIDE)
+                .in_field("copy")
+        }
         why => refusal.with("why", why_not_read(why)),
     }
 }

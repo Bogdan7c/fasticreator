@@ -69,7 +69,6 @@ impl EditorApp {
             context.request_repaint();
             return;
         }
-        self.follow_asked_voice(context);
         while let Some(Errand { wish, answer }) = self.errands.take() {
             let done = match wish {
                 Wish::Project { next, leaving } => {
@@ -78,9 +77,9 @@ impl EditorApp {
                     done
                 }
                 Wish::Window { wish, by } => {
-                    if let WindowWish::Record(record) = *wish {
+                    if let WindowWish::Record(_) = *wish {
                         // Ответят ей позже: когда человек увидит, что микрофон сейчас включат.
-                        self.announce_recording(record, by, answer, context);
+                        self.announce_recording(by, answer, context);
                         continue;
                     }
                     let done = self.fulfil(*wish, &by, context);
@@ -91,6 +90,8 @@ impl EditorApp {
             // Получив ответ, программа сразу прочитает снимок: сделанное обязано в нём уже быть.
             answer.give(done);
         }
+        // Включают микрофон последним: остальное, о чём успели попросить, могло это отменить.
+        self.follow_asked_voice(context);
     }
 
     /// Службам и чужим программам считают на видеокарте окна, по его полкам. Как считать, порт спросит у настроек сам, в миг просьбы.

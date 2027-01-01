@@ -71,7 +71,7 @@ fn two_programs_work_on_one_project_and_the_file_keeps_it() {
 /// Работа, для которой файла так и не назвали, тоже не пропадает, и служба говорит, где она.
 #[test]
 fn unnamed_work_is_kept_aside() {
-    let machine = Machine::new("serve-unnamed");
+    let machine = Machine::on_disk("serve-unnamed");
     let helper = machine.connector(&["--level", "edit"]);
     // Без единой правки записывать нечего.
     let output = machine.serve(None).stop();

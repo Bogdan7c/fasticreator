@@ -48,10 +48,9 @@ mod tests {
         let file = home.file("Voice 1 (unfinished).wav");
         std::fs::write(&file, b"said").unwrap();
         let data = home.file("data");
-        std::fs::create_dir_all(&data).unwrap();
-        let done = Command::new(std::env::current_exe().unwrap())
+        let mut process = Command::new(std::env::current_exe().unwrap());
+        let done = engine::test_program::lives_in(&mut process, home.path())
             .args(["--exact", "desktop::tests::a_process_with_its_own_trash"])
-            .env("XDG_DATA_HOME", &data)
             .env(FILE, &file)
             .output()
             .unwrap();

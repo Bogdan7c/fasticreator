@@ -117,7 +117,12 @@ impl EditorApp {
         eprintln!("Запись голоса: {error}");
         self.voice_lost = voice.lost();
         self.voice_end = Some(VoiceRecordingEnd::Failed {
-            refusal: engine_failed(error),
+            refusal: match error {
+                EngineError::MicrophoneLate => {
+                    Refusal::new(RefusalCode::Unavailable).because(reasons::VOICE_TOO_LATE)
+                }
+                error => engine_failed(error),
+            },
         });
         let left = voice.left();
         let mut said = match (error, left.first()) {

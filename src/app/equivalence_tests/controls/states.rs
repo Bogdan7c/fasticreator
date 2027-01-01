@@ -358,11 +358,17 @@ fn speech() -> Vec<State> {
 fn saved() -> State {
     let save = |window: &mut Window| {
         if window.app().save.location().is_none() {
+            // Прежний проект мог ещё дописываться в тот же файл, и новый по праву спросил бы, заменить ли его.
+            window.wait_until("прежнее дописано", |window| {
+                !window.app().save.is_writing()
+            });
             let save = EditorActionRequest::SaveProjectAs;
             let context = window.harness.ctx.clone();
             window.app().invoke_editor_action(save, &context);
             window.wait_until("проект записан", |window| {
-                window.app().save.location().is_some()
+                let save = &window.app().save;
+                assert!(save.stuck().is_none(), "файл не отдали: {:?}", save.stuck());
+                save.location().is_some()
             });
         }
     };

@@ -128,6 +128,13 @@ impl Client {
         }
     }
 
+    pub const fn connector(&self) -> Option<&ConnectorId> {
+        match &self.standing {
+            Standing::Owner => None,
+            Standing::Guest(connector) => Some(connector),
+        }
+    }
+
     /// `allowed` — сколько документа видно тому, кому рассказывают.
     pub fn participant(
         &self,
@@ -138,10 +145,7 @@ impl Client {
             id: self.id,
             name: self.name.clone(),
             kind: self.kind,
-            connector: match &self.standing {
-                Standing::Owner => None,
-                Standing::Guest(connector) => Some(connector.clone()),
-            },
+            connector: self.connector().cloned(),
             is_here: self.is_here(),
             grants,
             rules: self.personal.rules(),

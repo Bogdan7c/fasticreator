@@ -239,6 +239,7 @@ fn a_late_save_does_not_remove_a_copy_with_a_newer_branch() {
     app.controller.remove_variant(wanted).unwrap();
     let (to, about) = (Destination::OwnFile, host.project_turn());
     write(&host, &home, to, about, Cause::kernel()).unwrap();
+    home.wait_until_tidy();
     assert_eq!(markers_in(&film), 1);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
@@ -276,6 +277,7 @@ fn a_late_save_does_not_remove_a_copy_that_shows_another_branch() {
     assert_eq!(shown(&copy), made.0);
     let (to, about) = (Destination::OwnFile, host.project_turn());
     write(&host, &home, to, about, Cause::kernel()).unwrap();
+    home.wait_until_tidy();
     assert_eq!(shown(&film), made.0);
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }

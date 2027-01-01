@@ -11,7 +11,7 @@ use crate::{
 };
 use egui::{Context, Event};
 use operations::place_name;
-use protocol::Refusal;
+use protocol::{Refusal, window::WindowBusy};
 
 impl EditorApp {
     /// Исполняет просьбу или говорит, почему нельзя.
@@ -43,8 +43,8 @@ impl EditorApp {
                 self.apply_transport_action(TransportAction::Pause);
                 Ok(())
             }
-            // Сюда она приходит второй раз: человек уже видел, кто просит.
-            WindowWish::Record(_) => self.record_wanted(by, context),
+            // Запись начинают с подписи, `announce_recording`: сразу её не начать.
+            WindowWish::Record(_) => Err(busy_with(WindowBusy::VoiceRecording)),
             WindowWish::StopRecording => self.stop_recording_wanted(by),
         }
     }

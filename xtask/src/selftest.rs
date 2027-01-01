@@ -392,6 +392,14 @@ const CASES: &[Case] = &[
         expected: &["compose_content зовёт `push_work_forward`"],
     },
     Case {
+        title: "проверка запускает программу в настоящих папках человека",
+        changes: &[Change::Append(
+            "src/app/clock_tests.rs",
+            "\nfn another() { std::process::Command::new(std::env::current_exe().unwrap()); }\n",
+        )],
+        expected: &["не селит её в папке проверки"],
+    },
+    Case {
         title: "служба, которая ходит на диск мимо инструментов",
         changes: &[Change::Append(
             "src/session/services/relink.rs",

@@ -384,7 +384,7 @@ pub struct EditorApp {
     errands: Arc<Errands>,
     /// Что окно рассказывает о себе чужим программам.
     window_teller: window_desk::WindowTeller,
-    put_away: window_desk::PutAway,
+    is_put_away: bool,
     /// Что на экране и что слышно, для чужих программ.
     screen_teller: screen_desk::ScreenTeller,
     // Очередь импорта: выбранные файлы, которые ещё не стали источниками документа.
@@ -716,15 +716,17 @@ impl EditorApp {
         // Список коннекторов лежит рядом с настройками. До первого кадра дверь закрыта.
         let nobody = OwnerIs::AtTheWindow(Arc::new(|| ()));
         let door = DoorDesk::closed(&host, connectors_folder.as_deref(), nobody);
+        let controller = WindowController::new(host.clone(), home.clone())?;
+        let waker = controller.waker();
         // Файл проекта пишется настоящей атомарной записью, а путь выбирает системный диалог.
         let save = SaveFlow::new(
             &host,
             &home,
             Box::new(AtomicProjectWriter::new()),
             Box::new(SystemFilePicker::default()),
+            move || waker.wake(),
         )?;
         save.save_itself(workspace.settings().autosaving());
-        let controller = WindowController::new(host, home)?;
         engine_ports.known_models().tells(controller.waker());
         let window = controller.waker();
         engine_ports
@@ -801,7 +803,7 @@ impl EditorApp {
             ),
             microphone: services.microphone,
             voice: None,
-            put_away: window_desk::PutAway::default(),
+            is_put_away: false,
             asked_voice: None,
             last_sign: SignNumber::default(),
             #[cfg(test)]
@@ -1052,7 +1054,8 @@ impl EditorApp {
     ) {
         // Заменяем поток целиком: выбор файла и исполнитель записи приходят из теста. Сам он не сохраняет, пока не попросят.
         let (host, home) = (self.controller.host(), self.controller.home());
-        self.save = SaveFlow::new(host, home, writer, picker).unwrap();
+        let waker = self.controller.waker();
+        self.save = SaveFlow::new(host, home, writer, picker, move || waker.wake()).unwrap();
         self.change_settings(|own| own.autosave = false);
     }
 
@@ -1122,10 +1125,10 @@ impl EditorApp {
     pub(crate) fn compose(&mut self, ui: &mut egui::Ui) {
         let _composing = crate::state::journal::composing();
         #[cfg(test)]
-        self.stand_gives_a_frame();
+        self.stand_gives_a_frame(ui.ctx());
         root::show(ui.ctx(), |root| self.compose_content(root));
         #[cfg(test)]
-        self.stand_takes_the_frame();
+        self.stand_takes_the_frame(ui.ctx());
     }
 
     // Только эта функция собирает UI; host и harness не дублируют её логику.
@@ -1212,6 +1215,7 @@ impl EditorApp {
         self.forget_drafts(ui.ctx());
         // Собираем панели по плану компоновки: их размеры и видимость задаёт пользователь.
         layout::show_panels(self, ui);
+        self.refuse_unreadable_program();
         self.follow_mask_wish();
         self.catch_up_scopes(ui.ctx());
         // Видимые карточки библиотеки получают каждый свою миниатюру, а волны им слушает служба.
@@ -1558,6 +1562,9 @@ impl EditorApp {
     fn carry_out_save_event(&mut self, event: SaveEvent) -> Result<(), Refusal> {
         // Текст готовим до переноса полей: он зависит от пути и числа недоступных источников.
         let text = notices::save_event_text(&event);
+        if let SaveEvent::OpenFailed { path, .. } = &event {
+            self.is_not_opened(path);
+        }
         // Часть событий меняет документ целиком.
         match event {
             // Прочитанный файл заменяет документ: он уже проверен целиком.
