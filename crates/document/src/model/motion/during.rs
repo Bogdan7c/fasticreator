@@ -14,6 +14,10 @@ pub enum CycleKind {
     Blink,
 }
 
+essence::essence! {
+    enum CycleKind { Pulse, Wave, Swing, Shake, Blink }
+}
+
 impl CycleKind {
     pub const ALL: [Self; 5] = [
         Self::Pulse,
@@ -42,6 +46,10 @@ pub enum Edges {
     Bare,
 }
 
+essence::essence! {
+    enum Edges { Covered, Bare }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cycle {
     pub kind: CycleKind,
@@ -56,6 +64,10 @@ pub struct Cycle {
     /// Кто из копий клипа начинает и за сколько волна доходит до последней. Буквы идут по порядку.
     pub order: MoveOrder,
     pub crossing: Time,
+}
+
+essence::essence! {
+    struct Cycle { kind, unit, strength, period, edges, ear, order, crossing }
 }
 
 inherits!(Cycle { kind, unit, strength, period, edges, ear, order, crossing; });
@@ -340,6 +352,10 @@ pub struct Travel {
     /// Градусы в секунду по часовой стрелке.
     pub turn: f32,
     pub edges: Edges,
+}
+
+essence::essence! {
+    struct Travel { x, y, zoom, turn, edges }
 }
 
 inherits!(Travel { x, y, zoom, turn, edges; });

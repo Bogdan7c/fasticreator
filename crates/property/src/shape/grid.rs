@@ -8,6 +8,10 @@ pub struct Grid {
     shifts: Vec<[f32; 2]>,
 }
 
+essence::essence! {
+    struct Grid { columns, shifts }
+}
+
 impl Grid {
     pub const FEWEST: usize = 2;
     pub const MOST: usize = 12;

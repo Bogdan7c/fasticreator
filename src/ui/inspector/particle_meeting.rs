@@ -7,6 +7,7 @@ use super::{
     rows::{Edits, TALL_ROW_HEIGHT, combo_row, section_header},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, ParticlesEdit},
@@ -56,19 +57,21 @@ pub(super) fn show(
         let current = met.iter().find_map(|piece| document.clip(*piece));
         let mut chosen = None;
         let shown = current.map_or(NOBODY, Clip::title);
-        combo_row(ui, config, label_of(kind), shown, availability, |menu| {
-            if menu_marked_row(menu, NOBODY, met.is_empty(), config).clicked() {
-                chosen = Some(None);
-            }
-            for other in &offered {
-                // Клипы с одинаковыми именами не должны нажиматься вместе.
-                menu.push_id(other.id(), |menu| {
-                    let is_own = met.contains(&other.id());
-                    if menu_marked_row(menu, other.title(), is_own, config).clicked() {
-                        chosen = Some(Some(*other));
-                    }
-                });
-            }
+        deed::leading(ui, &["particles.set_meeting"], |ui| {
+            combo_row(ui, config, label_of(kind), shown, availability, |menu| {
+                if menu_marked_row(menu, NOBODY, met.is_empty(), config).clicked() {
+                    chosen = Some(None);
+                }
+                for other in &offered {
+                    // Клипы с одинаковыми именами не должны нажиматься вместе.
+                    menu.push_id(other.id(), |menu| {
+                        let is_own = met.contains(&other.id());
+                        if menu_marked_row(menu, other.title(), is_own, config).clicked() {
+                            chosen = Some(Some(*other));
+                        }
+                    });
+                }
+            })
         });
         let Some(object) = chosen else {
             continue;

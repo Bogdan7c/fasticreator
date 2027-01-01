@@ -86,6 +86,8 @@ impl EditorApp {
 
     /// Stop в общей полосе. О велённой маске служба узнаёт сразу: иначе, отпустив её, она тут же взялась бы за ту же плёнку сама.
     pub(super) fn stop_order(&mut self, number: u64) {
+        #[cfg(test)]
+        super::reached::note("job.cancel");
         self.controller.stop_wanted(number);
         let own = self.cutouts.awaited.iter();
         let stopped = own.filter(|own| {
@@ -93,15 +95,15 @@ impl EditorApp {
             matches!(state, JobState::Stopping | JobState::Cancelled)
         });
         let take_back = self.taking_back();
-        stopped.for_each(|own| take_back(own.of));
+        stopped.for_each(|own| take_back(own.project, own.of));
     }
 
     /// Дальше за такую сами не берутся, пока не попросят снова.
-    fn taking_back(&self) -> impl Fn(FilmOf) + Send + 'static {
+    fn taking_back(&self) -> impl Fn(ProjectTurn, FilmOf) + Send + 'static {
         let films = self.engine_ports.objects().masks().cutouts.clone();
         let followers = self.engine_ports.afresh().clone();
-        move |of| {
-            films.take_back(of);
+        move |project, of| {
+            films.take_back(project, of);
             followers.ask_again();
         }
     }
@@ -256,20 +258,22 @@ impl EditorApp {
         }
         let input = CutOutInput::of(of.variant, of.clip, mask);
         let work = self.controller.order(CUT_OUT, &input);
-        self.engine_ports.objects().masks().cutouts.ask_for(of);
+        let asked_in = self.controller.project_turn();
+        let cutouts = &self.engine_ports.objects().masks().cutouts;
+        cutouts.ask_for(asked_in, of);
         self.engine_ports.afresh().ask_again();
         // Остановить работу могут и не отсюда, и когда окно свёрнуто. Отпустили её — служба тут же взялась бы за ту же плёнку сама.
         let goes_on = Arc::<AtomicBool>::default();
         let (take_back, is_asked_anew) = (self.taking_back(), Arc::clone(&goes_on));
         self.controller.when_over(&work, move |state| {
             if *state == JobState::Cancelled && !is_asked_anew.load(Ordering::Acquire) {
-                take_back(of);
+                take_back(asked_in, of);
             }
         });
         self.cutouts.awaited.push(Awaited {
             of,
             work,
-            project: self.controller.project_turn(),
+            project: asked_in,
             recipe: self.playback.cutout_recipe().clone(),
             goes_on,
         });

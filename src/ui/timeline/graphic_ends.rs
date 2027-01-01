@@ -53,6 +53,7 @@ pub(super) fn show(
         exit: Time::ZERO,
     };
     let marks = EndMarks {
+        leads_to: "graphic.set_ends",
         id: ui.make_persistent_id(("graphic-end-mark", compound.value())),
         frame,
         view,

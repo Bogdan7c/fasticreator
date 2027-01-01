@@ -5,6 +5,7 @@ use super::{
     rows::{hint, number, row, switch, wide},
 };
 use crate::preferences::touched::Touched;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::track_tool::NetworkView,
@@ -66,7 +67,9 @@ pub(super) fn show(
         ("Surface model", &view.models.surfaces, &mut wanted.surfaces),
     ];
     for (label, known, chosen) in models {
-        model_choice(ui, config, label, known, chosen);
+        deed::leading(ui, deed::OWNER_ONLY, |ui| {
+            model_choice(ui, config, label, known, chosen)
+        });
     }
     network(ui, config, view.network, actions);
     dropping(ui, config, &mut wanted);
@@ -145,18 +148,22 @@ fn network(
         NetworkView::Missing { bytes, failure, .. } => {
             let offer = || notices::tracking_model_offer(*bytes);
             let text = failure.clone().unwrap_or_else(offer);
-            (text, ("Download", TrackRequest::FetchNetwork))
+            let fetch = ("Download", TrackRequest::FetchNetwork, "models.fetch");
+            (text, fetch)
         }
         NetworkView::Downloading { done, total } => {
             let text = notices::downloaded_text(*done, *total);
-            let stop = ("Stop download", TrackRequest::StopFetching);
+            let stop = ("Stop download", TrackRequest::StopFetching, "job.cancel");
             (format!("Downloading… {text}"), stop)
         }
     };
-    let (label, request) = button;
+    let (label, request, name) = button;
     row(ui, config, "On this computer", |knob| {
         let ready = Availability::enabled();
-        if labelled_button(knob, None, label, ButtonLook::Raised, ready, config).clicked() {
+        if labelled_button(knob, None, label, ButtonLook::Raised, ready, config)
+            .leads_to(&[name])
+            .clicked()
+        {
             actions.push(SettingsAction::Track(request));
         }
     });

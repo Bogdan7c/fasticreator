@@ -93,6 +93,12 @@ fn a_reading_follows_the_document_and_the_sound() {
 #[derive(Debug)]
 struct Shifted;
 
+impl essence::Essence for Shifted {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.word("Shifted");
+    }
+}
+
 const SHIFT: MaskVector = MaskVector::new(0.1, 0.0);
 
 impl SteadyPath for Shifted {

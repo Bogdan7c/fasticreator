@@ -14,6 +14,7 @@ pub mod key_desk;
 pub mod last_choice;
 pub mod motion_sound;
 pub mod note_desk;
+pub mod notice_offer;
 pub mod recording;
 pub mod row_maker;
 /// Набор чисел: какие знаки считаются десятичной точкой.

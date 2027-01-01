@@ -1,5 +1,6 @@
 //! Строка действий над списком библиотеки: ввоз файлов, фильтр, порядок и вид.
 
+use crate::widgets::deed::LeadsTo as _;
 use egui::{Align, Layout, Popup, Sense, Ui, Vec2};
 
 use super::LibraryAction;
@@ -79,7 +80,10 @@ fn import_button(
         config,
     );
     // Нажатие просит приложение открыть диалог выбора файлов.
-    if import.clicked() {
+    if import
+        .leads_to(LibraryAction::ImportFiles.leads_to())
+        .clicked()
+    {
         // Диалог открывает приложение: панель не знает про системные окна.
         actions.push(LibraryAction::ImportFiles);
     }

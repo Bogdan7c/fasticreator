@@ -126,7 +126,7 @@ egui_kittest = { version = "=0.36.2", features = ["snapshot"] }
 image = { version = "0.25", default-features = false }
 
 [workspace]
-members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/free-place", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
+members = ["crates/channel", "crates/client", "crates/color", "crates/document", "crates/effect-catalog", "crates/engine", "crates/essence", "crates/fasticreator-ui", "crates/figures", "crates/formula", "crates/free-place", "crates/gpu", "crates/kernel", "crates/lettering", "crates/measure", "crates/media-engine", "crates/model-store", "crates/neural", "crates/operations", "crates/physics", "crates/pipes", "crates/projection", "crates/property", "crates/protocol", "crates/recorder", "crates/scripting", "crates/sheets", "crates/sound", "crates/svg-picture", "crates/template-file", "crates/trace", "xtask"]
 resolver = "2"
 
 [workspace.package]
@@ -171,6 +171,13 @@ opt-level = 3
 
 # Место каждой копии спрашивает и смаз, и рамка: в отладочной сборке это не должно стать дороже, чем внутри движка.
 [profile.dev.package.measure]
+opt-level = 2
+
+# Значки интерфейса рисуются по отсчётам заново в каждом новом окне, а проверки открывают их сотнями; буквы титров укладывают в каждом кадре.
+[profile.dev.package.fasticreator-ui]
+opt-level = 2
+
+[profile.dev.package.lettering]
 opt-level = 2
 
 # Веса нейросетей — гигабайты чисел, и каждое переводится в вид для видеокарты: без оптимизации

@@ -32,6 +32,10 @@ pub enum Trust {
     Hidden,
 }
 
+essence::essence! {
+    enum Trust { Sure, Doubtful, Hidden }
+}
+
 /// Предмет в одном кадре файла. Единица места — ширина картинки, ноль — её середина. Размер и
 /// поворот — относительно рамки, которой предмет обвели.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +49,10 @@ pub struct PathPoint {
     /// Подтверждён ли наклон. Место и размер могут быть верны и без него.
     pub is_surface_sure: bool,
     pub trust: Trust,
+}
+
+essence::essence! {
+    struct PathPoint { from, pose, surface, is_surface_sure, trust }
 }
 
 impl PathPoint {
@@ -88,6 +96,10 @@ struct Gap {
     is_blink: bool,
 }
 
+essence::essence! {
+    struct Gap { first, after, is_blink }
+}
+
 /// Отрезок файла, где предмета не видно.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::model) struct Absence {
@@ -102,9 +114,15 @@ struct Way {
     gaps: Vec<Gap>,
 }
 
+essence::essence! {
+    struct Way { points, gaps }
+}
+
 /// Путь целиком. Копия дешёвая: история правок хранит документ целиком.
 #[derive(Debug, Clone)]
 pub struct MotionPath(Arc<Way>);
+
+essence::essence! { struct MotionPath(own) }
 
 impl PartialEq for MotionPath {
     fn eq(&self, other: &Self) -> bool {
@@ -210,6 +228,12 @@ impl MotionPath {
             [.., before, last] => Time::from_ticks(2 * last.from.ticks() - before.from.ticks()),
             _ => Time::from_ticks(i64::MAX),
         }
+    }
+
+    /// Какую часть файла он прошёл. У единственного кадра конца нет.
+    pub fn span(&self) -> TimeSpan {
+        let first = self.points().first().map_or(Time::ZERO, |point| point.from);
+        TimeSpan::new(first, self.end())
     }
 
     /// Среднее по соседним кадрам. Окно всегда симметрично, иначе привязанное отставало бы.

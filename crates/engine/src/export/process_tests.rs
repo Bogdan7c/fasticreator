@@ -94,6 +94,7 @@ fn clips_left_unimproved_are_told_with_the_ready_file() {
         clip: 7,
         name: "Отпуск".to_owned(),
         lacks: vec![CacheKind::CleanFootage, CacheKind::SmoothFrames],
+        is_from_former_video: false,
     }];
     assert_eq!(queue.jobs()[0].unimproved(), unimproved);
     let file = "movie.mp4".to_owned();

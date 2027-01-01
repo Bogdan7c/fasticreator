@@ -126,6 +126,7 @@ fn a_ready_video_names_the_clips_left_as_filmed() {
         clip: 7,
         name: "Beach".to_owned(),
         lacks: vec![CacheKind::CleanFootage],
+        is_from_former_video: false,
     }]));
     // Пока пишут, говорить о готовом рано.
     assert!(!stage.sees("Noise was left in “Beach”."));

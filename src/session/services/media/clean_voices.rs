@@ -1,5 +1,6 @@
 //! Что уже вычищено, что чистят прямо сейчас и с чем не вышло. Память одна у службы, окна и чтения.
 use super::cache::CacheShelf;
+use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
     engine::{
         cache_care::CacheKind,
@@ -59,7 +60,7 @@ struct Failure {
 #[derive(Default)]
 struct Known {
     /// В каком проекте это узнали. Пока его не меняли, файл на полке считают прежним и на диск за ним не ходят.
-    project: Option<ProjectTurn>,
+    project: OfProject,
     /// Номер полки, на которой это готовое лежит. У полки он стал другим — её очистили.
     era: u64,
     ready: HashSet<Place>,
@@ -141,17 +142,15 @@ impl CleanVoices {
 
     /// Открыт этот проект: неудачи и просьбы прежнего забыты.
     pub(super) fn opens(&self, project: ProjectTurn) {
-        let mut known = self.known();
-        if known.project.is_none_or(|own| own < project) {
-            known.enter(project);
-        }
+        // Опоздавшему здесь и делать больше нечего.
+        let _ = self.known().turns_to(project);
     }
 
     /// Начинает разговор о проекте, где чистить велено эти голоса. Неудачи с остальными забывают, а с этими — когда очистку у какого-нибудь клипа включили заново.
     pub(super) fn turn_to(&self, project: ProjectTurn, asked: Asked) {
         let mut known = self.known();
-        if known.project != Some(project) {
-            known.enter(project);
+        if !known.turns_to(project) {
+            return;
         }
         let Known {
             asked: former,
@@ -195,7 +194,7 @@ impl CleanVoices {
         share: f32,
     ) {
         let mut known = self.known();
-        if !known.is_former(project) {
+        if !known.project.is_former(project) {
             known.current = Some(((voice.clone(), minute), share));
         }
     }
@@ -222,7 +221,7 @@ impl CleanVoices {
         refusal: &Refusal,
     ) {
         let mut known = self.known();
-        if known.is_former(project) {
+        if known.project.is_former(project) {
             return;
         }
         known.current.take_if(|((own, _), _)| own == voice);
@@ -249,17 +248,22 @@ impl CleanVoices {
 }
 
 impl Known {
-    fn enter(&mut self, project: ProjectTurn) {
-        *self = Self {
-            project: Some(project),
-            era: self.era,
-            ..Self::default()
-        };
-    }
-
-    fn is_former(&self, project: Option<ProjectTurn>) -> bool {
-        let known = self.project.zip(project);
-        known.is_some_and(|(known, own)| own < known)
+    /// Переходит на `project`, забывая прежнее. `false` — спрашивающий опоздал, и не изменилось ничего.
+    #[must_use = "опоздавшему память менять нельзя"]
+    fn turns_to(&mut self, project: ProjectTurn) -> bool {
+        let mut turned_to = self.project;
+        match turned_to.turn_to(project) {
+            Turned::Same => {}
+            Turned::Late => return false,
+            Turned::First | Turned::Newer => {
+                *self = Self {
+                    project: turned_to,
+                    era: self.era,
+                    ..Self::default()
+                };
+            }
+        }
+        true
     }
 
     /// Забывает неудачи этих голосов: понадобятся — за них возьмутся снова.
@@ -272,5 +276,33 @@ impl Known {
             }
             !again
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::works::{Afresh, of_project::two_turns};
+    use crate::{engine::cache_care::CacheCare, test_support::TempDir};
+
+    /// Опоздавший со своим прежним проектом не стирает ни просьб нового, ни его готового.
+    #[test]
+    fn a_late_round_about_the_former_project_forgets_nothing() {
+        let (former, newer) = two_turns();
+        let folder = TempDir::new("clean-voices-late");
+        let care = CacheCare::of(folder.path().join("cache"));
+        let voices = CleanVoices::new(CacheShelf::new(&care, Afresh::default()));
+        let voice = Voice {
+            source: folder.file("voice.wav"),
+            channels: 2,
+            revision: 0,
+        };
+        let asked = Asked::from([(voice, HashSet::new())]);
+        voices.turn_to(newer, asked);
+        voices.turn_to(former, Asked::default());
+        voices.opens(former);
+        let known = voices.known();
+        assert!(known.project.is(newer));
+        assert_eq!(known.asked.len(), 1);
     }
 }

@@ -105,6 +105,16 @@ impl ExportSettings {
 }
 
 impl Container {
+    /// Не берёт кодек, хотя FFmpeg за это ручается: в таблице контейнера кодек есть, а на заголовке писатель отказывает (`mov_init`).
+    pub(crate) const fn refuses(self, codec: ffi::AVCodecID) -> bool {
+        use ffi::AVCodecID::{AV_CODEC_ID_AV1, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9};
+        match self {
+            Self::Mov => matches!(codec, AV_CODEC_ID_AV1 | AV_CODEC_ID_VP9 | AV_CODEC_ID_VP8),
+            Self::Mp4 => matches!(codec, AV_CODEC_ID_VP8),
+            Self::Mkv => false,
+        }
+    }
+
     /// Хранит ли он заголовок кодека отдельно от кадров.
     pub(crate) fn needs_global_header(self) -> bool {
         let Ok(name) = std::ffi::CString::new(self.muxer()) else {
@@ -216,6 +226,17 @@ enum Coder {
 }
 
 impl ExportCoder {
+    /// Всё, что об экспорте видно без видеокарты: годятся ли настройки и можно ли писать на это место. Зовут раньше всего
+    /// долгого и раньше [`Self::open`]: ждать ради ответа о файле незачем, и ответ должен быть о файле, а не о карте. Отказ
+    /// журнал получает так же, как отказ кодера.
+    pub fn check_destination(errand: &ExportErrand, settings: &ExportSettings) -> Result<()> {
+        // Настоящий черновик, тут же убранный: так видно и занятое место, и пропавшую, подменённую или закрытую для записи
+        // папку — ровно то, на чём отказала бы сама запись.
+        let checked = valid_settings(settings)
+            .and_then(|()| UnfinishedFile::on(&settings.path, &settings.publishing).map(drop));
+        checked.inspect_err(|error| ExportStory::never_began(errand, error))
+    }
+
     /// Не открылся — журнал узнаёт и об этом: дальше экспорт не пойдёт.
     pub fn open(errand: &ExportErrand, settings: &ExportSettings) -> Result<Self> {
         let opened = valid_settings(settings).and_then(|()| {

@@ -506,6 +506,33 @@ impl<'a> KnobOwner<'a> {
         matches!(self, Self::Outside { .. } | Self::Paint { .. })
     }
 
+    /// Имена языка, которыми правят эти ручки. У ручки с ключами двигают ключ, а предложенный эффект первая же правка кладёт на клип.
+    pub(super) fn leads_to(self) -> &'static [&'static str] {
+        match self {
+            Self::Clip { .. } => &["effect.set", "key.set"],
+            Self::Cut(_) => &["transition.set_kind"],
+            Self::Edge { .. } => &["motion.change"],
+            // Нескольким клипам сразу она достаётся общей.
+            Self::Offered { clips, .. } if !clips.is_single() => {
+                &["effect.set", "effect.add_shared"]
+            }
+            Self::Offered { .. } => &["effect.set", "effect.add"],
+            Self::Shape { .. } => &["shape.set", "key.set"],
+            Self::Paint { .. } => &["graphic.repaint", "key.set"],
+            Self::Outside { .. } => &["outside.set", "key.set"],
+            Self::Pins { .. } => &["pin.set", "key.set"],
+            // «Вдоль фигуры» сразу берёт ближнюю фигуру.
+            Self::Copies {
+                part: CopiesPart::Arrange,
+                ..
+            } => &["copies.set", "copies.set_guide", "key.set"],
+            Self::Copies { .. } | Self::Zone { .. } => &["copies.set", "key.set"],
+            Self::Particles { .. } | Self::Force { .. } => &["particles.set", "key.set"],
+            Self::Instrument { .. } => &["instrument.set", "key.set"],
+            Self::Physics { .. } => &["physics.set", "key.set"],
+        }
+    }
+
     /// Правка одной ручки. `None` — такой ручки нет.
     pub(super) fn set(self, key: Id, value: KnobValue) -> Option<EditorCommand> {
         match self {

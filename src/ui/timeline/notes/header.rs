@@ -1,5 +1,6 @@
 //! Заголовок сетки нот: раскрытие, имя и длина узора, тоника и лад, темп и размер, шаг, октава, сила выбранных нот.
 use super::{Score, TimelineAction, command};
+use crate::widgets::deed;
 use crate::{
     editor::{EditorAction, EditorCommand},
     model::{
@@ -53,12 +54,14 @@ pub(super) fn show(
     overflow_bar(&mut tools, "note-tools", place.size(), |row| {
         row.with_layout(Layout::left_to_right(Align::Center), |row| {
             row.spacing_mut().item_spacing.x = 8.0;
-            if pattern_name(row, score, actions) {
+            if deed::leading(row, &["pattern.rename"], |row| {
+                pattern_name(row, score, actions)
+            }) {
                 state.notify(notices::NAME_CHANGED_WHILE_TYPED);
             }
-            key(row, score, actions);
-            tempo(row, score, actions);
-            meter(row, score, actions);
+            deed::leading(row, &["music.set_key"], |row| key(row, score, actions));
+            deed::leading(row, &["music.set_tempo"], |row| tempo(row, score, actions));
+            deed::leading(row, &["music.set_meter"], |row| meter(row, score, actions));
             let choices = &mut state.timeline.notes.choices;
             let size = Vec2::new(GRID_WIDTH, place.height());
             row.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |cell| {
@@ -74,7 +77,9 @@ pub(super) fn show(
                 let hint = "Click to add, drag to make longer";
                 row.colored_label(score.config.theme.text_secondary, hint);
             } else {
-                strength(row, state, score, actions);
+                deed::leading(row, &["pattern.edit_notes"], |row| {
+                    strength(row, state, score, actions)
+                });
             }
         });
     });
@@ -120,7 +125,9 @@ fn pattern_name(row: &mut Ui, score: &Score<'_>, actions: &mut Vec<TimelineActio
     };
     let availability = score.availability();
     let renamed = editable_name(row, &spec, availability, score.config, |menu| {
-        pattern_length(menu, score, pattern.length, actions);
+        deed::leading(menu, &["pattern.set_length"], |menu| {
+            pattern_length(menu, score, pattern.length, actions)
+        });
     });
     match renamed {
         NameEdit::Renamed(name) => {

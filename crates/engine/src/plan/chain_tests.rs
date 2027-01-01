@@ -68,7 +68,7 @@ fn a_thousand_plates_reach_the_frame() {
 fn the_print_of_a_chain_grows_evenly_and_notices_an_edit() {
     let words = |length| {
         let plan = PlaybackPlan::snapshot(&opened(length)).unwrap();
-        describe_together(Repeats::Numbered, || format!("{plan:?}").len())
+        describe_together(|| format!("{plan:?}").len())
     };
     let (hundred, two_hundred) = (words(100), words(200));
     assert!(two_hundred < hundred * 5 / 2, "{hundred} и {two_hundred}");

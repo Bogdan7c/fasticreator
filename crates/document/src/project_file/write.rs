@@ -325,6 +325,7 @@ fn clip_blur_file(blur: ClipBlur) -> Option<ClipBlurFile> {
 
 // Описываем медиаисточник.
 fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
+    let [content, first_content] = source.known_content().written();
     // Собираем описание источника.
     SourceFile {
         // Устойчивый идентификатор источника.
@@ -363,11 +364,8 @@ fn source_file(source: &crate::model::media::MediaSource) -> SourceFile {
             .collect(),
         // Путь к файлу материала, если он записан в документе.
         path: source.asset_path().map(str::to_string),
-        content: source.content_mark().map(|mark| mark.to_string()),
-        first_content: source
-            .first_content_mark()
-            .filter(|first| Some(*first) != source.content_mark())
-            .map(|mark| mark.to_string()),
+        content,
+        first_content,
     }
 }
 
@@ -753,7 +751,7 @@ mod tests {
                 // Путь к файлу материала.
                 corrections: Default::default(),
                 asset_path: Some("/media/clip.mp4".to_string()),
-                content: [None; 2],
+                content: Default::default(),
             }],
             montage: MontageRestore {
                 tracks: vec![TrackRestore {

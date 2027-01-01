@@ -43,6 +43,7 @@ pub(super) fn switched(clip: &Clip, is_on: bool) -> ClipEnds {
 fn marks<'a>(ui: &Ui, context: &LaneContext<'a>) -> Option<EndMarks<'a>> {
     let clip = context.clip;
     Some(EndMarks {
+        leads_to: "clip.set_ends",
         id: ui.make_persistent_id(("clip-end-mark", clip.id().value())),
         frame: context.frame,
         view: context.view,

@@ -5,6 +5,7 @@ use super::{
     selection_view::InspectorSelection,
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, PhysicsEdit},
@@ -83,26 +84,30 @@ pub(super) fn show_ends(
             });
             edits.commands.push(EditorCommand::Group(parts.collect()));
         };
-        combo_row(ui, config, label, shown, availability, |menu| {
-            let is_nailed = !is_loose && grip.is_none();
-            if menu_marked_row(menu, NAILED, is_nailed, config).clicked() && !is_nailed {
-                push(false, None);
-            }
-            if link == LinkKind::Rope
-                && menu_marked_row(menu, LOOSE, is_loose, config).clicked()
-                && !is_loose
-            {
-                push(true, None);
-            }
-            for holder in &holders {
-                // Клипы с одинаковыми именами не должны нажиматься вместе.
-                menu.push_id(("holds", holder.id()), |menu| {
-                    let is_own = !is_loose && is_held_by(grip, holder.id());
-                    if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
-                        push(false, Some(holder));
-                    }
-                });
-            }
+        deed::leading(ui, &["physics.grip", "physics.set"], |ui| {
+            combo_row(ui, config, label, shown, availability, |menu| {
+                let is_nailed = !is_loose && grip.is_none();
+                if menu_marked_row(menu, NAILED, is_nailed, config).clicked() && !is_nailed {
+                    push(false, None);
+                }
+                if link == LinkKind::Rope
+                    && menu_marked_row(menu, LOOSE, is_loose, config).clicked()
+                    && !is_loose
+                {
+                    push(true, None);
+                }
+                for holder in &holders {
+                    // Клипы с одинаковыми именами не должны нажиматься вместе.
+                    menu.push_id(("holds", holder.id()), |menu| {
+                        let is_own = !is_loose && is_held_by(grip, holder.id());
+                        if menu_marked_row(menu, holder.title(), is_own, config).clicked()
+                            && !is_own
+                        {
+                            push(false, Some(holder));
+                        }
+                    });
+                }
+            })
         });
     }
     if physics.grips().iter().all(Option::is_none) {
@@ -146,16 +151,18 @@ pub(super) fn show_joint(
     availability: Availability,
     edits: &mut Edits,
 ) {
-    combo_row(ui, config, "Kind", joint.label(), availability, |menu| {
-        for offered in JointKind::ALL {
-            let row = menu_marked_row(menu, offered.label(), offered == joint, config);
-            if row.clicked() && offered != joint {
-                edits.commands.push(EditorCommand::EditPhysics {
-                    clip: clip.id(),
-                    edit: PhysicsEdit::Joint(offered),
-                });
+    deed::leading(ui, &["physics.set_joint"], |ui| {
+        combo_row(ui, config, "Kind", joint.label(), availability, |menu| {
+            for offered in JointKind::ALL {
+                let row = menu_marked_row(menu, offered.label(), offered == joint, config);
+                if row.clicked() && offered != joint {
+                    edits.commands.push(EditorCommand::EditPhysics {
+                        clip: clip.id(),
+                        edit: PhysicsEdit::Joint(offered),
+                    });
+                }
             }
-        }
+        })
     });
     if selection.single_clip().is_none() {
         return;
@@ -174,35 +181,40 @@ pub(super) fn show_joint(
         });
     };
     let shown = name_of(document, one.as_ref()).unwrap_or(UNDER_IT);
-    combo_row(ui, config, "Holds", shown, availability, |menu| {
-        if menu_marked_row(menu, UNDER_IT, one.is_none(), config).clicked() && one.is_some() {
-            fasten([None, None]);
-        }
-        for holder in &holders {
-            menu.push_id(("holds", holder.id()), |menu| {
-                let is_own = held[0] == Some(holder.id());
-                if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
-                    let other = held[1].filter(|other| *other != holder.id());
-                    fasten([Some(holder.id()), other]);
-                }
-            });
-        }
+    deed::leading(ui, &["physics.fasten"], |ui| {
+        combo_row(ui, config, "Holds", shown, availability, |menu| {
+            if menu_marked_row(menu, UNDER_IT, one.is_none(), config).clicked() && one.is_some() {
+                fasten([None, None]);
+            }
+            for holder in &holders {
+                menu.push_id(("holds", holder.id()), |menu| {
+                    let is_own = held[0] == Some(holder.id());
+                    if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
+                        let other = held[1].filter(|other| *other != holder.id());
+                        fasten([Some(holder.id()), other]);
+                    }
+                });
+            }
+        })
     });
     if one.is_none() {
         return;
     }
     let shown = name_of(document, other.as_ref()).unwrap_or(PICTURE);
-    combo_row(ui, config, "Fixed to", shown, availability, |menu| {
-        if menu_marked_row(menu, PICTURE, other.is_none(), config).clicked() && other.is_some() {
-            fasten([held[0], None]);
-        }
-        for holder in holders.iter().filter(|holder| held[0] != Some(holder.id())) {
-            menu.push_id(("fixed", holder.id()), |menu| {
-                let is_own = held[1] == Some(holder.id());
-                if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
-                    fasten([held[0], Some(holder.id())]);
-                }
-            });
-        }
+    deed::leading(ui, &["physics.fasten"], |ui| {
+        combo_row(ui, config, "Fixed to", shown, availability, |menu| {
+            if menu_marked_row(menu, PICTURE, other.is_none(), config).clicked() && other.is_some()
+            {
+                fasten([held[0], None]);
+            }
+            for holder in holders.iter().filter(|holder| held[0] != Some(holder.id())) {
+                menu.push_id(("fixed", holder.id()), |menu| {
+                    let is_own = held[1] == Some(holder.id());
+                    if menu_marked_row(menu, holder.title(), is_own, config).clicked() && !is_own {
+                        fasten([held[0], Some(holder.id())]);
+                    }
+                });
+            }
+        })
     });
 }

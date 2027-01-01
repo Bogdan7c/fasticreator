@@ -53,11 +53,22 @@ pub enum FrameFill {
     Smooth,
 }
 
+essence::essence! {
+    enum FrameFill { Repeat, Blend, Smooth }
+}
+
 /// Как показывать и озвучивать клип, у которого скорость не обычная.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SpeedRendering {
     pub pitch: SoundPitch,
     pub frames: FrameFill,
+}
+
+essence::essence! {
+    struct SpeedRendering { frames }
+    apart {
+        pitch: "это звук",
+    }
 }
 
 inherits!(SpeedRendering { pitch, frames; });
@@ -69,6 +80,10 @@ pub struct SpeedRamp {
     pub before: Time,
     pub after: Time,
     pub easing: Easing,
+}
+
+essence::essence! {
+    struct SpeedRamp { before, after, easing }
 }
 
 impl Default for SpeedRamp {
@@ -91,6 +106,10 @@ pub struct SpeedPoint {
     pub ramp: SpeedRamp,
 }
 
+essence::essence! {
+    struct SpeedPoint { at, speed, ramp }
+}
+
 /// Отрезок постоянной скорости: от `source` до начала следующего.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Step {
@@ -107,6 +126,13 @@ pub struct SpeedCurve {
     points: Vec<SpeedPoint>,
     /// Посчитано из полей выше; пусто при постоянной скорости.
     steps: Arc<[Step]>,
+}
+
+essence::essence! {
+    struct SpeedCurve { first, points }
+    apart {
+        steps: "следует из точек",
+    }
 }
 
 /// Сотни ступеней в сообщении об ошибке закрыли бы её саму.

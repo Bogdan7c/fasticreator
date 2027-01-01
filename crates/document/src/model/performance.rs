@@ -27,6 +27,10 @@ pub enum Repeats {
     Round,
 }
 
+essence::essence! {
+    enum Repeats { Once, Round }
+}
+
 /// Удары, на каждый из которых инструмент отвечает.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hits {
@@ -36,6 +40,10 @@ pub struct Hits {
     pub pitch: Option<f32>,
     /// Сколько держать ноту после удара. Колоколу и барабану это безразлично.
     pub length: Anchor,
+}
+
+essence::essence! {
+    struct Hits { of, pitch, length }
 }
 
 impl Hits {
@@ -61,6 +69,10 @@ pub enum Plays {
     Hits(Hits),
 }
 
+essence::essence! {
+    enum Plays { Pattern { pattern, repeats }, Hits(part) }
+}
+
 #[derive(Debug, Clone)]
 pub struct Performance {
     instrument: InstrumentId,
@@ -71,6 +83,10 @@ pub struct Performance {
     keyframes: KnobKeyframes,
     /// Инструмент, каким его нашёл проект.
     found: Option<Arc<Instrument>>,
+}
+
+essence::essence! {
+    struct Performance { instrument, plays, resting, keyframes, found }
 }
 
 /// Одинаковы просьбы. Каким нашли инструмент, решает [`Performance::sounds_like`].

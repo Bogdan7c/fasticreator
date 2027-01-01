@@ -17,6 +17,7 @@ mod path;
 mod repair;
 mod surface;
 
+use crate::file_stamp::ContentMark;
 use crate::model::inherit::{Inherit, Way, pick_each};
 pub use fit::{FitEdit, FitKey, SurfaceFit};
 pub use follow::{Carry, Follow, USUAL_SMOOTHING, WatchedSight, WhenHidden};
@@ -44,12 +45,20 @@ pub struct Pose {
     pub rotation: f32,
 }
 
+essence::essence! {
+    struct Pose { place, scale, rotation }
+}
+
 /// Рамка, которой обвели предмет. Единица — ширина картинки, ноль — её середина.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Outline {
     pub center: MaskVector,
     pub size: MaskVector,
     pub rotation: f32,
+}
+
+essence::essence! {
+    struct Outline { center, size, rotation }
 }
 
 impl Outline {
@@ -78,9 +87,20 @@ pub struct ObjectSpec {
     /// Кадры файла, которые человек поправил или проверил сам, по порядку. Новый поиск дальше
     /// такого кадра не идёт, и плохим местом он больше не считается.
     pub checked: Vec<Time>,
+    /// По какому содержимому файла найден путь. Ставит его документ, когда предмет добавляют и когда ищут заново целиком.
+    pub made_from: Option<ContentMark>,
 }
 
-compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked; });
+essence::essence! {
+    struct ObjectSpec { source, drawn_at, outline, surface, path }
+    apart {
+        name: "подпись человека",
+        checked: "что человек уже посмотрел",
+        made_from: "память о том, по какому содержимому посчитано",
+    }
+}
+
+compares!(ObjectSpec { name, source, drawn_at, outline, surface, path, checked, made_from; });
 
 impl ObjectSpec {
     /// Углы ставят на показанном кадре, а не между кадрами: повторная правка того же кадра меняет
@@ -100,6 +120,10 @@ impl ObjectSpec {
 pub struct TrackedObject {
     id: ObjectId,
     spec: ObjectSpec,
+}
+
+essence::essence! {
+    struct TrackedObject { id, spec }
 }
 
 impl Compare for TrackedObject {
@@ -149,6 +173,10 @@ impl TrackedObject {
 
     pub const fn path(&self) -> &MotionPath {
         &self.spec.path
+    }
+
+    pub const fn made_from(&self) -> Option<ContentMark> {
+        self.spec.made_from
     }
 }
 

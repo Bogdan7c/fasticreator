@@ -19,6 +19,10 @@ pub struct FormulaLink {
     pub pieces: Vec<KnobAddress>,
 }
 
+essence::essence! {
+    struct FormulaLink { name, kind, pieces }
+}
+
 /// Движение ручки, каким оно было до запекания формулы.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeptMotion {
@@ -26,11 +30,19 @@ pub struct KeptMotion {
     pub keys: KeptKeys,
 }
 
+essence::essence! {
+    struct KeptMotion { own, keys }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeptKeys {
     Knob(KeyframeTrack<KnobValue>),
     /// У места клипа ключи свои: в них есть изгиб пути.
     Path(KeyframeTrack<PathPoint>),
+}
+
+essence::essence! {
+    enum KeptKeys { Knob(part), Path(part) }
 }
 
 /// Одно из чисел, которые спрашивает формула копии.
@@ -78,6 +90,13 @@ pub struct LeadFormula {
     before: Option<Arc<KeptMotion>>,
     /// Собирается из остального и в документ не входит.
     made: Result<Arc<Formula>, Mistake>,
+}
+
+essence::essence! {
+    struct LeadFormula { text, version, seed, gives, repeats, links, before }
+    apart {
+        made: "следует из текста и версии",
+    }
 }
 
 impl PartialEq for LeadFormula {

@@ -21,7 +21,7 @@ use crate::{
 use kernel::Opened;
 use lettering::Fonts;
 use protocol::{Capability, CapabilityKind, Value};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 /// Ключ запуска, которым программа печатает это описание. Нужен сборке репозитория, а не человеку, поэтому в справке его нет.
 pub const FLAG: &str = "--describe-program";
@@ -81,7 +81,7 @@ fn program_capabilities() -> anyhow::Result<Vec<Capability>> {
             ShelfPlaces::default(),
             Fonts::shared().clone(),
         )),
-        WindowPort::new(Arc::default(), errands),
+        WindowPort::new(Arc::default(), errands, Box::new(Duration::default)),
         ScreenPort::new(Arc::default()),
     );
     let host = crate::session::start(

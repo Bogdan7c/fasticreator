@@ -6,6 +6,7 @@
 // Импортируем геометрию, painter и lifecycle pointer-жеста из egui.
 use crate::model::knowledge::KnownProject;
 use crate::widgets::clicks::is_double_click;
+use crate::widgets::deed::{self, LeadsTo as _};
 use egui::{
     Align2, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
     WidgetInfo, WidgetType,
@@ -286,29 +287,52 @@ pub(super) fn show(
     // Список действий сразу пригоден владельцу `EditorApp::apply_actions`.
     let mut actions = Vec::new();
     // Плитку несут над картинкой: ручки и рамки под ней только мешали бы.
-    if aim_canvas::show(ui, &placement, viewport, state, document, config) {
+    if deed::leading(ui, &["tracking.object.search", "tracking.follow"], |ui| {
+        aim_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         return actions;
     }
     // Открытая маска забирает просмотр себе: её ручки и рамка клипа мешали бы друг другу.
-    if let Some(actions) = mask_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(
+        ui,
+        &[
+            "mask.set",
+            "mask.reshape",
+            "mask.edit_points",
+            "mask.add",
+            "mask.remove",
+            "key.set",
+        ],
+        |ui| mask_canvas::show(ui, &placement, viewport, state, document, config),
+    ) {
         // Печатать под ручками маски негде, а недопечатанный титр остался бы без анимации.
         state.title_tool.finish_writing();
         return actions;
     }
-    if let Some(actions) = pins_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(ui, &["pin.set", "pin.add", "key.set"], |ui| {
+        pins_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         state.title_tool.finish_writing();
         return actions;
     }
-    if let Some(actions) = track_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(ui, &["tracking.edit_surface", "tracking.mend"], |ui| {
+        track_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         return actions;
     }
-    if let Some(actions) = color_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(ui, &["effect.set", "effect.add", "key.set"], |ui| {
+        color_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         return actions;
     }
-    if let Some(actions) = draw_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(ui, &["clip.insert", "clip.connect"], |ui| {
+        draw_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         return actions;
     }
-    if let Some(actions) = title_canvas::show(ui, &placement, viewport, state, document, config) {
+    if let Some(actions) = deed::leading(ui, &["title.replace_text", "title.write"], |ui| {
+        title_canvas::show(ui, &placement, viewport, state, document, config)
+    }) {
         return actions;
     }
     let frame_area = placement.stage;
@@ -319,6 +343,7 @@ pub(super) fn show(
         Sense::drag(),
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Project frame"));
+    let response = response.leads_to(&["clip.set_look", "key.set", "path.set_point"]);
     // Двойной щелчок по титру — печатать прямо в кадре. Первые нажатия ещё двигают клип, но
     // без движения мыши правок от них нет.
     if response.contains_pointer()
@@ -379,9 +404,9 @@ pub(super) fn show(
     // Несовместимый, locked, hidden или неактивный в playhead клип не получает ни hit-test, ни capture.
     let Some(target) = target else {
         pick_canvas::show(ui, &response, &picking, None, state);
-        actions.extend(ripple_canvas::show_on_layer(
-            ui, &picking, frame_area, state,
-        ));
+        actions.extend(deed::leading(ui, &["effect.set", "key.set"], |ui| {
+            ripple_canvas::show_on_layer(ui, &picking, frame_area, state)
+        }));
         return actions;
     };
     let sights = document.sights_of(target.clip.id(), document.knowledge());
@@ -452,17 +477,52 @@ pub(super) fn show(
         if let Some(take) = state.recording.take() {
             path_canvas::show_trail(&stage, &take.trail);
         }
-        actions.extend(path_canvas::show(ui, &stage, state));
+        actions.extend(deed::leading(
+            ui,
+            &[
+                "path.set_point",
+                "path.pull",
+                "path.shift",
+                "path.mark",
+                "key.set_easing",
+            ],
+            |ui| path_canvas::show(ui, &stage, state),
+        ));
         // Края одной картинки посреди стены ни к чему не относятся: её размер меняют в инспекторе.
         if wall.is_none() {
-            actions.extend(shape_canvas::show(ui, &stage, state));
-            actions.extend(title_sides::show(ui, &stage, state));
+            actions.extend(deed::leading(
+                ui,
+                &["shape.set_frame", "shape.set", "key.set"],
+                |ui| shape_canvas::show(ui, &stage, state),
+            ));
+            actions.extend(deed::leading(
+                ui,
+                &["title.set_overflow", "title.set"],
+                |ui| title_sides::show(ui, &stage, state),
+            ));
         }
-        actions.extend(pivot_canvas::show(ui, &stage, state));
-        actions.extend(zones_canvas::show(ui, &stage, state));
-        actions.extend(ripple_canvas::show(ui, &stage, state));
-        actions.extend(particles_canvas::show(ui, &stage, state));
-        actions.extend(physics_canvas::show(ui, &stage, state));
+        actions.extend(deed::leading(ui, &["clip.set_pivot"], |ui| {
+            pivot_canvas::show(ui, &stage, state)
+        }));
+        actions.extend(deed::leading(ui, &["copies.set", "key.set"], |ui| {
+            zones_canvas::show(ui, &stage, state)
+        }));
+        actions.extend(deed::leading(ui, &["effect.set", "key.set"], |ui| {
+            ripple_canvas::show(ui, &stage, state)
+        }));
+        actions.extend(deed::leading(ui, &["particles.set", "key.set"], |ui| {
+            particles_canvas::show(ui, &stage, state)
+        }));
+        actions.extend(deed::leading(
+            ui,
+            &[
+                "physics.set",
+                "physics.grip",
+                "physics.toggle_name",
+                "key.set",
+            ],
+            |ui| physics_canvas::show(ui, &stage, state),
+        ));
     }
     // Этот интерактивный rect держит pointer capture на всё время drag, даже когда курсор вышел за handle.
     // Показать курсор только для допустимого действия; клик мимо handles и тела не создаёт transform.
@@ -580,7 +640,10 @@ fn show_crop_controls(
             let Some(clip) = croppable else {
                 return;
             };
-            if overlay_button(ui, last, "Crop", "Enter crop mode", false, config).clicked() {
+            if overlay_button(ui, last, "Crop", "Enter crop mode", false, config)
+                .leads_to(&["clip.set_look"])
+                .clicked()
+            {
                 // Режим UI меняется сразу, transaction начнёт action owner после текущего frame.
                 state.canvas.enter_crop_mode(clip);
                 actions.push(EditorAction::BeginGesture);
@@ -591,7 +654,10 @@ fn show_crop_controls(
                 state.canvas.finish_crop_mode();
                 actions.push(EditorAction::CancelGesture);
             }
-            if overlay_button(ui, last, "Apply", "Apply crop", true, config).clicked() {
+            if overlay_button(ui, last, "Apply", "Apply crop", true, config)
+                .leads_to(&["clip.set_look"])
+                .clicked()
+            {
                 state.canvas.finish_crop_mode();
                 actions.push(EditorAction::CommitGesture);
             }

@@ -17,6 +17,8 @@ const SHARED: i128 = BEAT_PLACES as i128 * TEMPO_FRACTION;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Beat(i64);
 
+essence::essence! { struct Beat(own) }
+
 impl Beat {
     pub const ZERO: Self = Self(0);
 
@@ -258,6 +260,10 @@ impl Stretch {
 pub enum Anchor {
     Time(ProjectTime),
     Beat(Beat),
+}
+
+essence::essence! {
+    enum Anchor { Time(part), Beat(part) }
 }
 
 impl Anchor {

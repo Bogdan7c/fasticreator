@@ -5,6 +5,7 @@ use crate::theme::fonts;
 use crate::theme::shape::{ICON_BUTTON, SMALL_RADIUS, icon_in};
 use crate::widgets::chrome::{draw_focus_ring, report_button_accessibility};
 use crate::widgets::control::{Availability, ControlState, ControlStyle, Selection};
+use crate::widgets::deed::LeadsTo as _;
 use crate::widgets::timeline_icons::{TimelineIconKind, draw_timeline_icon};
 use egui::{Align2, Painter, Pos2, Rect, Sense, Ui, Vec2};
 
@@ -41,7 +42,10 @@ pub(super) fn record_button(ui: &mut Ui, voice: Option<&VoiceView>, config: &App
     };
     draw_focus_ring(ui, rect, radius, state, config);
     report_button_accessibility(&response, Availability::enabled(), label);
-    response.on_hover_text(format!("{label} (R)")).clicked()
+    response
+        .leads_to(&["voice.record", "voice.stop", "voice.add_take"])
+        .on_hover_text(format!("{label} (R)"))
+        .clicked()
 }
 
 /// Отсчёт посередине `stage` или плашка у его верхнего края.

@@ -550,6 +550,12 @@ fn services() -> Vec<Act> {
             ..PLAIN
         },
         Act {
+            name: "tracking.object.track_again",
+            input: |_, scene| json!({ "object": scene.film.car }),
+            apart: NO_CARD,
+            ..PLAIN
+        },
+        Act {
             name: "tracking.surface.cover",
             first: |speaker, scene| {
                 let place =

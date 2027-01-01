@@ -8,5 +8,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[dependencies]
+# Что из профилей и таблиц цвета входит в отпечаток посчитанной физики.
+essence = { path = "../essence" }
+
 [lints]
 workspace = true

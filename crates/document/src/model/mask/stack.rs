@@ -16,6 +16,10 @@ pub struct MaskStack {
     masks: Vec<Mask>,
 }
 
+essence::essence! {
+    struct MaskStack { masks }
+}
+
 impl Inherit for MaskStack {
     fn inherited(&self, then: &Self, now: &Self, way: Way) -> Self {
         let lists = [self, then, now].map(|stack| stack.masks.as_slice());

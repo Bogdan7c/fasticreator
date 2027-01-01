@@ -22,11 +22,22 @@ use std::time::{Duration, Instant};
 const UNNOTICED: Duration = Duration::from_millis(200);
 
 impl EditorApp {
-    /// Кнопка записи: начинает, а повторное нажатие заканчивает. Во время отсчёта — отменяет.
+    /// Кнопка записи: начинает, а повторное нажатие заканчивает. Во время отсчёта — отменяет, и просьбу программы, которая ещё ждёт, тоже.
     pub(super) fn toggle_voice_recording(&mut self) {
+        if self.cancel_asked_voice() {
+            return;
+        }
         match &self.voice {
-            None => self.start_voice_recording(StartedBy::Person),
-            Some(_) => self.wind_up_voice_recording(),
+            None => {
+                #[cfg(test)]
+                super::reached::note("voice.record");
+                self.start_voice_recording(StartedBy::Person);
+            }
+            Some(_) => {
+                #[cfg(test)]
+                super::reached::note("voice.stop");
+                self.wind_up_voice_recording();
+            }
         }
     }
 
@@ -90,6 +101,9 @@ impl EditorApp {
     /// Заканчивает запись, а во время отсчёта отменяет её.
     pub(super) fn wind_up_voice_recording(&mut self) {
         match &self.voice {
+            None => {
+                self.cancel_asked_voice();
+            }
             Some(voice) if voice.is_rolling() => self.finish_voice_recording(),
             Some(voice) if !voice.is_finishing() => self.cancel_voice_recording(),
             _ => {}
@@ -117,7 +131,9 @@ impl EditorApp {
 
     fn keep_voice_take(&mut self, until: Instant) {
         match &self.voice {
-            None => {}
+            None => {
+                self.cancel_asked_voice();
+            }
             Some(voice) if voice.is_rolling() || voice.is_finishing() => {
                 self.place_voice_now(until);
             }
@@ -127,6 +143,8 @@ impl EditorApp {
 
     /// То же, когда окно закрывает система. Отсчёт человек не отменял, и на нём могли уже говорить: файл остаётся на диске.
     pub(super) fn keep_voice_at_the_end(&mut self) {
+        // Микрофон ещё не включали: сохранять нечего.
+        self.cancel_asked_voice();
         let is_counting = |voice: &mut VoiceRecording| !voice.is_rolling() && !voice.is_finishing();
         let asked = self.turn_of_request();
         let Some(mut voice) = self.voice.take_if(is_counting) else {
@@ -178,7 +196,8 @@ impl EditorApp {
 
     /// Команда проигрывания во время записи её заканчивает. Отвечает, выполнена ли уже команда.
     pub(super) fn voice_takes_over(&mut self, action: TransportAction) -> bool {
-        if self.voice.is_none() || changes_view_only(action) {
+        let is_voice_free = self.voice.is_none() && self.asked_voice.is_none();
+        if is_voice_free || changes_view_only(action) {
             return false;
         }
         self.wind_up_voice_recording();
@@ -249,7 +268,8 @@ impl EditorApp {
 
     fn advance_voice(&mut self, context: &Context) {
         // Окно с вопросом забирает клавиши и закрывает кнопку: запись под ним было бы не остановить.
-        if self.voice.is_some() && self.modal_blocks_editor_input() {
+        let is_voice_busy = self.voice.is_some() || self.asked_voice.is_some();
+        if is_voice_busy && self.modal_blocks_editor_input() {
             self.wind_up_voice_recording();
         }
         let asked = self.turn_of_request();

@@ -26,6 +26,10 @@ pub enum SteadyMode {
     Object(ObjectId),
 }
 
+essence::essence! {
+    enum SteadyMode { Smooth, Tripod, Object(part) }
+}
+
 /// Чем закрыть края, которые открывает поправка.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EdgeCover {
@@ -36,12 +40,20 @@ pub enum EdgeCover {
     Zoom,
 }
 
+essence::essence! {
+    enum EdgeCover { Neighbors, Zoom }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Steadiness {
     mode: SteadyMode,
     strength: f32,
     most_zoom: f32,
     edges: EdgeCover,
+}
+
+essence::essence! {
+    struct Steadiness { mode, strength, most_zoom, edges }
 }
 
 inherits!(Steadiness { mode, strength, most_zoom, edges; });
@@ -118,9 +130,13 @@ pub struct SteadyOrder {
     pub span: TimeSpan,
 }
 
+essence::essence! {
+    struct SteadyOrder { source, steadiness, span }
+}
+
 /// Куда выправленный кадр сдвинул точки снятого. Единица — ширина картинки, ноль — её середина;
 /// время — время файла. Тот, кто ответ посчитал, узнаёт в нём свой (`Any`): документу о движке знать незачем.
-pub trait SteadyPath: Any + std::fmt::Debug + Send + Sync {
+pub trait SteadyPath: Any + std::fmt::Debug + essence::Essence + Send + Sync {
     /// Где теперь точка снятого кадра.
     fn place(&self, moment: Time, point: MaskVector) -> MaskVector;
     /// Какая точка снятого кадра теперь здесь.
@@ -137,6 +153,8 @@ pub trait SteadyPath: Any + std::fmt::Debug + Send + Sync {
 /// Готовый ответ. Копия дешёвая, а равны только копии одного и того же.
 #[derive(Debug, Clone)]
 pub struct SteadyPicture(Arc<dyn SteadyPath>);
+
+essence::essence! { struct SteadyPicture(path) }
 
 impl SteadyPicture {
     pub fn new(path: Arc<dyn SteadyPath>) -> Self {

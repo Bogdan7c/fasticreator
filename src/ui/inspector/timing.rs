@@ -16,6 +16,7 @@ use crate::state::prepared::PreparedView;
 use crate::widgets::chrome::SliderScale;
 use crate::widgets::chrome::toggle_switch_with;
 use crate::widgets::control::{Availability, Selection};
+use crate::widgets::deed;
 use crate::widgets::segmented::{self, segmented};
 use egui::{Align, Layout, Ui, Vec2};
 
@@ -107,7 +108,9 @@ pub(super) fn show_speed(
         );
         return None;
     }
-    show_direction(ui, config, selection, availability, edits);
+    deed::leading(ui, &["clip.set_reversed"], |ui| {
+        show_direction(ui, config, selection, availability, edits)
+    });
     let row = number_row(
         ui,
         config,
@@ -129,7 +132,9 @@ pub(super) fn show_speed(
     if let Some(preset) = speed_presets::show(ui, config, availability) {
         edits.commands.extend(selection.apply_speed_preset(preset));
     }
-    show_frames(ui, config, selection, frames, availability, edits);
+    deed::leading(ui, &["clip.set_speed_rendering"], |ui| {
+        show_frames(ui, config, selection, frames, availability, edits)
+    });
     show_pitch(ui, config, selection, availability, edits);
     let multiplier = row.value?;
     selection.set_overall_speed(match row.edited_with {

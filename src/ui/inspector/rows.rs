@@ -29,6 +29,7 @@ use crate::widgets::control::{Availability, Selection};
 use crate::widgets::icons::IconKind;
 use crate::widgets::number_field::{NumberEdit, NumberField, NumberSpec, NumberValue};
 use crate::widgets::segmented::{self, segmented};
+use crate::widgets::spoken;
 use crate::workspace::scopes::ScopeKind;
 use egui::{
     Align, ComboBox, Label, Layout, Pos2, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2,
@@ -376,15 +377,17 @@ pub(super) fn combo_row(
         let width = (row.available_width() - RIGHT_MARGIN).max(0.0);
         // Длинное имя обрывается у правого края поля и не заходит на место ромба ключа.
         row.allocate_ui(Vec2::new(width, TALL_ROW_HEIGHT), |field| {
-            ComboBox::from_id_salt(label)
+            let list = ComboBox::from_id_salt(label)
                 .selected_text(shown)
                 .width(width)
                 .truncate()
-                .height(LIST_HEIGHT)
-                .show_ui(field, |list| {
+                .height(LIST_HEIGHT);
+            spoken::called(field, label, |field| {
+                list.show_ui(field, |list| {
                     list.spacing_mut().item_spacing.y = 2.0;
                     menu(list);
-                });
+                })
+            });
         });
     });
     Rect::from_min_size(line.response.rect.min, size)

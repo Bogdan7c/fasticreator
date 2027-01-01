@@ -15,6 +15,12 @@ use std::sync::Arc;
 #[derive(Debug)]
 struct Turned;
 
+impl essence::Essence for Turned {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.word("Turned");
+    }
+}
+
 const SHIFT: MaskVector = MaskVector::new(0.02, -0.01);
 const GROWTH: f32 = 1.5;
 
@@ -272,6 +278,12 @@ fn a_ready_answer_is_not_an_edit() {
 /// Камера дрожит, а стабилизация возвращает каждый кадр ровно на место.
 #[derive(Debug)]
 struct Unshaken;
+
+impl essence::Essence for Unshaken {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.word("Unshaken");
+    }
+}
 
 fn shake(at: Time) -> MaskVector {
     let is_even = (at.as_secs_f64() * 30.0).round() as i64 % 2 == 0;

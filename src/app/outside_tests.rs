@@ -92,7 +92,8 @@ impl Studio {
                 Role::TextInput | Role::MultilineTextInput
             )
         };
-        field.into_iter().find(is_field).unwrap().click();
+        // Так же подписано и имя самой графики, но оно выше вынесенного наружу.
+        field.into_iter().rfind(is_field).unwrap().click();
         self.window.settle();
         self.window
             .press(Modifiers::CTRL | Modifiers::COMMAND, Key::A);

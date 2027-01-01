@@ -10,6 +10,10 @@ pub struct MaskVector {
     pub y: f32,
 }
 
+essence::essence! {
+    struct MaskVector { x, y }
+}
+
 impl MaskVector {
     pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
 
@@ -69,6 +73,10 @@ pub struct ContourPoint {
     pub handle_out: MaskVector,
 }
 
+essence::essence! {
+    struct ContourPoint { position, handle_in, handle_out }
+}
+
 impl ContourPoint {
     pub const fn corner(position: MaskVector) -> Self {
         Self {
@@ -121,6 +129,10 @@ pub(crate) fn keeps_point(now: &[ContourPoint], was: &[ContourPoint], index: usi
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contour {
     points: Vec<ContourPoint>,
+}
+
+essence::essence! {
+    struct Contour { points }
 }
 
 impl Contour {

@@ -8,7 +8,7 @@ A program never changes the selection, the range, an open tool or the place (var
 ## Where
 - Words: `protocol::window` (`WindowState`, `PointAt`, `PointTarget`, `PlayerPlay`, `PlayerSeek`, `WindowBusy`), event `EventBody::WindowChanged`. SDK: `crates/client/src/window.rs`.
 - Port: `src/session/window` (`WindowPort` for the window, `NoWindow` for the service). `WindowDesk` holds the last picture; reading never waits for a frame and never wakes the window. The playhead between frames is counted from `Walk`.
-- Road of a wish: `WindowPort::perform` (the place the program saw goes into `Asker::place`) -> `Errands::ask_window` (queue, wake) -> `EditorApp::follow_door` -> `fulfil` (`src/app/window_desk/wishes.rs`) -> `tell_window_after` -> answer. The picture is put on the desk before the answer.
+- Road of a wish: `WindowPort::perform` (the place the program saw goes into `Asker::place`) -> `Errands::ask_window` (queue, wake) -> `EditorApp::follow_door` -> `fulfil` (`src/app/window_desk/wishes.rs`) -> `tell_window_after` -> answer. The picture is put on the desk before the answer. `voice.record` alone is answered later, by another frame: see `mem:voice-recording`.
 - Window side: `src/app/window_desk/`: `sight` (cheap picture and its translation), `busy`, `named` (where an object is), `playing`, `pointing`.
 - The port is the third program port: `ProgramPorts::of(settings).and(shelves).and(window)`, the same order in the service.
 - Notes and highlights: state `src/state/pointing.rs` (`PointingBoard`), the line in the status bar `src/ui/program_notes.rs`, dashed frames `src/ui/timeline/pointing_marks.rs`, sizes `LayoutConfig::pointing`.

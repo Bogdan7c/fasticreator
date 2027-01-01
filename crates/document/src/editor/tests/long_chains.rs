@@ -100,6 +100,8 @@ fn a_look_at_a_thousand_plates_is_compared_printed_and_let_go() {
     assert!(one == other);
     let told = format!("{one:?}");
     assert_eq!(told, format!("{other:?}"));
+    let words = essence::text_of(&one);
+    assert_eq!(words, essence::text_of(&other));
     let mut style = document.clip(clip_id(0)).unwrap().style().clone();
     style.pos_x += 1.0;
     let mut editor = Viewer::new(document);
@@ -113,9 +115,10 @@ fn a_look_at_a_thousand_plates_is_compared_printed_and_let_go() {
         "первая плашка уехала, и взгляд последней уже другой"
     );
     assert!(
-        told != format!("{moved:?}"),
-        "и расчёт физики по нему уже другой"
+        words != essence::text_of(&moved),
+        "и отпечаток падения тоже"
     );
+    assert!(told != format!("{moved:?}"), "и отпечаток картинки тоже");
 }
 
 /// План монтажа сверяют с прежним клип за клипом. Цепочка у них одна, и каждую плашку сверяют один раз, нашлась разница или нет.

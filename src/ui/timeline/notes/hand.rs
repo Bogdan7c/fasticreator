@@ -2,6 +2,7 @@
 //!
 //! Каждый кадр жеста считается от нажатия, а в истории остаётся одним шагом.
 use super::{Score, TimelineAction, command, paint, plot::Plot};
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     editor::EditorAction,
     model::{
@@ -41,6 +42,7 @@ pub(super) fn show(
         Sense::click_and_drag(),
     );
     empty.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Draw notes here"));
+    let empty = empty.leads_to(&["pattern.edit_notes"]);
     let known = score.document.patterns().get(score.pattern);
     let mut places = Vec::new();
     for played in plot.placing.played() {
@@ -143,6 +145,7 @@ fn take_note(
         let name = name_of(note.pitch.round() as i32, score.document.music().key);
         WidgetInfo::labeled(WidgetType::Button, true, format!("Note {name}"))
     });
+    let body = body.leads_to(&["pattern.edit_notes"]);
     // Край берут только у ноты, у которой есть и середина.
     let edge = score.config.layout.notes.edge.min(place.width() / 3.0);
     let edge = place.with_min_x(place.right() - edge);
@@ -200,7 +203,10 @@ fn take_note(
             0 | 1 => "Delete note",
             _ => "Delete selected notes",
         };
-        if menu_row(menu, label, config).clicked() {
+        if menu_row(menu, label, config)
+            .leads_to(&["pattern.edit_notes"])
+            .clicked()
+        {
             actions.push(command(score.edit(removing(state))));
         }
     });

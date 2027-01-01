@@ -2,11 +2,14 @@
 use super::{
     TrackRequest,
     creative::small_button,
+    former::former_path,
     network::{NetworkAnswer, network_rows},
     rows::{Edits, HeaderButton, TALL_ROW_HEIGHT, label_column, section_header_with},
     selection_view::InspectorSelection,
 };
 use crate::model::knowledge::KnownProject;
+use crate::widgets::deed;
+use crate::widgets::spoken;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -50,7 +53,9 @@ pub(super) fn show(
         icon: IconKind::Plus,
         label: "Track an object",
     };
-    let added = section_header_with(ui, config, "Tracks", Some(button), availability);
+    let added = deed::leading(ui, &["tracking.object.search"], |ui| {
+        section_header_with(ui, config, "Tracks", Some(button), availability)
+    });
     if added.is_some_and(|button| button.clicked()) {
         edits.track = Some(TrackRequest::Draw(TrackFor::Clip(clip.id())));
     }
@@ -89,7 +94,9 @@ pub(super) fn search_row(ui: &mut Ui, config: &AppConfig, search: &Search, edits
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
             let ready = Availability::enabled();
-            if small_button(end, IconKind::Close, "Stop tracking", ready, config) {
+            if deed::leading(end, &["tracking.object.search"], |end| {
+                small_button(end, IconKind::Close, "Stop tracking", ready, config)
+            }) {
                 edits.track = Some(TrackRequest::Cancel(search.number));
             }
             if search.stage == SearchStage::OtherVideo
@@ -127,15 +134,20 @@ fn object_row(
         }
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove track", availability, config) {
+            if deed::leading(end, &["tracking.remove"], |end| {
+                small_button(end, IconKind::Trash, "Remove track", availability, config)
+            }) {
                 let object = object.id();
                 push(edits, TrackingEdit::Remove { object });
             }
         });
     });
+    former_path(ui, config, panel, object.id(), availability, edits);
     if is_open {
         edits.in_sight.push(LastChoice::Tracked(object.id()));
-        name_row(ui, config, object, availability, edits);
+        deed::leading(ui, &["tracking.rename"], |ui| {
+            name_row(ui, config, object, availability, edits)
+        });
     }
 }
 
@@ -206,7 +218,7 @@ fn name_row(
         }
         let size = Vec2::new(row.available_width(), NAME_HEIGHT);
         let edit = TextEdit::singleline(&mut draft.text).vertical_align(Align::Center);
-        let field = row.add_sized(size, edit);
+        let field = spoken::called(row, "Name", |row| row.add_sized(size, edit));
         if field.has_focus() {
             row.data_mut(|kept| kept.insert_temp(NameDraft::id(), draft));
             return;

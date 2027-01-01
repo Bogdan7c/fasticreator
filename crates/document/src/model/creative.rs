@@ -83,6 +83,10 @@ pub enum EffectKind {
     Unknown(UnknownEffect),
 }
 
+essence::essence! {
+    enum EffectKind { Catalog(part), Lut(part), Unknown(part) }
+}
+
 /// То, что известно об отсутствующем эффекте. Появится он сам — появятся и его ручки.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnknownEffect {
@@ -91,6 +95,10 @@ pub struct UnknownEffect {
     pub values: KnobValues,
     /// Файлы, которые прочитать не удалось. `None` — проект их не хранит.
     pub copy: Option<Arc<EffectFiles>>,
+}
+
+essence::essence! {
+    struct UnknownEffect { provider_id, kind_id, values, copy }
 }
 
 impl From<&Arc<Effect>> for EffectKind {
@@ -253,6 +261,14 @@ pub struct EffectInstance {
     folder: Option<FolderId>,
     /// Отметка общей правки; у остальных её нет.
     shared: Option<SharedEffect>,
+}
+
+essence::essence! {
+    struct EffectInstance { id, kind, enabled, keyframes, masks, head_start, folder }
+    apart {
+        name: "подпись человека",
+        shared: "где ещё стоит тот же эффект",
+    }
 }
 
 /// Ключи ручек одного эффекта.
@@ -545,6 +561,10 @@ pub enum Joint {
     Exit(ClipId),
 }
 
+essence::essence! {
+    enum Joint { Cut { outgoing, incoming }, Entrance(part), Exit(part) }
+}
+
 impl Joint {
     pub const fn outgoing(self) -> Option<ClipId> {
         match self {
@@ -586,6 +606,10 @@ pub struct Transition {
     duration: Time,
     /// Эффект для склейки или то, что известно об отсутствующем.
     kind: EffectKind,
+}
+
+essence::essence! {
+    struct Transition { id, joint, duration, kind }
 }
 
 compares!(Transition { joint, duration, kind; id });

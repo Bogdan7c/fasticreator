@@ -5,8 +5,8 @@ use super::{
     upload::{self, Layout, Samples, Uploaded},
 };
 use crate::{
-    decode::stream::Presentation, error::Result, surface::SharedSurface, time::MediaTime,
-    timeline::PixelSize,
+    decode::stream::Presentation, error::Result, films::FilmMatrix, surface::SharedSurface,
+    time::MediaTime, timeline::PixelSize,
 };
 use ::color::{Curve, Levels, LogCurve, Profile, Recording, Tone, WORKING, conversion};
 use ffmpeg_next::{color, format::Pixel, frame};
@@ -291,28 +291,29 @@ impl SourcePicture {
     }
 
     /// Кадр копии, числа которого уже уложены: их берут как есть.
-    pub(super) fn already_packed(mut self) -> Self {
+    pub(super) fn already_packed(mut self, matrix: FilmMatrix) -> Self {
         self.presentation = Presentation {
             quarter_turns: 0,
             pixel_aspect: 1.0,
         };
-        // Копию писали мы, и всегда в BT.709.
-        (self.encoding.red_weight, self.encoding.blue_weight) = BT709_WEIGHTS;
+        self.encoding.take_matrix(matrix);
         self.encoding.recording = Profile::Rec709.recording();
         self.encoding.packing = Packing::NONE;
         self
     }
 
-    /// Кадр лёгкой копии, который стоит на месте исходного.
-    pub(super) fn standing_for(mut self, original: OriginalFrame, from: MediaTime) -> Self {
+    /// Кадр лёгкой копии, который стоит на месте исходного. `matrix` — как копию записали.
+    pub(super) fn standing_for(
+        mut self,
+        (original, matrix): (OriginalFrame, FilmMatrix),
+        from: MediaTime,
+    ) -> Self {
         self.from = from;
         self.presentation = Presentation {
             quarter_turns: original.quarter_turns,
             pixel_aspect: original.pixel_aspect,
         };
-        // Копию писали мы, и всегда в BT.709. Пометке верить нельзя: MJPEG, например, при чтении
-        // называет BT.601, что бы в него ни положили.
-        (self.encoding.red_weight, self.encoding.blue_weight) = BT709_WEIGHTS;
+        self.encoding.take_matrix(matrix);
         self.encoding.recording = original.recording();
         self.encoding.packing = Packing::PROXY.inverse();
         self.encoding.original_full_range = original.full_range;
@@ -322,10 +323,10 @@ impl SourcePicture {
     }
 
     /// Кадр, нарисованный для момента `from`: он стоит между двумя настоящими.
-    pub(super) fn drawn_for(self, original: OriginalFrame, from: MediaTime) -> Self {
+    pub(super) fn drawn_for(self, film: (OriginalFrame, FilmMatrix), from: MediaTime) -> Self {
         Self {
             is_drawn: true,
-            ..self.standing_for(original, from)
+            ..self.standing_for(film, from)
         }
     }
 
@@ -577,6 +578,14 @@ impl SourcePicture {
 }
 
 impl ColorEncoding {
+    /// Ролик писали мы сами, и как он записан, известно точно.
+    const fn take_matrix(&mut self, written: FilmMatrix) {
+        (self.red_weight, self.blue_weight) = match written {
+            FilmMatrix::Bt709 => BT709_WEIGHTS,
+            FilmMatrix::Bt601 => BT601_WEIGHTS,
+        };
+    }
+
     /// Числа файла — тот же сигнал, что показывает экран.
     fn is_screen_signal(&self) -> bool {
         self.recording.curve == Curve::Screen && self.recording.primaries == WORKING

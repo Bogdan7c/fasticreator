@@ -12,11 +12,19 @@ pub struct Knot {
     pub lifts: bool,
 }
 
+essence::essence! {
+    struct Knot { at, before, after, lifts }
+}
+
 /// Путь от середины фигуры.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub knots: Arc<[Knot]>,
     pub is_closed: bool,
+}
+
+essence::essence! {
+    struct Track { knots, is_closed }
 }
 
 impl Track {

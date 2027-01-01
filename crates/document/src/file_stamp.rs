@@ -123,6 +123,13 @@ impl fmt::Display for ContentMark {
     }
 }
 
+/// По этой строке узнают содержимое и в файле проекта, поэтому другой она не станет.
+impl essence::Essence for ContentMark {
+    fn tell(&self, words: &mut essence::Words<'_>) {
+        words.text(&self.to_string());
+    }
+}
+
 /// Строка записана не так, как её пишет [`ContentMark`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotAMark;

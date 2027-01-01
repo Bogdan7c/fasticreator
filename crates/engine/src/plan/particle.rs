@@ -15,12 +15,20 @@ pub struct ParticleCard {
     pub place: LaidArea,
 }
 
+essence::essence! {
+    struct ParticleCard { picture, place }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardPicture {
     /// Файл, как если бы он лежал клипом во весь срок частиц.
     File(Box<PlaybackClip>),
     /// Куски другого клипа. Они едут с тем же монтажом, и искать их надо в нём.
     Clips(Vec<ClipId>),
+}
+
+essence::essence! {
+    enum CardPicture { File(part), Clips(part) }
 }
 
 impl ParticleCard {

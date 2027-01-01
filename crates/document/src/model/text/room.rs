@@ -15,6 +15,10 @@ pub enum Overflow {
     Free,
 }
 
+essence::essence! {
+    enum Overflow { Wrap, Shrink, Free }
+}
+
 /// Место для строк титра.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextRoom {
@@ -27,6 +31,10 @@ pub struct TextRoom {
     pub most_lines: f32,
     /// Точка, которая стоит на месте, когда текст меняет размер. `None` — её подсказывает выравнивание.
     pub hold: Option<PivotSpot>,
+}
+
+essence::essence! {
+    struct TextRoom { longest, overflow, smallest, most_lines, hold }
 }
 
 inherits!(TextRoom { longest, overflow, smallest, most_lines, hold; });

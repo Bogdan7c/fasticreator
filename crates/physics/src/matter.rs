@@ -47,6 +47,10 @@ pub struct Basin {
     pub clips: Vec<usize>,
 }
 
+essence::essence! {
+    struct Basin { corner, cell, size, shares, grains, clips }
+}
+
 /// Вещество на одном шаге. Длины — в единицах расчёта, время — в секундах.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stuff {
@@ -81,6 +85,13 @@ pub struct Stuff {
     pub is_gone: bool,
 }
 
+essence::essence! {
+    struct Stuff {
+        build, edges, weight, sound, thickness, grip, lively, windage, sticky, grains, source, stands,
+        sizes, seed, vessel, is_gone,
+    }
+}
+
 /// Чем вещество отвечает на сжатие и сдвиг. Сдвиг — в долях сопротивления сжатию.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Build {
@@ -101,6 +112,16 @@ pub enum Build {
     Sand { shear: f32, slope: f32 },
 }
 
+essence::essence! {
+    enum Build {
+        Liquid,
+        Springy { shear },
+        Plastic { shear, hold },
+        Snow { shear, crush, split, harden },
+        Sand { shear, slope },
+    }
+}
+
 /// Откуда берутся крупинки.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
@@ -117,6 +138,14 @@ pub enum Source {
     },
 }
 
+essence::essence! {
+    enum Source {
+        Spout { width, speed },
+        Box { sides, laid },
+        Form { form, corner, sides, laid },
+    }
+}
+
 /// Как крупинки ложатся внутри источника.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Laid {
@@ -126,6 +155,10 @@ pub enum Laid {
     Rising { row: u32, born: usize },
     /// Наугад, не выше этой доли его высоты.
     Loose { level: f32 },
+}
+
+essence::essence! {
+    enum Laid { Rows(row), Rising { row, born }, Loose { level } }
 }
 
 #[repr(C)]

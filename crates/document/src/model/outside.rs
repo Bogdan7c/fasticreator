@@ -139,6 +139,13 @@ pub struct OutsideChoices {
     face: Option<Face>,
 }
 
+essence::essence! {
+    struct OutsideChoices { words, pictures, values, keyframes }
+    apart {
+        face: "следует из содержимого графики",
+    }
+}
+
 impl PartialEq for OutsideChoices {
     fn eq(&self, other: &Self) -> bool {
         self.words == other.words

@@ -2,6 +2,7 @@
 //! графики.
 use super::TimelineAction;
 use crate::widgets::clicks::Clicks as _;
+use crate::widgets::deed::LeadsTo as _;
 use crate::{
     config::AppConfig,
     editor::{EditorAction, EditorCommand},
@@ -25,6 +26,8 @@ pub(super) struct EndMarks<'a> {
     pub(super) rate: FrameRate,
     pub(super) availability: Availability,
     pub(super) hint: &'static str,
+    /// Имя языка, которым границы кладут в проект.
+    pub(super) leads_to: &'static str,
     pub(super) config: &'a AppConfig,
 }
 
@@ -90,6 +93,7 @@ impl EndMarks<'_> {
             };
             let response = ui.interact(tab.intersect(area), self.id.with(side), sense);
             report_button_accessibility(&response, self.availability, side.name());
+            let response = response.leads_to(&[self.leads_to]);
             let is_held = response.hovered() || response.dragged();
             let color = if is_held {
                 theme.accent

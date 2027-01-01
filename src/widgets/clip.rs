@@ -17,7 +17,7 @@ use egui::Color32;
 use crate::theme::fonts;
 use crate::theme::shape::CARD_RADIUS;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{FontId, Stroke, Vec2};
+use egui::{FontId, Rangef, Stroke, Vec2};
 // Импортируем конфиг для бирюзовой рамки.
 use crate::config::{AppConfig, AppTheme};
 // Импортируем тип клипа, тип дорожки и состояние признаков контрола.
@@ -231,6 +231,8 @@ pub struct ClipChipParams<'a> {
     pub inside: Option<usize>,
     /// Клип нужен только своей формой: на экране его самого нет.
     pub shown_as: ShownAs,
+    // Место знака поверх плашки: имя и длительность под него не заходят.
+    pub sign: Option<Rect>,
 }
 
 /// Видно ли и слышно ли то, что лежит на дорожке.
@@ -288,6 +290,14 @@ pub fn clip_chip(
     draw_focus_ring_in(painter.clone(), rect, CARD_RADIUS, state, params.config);
 }
 
+/// Где кончается строка с именем: у края видимой части, а на низком клипе — у знака, который стоит в той же строке.
+fn title_end(chip: Rect, shown: Rect, sign: Option<Rect>) -> f32 {
+    let line = Rangef::new(chip.top(), chip.top() + CLIP_TITLE_HEIGHT);
+    let edge = shown.right() - TITLE_INSET;
+    let sign = sign.filter(|sign| sign.y_range().intersects(line));
+    sign.map_or(edge, |sign| edge.min(sign.left() - TITLE_INSET))
+}
+
 /// Имя и длительность в видимой части клипа: у длинного клипа, начало которого уехало
 /// за край, имя остаётся на экране.
 fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
@@ -298,13 +308,15 @@ fn paint_title(painter: &Painter, rect: Rect, params: ClipChipParams<'_>) {
     }
     let painter = painter.with_clip_rect(shown);
     let middle = rect.top() + CLIP_TITLE_HEIGHT / 2.0;
-    let mut right = shown.right() - TITLE_INSET;
-    if shown.width() >= DURATION_MIN_WIDTH {
+    let mut right = title_end(rect, shown, params.sign);
+    // Сколько места у строки вместе с отступами.
+    let room = right + TITLE_INSET - shown.left();
+    if room >= DURATION_MIN_WIDTH {
         let length = format_timecode_short(params.clip.duration());
         let lay_out = |text| painter.layout_no_wrap(text, fonts::digits(9.5), theme.clip_meta);
         let mut text = lay_out(retime_note(params.clip) + &length);
         // На узком клипе пояснение о скорости уступает место: длительность нужнее.
-        if text.size().x > shown.width() - 2.0 * TITLE_INSET {
+        if text.size().x > room - 2.0 * TITLE_INSET {
             text = lay_out(length);
         }
         let corner = Pos2::new(right - text.size().x, middle - text.size().y / 2.0);
@@ -536,5 +548,22 @@ mod tests {
         assert_eq!(note(0.5, 4.0), "0.5–4x ");
         assert_eq!(note(1.0, 1.0), "");
         assert_eq!(note(2.0, 2.0), "2x ");
+    }
+
+    /// На высоком клипе знак стоит ниже строки с длительностью и ей не мешает, а на низком строка одна на двоих, и длительность кончается раньше знака.
+    #[test]
+    fn the_length_gives_way_to_the_sign_on_a_low_clip() {
+        let chip = |height| Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, height));
+        let sign = |chip: Rect| {
+            let corner = chip.right_bottom() - Vec2::splat(19.0);
+            Rect::from_min_size(corner, Vec2::splat(16.0))
+        };
+        let end = |chip: Rect| title_end(chip, chip, Some(sign(chip)));
+        assert_eq!(end(chip(60.0)), title_end(chip(60.0), chip(60.0), None));
+        let low = chip(26.0);
+        assert!(end(low) < sign(low).left());
+        // Начало и конец клипа уехали за край панели: знак стоит в видимой части, и считают от неё.
+        let shown = low.with_max_x(120.0);
+        assert!(title_end(low, shown, Some(sign(shown))) < sign(shown).left());
     }
 }

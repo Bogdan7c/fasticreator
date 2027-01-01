@@ -53,11 +53,19 @@ pub enum SubtitleOrigin {
     Automatic,
 }
 
+essence::essence! {
+    enum SubtitleOrigin { Manual, Automatic }
+}
+
 /// Назначение текстового клипа.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKind {
     Title,
     Subtitle { origin: SubtitleOrigin },
+}
+
+essence::essence! {
+    enum TextKind { Title, Subtitle { origin } }
 }
 
 /// Ключи ручек титра.
@@ -71,6 +79,10 @@ pub struct TextPresentation {
     parts: TextParts,
     keyframes: TextKeyframes,
     words: WordTimes,
+}
+
+essence::essence! {
+    struct TextPresentation { kind, style, parts, keyframes, words }
 }
 
 impl TextPresentation {

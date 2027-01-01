@@ -1,5 +1,6 @@
 //! Счётчик титра: число в тексте бежит к написанному. Строка видна, только если в тексте есть число.
 use super::rows::TitleRows;
+use crate::widgets::deed;
 use crate::{
     editor::EditorCommand,
     model::{
@@ -45,8 +46,12 @@ pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, length: Time) {
         label_column(row, LABEL, rows.config);
         row.add_space(SWITCH_INSET);
         let state = Selection::of(is_on);
-        let switch = toggle_switch_with(row, state, LABEL, rows.availability, rows.config)
-            .on_hover_text("The number in the text runs to what is written");
+        let switch = deed::leading(
+            row,
+            rows.led(&["title.count_from", "key.set", "key.delete"]),
+            |row| toggle_switch_with(row, state, LABEL, rows.availability, rows.config),
+        )
+        .on_hover_text("The number in the text runs to what is written");
         if switch.clicked() {
             let command = if is_on {
                 switched_off(rows)
@@ -57,7 +62,7 @@ pub(super) fn show(ui: &mut Ui, rows: &mut TitleRows<'_, '_>, length: Time) {
         }
     });
     if is_on {
-        from_row(ui, rows);
+        deed::leading(ui, rows.led(&["title.count_from"]), |ui| from_row(ui, rows));
         rows.knob(ui, TextParameter::Counted, "Counted");
     }
 }

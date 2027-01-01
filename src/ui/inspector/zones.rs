@@ -6,6 +6,7 @@ use super::{
     rows::{Edits, HeaderButton, NumberChip, TALL_ROW_HEIGHT, number_chips, section_header_with},
     selection_view::InspectorSelection,
 };
+use crate::widgets::deed;
 use crate::{
     config::AppConfig,
     editor::{CopiesEdit, EditorCommand},
@@ -44,7 +45,9 @@ pub(super) fn show(
         icon: IconKind::Plus,
         label: "Add zone",
     };
-    let button = section_header_with(ui, config, "Zones", Some(button), availability);
+    let button = deed::leading(ui, &["copies.add_zone"], |ui| {
+        section_header_with(ui, config, "Zones", Some(button), availability)
+    });
     if button.is_some_and(|button| button.clicked()) {
         edits.commands.push(first_zone(selection, clip));
     }
@@ -135,7 +138,9 @@ fn zone_header(
         row.label(RichText::new(name).color(config.theme.text_primary));
         row.with_layout(Layout::right_to_left(Align::Center), |end| {
             end.add_space(4.0);
-            if small_button(end, IconKind::Trash, "Remove zone", availability, config) {
+            if deed::leading(end, &["copies.remove_zone"], |end| {
+                small_button(end, IconKind::Trash, "Remove zone", availability, config)
+            }) {
                 edits.commands.push(EditorCommand::EditCopies {
                     clip: clip.id(),
                     edit: CopiesEdit::RemoveZone(zone),

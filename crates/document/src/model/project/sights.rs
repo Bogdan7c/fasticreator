@@ -34,7 +34,7 @@ mod telling;
 
 pub use seeing::Lookout;
 pub(in crate::model) use seeing::Sighted;
-pub use telling::{Repeats, describe_together};
+pub use telling::describe_together;
 
 /// За сколько привязанное гаснет перед тем, как предмет скроется, и загорается после. Это время
 /// монтажа: замедленный клип не должен растягивать исчезновение.
@@ -72,6 +72,10 @@ pub(super) struct PiecesView {
     pieces: Vec<Arc<Stage>>,
 }
 
+essence::essence! {
+    struct PiecesView { pieces }
+}
+
 impl PiecesView {
     /// Кусок, который виден в момент `at`, а за краями клипа — ближайший.
     pub(super) fn piece_at(&self, at: Time) -> Option<&Arc<Stage>> {
@@ -100,6 +104,10 @@ struct ObjectView {
     stages: Vec<Arc<Stage>>,
     /// Предмет показывает сам владелец масок. Тогда за краями клипа, в переходе, предмет виден.
     is_own: bool,
+}
+
+essence::essence! {
+    struct ObjectView { object, picture_width, stages, is_own }
 }
 
 /// Предметы, за которыми едут один клип и его маски. Считается один раз на правку документа, а
