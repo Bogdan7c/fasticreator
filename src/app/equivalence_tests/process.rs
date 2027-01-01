@@ -2,7 +2,7 @@
 //! же, что сохранила рука в окне. Заявленное различие одно: ветка, заведённая программой, помнит, кто её завёл (`made_by`), а
 //! заведённая хозяином в окне — нет.
 //!
-//! Программу берут рядом с проверкой — ту, что собрана вместе со всем пакетом; под `--bin` это собранное раньше.
+//! Программу берут рядом с проверкой; старую или собранную не для проверок стенд не берёт ([`engine::test_program`]).
 use super::{
     intents::{self, Intent},
     stand,
@@ -27,12 +27,8 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 fn program() -> PathBuf {
     let own = std::env::current_exe().unwrap();
     let built = own.parent().and_then(Path::parent).unwrap();
-    let path = built.join("fasticreator");
-    assert!(
-        path.exists(),
-        "программа не собрана: cargo build -p fasticreator"
-    );
-    path
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
+    engine::test_program::editor(built.join("fasticreator"), tree)
 }
 
 /// Команда программы с личными папками внутри `home`: настроек и подключений человека она не видит.

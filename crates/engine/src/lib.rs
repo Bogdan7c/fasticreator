@@ -81,6 +81,8 @@ pub mod steady_making;
 pub mod surface_finding;
 /// Средства тестов: в обычной сборке их нет.
 #[cfg(any(test, feature = "test-support"))]
+pub mod test_program;
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod timeline;
 pub mod titles;
