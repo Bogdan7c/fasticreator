@@ -12,12 +12,17 @@ use crate::{
     project_file::{FilePrint, NotStored, load_document},
     session::services::ahead::physics::{
         known::KnownPhysics,
-        place::{Documents, Hold, Homestead, Neighbour},
+        place::{Documents, Evidence, Hold, Homestead, Neighbour, NoDocuments},
     },
+};
+use document::{
+    file_lock::{FileLock, NoLock},
+    file_stamp::FileStamp,
 };
 use kernel::{Host, WeakHost, Whole, reasons};
 use protocol::{Refusal, RefusalCode, VariantId};
 use std::{
+    io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
@@ -96,31 +101,38 @@ impl Neighbour {
     }
 }
 
-/// Проекты, у которых папка с физикой та же самая, что и у нашего. Замков на них не берут: их только читают.
-fn neighbours_of(own: &OwnPlace, home: &ProjectHome) -> Vec<Neighbour> {
+/// Папка, в которой лежит сам проект. У имени без папки она — нынешняя.
+fn home_of(own: &OwnPlace) -> &Path {
+    let folder = own.path.parent().filter(|own| *own != Path::new(""));
+    folder.unwrap_or_else(|| Path::new("."))
+}
+
+/// Файлы проектов, у которых папка с физикой та же самая, что и у нашего.
+fn neighbour_files(own: &OwnPlace) -> io::Result<Vec<PathBuf>> {
     let ours = folder_beside(&own.path);
+    let files = std::fs::read_dir(home_of(own))?.map(|entry| Ok(entry?.path()));
+    let mut files = files.collect::<io::Result<Vec<_>>>()?;
+    files.retain(|path| {
+        is_project_name(path) && folder_beside(path) == ours && !own.file.is_at(path)
+    });
+    files.sort();
+    Ok(files)
+}
+
+/// Эти проекты. Замков на них не берут: их только читают.
+fn neighbours_of(own: &OwnPlace, home: &ProjectHome) -> Vec<Neighbour> {
     let unread = |path: &Path| Neighbour {
         name: name_of(path),
         documents: None,
         is_open_elsewhere: false,
     };
-    // У имени без папки она — нынешняя.
-    let folder = own.path.parent().filter(|own| *own != Path::new(""));
-    let folder = folder.unwrap_or_else(|| Path::new("."));
-    let listed = std::fs::read_dir(folder).and_then(|entries| {
-        let paths = entries.map(|entry| Ok(entry?.path()));
-        paths.collect::<std::io::Result<Vec<_>>>()
-    });
-    let files = match listed {
+    let others = match neighbour_files(own) {
         Ok(files) => files.into_iter(),
         Err(error) => {
             eprintln!("Папка проекта не прочиталась: {error}");
-            return vec![unread(folder)];
+            return vec![unread(home_of(own))];
         }
     };
-    let others = files.filter(|path| {
-        is_project_name(path) && folder_beside(path) == ours && !own.file.is_at(path)
-    });
     let read = others.map(|path| {
         // Спрашивают раньше, чем читают: закроют его между делом — прочтётся уже сохранённое.
         let is_open_elsewhere = home.is_open_elsewhere(&path);
@@ -148,6 +160,44 @@ fn neighbours_of(own: &OwnPlace, home: &ProjectHome) -> Vec<Neighbour> {
     read.collect()
 }
 
+/// Занимает саму папку. Замок один на все окна и программы: закрепляют, переписывают, привозят и убирают только под ним, и новый файл соседа не попадёт под чужую уборку. Держат его недолго,
+/// поэтому занятую папку стоит спросить ещё раз. `None` — замков на этом диске не бывает.
+fn take_folder(folder: &Path) -> Result<Option<FileLock>, Refusal> {
+    match FileLock::take(folder) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(NoLock::Taken | NoLock::Unreadable) => {
+            Err(Refusal::new(RefusalCode::Busy).because(reasons::PHYSICS_FOLDER_BUSY))
+        }
+        Err(NoLock::Unavailable(error)) => {
+            eprintln!("Папку {} не запереть: {error}", folder.display());
+            Ok(None)
+        }
+    }
+}
+
+impl Beside {
+    /// Проект, пока он живёт рядом с папкой, на которую взяли право.
+    fn place_of(&self, held: &Hold) -> Option<OwnPlace> {
+        let own = self.home.own_place()?;
+        (own.turn == held.project && folder_beside(&own.path) == held.folder).then_some(own)
+    }
+
+    /// По чему судят о файлах рядом: сама работа, файл проекта и соседи, открыт ли кто из них в другом окне.
+    fn evidence(&self, host: &Host, own: &OwnPlace) -> Evidence {
+        let look = |path: &Path| FileStamp::at(path).map(|own| own.written_out());
+        let beside = neighbour_files(own).map(|files| {
+            let looked = files.into_iter().map(|path| {
+                let is_open = self.home.is_open_elsewhere(&path);
+                (look(&path), path, is_open)
+            });
+            looked.collect::<Vec<_>>()
+        });
+        let beside = beside.map_err(|error| error.kind().to_string());
+        let work = format!("{:?}", host.work_version());
+        Evidence::of(&(work, look(own.file.real()), beside))
+    }
+}
+
 impl Homestead for Beside {
     fn folder(&self) -> Option<PathBuf> {
         Some(folder_beside(&self.home.path()?))
@@ -160,41 +210,51 @@ impl Homestead for Beside {
                 return Err(refusal.because(reasons::PROJECT_NOT_NAMED));
             };
             let right = own.file.right().map_err(|why| refused(&why))?;
+            let folder = folder_beside(&own.path);
+            let lock = take_folder(&folder)?;
             // Пока замка ждали, в файл могло писать другое окно. Что нужно его записи, узнают раньше, чем получат право убирать.
             self.reread(&own)?;
             // Замок берут, ничего не держа: проект за это время могли сохранить в другом месте.
             let is_still_here = self.home.own_place().is_some_and(|now| now.is(&own));
             if is_still_here {
-                let (folder, is_exclusive) = (folder_beside(&own.path), right.is_exclusive());
-                return Ok(Hold::new(folder, own.turn, is_exclusive, right));
+                let is_exclusive = right.is_exclusive() && lock.is_some();
+                return Ok(Hold::new(folder, own.turn, is_exclusive, (right, lock)));
             }
         }
     }
 
-    fn documents(&self) -> Option<Documents> {
-        let host = self.host.get()?.upgrade()?;
+    fn documents(&self, held: &Hold) -> Result<Documents, NoDocuments> {
+        let host = self.host.get().and_then(WeakHost::upgrade);
+        let host = host.ok_or(NoDocuments::Gone)?;
+        let own = self.place_of(held).ok_or(NoDocuments::Moved)?;
+        // Раньше самих документов: поправят что-нибудь, пока читают, — приметы уже не сойдутся.
+        let evidence = self.evidence(&host, &own);
         // Диск читают раньше, чем смотрят на сам проект: он медленный.
-        let own = self.home.own_place();
-        let neighbours = own.as_ref();
-        let mut neighbours = neighbours.map_or_else(Vec::new, |own| neighbours_of(own, &self.home));
-        let Everything { turn, in_file, now } = self.home.everything(&host);
+        let mut neighbours = neighbours_of(&own, &self.home);
+        let everything = self.home.everything(&host, &own);
+        let Everything { in_file, now } = everything.ok_or(NoDocuments::Moved)?;
         let in_file = match in_file {
             InFileNow::Nothing => None,
             InFileNow::Ours(whole) => Some(whole),
             InFileNow::Theirs(whole) => {
                 // Ветки там называются так же, но работа в них чужая, и спрашивать о ней надо как о чужой.
-                let name = own.map_or_else(String::new, |own| name_of(&own.path));
-                neighbours.push(Neighbour::read(name, whole));
+                neighbours.push(Neighbour::read(name_of(&own.path), whole));
                 None
             }
         };
         let variants = in_file.into_iter().chain([now]).flat_map(variants_of);
-        Some(Documents {
-            project: turn,
+        Ok(Documents {
             variants: variants.collect(),
             past: host.undoable_work(),
             neighbours,
+            evidence,
         })
+    }
+
+    fn is_as_seen(&self, held: &Hold, evidence: Evidence) -> bool {
+        let host = self.host.get().and_then(WeakHost::upgrade);
+        let now = host.zip(self.place_of(held));
+        now.is_some_and(|(host, own)| self.evidence(&host, &own) == evidence)
     }
 
     fn has_arrived(&self, from: &Path) {

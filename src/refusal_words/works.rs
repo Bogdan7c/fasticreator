@@ -92,6 +92,12 @@ pub(crate) fn work_refusal_text(refusal: &Refusal, subject: Option<&str>) -> Str
         Some(reasons::PHYSICS_NEEDED_ELSEWHERE) => {
             "Another variant, format or look of this project uses the same kept physics."
         }
+        Some(reasons::PHYSICS_CHANGED) => {
+            "The physics has changed since you were asked, so nothing was deleted. Check it and remove it again."
+        }
+        Some(reasons::PHYSICS_FOLDER_BUSY) => {
+            "Another window is busy with the kept physics next to this project. Try again in a moment."
+        }
         Some(reasons::PHYSICS_NOT_BROUGHT) if is_true("is_absent") => {
             "The folder of the former project file is not there, so its kept physics was not brought. If it is on another disk, connect the disk and try again. If it is gone, keep the physics with this project anew."
         }
@@ -192,6 +198,8 @@ mod tests {
             reasons::PHYSICS_NOT_REMOVED,
             reasons::PHYSICS_NEEDED_ELSEWHERE,
             reasons::PHYSICS_NOT_BROUGHT,
+            reasons::PHYSICS_CHANGED,
+            reasons::PHYSICS_FOLDER_BUSY,
             reasons::TRIAL_BROKE,
         ] {
             texts.push(work_refusal_text(&told(reason), None));

@@ -3,8 +3,11 @@
 //! Просит об этом человек — или прибираются сами, после удачной записи проекта: тогда уходит только то, на что не ссылается ни одна ветка записанного файла, ни нынешняя работа, ни отмена.
 use super::{
     HAND, confirmed,
-    keep::{REMOVED_ABANDONED, RIGHTS, beside, not_removed},
-    place::Documents,
+    keep::{
+        REMOVED_ABANDONED, RIGHTS, beside, entered, entered_folder, is_folder_busy, not_removed,
+        shelf_at,
+    },
+    place::{Documents, Evidence, Hold, NoDocuments},
 };
 use crate::{
     engine::solids::{KeptShelf, MontagePhysics, Sorted},
@@ -107,6 +110,8 @@ impl Craft for Forget {
             answer: Map::new(),
             refusals: &[
                 reasons::PROJECT_NOT_NAMED,
+                reasons::PHYSICS_FOLDER_BUSY,
+                reasons::PHYSICS_CHANGED,
                 reasons::FILE_OPEN_ELSEWHERE,
                 reasons::FILE_NOT_READ,
                 reasons::PHYSICS_NEEDED_ELSEWHERE,
@@ -171,7 +176,7 @@ impl Craft for Forget {
                 removed
             }
             ForgetErrand::Unneeded(saved) => {
-                let removed = tidy(underway);
+                let removed = unneeded(*saved, underway);
                 if let Some(saved) = saved {
                     known.is_tidied(*saved);
                 }
@@ -210,22 +215,28 @@ fn not_read(error: &io::Error) -> Refusal {
     refusal.with("why", error.kind().to_string())
 }
 
-/// Убирает физику названного монтажа.
+/// Убирает физику названного монтажа. Пока решали, что-нибудь стало другим — решают заново.
 fn forget(named: &Named, underway: &Underway<'_>) -> Result<Removed, Refusal> {
-    let (shelf, _held) = beside(underway)?;
-    let documents = underway.tools().ahead.place.documents().ok_or_else(left)?;
-    let found = Found::of(named, &shelf, &documents).map_err(|error| not_read(&error))?;
-    if !found.shared.is_empty() {
-        let question = found.question(named);
-        if named.agreed.as_ref() != Some(&question) {
-            return Err(found.refusal(question));
+    let mut removed = Removed::default();
+    loop {
+        let (shelf, held) = beside(underway)?;
+        let place = &underway.tools().ahead.place;
+        let documents = match place.documents(&held) {
+            Ok(documents) => documents,
+            Err(NoDocuments::Moved) => continue,
+            Err(NoDocuments::Gone) => return Err(left()),
+        };
+        let found = Found::of(named, &shelf, &documents).map_err(|error| not_read(&error))?;
+        found.is_agreed(named)?;
+        let files = [found.free, found.shared].concat();
+        let seen = (&held, documents.evidence);
+        let is_over = remove(&files, (&shelf, seen), underway, &mut removed)?;
+        // Своего могло и не быть, а папка от прошлого осталась.
+        shelf.forget_empty_place();
+        if is_over == Removal::Done {
+            return Ok(removed);
         }
     }
-    let files = [found.free, found.shared].concat();
-    let removed = remove(&files, &shelf, underway);
-    // Своего могло и не быть, а папка от прошлого осталась.
-    shelf.forget_empty_place();
-    removed
 }
 
 /// Файлы названного монтажа и те, кому они нужны ещё.
@@ -303,14 +314,24 @@ impl Found {
         Ok(found)
     }
 
-    /// О чём спрашивают. У другого монтажа, других файлов и других хозяев вопрос другой, и прежнее согласие к нему не относится.
+    /// Можно ли убирать. Нужное ещё кому-то убирают только с согласия, а согласие, раз уж его дали, сверяют всегда: отвечали на вопрос о других файлах — спросят снова.
+    fn is_agreed(&self, named: &Named) -> Result<(), Refusal> {
+        let question = self.question(named);
+        match &named.agreed {
+            Some(agreed) if *agreed == question => Ok(()),
+            None if self.shared.is_empty() => Ok(()),
+            Some(_) if self.shared.is_empty() => {
+                Err(Refusal::new(RefusalCode::Conflict).because(reasons::PHYSICS_CHANGED))
+            }
+            _ => Err(self.refusal(question)),
+        }
+    }
+
+    /// О чём спрашивают. У другого монтажа, других файлов и других хозяев вопрос другой, и прежнее согласие к нему не относится. Названо всё, что удалят: и нужное кому-то, и ничьё.
     fn question(&self, named: &Named) -> String {
         let montage = MontagePhysics::of_document(&named.plain).map(|own| own.document_print());
-        let files: Vec<_> = self
-            .shared
-            .iter()
-            .map(|file| (file, KeptShelf::size_of(file)))
-            .collect();
+        let all = self.free.iter().chain(&self.shared);
+        let files: Vec<_> = all.map(|file| (file, KeptShelf::size_of(file))).collect();
         let places = json!([named.from, self.places]).to_string();
         let mut asked = DefaultHasher::new();
         (montage, files, places, &self.projects).hash(&mut asked);
@@ -329,40 +350,80 @@ impl Found {
     }
 }
 
-/// Прибирает рядом с проектом: уходит то, на что больше никто не ссылается.
-fn tidy(underway: &Underway<'_>) -> Result<Removed, Refusal> {
-    // Просят об этом после каждой записи проекта, а физику держат рядом с немногими. Нет папки — ни проекта, ни соседей ради неё не читают.
-    let folder = underway.tools().ahead.place.folder();
+/// Убирает лишнее по просьбе или само, после записи проекта с этим номером. Записывают проект часто, а физику держат рядом с немногими: нет папки — ни проекта, ни соседей ради неё не читают.
+fn unneeded(saved: Option<u64>, underway: &Underway<'_>) -> Result<Removed, Refusal> {
+    let place = &underway.tools().ahead.place;
+    let folder = place.folder();
     if folder.is_some_and(|folder| !KeptShelf::has_folder(&folder)) {
         return Ok(Removed::default());
     }
-    let (shelf, held) = beside(underway)?;
+    if saved.is_none() {
+        return tidy(beside(underway)?, underway);
+    }
+    match place.hold() {
+        Ok(held) => tidy((shelf_at(&held, underway)?, held), underway),
+        // Сам он другого окна не ждёт: приберётся после следующей записи, а до тех пор не загораживает дорогу тому, о чём попросит человек.
+        Err(refusal) if is_folder_busy(&refusal) => Ok(Removed::default()),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+/// Прибирает рядом с проектом: уходит то, на что больше никто не ссылается.
+fn tidy((shelf, held): (KeptShelf, Hold), underway: &Underway<'_>) -> Result<Removed, Refusal> {
     // Второе окно здесь ничем не удержать, и что нужно ему, не узнать.
     if !held.is_exclusive {
         return Ok(Removed::default());
     }
-    let documents = underway.tools().ahead.place.documents().ok_or_else(left)?;
-    if documents.project != held.project || documents.has_unclear_neighbour() {
+    let documents = match underway.tools().ahead.place.documents(&held) {
+        Ok(documents) => documents,
+        // О прежнем месте спросить больше некого, а на новом приберутся после этой же записи.
+        Err(NoDocuments::Moved) => return Ok(Removed::default()),
+        Err(NoDocuments::Gone) => return Err(left()),
+    };
+    if documents.has_unclear_neighbour() {
         return Ok(Removed::default());
     }
+    let seen = (&held, documents.evidence);
     let unneeded = shelf.unneeded(documents.all(), &|| underway.should_stop());
     let unneeded = unneeded.map_err(|error| not_read(&error))?;
-    remove(&unneeded.ok_or_else(left)?, &shelf, underway)
+    let mut removed = Removed::default();
+    // Стало что-нибудь другим — остальное подождёт следующей записи.
+    remove(
+        &unneeded.ok_or_else(left)?,
+        (&shelf, seen),
+        underway,
+        &mut removed,
+    )?;
+    Ok(removed)
 }
 
-/// Удаляет по одному, и перед каждым спрашивает ядро: вернуть удалённое нечем.
+/// Чем кончилось удаление.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Removal {
+    Done,
+    /// Посреди дела стало другим то, по чему решали. Оставшееся не тронуто.
+    Stale,
+}
+
+/// Удаляет по одному, и перед каждым спрашивает ядро, пускают ли ещё в эту папку и всё ли осталось, каким было, когда решали: вернуть удалённое нечем.
 fn remove(
     files: &[PathBuf],
-    shelf: &KeptShelf,
+    (shelf, (held, evidence)): (&KeptShelf, (&Hold, Evidence)),
     underway: &Underway<'_>,
-) -> Result<Removed, Refusal> {
-    let mut removed = Removed::default();
+    removed: &mut Removed,
+) -> Result<Removal, Refusal> {
+    let place = &underway.tools().ahead.place;
     for file in files {
+        let own = entered(underway, file)?;
         confirmed(underway)?;
-        let own = KeptShelf::remove(std::slice::from_ref(file));
-        removed.files += own.map_err(|lost| not_removed(&lost))?;
+        if !place.is_as_seen(held, evidence) {
+            return Ok(Removal::Stale);
+        }
+        let gone = KeptShelf::remove(&[own]);
+        removed.files += gone.map_err(|lost| not_removed(&lost))?;
     }
+    entered_folder(underway, &held.folder)?;
     confirmed(underway)?;
-    removed.abandoned = shelf.sweep();
-    Ok(removed)
+    removed.abandoned += shelf.sweep();
+    Ok(Removal::Done)
 }
