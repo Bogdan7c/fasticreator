@@ -105,7 +105,8 @@ fn a_download_can_be_stopped_resumed_and_can_fail() {
     models.put(MODEL, Presence::Partial { bytes: 26_000_000 });
     window.click("Stop download");
     models.wait_for_quiet();
-    assert!(is_shown(&window, "(571 MB)"));
+    // Сколько осталось, после брошенного скачивания известно только диску: смотрит на него свой поток, и окно узнаёт об этом позже.
+    waits_for(&mut window, "(571 MB)");
 
     window.click("Resume download");
     models.finish(MODEL, Err(network_failure()));
