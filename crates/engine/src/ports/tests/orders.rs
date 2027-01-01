@@ -372,6 +372,41 @@ fn a_retry_of_anothers_export_needs_the_content_right_all_along() {
     assert_eq!(refusal.missing_right, Some(Right::ReadContent));
 }
 
+/// Повторив чужое видео, программа не становится его хозяином: пути она по-прежнему не видит, а второй повтор проверяют так же, как первый.
+#[test]
+fn a_retry_does_not_make_anothers_export_ones_own() {
+    let bench = Bench::new(drawn_film());
+    let window = bench.owner();
+    let input = json!({ "path": target(&bench, "secret.mp4") });
+    let job = job_of(&window.act("own", "export.video", input).unwrap());
+    wait_for_start(&bench, 1);
+    let fail = || {
+        bench
+            .runner
+            .send(RunEvent::Failed("no memory".to_owned().into()));
+    };
+    fail();
+    window.wait_for_job(job, JobState::is_over);
+    let reads = [&TO_EXPORT[..], &[Right::ReadContent]].concat();
+    let program = bench.program("maker", &reads);
+    let export = listed(&program)[0]["export"].clone();
+    let retry = |key: &str| program.act(key, "export.retry", json!({ "export": export }));
+
+    let again = job_of(&retry("first").unwrap());
+    wait_for_start(&bench, 2);
+    fail();
+    window.wait_for_job(again, JobState::is_over);
+    let seen = &listed(&program)[0];
+    assert_eq!(seen["is_own"], false, "{seen}");
+    assert_eq!(seen["path"], Value::Null, "{seen}");
+
+    // Читать содержимое больше нельзя: тот же отказ, что получил бы и первый повтор.
+    let folder = bench.folder.path().to_str().unwrap().to_owned();
+    writes_only_in(&bench, "maker", &folder);
+    assert_eq!(retry("second").unwrap_err().code, RefusalCode::NotFound);
+    assert_eq!(started(&bench).len(), 2);
+}
+
 /// Список листают от новых к старым.
 #[test]
 fn a_list_can_be_read_in_pages_from_the_newest() {
