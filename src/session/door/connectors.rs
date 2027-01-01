@@ -44,6 +44,10 @@ pub struct Connector {
     pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<RoleId>,
+    /// Разрешения на файлы, выключенные тем, что человек убрал последнюю папку ([`roles::move_to`]): новая папка их
+    /// возвращает. Любое другое его слово о праве эту память стирает.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost_with_folder: Vec<Grant>,
     #[serde(default, skip_serializing_if = "EngineeringLine::is_settled")]
     pub engineering: EngineeringLine,
     /// Адреса страниц, которым можно стучаться от его имени.
@@ -312,6 +316,7 @@ impl Connectors {
             until: None,
             folders: Vec::new(),
             role: None,
+            lost_with_folder: Vec::new(),
             engineering: EngineeringLine::Settled,
             pages: Vec::new(),
             last_seen: None,
@@ -390,6 +395,7 @@ impl Connectors {
     ) -> Result<(), ConnectorsError> {
         self.edit(id, |connector| {
             connector.grants = keeping_denials(&connector.grants, grants);
+            connector.lost_with_folder.clear();
             roles::remember_bounds(connector);
             connector.decide_engineering_if_named();
         })
@@ -425,6 +431,9 @@ impl Connectors {
             if !roles::choose(&mut connector.grants, right, choice, places) {
                 return Err(ConnectorsError::NoFolder);
             }
+            connector
+                .lost_with_folder
+                .retain(|lost| lost.right != right);
             connector.decide_engineering_if_named();
             Ok(())
         })
@@ -485,6 +494,7 @@ impl Connectors {
                     .retain(|grant| grant.decision == Decision::Deny);
             }
             connector.role = role;
+            connector.lost_with_folder.clear();
             Ok(())
         })
     }
@@ -510,6 +520,7 @@ impl Connectors {
             let changed = listing.connector(from)?;
             changed.role = Some(id);
             changed.grants = kept;
+            changed.lost_with_folder.clear();
             // Обязательная сверка: роль — только другая запись тех же прав.
             let changed = changed.clone();
             if allowed_now(&changed, &listing.roles) != before {
