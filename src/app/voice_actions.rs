@@ -25,8 +25,16 @@ impl EditorApp {
     /// Кнопка записи: начинает, а повторное нажатие заканчивает. Во время отсчёта — отменяет.
     pub(super) fn toggle_voice_recording(&mut self) {
         match &self.voice {
-            None => self.start_voice_recording(StartedBy::Person),
-            Some(_) => self.wind_up_voice_recording(),
+            None => {
+                #[cfg(test)]
+                super::reached::note("voice.record");
+                self.start_voice_recording(StartedBy::Person);
+            }
+            Some(_) => {
+                #[cfg(test)]
+                super::reached::note("voice.stop");
+                self.wind_up_voice_recording();
+            }
         }
     }
 

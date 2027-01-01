@@ -68,7 +68,9 @@ pub(super) fn show(
         config,
         "Cutting words out of the text leaves the music under them playing on.",
     );
-    voice_countdown(ui, config, settings.voice, actions);
+    deed::leading(ui, deed::OWNER_ONLY, |ui| {
+        voice_countdown(ui, config, settings.voice, actions)
+    });
     if switch(ui, config, "Round motion paths", settings.round_paths) {
         actions.push(SettingsAction::ToggleRoundPaths);
     }

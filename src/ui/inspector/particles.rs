@@ -11,7 +11,7 @@ use super::{
     },
     selection_view::InspectorSelection,
 };
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, ParticlesEdit},
@@ -182,7 +182,10 @@ fn picture_row(
     let shown = shown.unwrap_or("Choose a picture");
     deed::leading(ui, &["particles.use_media", "particles.use_clip"], |ui| {
         combo_row(ui, config, "Picture", shown, availability, |menu| {
-            asks_for_file = menu_row(menu, "Open a file…", config).clicked();
+            let other = menu_row(menu, "Open a file…", config);
+            asks_for_file = other
+                .leads_to(&["media.import", "particles.use_media"])
+                .clicked();
             // Файл и его клип на таймлайне зовут одинаково: без заголовков их было бы не различить.
             if !files.is_empty() {
                 menu_header(menu, "Project files", config);
@@ -190,7 +193,8 @@ fn picture_row(
             for file in &files {
                 menu.push_id(file.id(), |menu| {
                     let is_own = picture == Some(&ParticlePicture::Media(file.id()));
-                    if menu_marked_row(menu, file.name(), is_own, config).clicked() && !is_own {
+                    let row = menu_marked_row(menu, file.name(), is_own, config);
+                    if row.leads_to(&["particles.use_media"]).clicked() && !is_own {
                         chosen = Some(ParticlesEdit::Media(file.id()));
                     }
                 });
@@ -202,7 +206,8 @@ fn picture_row(
                 menu.push_id(other.id(), |menu| {
                     let is_own = matches!(picture,
                     Some(ParticlePicture::Clips(pieces)) if pieces.contains(&other.id()));
-                    if menu_marked_row(menu, other.title(), is_own, config).clicked() && !is_own {
+                    let row = menu_marked_row(menu, other.title(), is_own, config);
+                    if row.leads_to(&["particles.use_clip"]).clicked() && !is_own {
                         chosen = Some(ParticlesEdit::Clip(other.id()));
                     }
                 });

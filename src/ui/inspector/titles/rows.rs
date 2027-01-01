@@ -154,7 +154,7 @@ impl TitleRows<'_, '_> {
         let common = self.selection.title_style(|style| style.look.color);
         let color = style.color.or(common.single().copied());
         let color = color.unwrap_or(TextColor::WHITE);
-        if let (Some(color), _) = deed::leading(ui, self.led(&["title.set_color"]), |ui| {
+        if let (Some(color), _) = deed::leading(ui, &["title.set_part_color"], |ui| {
             self.color_row(ui, "Color", color)
         }) {
             self.apply(TextEdit::PartColor { range, color });

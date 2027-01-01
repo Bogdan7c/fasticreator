@@ -78,6 +78,8 @@ impl EditorApp {
 
     /// Stop в общей полосе. О велённой маске служба узнаёт сразу: иначе, отпустив её, она тут же взялась бы за ту же плёнку сама.
     pub(super) fn stop_order(&mut self, number: u64) {
+        #[cfg(test)]
+        super::reached::note("job.cancel");
         self.controller.stop_wanted(number);
         let own = self.cutouts.awaited.iter();
         let stopped = own.filter(|own| {

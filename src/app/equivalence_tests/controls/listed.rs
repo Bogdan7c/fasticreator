@@ -19,6 +19,10 @@ impl Listed {
         self.0.contains_key(name)
     }
 
+    pub(super) fn rows(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.0.iter()
+    }
+
     pub(super) fn keys(&self) -> impl Iterator<Item = &String> {
         self.0.keys()
     }

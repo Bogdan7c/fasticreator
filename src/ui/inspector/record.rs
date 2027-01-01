@@ -5,7 +5,7 @@ use super::rows::{
 };
 use super::selection_view::{InspectorSelection, PropertyValue};
 use crate::preferences::touched::Touched;
-use crate::widgets::deed::LeadsTo as _;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     state::recording::RecordRequest,
@@ -47,7 +47,9 @@ pub(super) fn header_with_record(
         button(end, config, selection, availability, edits);
         is_reset
     });
-    help(ui, config, selection, edits);
+    deed::leading(ui, &["settings.set"], |ui| {
+        help(ui, config, selection, edits)
+    });
     is_reset
 }
 

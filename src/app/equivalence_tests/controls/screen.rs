@@ -39,6 +39,10 @@ impl Control {
     /// Вид и подпись без чисел: «Rotation: 5°» и «Rotation: 0°» — одна и та же ручка.
     pub(super) fn plain(&self) -> String {
         let mut label = String::new();
+        // Код своего эффекта лежит в файлах, и какой из эффектов открыли, не важно.
+        if self.label.ends_with(SHADER) {
+            return format!("{:?} «*{SHADER}»", self.role);
+        }
         for letter in self.label.chars() {
             if !letter.is_ascii_digit() {
                 label.push(letter);
@@ -49,6 +53,8 @@ impl Control {
         format!("{:?} «{label}»", self.role)
     }
 }
+
+const SHADER: &str = ".wgsl";
 
 /// Виды, на которые не нажимают.
 const fn is_quiet(role: Role) -> bool {
@@ -98,7 +104,9 @@ fn gather(node: Node<'_>, found: &mut Vec<(Control, u64)>) {
     let own = node.accesskit_node();
     let deeds = deed::named(own.author_id().unwrap_or_default());
     // Полотно таймлайна и кадра вида не называет, но дело у него есть.
-    if !is_quiet(own.role()) || !deeds.is_empty() {
+    let is_control = !is_quiet(own.role()) || !deeds.is_empty();
+    // Без места на экране остаётся то, что в этом кадре только измерили.
+    if is_control && own.bounding_box().is_some() {
         let control = Control {
             role: own.role(),
             label: own.label().unwrap_or_default(),

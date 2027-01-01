@@ -13,7 +13,7 @@ use crate::{
         mask::MaskOwner,
         physics::{Physics, PhysicsKnob, PhysicsRole},
         project::{Clip, MaskEdit},
-        simulation::MeetingKind,
+        simulation::{MeetingKind, ParticlePicture},
     },
     ui::inspector::MaskRequest,
 };
@@ -229,4 +229,37 @@ fn a_new_force_is_open_at_once() {
     let (again, name) = add(&mut window);
     assert_eq!(name, "Force 2");
     assert!(again != first && again != second);
+}
+
+/// Каждая снежинка становится картинкой соседнего клипа или файла: их выбирают из списка, который появляется вместе с «My picture».
+#[test]
+fn a_particle_takes_the_picture_of_a_clip_or_a_file() {
+    let (mut window, person, snow) = snowing();
+    let name = clip(&window, person).title().to_owned();
+    let media = clip(&window, person).media_source().unwrap();
+    window.click("Show Look settings");
+    choose(&mut window, "Particle", "My picture");
+    // Файл и его клип зовут одинаково: в списке первым стоит файл.
+    let take = |window: &mut Window, place: usize| {
+        let list = window.harness.get_by_label("Picture").rect();
+        window.click("Picture");
+        let row = {
+            let rows = window.harness.get_all_by_label(&name).map(|row| row.rect());
+            let is_in_list =
+                |row: &egui::Rect| row.top() > list.bottom() && row.left() > list.left();
+            rows.filter(is_in_list).nth(place).unwrap()
+        };
+        window.click_at(row.center(), egui::PointerButton::Primary, Modifiers::NONE);
+    };
+    let picture = |window: &Window| {
+        let own = clip(window, snow).simulation().unwrap();
+        own.picture().cloned()
+    };
+    take(&mut window, 0);
+    assert_eq!(picture(&window), Some(ParticlePicture::Media(media)));
+    take(&mut window, 1);
+    assert_eq!(picture(&window), Some(ParticlePicture::Clips(vec![person])));
+    window.press(Modifiers::CTRL, Key::Z);
+    window.press(Modifiers::CTRL, Key::Z);
+    assert_eq!(picture(&window), None, "две отмены");
 }

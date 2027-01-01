@@ -15,16 +15,23 @@ use operations::demo::Demo;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     sync::{Arc, Mutex},
+    thread::{Builder, Scope, ScopedJoinHandle},
 };
 
 /// Глубже меню и списков не бывает: меню, раздел в нём и его строка.
 const DEEPEST: usize = 3;
 /// Больше управлений ни в одном меню и окошке нет: открылось другое состояние окна, и его обходят отдельно.
 const MENU: usize = 120;
-/// Все строки одного списка доводят до одного: хватает стольких.
-const ROWS: usize = 2;
+/// Дальше по списку не идут: строки там такие же.
+const ROWS: usize = 12;
 /// В скольких состояниях пробуют управление, пока его обещание никем не доказано.
 const TRIES: usize = 8;
+
+/// Об этом окно просит само: у проекта появилась своя папка, и в ней ищут недописанные записи голоса.
+const BY_ITSELF: &str = "voice.find_unfinished";
+
+/// Сколько памяти стека у одной руки.
+const STACK: usize = 32 << 20;
 
 /// Что вышло.
 #[derive(Debug)]
@@ -37,6 +44,14 @@ pub(super) struct Pressed {
 }
 
 impl Pressed {
+    /// Как это управление названо в списке. Строки одного списка — одна ручка: их перечень растёт вместе с форматами и моделями, а смысл у него один.
+    fn shown(&self) -> String {
+        match self.way.last() {
+            Some(list) if list.starts_with("ComboBox") => format!("строка списка {list}"),
+            _ => self.control.plain(),
+        }
+    }
+
     /// До чего оно довело, а в имени у него этого нет. Просмотр, который идёт следом за делом или за переходом в другой монтаж, делом не считают.
     pub(super) fn undeclared(&self) -> Vec<&String> {
         let declared = &self.control.deeds;
@@ -47,11 +62,12 @@ impl Pressed {
         // Настройку владельца программе не сменить. Ошибка — если управление при этом обещает ей `settings.set`; промолчало — всё верно.
         let is_told = |name: &String| *name != reached::OWNER_ONLY || !declared.is_empty();
         let meant = reached.filter(|name| (!has_deed || is_deed(name)) && is_told(name));
+        let meant = meant.filter(|name| *name != BY_ITSELF);
         meant.filter(|name| !declared.contains(name)).collect()
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Step {
     control: Control,
     /// Которое из одинаковых.
@@ -78,6 +94,14 @@ struct Ready {
     state: UiState,
 }
 
+/// Нажатие впустую и как до него дойти.
+#[derive(Debug)]
+struct Empty {
+    state: String,
+    way: Vec<Step>,
+    step: Step,
+}
+
 /// Вид, подпись и имя: одинаковые управления рисует одно место кода.
 type Kind = (String, Vec<String>);
 
@@ -88,17 +112,24 @@ pub(super) struct Found {
     known: BTreeMap<Kind, usize>,
     /// До чего довело хоть одно нажатие.
     reached: BTreeSet<String>,
+    /// Нажатия, которые обещали имя и ни до чего не довели.
+    empty: Vec<Empty>,
+    /// Имена, которые видели на управлениях. Нажимают не на все: строки одного длинного списка ведут к одному.
+    seen: BTreeSet<String>,
     pub(super) pressed: Vec<Pressed>,
     /// Что видели, но ни в одном состоянии не достали: выключено или закрыто другим.
     pub(super) out_of_reach: BTreeMap<Kind, String>,
 }
 
 impl Found {
-    /// Имена, которые называют сами управления: и нажатые, и те, до которых рука не дотянулась.
+    fn see(&mut self, shown: &[Control]) {
+        let names = shown.iter().flat_map(|own| &own.deeds);
+        self.seen.extend(names.cloned());
+    }
+
+    /// Имена, которые называют сами управления.
     pub(super) fn promised(&self) -> BTreeSet<String> {
-        let pressed = self.pressed.iter().flat_map(|own| &own.control.deeds);
-        let idle = self.out_of_reach.keys().flat_map(|(_, deeds)| deeds);
-        pressed.chain(idle).cloned().collect()
+        self.seen.clone()
     }
 
     /// До чего довели нажатия.
@@ -112,7 +143,7 @@ impl Found {
     pub(super) fn staying(&self) -> BTreeSet<String> {
         let silent = self.pressed.iter();
         let silent = silent.filter(|own| own.control.deeds.is_empty() && own.reached.is_empty());
-        silent.map(|own| own.control.plain()).collect()
+        silent.map(Pressed::shown).collect()
     }
 }
 
@@ -126,24 +157,23 @@ pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<Strin
         reached: proven,
         ..Found::default()
     });
-    let left = Mutex::new(VecDeque::from(states));
+    let left = Mutex::new(VecDeque::from_iter(&states));
     std::thread::scope(|scope| {
-        for _ in 0..hands {
-            scope.spawn(|| {
-                let mut explorer = Explorer {
-                    demo: &demo.project,
-                    files: &files,
-                    found: &found,
-                    ready: None,
-                };
-                // Замок отпускают до обхода: иначе работала бы одна рука.
-                let next = || left.lock().unwrap().pop_front();
-                while let Some(state) = next() {
-                    explorer.ready = None;
-                    explorer.level(&state, &[], None);
-                }
-            });
+        let work = || {
+            let mut explorer = Explorer::new(demo, &files, &found);
+            // Замок отпускают до обхода: иначе работала бы одна рука.
+            let next = || left.lock().unwrap().pop_front();
+            while let Some(state) = next() {
+                let _whose = Whose(&state.name);
+                explorer.ready = None;
+                explorer.level(state, &[], None);
+            }
+        };
+        let hands: Vec<_> = (0..hands).map(|_| started(scope, work)).collect();
+        for hand in hands {
+            hand.join().expect("рука обхода");
         }
+        started(scope, || try_again(demo, &files, &states, &found));
     });
     let mut found = found.into_inner().unwrap();
     let Found {
@@ -155,11 +185,58 @@ pub(super) fn press_everything(demo: &Demo, hands: usize, proven: BTreeSet<Strin
     found
 }
 
+/// Поток с запасом стека: окно неоптимизированной сборки рисуется глубоко, а обход ещё и заходит в меню внутри меню.
+fn started<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    work: impl FnOnce() + Send + 'scope,
+) -> ScopedJoinHandle<'scope, ()> {
+    let hand = Builder::new().stack_size(STACK);
+    hand.spawn_scoped(scope, work).expect("поток обхода")
+}
+
+/// Ещё раз, по одному и в свежем окне, то, что обещало имя и ни до чего не довело: окна обхода торопят друг друга, и меню, закрывшееся раньше срока, не
+/// должно сойти за пустое обещание.
+fn try_again(demo: &Demo, files: &Arc<TempDir>, states: &[State], found: &Mutex<Found>) {
+    let (empty, missing) = {
+        let mut found = found.lock().unwrap();
+        let missing: Vec<String> = found.seen.difference(&found.reached).cloned().collect();
+        (std::mem::take(&mut found.empty), missing)
+    };
+    for name in missing {
+        let same = empty
+            .iter()
+            .filter(|own| own.step.control.deeds.contains(&name));
+        for own in same.take(TRIES) {
+            let state = states.iter().find(|state| state.name == own.state);
+            let state = state.expect("состояние обхода");
+            let mut explorer = Explorer::new(demo, files, found);
+            explorer.at(state, &own.way);
+            explorer.press(state, &own.way, own.step.clone());
+            if found.lock().unwrap().reached.contains(&name) {
+                break;
+            }
+        }
+    }
+}
+
+/// Говорит, в каком состоянии окна обход упал.
+struct Whose<'a>(&'a str);
+
+impl Drop for Whose<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("обход упал здесь: {}", self.0);
+        }
+    }
+}
+
 struct Explorer<'a> {
     demo: &'a Project,
     files: &'a Arc<TempDir>,
     found: &'a Mutex<Found>,
     ready: Option<Ready>,
+    /// Сколько нажатий довели до дела.
+    deeds: usize,
 }
 
 /// Открывает каждое состояние по разу: сломанное видно за секунды, а не посреди обхода.
@@ -176,10 +253,21 @@ pub(super) fn open_everything(demo: &Demo) {
     }
 }
 
-impl Explorer<'_> {
+impl<'a> Explorer<'a> {
+    const fn new(demo: &'a Demo, files: &'a Arc<TempDir>, found: &'a Mutex<Found>) -> Self {
+        Self {
+            demo: &demo.project,
+            files,
+            found,
+            ready: None,
+            deeds: 0,
+        }
+    }
+
     /// Нажимает на всё, до чего доходит рука, и заходит в то, что при этом открылось. `only` — в открывшемся нажимают лишь на новое.
     fn level(&mut self, state: &State, way: &[Step], only: Option<&HashSet<ControlKey>>) {
         let here = controls(self.at(state, way));
+        self.found.lock().unwrap().see(&here);
         let mut deeper = Vec::new();
         for (index, control) in here.iter().enumerate() {
             if only.is_some_and(|only| !only.contains(&control.key())) {
@@ -210,11 +298,34 @@ impl Explorer<'_> {
         }
         for (step, new) in deeper {
             let is_list = step.control.role == Role::ComboBox;
-            let most = if is_list { ROWS } else { usize::MAX };
-            let keys: HashSet<_> = new.iter().take(most).map(Control::key).collect();
             let way: Vec<Step> = way.iter().cloned().chain([step]).collect();
-            self.level(state, &way, Some(&keys));
+            if is_list {
+                self.list(state, &way, &new);
+            } else {
+                let keys: HashSet<_> = new.iter().map(Control::key).collect();
+                self.level(state, &way, Some(&keys));
+            }
         }
+    }
+
+    /// Строки списка доводят до одного и того же, поэтому берут их, пока каждое обещанное имя не сбудется: первой стоит выбранная, и от неё ничего не меняется.
+    fn list(&mut self, state: &State, way: &[Step], rows: &[Control]) {
+        let mut kept: HashSet<&Vec<String>> = HashSet::new();
+        for row in rows.iter().take(ROWS) {
+            if kept.contains(&row.deeds) {
+                continue;
+            }
+            let before = self.ended_in_a_deed();
+            self.level(state, way, Some(&HashSet::from([row.key()])));
+            if self.ended_in_a_deed() > before {
+                kept.insert(&row.deeds);
+            }
+        }
+    }
+
+    /// Сколько нажатий этой руки уже довели до дела.
+    const fn ended_in_a_deed(&self) -> usize {
+        self.deeds
     }
 
     /// Стоит ли нажать: такого ещё не было, или оно обещает то, до чего пока не довело ни одно управление, — в другом состоянии может и довести.
@@ -250,6 +361,7 @@ impl Explorer<'_> {
         };
         let chosen = chosen_clips(window);
         let reached = press(window, &control, step.button);
+        self.deeds += usize::from(!reached.is_empty());
         let after = controls(window);
         let has_changed = after != before;
         let new = appeared(&before, after);
@@ -257,6 +369,7 @@ impl Explorer<'_> {
         let is_choice = step.button == PointerButton::Primary && chosen_clips(window) != chosen;
         let is_place = is_choice || new.len() > MENU;
         let is_open = reached.is_empty() && !new.is_empty() && !is_place && way.len() < DEEPEST;
+        self.found.lock().unwrap().see(&new);
         let outcome = if is_open {
             Outcome::Opened(step.clone(), new)
         } else if has_changed || !reached.is_empty() {
@@ -267,6 +380,13 @@ impl Explorer<'_> {
         if step.button == PointerButton::Primary || !reached.is_empty() {
             let mut found = self.found.lock().unwrap();
             found.reached.extend(reached.iter().cloned());
+            if reached.is_empty() && !control.deeds.is_empty() {
+                found.empty.push(Empty {
+                    state: state.name.clone(),
+                    way: way.to_vec(),
+                    step: step.clone(),
+                });
+            }
             found.pressed.push(Pressed {
                 state: state.name.clone(),
                 way: way.iter().map(|step| step.control.told()).collect(),

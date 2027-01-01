@@ -12,7 +12,7 @@ use crate::{
     library::LibraryTab,
     model::{
         ids::ClipId,
-        project::{Project, TrackKind},
+        project::{ClipContent, Project, SequenceId, TrackKind},
     },
     preferences::SettingsPage,
     state::{
@@ -199,19 +199,40 @@ fn shelves(project: &Project) -> Vec<State> {
     states.into_iter().collect()
 }
 
+/// Внутри каждой графики, с каждым её клипом: там свои виды, вынесенные ручки и настройки диаграмм.
+fn inside_graphics(project: &Project) -> Vec<State> {
+    let mut states = Vec::new();
+    for (sequence, montage) in project.sequences() {
+        let SequenceId::Compound(id) = sequence else {
+            continue;
+        };
+        let name = project.compound(id).unwrap().name().to_owned();
+        let clips = montage.tracks().iter().flat_map(|track| track.clips());
+        for clip in clips.map(|clip| clip.id()) {
+            let name = format!("внутри «{name}», клип {}", clip.value());
+            states.push(State::new(name, move |window| {
+                window.app().open_library_compound(id);
+                choose(window, &[clip]);
+            }));
+        }
+    }
+    states
+}
+
 /// Состояния в порядке обхода.
 pub(super) fn all(demo: &Demo, files: &TempDir) -> Vec<State> {
     let project = &demo.project;
     let tabs = LibraryTab::ALL.map(of_tab);
     let pages = SettingsPage::ALL.map(of_page);
-    // С клипами в руке почти каждое управление доводит до дела с первого нажатия, поэтому они впереди.
-    let mut states = with_clips_in_hand(project);
+    // Записать в тот же файл можно только здесь. А с клипами в руке почти каждое управление доводит до дела с первого нажатия, поэтому они впереди остальных.
+    let mut states = vec![saved()];
+    states.extend(with_clips_in_hand(project));
     states.extend(clips(project));
     states.extend(several(project));
     states.extend(speech());
     states.extend(variants(project));
+    states.extend(inside_graphics(project));
     states.extend(shelves(project));
-    states.push(saved());
     states.push(exporting());
     states.extend(tables(demo, files));
     states.extend(pages);
@@ -387,6 +408,10 @@ fn variants(project: &Project) -> Vec<State> {
     };
     vec![
         State::new("две версии", grow),
+        State::new("есть что повторить", |window| {
+            window.press(Modifiers::NONE, Key::M);
+            window.press(Modifiers::CTRL | Modifiers::COMMAND, Key::Z);
+        }),
         State::new("работу версии принимают", take),
     ]
 }
@@ -395,8 +420,15 @@ fn variants(project: &Project) -> Vec<State> {
 fn several(project: &Project) -> Vec<State> {
     let pictures = pictures(project);
     let (pair, many) = (pictures[..2].to_vec(), pictures[..5].to_vec());
+    // В ряд и столбик ставят то, у чего размер нарисован, а не снят.
+    let clips = project.tracks().iter().flat_map(|track| track.clips());
+    let drawn = clips.filter(|clip| clip.has_drawn_size() && clip.shape().is_some());
+    let drawn: Vec<ClipId> = drawn.map(|clip| clip.id()).take(2).collect();
     vec![
         State::new("два клипа", move |window| choose(window, &pair)),
+        State::new("две нарисованные вещи", move |window| {
+            choose(window, &drawn);
+        }),
         State::new("пять клипов", move |window| choose(window, &many)),
     ]
 }
@@ -454,10 +486,16 @@ fn with_clips_in_hand(project: &Project) -> Vec<State> {
     states.push(State::new("выделены буквы", |window| {
         let app = window.app();
         let clips = app.document().tracks().iter().flat_map(|own| own.clips());
-        let mut titles = clips.filter(|clip| clip.text_presentation().is_some());
-        let clip = titles.next().unwrap().id();
+        // Субтитры правят все сразу: отдельных букв в них не выделяют.
+        let mut titles =
+            clips.filter(|clip| clip.text_presentation().is_some() && !clip.is_caption());
+        let title = titles.next().unwrap();
+        let (clip, ClipContent::Text { text }) = (title.id(), title.content()) else {
+            panic!("титр без текста");
+        };
+        // Первая буква: отрезок считают в байтах, а буква занимает не один.
+        let range = 0..text.chars().next().unwrap().len_utf8();
         choose(window, &[clip]);
-        let range = 0..3;
         let chosen = TextSelection { clip, range };
         window.app().state.title_tool.select(chosen);
     }));

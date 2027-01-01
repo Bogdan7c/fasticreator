@@ -183,7 +183,7 @@ fn physics_row(ui: &mut Ui, rows: &mut MotionRows<'_, '_>, roles: &[(PhysicsRole
             let (place, response) = ui.allocate_exact_size(size, Sense::click());
             let label = format!("Physics: {name}");
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-            let response = response.leads_to(&["physics.add"]);
+            let response = response.leads_to(&["physics.add", "physics.set"]);
             let playing = response.hovered().then(|| watched_for(ui, response.id));
             let art = Rect::from_min_size(place.min, TILE);
             let painter = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));

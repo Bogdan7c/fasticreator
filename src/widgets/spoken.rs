@@ -1,16 +1,21 @@
 //! Как управление называют вслух, когда подпись у него своя, отдельная: слева в строке. Без этого и чтец экрана, и программа видят безымянный список.
-use super::drawn::Mark;
+use super::drawn::{self, Mark};
 use egui::{Ui, accesskit::Role};
 
-/// Рисует управления строки с подписью `label`. Кто назвался сам, остаётся со своим именем.
+/// Рисует управления строки с подписью `label`. Кто назвался сам, остаётся со своим именем. Если сама подпись нарисована на экране, управление
+/// ссылается на неё: для чтеца это одна вещь, а не две одноимённые.
 pub fn called<Drawn>(ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui) -> Drawn) -> Drawn {
     let before = Mark::now(ui.ctx());
     let drawn = draw(ui);
     if let Some(before) = before {
+        let written = drawn::label(ui.ctx(), label);
         before.each_new(ui.ctx(), |node| {
             let is_nameless = node.label().is_none_or(str::is_empty);
             if is_nameless && node.labelled_by().is_empty() && needs_label(node.role()) {
-                node.set_label(label);
+                match written {
+                    Some(written) => node.push_labelled_by(written),
+                    None => node.set_label(label),
+                }
             }
         });
     }

@@ -43,7 +43,7 @@ pub(super) fn record_button(ui: &mut Ui, voice: Option<&VoiceView>, config: &App
     draw_focus_ring(ui, rect, radius, state, config);
     report_button_accessibility(&response, Availability::enabled(), label);
     response
-        .leads_to(&["voice.add_take"])
+        .leads_to(&["voice.record", "voice.stop", "voice.add_take"])
         .on_hover_text(format!("{label} (R)"))
         .clicked()
 }

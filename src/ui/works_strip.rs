@@ -50,8 +50,8 @@ fn work(ui: &mut Ui, work: &AwaitedWork, width: f32, config: &AppConfig) -> Opti
     let names = ("Stop", format!("Stop: {}", work.doing));
     let style = ControlStyle::raised(&config.theme);
     let ready = Availability::enabled();
-    let stop =
-        strip_button(ui, (names.0, &names.1), style, ready, config).leads_to(&["job.cancel"]);
+    let stop = strip_button(ui, (names.0, &names.1), style, ready, config)
+        .leads_to(&["job.cancel", "cache.forget"]);
     stop.clicked().then_some(work.number)
 }
 

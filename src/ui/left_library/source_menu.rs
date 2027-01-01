@@ -67,7 +67,7 @@ pub(super) fn show(
                 proxy_menu(menu, media, wish, document, config, actions);
                 if file == SourceFile::Missing
                     && menu_row(menu, "Locate missing file…", config)
-                        .leads_to(&["media.relink"])
+                        .leads_to(&["media.source.relink"])
                         .clicked()
                 {
                     actions.push(LibraryAction::RelinkSource { media });

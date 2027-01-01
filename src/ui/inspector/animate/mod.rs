@@ -95,7 +95,8 @@ pub(super) fn show(
         label: "Add animation",
     };
     if let Some(button) = section_header_with(ui, config, "Animate", Some(button), availability) {
-        menu::show(&button, &mut rows, subject);
+        let names = rows.led(&["motion.add"]);
+        deed::leading(ui, names, |_| menu::show(&button, &mut rows, subject));
     }
     let Some(motions) = rows.common() else {
         ui.colored_label(config.theme.text_secondary, "These clips move differently.");

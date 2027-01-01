@@ -3,7 +3,7 @@ use super::{
     rows::{Edits, Home, NumberRowSpec, TypedRange, choice_row, combo_row, number_row},
     selection_view::{InspectorSelection, PropertyValue},
 };
-use crate::widgets::deed;
+use crate::widgets::deed::{self, LeadsTo as _};
 use crate::{
     config::AppConfig,
     editor::{EditorCommand, FamilyEdit},
@@ -111,6 +111,7 @@ pub(super) fn show_lines(
             let button = row.add_enabled(availability.is_enabled(), Button::new(label));
             let hint =
                 "Each one stands after the one before it. When one grows, the rest move over";
+            let button = button.leads_to(&["clip.line_up", "title.set", "clip.hold_in_place"]);
             if button.on_hover_text(hint).clicked() {
                 edits.commands.push(line_up(selection, way));
             }

@@ -420,6 +420,7 @@ impl LeadRows<'_> {
             if can_bake
                 && row
                     .link("Turn into keyframes")
+                    .leads_to(&["knob.bake"])
                     .on_hover_text(kept)
                     .clicked()
             {

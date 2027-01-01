@@ -32,7 +32,7 @@ impl EditorActionRequest {
             Self::ToggleClipsEnabled => &["clip.set_enabled"],
             Self::FreezeFrame => &["clip.freeze_frame"],
             Self::ReverseSelection => &["clip.set_reversed"],
-            Self::RecordVoice => &["voice.add_take"],
+            Self::RecordVoice => &["voice.record", "voice.stop", "voice.add_take"],
             Self::AddSpeedPoint => &["clip.set_speeds"],
             Self::NudgeFrames(_) => &["clip.move", "timeline.fine_trim"],
             Self::CompoundSelection => &["graphic.fold"],

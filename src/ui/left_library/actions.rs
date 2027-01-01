@@ -222,7 +222,7 @@ impl LibraryAction {
             Self::PlaceSource { .. } => &["material.place"],
             Self::SetProxyWish { .. } | Self::ToggleFavorite { .. } => &["settings.set"],
             Self::ImportFiles | Self::ImportDrawing | Self::RetryImport { .. } => &["media.import"],
-            Self::PlaceTemplate(_) => &["graphic.place"],
+            Self::PlaceTemplate(_) => &["template.accept"],
             Self::RenameTemplate { .. } => &["shelf.rename"],
             Self::RemoveTemplate(_) => &["shelf.remove"],
             Self::DeleteSource { .. } => &["media.remove"],
@@ -230,7 +230,7 @@ impl LibraryAction {
             Self::RelinkTable(_) => &["table.refresh", "table.set_file"],
             Self::DeleteTable(_) => &["table.remove"],
             Self::SetSourceColor(_) => &["media.set_color"],
-            Self::RelinkSource { .. } => &["media.relink"],
+            Self::RelinkSource { .. } => &["media.source.relink"],
             Self::CreateTitle
             | Self::CreateSubtitle
             | Self::CreateStyledTitle(_)

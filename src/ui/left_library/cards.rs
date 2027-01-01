@@ -567,7 +567,7 @@ fn card_actions(
                     notices::CARD_RELINK_LABEL,
                     config,
                 );
-                if relink.leads_to(&["media.relink"]).clicked() {
+                if relink.leads_to(&["media.source.relink"]).clicked() {
                     actions.push(LibraryAction::RelinkSource { media });
                 }
             }

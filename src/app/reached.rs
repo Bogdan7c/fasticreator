@@ -9,7 +9,7 @@ use crate::{
     workspace::{WorkspaceSettings, changed_settings},
 };
 use operations::Operation;
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{cell::RefCell, collections::BTreeSet, fs::OpenOptions, io::Write as _};
 
 thread_local! {
     static REACHED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
@@ -18,6 +18,22 @@ thread_local! {
 /// Окно исполняет это имя.
 pub(super) fn note(name: &str) {
     REACHED.with_borrow_mut(|reached| reached.insert(name.to_owned()));
+    write_down(name);
+}
+
+/// В этот файл окна всех проверок пишут, что исполнили: так видно, какая проверка до какого имени доходит.
+pub(super) const WRITTEN_TO: &str = "FASTICREATOR_REACHED";
+
+/// Строка журнала: имя проверки, табуляция, имя языка. Потоки проверок зовутся именами самих проверок.
+fn write_down(name: &str) {
+    let Some(path) = std::env::var_os(WRITTEN_TO) else {
+        return;
+    };
+    let whose = std::thread::current();
+    let line = format!("{}\t{name}\n", whose.name().unwrap_or_default());
+    let file = OpenOptions::new().append(true).create(true).open(path);
+    file.and_then(|mut file| file.write_all(line.as_bytes()))
+        .expect("журнал исполненного");
 }
 
 /// Окно правит документ. Несколько правок одним пакетом — это имена каждой из них.

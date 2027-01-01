@@ -10,19 +10,21 @@ mod screen;
 mod states;
 
 use super::{coverage::doing_names, intents};
-use crate::ui::editor_request::SHORTCUTS;
+use crate::{app::reached, test_support::TempDir, ui::editor_request::SHORTCUTS};
 use hand::Found;
 use listed::Listed;
 use operations::demo::Demo;
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{collections::BTreeSet, process::Command, sync::LazyLock};
 
 /// Сколько окон ведут сразу. Это не настройка: проверка, которая нажимает на всё подряд, в одни руки шла бы четверть часа.
 const HANDS: usize = 6;
 
 /// Обход один на все проверки.
-static FOUND: LazyLock<Found> =
-    LazyLock::new(|| hand::press_everything(&Demo::new(), HANDS, by_intents()));
+static FOUND: LazyLock<Found> = LazyLock::new(|| {
+    let proven = by_intents().into_iter().chain(by_other_checks());
+    hand::press_everything(&Demo::new(), HANDS, proven.collect())
+});
 
 /// Все имена, которые умеет назвать программа: те, что исполняет и ядро без окна, и те, что есть только с ним.
 fn every_name() -> BTreeSet<String> {
@@ -37,6 +39,15 @@ fn every_name() -> BTreeSet<String> {
 fn by_intents() -> BTreeSet<String> {
     let covered = intents::all().flat_map(|intent| intent.covers.iter().copied());
     covered.map(str::to_owned).collect()
+}
+
+/// Жесты, которых обход не повторит: потянуть за кадр, нарисовать, дважды щёлкнуть. Их делают другие проверки окна, и какая что доказывает, названо.
+fn elsewhere() -> Listed {
+    Listed::of(include_str!("elsewhere.txt"))
+}
+
+fn by_other_checks() -> BTreeSet<String> {
+    elsewhere().keys().cloned().collect()
 }
 
 /// Имена, которые называют управления и клавиши.
@@ -79,7 +90,8 @@ fn a_control_names_what_it_does() {
 fn a_promise_of_a_control_is_kept() {
     let all = every_name();
     let unproven = Listed::of(include_str!("unproven.txt"));
-    let proven: BTreeSet<String> = FOUND.reached().chain(by_intents()).collect();
+    let proven = FOUND.reached().chain(by_intents());
+    let proven: BTreeSet<String> = proven.chain(by_other_checks()).collect();
     let mut wrong = Vec::new();
     for name in &promised() {
         if !all.contains(name) {
@@ -96,10 +108,40 @@ fn a_promise_of_a_control_is_kept() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Названная проверка и правда доводит руку до имени. Её исполняют отдельным процессом: там она пишет, что исполнило окно.
+#[test]
+fn a_gesture_tried_elsewhere_reaches_its_name() {
+    let folder = TempDir::new("controls-elsewhere");
+    let written = folder.file("reached");
+    let elsewhere = elsewhere();
+    let checks: BTreeSet<&String> = elsewhere.rows().map(|(_, check)| check).collect();
+    let told = Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .args(&checks)
+        .env(reached::WRITTEN_TO, &written)
+        .output()
+        .unwrap();
+    assert!(
+        told.status.success(),
+        "{}",
+        String::from_utf8_lossy(&told.stdout)
+    );
+    let written = std::fs::read_to_string(written).unwrap();
+    let written: BTreeSet<&str> = written.lines().collect();
+    let wrong: Vec<String> = elsewhere
+        .rows()
+        .filter(|(name, check)| !written.contains(format!("{check}\t{name}").as_str()))
+        .map(|(name, check)| format!("{check} не доводит до {name}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn every_deed_has_a_control_or_a_reason() {
     let absent = Listed::of(include_str!("no_control.txt"));
-    let promised = promised();
+    // Намерение прошло им с начала до конца — управление есть, хотя обход его и не встретил: двойной щелчок по ячейке, например.
+    let promised = promised().into_iter().chain(by_intents());
+    let promised: BTreeSet<String> = promised.chain(by_other_checks()).collect();
     let mut wrong = Vec::new();
     for name in every_name() {
         match (promised.contains(&name), absent.has(&name)) {
@@ -116,11 +158,10 @@ fn every_deed_has_a_control_or_a_reason() {
 fn what_stays_in_the_window_is_named() {
     let known = Listed::of(include_str!("window_only.txt"));
     let silent: BTreeSet<String> = FOUND.staying();
-    let wrong: Vec<&String> = silent.iter().filter(|own| !known.has(own)).collect();
-    assert!(
-        wrong.is_empty(),
-        "ни до чего не довели и не названы: {wrong:#?}"
-    );
-    let stale: Vec<&String> = known.keys().filter(|own| !silent.contains(*own)).collect();
-    assert!(stale.is_empty(), "таких управлений уже нет: {stale:#?}");
+    let unnamed = silent.iter().filter(|own| !known.has(own));
+    let unnamed = unnamed.map(|own| format!("ни до чего не довело и не названо: {own}"));
+    let stale = known.keys().filter(|own| !silent.contains(*own));
+    let stale = stale.map(|own| format!("такого управления уже нет: {own}"));
+    let wrong: Vec<String> = unnamed.chain(stale).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -325,7 +325,7 @@ pub(super) fn show(
     }) {
         return actions;
     }
-    if let Some(actions) = deed::leading(ui, &["clip.insert"], |ui| {
+    if let Some(actions) = deed::leading(ui, &["clip.insert", "clip.connect"], |ui| {
         draw_canvas::show(ui, &placement, viewport, state, document, config)
     }) {
         return actions;
@@ -479,7 +479,13 @@ pub(super) fn show(
         }
         actions.extend(deed::leading(
             ui,
-            &["path.set_point", "path.pull", "path.shift", "path.mark"],
+            &[
+                "path.set_point",
+                "path.pull",
+                "path.shift",
+                "path.mark",
+                "key.set_easing",
+            ],
             |ui| path_canvas::show(ui, &stage, state),
         ));
         // Края одной картинки посреди стены ни к чему не относятся: её размер меняют в инспекторе.

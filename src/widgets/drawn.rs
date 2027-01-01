@@ -1,5 +1,8 @@
 //! Что нарисовано с отмеченного места: им дописывают в дерево доступности то, что известно строке, а не каждому управлению в ней.
-use egui::{Context, Id, LayerId, accesskit::Node};
+use egui::{
+    Context, Id, LayerId,
+    accesskit::{Node, NodeId, Role},
+};
 
 /// Сколько управлений в каждом слое уже нарисовано.
 pub(super) struct Mark(Vec<(LayerId, usize)>);
@@ -36,4 +39,19 @@ impl Mark {
             context.accesskit_node_builder(id, &mut write);
         }
     }
+}
+
+/// Последняя подпись с этими словами, уже нарисованная в этом кадре.
+pub(super) fn label(context: &Context, words: &str) -> Option<NodeId> {
+    context.viewport(|seen| {
+        let tree = seen.this_pass.accesskit_state.as_ref()?;
+        let layers = seen.this_pass.widgets.layers();
+        let drawn = layers.flat_map(|(_, own)| own.iter().rev());
+        let mut labels = drawn.filter(|own| {
+            let node = tree.nodes.get(&own.id);
+            node.is_some_and(|node| node.role() == Role::Label && node.value() == Some(words))
+        });
+        // Узел дерева egui называет тем же числом, что и виджет.
+        Some(NodeId(labels.next()?.id.value()))
+    })
 }
