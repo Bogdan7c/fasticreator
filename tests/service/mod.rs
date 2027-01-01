@@ -38,15 +38,28 @@ use std::{
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Машина, на которой службу запускают впервые.
-pub struct Machine(pub TempDir);
+pub struct Machine(
+    pub TempDir,
+    /// Где лежат сокеты, если дом для них слишком глубоко: путь к сокету система берёт не длиннее сотни байт.
+    Option<TempDir>,
+);
 
 impl Machine {
     pub fn new(name: &str) -> Self {
-        Self(TempDir::new(name))
+        Self(TempDir::new(name), None)
+    }
+
+    /// То же, а дом лежит на диске. Временная папка системы часто живёт в памяти, и копию в ней программа сбережённой не считает.
+    pub fn on_disk(name: &str) -> Self {
+        Self(TempDir::on_disk(name), Some(TempDir::new("sockets")))
     }
 
     pub fn command(&self) -> Command {
-        command_at(self.0.path())
+        let mut command = command_at(self.0.path());
+        if let Some(sockets) = &self.1 {
+            command.env("XDG_RUNTIME_DIR", sockets.path());
+        }
+        command
     }
 
     /// Проект с тремя дорожками и без единой метки.
