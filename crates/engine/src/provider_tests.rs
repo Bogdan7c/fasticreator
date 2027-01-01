@@ -152,6 +152,38 @@ fn thumbnail_arrives_as_a_texture_of_the_requested_size() {
     assert_color(pixels.at(0.75, 0.25), [0, 255, 0]);
 }
 
+/// Окно свернули посреди чтения, и ответа никто не забирает. О том, что файл дочитан, узнают и без этого: иначе работа впрок ждала бы окна.
+#[cfg(unix)]
+#[test]
+fn the_end_of_reading_is_known_before_the_answer_is_taken() {
+    let provider = EngineMediaProvider::new(gpu(), Arc::new(|| {})).unwrap();
+    let reading = provider.reading();
+    let mut service = MediaService::new(Box::new(provider));
+    assert!(!reading.is_going_on());
+    let slow = SlowFile::new("reading");
+    let intent = MediaIntent::Thumbnail {
+        source: source(&slow.path()),
+        at: Time::ZERO,
+        size: FrameSize::new(160, 90).unwrap(),
+    };
+    let request = service.submit(intent, MediaClock::ZERO).unwrap();
+    slow.wait_for_reader();
+    assert!(reading.is_going_on());
+    // Файл кончился, и картинки в нём не оказалось.
+    drop(slow);
+    let deadline = Instant::now() + PATIENCE;
+    while reading.is_going_on() {
+        assert!(Instant::now() < deadline, "чтение не кончилось");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut events = Vec::new();
+    service.pump_into(MediaClock::ZERO, &mut events);
+    assert!(
+        matches!(&events[..], [MediaEvent::Failed { request: own, .. }] if *own == request),
+        "{events:?}"
+    );
+}
+
 /// Ролик переписали под прежним именем, а исполнитель держит прежний открытым: карточка всё равно показывает новый.
 #[test]
 fn a_rewritten_film_gets_a_new_thumbnail() {

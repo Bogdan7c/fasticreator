@@ -6,8 +6,10 @@ use crate::model::source_color::SourceColor;
 use crate::{
     media::{
         CancelReason, FramePicture, MediaClock, MediaEvent, MediaFailure, MediaIntent, MediaPath,
-        RequestId, ResolvedMediaSource, SourceReport, capability::MediaCapabilities,
-        provider::MediaProvider, request::MediaRequest,
+        Reading, RequestId, ResolvedMediaSource, SourceReport,
+        capability::MediaCapabilities,
+        provider::{BeingRead, MediaProvider},
+        request::MediaRequest,
     },
     model::{
         media::MediaKind,
@@ -48,11 +50,15 @@ struct Job {
     request: RequestId,
     intent: MediaIntent,
     cancelled: Arc<AtomicBool>,
+    /// Пока просьба жива, исполнитель читает.
+    #[expect(dead_code, reason = "нужно не значение, а то, что оно живо")]
+    being_read: BeingRead,
 }
 
 pub struct EngineMediaProvider {
     thumbnails: mpsc::Sender<Job>,
     results: mpsc::Receiver<MediaEvent>,
+    reading: Reading,
     /// Запросы, ответа на которые ещё ждут.
     active: HashMap<RequestId, Arc<AtomicBool>>,
     /// Ответы, готовые без работы потоков: отмены и немедленные отказы.
@@ -68,6 +74,7 @@ impl EngineMediaProvider {
                 run_thumbnails(&jobs, replies, &gpu);
             })?,
             results,
+            reading: Reading::default(),
             active: HashMap::new(),
             immediate: Vec::new(),
         })
@@ -85,6 +92,7 @@ impl MediaProvider for EngineMediaProvider {
             request: request.id(),
             intent: request.intent().clone(),
             cancelled: cancelled.clone(),
+            being_read: self.reading.begins(),
         };
         if self.thumbnails.send(job).is_ok() {
             self.active.insert(request.id(), cancelled);
@@ -95,6 +103,10 @@ impl MediaProvider for EngineMediaProvider {
                 error: MediaFailure::ProviderUnavailable,
             });
         }
+    }
+
+    fn reading(&self) -> Reading {
+        self.reading.clone()
     }
 
     fn drain(&mut self, _now: MediaClock, out: &mut Vec<MediaEvent>) {

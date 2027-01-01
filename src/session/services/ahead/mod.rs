@@ -14,6 +14,7 @@
 //! | [`range`] | Кадры отрезка, о котором попросили |
 //! | [`pace`], [`stopwatch`] | Сколько ждать прибавления деталей |
 //! | [`turns`] | Чья очередь к помощнику кеша и что мешает готовить впрок |
+//! | [`unseen`] | Монтаж, которого окно не показало: его собирают для планов сами |
 //! | [`films`] | Что известно о записи плёнок кеша |
 //! | [`physics`] | Физика файлом: `physics.keep`, `physics.forget`, `physics.move` и чтение `physics.kept` |
 //! | [`helper`] | Помощник кеша: когда ему начинать, когда замереть и когда уйти |
@@ -41,6 +42,7 @@ pub mod told;
 mod trials;
 pub mod tries;
 pub mod turns;
+pub mod unseen;
 
 use crate::session::works::of_project::{OfProject, Turned};
 use crate::{
@@ -66,6 +68,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use unseen::Assembling;
 
 fn edition_in(replaced: &HashMap<PathBuf, u64>, piece: &pieces::Piece) -> u64 {
     let times = piece.file().and_then(|file| replaced.get(file));
@@ -296,6 +299,8 @@ pub struct Makers {
     pub judging: Judging,
     pub making: Making,
     pub recorder: Recorder,
+    /// Кто соберёт монтаж, пока окно свёрнуто.
+    pub assembling: Assembling,
 }
 
 impl Makers {
@@ -305,6 +310,7 @@ impl Makers {
             judging: judging_by_helpers(),
             making: Arc::new(|task, helper, minder, say| helper.make(task, minder, say)),
             recorder: physics::recorder::by_the_works(),
+            assembling: unseen::by_the_workshop(),
         }
     }
 }
@@ -316,6 +322,7 @@ pub struct Ahead {
     pub(super) making: Making,
     /// Кто считает физику и пишет её в файл.
     pub(super) recorder: Recorder,
+    pub(super) assembling: Assembling,
     /// Чья папка рядом с проектом и на что он ссылается.
     pub(super) place: Arc<dyn Homestead>,
     /// Как запись в кеш расходится с его очисткой.
@@ -340,11 +347,13 @@ impl Ahead {
             judging,
             making,
             recorder,
+            assembling,
         } = makers;
         Self {
             judging,
             making,
             recorder,
+            assembling,
             place,
             gates: gates.clone(),
             known,

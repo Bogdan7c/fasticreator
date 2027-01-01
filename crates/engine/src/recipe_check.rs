@@ -40,6 +40,18 @@ fn remember(folder: &Path, recipe: &FilmRecipe, answer: Answer) -> io::Result<()
     fs::rename(unfinished, folder.join(FILE))
 }
 
+/// Убирает прежний ответ. Зовут это перед пробой: помощник, который кончил и ничего не написал, иначе ответил бы чужими словами.
+pub fn forget() -> io::Result<()> {
+    forget_in(&cache_folder(FOLDER))
+}
+
+fn forget_in(folder: &Path) -> io::Result<()> {
+    match fs::remove_file(folder.join(FILE)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// `None` — пробовали что-то другое или ответ не читается.
 fn recall(folder: &Path, recipe: &FilmRecipe) -> Option<Answer> {
     let record: Record = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
@@ -76,8 +88,12 @@ mod tests {
         }
         let other = FilmRecipe {
             key_every: 9,
-            ..recipe
+            ..recipe.clone()
         };
         assert_eq!(recall(home.path(), &other), None);
+        for _ in 0..2 {
+            forget_in(home.path()).unwrap();
+            assert_eq!(recall(home.path(), &recipe), None);
+        }
     }
 }

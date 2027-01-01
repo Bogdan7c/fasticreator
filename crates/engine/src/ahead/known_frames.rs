@@ -83,6 +83,12 @@ impl KnownFrames {
         self.planned.settled()
     }
 
+    /// Какой монтаж планам показали последним и каким он был в окне. `None` — ещё никакого.
+    pub fn last_shown(&self) -> Option<(SeenVersion, Shown)> {
+        let about = self.planned.asked()?.about;
+        Some((about.version, about.shown))
+    }
+
     /// Последний составленный план.
     pub fn plan(&self) -> Arc<FramesPlan> {
         self.planned.plan()
