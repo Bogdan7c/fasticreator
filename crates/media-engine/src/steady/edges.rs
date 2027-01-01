@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     error::{EngineError, Result},
-    films::{FilmStyle, FilmWriter, film_moment},
+    films::{Film, FilmStyle, FilmWriter, OpenFilm, STEADY_RATE, film_moment},
     fingerprint::SeenFile,
     render::{
         rim::Ladder,
@@ -298,6 +298,21 @@ pub fn make_edges(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<()> {
+    let open = |path: &Path, size, rate| -> Result<Box<dyn Film>> {
+        let writer = FilmWriter::create_by(gpu.clone(), path, size, &style.into(), rate)?;
+        Ok(Box::new(writer))
+    };
+    edge_part(gpu, (shelf, part), &open, cancel, progress)
+}
+
+/// То же, но чем писать ролик, решает `open`: проверкам кодер видеокарты недоступен.
+pub(crate) fn edge_part(
+    gpu: &Gpu,
+    (shelf, part): (&Path, &EdgePart),
+    open: OpenFilm<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<()> {
     let file = SeenFile::of(&part.source)?;
     let target = part.folder_by(&file, shelf);
     // Папка могла остаться и от испорченного куска. Назови его готовым — и ждали бы его вечно: читатель такому не верит.
@@ -319,7 +334,7 @@ pub fn make_edges(
         }
     };
     let film = unfinished.0.join(FILM);
-    let (ladder, frames) = film_edges(gpu, part, &film, style, &mut watch)?;
+    let (ladder, frames) = film_edges(gpu, part, &film, open, &mut watch)?;
     fs::write(unfinished.0.join(TRUST), Edges::bytes(ladder, &frames)).map_err(failure)?;
     settle(&unfinished.0, &target, (part, &file))
 }
@@ -352,7 +367,7 @@ fn film_edges(
     gpu: &Gpu,
     part: &EdgePart,
     film: &Path,
-    style: FilmStyle,
+    open: OpenFilm<'_>,
     watch: Watch<'_>,
 ) -> Result<(Ladder, Vec<Entry>)> {
     let own = part.span();
@@ -361,8 +376,7 @@ fn film_edges(
         own.start.saturating_sub(around).max(MediaTime::ZERO),
         own.end.saturating_add(around),
     );
-    // Один и тот же читатель проходит отрезок дважды и закрывается последним: закрытый до кодера
-    // декодер подвешивает видеоблок.
+    // Один и тот же читатель проходит отрезок дважды и закрывается последним: после закрытого декодера кодер не открыть (`ff::video_block`).
     let opened = StudyReader::open(
         gpu.clone(),
         part.source.clone(),
@@ -386,7 +400,7 @@ fn film_edges(
         width: canvas.width,
         height: canvas.height,
     };
-    let mut writer = FilmWriter::create(gpu.clone(), film, canvas, style)?;
+    let mut writer = open(film, canvas, STEADY_RATE)?;
     let mut line = Line::new(&poses);
     let mut edges = Vec::new();
     let mut ladder = None;

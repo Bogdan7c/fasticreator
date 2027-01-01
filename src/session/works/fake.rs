@@ -712,6 +712,7 @@ pub fn settings() -> Choices {
         looks: FootageLooks::usual(),
         proxies: ProxySettings::default().rules(),
         ahead: RenderCacheSettings::default().rules(),
+        physics_folder_wait: Duration::from_secs(20),
         media: ChosenForMedia {
             new_drawing: NewDrawing {
                 share: 0.5,

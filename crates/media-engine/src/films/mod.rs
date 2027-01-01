@@ -34,6 +34,9 @@ const FRAME_RATE: FrameRate = FrameRate {
     denominator: 1,
 };
 
+/// Та же частота одним числом.
+pub(crate) const STEADY_RATE: f64 = FRAME_RATE.numerator as f64 / FRAME_RATE.denominator as f64;
+
 /// Момент файла, в который точно виден кадр номер `index`.
 pub(crate) fn film_moment(index: usize) -> MediaTime {
     let [start, end] = [0, 1].map(|next| FRAME_RATE.frame_start(index as i64 + next));
@@ -69,14 +72,7 @@ impl Film for FilmWriter {
 }
 
 impl FilmWriter {
-    /// Стороны `size` чётные.
-    pub(crate) fn create(gpu: Gpu, path: &Path, size: PixelSize, style: FilmStyle) -> Result<Self> {
-        let source_rate = f64::from(FRAME_RATE.numerator) / f64::from(FRAME_RATE.denominator);
-        Self::create_by(gpu, path, size, &style.into(), source_rate)
-    }
-
-    /// То же по полному описанию. `source_rate` — сколько кадров в секунде исходника: по ней
-    /// считается битрейт.
+    /// Стороны `size` чётные. `source_rate` — сколько кадров в секунде исходника: по ней считается битрейт.
     pub(crate) fn create_by(
         gpu: Gpu,
         path: &Path,
@@ -93,12 +89,7 @@ impl FilmWriter {
         self.0.add(picture)
     }
 
-    /// Дописывает файл и ставит его на место.
-    pub(crate) fn finish(self) -> Result<()> {
-        self.finish_in_steps(&mut || Ok(()))
-    }
-
-    /// То же, а после каждого дописанного кадра зовёт `step`.
+    /// Дописывает файл и ставит его на место, а после каждого дописанного кадра зовёт `step`.
     pub(crate) fn finish_in_steps(self, step: Step<'_>) -> Result<()> {
         self.0.finish_in_steps(step)
     }

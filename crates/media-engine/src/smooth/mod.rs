@@ -24,6 +24,8 @@ mod tests;
 mod wanted;
 
 pub use make::make_smooth;
+#[cfg(test)]
+pub(crate) use make::paint_part;
 pub use shelf::SmoothShelf;
 pub use wanted::SmoothNeed;
 

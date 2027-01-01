@@ -31,7 +31,7 @@ use crate::{
         },
     },
 };
-use document::editor::PhysicsEdit;
+use document::{editor::PhysicsEdit, file_lock::FileLock};
 use kernel::Cause;
 use property::KnobValue;
 use protocol::{MakeVariant, VariantId};
@@ -1134,4 +1134,24 @@ fn a_link_goes_without_its_target() {
     std::os::unix::fs::symlink(&elsewhere, &own).unwrap();
     assert_eq!(lab.removes(json!({})), 1);
     assert!(elsewhere.is_file() && !own.exists());
+}
+
+/// Папку держит другое окно. Сколько её ждать, человек выбирает сам: короткий срок кончается отказом, и просьбу повторяют, а длинного хватает дождаться.
+#[test]
+fn a_busy_folder_is_waited_for_as_long_as_the_person_chose() {
+    let lab = Lab::new();
+    lab.keeps();
+    let folder = lab.folders.beside("film.fcreator");
+    let waits = |most: Duration| lab.bench.chosen.lock().unwrap().physics_folder_wait = most;
+    let held = FileLock::take(&folder).unwrap();
+    waits(Duration::from_millis(1));
+    let why = lab.why(lab.asks(FORGET, json!({})));
+    assert_eq!(*why, *kernel::reasons::PHYSICS_FOLDER_BUSY);
+    assert_eq!(lab.beside_of("film").len(), 1);
+    waits(Duration::from_secs(60));
+    let job = lab.asks(FORGET, json!({}));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(lab.beside_of("film").len(), 1, "папка ещё занята");
+    drop(held);
+    assert_eq!(done(lab.bench.ended(job))["removed"], 1);
 }

@@ -4,6 +4,7 @@ use super::{
     CountedOn, FinalBodies, KeepFailure, KeptShelf, KeptStanding, KeptTrouble, MontagePhysics,
     Recording, ShownWorld, Stock,
     hit_tests::timeline,
+    kept::KeptTape,
     on_purpose,
     picture_tests::VIEW,
     stage_of,
@@ -38,10 +39,10 @@ use std::{
 };
 
 /// Папка проекта, которая исчезает вместе с проверкой.
-pub(super) struct Folder(PathBuf);
+pub(crate) struct Folder(PathBuf);
 
 impl Folder {
-    pub(super) fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let own = format!("fasticreator-kept-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(own);
         // Следы прошлого запуска, если он упал.
@@ -50,7 +51,7 @@ impl Folder {
         Self(path)
     }
 
-    fn shelf(&self) -> KeptShelf {
+    pub(crate) fn shelf(&self) -> KeptShelf {
         KeptShelf::beside(Some(self.0.join("Film Physics")))
     }
 
@@ -67,14 +68,14 @@ impl Drop for Folder {
 }
 
 /// Редактор, который только что открыл этот проект.
-pub(super) struct Desk {
+pub(crate) struct Desk {
     pub(super) project: Project,
     works: SolidsWorks,
     pub(super) stock: Stock,
 }
 
 impl Desk {
-    pub(super) fn open(project: &Project, folder: &Folder) -> Self {
+    pub(crate) fn open(project: &Project, folder: &Folder) -> Self {
         // Проект проходит через файл, как на другом компьютере.
         let project = project_file::decode(&project_file::encode(project).unwrap()).unwrap();
         let mut stock = stock();
@@ -113,7 +114,7 @@ impl Desk {
     }
 
     /// Пишет файл и ставит его на место, как это делает служба.
-    fn keep(&self) -> PathBuf {
+    pub(crate) fn keep(&self) -> PathBuf {
         let shelf = &self.stock.shelves.physics;
         let bodies = self.bodies();
         let path = bodies.place_on(shelf).unwrap();
@@ -153,6 +154,15 @@ impl Desk {
         let stage = stage_of(&bodies).unwrap();
         stage.course().progress().kept().is_some()
     }
+}
+
+/// Портит этот кусок ленты. Описание цело, и узнают о порче, только дойдя до самого куска.
+pub(crate) fn spoil_piece(file: &Path, number: usize) {
+    let head = KeptTape::read_head(file).unwrap();
+    let start = head.reels[number].start as usize;
+    let mut bytes = fs::read(file).unwrap();
+    bytes[start] ^= 0x40;
+    fs::write(file, bytes).unwrap();
 }
 
 pub(super) fn drawn(plan: &PlaybackPlan, at: f64) -> Vec<u8> {

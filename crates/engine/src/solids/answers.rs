@@ -28,7 +28,7 @@ use std::{
 pub(super) enum Topic {
     /// Куда уехало тело клипа.
     Ride,
-    /// То же за всё падение: из него делают ключи.
+    /// То же за всё падение: из него делают ключи. Длиннее остальных ответов, но это по-прежнему одно тело по просьбе человека, а не состояние мира.
     Track,
     /// Края всех частей клипа.
     Rings,
@@ -66,6 +66,8 @@ struct Known {
 
 #[derive(Default)]
 struct Desk {
+    /// О котором расчёте мира здесь отвечают. Начали его заново — прежние ответы стирают вместе с лентой: они о другом падении.
+    round: u64,
     known: HashMap<(ClipId, Topic), Known>,
     asked: Vec<Question>,
     /// Их взял поток расчёта и сейчас на них отвечает. Для окна это всё ещё заданные вопросы.
@@ -173,7 +175,15 @@ impl Answers {
         }
     }
 
-    fn put(&self, question: Question, answer: Answer, is_final: bool) {
+    /// Мир считают заново, и вот в который раз.
+    pub(super) fn starts_again(&self, round: u64) {
+        let mut desk = self.desk();
+        desk.round = round;
+        desk.known.clear();
+    }
+
+    /// `round` — по какому расчёту отвечали. Пока отвечали, его могли начать заново: такой ответ не нужен никому, а вопрос ждёт дальше. `false` — так и вышло.
+    fn put(&self, question: Question, (answer, round): (Answer, u64), is_final: bool) -> bool {
         let known = Known {
             question,
             answer,
@@ -181,11 +191,17 @@ impl Answers {
         };
         let key = (known.question.clip, known.question.topic);
         let mut desk = self.desk();
+        if desk.round != round {
+            drop(desk);
+            self.put_back(vec![known.question]);
+            return false;
+        }
         // Неокончательный ответ окно вправе уточнить уже следующим кадром.
         desk.in_work.retain(|other| *other != known.question);
         desk.known.insert(key, known);
         drop(desk);
         self.answered.notify_all();
+        true
     }
 }
 
@@ -208,7 +224,7 @@ fn answer_asked(
     let mut has_told = false;
     let mut waiting = Vec::new();
     for question in course.answers.take_asked() {
-        let is_final = {
+        let (is_final, round) = {
             let progress = course.progress();
             let is_torn = question
                 .moments
@@ -221,12 +237,12 @@ fn answer_asked(
                 waiting.push(question);
                 continue;
             }
-            question.moments.iter().all(|at| progress.covers(*at))
+            let is_final = question.moments.iter().all(|at| progress.covers(*at));
+            (is_final, progress.round())
         };
         let answer = answered(course, gpu, glance, &question)?;
         let answer = answer.unwrap_or(Answer::Nothing);
-        course.answers.put(question, answer, is_final);
-        has_told = true;
+        has_told |= course.answers.put(question, (answer, round), is_final);
     }
     course.answers.put_back(waiting);
     Ok(has_told)
@@ -448,10 +464,10 @@ mod tests {
         assert!(is_new(&other), "а о другом моменте спросить можно");
 
         // Окончательный ответ вопрос закрывает, неокончательный разрешает уточнить.
-        answers.put(own.clone(), Answer::Nothing, false);
+        answers.put(own.clone(), (Answer::Nothing, 0), false);
         assert!(is_new(&own));
         answers.take_asked();
-        answers.put(own.clone(), Answer::Nothing, true);
+        answers.put(own.clone(), (Answer::Nothing, 0), true);
         assert!(!is_new(&own));
     }
 
@@ -467,9 +483,9 @@ mod tests {
             Told::NotReady => "not ready",
         };
         assert_eq!(told(&own), "not ready");
-        answers.put(own.clone(), Answer::Nothing, false);
+        answers.put(own.clone(), (Answer::Nothing, 0), false);
         assert_eq!(told(&own), "rough", "мир ещё не досчитан");
-        answers.put(own.clone(), Answer::Nothing, true);
+        answers.put(own.clone(), (Answer::Nothing, 0), true);
         assert_eq!(told(&own), "exact");
         assert_eq!(told(&next), "rough", "спросили уже о другом кадре");
     }
@@ -483,5 +499,22 @@ mod tests {
         answers.take_asked();
         answers.finish_work();
         assert!(answers.ask(own).1);
+    }
+    /// Падение начали считать заново: прежнего ответа больше нет, и опоздавший ответ о прежнем его места не занимает. Вопрос при этом не потерян.
+    #[test]
+    fn a_former_count_answers_nothing() {
+        let answers = Answers::default();
+        let own = question(Time::ZERO);
+        answers.put(own.clone(), (Answer::Nothing, 0), true);
+        answers.starts_again(1);
+        assert!(matches!(answers.ask(own.clone()).0, Told::NotReady));
+        assert_eq!(answers.take_asked(), std::slice::from_ref(&own));
+        answers.starts_again(2);
+        assert!(!answers.put(own.clone(), (Answer::Nothing, 1), true));
+        answers.finish_work();
+        let (answer, is_new) = answers.ask(own.clone());
+        assert!(matches!(answer, Told::NotReady) && !is_new, "вопрос ждёт");
+        assert!(answers.put(own.clone(), (Answer::Nothing, 2), true));
+        assert!(matches!(answers.ask(own).0, Told::Exact(_)));
     }
 }
