@@ -118,7 +118,7 @@ impl ProjectDesk {
                 self.after_write = waiting;
                 if let FileTrouble::ChangedOutside { found: seen } = stuck.trouble {
                     let chosen = ChosenFile::agreed(stuck.spot, seen);
-                    self.write_to_chosen(chosen, person, events);
+                    self.write_to_chosen(chosen, person);
                 } else if !self.start_write(person, events, Purpose::User) {
                     self.return_to_question();
                 }

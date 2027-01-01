@@ -149,6 +149,10 @@ pub fn no_safety_copy_text(why: &NotSafe) -> String {
     )
 }
 
+/// Приписка к состоянию проекта в шапке, пока работы нет ни в файле, ни в надёжной копии.
+pub const NO_SAFETY_COPY_STATE: &str = "no safety copy";
+pub const NO_SAFETY_COPY_HINT: &str = "Your latest work is only in the memory of the editor. No folder takes a safety copy of it. Save the project on another disk.";
+
 pub fn lost_work_text(lost: &[&Lost]) -> String {
     let lines = lost
         .iter()
@@ -162,8 +166,20 @@ pub const SHOW_IN_FOLDER: &str = "Show in folder";
 /// Копия остаётся, и о ней спросят в следующий раз.
 pub const COPY_LATER: &str = "Later";
 
-/// Какие это копии и когда их оставили. Открывают первую, самую свежую.
-pub fn kept_copy_text(copies: &[Offered], now: SystemTime) -> String {
+/// Какие это копии и когда их оставили. Открывают первую, самую свежую. `silent` — сколько мест ещё не ответило: там может найтись и новее.
+pub fn kept_copy_text(copies: &[Offered], silent: usize, now: SystemTime) -> String {
+    let found = found_copies_text(copies, now);
+    let still = match silent {
+        0 => return found,
+        1 => "Still looking in one more folder: a newer copy may turn up there.".to_owned(),
+        silent => {
+            format!("Still looking in {silent} more folders: a newer copy may turn up there.")
+        }
+    };
+    format!("{found} {still}")
+}
+
+fn found_copies_text(copies: &[Offered], now: SystemTime) -> String {
     let name = |offered: &Offered| {
         let stem = offered.copy.path.file_stem().unwrap_or_default();
         let when = when(offered.kept_at, now);
@@ -188,11 +204,12 @@ pub fn kept_copy_text(copies: &[Offered], now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project_file::{FilePrint, WorkMark, WorkMarks};
 
     #[test]
     fn copies_are_named_by_their_projects_and_their_time() {
         let now = SystemTime::now();
-        let print = crate::project_file::FilePrint::of(&[]);
+        let mark = WorkMark::of_unmarked(FilePrint::of(&[]));
         let copies = [
             "/x/Trip 2.fcreator",
             "/x/Trip.fcreator",
@@ -201,20 +218,25 @@ mod tests {
         let copies = copies.map(|path| Offered {
             copy: crate::session::project::LeftCopy {
                 path: path.into(),
-                print,
+                work: mark,
             },
+            work: WorkMarks::none().continued(mark),
             kept_at: now,
         });
         let moment = when(now, now);
         assert!(moment.starts_with("today at "), "{moment}");
         let newest = format!("\u{201c}Trip 2\u{201d}, {moment}");
-        assert_eq!(kept_copy_text(&copies[..1], now), format!("{newest}."));
+        assert_eq!(kept_copy_text(&copies[..1], 0, now), format!("{newest}."));
+        for (silent, words) in [(1, "in one more folder"), (3, "in 3 more folders")] {
+            let text = kept_copy_text(&copies[..1], silent, now);
+            assert!(text.starts_with(&newest) && text.contains(words), "{text}");
+        }
         assert_eq!(
-            kept_copy_text(&copies[..2], now),
+            kept_copy_text(&copies[..2], 0, now),
             format!("{newest}, is the latest. One older copy is in the folder.")
         );
         assert_eq!(
-            kept_copy_text(&copies, now),
+            kept_copy_text(&copies, 0, now),
             format!("{newest}, is the latest. 2 older copies are in the folder.")
         );
     }

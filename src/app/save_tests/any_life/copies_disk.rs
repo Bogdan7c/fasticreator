@@ -12,6 +12,8 @@ pub(super) struct CopiesDisk(Arc<(Mutex<Now>, Condvar)>);
 #[derive(Default)]
 struct Now {
     is_held: bool,
+    /// Личная папка не отвечает тем, кто ищет в ней копии.
+    is_asleep: bool,
     /// Программу убьют за миг до этого шага.
     dies_before: Option<Step>,
     is_dead: bool,
@@ -21,7 +23,7 @@ impl CopiesDisk {
     /// Места, куда ложатся копии нового окна. Зависает из них одна личная папка: у проектов диски свои.
     ///
     /// `has_more` — есть ли у программы ещё и временная папка: без неё места может не найтись вовсе.
-    pub fn under(folder: &TempDir, has_more: bool) -> (Self, SafePlaces) {
+    pub fn under(folder: &TempDir, has_more: bool, clock: &Clock) -> (Self, SafePlaces) {
         let disk = Self::default();
         let own = folder.file("own");
         let more = has_more.then(|| folder.file(SHARED));
@@ -31,7 +33,8 @@ impl CopiesDisk {
             true => GIVES_UP_IN,
             false => HELD_AT_MOST,
         };
-        let places = places.searched_for(HELD_AT_MOST);
+        let clock = clock.clone();
+        let places = places.searched_for(HELD_AT_MOST).at(move || clock.now());
         let places = places.on_disk(patience, move |step, path| {
             acting.comes_to(step, path.starts_with(&own))
         });
@@ -45,7 +48,16 @@ impl CopiesDisk {
             now.is_dead = true;
         }
         if is_own && !now.is_dead {
-            let waits = |now: &mut Now| now.is_held && !now.is_dead;
+            // О зависшей уборке есть своя проверка: здесь её конца ждут после каждого шага.
+            let is_search = step == Step::Search;
+            let is_copy = step == Step::Copy;
+            let waits = |now: &mut Now| {
+                let is_silent = match is_search {
+                    true => now.is_asleep,
+                    false => is_copy && now.is_held,
+                };
+                is_silent && !now.is_dead
+            };
             now = changed
                 .wait_timeout_while(now, HELD_AT_MOST, waits)
                 .unwrap()
@@ -71,6 +83,11 @@ impl CopiesDisk {
 
     pub fn hangs(&self, is_held: bool) {
         self.becomes(|now| now.is_held = is_held);
+    }
+
+    /// Личная папка не отвечает, когда в ней ищут, или наконец ответила.
+    pub fn sleeps(&self, is_asleep: bool) {
+        self.becomes(|now| now.is_asleep = is_asleep);
     }
 
     pub fn dies(&self) {

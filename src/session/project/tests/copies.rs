@@ -147,7 +147,9 @@ fn the_first_save_takes_the_whole_chain_of_copies() {
             assert_eq!(fs::read(&chain[1]).unwrap(), foreign);
         } else {
             assert!(left.is_empty(), "{left:?}");
-            assert_eq!(fs::read_dir(folder).unwrap().count(), 0, "и записок нет");
+            // Ответы о них отслужили тоже: их убирает следующий запуск.
+            assert!(desk.home.safe_places().untold(&[]).is_empty());
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
         }
     }
 }

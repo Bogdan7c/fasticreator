@@ -49,6 +49,8 @@ pub struct ProjectDesk {
     chosen: Option<ChosenFile>,
     /// Место выбрали, пока шла другая запись: эта начнётся сразу после неё.
     late: Option<ChosenFile>,
+    /// Человек просил сохранить, пока проект сохранял себя сам. Своей записи он дожидается, а не слышит «занято».
+    asked_meanwhile: bool,
     /// Пишет файл и считает срок автосохранения.
     scribe: Scribe,
     /// Что писарь рассказал с прошлого кадра.
@@ -79,10 +81,15 @@ impl ProjectDesk {
         host: &Host,
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
+        wake: impl Fn() + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tell, told) = channel();
-        // Окно закрылось — рассказывать некому.
-        let tell = move |news| drop(tell.send(news));
+        let tell = move |news| {
+            // Окно закрылось — рассказывать некому.
+            drop(tell.send(news));
+            // Неподвижное окно кадров не рисует, и без этого новость ждала бы мыши.
+            wake();
+        };
         Ok(Self {
             scribe: Scribe::start(host.clone(), home.clone(), writer, tell)?,
             host: host.clone(),
@@ -90,6 +97,7 @@ impl ProjectDesk {
             location: None,
             chosen: None,
             late: None,
+            asked_meanwhile: false,
             told,
             question: None,
             stuck: None,
@@ -159,6 +167,7 @@ impl ProjectDesk {
     pub fn is_waiting(&self) -> bool {
         self.after_write.is_some()
             || self.late.is_some()
+            || self.asked_meanwhile
             || self.is_writing()
             || self.reader.is_reading()
     }
@@ -210,11 +219,14 @@ impl ProjectDesk {
                 Told::Stuck(spot, trouble, reason) => self.is_stuck(spot, trouble, reason),
                 Told::PutAside(aside) => self.follow_put_aside(aside, events),
                 Told::NotSafe(why) => events.push(SaveEvent::NoSafetyCopy { why }),
+                // Строка в шапке уйдёт сама: окно для этого и разбудили.
+                Told::SafeAgain => {}
             }
         }
         if !is_writing {
             self.follow_home(events);
-            self.write_late(person, events);
+            self.write_late(person);
+            self.save_what_was_asked_for(person, events);
             self.follow_waiting(person, events);
         }
         self.drop_settled_question(person, events);
@@ -237,7 +249,7 @@ impl ProjectDesk {
     fn follow_choice(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         match person.take_choice() {
             None => {}
-            Some(Choice::Place(chosen)) => self.write_to_chosen(chosen, person, events),
+            Some(Choice::Place(chosen)) => self.write_to_chosen(chosen, person),
             // Отказ выбрать файл не равен согласию потерять правки.
             Some(Choice::NoPlace) => self.return_to_question(),
             Some(Choice::Project(path)) => {
@@ -277,6 +289,7 @@ impl ProjectDesk {
         self.reader.is_not_needed(&self.home);
         self.chosen = None;
         self.late = None;
+        self.asked_meanwhile = false;
         self.stuck = None;
         self.to_take = None;
         self.parted_at = None;

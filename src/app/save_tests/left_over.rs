@@ -343,12 +343,11 @@ fn a_late_save_does_not_remove_a_newer_copy() {
     assert!(places.untold(&[]).is_empty() && !copy.exists());
 }
 
-/// Копию унесли проводником, а скрытая записка осталась. Под прежним именем теперь другой проект. Он обычный: открывается со своим
-/// файлом, и под другим именем его сохраняют, не трогая прежнего. Испорченная записка тоже ничего не значит. Но лежит он среди копий, и спросить о
-/// нём стоит: вдруг человек о нём и не знает.
+/// Копию унесли проводником, и под прежним именем теперь другой проект. Он обычный: о нём не спрашивают, открывается он со своим файлом, и под другим именем его сохраняют, не
+/// трогая прежнего.
 #[test]
 fn an_ordinary_project_is_never_taken_for_a_copy() {
-    for is_note_broken in [false, true] {
+    {
         let own = TempDir::new("stale-note");
         let places = SafePlaces::within(own.path());
         let mut app = app_with_files(None, None, writer());
@@ -358,12 +357,7 @@ fn an_ordinary_project_is_never_taken_for_a_copy() {
         let copy = places.untold(&[]).remove(0);
         fs::rename(&copy, own.file("taken away.fcreator")).unwrap();
         fs::write(&copy, foreign(5)).unwrap();
-        if is_note_broken {
-            let note = own.file("Unsaved projects/.Untitled.fcreator.note");
-            assert!(note.exists());
-            fs::write(note, "{").unwrap();
-        }
-        assert_eq!(places.untold(&[]), std::slice::from_ref(&copy));
+        assert!(places.untold(&[]).is_empty());
         let elsewhere = own.file("elsewhere.fcreator");
         let mut next = app_with_files(Some(copy.clone()), Some(elsewhere.clone()), writer());
         next.apply_file_choice(FileMenuChoice::Open);
@@ -536,6 +530,48 @@ fn only_what_was_shown_is_told() {
             assert_eq!(left.len(), 2);
         }
     }
+}
+
+/// Пока вопрос висел, предложенную копию убрали. «Open» так и говорит, своё остаётся на месте, а об остальных спрашивают снова.
+#[test]
+fn a_copy_removed_while_it_is_offered_is_told_to_be_gone() {
+    let (folder, own) = (TempDir::new("gone-copy"), TempDir::new("gone-copy-own"));
+    let places = SafePlaces::within(own.path());
+    for name in ["One", "Two"] {
+        let mut app = saved_and_edited(&folder.file(&format!("{name}.fcreator")), writer());
+        app.keep_copies_in(places.clone());
+        app.left_over = Default::default();
+        assert_eq!(app.end_by_system(), Farewell::Done);
+    }
+    let offered = places.untold(&[]);
+    assert_eq!(offered.len(), 2);
+    let mut next = app_with_files(None, None, writer());
+    next.keep_copies_in(places.clone());
+    fs::remove_file(&offered[0]).unwrap();
+    next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
+    let notice = next.state.last_notice.clone().unwrap();
+    assert!(
+        notice.ends_with("this copy was removed while you were being asked"),
+        "{notice}"
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while next.left_over.is_searching() {
+        assert!(std::time::Instant::now() < until, "снова не нашли");
+        next.follow_left_over();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(next.left_over.offered().unwrap(), offered[1..]);
+    // Открылась — и об этой до следующего запуска молчат.
+    next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
+    assert!(
+        next.state
+            .last_notice
+            .unwrap()
+            .contains("It has no file of its own")
+    );
+    assert_eq!(next.left_over.offered().unwrap(), [] as [PathBuf; 0]);
 }
 
 fn places_of(own: &TempDir, shared: &TempDir) -> SafePlaces {

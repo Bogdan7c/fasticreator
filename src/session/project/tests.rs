@@ -38,6 +38,7 @@ use std::{
 
 mod copies;
 mod late;
+mod lines;
 mod meanwhile;
 mod offered;
 mod opening;
@@ -446,25 +447,16 @@ fn a_file_open_elsewhere_is_not_written_from_here() {
 #[test]
 fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     let desk = Desk::of_service();
+    // Гостю открыта одна папка: и копии здесь ложатся в неё.
     desk.home
-        .keep_copies_in(SafePlaces::within(desk.folder.path()));
+        .keep_copies_in(SafePlaces::within(&desk.file("kept")));
     desk.mark(1.0);
     let marks = desk.markers();
     let copy = desk
         .home
         .safe_places()
         .keep_calmly(Work::of(&desk.host, &desk.home));
-    let copy = copy.unwrap().path().to_owned();
-    let inside = desk.file("copy.fcreator");
-    // Гостю открыта одна папка: копию вместе с запиской кладут туда.
-    let note = |path: &Path| {
-        path.with_file_name(format!(
-            ".{}.note",
-            path.file_name().unwrap().to_str().unwrap()
-        ))
-    };
-    std::fs::rename(note(&copy), note(&inside)).unwrap();
-    std::fs::rename(&copy, &inside).unwrap();
+    let inside = copy.unwrap().path().to_owned();
     let discard = json!({ "path": inside, "unsaved": "discard", "work": desk.work() });
     desk.act(OPEN, discard).unwrap();
     assert_eq!(desk.markers(), marks);
@@ -473,7 +465,30 @@ fn a_copy_opened_by_a_program_has_no_file_of_its_own() {
     let film = desk.file("home.fcreator");
     desk.act(SAVE_AS, json!({ "path": film })).unwrap();
     assert_eq!(markers_in(&film), marks);
-    assert!(!inside.exists() && !note(&inside).exists());
+    assert!(!inside.exists());
+}
+
+/// Копию скопировали файловым менеджером или открыли и сохранили в свой файл. И то и другое — обычный проект: у него свой файл, его не предлагают и не убирают.
+#[test]
+fn a_copy_made_by_hand_and_a_saved_copy_are_ordinary_projects() {
+    let desk = Desk::of_service();
+    let (copy, marks) = desk.open_the_rescued_copy();
+    let by_hand = copy.with_file_name("by hand.fcreator");
+    std::fs::copy(&copy, &by_hand).unwrap();
+    let film = desk.file("film.fcreator");
+    desk.act(SAVE_AS, json!({ "path": film })).unwrap();
+    assert!(!copy.exists() && by_hand.exists());
+    desk.home.let_go();
+    let untold = desk.home.safe_places().untold(&[film.clone()]);
+    assert!(untold.is_empty(), "{untold:?}");
+    for (path, marks) in [(film, marks), (by_hand, marks - 1)] {
+        let next = Next::File(Box::new(desk.home.read(path.clone()).unwrap()));
+        let parting = desk.host.parting_with_all();
+        desk.home.replace(&desk.host, next, parting).unwrap();
+        assert!(desk.home.is_at(&path) && desk.home.rescued_from().is_none());
+        assert_eq!(desk.host.file_state(), FileState::Saved);
+        assert_eq!(desk.markers(), marks);
+    }
 }
 
 impl Desk {
@@ -583,7 +598,7 @@ fn a_copy_that_was_not_written_leaves_no_blank() {
     for (inside, is_left) in [("", false), ("their work", true)] {
         let path = desk.file(name);
         let work = Work::of(&desk.host, &desk.home);
-        let copy = KeptCopy::in_a_blank(path.clone(), &work).unwrap();
+        let copy = KeptCopy::in_a_blank(path.clone(), &work);
         std::fs::write(&path, inside).unwrap();
         copy.has_not_landed();
         assert_eq!(path.exists(), is_left, "{inside:?}");

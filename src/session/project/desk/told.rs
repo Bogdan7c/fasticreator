@@ -48,8 +48,6 @@ pub enum SaveEvent {
     },
     /// Файл не записан, и прежний цел.
     WriteFailed { path: PathBuf, error: WriteError },
-    /// Запись уже идёт: второй раз тот же документ не пишется.
-    AlreadySaving,
     /// Документ совпадает с файлом: писать нечего.
     NothingToSave,
     /// Начать запись прямо сейчас нельзя.

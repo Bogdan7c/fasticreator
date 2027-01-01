@@ -206,16 +206,7 @@ pub fn command_at(home: &Path) -> Command {
     let program = env!("CARGO_BIN_EXE_fasticreator").into();
     let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new(engine::test_program::editor(program, tree));
-    command.env("HOME", home).env_remove("TMPDIR");
-    for (variable, folder) in [
-        ("XDG_CONFIG_HOME", "config"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CACHE_HOME", "cache"),
-        ("XDG_STATE_HOME", "state"),
-        ("XDG_RUNTIME_DIR", "run"),
-    ] {
-        command.env(variable, home.join(folder));
-    }
+    engine::test_program::lives_in(&mut command, home);
     // Рабочего стола службе не нужно, а видеокарту открывает только просьба о кадре, звуке или видео.
     command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command.env("VK_DRIVER_FILES", home.join("no-such-driver.json"));

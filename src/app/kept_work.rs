@@ -3,13 +3,16 @@
 use super::EditorApp;
 use crate::{
     project_file::FileTrouble,
-    session::project::{FileChoice, LeftOver, SafePlaces, Search, Urgency},
+    session::project::{FileChoice, LeftCopy, LeftOver, SafePlaces, Search, Urgency},
     ui::{
         confirm::{self, CopyAnswer, HomelessAnswer},
         notices,
     },
 };
-use std::time::SystemTime;
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 /// Вопрос о том, что осталось от прошлых запусков.
 #[derive(Debug, Default)]
@@ -21,11 +24,43 @@ pub(super) struct AskedAboutLeftOver {
     search: Option<Search>,
     /// Что ответило позже: об этом спросят отдельно. Вопрос, который уже на экране, под рукой не меняется.
     late: LeftOver,
+    /// Копии, о которых в этом запуске уже ответили.
+    answered: Vec<LeftCopy>,
+    /// Записки, которые человек прочёл: их вот-вот уберут.
+    read: Vec<PathBuf>,
+    chosen: Option<Chosen>,
+}
+
+/// Копия, которую выбрали открыть. Чем это кончилось, ещё не известно.
+#[derive(Debug)]
+struct Chosen {
+    path: PathBuf,
+    /// О них спросили вместе с ней, и до следующего запуска молчат ради неё.
+    others: Vec<LeftCopy>,
 }
 
 impl AskedAboutLeftOver {
     const fn is_empty(&self) -> bool {
         self.found.is_empty()
+    }
+
+    /// Ответило ещё одно место. Пока вопроса на экране нет, он просто станет полнее. А тот, что уже виден, меняется в одном случае: нашлась работа новее предложенной.
+    fn follow(&mut self, mut now: LeftOver) {
+        now.copies
+            .retain(|found| !self.answered.contains(&found.copy));
+        now.lost.retain(|(note, _)| !self.read.contains(note));
+        self.late = match self.is_shown {
+            true => self.found.follow(now),
+            false => {
+                self.found = now;
+                LeftOver::default()
+            }
+        };
+    }
+
+    /// Сколько мест ещё молчит.
+    fn silent(&self) -> usize {
+        self.search.as_ref().map_or(0, Search::silent)
     }
 
     /// Что предложат, самое свежее первым. `None` — какое-то место ещё не ответило.
@@ -34,6 +69,13 @@ impl AskedAboutLeftOver {
         let copies = self.found.copies.iter();
         let paths = copies.map(|found| found.copy.path.clone());
         self.search.is_none().then(|| paths.collect())
+    }
+
+    /// То же вместе с тем, о чём спросят потом.
+    #[cfg(test)]
+    pub(super) fn to_be_offered(&self) -> Vec<PathBuf> {
+        let copies = self.found.copies.iter().chain(&self.late.copies);
+        copies.map(|found| found.copy.path.clone()).collect()
     }
 
     #[cfg(test)]
@@ -90,11 +132,10 @@ impl EditorApp {
         let home = self.controller.home();
         let wanted = self.workspace.settings().unsaved_work;
         let places = places.near(self.workspace.recent_projects());
-        home.keep_copies_in(places.keeping_discarded_for(wanted.keeps_discarded_for()));
+        home.keep_copies_in(places.keeping_discarded(wanted.keeps_discarded()));
         // С этого мига копиям есть куда ложиться.
         self.save.keep_copies(wanted.copies());
-        let waker = self.controller.waker();
-        let mut search = home.seek_left_over(move || waker.wake());
+        let mut search = self.seek_left_over();
         self.left_over = AskedAboutLeftOver {
             found: search.in_time(),
             search: Some(search).filter(|search| !search.is_over()),
@@ -102,16 +143,34 @@ impl EditorApp {
         };
     }
 
+    fn seek_left_over(&self) -> Search {
+        let waker = self.controller.waker();
+        self.controller.home().seek_left_over(move || waker.wake())
+    }
+
+    /// Файл не открылся. Была это выбранная копия — пока висел вопрос, её могли и убрать, — об остальных спрашивают снова, и о том, что лежит сейчас.
+    pub(super) fn is_not_opened(&mut self, path: &Path) {
+        let chosen = self.left_over.chosen.take();
+        if let Some(chosen) = chosen.filter(|chosen| chosen.path == path) {
+            let asked = &mut self.left_over;
+            asked.answered.retain(|copy| !chosen.others.contains(copy));
+            asked.is_shown = false;
+            self.left_over.search = Some(self.seek_left_over());
+        }
+    }
+
     /// Забирает то, что нашли места, которых не дождались при запуске.
     pub(super) fn follow_left_over(&mut self) {
         let Some(search) = &mut self.left_over.search else {
             return;
         };
-        let found = self.controller.home().came_late(search);
+        let found = self.controller.home().found_so_far(search);
         if search.is_over() {
             self.left_over.search = None;
         }
-        self.left_over.late.add(found);
+        if let Some(found) = found {
+            self.left_over.follow(found);
+        }
     }
 
     /// Ответ получен. Дальше — то, что нашлось позже; его человек не ждал, и спрашивают, когда руки свободны.
@@ -143,7 +202,8 @@ impl EditorApp {
                 self.lost_work_is_told();
             }
         } else {
-            let text = notices::kept_copy_text(&self.left_over.found.copies, SystemTime::now());
+            let (copies, silent) = (&self.left_over.found.copies, self.left_over.silent());
+            let text = notices::kept_copy_text(copies, silent, SystemTime::now());
             if let Some(answer) = confirm::show_kept_copy(ui, &self.config, &text) {
                 self.answer_copy_question(answer);
             }
@@ -152,6 +212,8 @@ impl EditorApp {
 
     pub(super) fn lost_work_is_told(&mut self) {
         let told = std::mem::take(&mut self.left_over.found.lost);
+        let notes = told.iter().map(|(note, _)| note.clone());
+        self.left_over.read.extend(notes);
         self.controller.home().chore(move |_| {
             told.iter()
                 .for_each(|(note, lost)| SafePlaces::forget_or_tell(note, lost));
@@ -160,6 +222,9 @@ impl EditorApp {
 
     pub(super) fn answer_copy_question(&mut self, answer: CopyAnswer) {
         let copies = std::mem::take(&mut self.left_over.found.copies);
+        let answered = copies.iter().map(|found| found.copy.clone());
+        self.left_over.answered.extend(answered);
+        self.left_over.chosen = None;
         let Some(newest) = copies.first() else {
             return;
         };
@@ -167,6 +232,10 @@ impl EditorApp {
             CopyAnswer::Open => {
                 // Об остальных спросят в следующий раз: открыть можно только одну. И об этой тоже, если до тех пор она не ляжет в
                 // свой файл.
+                self.left_over.chosen = Some(Chosen {
+                    path: newest.copy.path.clone(),
+                    others: copies[1..].iter().map(|found| found.copy.clone()).collect(),
+                });
                 let (controller, events) = (&mut self.controller, &mut self.save_events);
                 self.save
                     .request_open_file(newest.copy.clone(), controller, events);
@@ -176,13 +245,13 @@ impl EditorApp {
                 let newest = &newest.copy.path;
                 let folder = newest.parent().unwrap_or(newest);
                 // Копии бывают и в других папках: их человек сейчас не увидит, и о них ещё спросят.
-                let copies = copies.iter().map(|found| found.copy.clone());
-                let seen: Vec<_> = copies
-                    .filter(|copy| copy.path.parent() == Some(folder))
+                let seen = copies.iter().cloned();
+                let seen: Vec<_> = seen
+                    .filter(|found| found.copy.path.parent() == Some(folder))
                     .collect();
                 let home = self.controller.home().clone();
                 let on_shown = Box::new(move || {
-                    seen.iter().for_each(|copy| home.is_told_about(copy));
+                    seen.iter().for_each(|found| home.is_told_about(found));
                 });
                 if let Err(error) = (self.folder_opener)(folder, on_shown) {
                     eprintln!("Папка с копиями не открылась: {error}");

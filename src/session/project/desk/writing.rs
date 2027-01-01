@@ -42,6 +42,16 @@ impl Purpose {
     }
 }
 
+/// Началась ли запись.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Begun {
+    Now,
+    /// Файл уже пишут. Кончат — можно начать.
+    IsBusy,
+    /// Писать нечего или некуда.
+    No,
+}
+
 impl SaveEvent {
     pub(super) const fn saved_for_person(path: PathBuf) -> Self {
         Self::Saved {
@@ -55,7 +65,7 @@ impl ProjectDesk {
     /// Сохраняет проект туда, где он живёт. Негде — спрашивает место.
     pub fn save(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
         if person.view().is_writing {
-            events.push(SaveEvent::AlreadySaving);
+            self.asked_meanwhile = true;
             return;
         }
         if person.save_state() == SaveState::Saved && !self.home.has_unkept_view() {
@@ -73,13 +83,24 @@ impl ProjectDesk {
         self.save_as(person, events);
     }
 
-    /// Сохраняет проект туда, куда укажет человек.
+    /// Сохраняет проект туда, куда укажет человек. Идёт другая запись — эта начнётся следом.
     pub fn save_as(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
-        if person.view().is_writing {
-            events.push(SaveEvent::AlreadySaving);
+        self.ask_where_to_save(person, events);
+    }
+
+    /// Запись, посреди которой человек просил сохранить, кончилась. Вышло ли с тех пор что-нибудь ещё — записывают и это.
+    pub(super) fn save_what_was_asked_for(
+        &mut self,
+        person: &mut dyn Person,
+        events: &mut Vec<SaveEvent>,
+    ) {
+        if person.view().is_writing || !std::mem::take(&mut self.asked_meanwhile) {
             return;
         }
-        self.ask_where_to_save(person, events);
+        // Всё, о чём он просил, уже в файле, и сказано это голосом той записи.
+        if person.save_state() != SaveState::Saved {
+            self.save(person, events);
+        }
     }
 
     /// Спрашивает, куда записать проект. Спасённой работе предлагают то самое место, где она жила.
@@ -117,23 +138,34 @@ impl ProjectDesk {
     ) -> bool {
         self.follow_home(events);
         if self.location.is_some() {
-            return self.start_write_to(Destination::OwnFile, person, events, purpose);
+            return self.start_or_wait(Destination::OwnFile, person, purpose);
         }
         let Some(chosen) = self.chosen.clone() else {
             events.push(SaveEvent::SaveUnavailable);
             return false;
         };
-        self.start_write_to(chosen.destination(), person, events, purpose)
+        self.start_or_wait(chosen.destination(), person, purpose)
+    }
+
+    /// Человек просил сохранить, а файл в этот самый миг уже пишут: его запись начнётся следом. Остальным ждать незачем.
+    fn start_or_wait(
+        &mut self,
+        to: Destination,
+        person: &mut dyn Person,
+        purpose: Purpose,
+    ) -> bool {
+        match self.start_write_to(to, person, purpose) {
+            Begun::Now => true,
+            Begun::IsBusy if purpose == Purpose::User => {
+                self.asked_meanwhile = true;
+                true
+            }
+            Begun::IsBusy | Begun::No => false,
+        }
     }
 
     /// Пишет документ сюда. Сорвавшийся Save As не уводит проект с прежнего места: файл станет своим после удачной записи.
-    fn start_write_to(
-        &self,
-        to: Destination,
-        person: &mut dyn Person,
-        events: &mut Vec<SaveEvent>,
-        purpose: Purpose,
-    ) -> bool {
+    fn start_write_to(&self, to: Destination, person: &mut dyn Person, purpose: Purpose) -> Begun {
         if self.after_write.is_some() {
             // Расставание продолжается: в эту запись попадёт всё, что чужие успели.
             self.host.refuse_edits(NoEdits::Parting);
@@ -145,27 +177,21 @@ impl ProjectDesk {
             _ if purpose == Purpose::Counter => None,
             _ => match person.begin_save(to) {
                 Ok(saving) => Some(saving),
-                Err(NotBegun::Busy) if purpose == Purpose::User => {
-                    events.push(SaveEvent::AlreadySaving);
-                    None
-                }
-                Err(NotBegun::Busy | NotBegun::NoFile | NotBegun::Replaced) => None,
+                Err(NotBegun::Busy) => return Begun::IsBusy,
+                Err(NotBegun::NoFile | NotBegun::Replaced) => None,
             },
         };
-        let is_begun = begun.is_some();
-        if let Some(saving) = begun {
-            self.scribe.write(saving, purpose.reason());
+        match begun {
+            Some(saving) => {
+                self.scribe.write(saving, purpose.reason());
+                Begun::Now
+            }
+            None => Begun::No,
         }
-        is_begun
     }
 
     /// Человек выбрал место. Идёт другая запись — эта начнётся сразу за ней: выбирать второй раз его не просят.
-    pub(super) fn write_to_chosen(
-        &mut self,
-        chosen: ChosenFile,
-        person: &mut dyn Person,
-        events: &mut Vec<SaveEvent>,
-    ) {
+    pub(super) fn write_to_chosen(&mut self, chosen: ChosenFile, person: &mut dyn Person) {
         person.look();
         if person.view().is_writing {
             self.late = Some(chosen);
@@ -176,17 +202,18 @@ impl ProjectDesk {
             self.home.choose(chosen.clone());
             self.chosen = Some(chosen.clone());
         }
-        let to = chosen.destination();
-        if !self.start_write_to(to, person, events, Purpose::User) {
-            self.return_to_question();
+        match self.start_write_to(chosen.destination(), person, Purpose::User) {
+            Begun::Now => {}
+            Begun::IsBusy => self.late = Some(chosen),
+            Begun::No => self.return_to_question(),
         }
     }
 
-    pub(super) fn write_late(&mut self, person: &mut dyn Person, events: &mut Vec<SaveEvent>) {
+    pub(super) fn write_late(&mut self, person: &mut dyn Person) {
         if !person.view().is_writing
             && let Some(chosen) = self.late.take()
         {
-            self.write_to_chosen(chosen, person, events);
+            self.write_to_chosen(chosen, person);
         }
     }
 
@@ -206,6 +233,11 @@ impl ProjectDesk {
             Ok(()) if is_counter || has_moved => return,
             Ok(()) => {
                 self.location = Some(path.clone());
+                // Об этой записи человек просил тоже, хоть она и началась сама.
+                let reason = match self.asked_meanwhile {
+                    true => SaveReason::User,
+                    false => reason,
+                };
                 events.push(SaveEvent::Saved { path, reason });
                 return;
             }
@@ -216,6 +248,10 @@ impl ProjectDesk {
         if is_counter {
             eprintln!("Счёт номеров в {} не записан: {why:?}", path.display());
             return;
+        }
+        if reason == SaveReason::User {
+            // Сорвалась запись, о которой он просил и раньше, и слышит он об этом сейчас. Повторная просьба открыла бы поверх этого ещё и выбор файла.
+            self.asked_meanwhile = false;
         }
         if is_at_home && has_moved {
             // Пока писали, проект записали в другой файл. До прежнего места ему дела больше нет, и спрашивать о нём нечего.

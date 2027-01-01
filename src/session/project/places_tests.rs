@@ -37,14 +37,9 @@ fn names(copies: &[PathBuf]) -> Vec<&str> {
     names.map(|name| name.to_str().unwrap()).collect()
 }
 
-fn note_of(copy: &Path) -> PathBuf {
-    let name = copy.file_name().unwrap().to_str().unwrap();
-    copy.with_file_name(format!(".{name}.note"))
-}
-
 fn opened(copy: &Path) -> KeptCopy {
-    let (_, file) = OwnFile::read(copy, &Locks::default()).unwrap();
-    KeptCopy::at(copy, &Arc::new(file)).unwrap()
+    let (loaded, file) = OwnFile::read(copy, &Locks::default()).unwrap();
+    KeptCopy::opened(copy, &Arc::new(file), &loaded).unwrap()
 }
 
 #[test]
@@ -63,7 +58,7 @@ fn copies_do_not_replace_each_other_and_are_told_about_once() {
     assert_eq!(markers_in(second.path()), 2);
     let untold = places.untold(&[]);
     assert_eq!(names(&untold), ["Trip 2.fcreator", "Trip.fcreator"]);
-    KeptCopy::is_told(second.path()).unwrap();
+    places.remembers(second.work(), Decided::Shown);
     assert_eq!(names(&places.untold(&[])), ["Trip.fcreator"]);
     assert!(second.path().exists(), "сама копия остаётся");
     assert_eq!(opened(second.path()).former(), Some(film), "и помнит место");
@@ -111,8 +106,7 @@ fn a_copy_in_other_hands_is_left_alone() {
     assert_eq!(markers_in(copy.path()), 5);
 }
 
-/// Копия больше не нужна, а убрать её сейчас нельзя: не запереть, и не узнать, не открыта ли она у кого. О ней помнят и пробуют снова, а
-/// следующий запуск о ней не заговорит: всё, что в ней есть, уже лежит в другом месте.
+/// Копия больше не нужна, а убрать её сейчас нельзя: не запереть, и не узнать, не открыта ли она у кого. О ней помнят и пробуют снова.
 #[test]
 fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
     let own = TempDir::new("copies-refused");
@@ -124,10 +118,10 @@ fn a_copy_that_cannot_be_removed_yet_is_not_forgotten() {
     let lock = copy.path().with_file_name(format!(".{name}.lock"));
     std::fs::create_dir(&lock).unwrap();
     assert!(!copy.remove());
-    assert!(copy.path().exists() && places.untold(&[]).is_empty());
+    assert!(copy.path().exists());
     std::fs::remove_dir(&lock).unwrap();
     assert!(copy.remove());
-    assert!(!copy.path().exists() && !note_of(copy.path()).exists());
+    assert!(!copy.path().exists());
 }
 
 /// Личная папка закрыта или диск под ней полон. Копия ложится рядом с проектом, а нельзя и туда — во временную папку системы. Находит
@@ -152,7 +146,8 @@ fn a_copy_goes_to_the_first_place_that_takes_it() {
     let beside = places.keep_calmly(work(1, Some(&film))).unwrap();
     assert_eq!(beside.path(), project.file("Trip (unsaved copy).fcreator"));
     assert_eq!(places.untold(&recent), [beside.path()]);
-    KeptCopy::is_told(beside.path()).unwrap();
+    // Личная папка закрыта, и ответ запоминают во временной.
+    places.remembers(beside.work(), Decided::Shown);
     close(&project);
     let last = places.keep_calmly(work(2, Some(&film))).unwrap();
     assert!(last.path().starts_with(shared.path()));
@@ -205,23 +200,21 @@ fn a_note_about_lost_work_is_found_and_read() {
     assert!(places.lost().is_empty());
 }
 
-/// Проект закрыт от чужих, а папка у него общая. Копия рядом с ним закрыта так же, и записка о ней тоже.
+/// Проект закрыт от чужих, а папка у него общая. Копия рядом с ним закрыта так же.
 #[cfg(unix)]
 #[test]
 fn a_copy_is_not_more_open_than_the_project() {
     use std::os::unix::fs::PermissionsExt as _;
     let project = TempDir::new("copies-closed");
     let film = project.file("Trip.fcreator");
-    let places = SafePlaces::default();
+    let places = SafePlaces::default().that_live(Lifetime::Lasting);
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     for (theirs, ours) in [(0o600, 0o600), (0o664, 0o600), (0o400, 0o400)] {
         fs::write(&film, "").unwrap();
         fs::set_permissions(&film, fs::Permissions::from_mode(theirs)).unwrap();
         let copy = places.keep_calmly(work(1, Some(&film))).unwrap();
         assert_eq!(mode(copy.path()), ours, "{theirs:o}");
-        assert_eq!(mode(&note_of(copy.path())), ours, "{theirs:o}");
         fs::remove_file(copy.path()).unwrap();
-        fs::remove_file(note_of(copy.path())).unwrap();
         fs::remove_file(&film).unwrap();
     }
 }
@@ -262,14 +255,180 @@ fn a_folder_in_memory_is_told_from_a_folder_on_a_disk() {
     assert!(!is_in_memory(Path::new(env!("CARGO_MANIFEST_DIR"))));
 }
 
-/// Копия, в которой есть что-то новее записанного в свой файл, нужна, пока не запишут и его. А та, с которой проект открыли, старше любой
-/// правки.
+/// Испорченный ответ — как будто его и не было: спросят лишний раз, но не промолчат.
 #[test]
-fn a_copy_goes_only_with_all_it_holds() {
-    let own = TempDir::new("copies-newer");
+fn a_damaged_answer_is_no_answer() {
+    let own = TempDir::new("copies-damaged");
     let places = SafePlaces::within(own.path());
-    let copy = places.keep_calmly(work(3, None)).unwrap();
-    assert!(!copy.is_covered_by(moment(2)));
-    assert!(copy.is_covered_by(moment(3)));
-    assert!(opened(copy.path()).is_covered_by(moment(0)));
+    let copy = places.keep_calmly(work(1, None)).unwrap();
+    places.remembers(copy.work(), Decided::Settled);
+    assert!(places.untold(&[]).is_empty());
+    let folder = copy.path().parent().unwrap();
+    let answers = fs::read_dir(folder).unwrap();
+    let answers = answers.map(|entry| entry.unwrap().path());
+    let answer = answers
+        .filter(|path| path.to_str().unwrap().ends_with(".answer"))
+        .collect::<Vec<_>>();
+    let text = fs::read_to_string(&answer[0]).unwrap();
+    assert!(!text.contains('/'), "в ответе назван путь: {text}");
+    fs::write(&answer[0], "{").unwrap();
+    assert_eq!(places.untold(&[]), [copy.path()]);
+}
+
+/// Закрытая личная папка, проект рядом и временная папка, которая помнит, где он.
+#[cfg(unix)]
+struct Apart {
+    own: TempDir,
+    project: TempDir,
+    shared: TempDir,
+    places: SafePlaces,
+}
+
+#[cfg(unix)]
+impl Apart {
+    fn new(name: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let [own, project, shared] =
+            ["own", "project", "shared"].map(|part| TempDir::new(&format!("{name}-{part}")));
+        fs::set_permissions(own.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let places = SafePlaces::of(Some(own.path().to_owned()), [shared.path().to_owned()]);
+        Self {
+            places: places.that_live(Lifetime::Lasting),
+            own,
+            project,
+            shared,
+        }
+    }
+
+    /// Копия, которой хватило места только рядом с проектом.
+    fn copy(&self) -> KeptCopy {
+        let film = self.project.file("Trip.fcreator");
+        fs::write(&film, "the project itself").unwrap();
+        let copy = self.places.keep_calmly(work(1, Some(&film))).unwrap();
+        assert!(copy.path().starts_with(self.project.path()));
+        copy
+    }
+
+    /// Сколько папок помнят.
+    fn remembered(&self) -> usize {
+        let ours = fs::read_dir(self.shared.path()).unwrap();
+        let ours = ours.map(|entry| entry.unwrap().path().join(FOLDER));
+        let files = ours.flat_map(|ours| fs::read_dir(ours).unwrap());
+        let names = files.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name.ends_with(".folder")).count()
+    }
+}
+
+/// О копии рядом с проектом помнят, пока она там. Диск вынули, и на месте папки пусто или ничего, — это не «копии нет»: вернётся он, и её предложат. Убрали саму копию — забывают и
+/// папку.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_remembered_until_it_surely_has_no_copies() {
+    let apart = Apart::new("copies-folders");
+    let copy = apart.copy();
+    assert_eq!(apart.remembered(), 1);
+    assert_eq!(apart.places.untold(&[]), [copy.path()]);
+    let away = apart.own.path().with_extension("away");
+    fs::rename(apart.project.path(), &away).unwrap();
+    assert!(apart.places.untold(&[]).is_empty());
+    fs::create_dir(apart.project.path()).unwrap();
+    assert!(apart.places.untold(&[]).is_empty());
+    assert_eq!(apart.remembered(), 1, "диск вернётся");
+    fs::remove_dir(apart.project.path()).unwrap();
+    fs::rename(&away, apart.project.path()).unwrap();
+    assert_eq!(apart.places.untold(&[]), [copy.path()]);
+    assert!(copy.remove());
+    assert!(apart.places.untold(&[]).is_empty());
+    assert_eq!(apart.remembered(), 0);
+}
+
+/// Две программы сразу: одна решила, что копий в папке нет, и забывает её, а другая кладёт туда копию. Чем бы они ни разминулись, папку помнят.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_not_forgotten_while_a_copy_lands_in_it() {
+    let apart = Apart::new("copies-race");
+    for _ in 0..30 {
+        let first = apart.copy();
+        assert!(first.remove());
+        let landed = std::thread::scope(|scope| {
+            scope.spawn(|| apart.places.untold(&[]));
+            apart.copy()
+        });
+        assert_eq!(apart.places.untold(&[]), [landed.path()]);
+        assert!(landed.remove());
+    }
+}
+
+/// Отказ живёт отдельно от копии: папка проекта закрыта, а решение уже есть. Копии не стало — не нужно и оно.
+#[cfg(unix)]
+#[test]
+fn a_spare_answer_goes_with_its_copy() {
+    let apart = Apart::new("copies-answers");
+    let copy = apart.copy();
+    apart.places.remembers(copy.work(), Decided::Settled);
+    copy.let_go();
+    assert!(apart.places.untold(&[]).is_empty());
+    assert!(apart.places.is_answered(copy.work()));
+    assert!(copy.remove());
+    apart.places.untold(&[]);
+    assert!(!apart.places.is_answered(copy.work()));
+}
+
+/// Копию оставила прежняя сборка: всё о ней сказано в записке рядом. Её предлагают, открывают как спасённую работу, а отказ из записки помнят и дальше.
+#[test]
+fn a_copy_with_an_old_note_is_still_a_copy() {
+    for (is_told, is_discarded) in [(false, false), (true, false), (true, true)] {
+        let own = TempDir::new("copies-old-note");
+        let places = SafePlaces::within(own.path());
+        let copies = own.file(FOLDER);
+        fs::create_dir(&copies).unwrap();
+        let path = copies.join("Trip.fcreator");
+        let film = work(3, None).project.document;
+        let saved = save_document(&film, &path, &AtomicProjectWriter::new()).unwrap();
+        let note = serde_json::json!({
+            "former": "/films/Trip.fcreator",
+            "is_told": is_told,
+            "print": saved.print,
+            "is_discarded": is_discarded,
+        });
+        let beside = copies.join(".Trip.fcreator.note");
+        fs::write(&beside, serde_json::to_vec(&note).unwrap()).unwrap();
+        let offered = places.untold(&[]);
+        match is_told {
+            false => assert_eq!(offered, [&*path]),
+            true => assert!(offered.is_empty()),
+        }
+        let copy = opened(&path);
+        assert_eq!(copy.former(), Some(Path::new("/films/Trip.fcreator")));
+        assert_eq!(places.is_answered(copy.work()), is_discarded);
+        assert!(copy.remove());
+        assert!(!beside.exists(), "записка уходит вместе с копией");
+    }
+}
+
+/// Запуск рядом с большими копиями не читает их целиком: сколько бы копия ни весила, хватает первых строк.
+#[test]
+fn big_copies_do_not_slow_the_start() {
+    let own = TempDir::new("copies-big");
+    let places = SafePlaces::within(own.path());
+    let copies: Vec<_> = (1..=10)
+        .map(|markers| {
+            let copy = places.keep_calmly(work(markers, None)).unwrap();
+            copy.let_go();
+            copy.path().to_owned()
+        })
+        .collect();
+    // Всё, что дальше начала, прочесть нельзя: там не проект, а сто мегабайт пустоты.
+    for copy in &copies {
+        let text = fs::read_to_string(copy).unwrap();
+        let head = &text[..text.find("\"project\"").unwrap() + 12];
+        fs::write(copy, head).unwrap();
+        let file = File::options().write(true).open(copy).unwrap();
+        file.set_len(100 << 20).unwrap();
+    }
+    let began = std::time::Instant::now();
+    let found = Search::begin(&places, &[], || ()).in_time();
+    println!("десять копий по 100 МБ: {:?}", began.elapsed());
+    assert_eq!(found.copies.len(), 10);
+    places.wait_until_tidied();
 }

@@ -238,6 +238,9 @@ pub struct ProjectOpened {
     /// Где лежит копия прежней работы, если её просили отложить (`unsaved = keep_copy`) и было что откладывать.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_copy: Option<String>,
+    /// Просили самую свежую копию, а столько папок, где она могла бы лежать, так и не ответили: там может найтись и новее. Ответили все — поля нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_places: Option<u32>,
     /// Клипы главной ветки, которые в файле держались друг за друга по кругу: родитель, сосед или маска. Такую связь не удержать, и её сняли: клипы стоят,
     /// где их нарисовали. До конца работы с проектом о них помнит и `project.problems`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

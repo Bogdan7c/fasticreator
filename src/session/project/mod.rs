@@ -31,6 +31,7 @@ mod errands;
 mod file;
 mod home;
 mod in_time;
+mod in_turn;
 mod lineage;
 mod names;
 mod places;
@@ -58,7 +59,8 @@ pub use names::{ChosenFile, Destination, Spot, Wanted};
 #[cfg(test)]
 pub use places::Step;
 pub use places::{
-    LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces, Search,
+    KeepsDiscarded, LeftCopy, LeftOver, Lifetime, Lost, Offered, PLACE_ANSWERS_WITHIN, SafePlaces,
+    Search,
 };
 pub use saving::{NotWritten, Saving, StoreError, write};
 pub use scribe::{Ended, Scribe, Told};
@@ -189,7 +191,6 @@ impl Actions for ProjectActions {
     fn ready(&self, action: &str) -> Result<(), Refusal> {
         match action {
             SAVE if self.home.path().is_none() => Err(not_named()),
-            SAVE | SAVE_AS if self.host()?.file_state() == FileState::Saving => Err(busy()),
             _ => Ok(()),
         }
     }

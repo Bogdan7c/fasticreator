@@ -293,6 +293,7 @@ pub(super) fn why_not_read(error: &LoadError) -> String {
         LoadError::Malformed { line, column, .. } => format!("broken at {line}:{column}"),
         LoadError::NotAProjectFile { .. } => "not a project file".to_owned(),
         LoadError::NotTheChosen { .. } => "another project lies there now".to_owned(),
+        LoadError::ChosenIsGone { .. } => "the copy is gone".to_owned(),
         LoadError::UnsupportedVersion { found, supported } => {
             format!("version {found}, this program reads up to {supported}")
         }

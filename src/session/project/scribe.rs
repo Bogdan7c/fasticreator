@@ -46,8 +46,10 @@ pub enum Told {
     Stuck(Spot, FileTrouble, SaveReason),
     /// Работу положили в сторону или не вышло.
     PutAside(Result<PutAside, NotKept>),
-    /// Работы нет в файле, и страховочной копии не нашлось надёжного места. Говорят об этом один раз, пока место не найдётся.
+    /// Работы нет в файле, и страховочной копии не нашлось надёжного места. Словами говорят об этом один раз, а в шапке это стоит, пока место не найдётся.
     NotSafe(NotSafe),
+    /// Место нашлось: работа снова в безопасности.
+    SafeAgain,
 }
 
 /// Чем кончилась запись. Проект за это время могли и сменить: тогда ответ не о нынешнем.
@@ -232,8 +234,6 @@ struct Safety {
     period: Period,
     /// Докуда дошла работа, которая лежит в последней из них.
     kept: Option<Reached>,
-    /// Надёжного места не нашлось, и об этом уже сказали.
-    is_homeless: bool,
 }
 
 /// Чего ждёт писарь.
@@ -350,9 +350,14 @@ impl Desk {
         }
         let work = Arc::new(Work::of(&self.host, &self.home));
         let kept = self.home.keep_safe(&work, &|| PLACE_ANSWERS_WITHIN);
-        let was_homeless = std::mem::replace(&mut self.safety.is_homeless, kept.is_err());
+        let was_homeless = self.home.becomes_homeless(work.turn, kept.is_err());
         match kept {
-            Ok(_) => self.safety.kept = Some(work.reached()),
+            Ok(_) => {
+                self.safety.kept = Some(work.reached());
+                if was_homeless {
+                    (self.tell)(Told::SafeAgain);
+                }
+            }
             Err(why) if !was_homeless => (self.tell)(Told::NotSafe(why)),
             Err(_) => {}
         }

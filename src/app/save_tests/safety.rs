@@ -8,7 +8,7 @@ use crate::{
     app::{Farewell, UnsavedAnswer},
     preferences::{UnsavedWorkSettings, touched::Touched},
     saving::SafetyCopies,
-    session::project::{LeftCopy, Lifetime, SafePlaces, Step, slow_file::SlowFile},
+    session::project::{Lifetime, SafePlaces, Step, slow_file::SlowFile},
     ui::{confirm::CopyAnswer, notices, settings::SettingsAction},
 };
 use std::{
@@ -216,9 +216,10 @@ fn copies_give_way_to_the_autosave() {
     assert_eq!(*copied.lock().unwrap(), 0);
 }
 
-/// Положить копию некуда. Об этом говорят, и один раз, а не каждые полминуты. Место нашлось — работа ложится, и следующая беда снова новость.
+/// Положить копию некуда. Словами об этом говорят один раз, а не каждые полминуты, а в шапке это стоит, пока правда: увидеть такое нужно и через час. Место нашлось — работа ложится, и
+/// строка уходит.
 #[test]
-fn no_room_for_a_copy_is_told_once() {
+fn no_room_for_a_copy_is_told_once_and_stays_in_sight() {
     use std::os::unix::fs::PermissionsExt as _;
     let own = TempDir::new("safety-no-room");
     let (mut app, places) = nameless(&own);
@@ -233,10 +234,146 @@ fn no_room_for_a_copy_is_told_once() {
     assert!(notice.contains("Save the project"), "{notice}");
     copy_is_due(&mut app);
     assert_eq!(app.state.last_notice, None, "сказали второй раз");
+    let context = Context::default();
+    let is_in_sight = |app: &mut EditorApp, time: f64| {
+        let texts = run_frame(&context, app, Vec::new(), time);
+        texts
+            .iter()
+            .any(|text| text.contains(notices::NO_SAFETY_COPY_STATE))
+    };
+    assert!(is_in_sight(&mut app, 1.0) && is_in_sight(&mut app, 4000.0));
     allow(0o700);
     copy_is_due(&mut app);
     assert_eq!(markers_in(&places.untold(&[])[0]), 1);
     assert_eq!(app.state.last_notice, None);
+    assert!(!is_in_sight(&mut app, 4001.0), "место уже есть");
+    // И снова беда, но работу сохранили: беречь нечего.
+    allow(0o500);
+    fs::set_permissions(
+        own.file("Unsaved projects"),
+        fs::Permissions::from_mode(0o500),
+    )
+    .unwrap();
+    edit_document(&mut app, 2.0);
+    copy_is_due(&mut app);
+    assert!(is_in_sight(&mut app, 4002.0));
+    let film = TempDir::new("safety-room-film");
+    app.save.use_picker(Box::new(ScriptedPicker {
+        open: None,
+        save: Some(film.file("film.fcreator")),
+        save_calls: AtomicUsize::new(0),
+        media: Vec::new(),
+    }));
+    save(&mut app);
+    assert!(!is_in_sight(&mut app, 4003.0), "работа уже в файле");
+    allow(0o700);
+    fs::set_permissions(
+        own.file("Unsaved projects"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+}
+
+/// Папка с копиями зависла, а файл проекта на исправном диске. Он записан — и окно об этом говорит сразу: уборки копий оно не ждёт.
+#[test]
+fn a_hung_copies_folder_does_not_hold_the_save() {
+    let (own, folder) = (
+        TempDir::new("safety-tidy-hung"),
+        TempDir::new("safety-tidy-film"),
+    );
+    let (let_go, hung) = mpsc::channel::<()>();
+    let hung = Mutex::new(hung);
+    let places = SafePlaces::within(own.path()).on_disk(
+        || PATIENCE,
+        move |step, _| {
+            if step == Step::Tidy {
+                let _ = hung.lock().unwrap().recv();
+            }
+            Ok(())
+        },
+    );
+    let path = folder.file("film.fcreator");
+    let mut app = app_with_files(None, Some(path.clone()), writer());
+    app.keep_copies_in(places);
+    edit_document(&mut app, 1.0);
+    copy_is_due(&mut app);
+    save(&mut app);
+    assert_eq!(app.controller.save_state(), SaveState::Saved);
+    assert_eq!(markers_in(&path), 1);
+    assert_eq!(files_in(&own).len(), 1, "до уборки ещё не дошло");
+    drop(let_go);
+    app.controller.home().wait_until_tidy();
+    assert!(files_in(&own).is_empty());
+}
+
+/// Имени ещё не было, и место заняла чужая программа, пока диск ждал. Человек за это время нажал Ctrl+S ещё раз. Отвечают ему один раз: второго выбора файла поверх отказа
+/// не открывают, а чужое цело.
+#[test]
+fn a_refused_save_is_not_asked_about_twice() {
+    let folder = TempDir::new("safety-refused");
+    let path = folder.file("film.fcreator");
+    let (reached, writes) = mpsc::channel();
+    let (proceed, may_go_on) = mpsc::channel();
+    let hung = HungDisk { reached, may_go_on };
+    let mut app = app_with_files(None, None, Box::new(hung));
+    let asked = Arc::<Mutex<Vec<PathBuf>>>::default();
+    app.save.use_picker(Box::new(super::left_over::Suggested {
+        offered: asked.clone(),
+        answer: Some(path.clone()),
+    }));
+    edit_document(&mut app, 1.0);
+    app.apply_file_choice(FileMenuChoice::Save);
+    writes.recv_timeout(PATIENCE).unwrap();
+    app.apply_file_choice(FileMenuChoice::Save);
+    edit_document(&mut app, 2.0);
+    fs::write(&path, "their work").unwrap();
+    // Второй записи, если её и начнут, не мешает ничего.
+    proceed.send(()).unwrap();
+    proceed.send(()).unwrap();
+    wait_for_save(&mut app);
+    assert_eq!(fs::read(&path).unwrap(), b"their work");
+    assert!(app.save.stuck().is_some() || app.state.last_notice.is_some());
+    assert_eq!(asked.lock().unwrap().len(), 1, "место спросили снова");
+    assert!(!app.save.is_waiting());
+    assert!(writes.try_recv().is_err(), "писали ещё раз");
+}
+
+/// Автосохранение пишет файл, а человек правит дальше и нажимает Ctrl+S. «Уже сохраняется» ему не отвечают: его правку записывают следом и говорят, что проект сохранён.
+#[test]
+fn saving_by_hand_waits_for_the_autosave() {
+    let folder = TempDir::new("safety-by-hand");
+    let path = folder.file("film.fcreator");
+    let (reached, writes) = mpsc::channel();
+    let (proceed, may_go_on) = mpsc::channel();
+    let hung = HungDisk { reached, may_go_on };
+    let mut app = app_with_files(None, Some(path.clone()), Box::new(hung));
+    edit_document(&mut app, 1.0);
+    proceed.send(()).unwrap();
+    save(&mut app);
+    writes.recv_timeout(PATIENCE).unwrap();
+    app.save.save_itself(Autosaving {
+        is_on: true,
+        every: Duration::from_secs(600),
+    });
+    for is_edited_meanwhile in [true, false] {
+        edit_document(&mut app, if is_edited_meanwhile { 2.0 } else { 4.0 });
+        app.save.time_is_up();
+        writes.recv_timeout(PATIENCE).unwrap();
+        if is_edited_meanwhile {
+            edit_document(&mut app, 3.0);
+            proceed.send(()).unwrap();
+        }
+        app.state.last_notice = None;
+        app.apply_file_choice(FileMenuChoice::Save);
+        proceed.send(()).unwrap();
+        wait_for_save(&mut app);
+        assert_eq!(app.controller.save_state(), SaveState::Saved);
+        let notice = app.state.last_notice.clone();
+        assert_eq!(notice.as_deref(), Some("Project saved."));
+        assert_eq!(markers_in(&path), app.document().markers().len());
+        // Вторую запись диск начинал, только если было что писать.
+        assert_eq!(writes.try_recv().is_ok(), is_edited_meanwhile);
+    }
 }
 
 /// «Don't save» — решение человека: копия лежит, но о ней не спрашивают, и даже ту, что дописали уже после ответа. Вышел срок — её убирают. А копию,
@@ -255,30 +392,27 @@ fn discarded_work_waits_its_days_and_goes() {
     edit_document(&mut app, 1.0);
     edit_document(&mut app, 2.0);
     copy_is_due(&mut app);
-    let shown = places.untold(&[]).remove(0);
-    let print = crate::project_file::FilePrint::on_disk(&shown)
-        .unwrap()
-        .unwrap();
-    app.controller.home().is_told_about(&LeftCopy {
-        path: shown.clone(),
-        print,
-    });
-    // Это окно осталось жить: копия у него своя.
-    let month = Duration::from_secs(30 * 24 * 60 * 60);
-    let launch = || {
-        let mut next = app_with_files(None, None, writer());
-        next.keep_copies_in(places.clone());
-        places.clone().keeping_discarded_for(month).untold(&[])
+    // Это окно ушло, а следующий запуск показал её в папке.
+    app.controller.home().let_go();
+    let (mut next, _) = nameless(&own);
+    let shown = next.left_over.offered().unwrap().remove(0);
+    next.folder_opener = |_, on_shown| {
+        on_shown();
+        Ok(())
     };
-    launch();
-    assert_eq!(files_in(&own).len(), 2, "срок ещё не вышел");
-    for entry in fs::read_dir(own.file("Unsaved projects")).unwrap() {
-        let path = entry.unwrap().path();
-        let long_ago = SystemTime::now() - month - Duration::from_secs(60);
-        let file = fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(long_ago).unwrap();
-    }
-    launch();
+    next.answer_copy_question(CopyAnswer::ShowInFolder);
+    // Сроки берут из настроек, а часы показывают всё более поздний день.
+    let day = Duration::from_secs(24 * 60 * 60);
+    let launch = |days: u32| {
+        let later = places.clone().at(move || SystemTime::now() + day * days);
+        let mut next = app_with_files(None, None, writer());
+        next.keep_copies_in(later.clone());
+        later.wait_until_tidied();
+    };
+    launch(29);
+    launch(31);
+    assert_eq!(files_in(&own).len(), 2, "часы могли и уйти вперёд");
+    launch(33);
     assert_eq!(
         files_in(&own),
         [shown.file_name().unwrap().to_str().unwrap()]
@@ -368,10 +502,9 @@ fn a_folder_that_answers_late_is_asked_about_later() {
         assert_eq!(app.end_by_system(), Farewell::Done);
         places.untold(&[]).remove(0)
     });
-    let note = kept[1].with_file_name(".Untitled.fcreator.note");
-    let inside = fs::read(&note).unwrap();
-    fs::remove_file(&note).unwrap();
-    let note = SlowFile::at(note, inside);
+    let inside = fs::read(&kept[1]).unwrap();
+    fs::remove_file(&kept[1]).unwrap();
+    let asleep = SlowFile::at(kept[1].clone(), inside);
 
     let mut next = app_with_files(None, None, writer());
     let both = SafePlaces::of(Some(own.path().to_owned()), [shared.path().to_owned()]);
@@ -383,7 +516,7 @@ fn a_folder_that_answers_late_is_asked_about_later() {
         texts.iter().any(|text| text == notices::KEPT_COPY_TITLE)
     };
     assert!(asks(&mut next, 1.0));
-    note.while_it_is_read(|| ());
+    asleep.while_it_is_read(|| ());
     let deadline = Instant::now() + PATIENCE;
     while next.left_over.is_searching() {
         assert!(Instant::now() < deadline, "папка так и молчит");
@@ -398,6 +531,55 @@ fn a_folder_that_answers_late_is_asked_about_later() {
     next.answer_copy_question(CopyAnswer::Later);
     assert!(asks(&mut next, 2.0), "о второй так и не спросили");
     assert_eq!(next.left_over.offered().unwrap(), [kept[1].clone()]);
+    next.answer_copy_question(CopyAnswer::Open);
+    next.wait_for_opening();
+    assert_eq!(next.document().markers().len(), 2);
+}
+
+/// Вопрос о старой копии уже на экране, а зависшая папка проснулась, и в ней та же работа поновее. Место старой занимает она: нажав «Open», человек получает последнее. Пока папка
+/// молчала, вопрос об этом предупреждал.
+#[test]
+fn a_newer_copy_of_the_same_work_takes_the_place_of_the_older() {
+    let (own, shared) = (TempDir::new("safety-newer"), TempDir::new("safety-older"));
+    let quick = SafePlaces::of(None, [shared.path().to_owned()]).that_live(Lifetime::Lasting);
+    let both = SafePlaces::of(Some(own.path().to_owned()), [shared.path().to_owned()]);
+    let both = both.that_live(Lifetime::Lasting);
+    let mut app = app_with_files(None, None, writer());
+    app.keep_copies_in(quick.clone());
+    edit_document(&mut app, 1.0);
+    copy_is_due(&mut app);
+    let older = quick.untold(&[]).remove(0);
+    let inside = fs::read(&older).unwrap();
+    app.controller.home().keep_copies_in(both.clone());
+    edit_document(&mut app, 2.0);
+    copy_is_due(&mut app);
+    // Прежнюю убрать не успели: программу убили.
+    fs::write(&older, inside).unwrap();
+    app.controller.home().let_go();
+    let newer = own.file("Unsaved projects/Untitled.fcreator");
+    let inside = fs::read(&newer).unwrap();
+    fs::remove_file(&newer).unwrap();
+    let asleep = SlowFile::at(newer.clone(), inside);
+
+    let mut next = app_with_files(None, None, writer());
+    next.keep_copies_in(both);
+    let context = Context::default();
+    let _ = run_frame(&context, &mut next, Vec::new(), 1.0);
+    let texts = run_frame(&context, &mut next, Vec::new(), 1.1);
+    let warns = |text: &String| text.contains("Still looking in one more folder");
+    assert!(texts.iter().any(warns), "{texts:?}");
+    assert_eq!(
+        next.left_over.offered().unwrap_or_default(),
+        [] as [PathBuf; 0]
+    );
+    asleep.while_it_is_read(|| ());
+    let deadline = Instant::now() + PATIENCE;
+    while next.left_over.is_searching() {
+        assert!(Instant::now() < deadline, "папка так и молчит");
+        next.follow_left_over();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(next.left_over.to_be_offered(), [newer]);
     next.answer_copy_question(CopyAnswer::Open);
     next.wait_for_opening();
     assert_eq!(next.document().markers().len(), 2);

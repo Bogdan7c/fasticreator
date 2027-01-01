@@ -106,10 +106,19 @@ const LEFT_OUT: &[(&str, &[&str])] = &[
     // Личность проекта, вид окна, соседние ветки и место прежнего файла к одному монтажу не относятся.
     (
         "FileEnvelope",
-        &["identity", "view", "marks", "variants", "physics_left_at"],
+        &[
+            "identity",
+            "view",
+            "marks",
+            "copy",
+            "variants",
+            "physics_left_at",
+        ],
     ),
     // По ним узнают, до какого места дошла работа человека, и ничего о самом монтаже.
     ("MarkFile", &["opening", "work", "choices"]),
+    // Где лежит копия и где проект жил: пути человека.
+    ("CopyLabel", &["at", "former"]),
     ("IdentityFile", &["id", "copied_from"]),
     ("ViewFile", &["preview_quality"]),
     // Поправки кистью — это готовый силуэт.

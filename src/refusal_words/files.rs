@@ -21,6 +21,9 @@ pub(crate) fn load_error_text(
             format!("the file is damaged at line {line}, column {column}")
         }
         LoadError::NotTheChosen { .. } => "another project lies there now".to_string(),
+        LoadError::ChosenIsGone { .. } => {
+            "this copy was removed while you were being asked".to_string()
+        }
         // Файл принадлежит другому приложению.
         LoadError::NotAProjectFile { .. } => "the file is not an Fasticreator project".to_string(),
         // Версия формата новее: подсказываем, что делать.

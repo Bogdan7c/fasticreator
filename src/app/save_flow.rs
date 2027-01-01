@@ -110,9 +110,10 @@ impl SaveFlow {
         home: &ProjectHome,
         writer: Box<dyn ProjectWriter>,
         picker: Box<dyn FilePicker>,
+        wake: impl Fn() + Send + 'static,
     ) -> std::io::Result<Self> {
         Ok(Self {
-            desk: ProjectDesk::new(host, home, writer)?,
+            desk: ProjectDesk::new(host, home, writer, wake)?,
             dialogs: FileDialogs::new(picker),
             picked: None,
             lost: LostFiles::default(),
