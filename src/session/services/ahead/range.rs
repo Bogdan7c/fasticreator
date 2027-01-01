@@ -4,7 +4,7 @@
 //! отпечаток узнаёт он сам.
 use super::{
     helper::{Helper, Pace},
-    making::{Ended, LOOKS_EVERY, Work, do_one, is_cache_full, prepared},
+    making::{Ended, LOOKS_EVERY, Taken, Work, do_one, is_cache_full, prepared},
     pieces::{Piece, UnseenPart},
     postponed::{Lack, Request, Waiting},
     seen_from,
@@ -502,7 +502,8 @@ impl<'a> Parts<'a> {
         let shelf = self.asked.shelf;
         let mut draw = |piece, helper: &mut Helper| {
             let piece = Arc::new(piece);
-            do_one((&piece, way.document), way.pace, helper, underway, say)
+            let how = (way.pace, Taken::Asked);
+            do_one((&piece, way.document), how, helper, underway, say)
         };
         loop {
             let era = underway.tools().ahead.gates.era(shelf.kind());

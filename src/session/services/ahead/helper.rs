@@ -44,6 +44,10 @@ pub(super) trait Watch {
     fn begins(&self);
     /// Стоит ли он сейчас. Говорят об этом много раз в секунду.
     fn holds(&self, is_held: bool);
+    /// Взялись сами, а теперь выбрали бы другое. Спрашивают, когда помощник дождался своей очереди и ещё не начал.
+    fn is_overtaken(&self) -> bool {
+        false
+    }
 }
 
 /// Следить некому.
@@ -130,6 +134,11 @@ pub(super) fn make(
                 underway.wait_for_news_within(LOOKS_EVERY);
                 continue;
             }
+        }
+        // Пока помощник ждал показа, человек мог уйти в другое место, а службы выбирают заново не раньше, чем он освободится: за прежнее не берутся. Занято —
+        // не неудача: служба выберет ещё раз.
+        if !had_rested && watch.is_overtaken() {
+            return Err(Refusal::new(RefusalCode::Busy));
         }
         watch.begins();
         let made = (tools.ahead.making)(task, &mut helper.process, &minder, say);

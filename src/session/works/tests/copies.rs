@@ -161,6 +161,50 @@ fn what_is_near_the_playhead_goes_first() {
     assert_eq!(source.file_name().unwrap(), "two.mov");
 }
 
+/// Тот же уход в другое место, но так, как это делает окно: на ходу показа службы никто не будит, а остановили — помощник свободен раньше, чем службы выбрали
+/// заново. За выбранное для прежнего места он не берётся.
+#[test]
+fn a_piece_chosen_for_the_former_place_is_not_taken_up() {
+    let lab = Lab::with_films(&[("one.mov", 5.0), ("two.mov", 5.0)]);
+    let plays = |second| attention::Sight {
+        is_playing: true,
+        ..looking_at(second)
+    };
+    let stock = Arc::clone(&lab.bench.stock);
+    let holds = || {
+        let gate = Gate::default();
+        *stock.stalls.lock().unwrap() = Some(gate.clone());
+        lab.attention.stir();
+        gate.wait_for_work();
+        gate
+    };
+    let releases = |gate: Gate| {
+        *stock.stalls.lock().unwrap() = None;
+        gate.open();
+    };
+    // Окно показывает начало, и кусок для него заказывают уже на ходу показа.
+    let gate = holds();
+    lab.shows();
+    lab.attention.watch(plays(1.0));
+    until("плана копий", || {
+        lab.known().proxies.settled().is_some()
+    });
+    releases(gate);
+    let works = &lab.bench.engine.works;
+    let hand = works.port.service(PREPARE).unwrap().occupation();
+    until("заказа", || works.is_busy(hand));
+    // Показ ушёл в другое место и встал, а службы ещё заняты прежним кругом.
+    let gate = holds();
+    lab.attention.watch(plays(7.0));
+    lab.attention.watch(looking_at(7.0));
+    lab.stays_with(0);
+    releases(gate);
+    let CacheTask::WeighFile { source, .. } = lab.waits_for(1) else {
+        panic!("ждали замера");
+    };
+    assert_eq!(source.file_name().unwrap(), "two.mov");
+}
+
 /// Окно показало монтаж, и никто ни о чём не просил: файл меряют и пишут все куски его копии.
 #[test]
 fn a_shown_montage_gets_its_copies_by_itself() {
