@@ -6,7 +6,7 @@
 //! Заодно можно повести за предметом титр, маску или конец линии: [`SearchInput::attach`]. Не станет его к концу поиска — предмет всё равно останется, ведь путь
 //! ждали не ради одной привязки. А кто бросил клип на лицо и передумал, тому и путь не нужен: это говорит [`Attach::completes`].
 use super::{
-    firsts::{First, Firsts},
+    firsts::{First, Firsts, Stood},
     footage::{Footage, Part, Witnessed, file_changed, out_of_range, print_of},
     known_paths::{OwnPath, Seeker},
     networks::{Called, NetworkInput},
@@ -382,7 +382,9 @@ impl Craft for Search {
         }
         let first = first.unwrap_or_else(|| {
             let uncut = followed.and_then(|own| Uncut::of(&seen, own.who.clip()));
-            Arc::new(First::about(footage.file.clone(), uncut))
+            let stood = followed.and_then(|own| seen.clip(own.who.clip()));
+            let first = First::about(footage.file.clone(), uncut);
+            Arc::new(first.standing(stood.map(Stood::of)))
         });
         if only_for.is_some() {
             first.check_uncut(&frozen.document)?;
@@ -413,7 +415,8 @@ impl Craft for Search {
         Ok(Ordered::about(frozen, errand))
     }
 
-    /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному.
+    /// Клип с предметом можно двигать и красить: ищут в файле. А ведомый — вход, только когда путь нужен ему одному. Где он стоит, не вход вовсе: искать из-за этого минуты заново незачем, место
+    /// сверяют, когда найденное ложится.
     fn inputs(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Inputs {
         let source = errand.sought.source;
         let whose = errand.followed.filter(|own| own.completes.is_some());
@@ -439,6 +442,14 @@ impl Craft for Search {
             Replaced::of("follow", &now)
         });
         own.into_iter().collect()
+    }
+
+    /// Место того, что бросили на поверхность. Не тронули — ляжет на неё, а сдвинули, пока искали, — останется, где поставили.
+    fn keeps(&self, errand: &SearchErrand, document: &Project, _: &Knowledge) -> Option<u64> {
+        let own = errand.followed.filter(|_| errand.surface.is_some())?;
+        let mut clips = document.clips_everywhere();
+        let clip = clips.find(|clip| clip.id() == own.who.clip())?;
+        Some(Stood::of(clip).print())
     }
 
     fn make(&self, errand: &SearchErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
@@ -495,7 +506,7 @@ impl SearchErrand {
         let (sought, surface, followed) = (self.sought, self.surface, self.followed);
         let (subject, name) = (self.subject, self.name.clone());
         let shown_on = self.shown_on;
-        let uncut = self.first.uncut();
+        let first = Arc::clone(&self.first);
         let laid = Arc::<Mutex<Option<FoundObject>>>::default();
         let told = Arc::clone(&laid);
         Edit {
@@ -524,10 +535,15 @@ impl SearchErrand {
                 let name = name.clone();
                 let name = name.unwrap_or_else(|| subject.free_name(is_taken));
                 // Пока искали, ведомого могли и убрать. Предмета это не отменяет. А разрезали — путь достался бы одной половине, и на другой размытие молча встало бы: не ведут ни одну и говорят об этом.
-                let is_cut = uncut.is_some_and(|own| own.is_cut(document));
+                let is_cut = first.uncut().is_some_and(|own| own.is_cut(document));
                 let still = followed.filter(|own| !is_cut && is_here(document, own.who));
+                // На поверхность кладут то, что стоит, где отпустили. Место, выбранное рукой, важнее: оттуда и поедет.
+                let to_lay = still.filter(|own| {
+                    let clip = document.clip(own.who.clip());
+                    clip.is_some_and(|clip| !first.is_moved(clip))
+                });
                 let lay =
-                    still.and_then(|own| laid_area(document, own.who.clip(), own.at, &knowledge));
+                    to_lay.and_then(|own| laid_area(document, own.who.clip(), own.at, &knowledge));
                 let object = Box::new(ObjectSpec {
                     name,
                     source: sought.source,

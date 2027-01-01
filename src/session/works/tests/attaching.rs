@@ -292,6 +292,36 @@ fn a_surface_waits_for_its_path() {
     assert_eq!(search["attach"]["completes"], completes);
 }
 
+/// Титр бросили на этикетку, и он ляжет на неё, когда найдут путь. А сдвинули его, пока искали, — место решили позже броска: он остаётся там, такого же размера, и едет за этикеткой оттуда.
+#[test]
+fn a_title_moved_while_its_surface_is_tracked_is_not_laid() {
+    for is_moved in [false, true] {
+        let sight = sight();
+        let label = Quad([[-0.1, -0.06], [0.1, -0.03], [0.1, 0.05], [-0.1, 0.08]]);
+        sight.surfaces.will_find(&[label], 0);
+        let street = Street::seeing(&sight);
+        street.downloads_surfaces();
+        let (title, mut input) = street.drops([0.0, 0.0]);
+        input["to"] = json!("surface");
+        let job = street.searches(search_of(&street.attaches(input)));
+        let mut by_hand = street.bench.document().clip(title).unwrap().style().clone();
+        if is_moved {
+            (by_hand.pos_x, by_hand.pos_y, by_hand.scale) = (123.0, -77.0, 61.0);
+            let (clip, style) = (title, by_hand.clone());
+            street
+                .bench
+                .person(EditorCommand::SetClipStyle { clip, style });
+            by_hand = street.bench.document().clip(title).unwrap().style().clone();
+        }
+        street.finds(240, Some(Ok(())));
+        assert_eq!(told(street.bench.ended(job))["attached"], true);
+        let document = street.bench.document();
+        let title = document.clip(title).unwrap();
+        assert_eq!(title.style() == &by_hand, is_moved, "{:?}", title.style());
+        assert_eq!(title.follow().unwrap().surface, !is_moved);
+    }
+}
+
 /// Ничего не нашлось — отказ, и титр стоит, где стоял. Лицо просили, а там предмет, — тоже.
 #[test]
 fn nothing_at_the_point_changes_nothing() {

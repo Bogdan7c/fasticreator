@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     model::{
+        ids::ClipId,
         media::MediaKind,
         project::{ClipSpec, MediaPlace, NewTrackPlace, Speed, TrackingEdit},
         time::TimeRange,
@@ -54,6 +55,16 @@ fn louder(bench: &Bench, db: f64) {
         track: bench.track,
         state: TrackState::Volume(Volume::from_db(db)),
     });
+}
+
+/// Двигает ровность голоса. Ответ — клип, на котором он звучит.
+fn evens(bench: &Bench, percent: f32) -> ClipId {
+    let document = bench.document();
+    let voice = &document.track(bench.track).unwrap().clips()[0];
+    let care = voice.voice_care().with_evenness(percent);
+    let clip = voice.id();
+    bench.person(EditorCommand::SetClipVoiceCare { clip, care });
+    clip
 }
 
 /// Правит сам монтаж: на новой дорожке звучит ещё один клип. Общая громкость от этого другая, а ползунков никто не трогал.
@@ -118,10 +129,19 @@ fn what_comes_out_is_about_the_montage_of_now() {
 /// или дорожку, которые он ставит, поставили рукой — повтора нет, сколько бы их ни было до того, ничего не меняется, и отказ называет, что именно. Вернули на место — это тоже решение.
 #[test]
 fn what_a_hand_has_set_since_is_never_written_over() {
-    for (what, db) in [("output", -7.0), ("track", -12.0), ("track", 0.0)] {
+    let cases = [
+        ("output", -7.0),
+        ("track", -12.0),
+        ("track", 0.0),
+        ("clip", 40.0),
+        ("clip", 0.0),
+    ];
+    for (what, value) in cases {
         let bench = Bench::new();
-        if what == "track" {
-            louder(&bench, -3.0);
+        match what {
+            "track" => louder(&bench, -3.0),
+            "clip" => drop(evens(&bench, 70.0)),
+            _ => {}
         }
         let customer = Customer::of(&bench);
         bench.host.refuse_edits(NoEdits::Ending);
@@ -132,25 +152,29 @@ fn what_a_hand_has_set_since_is_never_written_over() {
         until("повтора", || {
             pursued.is_placed() && pursued.job() != first
         });
-        let changed = if what == "track" {
-            louder(&bench, db);
-            format!("track:{}", bench.track.value())
-        } else {
-            let document = bench.document();
-            let before = document.project_settings();
-            let audio = before.audio().with_master(Volume::from_db(db));
-            let edits = before.with_audio(audio).edits_since(before);
-            bench.person(EditorCommand::EditProjectSettings { edits });
-            what.to_owned()
+        let changed = match what {
+            "track" => {
+                louder(&bench, value);
+                format!("track:{}", bench.track.value())
+            }
+            "clip" => format!("clip:{}", evens(&bench, value as f32).value()),
+            _ => {
+                let document = bench.document();
+                let before = document.project_settings();
+                let audio = before.audio().with_master(Volume::from_db(value));
+                let edits = before.with_audio(audio).edits_since(before);
+                bench.person(EditorCommand::EditProjectSettings { edits });
+                what.to_owned()
+            }
         };
         let by_hand = bench.document();
         bench.host.accept_edits(NoEdits::Ending);
         let JobState::Failed { refusal } = customer.end_without_a_slip(&pursued) else {
-            panic!("{what}, {db}: переписали поставленное рукой");
+            panic!("{what}, {value}: переписали поставленное рукой");
         };
         assert_eq!(reason(&refusal), "job.target_changed");
         assert_eq!(refusal.details["changed"], json!([changed]));
-        assert!(bench.document() == by_hand, "{what}, {db}");
+        assert!(bench.document() == by_hand, "{what}, {value}");
     }
 }
 

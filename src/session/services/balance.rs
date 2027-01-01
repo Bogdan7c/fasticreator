@@ -135,7 +135,7 @@ impl Craft for Balance {
         Inputs::of(sound.into_iter().chain(locks))
     }
 
-    /// Громкость и потолок общего выхода, громкость и приглушение дорожек. Чем дорожка занята, узнают, только прослушав её, поэтому названы все, кроме отданных звукам: тех баланс не ставит.
+    /// Громкость и потолок общего выхода, громкость и приглушение дорожек, ровность голосов. Чем дорожка занята, узнают, только прослушав её, поэтому названы все, кроме отданных звукам: тех баланс не ставит.
     fn replaces(&self, _: &BalanceErrand, document: &Project, _: &Knowledge) -> Vec<Replaced> {
         let audio = document.project_settings().audio();
         let output = format!("{:?} {:?}", audio.master(), audio.ceiling());
@@ -156,7 +156,15 @@ impl Craft for Balance {
                 false => Replaced::of(name, &format!("{now:?}")),
             }
         });
-        placed.chain([output]).collect()
+        let clips = root.tracks().iter().flat_map(|track| track.clips());
+        let voices = clips.filter(|clip| clip.has_own_voice()).map(|clip| {
+            let (name, care) = (clip.id().name(), clip.voice_care());
+            match care.is_even_needed() {
+                false => Replaced::as_new(name),
+                true => Replaced::of(name, &care.evenness().to_bits()),
+            }
+        });
+        placed.chain(voices).chain([output]).collect()
     }
 
     fn make(&self, errand: &BalanceErrand, underway: &Underway<'_>) -> Result<Made, Refusal> {
