@@ -73,7 +73,7 @@ pub(super) use films::Look;
 pub use films::Stock;
 pub use health::is_spoiling;
 pub use known::ShownWorld;
-pub use luggage::{Copied, Luggage, LuggagePiece, NotRemoved};
+pub use luggage::{Aside, Copied, Luggage, LuggagePiece, NotRemoved, There};
 pub use needs::{Needing, Shared, Sorted};
 #[cfg(any(test, feature = "test-support"))]
 pub use paper::PaperPhysics;

@@ -6552,6 +6552,8 @@
       "output": {"properties":{"job":{"type":"integer"}},"required":["job"],"type":"object"},
       "refusals": [
         "project.not_named",
+        "physics.folder_busy",
+        "physics.changed",
         "file.open_elsewhere",
         "file.not_read",
         "physics.needed_elsewhere",
@@ -6620,6 +6622,7 @@
       "refusals": [
         "physics.nothing",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "engine.failed",
@@ -6646,6 +6649,7 @@
         "works.not_stored",
         "physics.not_brought",
         "project.not_named",
+        "physics.folder_busy",
         "file.open_elsewhere",
         "file.not_read",
         "kernel.crashed",

@@ -33,7 +33,7 @@ use media_engine::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 
@@ -685,14 +685,28 @@ fn the_window_hears_of_the_files_without_the_disk() {
     assert_eq!(known.standing(), None, "монтаж закрыли");
 }
 
-/// Всё, что рисует кадр, обязано ответить: зависший показ хуже любого пересчёта.
-pub(super) fn answers<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    let (sender, answer) = std::sync::mpsc::channel();
+/// Рисует кадр, которому полагается прийти, что бы ни случилось с файлами: зависший показ хуже любого пересчёта. Зависшим его зовут по молчанию расчёта, а не по часам: программная карта на занятой
+/// машине считает и дольше минуты, но шаги при этом прибавляются.
+pub(super) fn shown(plan: PlaybackPlan, at: f64) -> Vec<u8> {
+    let bodies = plan.bodies().unwrap();
+    let stage = stage_of(&bodies).unwrap();
+    let (sender, picture) = std::sync::mpsc::channel();
     // Не дождались — поток остаётся висеть, а проверка кончается отказом.
-    std::thread::spawn(move || sender.send(work()));
-    answer
-        .recv_timeout(Duration::from_secs(60))
-        .expect("кадр ждёт вечно")
+    std::thread::spawn(move || sender.send(drawn(&plan, at)));
+    let mut last = (stage.course().progress().signs_of_life(), Instant::now());
+    loop {
+        match picture.recv_timeout(Duration::from_millis(20)) {
+            Ok(picture) => return picture,
+            Err(RecvTimeoutError::Disconnected) => panic!("кадр не нарисовался"),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let now = stage.course().progress().signs_of_life();
+        if now != last.0 {
+            last = (now, Instant::now());
+        }
+        let silent = last.1.elapsed();
+        assert!(silent < Duration::from_secs(60), "кадр ждёт вечно: {now:?}");
+    }
 }
 
 /// Падение короче одного куска ленты: файл унесли, когда описание уже прочли, а до самой ленты дело не дошло.
@@ -711,8 +725,7 @@ fn a_short_fall_survives_the_loss_of_its_file() {
     let desk = Desk::open(&stage.project, &folder);
     let plan = desk.plan();
     fs::remove_file(&folder.files()[0]).unwrap();
-    let shown = answers(move || drawn(&plan, 0.3));
-    assert!(shown == counted);
+    assert!(shown(plan, 0.3) == counted);
     drop(desk);
 }
 
@@ -732,8 +745,8 @@ fn a_spoiled_piece_is_never_chosen_again() {
     let desk = Desk::open(&stage.project, &folder);
     let plan = desk.plan();
     let again = desk.plan();
-    assert!(answers(move || drawn(&plan, 0.3)) == counted);
-    assert!(answers(move || drawn(&again, 0.4)) == first.frame(0.4));
+    assert!(shown(plan, 0.3) == counted);
+    assert!(shown(again, 0.4) == first.frame(0.4));
     assert_eq!(
         desk.standing().kept,
         None,
