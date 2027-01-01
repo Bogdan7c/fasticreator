@@ -1,12 +1,21 @@
 //! Жизнь файла проекта наугад: человек, чужая программа, система и диск делают что угодно и в любом порядке, а работа не пропадает.
 //!
 //! Отдельные проверки помнят случаи, которые кто-то уже придумал. Здесь случаи придумывает кость, а судит простая модель ([`Ledger`]): какая
-//! работа где лежит. Утверждение одно: ни одна подтверждённая правка не исчезла из всех мест сразу.
+//! работа где лежит. Утверждений три:
+//!
+//! - ни одна подтверждённая правка не исчезла из всех мест сразу;
+//! - следующий запуск предложит всё, что не сохранили и от чего не отказались, первой — последнюю работу, и ничего лишнего;
+//! - вышел срок страховочной копии — работа на диске, если на нём есть хоть одно место, куда её положить. Поэтому убитая программа теряет не больше,
+//!   чем наработано с последнего срока.
+//!
+//! Окон бывает и два: человек пересаживается из одного в другое, а диск, папки и файлы у них общие.
 //!
 //! Последовательность задаёт номер, поэтому найденная ошибка повторяется. Больше прогонов:
 //! `FASTICREATOR_RANDOM_FILES=2000 cargo test any_life`, один номер — `FASTICREATOR_RANDOM_FILES_FROM=17 FASTICREATOR_RANDOM_FILES=1`.
 mod acts;
+mod copies_disk;
 mod ledger;
+mod seats;
 
 use super::{foreign::last_event, *};
 use crate::{
@@ -17,8 +26,9 @@ use crate::{
     ui::confirm::CopyAnswer,
 };
 use acts::{ACTS, WHILE_ASKED, person_edits, system_ends};
+use copies_disk::CopiesDisk;
 use kernel::{Link, ProjectTurn, Session};
-use ledger::{Found, Ledger, Work};
+use ledger::{Found, Late, Ledger, Line, Work};
 use protocol::{Action, OperationId, Refusal, Request, RequestId, ServerMessage, Value};
 use serde_json::json;
 use std::{
@@ -103,14 +113,25 @@ impl FilePicker for Hand {
     }
 }
 
+/// Временная папка, общая для всех программ.
+const SHARED: &str = "shared";
+
 const FILES: [&str; 3] = [
     "one/film.fcreator",
     "one/trip.fcreator",
     "two/film.fcreator",
 ];
 
+/// Почему работу больше не надо предлагать.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    Saved,
+    Discarded,
+}
+
 struct Life {
     dice: Dice,
+    has_more_places: bool,
     folder: TempDir,
     disk: Disk,
     hand: Hand,
@@ -125,6 +146,16 @@ struct Life {
     aimed: Option<PathBuf>,
     /// Человек велел записать и сделать дальше: согласие на всё, что выйдет до тех пор.
     is_saving_everything: bool,
+    line: Line,
+    /// Диск под копиями этого окна и места, куда они ложатся.
+    copies: CopiesDisk,
+    places: SafePlaces,
+    /// Работа, которую класть пробовали, а диск не ответил. Проснётся он — она может и лечь.
+    late: Vec<Late>,
+    /// Файл проекта, каким он был в прошлый раз: поменялся — значит, записали.
+    written: Option<FilePrint>,
+    /// Второе окно. Пока за ним не сидят, оно живёт, но не делает ничего.
+    other: Option<Box<seats::Seat>>,
     /// Проект, который держит открытым другой редактор.
     elsewhere: Option<OwnFile>,
     /// Правки ставят то, чего раньше не было.
@@ -140,34 +171,50 @@ fn work_of(document: &Project) -> Work {
     }
 }
 
+/// Можно ли в эту папку писать. Её ещё нет — заведут.
+fn is_open(folder: &Path) -> bool {
+    fs::metadata(folder).map_or(true, |known| known.permissions().mode() & 0o200 != 0)
+}
+
 /// Работа, которая открыта. Увиденное окном отстаёт от подтверждённого, а беречь надо подтверждённое.
 fn open_in(app: &EditorApp) -> Work {
     work_of(app.controller.stored_document())
 }
 
-fn places(folder: &TempDir) -> SafePlaces {
-    SafePlaces::within(&folder.file("own"))
-}
-
-fn window(folder: &TempDir, disk: &Disk, hand: &Hand) -> EditorApp {
+fn window(folder: &TempDir, places: &SafePlaces, disk: &Disk, hand: &Hand) -> EditorApp {
     let mut app = app_with_files(None, None, Box::new(disk.clone()));
     app.save.use_picker(Box::new(hand.clone()));
-    app.keep_copies_in(places(folder));
+    // Все эти проекты среди недавних: рядом с ними и ищут.
+    for name in FILES {
+        app.workspace.remember_project(&folder.file(name));
+    }
+    app.keep_copies_in(places.clone());
     app
 }
 
 impl Life {
     fn born(number: u64) -> Self {
         let folder = TempDir::new("any-life");
-        for inside in ["one", "two", "own"] {
+        for inside in ["one", "two", "own", SHARED] {
             fs::create_dir(folder.file(inside)).unwrap();
         }
+        let mut dice = Dice::of(number + 7_300_000);
+        let has_more_places = dice.roll(2) == 0;
         let (disk, hand) = (Disk::default(), Hand::default());
-        let mut app = window(&folder, &disk, &hand);
+        let (copies, places) = CopiesDisk::under(&folder, has_more_places);
+        let mut app = window(&folder, &places, &disk, &hand);
         let neighbour = neighbour_of(&mut app);
         let open = open_in(&app);
+        let mut ledger = Ledger::default();
         let mut life = Self {
-            dice: Dice::of(number + 7_300_000),
+            line: ledger.line_of(None),
+            copies,
+            places,
+            late: Vec::new(),
+            written: None,
+            other: None,
+            dice,
+            has_more_places,
             folder,
             disk,
             hand,
@@ -175,7 +222,7 @@ impl Life {
             app,
             neighbour,
             context: Context::default(),
-            ledger: Ledger::default(),
+            ledger,
             open,
             aimed: None,
             is_saving_everything: false,
@@ -192,15 +239,23 @@ impl Life {
         self.folder.file(name)
     }
 
+    /// Папки, где кроме копий ничего не держат.
+    fn folders_of_copies(&self) -> Vec<PathBuf> {
+        let shared = fs::read_dir(self.folder.file(SHARED)).unwrap();
+        let shared = shared.map(|ours| ours.unwrap().path().join("Unsaved projects"));
+        let own = self.folder.file("own/Unsaved projects");
+        std::iter::once(own).chain(shared).collect()
+    }
+
     fn found(&self) -> Vec<Found> {
-        let folders = [
-            ("one", false),
-            ("two", false),
-            ("own/Unsaved projects", true),
-        ];
+        let folders = ["one", "two"].map(|name| (self.folder.file(name), false));
+        let copies = self.folders_of_copies().into_iter();
+        let folders = folders
+            .into_iter()
+            .chain(copies.map(|folder| (folder, true)));
         let mut found = Vec::new();
-        for (name, is_kept_here) in folders {
-            let Ok(entries) = fs::read_dir(self.folder.file(name)) else {
+        for (folder, is_kept_here) in folders {
+            let Ok(entries) = fs::read_dir(folder) else {
                 continue;
             };
             for path in entries.map(|entry| entry.unwrap().path()) {
@@ -253,12 +308,22 @@ impl Life {
         self.app.controller.look();
         if self.disk.now().is_held {
             (0..3).for_each(|_| self.app.pump_save());
-        } else if !(0..SETTLES_IN).any(|_| settles(&mut self.app)) {
-            let sight = self.sight();
-            panic!(
-                "дело не кончается: {sight}\nчто было:\n{}",
-                self.told.join("\n")
-            );
+        } else {
+            // Диск отвечает всем сразу: и окну, за которым сейчас не сидят.
+            let other = self.other.as_mut().map(|other| &mut other.app);
+            let mut apps = std::iter::once(&mut self.app).chain(other);
+            let is_over = apps.all(|app| {
+                let is_over = (0..SETTLES_IN).any(|_| settles(app));
+                app.controller.home().wait_until_tidy();
+                is_over
+            });
+            if !is_over {
+                let sight = self.sight();
+                panic!(
+                    "дело не кончается: {sight}\nчто было:\n{}",
+                    self.told.join("\n")
+                );
+            }
         }
         self.app.controller.home().wait_until_tidy();
     }
@@ -272,6 +337,13 @@ impl Life {
         }
     }
 
+    fn fails(&self, why: &str, disk: &[Found]) -> ! {
+        panic!(
+            "{why}\nна диске: {disk:#?}\nчто было:\n{}",
+            self.told.join("\n")
+        )
+    }
+
     fn check(&mut self) {
         self.settle();
         self.app.controller.look();
@@ -281,32 +353,107 @@ impl Life {
         let mut verdict = Ok(());
         if turn != self.turn {
             verdict = self.ledger.check_parted(&self.open, &disk);
+            self.has_parted();
             self.turn = turn;
-            self.open = open_in(&self.app);
-            let is_rescued = |found: &Found| found.is_copy && found.work == self.open;
-            if self.app.controller.home().rescued_from().is_some() && disk.iter().any(is_rescued) {
-                self.ledger.is_rescued(&self.open);
-            }
-            self.aimed = None;
-            self.is_saving_everything = false;
+            self.has_opened(&disk);
         } else if open_in(&self.app) != self.open {
             verdict = Err("открытая работа изменилась сама".to_owned());
         }
         // Файл меняют одним движением: смотреть на него можно и посреди записи.
-        verdict = verdict.and_then(|()| self.ledger.check_disk(&disk));
+        let other = self.other.as_ref().map(|other| &other.open);
+        let open: Vec<_> = std::iter::once(&self.open).chain(other).collect();
+        verdict = verdict.and_then(|()| self.ledger.check_disk(&disk, &open));
         if !self.disk.now().is_held {
-            self.ledger.forget_consents();
+            self.follow_the_file();
+            // Соседнее окно с проектом уже рассталось, а проверят это, когда за него сядут.
+            if !self.other.as_ref().is_some_and(|other| other.has_parted()) {
+                self.ledger.forget_consents();
+            }
             self.is_saving_everything &= self.app.save.is_waiting();
         }
         if let Err(why) = verdict {
-            panic!(
-                "{why}\nна диске: {disk:#?}\nчто было:\n{}",
-                self.told.join("\n")
-            );
+            self.fails(&why, &disk);
         }
         if self.aimed == self.app.controller.home().path() {
             self.aimed = None;
         }
+    }
+
+    /// С проектом расстались. Отложили его копией — её должны предложить, а иначе он в файле или человек от него отказался.
+    fn has_parted(&mut self) {
+        match self.app.controller.home().was_put_aside() {
+            true => self.ledger.owes(self.line, &self.open),
+            false => self.is_settled(Settled::Discarded),
+        }
+    }
+
+    fn has_opened(&mut self, disk: &[Found]) {
+        self.open = open_in(&self.app);
+        self.ledger.is_open(&self.open);
+        let is_rescued = self.app.controller.home().rescued_from().is_some();
+        self.line = self.ledger.line_of(is_rescued.then_some(&self.open));
+        if is_rescued {
+            // Копию открыли, но проект так и не сохранили: она по-прежнему последнее, что есть.
+            self.ledger.owes(self.line, &self.open);
+            let is_it = |found: &Found| found.is_copy && found.work == self.open;
+            if disk.iter().any(is_it) {
+                self.ledger.is_rescued(&self.open);
+            }
+        }
+        self.aimed = None;
+        self.is_saving_everything = false;
+        self.written = self.own_print();
+    }
+
+    /// Предлагать эту работу больше незачем: она в файле, или от неё отказались. Личная папка закрыта — копию не убрать и записку о ней не переписать.
+    /// От работы отказались — об этом помнят в другом месте, если оно есть. А сохранили — копия молчит, пока в файле и правда эта работа: сотрут её
+    /// оттуда другие, и копия снова последнее, что есть.
+    fn is_settled(&mut self, how: Settled) {
+        let is_remembered = match how {
+            Settled::Saved => self.is_own_open(),
+            Settled::Discarded => self.is_own_open() || self.has_more_places,
+        };
+        if !is_remembered {
+            self.ledger.may_be_asked_again(self.line);
+        }
+        self.ledger.is_settled(self.line);
+    }
+
+    fn is_own_open(&self) -> bool {
+        let own = ["own", "own/Unsaved projects"];
+        own.iter().all(|name| is_open(&self.folder.file(name)))
+    }
+
+    fn own_print(&self) -> Option<FilePrint> {
+        let own = self.app.controller.home().path()?;
+        FilePrint::on_disk(&own).ok().flatten()
+    }
+
+    /// Записали ли проект в его файл. Записали — копии этой работы больше не нужны никому.
+    fn follow_the_file(&mut self) {
+        let now = self.own_print();
+        let own = self.app.controller.home().path();
+        let has_work = self
+            .app
+            .controller
+            .home()
+            .has_work(self.app.controller.host());
+        let saved = own.and_then(|own| self.work_at(&own));
+        let is_it = saved.as_ref() == Some(&self.open) && !has_work;
+        if now != self.written
+            && let Some(saved) = saved
+        {
+            match self.ledger.is_in_the_file(self.line, &saved) {
+                Some(true) => self.is_settled(Settled::Saved),
+                Some(false) if is_it => self.is_settled(Settled::Saved),
+                Some(false) => {}
+                None => {
+                    self.ledger.may_be_asked_again(self.line);
+                    self.ledger.is_settled(self.line);
+                }
+            }
+        }
+        self.written = now;
     }
 
     fn follow_consents(&mut self) {
@@ -317,24 +464,95 @@ impl Life {
 
     /// Окно закрыто: работа, с которой оно ушло, цела или отпущена. Человек запускает редактор снова.
     fn begins_again(&mut self) {
+        // Вместе с программой кончаются и те её потоки, которые ещё ждали диска.
+        self.copies.dies();
+        self.places.wait_for_late_copies();
+        self.late.clear();
         let disk = self.found();
         if let Err(why) = self.ledger.check_parted(&self.open, &disk) {
-            panic!(
-                "{why}\nна диске: {disk:#?}\nчто было:\n{}",
-                self.told.join("\n")
-            );
+            self.fails(&why, &disk);
         }
-        self.app = window(&self.folder, &self.disk, &self.hand);
+        // Ушедшая программа не держит ничего.
+        self.app.controller.home().wait_until_tidy();
+        self.app.controller.home().let_go();
+        self.app.controller.home().wait_until_tidy();
+        self.launches();
+    }
+
+    /// Запускает редактор и смотрит, что он предлагает.
+    fn launches(&mut self) {
+        (self.copies, self.places) = CopiesDisk::under(&self.folder, self.has_more_places);
+        self.app = window(&self.folder, &self.places, &self.disk, &self.hand);
         self.neighbour = neighbour_of(&mut self.app);
         self.context = Context::default();
         self.open = open_in(&self.app);
+        self.ledger.is_open(&self.open);
         self.turn = self.app.controller.project_turn();
+        self.line = self.ledger.line_of(None);
+        self.written = None;
         self.aimed = None;
         self.is_saving_everything = false;
+        let offered = self.app.left_over.offered().expect("места молчат");
+        let works: Vec<_> = offered
+            .iter()
+            .map(|copy| self.work_at(copy).unwrap())
+            .collect();
+        let held = self.other.as_ref().map(|other| other.line);
+        if let Some(held) = held
+            && !self.is_own_open()
+        {
+            // В закрытой папке нет и замков: о том, что с копией сидят в соседнем окне, узнать не от кого.
+            self.ledger.may_be_asked_again(held);
+        }
+        if let Err(why) = self.ledger.check_offered(&works, held) {
+            self.fails(&format!("{why}\nпредложили {offered:?}"), &self.found());
+        }
         if self.dice.roll(3) > 0 {
             self.app.answer_copy_question(CopyAnswer::Open);
             self.told.push("  открывает найденную копию".to_owned());
         }
+    }
+
+    /// Лежит ли вся работа там, где ей место. Тогда копии прибраны; а нет у проекта файла — то, что уже лежало, лежит.
+    fn needs_no_copies(&mut self) -> bool {
+        let home = self.app.controller.home();
+        let has_work = home.has_work(self.app.controller.host());
+        if !has_work && home.path().is_some() {
+            self.is_settled(Settled::Saved);
+        }
+        !has_work
+    }
+
+    /// Сберегли ли открытую работу, как обещали: место для неё было, а значит, она на диске.
+    fn is_kept_aside(&mut self, when: &str) {
+        if self.needs_no_copies() {
+            return;
+        }
+        let disk = self.found();
+        let is_there = disk
+            .iter()
+            .any(|found| found.is_copy && found.work == self.open);
+        match is_there {
+            true => self.ledger.owes(self.line, &self.open),
+            false if self.has_room_for_copies() => {
+                self.fails(&format!("{when}, место есть, а копии нет"), &disk);
+            }
+            false => self.told.push("  положить некуда".to_owned()),
+        }
+        if self.copies.is_held() {
+            self.late.push(self.ledger.is_late(self.line, &self.open));
+        }
+    }
+
+    /// Есть ли куда положить копию: личная папка или папка самого проекта.
+    fn has_room_for_copies(&self) -> bool {
+        let in_own = self.is_own_open();
+        let former = self.app.controller.home().lives_at();
+        let beside = former
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(is_open);
+        in_own && !self.copies.is_held() || beside || self.has_more_places
     }
 
     /// Прошлый запуск оставил копию, и нынешний начинают с неё.
@@ -358,6 +576,8 @@ impl Life {
         self.app.pump_save();
         if self.app.follow_close_approval(&self.context) {
             self.told.push("  окно закрылось".to_owned());
+            // Сохранил человек или отказался — предлагать больше нечего.
+            self.is_settled(Settled::Discarded);
             self.begins_again();
         }
         self.check();
@@ -366,7 +586,8 @@ impl Life {
     fn sight(&self) -> String {
         let state = self.disk.now();
         format!(
-            "{:?}, файл {:?}, вопрос {:?}, беда {:?}, диск {}{}, автосохранение {}",
+            "{:?} {:?}, файл {:?}, вопрос {:?}, беда {:?}, диск {}{}{}, автосохранение {}",
+            self.line,
             self.app.controller.save_state(),
             self.app.save.location().and_then(Path::file_name),
             self.app.save.question(),
@@ -376,6 +597,11 @@ impl Life {
                 "сломан"
             } else {
                 "цел"
+            },
+            if self.copies.is_held() {
+                ", под копиями завис"
+            } else {
+                ""
             },
             self.app.save.autosave_enabled(),
         )
@@ -396,10 +622,14 @@ impl Life {
         if self.dice.roll(3) == 0 {
             // Просили о работе, какой она будет, когда до неё дойдут: правка вошла и в просьбу.
             let is_asked = self.ledger.was_asked_to_save(&self.open);
+            let is_aside = self.ledger.was_set_aside(&self.open);
             self.told.push("  а человек правит".to_owned());
             person_edits(self);
             if is_asked {
                 self.ledger.is_asked_to_save(&self.open);
+            }
+            if is_aside {
+                self.ledger.is_set_aside(&self.open);
             }
         }
         let since = Instant::now();
@@ -438,11 +668,18 @@ impl Life {
         if unsaved == "save" {
             self.ledger.is_asked_to_save(&self.open);
         }
-        if self.program(action, input).is_ok() {
-            match unsaved {
-                "discard" => self.ledger.is_given_up(&self.open),
-                "keep_copy" => self.ledger.is_set_aside(&self.open),
-                _ => {}
+        // Отложенная копия остаётся и тогда, когда в просьбе отказали: прежние свои она заменяет.
+        if unsaved == "keep_copy" {
+            self.ledger.is_set_aside(&self.open);
+        }
+        let done = self.program(action, input);
+        match done {
+            Ok(_) if unsaved == "discard" => self.ledger.is_given_up(&self.open),
+            Ok(_) => {}
+            Err(refusal) => {
+                if refusal.details.contains_key("kept_copy") {
+                    self.ledger.owes(self.line, &self.open);
+                }
             }
         }
     }
@@ -452,7 +689,11 @@ impl Drop for Life {
     fn drop(&mut self) {
         // Кто ещё пишет, должен дописать, а папку надо убрать.
         self.disk.becomes(|now| *now = State::default());
-        for name in ["own", "own/Unsaved projects"] {
+        self.copies.dies();
+        if let Some(other) = &self.other {
+            other.copies.dies();
+        }
+        for name in ["own", "own/Unsaved projects", "one", "two"] {
             let _ = fs::set_permissions(self.folder.file(name), fs::Permissions::from_mode(0o700));
         }
     }
