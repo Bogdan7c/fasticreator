@@ -27,6 +27,7 @@ use super::{
     Clip, ClipEdge, ClipFades, ClipMotion, ClipOpError, ClipSpec, EditOutcome, Placement, Project,
     SpeedCurve, Track, TrackKind, TrackState,
 };
+use std::collections::BTreeSet;
 
 // Реализация правок клипа: их зовёт только владелец документа.
 impl Clip {
@@ -869,6 +870,44 @@ impl Project {
         Ok(EditOutcome::Changed)
     }
 
+    /// Можно ли связать эти клипы. Спрашивает и окно: меню не предлагает того, в чём документ откажет.
+    pub fn check_link(&self, clips: &[ClipId]) -> Result<(), ClipOpError> {
+        self.linkable(clips).map(drop)
+    }
+
+    /// Клипы будущей связи без повторов и метка каждого.
+    fn linkable(
+        &self,
+        clips: &[ClipId],
+    ) -> Result<Vec<(ClipId, Option<LinkGroupId>)>, ClipOpError> {
+        let mut members: Vec<(ClipId, Option<LinkGroupId>)> = Vec::with_capacity(clips.len());
+        let mut tracks: Vec<TrackId> = Vec::with_capacity(clips.len());
+        let unique: BTreeSet<ClipId> = clips.iter().copied().collect();
+        // Связь существует между экземплярами материала: одного клипа для неё мало.
+        if unique.len() < 2 {
+            return Err(ClipOpError::LinkNeedsTwoClips);
+        }
+        for clip in clips {
+            if members.iter().any(|(known, _)| known == clip) {
+                continue;
+            }
+            let track = self.tracks().iter();
+            let track = track.clone().find(|track| track.clip(*clip).is_some());
+            let track = track.ok_or(ClipOpError::ClipNotFound)?;
+            // Запертую дорожку команды связи не трогают, как и любые другие правки.
+            if track.locked() {
+                return Err(ClipOpError::TrackLocked);
+            }
+            // Пара видео и звука живёт на разных полосах, а связь внутри одной дорожки мешала бы сдвигу группы.
+            if tracks.contains(&track.id()) {
+                return Err(ClipOpError::LinkSameTrack);
+            }
+            tracks.push(track.id());
+            members.push((*clip, track.clip(*clip).and_then(Clip::link)));
+        }
+        Ok(members)
+    }
+
     // Связываем клипы в одну группу и отдаём её метку.
     //
     // Связь ставится явно по идентификаторам и никогда не выводится из соседства на таймлайне:
@@ -878,76 +917,19 @@ impl Project {
         &mut self,
         clips: &[ClipId],
     ) -> Result<(LinkGroupId, EditOutcome), ClipOpError> {
-        // Собираем список без повторов: один и тот же клип дважды не описывает связь.
-        let mut unique: Vec<ClipId> = Vec::with_capacity(clips.len());
-        // Перебираем запрошенные клипы в порядке вызова.
-        for clip in clips {
-            // Повтор того же клипа ничего не добавляет.
-            if !unique.contains(clip) {
-                // Запоминаем новую цель связи.
-                unique.push(*clip);
-            }
-        }
-        // Связь существует между экземплярами материала: одного клипа для неё мало.
-        if unique.len() < 2 {
-            return Err(ClipOpError::LinkNeedsTwoClips);
-        }
-        // Проверяем каждый клип: он обязан существовать, а его дорожка — быть свободной.
-        let mut existing_group: Option<LinkGroupId> = None;
-        // Дорожки участников: связь соединяет клипы разных дорожек, а не соседей по одной.
-        let mut tracks: Vec<TrackId> = Vec::with_capacity(unique.len());
-        // Признак «все уже в одной группе» нужен, чтобы не менять документ зря.
-        let mut already_linked = true;
-        // Перебираем клипы будущей группы.
-        for clip_id in &unique {
-            // Клип обязан лежать на дорожке документа.
-            let Some(track) = self
-                .tracks()
-                .iter()
-                .find(|track| track.clip(*clip_id).is_some())
-            else {
-                // Клипа нет: команда адресует несуществующий объект.
-                return Err(ClipOpError::ClipNotFound);
-            };
-            // Заблокированную дорожку команды связи не трогают, как и любые другие правки.
-            if track.locked() {
-                return Err(ClipOpError::TrackLocked);
-            }
-            // Двое связанных клипов обязаны лежать на разных дорожках: пара видео и звука
-            // живёт на разных полосах, а связь внутри одной дорожки мешала бы сдвигу группы.
-            if tracks.contains(&track.id()) {
-                return Err(ClipOpError::LinkSameTrack);
-            }
-            // Запоминаем дорожку участника.
-            tracks.push(track.id());
-            // Читаем текущую метку клипа.
-            let link = track.clip(*clip_id).and_then(Clip::link);
-            // Первый клип задаёт группу, с которой сверяются остальные.
-            match existing_group {
-                // Сверяем метку с уже выбранной группой.
-                Some(group) if link != Some(group) => {
-                    // Клипы из разных групп объединяются: документ изменится.
-                    already_linked = false;
-                }
-                // Метку запоминаем только у первого клипа.
-                None => {
-                    // Первый клип задаёт метку; дальше сюда попадают только после клипа без связи.
-                    already_linked &= unique.first() == Some(clip_id);
-                    existing_group = link;
-                }
-                // Метка совпала: ничего не меняем.
-                Some(_) => {}
-            }
-        }
+        let members = self.linkable(clips)?;
+        let first = members.first().and_then(|(_, link)| *link);
+        // Группа у всех уже одна и та же — связывать нечего.
+        let existing_group = first.filter(|_| members.iter().all(|(_, link)| *link == first));
         // Все клипы уже образуют одну группу: выдавать новую метку незачем.
-        if already_linked && let Some(group) = existing_group {
+        if let Some(group) = existing_group {
             // Документ остаётся как был.
             return Ok((group, EditOutcome::Unchanged));
         }
         // Выдаём свежую метку группы: объединение двух групп тоже связь, а не слияние меток.
         let group = self.ids.group();
         // Расставляем метку всем участникам связи.
-        for clip_id in &unique {
+        for (clip_id, _) in &members {
             // Ищем клип для изменения среди всех дорожек.
             if let Some(clip) = self.clip_mut(*clip_id) {
                 // Запоминаем метку группы.

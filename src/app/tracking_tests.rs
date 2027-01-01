@@ -2,7 +2,7 @@
 use super::super::editing_tests::{PRIMARY, Window, seconds};
 use crate::test_support::DirectEdits;
 use crate::{
-    editor::DocumentOrigin,
+    editor::{DocumentOrigin, EditorAction},
     engine::{object_tracking::fake::TrackingProgress, to_media_time},
     model::{
         self,
@@ -769,4 +769,39 @@ fn an_object_found_late_does_not_replace_the_one_chosen_since() {
         };
         assert_eq!(seen, expected);
     }
+}
+
+/// Вместе с картинкой выделен и её звук: имя предмета набирают за один раз, и одна отмена возвращает прежнее.
+#[test]
+fn a_name_typed_while_the_sound_is_selected_too_is_one_edit() {
+    let mut window = Window::new();
+    let project = operations::demo::Demo::new().project;
+    let object = project.tracked_objects().iter().next().unwrap();
+    let (object, source, before) = (object.id(), object.source(), object.name().to_owned());
+    let clips = project.tracks().iter().flat_map(|track| track.clips());
+    let mut shown = clips.filter(|clip| clip.media_source() == Some(source) && clip.has_picture());
+    let clip = shown.next().unwrap().id();
+    let sounds = project.linked_partners(clip);
+    assert!(!sounds.is_empty(), "у видео есть свой звук");
+    window.app().replace_document(project, DocumentOrigin::New);
+    for clip in [clip].into_iter().chain(sounds) {
+        window.app().state.toggle_clip_selection(clip);
+    }
+    window
+        .app()
+        .follow_track_request(TrackRequest::Open(object));
+    window.settle();
+    let name = By::new().role(Role::TextInput).value(before.as_str());
+    window.harness.get(name).focus();
+    window.settle();
+    window.press(Modifiers::COMMAND, Key::A);
+    window.harness.event(Event::Text("Car".to_owned()));
+    window.settle();
+    assert_eq!(objects(&window)[0].1, before, "набирают — ещё не назвали");
+    window.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(objects(&window)[0].1, "Car");
+    window.app().apply_actions(vec![EditorAction::Undo]);
+    window.settle();
+    assert_eq!(objects(&window)[0].1, before);
+    assert!(!window.app().controller.can_undo(), "правка была одна");
 }

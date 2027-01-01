@@ -483,3 +483,28 @@ fn delete_takes_the_key_just_placed_on_the_curve() {
     window.press(Modifiers::NONE, Key::Delete);
     assert_eq!(keys(&mut window, clip, SCALE), before);
 }
+
+/// Плавность ведут рукой кадр за кадром, а отменяется всё движение сразу.
+#[test]
+fn a_dragged_share_of_easing_is_one_undo() {
+    let (mut window, clip) = window();
+    let second = key_at(&window, "Scale", 2.0);
+    click(&mut window, second);
+    let before = window.app().document().clone();
+    let field = {
+        let mut fields = window.harness.get_all_by_role(Role::SpinButton);
+        let own = fields.find(|node| {
+            let label = node.accesskit_node().label();
+            label.is_some_and(|label| label.starts_with("Out"))
+        });
+        own.expect("поле плавности").rect().center()
+    };
+    let to = field + Vec2::new(40.0, 0.0);
+    drag(&mut window, field, to, Modifiers::NONE);
+    assert_ne!(*window.app().document(), before);
+    assert_ne!(easing(&mut window, clip, 2.0), Easing::default());
+    window.app().apply_actions(vec![EditorAction::Undo]);
+    window.settle();
+    assert_eq!(*window.app().document(), before);
+    assert!(!window.app().controller.can_undo(), "движение было одно");
+}

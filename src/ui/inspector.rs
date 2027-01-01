@@ -215,6 +215,7 @@ use crate::state::recording::RecordRequest;
 use crate::ui::editor_request::EditorActionRequest;
 use crate::widgets::control::Selection;
 use crate::workspace::scopes::ScopeKind;
+use effect_catalog::EffectTarget;
 
 /// Вид содержимого инспектора. У разных видов разный набор ручек, поэтому прокрутка у каждого своя:
 /// после видео титр открывается с поля текста, а соседние видео листаются на одной и той же ручке.
@@ -305,7 +306,9 @@ pub fn show(
         tool: &state.track_tool,
         document: project,
     };
-    let object_name = tracks::finish_abandoned_name(ui, &selection, tracks);
+    // Раздел с именем стоит на вкладке картинки: звук, выделенный вместе с ней, его не закрывает.
+    let picture = selection.part(EffectTarget::Picture);
+    let object_name = tracks::finish_abandoned_name(ui, &picture, tracks);
     let panels = sections::ToolPanels {
         tiles: &state.effect_tiles,
         motion_length: state.motion_length,

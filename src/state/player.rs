@@ -162,8 +162,8 @@ impl TransportAction {
     pub const fn leads_to(self) -> &'static [&'static str] {
         match self {
             Self::TogglePlayback => &["player.play", "player.pause"],
+            Self::Pause | Self::Shuttle(ShuttleDirection::Stop) => &["player.pause"],
             Self::Play(_) | Self::Shuttle(_) => &["player.play"],
-            Self::Pause => &["player.pause"],
             Self::Seek(_)
             | Self::GoToStart
             | Self::GoToEnd

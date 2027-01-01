@@ -161,8 +161,9 @@ impl Window {
             .insert_media(spec, MediaPlace::NewTrack(NewTrackPlace::Bottom))
             .unwrap();
         app.replace_document(document, DocumentOrigin::New);
-        // Настоящее окно читает настройки кадра при запуске.
+        // Настоящее окно читает настройки кадра и движений при запуске.
         app.follow_path_settings();
+        app.follow_motion_settings();
         let harness = Harness::builder()
             // Видеокарту он займёт, только если картинку попросят.
             .renderer(crate::painter::snapshots::renderer())

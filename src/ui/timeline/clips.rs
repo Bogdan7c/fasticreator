@@ -399,7 +399,8 @@ fn open_menu(
     if response.clicked_by(PointerButton::Secondary) {
         gesture::hold_clip(state, ctx.document, clip.id(), ctx.modes.linked);
     }
-    clip_menu::show(response, *ctx, clip, actions);
+    let selected = state.selection().clips();
+    clip_menu::show(response, *ctx, (clip, selected), actions);
 }
 
 // Рисуем предпросмотр активного жеста поверх плашек.

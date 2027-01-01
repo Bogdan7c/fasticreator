@@ -38,7 +38,8 @@ pub(in crate::ui) fn row(ui: &mut Ui, config: &AppConfig, label: &str, knob: imp
             row.max_rect().center().y,
         );
         returns::beside(row, config, label, arrow);
-        spoken::called(row, label, knob);
+        // Без своего места одинаковые переключатели соседних строк egui принял бы за один.
+        row.push_id(label, |row| spoken::called(row, label, knob));
     });
 }
 
